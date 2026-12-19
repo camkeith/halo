@@ -113,7 +113,7 @@ struct PersonalizationJournal {
     /// edited column is written back only while it still holds the set's value; removed rows are inserted again.
     /// Parents are inserted before their aliases. Returns what was kept: the column names, or the table name of a
     /// kept row. The caller marks the set undone.
-    static func revert(_ db: Database, changeSetID: String) throws -> [String] {
+    static func revert(_ db: Database, changeSetID: String, at stamp: String) throws -> [String] {
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -128,6 +128,7 @@ struct PersonalizationJournal {
             return Change(kind: kind, id: row["object_id"], before: row["before_value"], after: row["after_value"])
         }
         var kept: [String] = []
+        var returned: [(kind: PersonalizationKind, id: String)] = []
         func keep(_ name: String) {
             if !kept.contains(name) { kept.append(name) }
         }
@@ -196,6 +197,9 @@ struct PersonalizationJournal {
             arguments += [change.id]
             try db.execute(
                 sql: "UPDATE \(change.kind.table) SET \(assignments) WHERE id = ?", arguments: arguments)
+            if restore.contains("trashed_at"), (old["trashed_at"] ?? .null) == .null {
+                returned.append((change.kind, change.id))
+            }
         }
         for change in removed.sorted(by: { rank($0.kind) < rank($1.kind) }) {
             guard let before = change.before else { continue }
@@ -209,7 +213,9 @@ struct PersonalizationJournal {
                 sql: "INSERT INTO \(change.kind.table) (\(names)) VALUES (\(marks))",
                 arguments: StatementArguments(columns.map { values[$0]?.databaseValue ?? .null })
             )
+            returned.append((change.kind, change.id))
         }
+        try LearnedSources.undoBroughtBack(db, returned, at: stamp)
         return kept
     }
 

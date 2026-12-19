@@ -188,6 +188,24 @@ import Testing
         }
     }
 
+    /// Undo of a learned word gives back Halo's own guess, which still follows its dictations.
+    @Test func aSuggestionBroughtBackByUndoFollowsItsDictations() async throws {
+        try await withStore { store in
+            let first = try await dictation(store)
+            let second = try await dictation(store)
+            _ = try await store.recordCandidate(wrong: "Shivon", right: "Siobhan", from: .dictation(first))
+            let learned = try #require(try await store.learnInField(pairs: [pair], from: .dictation(second)))
+            _ = try await store.trashDictations(ids: [first, second], at: Date())
+            _ = try await store.undoChangeSet(learned.changeSetID)
+            #expect(try await words(store).isEmpty)
+            #expect(try await store.learnCandidates().isEmpty)
+            _ = try await store.restoreDictations(ids: [first], at: Date())
+            #expect(try await store.learnCandidates().map(\.count) == [1])
+            try await store.deleteDictation(id: first)
+            #expect(try await store.learnCandidates().isEmpty)
+        }
+    }
+
     /// What a dismissal keeps is the pair it blocks: no dictation, no count and no time it was heard.
     @Test func aDismissalKeepsOnlyThePairItBlocks() async throws {
         try await withStore { store in

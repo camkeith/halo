@@ -541,7 +541,7 @@ enum ChangeJournal {
             return try MeetingJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
         }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
-            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
+            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID, at: createdAt)
             try db.execute(
                 sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
             return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: nil)

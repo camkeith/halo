@@ -250,6 +250,30 @@ import Testing
         #expect(spellings == (["add the word only", "cancelled import"].contains(path) ? [] : ["Shivon"]))
     }
 
+    /// Undo of a removal is the owner asking for the word back, so it no longer follows its dictation
+    /// (add-small-requests D2).
+    @Test(arguments: ["remove", "clear learned", "take off the spelling"])
+    func aWordBroughtBackByUndoStays(_ removal: String) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let dictation = try await rig.library.store.insertDictation(
+            rawText: "ask Shivon", cleanedText: nil, bundleID: nil, createdAt: Date())
+        _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Shivon", right: "Siobhan")], from: dictation)
+        await rig.model.reload()
+        let row = try #require(rig.model.state.rows.first)
+        switch removal {
+        case "remove": await rig.model.remove([row.id])
+        case "clear learned": await rig.model.clearLearned()
+        default: #expect(await rig.model.edit(row.id, word: "Siobhan", aliases: []))
+        }
+        _ = try await rig.library.store.trashDictations(ids: [dictation], at: Date())
+        await rig.undoLast()
+        #expect(rig.model.state.rows.map(\.word) == ["Siobhan"])
+        try await rig.library.store.deleteDictation(id: dictation)
+        #expect(try await rig.entries().map(\.term) == ["Siobhan"])
+        #expect(try await rig.library.store.aliases().map(\.text) == ["Shivon"])
+    }
+
     /// Dismiss holds after the dictation behind the suggestion is deleted (add-small-requests D2).
     @Test(arguments: [false, true]) func aDismissedSuggestionStaysDismissed(_ erased: Bool) async throws {
         let rig = try await rig()

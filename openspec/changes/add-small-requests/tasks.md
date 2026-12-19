@@ -49,3 +49,4 @@
 - [x] 7.2 Return in the insert picker waits for the typed search's rows, and leaves composing to the input method (`InsertPickerKeyTests`, `InsertPickerTests`).
 - [x] 7.3 Keep a dismissal after its dictation is deleted, with only the pair it blocks, and say so in the Privacy Policy (`DictionaryPaneTests`, `LearnedSourcesTests`).
 - [x] 7.4 A dictation put back supports the word another dictation taught meanwhile (`LearnedSourcesTests`).
+- [x] 7.5 Undo of a removal keeps the word for good, and a suggestion it returns follows its dictations (`DictionaryPaneTests`, `LearnedSourcesTests`).

@@ -100,6 +100,16 @@ enum LearnedSources {
             sql: "DELETE FROM learned_source WHERE object_kind = ? AND object_id = ?", arguments: [kind.rawValue, id])
     }
 
+    /// Undo brought these rows back. The owner asked for the words and spellings, so they stay for good. A suggestion
+    /// is only Halo's guess, so it keeps following its dictations.
+    static func undoBroughtBack(
+        _ db: Database, _ rows: [(kind: PersonalizationKind, id: String)], at stamp: String
+    ) throws {
+        for row in rows where row.kind != .learnCandidate { try confirm(db, row.kind, id: row.id) }
+        let suggestions = rows.filter { $0.kind == .learnCandidate }.map { Object(kind: $0.kind, id: $0.id) }
+        try follow(db, suggestions.filter { try hasSource(db, $0.kind, id: $0.id) }, at: stamp)
+    }
+
     /// After dictations entered or left Trash: a row whose dictations are all in Trash goes there too, and a row this
     /// put there comes back when one of them does. When Halo or the owner added the same row meanwhile, that one takes
     /// over its dictations instead.
