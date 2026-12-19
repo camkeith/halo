@@ -485,7 +485,7 @@ public struct PrivacySettingsView: View {
                 SettingsLine(text: S.leavesDetail)
                 Toggle(isOn: binding(state.textServicesAllowed, actions.setTextServices)) {
                     Text(S.textServicesTitle)
-                    Text(S.textServicesLine)
+                    Text(S.textServicesLine).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
                 if askWebAvailable {
                     SettingsLine(text: "Ask web search sends the public query you approve to your chosen provider.")

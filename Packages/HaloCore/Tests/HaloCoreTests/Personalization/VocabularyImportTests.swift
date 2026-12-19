@@ -3,6 +3,15 @@ import HaloCore
 import Testing
 
 @Suite struct VocabularyImportTests {
+    /// The library's own rows are reported, so the caller can keep them; a row repeated in the file is only skipped.
+    @Test func rowsTheLibraryHasAreReported() {
+        let existing: Set = [TermFold.key("Siobhan"), VocabularyImport.aliasKey(wrong: "Shivon", right: "Siobhan")]
+        let result = parse("siobhan\nShivon,Siobhan\npgvector\npgvector", existing: existing)
+        #expect(result.known == [.term("siobhan"), .alias(wrong: "Shivon", right: "Siobhan")])
+        #expect(result.rows == [.term("pgvector")])
+        #expect(result.skipped == [.duplicate: 3])
+    }
+
     private func parse(_ text: String, _ kind: VocabularyImport.Kind = .dictionary, existing: Set<String> = [])
         -> ImportResult
     {

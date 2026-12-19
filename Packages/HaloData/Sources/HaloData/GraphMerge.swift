@@ -43,7 +43,9 @@ extension LocalStore {
     }
 
     /// Erases a person or company now, with everything Halo derived about it. Notes and meetings keep their words.
-    public func forgetGraphIdentity(id: String, expectedRevision: String, at time: Date) async throws {
+    public func forgetGraphIdentity(
+        id: String, expectedRevision: String, at time: Date, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws {
         let stamp = StoreTime.retrievalStamp(from: time)
         try await exclusiveWithGraphWithdrawal {
             try await self.write { db in
@@ -51,6 +53,7 @@ extension LocalStore {
                     db, nodeKey: id, expected: expectedRevision, visible: false, stamp: stamp)
                 try GraphIdentityJournal.erase(db, nodeKey: id, expected: hidden.identity.revision)
             }
+            await onErase?()
             try await self.requireFullTruncate()
         }
     }

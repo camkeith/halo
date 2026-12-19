@@ -116,9 +116,9 @@ import Testing
                             glossary: glossary, commonWords: { words, _ in Self.answers(words) })
                     ).cleanedText ?? ""
                 },
-                save: { [unowned self] words in
+                save: { [unowned self] words, known in
                     if failsSave { throw StoreError.notOpen }
-                    return try await store.teachWords(words)
+                    return try await store.teachWords(words, known: known)
                 },
                 undo: { [unowned self] id, words in
                     while holdUndo { await Task.yield() }
@@ -284,6 +284,31 @@ import Testing
         #expect(rig.closed == 1)
         #expect(rig.completed == 1)
         #expect(try await rig.aliases().isEmpty)
+    }
+
+    /// Halo had learned the word from a dictation. Teaching it by hand keeps it when that dictation is deleted, even
+    /// when there was nothing new to save (add-small-requests D2).
+    @Test(arguments: ["heard right", "saved spelling", "with a new word"])
+    func aTaughtWordOutlivesTheDictationThatTaughtIt(_ path: String) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let dictation = try await rig.library.store.insertDictation(
+            rawText: "ask Shevonne", cleanedText: nil, bundleID: nil, createdAt: Date())
+        _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Shevonne", right: "Siobhan")], from: dictation)
+        let form = path == "heard right" ? "Siobhan" : "Shevonne"
+        if path == "with a new word" {
+            rig.enter("Siobhan", "Priya")
+            await rig.say(form, "Priya")
+            await rig.say("Priya", form)
+        } else {
+            rig.enter("Siobhan")
+            await rig.say(form)
+            await rig.say(form)
+        }
+        await rig.save()
+        try await rig.library.store.deleteDictation(id: dictation)
+        #expect(try await rig.library.store.dictionaryEntries().map(\.term).contains("Siobhan"))
+        #expect(try await rig.aliases().map(\.text) == (path == "heard right" ? [] : ["Shevonne"]))
     }
 
     @Test func undoTakesItBackAndThePairIsNotOfferedAgain() async throws {

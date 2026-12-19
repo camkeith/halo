@@ -53,6 +53,7 @@ import Testing
             "v35-meeting-calendar-proof",
             "v36-graph-inbox-seed",
             "v37-graph-name-review",
+            "v43-learned-sources",
         ]
         for pass in 1...2 {
             let store = fixture.store()

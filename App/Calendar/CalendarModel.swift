@@ -93,6 +93,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private(set) var presentedEventDetail: CalendarEventDetail?
     /// The first read of the shown event's notes, invitees and alerts is under way: its rows draw skeleton lines.
     private(set) var isReadingEventDetail = false
+    /// The meetings recorded from an event and the notes that link to them (add-small-requests D1); nil without a
+    /// library. Read when an event's details show, never for the grid.
+    @ObservationIgnored var readEventLinks: CalendarEventLinkReader?
     var scrollAnchor: CalendarScrollAnchor
     var stripPosition: CalendarStripPosition
     /// The all-day strip's "+N more" open state (D4).

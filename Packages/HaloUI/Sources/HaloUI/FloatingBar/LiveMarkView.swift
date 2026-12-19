@@ -21,14 +21,16 @@ public struct LiveMarkView: View {
     private let level: @MainActor () -> Double
     private let ribbonHeight: CGFloat
     private let rehearsal: Bool
+    private let trace: Int
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     public init(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, ribbonHeight: CGFloat = 18,
-        rehearsal: Bool = false
+        rehearsal: Bool = false, trace: Int = 0
     ) {
+        self.trace = trace
         self.model = model
         self.level = level
         self.ribbonHeight = ribbonHeight
@@ -49,7 +51,7 @@ public struct LiveMarkView: View {
         case .reduced:
             reducedMark
         case .live:
-            HourglassMark(model: model, level: level, ribbonHeight: ribbonHeight, rehearsal: rehearsal)
+            HourglassMark(model: model, level: level, ribbonHeight: ribbonHeight, rehearsal: rehearsal, trace: trace)
         }
     }
 
@@ -129,6 +131,8 @@ struct HourglassMark: NSViewRepresentable {
     /// The warmup draw-on's start while the notch waits for the first audio (improve-notch-island).
     var warmingSince: TimeInterval? = nil
     var meterActivity: NotchMeterActivity? = nil
+    /// Each increase draws the figure-eight once in ink (add-small-requests D5).
+    var trace = 0
 
     func makeNSView(context: Context) -> HourglassMarkView {
         let view = HourglassMarkView(frame: .zero)
@@ -148,6 +152,7 @@ struct HourglassMark: NSViewRepresentable {
         view.meterActivity = meterActivity
         view.ghostOpacity = ghostOpacity
         view.apply(model, warmingSince: warmingSince)
+        view.traceCount = trace
     }
 
     /// Increase Contrast keeps its high-contrast variant of the forced appearance.

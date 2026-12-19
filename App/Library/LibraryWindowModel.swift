@@ -480,6 +480,24 @@ final class LibraryWindowModel {
         state.open(.item(.meeting, id))
     }
 
+    /// Opens the meeting or note a `halo:` link names (add-small-requests D3). False for any other link.
+    func openHaloLink(_ url: URL) -> Bool {
+        if let id = LocalStore.meetingID(link: url) {
+            showMeeting(id)
+        } else if let id = LocalStore.noteID(link: url) {
+            state.open(.item(.note, id))
+        } else {
+            return false
+        }
+        return true
+    }
+
+    /// Shows Notes with note `id` open: a calendar popover's note link (add-small-requests D1).
+    func showNote(_ id: String) {
+        state.select(.section(.notes))
+        state.open(.item(.note, id))
+    }
+
     /// Shows Dictations, opening `id`'s detail when given: the status item, the bar's Open and the island's
     /// (add-dictation-history D4, D10).
     func openIndexedCitation(kind: ItemKind, replyID: String, number: Int) {
@@ -935,13 +953,24 @@ final class LibraryWindowModel {
         {
             state.path.removeLast()
         }
+        guard let store else { return }
         let erase = host.eraseDictation
-        write(nil, touchesDictations: !dictations.isEmpty) { [notes, dictations] store, _ in
-            for id in notes { try await store.deleteNoteNow(id: id) }
-            for id in dictations {
-                if let erase { await erase(id) } else { try await store.deleteDictation(id: id) }
+        Task {
+            let commit = EraseCommit()
+            do {
+                for id in notes { try await store.deleteNoteNow(id: id, onErase: { commit.erased = true }) }
+                for id in dictations {
+                    if let erase {
+                        await erase(id)
+                    } else {
+                        try await store.deleteDictation(id: id, onCommit: { _ in commit.erased = true })
+                    }
+                }
+                if !dictations.isEmpty { host.dictationsChanged() }
+            } catch {
+                eraseFailed(error, after: commit, rowIDs.count == 1 ? .item : .selection)
             }
-            return []
+            await reload()
         }
     }
 
@@ -1080,25 +1109,35 @@ final class LibraryWindowModel {
                 row.target.ownerRevision.map { (row.id, $0) }
             })
         Task {
-            let erased = ErasedChats()
+            let commit = EraseCommit()
             do {
-                try await store.emptyTrash(confirmingGraphIdentities: graphRevisions) { erased.ids = $0 }
+                try await store.emptyTrash(
+                    confirmingGraphIdentities: graphRevisions, onChatsPurged: { commit.chats = $0 },
+                    onErase: { commit.erased = true })
             } catch {
-                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                host.postOutcome(.changeNotMade(Self.refusal(error)))
+                eraseFailed(error, after: commit, .trash)
             }
             host.personalizationChanged()
-            if erased.ids.isEmpty {
+            if commit.chats.isEmpty {
                 await reload()
             } else {
-                await chatsExpired(erased.ids)
+                await chatsExpired(commit.chats)
             }
         }
     }
 
-    /// The chats an Empty Trash purge committed, kept across a later failure.
-    @MainActor private final class ErasedChats {
-        var ids: [String] = []
+    /// What an erase committed, kept across a later failure.
+    @MainActor private final class EraseCommit {
+        var erased = false
+        var chats: [String] = []
+    }
+
+    /// An erase that threw. Nothing was changed until something was erased; after that, saying so would be false.
+    private func eraseFailed(
+        _ error: any Error, after commit: EraseCommit, _ erasure: NoticeCatalog.LibraryOutcome.Erasure
+    ) {
+        HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+        host.postOutcome(commit.erased ? .erasureIncomplete(erasure) : .changeNotMade(Self.refusal(error)))
     }
 
     private func restoreTrashRows(_ rowIDs: [String]) {
@@ -1122,20 +1161,23 @@ final class LibraryWindowModel {
         // Not undoable; the confirmation says so (D13). A restored or already purged item is left as it is.
         guard let store else { return }
         Task {
+            let commit = EraseCommit()
             do {
                 if let revision = row.target.ownerRevision {
-                    try await store.deleteGraphIdentityNow(id: row.itemID, expectedRevision: revision)
+                    try await store.deleteGraphIdentityNow(
+                        id: row.itemID, expectedRevision: revision, onErase: { commit.erased = true })
                     state.selection.remove(rowID)
                 } else if let itemKind = row.target.itemKind, let kind = Self.trashKind(itemKind),
-                    try await store.deleteTrashedItem(id: row.itemID, kind: kind)
+                    try await store.deleteTrashedItem(
+                        id: row.itemID, kind: kind, onErase: { commit.erased = true })
                 {
                     state.selection.remove(rowID)
-                    if itemKind.isTrashOnly { host.personalizationChanged() }
                 }
             } catch {
-                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                host.postOutcome(.changeNotMade(Self.refusal(error)))
+                if commit.erased { state.selection.remove(rowID) }
+                eraseFailed(error, after: commit, .item)
             }
+            if commit.erased, row.target.itemKind?.isTrashOnly == true { host.personalizationChanged() }
             await reload()
         }
     }
@@ -1292,23 +1334,16 @@ final class LibraryWindowModel {
     func forgetGraphIdentity(_ identity: GraphOwnerIdentity) async {
         let route = LibraryRoute.graphIdentity(identity.id)
         guard let store, state.registry.shipped.contains(.people), state.path.last == route else { return }
-        var erased = true
+        let commit = EraseCommit()
         do {
             try await store.forgetGraphIdentity(
-                id: identity.id, expectedRevision: identity.revision, at: Date())
+                id: identity.id, expectedRevision: identity.revision, at: Date(), onErase: { commit.erased = true })
         } catch {
             HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            let outcome = Self.forgetFailure(error)
-            erased = outcome == .forgetIncomplete
-            host.postOutcome(outcome)
+            host.postOutcome(commit.erased ? .forgetIncomplete : .forgetRefused)
         }
-        if erased { state.path.removeAll { $0 == route } }
+        if commit.erased { state.path.removeAll { $0 == route } }
         await reload()
-    }
-
-    /// The store cleans its files after the erasure is committed, so only that failure leaves the record gone.
-    static func forgetFailure(_ error: any Error) -> NoticeCatalog.LibraryOutcome {
-        error as? StoreError == .checkpointIncomplete ? .forgetIncomplete : .forgetRefused
     }
 
     func registerGraphIdentityUndo(changeSetID: String, name: String) {

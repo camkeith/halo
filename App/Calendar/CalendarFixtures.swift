@@ -2,6 +2,7 @@
     import AppKit
     import Foundation
     import HaloCore
+    import HaloData
     import HaloPlatform
     import HaloUI
     import SwiftUI
@@ -508,6 +509,21 @@
             Event(fields: fields("brunch", "Brunch with the Parks", calendar: "family", start: at(6, 11), minutes: 90)),
         ]
 
+        /// The finished standup, recorded with two notes that link to it, and the design review recording now.
+        static let eventLinks: [String: CalendarEventLinks] = [
+            "standup": CalendarEventLinks(
+                meetings: [
+                    .init(id: "meeting-standup", startedAt: at(7, 9, 31), state: .done, durationMs: 14 * 60_000)
+                ],
+                notes: [
+                    .init(id: "note-followups", title: "Standup follow-ups"),
+                    .init(id: "note-launch", title: "Launch plan with Jon"),
+                ]),
+            // Joined early, and it has a call link: Join and Open Meeting side by side.
+            "customer-call": CalendarEventLinks(
+                meetings: [.init(id: "meeting-call", startedAt: at(7, 14, 17), state: .recording, durationMs: nil)]),
+        ]
+
         static let longNotes = """
             Agenda
             1. What we heard in twelve interviews about switching calendars.
@@ -572,6 +588,8 @@
             var increaseContrast = false
             /// Copy in a dictation popover confirms without writing the pasteboard (`calendar-popover-dictation-copied`).
             var confirmsCopy = false
+            /// What Halo kept from an event, by the event's id (add-small-requests D1).
+            var eventLinks: [String: CalendarEventLinks] = [:]
         }
 
         private static var retained: [ObjectIdentifier: (MainWindowController, CalendarSection)] = [:]
@@ -608,6 +626,8 @@
                 accessibility: { [contrast = options.increaseContrast] in
                     CalendarAccessibility(reduceMotion: false, increaseContrast: contrast)
                 })
+            let eventLinks = options.eventLinks
+            model.readEventLinks = { eventLinks[$0.key.itemID] ?? CalendarEventLinks() }
             let listening = options.listening
             let router = CalendarDefaultRouter(workspace: CalendarFixtureWorkspace(), library: library)
             let section = CalendarSection(

@@ -126,7 +126,7 @@ public struct MeetingsSettingsView: View {
                 LabeledContent(S.shortcutTitle) { recorder() }
                 Toggle(isOn: binding(state.askWhenCallStarts, actions.setAskWhenCallStarts)) {
                     Text(S.askTitle)
-                    Text(S.askFooter)
+                    Text(S.askFooter).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
                 Toggle(S.silenceTitle, isOn: binding(state.autoStopSilence, actions.setAutoStopSilence))
                 // The footnote and its Download share one row, so the button never sits alone.
