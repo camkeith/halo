@@ -26,3 +26,8 @@
 - [x] 4.0 Keep a cold Qwen4 prefill step as short as a warm one before the model is offered (design.md, Risks). Verify: `latency.py` with the file cache dropped. Done in update-model-picks D2, on a busy Mac with four paired runs.
 - [x] 4.1 Run `make catalog` on this engine once the engine changes have settled. Verify: `make lint`.
 - [ ] 4.2 Move to the first mlx-swift-lm release that contains `qwen4_moe`. Verify: the gate.
+- [ ] 4.3 Find out why one dictation hold waited 1,452 ms for the model service. It was the longest of 80 Ask holds in the first Qwen4 4-bit run; three more runs stayed at 342 ms or less. No GPU step started during a hold, so by the code a key press does not wait that long for the GPU (read, not measured). Two candidates, neither proven:
+  - Cold table rows: `prepare` reads up to 24,576 pages for a 512-token step without a break, and other builds ran on the Mac at that time.
+  - Shaders compiled at first use: past 2,048 tokens Qwen4 switches to sparse attention, and the warm-up ends at 512 tokens. Against it: Qwen4 had already run under the same app id, and macOS keeps compiled shaders per app id.
+
+  Verify: log the time of each `prepare` and each step in two runs of about 3 minutes, one with the table out of the file cache and one under a new app id. If it is the shaders, a warm-up past 2,048 tokens costs about 2 s more per load (estimate).
