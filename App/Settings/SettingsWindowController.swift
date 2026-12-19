@@ -118,6 +118,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var recorder: @MainActor () -> AnyView
         var models: @MainActor () -> [MeetingModelRow]
         var download: @MainActor (String) -> Void
+        /// Why the main model writes no summaries; nil when it does.
+        var summaryNote: @MainActor () -> String?
     }
 
     struct Tab {
@@ -705,7 +707,9 @@ private struct MeetingsHost: View {
     var body: some View {
         let settings = sources.settings
         MeetingsSettingsView(
-            state: MeetingsPaneBuilder.state(settings: settings, calendar: live.calendar, models: sources.models()),
+            state: MeetingsPaneBuilder.state(
+                settings: settings, calendar: live.calendar, models: sources.models(),
+                summaryNote: sources.summaryNote()),
             actions: MeetingsSettingsActions(
                 setAskWhenCallStarts: { settings.askWhenCallStarts = $0 },
                 setAutoStopSilence: { settings.autoStopSilence = $0 },

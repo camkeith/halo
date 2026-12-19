@@ -66,3 +66,4 @@
 - [ ] 5.13 Refuse a speaker name that is a sentence. A false claim inside a name is shown as a task's owner.
 - [ ] 5.14 Check a topic with several sentences one sentence at a time, as openings are (D33). Of the recorded ones the checks drop 8 of 45 from Qwen4, 25 of 79 from the 9B and 3 of 4 from the 4B, and in all but one at least one sentence would have passed alone. Each newly shown sentence has to be read beside its transcript first.
 - [ ] 5.15 Notice a sentence that limits the one before it without a known word (D33): "The plant in Ohio closes. Management denies it." or "Interns excluded." If the second is refused, the first still shows alone.
+- [x] 5.16 Let only models that passed the summary test write summaries (D35). Verify: `MeetingSummarizerTests`, `LanguageModelCoordinatorTests` and `SettingsWindowTests` cover each language model, both sentences, a change of the main model while meetings wait, and launch.
