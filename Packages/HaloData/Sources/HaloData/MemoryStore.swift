@@ -189,7 +189,7 @@ enum MemoryStore {
                 SELECT ?, ordinal, kind, source_id, revision, block_id, start_utf16, end_utf16, observed_at, taint
                 FROM memory_source WHERE version_id = ?
                   AND (kind != 'ask' OR taint != 'first-party'
-                    OR EXISTS (SELECT 1 FROM ask_version WHERE id = source_id))
+                    OR EXISTS (SELECT 1 FROM agent_input_span WHERE version_id = memory_source.source_id))
                 """, arguments: [copy, original])
     }
 
@@ -235,7 +235,8 @@ enum MemoryStore {
             } else if try checked(String(text[place])) != words {
                 throw StoreError.invalidText
             }
-            sources += dictations(marks + (edited ?? []))
+            // A fact with words from outside has the message as its only evidence, so it goes when that is deleted.
+            if own { sources += dictations(marks + (edited ?? [])) } else { sources = [sources[0]] }
             return Provenance(
                 made: own ? (edited == nil ? .told : .typed) : .taken, taint: own ? .firstParty : .thirdParty,
                 sources: sources)

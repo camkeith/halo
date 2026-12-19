@@ -434,6 +434,17 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **Passages.** Search by meaning has its own room (1,000 tokens, 1,500 on 48 GB, and 12 or 16 passages in all). The room in D5 is taken from the whole list.
 - **Learned words** follow a dictation through `LearnedSources`. Memory's sources are handled at the same places, in the same transactions.
 
+**Settled while building the store (1.4 to 1.6):**
+
+- **Repeated words** are found with the search index, which ignores case and punctuation. A sentence without spaces (Chinese, Japanese, Thai) is compared as it is written.
+- **"All the main words"** needs at least two main words. One alone, such as "tea", would name half the library.
+- **A dictation that the journal cannot hand over yet** stops Forget after step 1 with an error. The next open finishes it.
+- **A title counts as made from a request** when it is exactly the title Halo makes from that message, or when it holds the words.
+- **A second memory from the same message** stays when the first is forgotten. Its message then reads "[forgotten]", so its history shows "You told Halo".
+- **A fact with words from outside, changed on the Save card,** has only the message as its source, so it goes when that chat is deleted.
+- **A chat that reaches the end of its keeping time** still hands its source to a copy that stays, or a later Forget could not find that copy.
+- **A redacted passage** also takes facts from that call whose exact passage is not known.
+
 ## Where the review was not followed to the letter
 
 - **Point 5, sources of a preference.** The review allows `typed` and `ask`. The trigger also allows a first-party `dictation`. Without that row, a preference told by voice would lose its link to the dictation when its chat is deleted, and Forget could no longer offer to erase it. Words selected from a dictation are still `taken`, and can only be a fact.

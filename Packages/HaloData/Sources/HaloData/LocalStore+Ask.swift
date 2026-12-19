@@ -249,12 +249,15 @@ extension LocalStore {
         }
     }
 
-    /// Bind meeting and indexed prompt inputs before inference, while the source revisions can still be checked.
+    /// Bind meeting and indexed prompt inputs, and the ids of every memory version in the prompt, before inference,
+    /// while the source revisions can still be checked.
     public func registerAskMeetingInputs(
-        replyID: String, sources: [AskSourceRecord], previousReplies: [AskReply]
+        replyID: String, sources: [AskSourceRecord], previousReplies: [AskReply], memories: [String] = []
     ) async throws {
         let meetings = sources.filter { $0.kind == "meeting" }
-        guard !meetings.isEmpty || !previousReplies.isEmpty || sources.contains(where: { $0.indexedCitation != nil })
+        guard
+            !meetings.isEmpty || !previousReplies.isEmpty || !memories.isEmpty
+                || sources.contains(where: { $0.indexedCitation != nil })
         else { return }
         try await exclusive {
             let session = self.vaultExportSession
@@ -274,6 +277,14 @@ extension LocalStore {
                         sql: "INSERT OR IGNORE INTO ask_reply_meeting_input VALUES (?, ?, ?)",
                         arguments: [replyID, source.itemID, source.meetingGeneration ?? 0])
                 }
+                for memory in memories {
+                    try db.execute(
+                        sql: """
+                            INSERT OR IGNORE INTO ask_reply_memory
+                            SELECT ?, id FROM memory WHERE id = ? AND expired_at IS NULL AND erasing IS NULL
+                            """, arguments: [replyID, memory])
+                    guard db.changesCount == 1 else { throw StoreError.conflict }
+                }
                 for previous in previousReplies {
                     guard previous.state.isFinal, !previous.text.isEmpty,
                         try Bool.fetchOne(
@@ -284,6 +295,7 @@ extension LocalStore {
                                 """, arguments: [previous.id, previous.text, previous.state.rawValue]) == true
                     else { throw StoreError.conflict }
                     try AskStore.copyMeetingInputs(db, from: previous.id, to: replyID)
+                    try AskStore.copyMemories(db, from: previous.id, to: replyID)
                     try AskRetrievalBindings.copyInputs(db, from: previous.id, to: replyID)
                 }
             }
@@ -543,7 +555,7 @@ extension LocalStore {
                         FROM ask_version version
                         JOIN ask_turn turn ON turn.id = version.turn_id
                         JOIN ask_conversation chat ON chat.id = turn.conversation_id
-                        WHERE chat.trashed_at IS NULL AND version.text != ''
+                        WHERE chat.trashed_at IS NULL AND version.text NOT IN ('', '\(MemoryEraser.forgotten)')
                     ), ranked AS (
                         SELECT *, ROW_NUMBER() OVER (
                             PARTITION BY text ORDER BY priority, sent_at DESC, position DESC
@@ -750,7 +762,7 @@ extension LocalStore {
             let (ids, paths) = try await self.write { db -> ([String], [String]) in
                 let ids = try String.fetchAll(
                     db, sql: "SELECT id FROM ask_conversation WHERE updated_at < ?", arguments: [cutoff])
-                return (ids, try AskStore.purge(db, conversationIDs: ids))
+                return (ids, try AskStore.purge(db, conversationIDs: ids, expiring: true))
             }
             if !ids.isEmpty || !paths.isEmpty { await self.finishCommittedAskPurge(paths) }
             return ids
@@ -1104,6 +1116,13 @@ enum AskStore {
                 """, arguments: [copy, original])
     }
 
+    /// A reply that had another as its history read the same memories.
+    static func copyMemories(_ db: Database, from original: String, to copy: String) throws {
+        try db.execute(
+            sql: "INSERT OR IGNORE INTO ask_reply_memory SELECT ?, version_id FROM ask_reply_memory WHERE reply_id = ?",
+            arguments: [copy, original])
+    }
+
     static let directoryName = "Attachments"
 
     static func blob(_ row: Row) -> AskBlob {
@@ -1234,6 +1253,7 @@ enum AskStore {
         case "meeting":
             (query, expected) = ("SELECT redaction_generation FROM meeting WHERE id = ?", source.meetingGeneration ?? 0)
         case "chat": (query, expected) = ("SELECT 1 FROM ask_conversation WHERE id = ?", 1)
+        case "memory": (query, expected) = ("SELECT 1 FROM memory WHERE id = ? AND erasing IS NULL", 1)
         default: return source
         }
         // A purge or redaction may have run before this source had a row.
@@ -1278,13 +1298,13 @@ enum AskStore {
             sql: """
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased)
+                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased, erased_for)
                 SELECT ?, ?, text,
                   CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
                   started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
                   model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items, evidence_dates,
                   CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END,
-                  meeting_inputs_erased
+                  meeting_inputs_erased, erased_for
                 FROM ask_reply WHERE id = ?
                 """,
             arguments: [copyID, toVersionID, branchedAt, replyID])
@@ -1299,6 +1319,7 @@ enum AskStore {
                 """,
             arguments: [copyID, replyID])
         try copyMeetingInputs(db, from: replyID, to: copyID)
+        try copyMemories(db, from: replyID, to: copyID)
         try AskRetrievalBindings.copyInputs(db, from: replyID, to: copyID)
         try AskRetrievalBindings.copyCitations(db, from: replyID, to: copyID)
     }
@@ -1306,7 +1327,15 @@ enum AskStore {
     /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references
     /// any more (rule 4). Returns those files' relative paths: the caller unlinks them after the commit and a full
     /// WAL truncate, because the wrapped keys must be gone from the database first.
-    static func purge(_ db: Database, conversationIDs: [String], requiringTrash: Bool = false) throws -> [String] {
+    /// Memory follows the chats as an erase, except one outside Trash that reached the end of its keeping time
+    /// (`expiring`).
+    static func purge(
+        _ db: Database, conversationIDs: [String], requiringTrash: Bool = false, expiring: Bool = false
+    ) throws -> [String] {
+        let kept = try expiring ? conversationIDs.filter { try activeConversation(db, id: $0) } : []
+        if !kept.isEmpty { try MemorySources.willRemove(db, .chats(conversationIDs), expiring: true) }
+        let erased = conversationIDs.filter { !kept.contains($0) }
+        if !erased.isEmpty { try MemorySources.willRemove(db, .chats(erased)) }
         let delete =
             requiringTrash
             ? "DELETE FROM ask_conversation WHERE id = ? AND trashed_at IS NOT NULL"

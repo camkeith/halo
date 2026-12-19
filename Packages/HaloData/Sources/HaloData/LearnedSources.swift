@@ -217,6 +217,7 @@ enum LearnedSources {
                 }
             }
         }
+        try MemorySources.willRemove(db, .dictations(erased))
         let touched = try objects(db, dictationIDs: erased)
         guard !touched.isEmpty else { return }
         for id in erased {

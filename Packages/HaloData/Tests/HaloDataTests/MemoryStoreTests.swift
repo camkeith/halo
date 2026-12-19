@@ -88,7 +88,7 @@ import Testing
             #expect(saved.map(\.words) == [pasted, words])
             #expect(saved.map(\.made) == [.taken, .typed])
             #expect(saved.map(\.taint) == [.thirdParty, .firstParty])
-            #expect(saved.allSatisfy { $0.sources.map(\.kind) == [.ask, .typed] })
+            #expect(saved.map { $0.sources.map(\.kind) } == [[.ask], [.ask, .typed]])
         }
     }
 

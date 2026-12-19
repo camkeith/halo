@@ -66,3 +66,86 @@ extension LocalStore {
 }
 
 func typed(_ words: String) -> [AskInputSpan] { [AskInputSpan(0..<words.utf16.count, .typed)] }
+
+extension LocalStore {
+    func stopForget(after step: Int?) {
+        afterForgetStep = step.map { stop in
+            { @Sendable step in if step == stop { throw StoreError.diskFull } }
+        }
+    }
+
+    /// Asks, then forgets as the owner would with the number just shown.
+    func forget(
+        _ id: String, version: String? = nil, eraseDictation: Bool = true,
+        onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
+    ) async throws {
+        let answers = try await memoryForgetQuestion(id: id, version: version).answers
+        try await forgetMemory(
+            id: id, version: version, eraseDictation: eraseDictation, expectedAnswers: answers, onCommit: onCommit)
+    }
+
+    /// The open version's id.
+    func openVersion(_ id: String) async throws -> String {
+        try requireValue(try await memories().first { $0.memoryID == id }).id
+    }
+
+    /// Adds a question whose finished answer read `memories`, after `parent` or in a new chat. `cites` quotes the words
+    /// in its source card.
+    @discardableResult
+    func answer(
+        _ text: String, reading memories: [String] = [], cites: String? = nil, after parent: AskVersion? = nil,
+        question: String = "Who leads it?"
+    ) async throws -> (version: AskVersion, replyID: String) {
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: question, sentAt: askEpoch, lookIn: askScope())
+        if let parent {
+            let chat = try await withDatabase { try AskStore.conversationID($0, versionID: parent.id) }
+            try await appendTurn(
+                conversationID: try requireValue(chat), parentVersionID: parent.id, version: version, attachments: [])
+        } else {
+            try await createConversation(firstVersion: version, attachments: [], at: askEpoch)
+        }
+        let reply = try await beginReply(versionID: version.id, at: askEpoch)
+        try await registerAskMeetingInputs(replyID: reply, sources: [], previousReplies: [], memories: memories)
+        let sources = cites.map {
+            [AskSourceRecord(number: 1, kind: "memory", itemID: memories.first ?? "", excerpt: $0, title: $0)]
+        }
+        try await finishReply(
+            id: reply, state: .done, text: text, modelID: nil, durationMs: 1, sources: sources ?? [], at: askEpoch)
+        return (version, reply)
+    }
+
+    func replyText(_ id: String) async throws -> String? {
+        try await withDatabase {
+            try String.fetchOne($0, sql: "SELECT text FROM ask_reply WHERE id = ?", arguments: [id])
+        }
+    }
+
+    func chat(of version: AskVersion) async throws -> String {
+        try requireValue(try await withDatabase { try AskStore.conversationID($0, versionID: version.id) })
+    }
+
+    func messageText(_ versionID: String) async throws -> String? {
+        try await withDatabase {
+            try String.fetchOne($0, sql: "SELECT text FROM ask_version WHERE id = ?", arguments: [versionID])
+        }
+    }
+}
+
+func memoryToken() -> String { "zebra" + UUID().uuidString.filter(\.isHexDigit).lowercased().prefix(16) }
+
+/// Where a token can still be read: a text column, a decrypted page of either database, or a file's bytes.
+func remains(of token: String, _ store: LocalStore, _ fixture: StoreFixture) async throws -> [String] {
+    var found: [String] = []
+    if let column = try await textHit(store, token: token) { found.append(column) }
+    let needle = Data(token.utf8)
+    if contains(needle, in: try await decryptedPages(store)) { found.append("page") }
+    if let journal = await store.dictationJournalDatabase {
+        let pages = try await journal.read { try Data.fetchAll($0, sql: "SELECT data FROM sqlite_dbpage") }
+        if contains(needle, in: pages) { found.append("journal page") }
+    }
+    for file in regularFiles(under: fixture.support) where try Data(contentsOf: file).range(of: needle) != nil {
+        found.append(file.lastPathComponent)
+    }
+    return found
+}

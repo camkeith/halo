@@ -191,6 +191,8 @@ public actor LocalStore {
     let beforeAskAttachmentDirectorySync: @Sendable (Int32) throws -> Void
     /// Tests only: inject a failure after a single-chat purge commits, before truncating the WAL.
     let beforeAskDeleteCheckpoint: @Sendable () throws -> Void
+    /// Tests stop a Forget after one of its steps.
+    var afterForgetStep: (@Sendable (Int) throws -> Void)?
     // The files and the live blob rows are the durable inputs for this sweep; open also reconstructs it.
     var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
@@ -1630,9 +1632,10 @@ public actor LocalStore {
 
     /// Deletes the dictations and their recording rows (the wrapped keys) inside the caller's transaction and returns
     /// the audio files to unlink after the full truncate. The replacement log cascades; the delete trigger tombstones
-    /// their change sets. What a dictation taught goes with it only when it was in Trash (`LearnedSources`).
-    static func deleteDictationRows(_ db: Database, ids: [String]) throws -> [String] {
-        try LearnedSources.willDelete(db, dictationIDs: ids, erasing: false, at: StoreTime.string(from: Date()))
+    /// their change sets. What a dictation taught goes with it only when it was in Trash or is `erasing`
+    /// (`LearnedSources`).
+    static func deleteDictationRows(_ db: Database, ids: [String], erasing: Bool = false) throws -> [String] {
+        try LearnedSources.willDelete(db, dictationIDs: ids, erasing: erasing, at: StoreTime.string(from: Date()))
         var paths: [String] = []
         var start = 0
         while start < ids.count {
@@ -2232,6 +2235,7 @@ public actor LocalStore {
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
         HaloLog.store.notice("\(recovery, privacy: .public)")
         let meetingRecoveryBatch = try await recoverMeetingsNow()
+        try await finishForgettingNow()
         try await retainNow(at: Date())
         _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()

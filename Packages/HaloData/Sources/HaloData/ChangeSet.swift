@@ -417,6 +417,7 @@ enum ChangeJournal {
 
     static func purgeNotes(_ db: Database, noteIDs: [String], handlers: [any DerivedDataHandler]) throws {
         guard !noteIDs.isEmpty else { return }
+        try MemorySources.willRemove(db, .notes(noteIDs))
         let doomed = Set(noteIDs)
         var touchedAttachments = Set<String>()
         let hasSourceOccurrences = try db.tableExists("source_occurrence")
@@ -449,6 +450,7 @@ enum ChangeJournal {
             try String.fetchAll(db, sql: "SELECT id FROM note_version WHERE note_id = ?", arguments: [noteID]))
         let removed = before.filter { !remaining.contains($0) }
         try tombstoneRemovedVersions(db, versionIDs: removed)
+        try MemorySources.dropPlaces(db)
     }
 
     private static func walk(
