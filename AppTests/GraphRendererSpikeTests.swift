@@ -41,8 +41,7 @@
             #expect(!GraphRendererSpikeActivity(visible: false, active: true, dirty: true).wantsFrame)
         }
 
-        @Test func debugFixtureDoesNotEnableTheShippingRoute() {
-            #expect(!LibrarySectionRegistry.shipping.visibleSections.contains(.graph))
+        @Test func debugFixtureShowsOnlyItsOwnGraph() {
             #expect(GraphRendererSpikeFixture.state.destination == .section(.graph))
             #expect(GraphRendererSpikeFixture.state.registry.visibleSections == [.graph])
             #expect(GraphRendererSpikeFixture.requestedCount(["Halo", "-HaloGraphRendererSpike", "20000"]) == 20_000)

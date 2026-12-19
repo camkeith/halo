@@ -500,6 +500,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 to: GraphFit(candidate.scene.positions, size: size), in: size)
         }
         renderer = candidate
+        rows = candidate.scene.strata?.rows(of: candidate.scene.nodes) ?? []
         movedPositions.removeAll()
         viewport = nil
         atlas = nil
@@ -540,6 +541,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     fileprivate var hasPreview: () -> Bool = { false }
     private var edgeTask: Task<Void, Never>?
     private var caption: CALayer?
+    /// Strata's months, drawn at the leading edge of each row.
+    private var rows: [(band: GraphLayout.Band, node: Int)]
+    private(set) var rowLabels: [CATextLayer] = []
     private var tracking: NSTrackingArea?
     private var hover: Int? {
         didSet { if hover != oldValue { invalidateFrame() } }
@@ -558,6 +562,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         self.pinnedIDs = pinnedIDs
         self.commitWebPin = commitWebPin
         self.renderer = renderer
+        rows = renderer.scene.strata?.rows(of: renderer.scene.nodes) ?? []
         self.admission = admission
         self.isCurrent = isCurrent
         self.select = select
@@ -606,6 +611,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         pinnedIDs.removeAll()
         movedPositions.removeAll()
         elements.removeAll()
+        for label in rowLabels { label.removeFromSuperlayer() }
+        rowLabels.removeAll()
+        rows.removeAll()
         surface?.isHidden = true
         surface?.removeFromSuperlayer()
         surface = nil
@@ -868,6 +876,50 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 showEdge(hit, at: point)
             } catch { return }
         }
+    }
+
+    /// Names the months of the rows on screen. A row too close to the last named one keeps its place unnamed.
+    private func drawRowLabels(in viewport: GraphCanvasViewport) {
+        guard let layer, !rows.isEmpty || !rowLabels.isEmpty else { return }
+        let height: CGFloat = 18
+        var bottom = -CGFloat.infinity
+        var used = 0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for row in rows {
+            // Above the row and its item names, or below them for a row at the top edge.
+            let line = viewport.point(at: row.node).y
+            let y = line >= 44 ? line - 44 : line + 26
+            guard line >= 0, y >= bottom, y + height <= bounds.maxY else { continue }
+            bottom = y + height
+            if used == rowLabels.count {
+                let label = CATextLayer()
+                label.truncationMode = .end
+                layer.addSublayer(label)
+                rowLabels.append(label)
+            }
+            let label = rowLabels[used]
+            used += 1
+            let title =
+                switch row.band {
+                case .month(let date): date.formatted(.dateTime.month(.wide).year())
+                case .undated: String(localized: "No date")
+                }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                label.string = NSAttributedString(
+                    string: title,
+                    attributes: [
+                        .font: NSFont.preferredFont(forTextStyle: .subheadline, options: [:]),
+                        .foregroundColor: NSColor(HaloTokens.Color.ink2.color),
+                    ])
+            }
+            label.contentsScale = window?.backingScaleFactor ?? 1
+            label.frame = convertToLayer(
+                CGRect(x: HaloTokens.Spacing.lg, y: y, width: max(0, bounds.width - 32), height: height))
+        }
+        for label in rowLabels[used...] { label.removeFromSuperlayer() }
+        rowLabels.removeSubrange(used...)
     }
 
     private func showEdge(_ hit: GraphCanvasViewport.EdgeHit, at point: CGPoint) {
@@ -1143,6 +1195,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                         atlas = labels
                         presentedLabels = count
                         viewport = hitMap
+                        drawRowLabels(in: hitMap)
                         if sequence == submittedFrames {
                             presentedRevision = version
                             if let preview {

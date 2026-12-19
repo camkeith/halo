@@ -178,8 +178,6 @@ public struct MainWindowView: View {
             } else {
                 Ground()
             }
-        case .graphInboxEvidence(let id):
-            if let owned = ownerView(.graphInboxEvidence(id)) { owned } else { Ground() }
         case .graphIdentity(let id):
             if let owned = ownerView(.graphIdentity(id)) { owned } else { Ground() }
         case .localGraph(let local):

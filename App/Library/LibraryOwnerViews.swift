@@ -9,9 +9,9 @@ import SwiftUI
 /// `add-meeting-capture` owns the meeting item view (its page, D16) once the library opens meetings; the Meetings
 /// section root is the library's own list.
 enum LibraryOwnerViews {
-    /// A window with no library (a test host's own launch) has no Ask, which needs the library for its chats.
+    /// A window with no library (a test host's own launch) has no section that reads one through its owner.
     nonisolated static let liveRegistry = LibrarySectionRegistry(
-        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
+        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask, .people, .graph, .inbox, .sources]))
 
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`: Dictations
     /// (add-dictation-history) and Calendar (add-calendar-views D2).
@@ -61,32 +61,32 @@ enum LibraryOwnerViews {
                     })
             case .section(.graph):
                 guard let graphStore, let graph, let library else { return nil }
-                return protected(graphStore, ref: ref) {
+                return protected(graphStore, ref: ref, admission: graphAdmission) {
                     GraphSectionRoot(
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
                         admission: graphAdmission, calendarSource: calendarSource)
                 }
             case .localGraph(let local):
                 guard let graphStore, let graph, let library else { return nil }
-                return protected(graphStore, ref: ref) {
+                return protected(graphStore, ref: ref, admission: graphAdmission) {
                     GraphSectionRoot(
                         library: library, store: graphStore, reader: graph, settings: graphSettings,
                         admission: graphAdmission, local: local, calendarSource: calendarSource)
                 }
-            case .section(.inbox), .graphInboxEvidence:
+            case .section(.inbox):
                 guard let graphStore, let library, library.state.ownedSections.contains(.inbox) else { return nil }
-                let evidenceID: String? = if case .graphInboxEvidence(let id) = ref { id } else { nil }
-                return protected(graphStore, ref: ref) {
-                    GraphInboxView(store: graphStore, library: library, evidenceID: evidenceID)
+                return protected(graphStore, ref: ref, admission: graphAdmission) {
+                    GraphInboxView(store: graphStore, library: library, admission: graphAdmission)
                 }
             case .section(.people):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
-                return protected(graphStore, ref: ref) {
-                    GraphOwnerDirectoryRoot(store: graphStore, library: library, contactsSource: contactsSource)
+                return protected(graphStore, ref: ref, admission: graphAdmission) {
+                    GraphOwnerDirectoryRoot(
+                        store: graphStore, library: library, admission: graphAdmission, contactsSource: contactsSource)
                 }
             case .graphIdentity(let id):
                 guard let graphStore, let library, library.state.ownedSections.contains(.people) else { return nil }
-                return protected(graphStore, ref: ref) {
+                return protected(graphStore, ref: ref, admission: graphAdmission) {
                     GraphOwnerIdentityView(id: id, store: graphStore, library: library, settings: graphSettings) {
                         time in
                         graphInspector(.person(id), time)
@@ -96,12 +96,12 @@ enum LibraryOwnerViews {
                 guard let graphStore, let library,
                     !library.state.ownedSections.isDisjoint(with: [.people, .graph])
                 else { return nil }
-                return protected(graphStore, ref: ref) {
+                return protected(graphStore, ref: ref, admission: graphAdmission) {
                     GraphCitedSourceRoot(store: graphStore, evidenceID: evidenceID, scope: scope, time: time)
                 }
             case .localGraphCitation(let citation):
                 guard let graphStore, let graph, let library else { return nil }
-                return protected(graphStore, ref: ref) {
+                return protected(graphStore, ref: ref, admission: graphAdmission) {
                     GraphCitedSourceRoot(
                         store: graphStore, evidenceID: citation.evidenceID, scope: citation.scope, time: citation.time,
                         local: .init(
@@ -147,9 +147,14 @@ enum LibraryOwnerViews {
     }
 
     private static func protected<Content: View>(
-        _ store: LocalStore, ref: LibraryItemRef, @ViewBuilder content: @escaping () -> Content
+        _ store: LocalStore, ref: LibraryItemRef, admission: GraphCanvasAdmission?,
+        @ViewBuilder content: @escaping () -> Content
     ) -> AnyView {
-        AnyView(GraphProtectedPresentation(fence: store.graphPresentationFence) { AnyView(content()) }.id(ref))
+        AnyView(
+            GraphProtectedPresentation(fence: store.graphPresentationFence) {
+                AnyView(content().environment(\.graphAdmission, admission))
+            }
+            .id(ref))
     }
 
     /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store.

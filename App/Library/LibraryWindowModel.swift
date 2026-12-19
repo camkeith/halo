@@ -100,6 +100,9 @@ final class LibraryWindowModel {
     /// A VoiceOver announcement; tests record it.
     @ObservationIgnored var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
 
+    /// Reads up to this many blocks for names now, because a page is waiting for them (add-knowledge-graph D17).
+    @ObservationIgnored var readNames: @MainActor (Int) -> Void = { _ in }
+
     @ObservationIgnored private let store: LocalStore?
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
@@ -1268,6 +1271,27 @@ final class LibraryWindowModel {
         var recorded: [String] = []
         var failure: NoticeCatalog.LibraryOutcome.UndoFailure?
         var kept = false
+    }
+
+    /// Opens the note or meeting behind a graph node. Back returns to the page it was opened from.
+    func openGraphSource(_ nodeKey: String) {
+        let parts = nodeKey.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let kind = ItemKind(rawValue: parts[0]), kind == .note || kind == .meeting else {
+            return
+        }
+        state.open(.item(kind, parts[1]))
+    }
+
+    /// Erases a person or company after its confirmation. This is not undoable.
+    func forgetGraphIdentity(_ identity: GraphOwnerIdentity) {
+        let route = LibraryRoute.graphIdentity(identity.id)
+        guard state.registry.shipped.contains(.people), state.path.last == route else { return }
+        state.path.removeLast()
+        write(nil) { store, now in
+            try await store.forgetGraphIdentity(
+                id: identity.id, expectedRevision: identity.revision, at: now)
+            return []
+        }
     }
 
     func registerGraphIdentityUndo(changeSetID: String, name: String) {

@@ -13,7 +13,24 @@ final class GraphWindowSettings {
             if layout != oldValue { layoutID = UUID() }
         }
     }
+    /// Strata and Web were picked by a person or a saved view, not by `suggestLayout`.
+    var layoutChosen = false
     var asOf: Date?
+
+    /// Strata stacks months. While everything happened in one month it is a single line, so Web opens first.
+    func suggestLayout(for snapshot: GraphSnapshot, calendar: Calendar) {
+        guard !layoutChosen, layout == .strata, let first = snapshot.proofs.first?.observedAt,
+            let month = calendar.dateInterval(of: .month, for: first),
+            snapshot.proofs.allSatisfy({ $0.observedAt >= month.start && $0.observedAt < month.end })
+        else { return }
+        layout = .web
+    }
+
+    #if DEBUG
+        /// The newest window's settings, for `make snapshots`.
+        static weak var latest: GraphWindowSettings?
+        init() { Self.latest = self }
+    #endif
     var localDates: [UUID: GraphTimeFilter] = [:]
 
     func time(for local: LocalGraphRoute, lensRange: DateInterval?) -> GraphTimeFilter {
@@ -148,7 +165,15 @@ struct GraphSectionRoot: View {
                         .disabled(draft.map { isCurrent($0.presentationID) } ?? false)
                     }
                     if admission != nil {
-                        Picker("Graph layout", selection: $settings.layout) {
+                        Picker(
+                            "Graph layout",
+                            selection: Binding(
+                                get: { settings.layout },
+                                set: {
+                                    settings.layoutChosen = true
+                                    settings.layout = $0
+                                })
+                        ) {
                             Text("Strata").tag(GraphCanvasScene.Layout.strata)
                             Text("Web").tag(GraphCanvasScene.Layout.web)
                         }
@@ -219,7 +244,12 @@ struct GraphSectionRoot: View {
                 .id(session.id)
             }
         }
-        .onChange(of: playID) { _, _ in playback = nil }
+        .onChange(of: playID, initial: true) { _, id in
+            playback = nil
+            if id != nil, case .ready(let result) = phase {
+                settings.suggestLayout(for: result.snapshot, calendar: library.state.calendar)
+            }
+        }
         .onChange(of: settings.layoutID) { _, _ in playback = nil }
         .task(id: Attempt(request: request, available: available, retry: retry)) {
             if available { await model.observe(request) } else { model.clear() }
@@ -246,6 +276,7 @@ struct GraphSectionRoot: View {
         draft = nil
         selectedID = nil
         settings.asOf = view.asOf
+        settings.layoutChosen = true
         settings.layout = view.layout == .web ? .web : .strata
         settings.showsCanvas = view.mode == .canvas
         library.state.lens = view.lens
@@ -292,8 +323,16 @@ struct GraphSectionRoot: View {
                 title: "Couldn’t load Graph", sentence: "Try reading the connections again.", actionTitle: "Try Again",
                 action: { retry += 1 })
         case .ready(let result):
-            if result.nodes.isEmpty {
-                EmptyStateView(title: "No matching connections", sentence: "Change the Graph dates or search.")
+            if result.nodes.isEmpty, local == nil,
+                request
+                    == GraphSectionModel.Request(reviewing: library.state)
+                    .with(calendarAccess: request.calendarAccess)
+            {
+                GraphStartView(store: store, library: library, admission: admission)
+            } else if result.nodes.isEmpty {
+                EmptyStateView(
+                    title: "No matching connections", sentence: "Change the Graph dates or search.",
+                    actionTitle: time == .during(nil) ? nil : "Show All Time", action: { apply(.during(nil)) })
             } else {
                 let layoutID = settings.layoutID
                 let selection = Binding(
@@ -318,7 +357,8 @@ struct GraphSectionRoot: View {
                     }
                     .id(layoutID)
                     .id(result.presentationID)
-                    .frame(minWidth: 200, idealWidth: 320)
+                    .frame(minWidth: 240, maxWidth: .infinity)
+                    .layoutPriority(1)
                     ScrollView {
                         if let selectedID = selection.wrappedValue, let local {
                             GraphLocalConnections(result: result, selectedID: selectedID, local: local, depth: depth) {
@@ -352,10 +392,61 @@ struct GraphSectionRoot: View {
                                 .padding(HaloTokens.Spacing.lg)
                         }
                     }
-                    .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 240, idealWidth: 300, maxWidth: 380, maxHeight: .infinity)
                 }
             }
         }
+    }
+}
+
+/// A library without connections: what fills the Graph, and the names that can start it.
+@MainActor
+private struct GraphStartView: View {
+    let store: LocalStore
+    let library: LibraryWindowModel
+    let admission: GraphCanvasAdmission?
+
+    @Environment(\.graphPresentationAccess) private var access
+    @State private var review = GraphReviewModel()
+
+    private var isCurrent: Bool {
+        access?.isCurrent != false && library.state.section == .graph && library.state.path.isEmpty
+            && library.state.load == .ready
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                    Text("No connections yet")
+                        .haloTextStyle(HaloTokens.Typography.titleEmpty)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(
+                        "Halo connects people and companies to the notes and finished meetings that mention them, and notes to the notes they link. Dictations stay out."
+                    )
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    if library.state.ownedSections.contains(.people) {
+                        Button("Open People") { if isCurrent { library.state.select(.section(.people)) } }
+                            .buttonStyle(HaloButtonStyle(.secondary))
+                            .padding(.top, HaloTokens.Spacing.sm)
+                    }
+                }
+                if let failure = review.actionFailure {
+                    Text(failure).foregroundStyle(HaloTokens.Color.error.color)
+                }
+                GraphNameSuggestionsView(
+                    model: review, store: store, library: library, limit: 5, isCurrent: { isCurrent })
+                if review.suggestions.isEmpty, review.reading {
+                    Text("Reading your notes and meetings for names…")
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                }
+            }
+            .padding(HaloTokens.Spacing.xl2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task { await review.observe(.init(reviewing: library.state), in: store, admission: admission) }
+        .task(id: review.reading) { await review.keepReading(store, wake: library.readNames) }
     }
 }
 
@@ -374,6 +465,12 @@ final class GraphSectionModel {
         var depth: GraphLocalRank.Depth = .one
         var exclusions: Set<String> = []
         var calendarAccess: GraphCalendarSourceAccess? = nil
+
+        func with(calendarAccess: GraphCalendarSourceAccess?) -> Self {
+            var copy = self
+            copy.calendarAccess = calendarAccess
+            return copy
+        }
 
         var allowsCalendar: Bool {
             query.isEmpty && tagPaths.isEmpty && folderID == nil && focus == nil && exclusions.isEmpty
@@ -443,6 +540,8 @@ final class GraphSectionModel {
     private static let routes = NSHashTable<GraphSectionModel>.weakObjects()
     private var peers: [GraphSectionModel] { Self.routes.allObjects.filter { $0.store === store } }
     @ObservationIgnored private var foregroundReads = 0
+    /// A graph is being read or saved somewhere. Reading names for a waiting page would make it start over.
+    static var isReading: Bool { routes.allObjects.contains { $0.foregroundReads > 0 || $0.writing } }
     @ObservationIgnored private var writing = false
     @ObservationIgnored private var restored = Set<GraphCanvasScene.Layout>()
 
@@ -709,7 +808,8 @@ final class GraphSectionModel {
                 previous = nil
                 webPins.removeAll()
                 webPositions.removeAll()
-                phase = .loading
+                // An empty Graph has nothing to withdraw. Keep it still while names are being read.
+                if case .ready(let current) = phase, current.nodes.isEmpty {} else { phase = .loading }
                 let result = await load(request)
                 guard observation == id, !Task.isCancelled else { return }
                 if let candidate, case .ready(let content) = result,

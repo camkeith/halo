@@ -22,6 +22,8 @@ final class GraphPresentationAccess {
 
 extension EnvironmentValues {
     @Entry var graphPresentationAccess: GraphPresentationAccess?
+    /// Holds People and Inbox reads while a dictation is being finished, as the canvas holds its own.
+    @Entry var graphAdmission: GraphCanvasAdmission?
 }
 
 /// The store can revoke the native subtree synchronously, independently of SwiftUI reconciliation.

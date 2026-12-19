@@ -9,28 +9,20 @@ import Testing
 @testable import Halo
 
 @Suite(.serialized) @MainActor struct GraphLibraryRouteTests {
-    @Test func inboxEvidenceStaysInTheInboxAndRequiresItsOwner() {
-        let registry = LibrarySectionRegistry(
-            shipped: LibrarySectionRegistry.shipping.shipped.union([.inbox, .people]))
-        var state = LibraryWindowState(
-            registry: registry, destination: .section(.inbox), ownedSections: [.inbox, .people])
-        let route = LibraryRoute.graphInboxEvidence("current-review")
-        state.open(route)
-        state.open(.graphInboxEvidence("another-review"))
-        #expect(state.destination == .section(.inbox))
-        #expect(state.path == [route])
-        state.back()
-        #expect(state.path.isEmpty)
-        state.open(.graphIdentity("candidate"))
-        #expect(state.destination == .section(.people))
-        #expect(state.path == [.graphIdentity("candidate")])
-        state.open(route)
-        #expect(state.path == [.graphIdentity("candidate")])
-
-        var unowned = LibraryWindowState(registry: registry, destination: .section(.inbox))
-        unowned.open(route)
-        #expect(unowned.path.isEmpty)
-        #expect(!LibrarySectionRegistry.shipping.shipped.contains(.inbox))
+    @Test func anInboxSourceOpensOverTheInboxAndAPersonOpensInPeople() {
+        let library = LibraryWindowModel(store: nil, registry: .shipping, defaults: LibraryTestStore.defaults())
+        library.state.ownedSections = [.inbox, .people]
+        library.state.select(.section(.inbox))
+        library.openGraphSource("person:1")
+        #expect(library.state.path.isEmpty)
+        library.openGraphSource("note:one")
+        #expect(library.state.destination == .section(.inbox) && library.state.path == [.item(.note, "one")])
+        library.state.back()
+        #expect(library.state.destination == .section(.inbox) && library.state.path.isEmpty)
+        library.openGraphSource("meeting:two")
+        #expect(library.state.path == [.item(.meeting, "two")])
+        library.state.open(.graphIdentity("candidate"))
+        #expect(library.state.destination == .section(.people))
     }
 
     @Test func localGraphKeepsTheExactItemAndBackRestoresTheOrigin() {
