@@ -233,6 +233,35 @@ import Testing
         _ = await summary.result
     }
 
+    /// The same for a check of a new model, also while no main model is loaded.
+    @Test(arguments: [(1_000_000_000 as Int64, 1), (3_750_000_000, 2)])
+    func aWaitingCheckDoesNotKeepUnloadingTheSearchModel(free: Int64, loads: Int) async throws {
+        let clock = ManualClock()
+        let h = try await Harness(gibibytes: 16, clock: clock)
+        let small = fakeSpec("small-embedder", bytes: 100_000_000)
+        func embed() async throws {
+            _ = try await h.manager.embed(
+                EmbeddingRequest(spec: small, texts: ["p"], purpose: .passage, dimensions: 4))
+        }
+        h.memory.free.withLock { $0 = 4_000_000_000 }
+        try await embed()
+        h.memory.free.withLock { $0 = free }
+        let manager = h.manager
+        let spec = fakeSpec("checked", bytes: 2_700_000_000)
+        let check = Task { try await manager.quickCheck(spec) }
+        await eventually { clock.sleeperCount > 0 }
+        h.memory.free.withLock { $0 = max($0, 1_300_000_000) }
+        for _ in 0..<5 {
+            try await embed()
+            clock.advance(by: .seconds(1))
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(h.loader.loads.withLock { $0.filter { $0 == small.id }.count } == loads)
+        #expect(!h.loader.loads.withLock { $0.contains(spec.id) })
+        check.cancel()
+        _ = await check.result
+    }
+
     /// Word search answers at once instead of after a wait for memory that a question cannot use.
     @Test func aQuestionDoesNotWaitForMemory() async throws {
         let clock = ManualClock()

@@ -1082,12 +1082,20 @@ public actor ModelManager {
         if let main, main.spec == spec { return main }
         if let second, second.spec == spec { return second }
         let needed = predictedBytes(spec, context: 0)
+        var evicted = false
         while true {
             try Task.checkCancellation()
             let free = env.memory.freeBytes()
             let memoryBytes = env.memory.memoryBytes
             let fits = Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: memoryBytes)
-            if !fits, await evictEmbedder() { continue }
+            // As in `admit`: only when it makes room, and once, or indexing loads it again at every poll.
+            if !fits, !evicted,
+                Admission.admits(freeBytes: free + embedderBytes, peakBytes: needed, memoryBytes: memoryBytes),
+                await evictEmbedder()
+            {
+                evicted = true
+                continue
+            }
             if main == nil, second == nil {
                 if fits { break }
                 try await waitWithoutToken(Self.memoryPoll, id: id)
