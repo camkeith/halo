@@ -199,30 +199,6 @@ public struct AskReplyView: View {
     public var body: some View { version.id(version.reply.versionID) }
 }
 
-/// The system's disclosure arrow ignores every color setting: pale gray in light, white in dark. This one takes the
-/// line's own ink. SwiftUI still gives VoiceOver the disclosure role and its state.
-private struct AskWorkDisclosureStyle: DisclosureGroupStyle {
-    let appearance: AskAppearance
-
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading) {
-            Button {
-                withAnimation(appearance.animation(HaloTokens.Motion.quick)) { configuration.isExpanded.toggle() }
-            } label: {
-                HStack(spacing: HaloTokens.Spacing.xs) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
-                    configuration.label
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            if configuration.isExpanded { configuration.content }
-        }
-    }
-}
-
 private struct VersionReplyView: View {
     let reply: AskReplyInput
     let appearance: AskAppearance
@@ -265,7 +241,9 @@ private struct VersionReplyView: View {
                 ForEach(reply.evidence.indices, id: \.self) { Text(reply.evidence[$0]) }
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
             }
-            .disclosureGroupStyle(AskWorkDisclosureStyle(appearance: appearance))
+            .disclosureGroupStyle(
+                HaloDisclosureStyle(ink: HaloTokens.Color.ink3, reduceMotion: appearance.reduceMotion)
+            )
             .askRowFocus(fills: true).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink3.color)
             if reply.canCancelWait {
                 let title = AskReplyRecovery.cancelWait.title
