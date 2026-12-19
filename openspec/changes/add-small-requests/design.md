@@ -54,3 +54,5 @@ With Increase Contrast on, the bar gains a 1 pt `border` edge on every material.
 ## D6. The small-bug sweep
 
 See `sweep.md` for each entry of the December 7 list, what it is now and why.
+
+**The toolbar query's color.** SwiftUI gives the unfocused search field a string with a fixed color, so a query set by Halo (a search from the command palette) turned unreadable when the Mac changed appearance. The main window now resolves that color again on the change. A new window and a focused field were never affected.

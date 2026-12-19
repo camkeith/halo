@@ -15,6 +15,7 @@ import SwiftUI
     }
 
     let toastPresentation = Presentation()
+    var appearanceObservation: NSKeyValueObservation?
 
     func contentWithToast<Content: View>(_ content: Content, isSelected: @escaping () -> Bool = { true }) -> some View {
         ToastWindowContent(content: content, presentation: toastPresentation, isSelected: isSelected)

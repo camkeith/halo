@@ -722,7 +722,26 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         window.setContentSize(
             NSSize(width: HaloTokens.Layout.mainWindowWidthIdeal, height: HaloTokens.Layout.mainWindowHeightIdeal)
         )
+        window.appearanceObservation = window.observe(\.effectiveAppearance) { window, _ in
+            MainActor.assumeIsolated { recolorSearch(in: window) }
+        }
         return window
+    }
+
+    /// SwiftUI fills the unfocused search field with a string that holds the color of the appearance it was set in, so
+    /// after a switch the query was near black on dark or white on light. This resolves the color again, as SwiftUI
+    /// does, because the toolbar draws a dynamic color fainter.
+    private static func recolorSearch(in window: NSWindow) {
+        guard let field = OnboardingWindowController.searchField(in: window.contentView?.superview),
+            field.currentEditor() == nil
+        else { return }
+        let query = NSMutableAttributedString(attributedString: field.attributedStringValue)
+        // The window's: the field's own follows later.
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            guard let color = NSColor(cgColor: NSColor.controlTextColor.cgColor) else { return }
+            query.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: query.length))
+        }
+        field.attributedStringValue = query
     }
 }
 
