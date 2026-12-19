@@ -40,7 +40,8 @@ public enum CalibrationAligner {
         let base: String
         let key: String
         let baseKey: String
-        /// The symbols written on it, such as the "++" of "C++", and the token with them.
+        /// Its symbols, such as the "++" of "C++" or the "&" after "Johnson" in "Johnson & Johnson", and the token
+        /// with them.
         let marks: String
         let marked: String
 
@@ -50,7 +51,13 @@ public enum CalibrationAligner {
             base = String(source[token.base])
             key = TermFold.key(text)
             baseKey = TermFold.key(base)
-            let after = source[range.upperBound...].prefix(while: CalibrationRules.isMark)
+            var after = source[range.upperBound...].prefix(while: CalibrationRules.isMark)
+            if after.isEmpty {
+                // Symbols standing alone belong to the word before them; "@halo" keeps its own.
+                let alone = source[range.upperBound...].drop(while: \.isWhitespace).prefix(
+                    while: CalibrationRules.isMark)
+                if source[alone.endIndex...].first?.isWhitespace ?? true { after = alone }
+            }
             var before = source[..<range.lowerBound].reversed().prefix(while: CalibrationRules.isMark).count
             let start = source.index(range.lowerBound, offsetBy: -before)
             // Symbols between two tokens ("AT&T") belong to the first one.

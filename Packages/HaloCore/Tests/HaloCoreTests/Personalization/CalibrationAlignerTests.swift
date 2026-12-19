@@ -147,6 +147,17 @@ import Testing
         #expect(heard("Yahoo!", "Yahoo") == .right)
     }
 
+    /// A symbol with spaces around it counts like one written on a word.
+    @Test func standaloneSymbolsCount() {
+        #expect(heard("Johnson & Johnson", "Johnson & Johnson") == .right)
+        #expect(heard("Ben & Jerry's", "Ben & Jerry's") == .right)
+        #expect(heard("Ben & Jerry's", "Ben & Jerry's, Ben & Jerry's") == .right)
+        #expect(heard("Johnson & Johnson", "Johnson Johnson") == .symbols("Johnson Johnson"))
+        #expect(heard("Johnson & Johnson", "Johnson + Johnson") == .symbols("Johnson + Johnson"))
+        #expect(heard("Johnson & Johnson", "Johnson and Johnson") == .form("Johnson and Johnson"))
+        #expect(heard("C++", "C ++") == .right)
+    }
+
     @Test func nothingThereIsMissing() {
         let prompt = CalibrationPrompt([.text("Please put "), .word("Priya"), .text(" on the list.")])
         #expect(CalibrationAligner.heard(prompt, transcript: "Please put on the list.") == [.missing])
