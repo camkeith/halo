@@ -10,13 +10,13 @@ import Testing
 
 @Suite @MainActor struct MeetingSummarizerTests {
     private static let date = Date(timeIntervalSince1970: 1_766_000_000)
-    private static let turns: [(track: MeetingTrack, text: String)] = [
+    static let turns: [(track: MeetingTrack, text: String)] = [
         (.others, "We agreed to launch the new site in March because the contract is late this year."),
         (.me, "Fine, I will send the budget to the whole team before we talk again next week."),
         (.others, "Good, then marketing waits for the numbers and we look at the plan after that."),
         (.me, "That works for me, and I think we covered everything we wanted to cover today."),
     ]
-    private static let reply = """
+    static let reply = """
         {"kind":"overview","text":"The launch moves to March.","refs":[1]}
         {"kind":"decision","text":"Launch the new site in March.","refs":[1]}
         {"kind":"action","text":"Send the budget to the team","owner":"Me","due":null,"refs":[2]}
@@ -66,7 +66,11 @@ import Testing
 
     @Test func theHallmarkNamesTheModelWithoutItsConversion() {
         let names = ModelRegistry.languageModels.map { MeetingSummaryMapping.modelName($0.id) }
-        #expect(names == ["Qwen3.5-4B", "Qwen3.5-9B", "Qwen3.6-35B-A3B", "Qwen4-35B-A3B", "Qwen4-35B-A3B"])
+        #expect(
+            names == [
+                "Qwen3.5-4B", "Qwen3.5-9B", "Qwen3.6-35B-A3B", "Qwen4-35B-A3B (3-bit)", "Qwen4-35B-A3B (4-bit)",
+            ])
+        #expect(Set(ModelRegistry.languageModels.map(\.displayName)).count == names.count)
     }
 
     @Test func aFinishedMeetingGetsACheckedSummaryByItself() async throws {

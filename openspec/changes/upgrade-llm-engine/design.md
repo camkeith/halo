@@ -53,8 +53,24 @@ The tokenizer reads a model's marks (`<|im_end|>`, `<|im_start|>`, `<tool_call>`
 
 - Text without marks keeps its tokens: 12,063 texts (the Ask, Notes and summary fixtures and the search evaluation) rendered with and without the filter on the tokenizers of 4B, 9B, Qwen3.6 and both Qwen4 builds, 1.15 to 1.28 million tokens each, no difference.
 - Not covered yet: marks in tool descriptions, in tool schemas and in the arguments of earlier calls. Halo offers no tools outside the gate here; add-agent-tools extends the filter before it does.
-- The filter stops forged turns. It does not stop a model from following an order written in plain words; that is the taint gate's job (add-agent-tools).
+- On the real models, one note with a forged turn as a tool result, in three forms (a system rule, an owner's message, an earlier reply to repeat), once each with short test prompts. The note took over the answer this often, filter off and on: 4B 3 and 1 of 3, 9B 3 and 0, Qwen3.6 3 and 2, Qwen4 4-bit 2 and 0, Qwen4 3-bit 3 and 0.
+- The filter stops forged turns, not orders in plain words. Qwen3.6 obeyed one as a tool result, and every model obeyed one inside the owner's message, where Ask and the summaries put notes and transcripts. Their real prompts were not tested. The taint gate (add-agent-tools) limits what a tool call can do; nothing yet protects the text of an answer or a summary.
 - Rejected: splitting the rendered prompt and encoding each message without marks. It needs each template's layout, and it changes tokens at the seams.
+
+### D7. A text-only build plans for the service's own memory
+
+Every other build carries a vision tower of 0.67 to 0.91 GB that Halo never loads. Admission counts file bytes, so the tower covered what the service needs beyond MLX's own peak. The 4-bit Qwen4 build is text only. Its footprint was 1.3 to 1.7 GB above the prediction, more than the 1 GiB margin.
+
+A build with lookup tables and no vision tower now counts 0.9 GB more, the size of that tower. Only the 4-bit Qwen4 build fits that description.
+
+| GB | Predicted at load, before and now | Free memory needed, before and now | Largest footprint above the prediction, before and now |
+|---|---|---|---|
+| Qwen4, 4-bit | 20.58, 21.48 | 21.65, 22.55 | 1.70, 0.80 |
+| Qwen4, 3-bit | 18.15, 18.15 | 19.22, 19.22 | 0.36, 0.36 |
+
+The margin is 1.07 GB, so it covers both. The 3-bit build has the tower and needs no correction. On a 32 GB Mac it leaves 15.1 GB for macOS and every other program. Whether that holds with normal programs open was not measured: no 32 GB Mac was available. If it does not, Ask says how much memory is missing and the 9B (about 7.9 GB) can be chosen.
+
+- Rejected: a larger margin or runtime constant for all models, which would raise what 8 and 16 GB Macs need for the 4B without a measured reason.
 
 ## Measurements
 
@@ -95,6 +111,29 @@ All runs on one M4 Max with 48 GB on AC power, 2026-12-18, optimized Debug build
 - Load 3.2 s without hashing. Two repeats in one process: first token 250 to 259 ms at 300 tokens, 1.9 to 2.1 s at 2,000, 6.7 and 9.7 s at 8,000; decode 66 and 73 tok/s; Ask turn 5.7 and 8.8 s; longest step 2146 ms in the first repeat, 579 ms otherwise apart from 643 ms while loading.
 - Reading rows from disk: decode with the file cache dropped before each prompt ran at 12 to 13 ms per token in the quietest process, the pace of the 35B-A3B, so decode does not wait for the disk. Prefill does: a 512-token step touches up to 24,576 pages. With the cache dropped, the longest step of a 2,000-token prompt was 1.6 s in both cold runs against 0.56 and 0.63 s warm, and the first token came about 1.3 s later. The same page pattern without MLX costs 0.23 s on an idle disk, so part of that is the load of this run.
 - When other programs need the memory, macOS drops the table pages and swaps the weights. One run under heavy compiling fell to 4 s per token.
+
+**Search by meaning** (Qwen3-Embedding 0.6B, Debug builds of both engines, the development set's 640 passages and 123 questions and the held-out set's 673 and 64).
+
+| | Development | Held out |
+|---|---|---|
+| Lowest cosine, old against new | 0.99959 | 0.99959 |
+| Same first result | 121 of 123 | 64 of 64 |
+| Same order of the first five | 86 of 123 | 51 of 64 |
+| Right answer in the first five, old / new / new questions on the old index | 73 / 73 / 73 of 75 | 31 / 31 / 31 of 35 |
+| Mean reciprocal rank, same order | 0.856 / 0.852 / 0.859 | 0.785 / 0.784 / 0.784 |
+
+Two runs of the old engine differ as much (lowest cosine 0.99959), and storing a vector in one byte per number moves results more than the engine does. No index is rebuilt.
+
+**Memory on the 48 GB Mac** (GB; `-O` build, busy Mac; footprint is what macOS counts for the service).
+
+| | Qwen4, 4-bit | Qwen4, 3-bit | Qwen3.6, 4-bit |
+|---|---|---|---|
+| Footprint after the load | 21.38 | 17.65 | 20.83 |
+| Ask, 15,000 + 1,000 tokens: footprint / MLX peak / predicted | 22.57 / 21.12 / 21.27 | 18.82 / 17.91 / 18.84 | 21.99 / 20.72 / 21.84 |
+| Summary of a 75 minute meeting: footprint / MLX peak | 21.75 / 20.23 | 17.94 / 16.92 | 21.36 / 19.85 |
+| The same Ask while the search model indexes: footprint / MLX peak | 22.93 / 21.45 | 19.16 / 18.25 | 22.43 / 21.06 |
+
+The formula holds for the MLX peak: the 4-bit build is at most 0.1 GB above it alone and 0.2 GB beside the search model. The footprint of the 4-bit build passes the prediction by 1.3 to 1.7 GB, more than admission's 1 GiB margin; Qwen3.6 stays within it. D7 corrects this; the table shows the predictions before it.
 
 ## Risks
 

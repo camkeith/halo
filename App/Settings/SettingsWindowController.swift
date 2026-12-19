@@ -917,14 +917,15 @@ struct AskSettingsHost: View {
         guard !qualified.isEmpty || saved != nil else { return [] }
         let main = qualified.first { $0.id == coordinator.mainModelID }
         let title =
-            main.map { "Same as main model (\($0.name))" }
-            ?? qualified.first.map { "Automatic (\($0.name))" } ?? "Automatic"
+            main.map { "Same as main model (\($0.displayName))" }
+            ?? qualified.first.map { "Automatic (\($0.displayName))" } ?? "Automatic"
         var choices: [AskSettingsView.ModelChoice] = [.init(id: nil, title: title)]
         if let saved, !qualified.contains(where: { $0.id == saved.id }) {
-            let fallback = (main ?? qualified.first).map { " (using \($0.name))" } ?? ""
-            choices.append(.init(id: saved.id, title: "\(saved.name) unavailable\(fallback)", isAvailable: false))
+            let fallback = (main ?? qualified.first).map { " (using \($0.displayName))" } ?? ""
+            choices.append(
+                .init(id: saved.id, title: "\(saved.displayName) unavailable\(fallback)", isAvailable: false))
         }
-        choices += qualified.map { .init(id: $0.id, title: $0.name) }
+        choices += qualified.map { .init(id: $0.id, title: $0.displayName) }
         return choices
     }
 

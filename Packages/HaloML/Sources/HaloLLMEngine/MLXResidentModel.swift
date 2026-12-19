@@ -21,11 +21,18 @@ public struct MLXModelLoader: ModelLoading {
         return await LLMTypeRegistry.shared.contains(base.modelType) ? nil : base.modelType
     }
 
+    /// The bytes of the vision tower that the other builds carry and Halo never loads. Counting them covers what the
+    /// service needs beyond MLX's own peak, so a build without one adds them (upgrade-llm-engine D7).
+    static let visionTowerBytes: Int64 = 900_000_000
+
     public func predictedBytes(spec: ModelSpec, directory: URL, context: Int) -> Int64 {
         let config = try? Data(contentsOf: directory.appending(path: "config.json"))
         // Lookup tables stay in the file, so they take no memory the Mac cannot have back.
         let tables = config.map { LookupTable.bytes(spec: spec, directory: directory, config: $0) } ?? 0
-        let weights = spec.files.filter { $0.path.hasSuffix(".safetensors") }.reduce(-tables) { $0 + $1.size }
+        let cushion = tables > 0 && LookupTable.isTextOnly(spec: spec, directory: directory) ? Self.visionTowerBytes : 0
+        let weights = spec.files.filter { $0.path.hasSuffix(".safetensors") }.reduce(cushion - tables) {
+            $0 + $1.size
+        }
         let geometry = ModelGeometry(
             textWeightBytes: weights, decodeBytesPerToken: weights,
             kvBytesPerToken: config.map(KVGeometry.bytesPerToken) ?? 0, fixedStateBytes: 0, maxContext: context)

@@ -156,9 +156,11 @@ enum MeetingSummaryMapping {
             duePhrase: line.duePhrase, dueDay: line.dueDay)
     }
 
-    /// The model without its conversion: "mlx-community/Qwen3.5-9B-4bit" reads "Qwen3.5-9B", and
-    /// "Thuul/Qwen4-35B-A3B-mlx-3bit-dwq" reads "Qwen4-35B-A3B".
+    /// The model without its conversion: "mlx-community/Qwen3.5-9B-4bit" reads "Qwen3.5-9B". The two Qwen4
+    /// builds keep their bits, as everywhere else.
     static func modelName(_ id: String) -> String {
+        let qwen4 = [ModelRegistry.qwen4_35BA3B3bit, ModelRegistry.qwen4_35BA3B]
+        if let build = qwen4.first(where: { $0.id == id }) { return build.displayName }
         let name = id.split(separator: "/").last.map(String.init) ?? id
         return name.replacing(/(-(mlx|MLX))?-[0-9]bit.*/, with: "")
     }

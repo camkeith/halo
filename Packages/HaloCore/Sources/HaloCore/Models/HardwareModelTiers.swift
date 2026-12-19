@@ -69,7 +69,8 @@ public enum HardwareModelTiers {
     public static let qwen4B = "mlx-community/Qwen3.5-4B-MLX-4bit"
     /// `mlx-community/Qwen3.5-9B-4bit` (D10).
     public static let qwen9B = "mlx-community/Qwen3.5-9B-4bit"
-    /// `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq` (D10): the Qwen4 build that fits a 32 GB Mac at the notes context.
+    /// `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq` (D10): the smaller Qwen4 build. No tier recommends
+    /// it: it can be installed by hand, also on a 32 GB Mac, where it has not run yet (update-model-picks D1).
     public static let qwen4Compact = "Thuul/Qwen4-35B-A3B-mlx-3bit-dwq"
     /// `mlx-community/Qwen4-35B-A3B-4bit-text` (D10).
     public static let qwen4 = "mlx-community/Qwen4-35B-A3B-4bit-text"
@@ -85,8 +86,8 @@ public enum HardwareModelTiers {
 
     /// The largest documented tier for `memoryBytes`.
     ///
-    /// 24 and 32 GiB are separate because the 32 GB model needs about 19 GB at the notes context, and a 24 GiB Mac's
-    /// budget is 15 GB (report 16).
+    /// 24 and 32 GiB share Qwen3.5-9B. They stay separate because a 35B build can fit the budget from 32 GiB up,
+    /// and `CatalogRanking` must not offer one below 48 GiB (update-model-picks D1).
     public static func recommend(memoryBytes: UInt64) -> HardwareModelRecommendation {
         let tier: HardwareTier
         if memoryBytes >= 48 * gibibyte {
@@ -139,12 +140,9 @@ public enum HardwareModelTiers {
         case .essentials, .gigabytes16:
             assistant = (qwen4B, "Qwen3.5-4B")
             agentAndRewrite = tier == .essentials ? nil : qwen4B
-        case .gigabytes24:
+        case .gigabytes24, .gigabytes32:
             assistant = (qwen9B, "Qwen3.5-9B")
             agentAndRewrite = qwen9B
-        case .gigabytes32:
-            assistant = (qwen4Compact, "Qwen4-35B-A3B")
-            agentAndRewrite = qwen4Compact
         case .gigabytes48:
             assistant = (qwen4, "Qwen4-35B-A3B")
             agentAndRewrite = qwen4

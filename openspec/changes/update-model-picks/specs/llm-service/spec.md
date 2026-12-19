@@ -23,3 +23,14 @@ When the quick checks of the installed models are due again after an engine upda
 #### Scenario: A question in Low Power Mode
 - **WHEN** the owner asks a question while Low Power Mode is on and Qwen3.6 has no check on this engine
 - **THEN** only Qwen3.6's quick check runs, and then Ask answers
+
+### Requirement: A check without memory ends
+With no model loaded, a quick or speed check SHALL wait at most 15 s for memory and then end with `notEnoughMemory`. A question that waits for it SHALL end with that error. Halo SHALL NOT record the check as failed, SHALL run the other due checks, and SHALL run the refused check again by itself after at least 30 s. It SHALL NOT change the owner's choice.
+
+#### Scenario: Too little memory after an engine update
+- **WHEN** Qwen3.6 is chosen but unchecked, no model is loaded, and other programs hold the memory
+- **THEN** the question says that there is not enough memory, the 4B and the 9B are checked, and Qwen3.6 stays chosen
+
+#### Scenario: Memory comes back
+- **WHEN** a meeting summary waits for the refused check and the memory is free again
+- **THEN** the check passes at its next try and the summary is written

@@ -114,6 +114,27 @@ import Testing
         }
     }
 
+    /// Only a build with lookup tables and no vision tower plans for the tower's bytes.
+    @Test func aTextOnlyBuildPlansForTheServicesOwnMemory() throws {
+        try Device.withDefaultDevice(.cpu) {
+            let loader = MLXModelLoader(gate: OpenChunkGate())
+            func predicted(_ tensors: [(String, MLXArray)]) throws -> Int64 {
+                try write(tensors, padding: 1)
+                return loader.predictedBytes(spec: HaloLoaderTests.tinySpec, directory: directory, context: 0)
+            }
+            let all = Self.tensors().all
+            let tower = ("model.vision_tower.weight", MLXArray.zeros([4, 4]))
+            let textOnly = try predicted(all)
+            let withTower = try predicted(all + [tower])
+            #expect(textOnly - withTower == MLXModelLoader.visionTowerBytes)
+            // Today's other models have no lookup tables, and their prediction stays as it was.
+            let plain = all.filter { !$0.0.hasPrefix(Self.tablePath) }
+            let plainTextOnly = try predicted(plain)
+            let plainWithTower = try predicted(plain + [tower])
+            #expect(plainTextOnly == plainWithTower)
+        }
+    }
+
     /// A token embedding has as many rows as the vocabulary, so today's models keep theirs in memory.
     @Test func vocabularyTablesStayResident() {
         func tensor(_ shape: [Int]) -> SafetensorsHeader.Tensor {
