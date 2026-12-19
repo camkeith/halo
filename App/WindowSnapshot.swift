@@ -875,6 +875,7 @@
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-erasure-incomplete", { erasureToastWindow() }),
             ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),
             ("notification-toast-paste-sent-saved", { pasteSentToastWindow(saved: true) }),
             ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
@@ -956,6 +957,16 @@
         private static func dictionaryRefusalWindow() -> NSWindow {
             let window = SettingsFixtures.dictionaryWindow()
             let notice = SettingsPaneOutcome.refused(.words, .unsupportedFormat).notice
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
+            return window
+        }
+
+        /// Empty Trash stopped partway (add-small-requests D7).
+        private static func erasureToastWindow() -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.library(.erasureIncomplete(.trash))
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
             precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))

@@ -86,3 +86,14 @@ The mark's well SHALL be a capsule at least 1.4 times as wide as it is tall. Hov
 #### Scenario: Hover while listening
 - **WHEN** the pointer enters the bar while Halo listens
 - **THEN** the tone lifts and the mark keeps following the voice with no trace
+
+### Requirement: An erase that stops partway says what is true
+When Empty Trash, Delete Now or Delete Immediately fails after something was erased for good, Halo SHALL show "Erasure incomplete" and say that items may already be erased, where anything left is, and that Halo will finish cleaning up. When it fails before anything was erased, Halo SHALL show "This change wasn't made".
+
+#### Scenario: Empty Trash fails after its first purge
+- **WHEN** Empty Trash erases a note and then fails on another item
+- **THEN** the toast reads "Erasure incomplete", and the other item is still in Trash
+
+#### Scenario: Nothing was erased
+- **WHEN** Empty Trash fails before its first purge commits
+- **THEN** the toast reads "This change wasn't made", and everything is still in Trash

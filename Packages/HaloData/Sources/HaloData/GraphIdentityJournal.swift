@@ -88,11 +88,14 @@ extension LocalStore {
         return rows
     }
 
-    public func deleteGraphIdentityNow(id: String, expectedRevision: String) async throws {
+    public func deleteGraphIdentityNow(
+        id: String, expectedRevision: String, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws {
         try await exclusiveWithGraphWithdrawal {
             try await self.write { db in
                 try GraphIdentityJournal.erase(db, nodeKey: id, expected: expectedRevision)
             }
+            await onErase?()
             try await self.requireFullTruncate()
         }
     }

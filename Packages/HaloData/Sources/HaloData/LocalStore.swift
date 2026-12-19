@@ -626,10 +626,12 @@ public actor LocalStore {
         }
     }
 
-    /// Purges the note and its versions now. An agent pin does not keep them.
-    public func deleteNoteNow(id: String) async throws {
+    /// Purges the note and its versions now. An agent pin does not keep them. `onErase` runs once the purge commits,
+    /// before the cleanup that can still throw.
+    public func deleteNoteNow(id: String, onErase: (@MainActor @Sendable () -> Void)? = nil) async throws {
         try await exclusiveWithGraphWithdrawal {
             try await self.purgeNoteNow(id: id)
+            await onErase?()
             try await self.requireFullTruncate()
             try await self.sweepAttachmentFiles()
         }
@@ -669,10 +671,12 @@ public actor LocalStore {
     /// `deleteConversation` (add-ask), so it returns false here, as a restored or already purged item does. A
     /// dictation's audio is crypto-shredded with it.
     @discardableResult
-    public func deleteTrashedItem(id: String, kind: TrashKind) async throws -> Bool {
+    public func deleteTrashedItem(
+        id: String, kind: TrashKind, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws -> Bool {
         if kind == .dictation {
             return try await exclusive {
-                try await self.eraseTrashedDictationsNow(only: id) > 0
+                try await self.eraseTrashedDictationsNow(only: id, onErase: onErase) > 0
             }
         }
         let handlers = derivedHandlers
@@ -704,6 +708,7 @@ public actor LocalStore {
                 }
             }
             guard deleted else { return false }
+            await onErase?()
             try await self.requireFullTruncate()
             if kind == .meeting { try await self.finishMeetingPurgesAfterTruncate() }
             // A purged note's attachment files go at once (add-notes-editor D12); Ask's files are never candidates.
@@ -795,11 +800,13 @@ public actor LocalStore {
     /// defers the chats' files to the sweep, as for Delete Immediately; with non-chat items in Trash a
     /// failed truncate still throws. Returns the purged chat ids, so windows can let go of them. `onChatsPurged` gets
     /// them as soon as that purge commits, before anything after it can throw. A supplied graph revision map limits
-    /// the owner erasure to the rows reviewed in the window, including an empty map when it showed none.
+    /// the owner erasure to the rows reviewed in the window, including an empty map when it showed none. `onErase` runs
+    /// after each purge that erased something, so a caller can tell a refusal from an erase that stopped partway.
     @discardableResult
     public func emptyTrash(
         confirmingGraphIdentities graphRevisions: [String: String]? = nil,
-        onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil
+        onChatsPurged: (@MainActor @Sendable ([String]) -> Void)? = nil,
+        onErase: (@MainActor @Sendable () -> Void)? = nil
     ) async throws -> [String] {
         let handlers = derivedHandlers
         return try await exclusiveWithGraphWithdrawal {
@@ -818,6 +825,7 @@ public actor LocalStore {
                 try ChangeJournal.purgeNotes(db, noteIDs: ids, handlers: handlers)
                 return (ids, identities)
             }
+            if identities > 0 || !ids.isEmpty { await onErase?() }
             // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
             // The files are unlinked after the full truncate.
             let trashedMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL"
@@ -829,10 +837,12 @@ public actor LocalStore {
                 }
                 return meetings
             }
+            if !meetings.isEmpty { await onErase?() }
             let dictations = try await self.write { db -> (paths: [String], count: Int) in
                 let ids = try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE trashed_at IS NOT NULL")
                 return (try Self.deleteDictationRows(db, ids: ids), ids.count)
             }
+            if dictations.count > 0 { await onErase?() }
             var chats: [String] = []
             var paths: [String] = []
             if self.includesAsk {
@@ -841,11 +851,15 @@ public actor LocalStore {
                         db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL")
                     return (chats, try AskStore.purge(db, conversationIDs: chats))
                 }
-                if !chats.isEmpty { await onChatsPurged?(chats) }
+                if !chats.isEmpty {
+                    await onErase?()
+                    await onChatsPurged?(chats)
+                }
             }
             let personalization = try await self.write { db in
                 try PersonalizationTrash.purgeAll(db, cutoff: nil)
             }
+            if personalization > 0 { await onErase?() }
             if identities > 0 || !ids.isEmpty || !meetings.isEmpty || dictations.count > 0 || personalization > 0 {
                 // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
                 // wait for the sweep.
@@ -1590,7 +1604,9 @@ public actor LocalStore {
 
     /// Erases trashed dictations (one, or all with nil) with their audio: one transaction, a full WAL truncate, then
     /// the files. Returns how many it erased; with none it writes nothing.
-    func eraseTrashedDictationsNow(only id: String?) async throws -> Int {
+    func eraseTrashedDictationsNow(
+        only id: String?, onErase: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws -> Int {
         try await reconcileDictationJournals(ids: id.map { [$0] })
         let filter = id == nil ? "" : " AND id = ?"
         let arguments: StatementArguments = id.map { [$0] } ?? []
@@ -1601,6 +1617,7 @@ public actor LocalStore {
             return (try Self.deleteDictationRows(db, ids: ids), ids.count)
         }
         guard count > 0 else { return 0 }
+        await onErase?()
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)

@@ -950,13 +950,24 @@ final class LibraryWindowModel {
         {
             state.path.removeLast()
         }
+        guard let store else { return }
         let erase = host.eraseDictation
-        write(nil, touchesDictations: !dictations.isEmpty) { [notes, dictations] store, _ in
-            for id in notes { try await store.deleteNoteNow(id: id) }
-            for id in dictations {
-                if let erase { await erase(id) } else { try await store.deleteDictation(id: id) }
+        Task {
+            let commit = EraseCommit()
+            do {
+                for id in notes { try await store.deleteNoteNow(id: id, onErase: { commit.erased = true }) }
+                for id in dictations {
+                    if let erase {
+                        await erase(id)
+                    } else {
+                        try await store.deleteDictation(id: id, onCommit: { _ in commit.erased = true })
+                    }
+                }
+                if !dictations.isEmpty { host.dictationsChanged() }
+            } catch {
+                eraseFailed(error, after: commit, rowIDs.count == 1 ? .item : .selection)
             }
-            return []
+            await reload()
         }
     }
 
@@ -1095,25 +1106,35 @@ final class LibraryWindowModel {
                 row.target.ownerRevision.map { (row.id, $0) }
             })
         Task {
-            let erased = ErasedChats()
+            let commit = EraseCommit()
             do {
-                try await store.emptyTrash(confirmingGraphIdentities: graphRevisions) { erased.ids = $0 }
+                try await store.emptyTrash(
+                    confirmingGraphIdentities: graphRevisions, onChatsPurged: { commit.chats = $0 },
+                    onErase: { commit.erased = true })
             } catch {
-                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                host.postOutcome(.changeNotMade(Self.refusal(error)))
+                eraseFailed(error, after: commit, .trash)
             }
             host.personalizationChanged()
-            if erased.ids.isEmpty {
+            if commit.chats.isEmpty {
                 await reload()
             } else {
-                await chatsExpired(erased.ids)
+                await chatsExpired(commit.chats)
             }
         }
     }
 
-    /// The chats an Empty Trash purge committed, kept across a later failure.
-    @MainActor private final class ErasedChats {
-        var ids: [String] = []
+    /// What an erase committed, kept across a later failure.
+    @MainActor private final class EraseCommit {
+        var erased = false
+        var chats: [String] = []
+    }
+
+    /// An erase that threw. Nothing was changed until something was erased; after that, saying so would be false.
+    private func eraseFailed(
+        _ error: any Error, after commit: EraseCommit, _ erasure: NoticeCatalog.LibraryOutcome.Erasure
+    ) {
+        HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+        host.postOutcome(commit.erased ? .erasureIncomplete(erasure) : .changeNotMade(Self.refusal(error)))
     }
 
     private func restoreTrashRows(_ rowIDs: [String]) {
@@ -1137,20 +1158,23 @@ final class LibraryWindowModel {
         // Not undoable; the confirmation says so (D13). A restored or already purged item is left as it is.
         guard let store else { return }
         Task {
+            let commit = EraseCommit()
             do {
                 if let revision = row.target.ownerRevision {
-                    try await store.deleteGraphIdentityNow(id: row.itemID, expectedRevision: revision)
+                    try await store.deleteGraphIdentityNow(
+                        id: row.itemID, expectedRevision: revision, onErase: { commit.erased = true })
                     state.selection.remove(rowID)
                 } else if let itemKind = row.target.itemKind, let kind = Self.trashKind(itemKind),
-                    try await store.deleteTrashedItem(id: row.itemID, kind: kind)
+                    try await store.deleteTrashedItem(
+                        id: row.itemID, kind: kind, onErase: { commit.erased = true })
                 {
                     state.selection.remove(rowID)
-                    if itemKind.isTrashOnly { host.personalizationChanged() }
                 }
             } catch {
-                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                host.postOutcome(.changeNotMade(Self.refusal(error)))
+                if commit.erased { state.selection.remove(rowID) }
+                eraseFailed(error, after: commit, .item)
             }
+            if commit.erased, row.target.itemKind?.isTrashOnly == true { host.personalizationChanged() }
             await reload()
         }
     }

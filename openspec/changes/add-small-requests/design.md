@@ -57,3 +57,7 @@ With Increase Contrast on, the bar gains a 1 pt `border` edge on every material.
 See `sweep.md` for each entry of the December 7 list, what it is now and why.
 
 **The toolbar query's color.** SwiftUI gives the unfocused search field a string with a fixed color, so a query set by Halo (a search from the command palette) turned unreadable when the Mac changed appearance. The main window now resolves that color again on the change. A new window and a focused field were never affected.
+
+## D7. An erase that stops partway
+
+Empty Trash, Delete Now and Delete Immediately purge first and then empty the write-ahead log and remove files. When a later step failed, the toast said "This change wasn't made" although items were already erased for good. The store now reports each committed purge through `onErase`, as dictation deletes do with `onCommit`. A failure before any commit keeps the old words, which are true there. After one, the toast reads "Erasure incomplete" and says what may be erased, where the rest is, and that Halo will finish cleaning up, which the next retention does. The toast has no Try Again: what is left is still in Trash, with its own Empty Trash button. A chat's Delete Now is unchanged, because its cleanup is deferred and never reported as a refusal.

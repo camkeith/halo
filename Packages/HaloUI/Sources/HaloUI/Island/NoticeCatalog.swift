@@ -69,6 +69,15 @@ public enum NoticeCatalog {
         case keptLaterChange(Revert)
         case dictationDeleteRefused(session: UUID?)
         case dictationCleanupIncomplete
+        /// An erase that stopped partway, after something was erased for good.
+        case erasureIncomplete(Erasure)
+
+        public enum Erasure: String, Sendable {
+            case item = "The item was erased. Halo will finish cleaning up."
+            case selection = "Some items may already be erased. Anything left was kept. Halo will finish cleaning up."
+            case trash =
+                "Some items may already be erased. Anything left is still in Trash. Halo will finish cleaning up."
+        }
     }
 
     public static func library(_ outcome: LibraryOutcome) -> HaloNotice {
@@ -105,6 +114,8 @@ public enum NoticeCatalog {
             return notice
         case .dictationCleanupIncomplete:
             copy = ("library.erasure", "Erasure incomplete", "Dictation removed. Some data could not be erased.")
+        case .erasureIncomplete(let erasure):
+            copy = ("library.erasure", "Erasure incomplete", erasure.rawValue)
         }
         return operationResult(key: copy.key, title: copy.title, detail: copy.detail)
     }

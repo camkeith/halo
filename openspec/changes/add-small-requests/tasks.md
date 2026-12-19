@@ -62,3 +62,7 @@
 - [x] 8.2 Undo of Clear Learned Words confirms a word learned again meanwhile and leaves the old copies in Trash (`LearnedSourcesTests`).
 - [x] 8.3 Timeline paging does not give up while the main thread is busy (`RailPositionTests`).
 - [x] 8.4 Undo of an added word erases its copies in the change journal (`PurgeScanTests` scans every text column and decrypted page for each learned-word path).
+
+## 9. Before the merge
+
+- [x] 9.1 An erase that stops partway says so instead of "This change wasn't made" (`AskTrashFlowTests`).
