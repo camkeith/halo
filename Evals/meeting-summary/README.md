@@ -68,7 +68,7 @@ No model ran for this. The 136 recorded replies went through the checks before a
 
 - **The total is now 81, not 80.** "Sign the quote" is a real task that was missing from the key of `kitchen`. Of the 164 suggestions, 20 are now outside the keys. Tables with "of 80" use the old key.
 - Every kept and every dropped line is the same before and after. No recorded meeting holds an answer like "let's hold the next call" after a promise, so the unit tests show that fix and these replies do not.
-- **Most decisions are missed.** Of the refused lines in this run, 51 (4B) and 47 (9B) had no words that settle something. Many of those are facts or tasks, but not all ("We keep the studio for recording"). Four more phrases showed 16 and 26 decisions and 5 and 7 of the 14 expected ones, all true here. The reviewer's own sentences then passed 17 false ones, so the phrases are out again.
+- **Most decisions are missed.** Of the refused lines in this run, 51 (4B) and 47 (9B) had no words that settle something. Many of those are facts or tasks, but not all ("We keep the studio for recording"). Four more phrases showed 16 and 26 decisions and 5 and 7 of the 14 expected ones, all true here. But 17 of 18 sentences of the reviewer that decide nothing passed too, so the phrases are out again.
 - "We switch the episode length to thirty minutes" is true and stays out because nobody says "switch": the citation check refuses it, not the decision rule.
 
 ## Results, 19 December 2026
