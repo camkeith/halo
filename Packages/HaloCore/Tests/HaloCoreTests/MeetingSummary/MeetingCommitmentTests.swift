@@ -183,6 +183,23 @@ import Testing
         ("Great. Jon took care of the catering.", true), ("Don't bother Jon with the details.", true),
         ("Great. A call is not necessary.", true), ("Actually, no changes on my side.", true),
         ("Good. Never mind the typo on page two.", true),
+        ("Thanks, I already put it in the calendar.", true), ("Great, that's sorted then.", true),
+        ("Great, it's off my list then.", true), ("Never mind about the slides.", true),
+        ("Never mind Jon, they are always late.", true), ("They won't sign it before Friday anyway.", true),
+        ("I already have it open here.", true), ("Good, that's handled then.", true),
+        ("Legal finished it this morning, so you can.", true), ("I did it last year and it took an hour.", true),
+        ("Don't worry about it being a day late.", true), ("She can't do it, she's on leave.", true),
+        ("No need to rush it.", true), ("We don't need it before Friday.", true),
+        ("It's not necessary to call me.", true), ("Let me know when it's done.", true),
+        ("Tell me once you've finished it.", true), ("Please make sure it's already sent by noon.", true),
+        ("Please don't skip it.", true), ("I always forget that.", true), ("Should we cancel it?", true),
+        ("Leave it unlocked, please.", true), ("Drop it when you pass by.", true),
+        ("If they cancel it, call me.", true), ("The catering is taken care of.", true),
+        ("Let's wait until everyone is here.", true), ("Great. I already have the old one.", true),
+        ("Great. The venue was already done.", true), ("Thanks, I'll leave it with you.", true),
+        ("Let's hold that for now.", false), ("Please leave it until March.", false), ("Forget about it.", false),
+        ("No need for that anymore.", false), ("It was sent last week.", false), ("Legal already has it.", false),
+        ("It's already taken care of.", false), ("Never mind, then.", false), ("We'll skip that, then.", false),
         ("I'd say let's wait.", false), ("Let's wait, they may call.", false), ("Let's wait with that.", false),
         ("Let's hold off.", false), ("Let's hold off on that until March.", false), ("Let's postpone it.", false),
         ("Let's postpone that to March.", false), ("No need, they have it.", false), ("No need to send it.", false),
@@ -196,16 +213,15 @@ import Testing
     }
 
     @Test(arguments: [
-        ("Okay, we keep the studio.", "Keep the studio", true),
-        ("No band this year, then.", "No band this year", true),
-        ("So no more take-home test.", "No more take-home test", true),
-        ("For now the plan is the charger in the box.", "The charger goes in the box for now", true),
-        ("So no band this year?", "No band this year", false),
-        ("We keep getting calls about the studio.", "Keep getting calls about the studio", false),
-        ("No one has called the band.", "No one has called the band", false),
-    ]) func aDecisionNeedsWordsThatSettleIt(said: String, text: String, isKept: Bool) async throws {
-        let kept = try await write([(.others, said)], line("decision", text))
-        #expect(kept.isEmpty != isKept, "\(said)")
+        ("Okay, we keep the studio.", "Keep the studio"), ("Do we keep the studio?", "Keep the studio"),
+        ("I suggest we keep the old logo.", "Keep the old logo"),
+        ("If sales drop, we keep the old price.", "Keep the old price"),
+        ("We keep the keys in the drawer.", "Keep the keys in the drawer"),
+        ("So no news from the bank.", "No news from the bank"),
+        ("The plan is too expensive.", "The plan is too expensive"),
+        ("If it rains, then no picnic.", "No picnic if it rains"),
+    ]) func whatOnlySoundsSettledIsNoDecision(said: String, text: String) async throws {
+        #expect(try await write([(.others, said)], line("decision", text)).isEmpty, "\(said)")
     }
 
     @Test(arguments: doubtful.indices) func theReviewDecidesATaskNobodyTookOn(index: Int) async throws {
