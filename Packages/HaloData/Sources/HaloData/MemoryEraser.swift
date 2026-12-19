@@ -199,8 +199,9 @@ enum MemoryEraser {
             }.map { ($0["reply_id"], $0["number"]) }
     }
 
-    /// A chat title that says the words, or was made from a request, becomes the chat's date. Old titles that Rename or
-    /// a source card kept go with it.
+    /// In the chats that hold a request, a title that was made from it or says the words becomes the chat's date, and the
+    /// titles that Rename kept go. Any other chat is the owner's and keeps its title, also one with the same words: the
+    /// question names it. A card, and what Rename kept of a chat that is gone, are only Halo's copies.
     private static func eraseTitles(_ db: Database, _ plan: Plan) throws {
         let requests = try Row.fetchAll(
             db,
@@ -209,21 +210,24 @@ enum MemoryEraser {
                 WHERE ask_version.id IN (SELECT value FROM json_each(?))
                 """, arguments: [try list(plan.requests)])
         let made = Set(requests.map { AskThread.title(from: $0["text"]) })
-        var chats = Set(requests.map { $0["conversation_id"] as String })
-        func tells(_ title: String) -> Bool { made.contains(title) || says(title, plan.words) }
-        for chat in try Row.fetchAll(db, sql: "SELECT id, title, created_at FROM ask_conversation")
-        where tells(chat["title"]) {
+        let chats = Set(requests.map { $0["conversation_id"] as String })
+        var others: Set<String> = []
+        for chat in try Row.fetchAll(db, sql: "SELECT id, title, created_at FROM ask_conversation") {
             let id: String = chat["id"]
+            guard chats.contains(id) else {
+                others.insert(id)
+                continue
+            }
+            guard made.contains(chat["title"]) || says(chat["title"], plan.words) else { continue }
             let date = StoreTime.date(from: chat["created_at"]) ?? .distantPast
             let title = date.formatted(date: .long, time: .omitted)
             try db.execute(sql: "UPDATE ask_conversation SET title = ? WHERE id = ?", arguments: [title, id])
-            chats.insert(id)
         }
         // A card keeps the title its chat had when it was cited.
         for card in try Row.fetchAll(
             db, sql: "SELECT reply_id, number, item_id, title FROM ask_source WHERE kind = 'chat' AND title IS NOT NULL"
         )
-        where chats.contains(card["item_id"]) || tells(card["title"]) {
+        where chats.contains(card["item_id"]) || says(card["title"], plan.words) {
             try db.execute(
                 sql: """
                     UPDATE ask_source SET title = (SELECT title FROM ask_conversation WHERE id = item_id)
@@ -237,8 +241,10 @@ enum MemoryEraser {
                 WHERE object_kind = 'ask_conversation' AND field_name = 'title'
                 """)
         {
+            let chat: String = field["object_id"]
             let values = [field["before_value"] as String?, field["after_value"] as String?].compactMap { $0 }
-            guard chats.contains(field["object_id"]) || values.contains(where: tells) else { continue }
+            guard chats.contains(chat) || !others.contains(chat) && values.contains(where: { says($0, plan.words) })
+            else { continue }
             try db.execute(
                 sql: "UPDATE change_field SET before_value = NULL, after_value = NULL WHERE id = ?",
                 arguments: [field["id"] as String])

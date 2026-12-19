@@ -539,6 +539,46 @@ import Testing
         }
     }
 
+    /// The request starts with a line that many chats start with, and one chat was called like the words by its owner
+    /// (second look N2). Only a chat that holds the request loses its title.
+    @Test func anUnrelatedChatKeepsItsTitle() async throws {
+        try await withAskStore { store, _ in
+            func chat(_ text: String, called name: String? = nil) async throws -> (id: String, version: AskVersion) {
+                let version = AskVersion(
+                    turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: askEpoch, lookIn: askScope())
+                try await store.createConversation(
+                    firstVersion: version, attachments: [], at: askEpoch, origins: typed(text))
+                let id = try await store.chat(of: version)
+                if let name { _ = try await store.renameConversation(id: id, title: name, at: askEpoch) }
+                return (id, version)
+            }
+            let words = "Jon leads Harbor"
+            let start = "Remember this:\n"
+            let asked = try await chat(start + words)
+            let copy = try await store.branchConversation(throughVersionID: asked.version.id, at: askEpoch)
+            let milk = try await chat(start + "Buy milk", called: "Shopping")
+            let rename = try #require(
+                try await store.renameConversation(id: milk.id, title: "Remember this:", at: askEpoch))
+            let named = try await chat("Is the crane broken?", called: words)
+            let id = try await store.save(
+                words,
+                from: .asked(
+                    versionID: asked.version.id, range: start.utf16.count..<(start + words).utf16.count))
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.map(\.id) == [named.version.id], "a title that says it is named")
+            try await store.forget(id)
+            let titles = try await store.allConversations(before: nil, limit: 9).reduce(into: [:]) {
+                $0[$1.id] = $1.title
+            }
+            #expect(titles[milk.id] == "Remember this:")
+            #expect(titles[named.id] == words)
+            for id in [asked.id, copy] { #expect(titles[id]?.contains("20") == true) }
+            _ = try await store.undoChangeSet(id: rename, at: askEpoch)
+            let first = try await store.allConversations(before: nil, limit: 9).first { $0.id == milk.id }
+            #expect(first?.title == "Shopping", "its rename can still be undone")
+        }
+    }
+
     /// A card in another chat keeps the title the cited chat had then, whatever the card quotes and however the chat is
     /// called now (review M2).
     @Test(arguments: ["as Halo made it", "renamed before", "the chat is deleted"])

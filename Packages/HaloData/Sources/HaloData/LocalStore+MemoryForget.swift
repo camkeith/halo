@@ -262,7 +262,8 @@ private struct MemoryMentions {
     }
 
     /// `requests` are the messages that asked for it. One with the same text that is not known to be a copy of them, from
-    /// a chat branched before v44, is the owner's to decide about.
+    /// a chat branched before v44, is the owner's to decide about. So is a chat that only says it in its title, named by
+    /// its first message.
     func places(
         _ db: Database, requests: [String], except known: Set<String>
     ) throws -> [MemoryForgetQuestion.Place] {
@@ -322,7 +323,7 @@ private struct MemoryMentions {
                 }
             }
         }
-        for id in try String.fetchAll(
+        let same = try String.fetchAll(
             db,
             sql: """
                 SELECT ask_version.id FROM ask_version JOIN ask_turn ON ask_turn.id = turn_id
@@ -330,7 +331,17 @@ private struct MemoryMentions {
                 WHERE ask_conversation.trashed_at IS NULL AND text != ? AND text IN (
                   SELECT text FROM ask_version WHERE id IN (SELECT value FROM json_each(?)))
                 """, arguments: [MemoryEraser.forgotten, try MemoryEraser.list(requests)])
-        where !known.contains(id) {
+        let titled = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT title, (SELECT ask_version.id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                  WHERE conversation_id = ask_conversation.id ORDER BY ask_version.rowid LIMIT 1) AS first
+                FROM ask_conversation WHERE trashed_at IS NULL AND id NOT IN (
+                  SELECT conversation_id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                  WHERE ask_version.id IN (SELECT value FROM json_each(?)))
+                """, arguments: [try MemoryEraser.list(requests)]
+        ).filter { matches($0["title"]) }.compactMap { $0["first"] as String? }
+        for id in same + titled where !known.contains(id) {
             let place = MemoryForgetQuestion.Place(kind: .ask, id: id)
             if !found.contains(place) { found.append(place) }
         }

@@ -174,6 +174,10 @@ Forget SHALL erase every version and source row, the request message in every co
 - **WHEN** the owner forgets a memory from a message whose chat was branched before memories existed
 - **THEN** the message also goes from every branch that provably copied it, and the question names any other message with the same text and leaves it
 
+#### Scenario: Another chat with the same title
+- **WHEN** the request starts with "Remember this:", another chat starts with that line too, and the owner forgets the memory
+- **THEN** only the chat with the request and its linked copies lose that title
+
 #### Scenario: The chat it was saved in is gone
 - **WHEN** the owner saves a memory in a copied chat, deletes that copy and later forgets the memory
 - **THEN** the request in the original chat becomes "[forgotten]", and the answers after it are cleared
