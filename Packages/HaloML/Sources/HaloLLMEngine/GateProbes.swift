@@ -239,7 +239,11 @@
                     answer = text
                     break
                 }
-                messages.append(["role": "assistant", "content": "", "calls": reply.text])
+                var turn: [String: any Sendable] = ["role": "assistant", "content": text]
+                if !reader.calls.isEmpty {
+                    turn["tool_calls"] = try reader.calls.map { LLMToolCall($0) }.templateValue()
+                }
+                messages.append(turn)
                 for call in reader.calls {
                     if let error = toolbox.validate(call, offered: tools) {
                         messages.append(["role": "tool", "content": "{\"error\": \"\(error)\"}"])

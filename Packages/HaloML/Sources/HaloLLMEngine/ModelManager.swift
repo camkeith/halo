@@ -358,9 +358,9 @@ public actor ModelManager {
         try await generate(
             request,
             render: { tokenizer in
-                let messages = request.messages.map { message in
+                let messages = try request.messages.map { message in
                     var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
-                    if let calls = message.calls { rendered["calls"] = calls }
+                    if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
                     return rendered
                 }
                 let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
@@ -477,10 +477,9 @@ public actor ModelManager {
         }
         var reader = ToolCallReader(format: format, tools: tools)
         let visible = reader.read(text) + reader.finish()
-        let called = !reader.calls.isEmpty || reader.malformed > 0
         return LLMResult(
             text: visible, finish: output.finish, stats: stats, calls: reader.calls.map { LLMToolCall($0) },
-            rawCalls: called ? text : nil, malformedCalls: reader.malformed)
+            malformedCalls: reader.malformed)
     }
 
     private func generator(jobID: UUID, background: Bool) -> Generator {

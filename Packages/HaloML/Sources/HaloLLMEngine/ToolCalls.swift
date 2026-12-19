@@ -115,6 +115,19 @@ extension LLMTool {
     }
 }
 
+extension [LLMToolCall] {
+    /// The calls of an earlier reply as a chat template receives them. The template writes their marks.
+    func templateValue() throws(LLMServiceError) -> Value {
+        let calls = map {
+            #"{"type":"function","function":{"name":\#(JSONValue.string($0.name).sortedJSON),"#
+                + #""arguments":\#($0.arguments)}}"#
+        }
+        do { return try OrderedJSON.parse(Data("[\(calls.joined(separator: ","))]".utf8)) } catch {
+            throw .malformedSpec
+        }
+    }
+}
+
 extension LLMToolCall {
     init(_ call: ToolCall) {
         self.init(name: call.function.name, arguments: JSONValue.object(call.function.arguments).sortedJSON)

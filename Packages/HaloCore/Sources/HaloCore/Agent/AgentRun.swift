@@ -93,7 +93,8 @@ public struct AgentRun: Equatable, Sendable {
 
     /// Adds a reply that called tools. Answer its calls next, in order.
     public mutating func add(_ reply: LLMResult) {
-        exchange.append(LLMMessage(role: .assistant, content: "", calls: reply.rawCalls))
+        exchange.append(
+            LLMMessage(role: .assistant, content: reply.text, calls: reply.calls.isEmpty ? nil : reply.calls))
     }
 
     /// What the same call gave before in this run. Return it again: a change never runs twice.

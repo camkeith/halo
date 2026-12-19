@@ -46,14 +46,14 @@ In `HaloCore/LLM/LLMContract.swift`:
 public struct LLMTool: Codable, Hashable, Sendable { name, description, parameters: String }  // JSON Schema text, key order kept
 public struct LLMToolCall: Codable, Hashable, Sendable { name, arguments: String }             // JSON object text
 LLMMessage.Role.tool
-LLMMessage.calls: String?        // the service's own raw text of earlier calls, sent back unchanged
+LLMMessage.calls: [LLMToolCall]? // calls that Halo read in an earlier reply of this run
 LLMRequest.tools: [LLMTool]?     // nil: today's behavior, byte for byte
-LLMResult.calls: [LLMToolCall], LLMResult.rawCalls: String?, LLMResult.malformedCalls: Int
+LLMResult.calls: [LLMToolCall], LLMResult.malformedCalls: Int
 ```
 
 - The service parses with mlx-swift-lm's `ToolCallProcessor`, in the dialect the model's own chat template teaches (`ToolCallFormat.prompted(in:)`). Parser and `GateToolbox.validate` move out of `#if DEBUG` into `ToolCalls.swift`, so the gate scores the code that ships.
 - Only text outside a call is streamed.
-- **Control tokens.** A note that contains `<|im_end|>` or `<tool_call>` is encoded today as those tokens, so stored text could end its own message or forge a call. With tools this matters. `TokenizerBridge` replaces every added token of `tokenizer.json` and the call grammar strings with `[control token]` in every message content. Only `calls` is exempt, and the app fills it only from the same run's `rawCalls`.
+- **Control tokens.** A note that contains `<|im_end|>` or `<tool_call>` is encoded today as those tokens, so stored text could end its own message or forge a call. With tools this matters. `TokenizerBridge` replaces every added token of `tokenizer.json` and the call grammar strings with `[control token]` in every message content, and in the names and values of `calls` and of the tool schemas. Nothing is exempt: the chat template writes the marks around an earlier call.
 - A template without a tool dialect makes `LLMRequest.tools` an error, `toolsUnsupported`. `AskRunner` then answers as it does today, and Settings › Models says "Answers only" for that model. No prompt tricks stand in for native calls.
 
 ### D3. The loop lives in `AskRunner.answer`
@@ -346,7 +346,7 @@ A model that misses the first bar or the bar on named items keeps the read tools
 - **A repeated parameter makes a call malformed.** The library keeps the last value without a word. Only Qwen's dialect is checked, because every language model in the registry that was installed on 2026-12-19 teaches it. Qwen4 was not installed; `LLMRealModelTests.installedTemplatesTeachTheDialectHaloReads` checks it once it is.
 - **`prompted(in:)` reads only `chat_template.jinja`.** A model with its template in `tokenizer_config.json` counts as one without tools.
 - **The last round sends an empty tool list, not nil.** After earlier calls a model can still write one. With nil that text would reach the owner as the answer. With an empty list it is left out and counted as malformed.
-- **`rawCalls` is the whole reply,** with the text before the call, so the next round shows the model what it wrote. `AgentRun` sends it back in `LLMMessage.calls` with empty `content`.
+- **No raw model text goes back with marks of its own, so `rawCalls` is gone.** The plan sent the model's own text back past the control token filter. Now `LLMMessage.calls` holds only calls that Halo read. They reach the chat template as `tool_calls`, and the template writes the marks. A call that Halo could not read is never repeated; the model is only told about it. The filter of 1.3 therefore needs no exception. It must also cover the names and values in `tool_calls`, since a model can copy a mark into an argument. `LLMRealModelTests.installedTemplatesWriteAnEarlierCall` checks the installed templates.
 - **The outside mark is a `Bool`.** D6 only asks whether a label is first-party, and `HaloCore` does not see `TaintLabel`. The app turns it into a label: text that Halo writes is `third-party` when the mark is set, else `mixed`; an answer is `third-party`, else `first-party`.
 - **Numbers.** The same words keep their number, and so does an item in a list. Other words of a known item get a new number, so that a citation opens the right place.
 - **The same call again.** A wrong call may be tried again, since it did nothing. A good one returns its first result, also after a change in between: a page read before `add_to_note` comes back as it was. Task 1.12 must check whether that misleads the model.

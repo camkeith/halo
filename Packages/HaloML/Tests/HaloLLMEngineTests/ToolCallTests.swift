@@ -136,11 +136,36 @@ import Testing
         #expect(description == "Creates a \"note\".")
     }
 
-    @Test func earlierCallsRenderAsTheModelWroteThem() async throws {
-        let tokenizer = try await FixtureTokenizer.load()
-        let raw = "Let me look." + Self.call("open_item", [("item", "3")])
-        let rendered = try tokenizer.render([["role": "assistant", "content": "", "calls": raw]], tools: nil)
-        #expect(try rendered == tokenizer.render([["role": "assistant", "content": raw]], tools: nil))
+    /// The template writes the marks around a call that Halo read, in Qwen's form, so reading it again gives the same.
+    @Test func theTemplateWritesAnEarlierCall() async throws {
+        let template = """
+            {%- for message in messages %}{{- message.content }}{%- for call in message.tool_calls or [] %}\
+            {{- '<tool_call>\\n<function=' + call.function.name + '>\\n' }}\
+            {%- for name, value in call.function.arguments|items %}\
+            {{- '<parameter=' + name + '>\\n' }}{{- value|string }}{{- '\\n</parameter>\\n' }}{%- endfor %}\
+            {{- '</function>\\n</tool_call>' }}{%- endfor %}{%- endfor %}
+            """
+        let folder = try QuickCheckTests.folder(template: template)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let tokenizer = try await TokenizerBridge.load(from: folder)
+        let calls = [
+            LLMToolCall(name: "create_note", arguments: #"{"text":"a \"b\"\nc","title":"Pier"}"#),
+            LLMToolCall(name: "open_item", arguments: #"{"item":3}"#),
+        ]
+        let messages: [[String: any Sendable]] = [
+            ["role": "assistant", "content": "Let me look.", "tool_calls": try calls.templateValue()]
+        ]
+        let rendered = tokenizer.decode(
+            tokenIds: try tokenizer.render(messages, tools: nil), skipSpecialTokens: false)
+        #expect(
+            rendered == "Let me look." + Self.call("create_note", [("text", "a \"b\"\nc"), ("title", "Pier")])
+                + Self.call("open_item", [("item", "3")]))
+        #expect(Self.read(rendered).calls == calls)
+    }
+
+    @Test func argumentsThatAreNotJSONAreRefused() {
+        let calls = [LLMToolCall(name: "open_item", arguments: #"{"item":"#)]
+        #expect(throws: LLMServiceError.malformedSpec) { try calls.templateValue() }
     }
 
     @Test func aSchemaThatIsNotJSONIsRefused() {

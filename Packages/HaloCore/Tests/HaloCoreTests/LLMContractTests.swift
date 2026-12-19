@@ -95,11 +95,11 @@ import Testing
         let tool = LLMTool(
             name: "search_library", description: "Searches.",
             parameters: #"{"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}"#)
-        let raw = "<tool_call>\n<function=search_library>\n</function>\n</tool_call>"
+        let call = LLMToolCall(name: "search_library", arguments: #"{"words":"harbor"}"#)
         var request = LLMRequest(
             role: .agent,
             messages: [
-                LLMMessage(role: .user, content: "Find it"), LLMMessage(role: .assistant, content: "", calls: raw),
+                LLMMessage(role: .user, content: "Find it"), LLMMessage(role: .assistant, content: "", calls: [call]),
                 LLMMessage(role: .tool, content: "[4] Harbor plan"),
             ], maxTokens: 2_048)
         request.tools = [tool]
@@ -108,14 +108,13 @@ import Testing
 
         let result = LLMResult(
             text: "Let me look.", finish: .stop, stats: Self.stats,
-            calls: [LLMToolCall(name: "search_library", arguments: #"{"words":"harbor"}"#)], rawCalls: raw,
-            malformedCalls: 1)
+            calls: [call], malformedCalls: 1)
         try Self.roundTrip(result)
     }
 
     @Test func aResultHasNoCallsByDefault() {
         let result = LLMResult(text: "OK", finish: .stop, stats: Self.stats)
-        #expect(result.calls.isEmpty && result.rawCalls == nil && result.malformedCalls == 0)
+        #expect(result.calls.isEmpty && result.malformedCalls == 0)
     }
 
     @Test func repliesCarryAValueOrAServiceError() throws {

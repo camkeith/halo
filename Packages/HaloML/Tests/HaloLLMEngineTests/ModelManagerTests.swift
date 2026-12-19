@@ -649,7 +649,6 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(result.finish == .stop)
         #expect(result.text == "Let me look.\n\n\nOne moment.")
         #expect(result.calls == [LLMToolCall(name: "open_item", arguments: #"{"item":3}"#)])
-        #expect(result.rawCalls == reply)
         #expect(result.malformedCalls == 0)
         let streamed = Self.text(events.all)
         #expect(streamed.hasPrefix("Let me look."))
@@ -663,7 +662,6 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(result.finish == .length)
         #expect(result.text.isEmpty && result.calls.isEmpty)
         #expect(result.malformedCalls == 1)
-        #expect(result.rawCalls == String(call.dropLast(20)))
     }
 
     @Test func cancellingDuringACallGivesNoCall() async throws {
@@ -679,7 +677,7 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         await manager.cancel(requestID: request.id)
         let result = try await job.value
         #expect(result.finish == .cancelled)
-        #expect(result.calls.isEmpty && result.rawCalls == nil && result.malformedCalls == 0)
+        #expect(result.calls.isEmpty && result.malformedCalls == 0)
         #expect(Self.text(events.all).isEmpty)
     }
 
@@ -714,17 +712,19 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(result.stats.promptTokens == prompt.count)
     }
 
-    @Test func theToolsAndEarlierCallsAreInThePrompt() async throws {
+    /// The fixture's template writes no calls; `ToolCallTests.theTemplateWritesAnEarlierCall` covers those.
+    @Test func theToolsAndResultsAreInThePrompt() async throws {
         let h = try await Self.calling("OK")
-        let raw = ToolCallTests.call("open_item", [("item", "3")])
+        let call = LLMToolCall(name: "open_item", arguments: #"{"item":3}"#)
         var request = Self.withTools(Self.ask(maxTokens: 4))
         request.messages += [
-            LLMMessage(role: .assistant, content: "", calls: raw), LLMMessage(role: .tool, content: "[3] Pier"),
+            LLMMessage(role: .assistant, content: "Let me look.", calls: [call]),
+            LLMMessage(role: .tool, content: "[3] Pier"),
         ]
         let result = try await h.manager.generate(request)
         let prompt = try await FixtureTokenizer.load().render(
             [
-                ["role": "user", "content": "hi"], ["role": "assistant", "content": raw],
+                ["role": "user", "content": "hi"], ["role": "assistant", "content": "Let me look."],
                 ["role": "tool", "content": "[3] Pier"],
             ], tools: [Self.openItem.templateValue()])
         #expect(result.stats.promptTokens == prompt.count)

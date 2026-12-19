@@ -23,11 +23,11 @@ public struct LLMMessage: Codable, Hashable, Sendable {
 
     public var role: Role
     public var content: String
-    /// An earlier reply of this run that called tools: its `LLMResult.rawCalls`, unchanged (add-agent-tools D2). The
-    /// only text the service renders with its tool call marks, so it never holds anything else.
-    public var calls: String?
+    /// The calls in an earlier reply of this run: its `LLMResult.calls` (add-agent-tools D2). The model's chat template
+    /// writes their marks, so no text that a model wrote is sent back with marks of its own.
+    public var calls: [LLMToolCall]?
 
-    public init(role: Role, content: String, calls: String? = nil) {
+    public init(role: Role, content: String, calls: [LLMToolCall]? = nil) {
         self.role = role
         self.content = content
         self.calls = calls
@@ -128,20 +128,16 @@ public struct LLMResult: Codable, Hashable, Sendable {
     public var stats: LLMStats
     /// The calls the model wrote, in order.
     public var calls: [LLMToolCall]
-    /// The whole reply as the model wrote it when it tried a call, for `LLMMessage.calls`.
-    public var rawCalls: String?
     /// Calls the service could not read: cut off, malformed, or naming a tool that was not offered.
     public var malformedCalls: Int
 
     public init(
-        text: String, finish: LLMFinish, stats: LLMStats, calls: [LLMToolCall] = [], rawCalls: String? = nil,
-        malformedCalls: Int = 0
+        text: String, finish: LLMFinish, stats: LLMStats, calls: [LLMToolCall] = [], malformedCalls: Int = 0
     ) {
         self.text = text
         self.finish = finish
         self.stats = stats
         self.calls = calls
-        self.rawCalls = rawCalls
         self.malformedCalls = malformedCalls
     }
 

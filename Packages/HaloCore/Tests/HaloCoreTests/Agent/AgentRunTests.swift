@@ -93,21 +93,21 @@ import Testing
 
     // MARK: Messages and results
 
-    @Test func aRoundIsSentBackAsTheModelWroteIt() {
+    /// Only calls that Halo read go back. What it could not read is told in words, never repeated.
+    @Test func aRoundIsSentBackAsHaloReadIt() {
         var run = AgentRun(passages: [])
-        let raw = "Let me look.<tool_call>...</tool_call><tool_call>"
+        let stats = LLMStats(modelID: "m")
         run.add(
-            LLMResult(
-                text: "Let me look.", finish: .length,
-                stats: LLMStats(modelID: "m"), calls: [Self.call("a")], rawCalls: raw,
-                malformedCalls: 1))
+            LLMResult(text: "Let me look.", finish: .length, stats: stats, calls: [Self.call("a")], malformedCalls: 1))
         run.answer(Self.call("a"), .success("[1] Harbor plan"))
         run.answer(nil, .failure(.unreadable))
+        run.add(LLMResult(text: "", finish: .length, stats: stats, malformedCalls: 1))
         #expect(
             run.messages == [
-                LLMMessage(role: .assistant, content: "", calls: raw),
+                LLMMessage(role: .assistant, content: "Let me look.", calls: [Self.call("a")]),
                 LLMMessage(role: .tool, content: "[1] Harbor plan"),
                 LLMMessage(role: .tool, content: "Error: " + AgentCallError.unreadable.message),
+                LLMMessage(role: .assistant, content: ""),
             ])
     }
 
