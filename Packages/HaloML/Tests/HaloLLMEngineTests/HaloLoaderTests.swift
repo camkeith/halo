@@ -70,7 +70,7 @@ import Testing
                 let reference = try await LLMTypeRegistry.shared.createModel(
                     configuration: Data(Self.config.utf8), modelType: "qwen3")
                 let base = try JSONDecoder.json5().decode(BaseConfiguration.self, from: Data(Self.config.utf8))
-                try loadWeights(
+                try await loadWeights(
                     modelDirectory: directory, model: reference, perLayerQuantization: base.perLayerQuantization)
 
                 let ours = Self.parameters(halo.model)

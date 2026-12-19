@@ -1,7 +1,8 @@
 // swift-tools-version: 6.2
 // Build this package only with xcodebuild (make build): MLX's Metal library is not built by `swift build`.
-// mlx-swift is pinned exactly because 0.31.5 and later need swift-tools 6.3 (Xcode 27); mlx-swift-lm 3.31.4
-// is the last release on mlx-swift 0.31 (add-llm-service D2).
+// mlx-swift 0.33 needs swift-tools 6.3 (Xcode 27). mlx-swift-lm is pinned to a commit on main because no release has
+// qwen4_moe yet (#870); move to the first release that contains it (upgrade-llm-engine D1). Its default trait, an
+// adapter for Apple's FoundationModels, stays off.
 // swift-transformers supplies only the Tokenizers product, built from a local verified folder; its Hub target
 // is linked through Tokenizers but never called (lint guard 6). swift-jinja is imported directly so chat
 // templates get ordered Jinja.Value dictionaries.
@@ -17,10 +18,12 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../HaloCore"),
-        .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.31.4"),
-        .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.31.4"),
+        .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.33.1"),
+        .package(
+            url: "https://github.com/ml-explore/mlx-swift-lm", revision: "3e0795833ee882be42b8291e979a27e868f7ab9a",
+            traits: []),
         .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.4.0"),
-        .package(url: "https://github.com/huggingface/swift-jinja", exact: "3.2.1"),
+        .package(url: "https://github.com/huggingface/swift-jinja", exact: "3.3.0"),
         .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5", traits: []),
         .package(path: "Vendor/LlamaCPU"),
     ],

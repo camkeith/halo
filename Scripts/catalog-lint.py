@@ -52,7 +52,8 @@ def compiled_versions():
 
 def resolved_engine():
     pins = json.loads(RESOLVED.read_text())["pins"]
-    versions = {pin["identity"]: pin["state"].get("version") for pin in pins}
+    # A revision pin has no version.
+    versions = {pin["identity"]: pin["state"].get("version", pin["state"]["revision"]) for pin in pins}
     return {field: versions.get(identity) for field, identity in PINS.items()}
 
 

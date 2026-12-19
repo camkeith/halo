@@ -24,3 +24,7 @@ Preserve the supported Make build and test interface and exact Xcode 26 dependen
 - SwiftPM can reset a checkout after resolution. Verify the effective source after compilation and gate success on compiler evidence in qualification. A lock protects invocations that share a preparation directory.
 - Release and fixture scripts have independent invocation paths on the release-pipeline branch. Verify those when composing that branch before signing a distribution archive.
 - A declared immutable fork would also cover independent IDE workspaces. It requires published wrapper and core revisions and a compatible LM dependency that resolves to the same wrapper. Remove the overlay through an OpenSpec update once a supported immutable dependency or a qualified toolchain upgrade is available.
+
+## Retired patch
+
+upgrade-llm-engine D4 (2026-12-18): the pinned MLX core (0.32.5) contains both fixes, so the patch, its provenance file and the patching step are gone. The isolated package directory, the source and compiler checks, the locks and the flag rules stay, in `Scripts/mlx_sources.py` and `Scripts/mlx-sources.json`.
