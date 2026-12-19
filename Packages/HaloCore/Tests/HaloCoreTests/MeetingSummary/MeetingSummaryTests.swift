@@ -53,6 +53,68 @@ import Testing
         }
     }
 
+    /// Speech recognition can repeat one word for minutes, and a model can write any number.
+    @Test(arguments: [5, 20, 10_000]) func aRepeatedScaleWordStaysText(count: Int) {
+        func run(_ word: String) -> [String] { Array(repeating: word, count: count) }
+        #expect(MeetingSummaryWords.withNumbers(run("hundred")) == run("hundred"))
+        #expect(MeetingSummaryWords.withNumbers(["two"] + run("hundred")) == ["200"] + run("hundred").dropLast())
+        #expect(MeetingSummaryWords.withNumbers(["two"] + run("million")) == ["2000000"] + run("million").dropLast())
+        #expect(MeetingSummaryWords.withNumbers(run("nine")) == run("9"))
+        let text = run("two hundred million and").joined(separator: " ")
+        let check = check([(.me, "I will send it. \(text)")])
+        #expect(check.citations(for: .init(kind: .action, text: text, refs: [1])) == [0])
+    }
+
+    @Test func scalesComeOnceInDescendingOrder() {
+        func numbers(_ text: String) -> [String] {
+            MeetingSummaryWords.withNumbers(text.split(separator: " ").map(String.init))
+        }
+        #expect(numbers("million million million") == ["million", "million", "million"])
+        #expect(numbers("two million three thousand four hundred and five") == ["2003405"])
+        #expect(numbers("two thousand three million") == ["2003", "million"])
+        #expect(numbers("two hundred three hundred") == ["203", "hundred"])
+        #expect(numbers("zero hundred") == ["0", "hundred"])
+        #expect(numbers("two hundred and fifty thousand") == ["250000"])
+        #expect(numbers("twelve hundred") == ["1200"])
+        #expect(numbers("ninety nine hundred thousand") == ["9900000"])
+    }
+
+    @Test func digitsLongerThanAnIntegerAreCompared() {
+        let long = String(repeating: "9", count: 5_000)
+        #expect(MeetingSummaryWords.digits("It cost \(long) in all") == [long])
+        let grouped = "9" + String(repeating: ",999", count: 2_000)
+        #expect(MeetingSummaryWords.digits("\(grouped) units") == [String(repeating: "9", count: 6_001)])
+        #expect(MeetingSummaryWords.digits("\(long).\(long)9") == [long, long + "9"])
+        #expect(MeetingSummaryWords.digits("the \(long)th") == [long])
+    }
+
+    @Test func aReplyCannotPointOutsideItsNumbers() throws {
+        let refs = ["-9223372036854775808", "0", "-1", "9223372036854775807", "99999999999999999999", "1e300", "1"]
+        let reply = try reply(
+            "{\"kind\":\"action\",\"text\":\"Send the budget\",\"owner\":\"Me\",\"refs\":[\(refs.joined(separator: ","))]}"
+        )
+        let line = try #require(check([(.me, "I will send the budget.")]).lines(reply).kept.first)
+        #expect(line.segmentIDs == ["s1"] && line.owner == "Me")
+        let deep = "{\"kind\":\"topic\",\"refs\":" + String(repeating: "[", count: 100_000) + "}"
+        #expect(MeetingSummaryReply(deep) == nil)
+        let note = "{\"note\":\(String(repeating: "9", count: 5_000)),\"ok\":false}"
+        #expect(MeetingSummaryReply.rejectedNotes(note).isEmpty)
+    }
+
+    @Test func aDueDayFarAwayIsNoDay() {
+        let check = check([(.me, "x")])
+        let long = String(repeating: "9", count: 60)
+        for unit in ["days", "weeks", "months", "years", "hours", "minutes"] {
+            for count in ["999999999", long] {
+                #expect(check.day(of: "in \(count) \(unit)", saidAt: start) == nil, "\(count) \(unit)")
+                _ = check.day(of: "last \(count) \(unit)", saidAt: start)
+            }
+        }
+        #expect(check.day(of: "in 5000000 days", saidAt: start) == nil)
+        #expect(check.day(of: "March \(long)", saidAt: start) == nil)
+        #expect(check.day(of: String(repeating: "the next ", count: 10_000), saidAt: start) == nil)
+    }
+
     @Test func spokenNumbersCompareAsDigits() {
         func digits(_ text: String) -> Set<String> { MeetingSummaryWords.digits(text) }
         #expect(digits("We had four hundred and twelve sign-ups") == ["412"])

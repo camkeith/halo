@@ -28,10 +28,12 @@ enum MeetingSummaryWords {
         "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
         "twentieth": 20, "thirtieth": 30,
     ]
-    private static let scales: [String: Int] = ["hundred": 100, "thousand": 1_000, "million": 1_000_000]
+    private static let scales: [String: Int] = ["thousand": 1_000, "million": 1_000_000]
 
     /// The words with every number as digits, so "four hundred and twelve", "412" and "$10,000" compare: the model
-    /// writes digits where people speak words.
+    /// writes digits where people speak words. Speech recognition can repeat a word for minutes, so "hundred" counts
+    /// only after 1 to 99, and "thousand" and "million" once each, the larger first. A step that would overflow ends
+    /// the number, and whatever is left over stays a word.
     static func withNumbers(_ words: [String]) -> [String] {
         var result: [String] = []
         var index = 0
@@ -40,6 +42,7 @@ enum MeetingSummaryWords {
             var total = 0
             var group = 0
             var last: Int?
+            var largest = Int.max
             scan: while index < words.count {
                 let word = words[index]
                 if let value = tens[word], last == nil || last == 0 || (last ?? 0) >= 100 {
@@ -48,9 +51,12 @@ enum MeetingSummaryWords {
                     last == nil || (last ?? 0) >= 100 || ((last ?? 0) >= 20 && value < 10 && value > 0)
                 {
                     (group, last) = (group + value, value)
-                } else if let scale = scales[word], last != nil {
-                    if scale == 100 { group *= 100 } else { (total, group) = (total + group * scale, 0) }
-                    last = scale
+                } else if word == "hundred", (1...99).contains(group) {
+                    (group, last) = (group * 100, 100)
+                } else if let scale = scales[word], group > 0, scale < largest,
+                    let sum = adding(group, times: scale, to: total)
+                {
+                    (total, group, last, largest) = (sum, 0, scale, scale)
                 } else if word == "and", (last ?? 0) >= 100, index + 1 < words.count,
                     units[words[index + 1]] != nil || tens[words[index + 1]] != nil
                 {
@@ -68,6 +74,12 @@ enum MeetingSummaryWords {
             }
         }
         return result
+    }
+
+    private static func adding(_ group: Int, times scale: Int, to total: Int) -> Int? {
+        let product = group.multipliedReportingOverflow(by: scale)
+        let sum = total.addingReportingOverflow(product.partialValue)
+        return product.overflow || sum.overflow ? nil : sum.partialValue
     }
 
     /// "12th" as "12"; nil for a word that is not a number.

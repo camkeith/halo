@@ -39,7 +39,7 @@ struct MeetingSummaryReply: Equatable {
         let refs = (object["refs"] as? [Any])?.compactMap { value -> Int? in
             if let number = value as? Int { return number }
             return (value as? String).flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))) }
-        }
+        }.filter { $0 > 0 }
         let heading = kind == .topic ? string(object["heading"]) : nil
         guard kind != .topic || heading != nil else { return nil }
         return Line(

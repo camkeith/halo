@@ -264,7 +264,9 @@ struct MeetingSummaryCheck {
             return nil
         }
         let parts = resolver.calendar.dateComponents([.year, .month, .day], from: resolved.date)
-        guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+        // Nobody means a year of five digits, and the store takes four.
+        guard let year = parts.year, (1_000...9_999).contains(year), let month = parts.month, let day = parts.day
+        else { return nil }
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
 }
