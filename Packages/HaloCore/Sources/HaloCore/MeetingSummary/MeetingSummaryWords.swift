@@ -16,18 +16,71 @@ enum MeetingSummaryWords {
         "everyone", "mentioned", "meeting", "noted", "others", "participant", "participants", "someone", "speaker",
         "speakers", "team",
     ]
-    private static let numbers: [String: String] = [
-        "zero": "0", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
-        "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
-        "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20",
-        "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70", "eighty": "80", "ninety": "90",
-        "first": "1", "second": "2", "third": "3",
+    private static let units: [String: Int] = [
+        "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+        "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+        "seventeen": 17, "eighteen": 18, "nineteen": 19,
+        "first": 1, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+        "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14, "fifteenth": 15, "sixteenth": 16,
+        "seventeenth": 17, "eighteenth": 18, "nineteenth": 19,
     ]
+    private static let tens: [String: Int] = [
+        "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+        "twentieth": 20, "thirtieth": 30,
+    ]
+    private static let scales: [String: Int] = ["hundred": 100, "thousand": 1_000, "million": 1_000_000]
+
+    /// The words with every number as digits, so "four hundred and twelve", "412" and "$10,000" compare: the model
+    /// writes digits where people speak words.
+    static func withNumbers(_ words: [String]) -> [String] {
+        var result: [String] = []
+        var index = 0
+        while index < words.count {
+            let start = index
+            var total = 0
+            var group = 0
+            var last: Int?
+            scan: while index < words.count {
+                let word = words[index]
+                if let value = tens[word], last == nil || last == 0 || (last ?? 0) >= 100 {
+                    (group, last) = (group + value, value)
+                } else if let value = units[word],
+                    last == nil || (last ?? 0) >= 100 || ((last ?? 0) >= 20 && value < 10 && value > 0)
+                {
+                    (group, last) = (group + value, value)
+                } else if let scale = scales[word], last != nil {
+                    if scale == 100 { group *= 100 } else { (total, group) = (total + group * scale, 0) }
+                    last = scale
+                } else if word == "and", (last ?? 0) >= 100, index + 1 < words.count,
+                    units[words[index + 1]] != nil || tens[words[index + 1]] != nil
+                {
+                } else {
+                    break scan
+                }
+                index += 1
+            }
+            switch index - start {
+            case 0:
+                result.append(digits(words[index]) ?? words[index])
+                index += 1
+            case 1 where words[start] == "one": result.append("one")
+            default: result.append(String(total + group))
+            }
+        }
+        return result
+    }
+
+    /// "12th" as "12"; nil for a word that is not a number.
+    private static func digits(_ word: String) -> String? {
+        let number = word.prefix(while: \.isNumber)
+        return !number.isEmpty && ["st", "nd", "rd", "th"].contains(word.dropFirst(number.count)) ? String(number) : nil
+    }
 
     /// Lowercased words without accents, in order. Chinese, Japanese and Thai text has no spaces: it yields pairs of
     /// characters instead.
     static func tokens(_ text: String) -> [String] {
         let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .replacing(/(\d),(?=\d{3}(?!\d))/) { "\($0.1)" }
         var result: [String] = []
         for word in folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
             if word.unicodeScalars.contains(where: isUnspaced) {
@@ -50,11 +103,10 @@ enum MeetingSummaryWords {
 
     /// The stems of the words that carry meaning. Numbers are compared as digits.
     static func content(_ text: String) -> Set<String> {
-        Set(tokens(text).compactMap(stem))
+        Set(withNumbers(tokens(text)).compactMap(stem))
     }
 
     static func stem(_ word: String) -> String? {
-        if let digits = numbers[word] { return digits }
         if word.allSatisfy(\.isNumber) { return word }
         guard word.count > 2 || word.unicodeScalars.contains(where: isUnspaced), !functionWords.contains(word)
         else { return nil }

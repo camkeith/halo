@@ -112,6 +112,67 @@ import Testing
         #expect(!playback.ready)
     }
 
+    /// A summary's citation plays both sides from its moment, and Redact on the page silences that moment in both
+    /// tracks and takes the summary with it (add-meeting-notes).
+    @Test func aCitationPlaysItsMomentUntilThePageRedactsIt() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let created = Date()
+        let id = try await store.createMeeting(
+            createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        for track in MeetingTrack.allCases {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
+            // Silence for half a second, then sound for half a second.
+            let half = SpeechAudioFormat.sampleRate / 2
+            try await store.appendMeetingAudio(
+                id: id, track: track,
+                samples: Array(repeating: 0, count: half) + Array(repeating: track == .me ? 0.5 : 0.25, count: half))
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .processing, endedAt: created, durationMs: 1_000, autoStopReason: nil)
+        try await store.commitFinalTranscript(
+            id: id,
+            tracks: [
+                .me: MeetingTranscript(
+                    segments: [.init(startMilliseconds: 500, endMilliseconds: 1_000, text: "We ship on Monday")],
+                    engine: .ultra, audioMilliseconds: 1_000, decodeMilliseconds: 1)
+            ])
+        let input = try #require(try await store.meetingSummaryInput(id: id))
+        let segment = try #require(input.segments.first)
+        try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: [.init(kind: .decision, text: "Ship on Monday", segmentIDs: [segment.id])]),
+            for: input, at: created)
+
+        let output = PlaybackOutput()
+        let playback = MeetingPlaybackController(
+            queue: MeetingPlaybackQueue(output: output), defaults: LibraryTestStore.defaults())
+        var context = self.context(store)
+        context.playback = playback
+        await store.setMeetingPlaybackInvalidationHandler { [weak playback] in playback?.invalidate($0) }
+        let page = MeetingPageModel(id: id, context: context)
+        page.start()
+        defer { page.stop() }
+        try #require(await eventually { playback.ready })
+        page.play(from: .init(id: "c", segmentIDs: [segment.id], startMilliseconds: segment.startMs, quote: nil))
+        try #require(await eventually { output.buffers != nil })
+        #expect(output.buffers?.0.floatChannelData?[0][0] ?? 0 > 0.4)
+        #expect(output.buffers?.1.floatChannelData?[0][0] ?? 0 > 0.2)
+
+        await page.redact(segment.id)
+        #expect(!page.redactFailed && output.buffers == nil)
+        #expect(try await store.meetingSummary(meetingID: id) == nil)
+        #expect(try await store.meetingSummaryInput(id: id)?.segments.isEmpty ?? true)
+        try #require(await eventually { playback.ready })
+        page.play(from: .init(id: "c", segmentIDs: [segment.id], startMilliseconds: segment.startMs, quote: nil))
+        try #require(await eventually { output.buffers != nil })
+        #expect(output.buffers?.0.floatChannelData?[0][0] == 0 && output.buffers?.1.floatChannelData?[0][0] == 0)
+    }
+
     @Test func meetingPageReplansSilenceSkippingWhenTheTranscriptChanges() async throws {
         let temporary = try await TemporaryStore()
         defer { temporary.remove() }

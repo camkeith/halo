@@ -11,55 +11,58 @@ struct MeetingSummaryCheck {
     private static let reach = 4
     /// Per part of the transcript.
     static let maximumDecisions = 5
+    static let maximumTopics = 8
+    static let maximumActions = 10
 
     let turns: [MeetingSummaryTurn]
     let othersName: String?
     let startedAt: Date
+    let isEnglish: Bool
     let calendar: Calendar
     private let content: [Set<String>]
     private let spoken: [Set<String>]
+    /// Words that can name a person here: capitalized inside somebody's sentence, or the other side's name.
+    private let people: Set<String>
 
-    init(turns: [MeetingSummaryTurn], othersName: String?, startedAt: Date, calendar: Calendar) {
+    init(turns: [MeetingSummaryTurn], othersName: String?, startedAt: Date, isEnglish: Bool, calendar: Calendar) {
         self.turns = turns
         self.othersName = othersName
         self.startedAt = startedAt
+        self.isEnglish = isEnglish
         self.calendar = calendar
         content = turns.map { MeetingSummaryWords.content($0.text) }
         spoken = turns.map { Set(MeetingSummaryWords.tokens($0.text)) }
+        people = turns.reduce(into: Set(MeetingSummaryWords.tokens(othersName ?? "") + ["me"])) {
+            $0.formUnion(MeetingSummaryWords.names($1.text))
+        }
     }
 
     /// The checked lines in reading order and how many of the model's lines were dropped.
     func lines(_ reply: MeetingSummaryReply) -> (kept: [MeetingSummaryLineDraft], dropped: Int) {
         var kept: [MeetingSummaryLineDraft] = []
         var dropped = 0
-        func add(_ line: MeetingSummaryLineDraft?) {
-            if let line { kept.append(line) } else { dropped += 1 }
-        }
-        for line in reply.overview { add(checked(line, kind: .overview)) }
-        for line in reply.decisions.prefix(Self.maximumDecisions) { add(checked(line, kind: .decision)) }
-        for action in reply.actions { add(checked(action)) }
-        for topic in reply.topics {
-            for line in topic.lines { add(checked(line, kind: .topic, heading: topic.heading)) }
+        let limits: [MeetingSummaryLineKind: Int] = [
+            .decision: Self.maximumDecisions, .topic: Self.maximumTopics, .action: Self.maximumActions,
+        ]
+        for line in reply.lines {
+            if let limit = limits[line.kind], kept.count(where: { $0.kind == line.kind }) >= limit { continue }
+            if let draft = checked(line) { kept.append(draft) } else { dropped += 1 }
         }
         return (kept, dropped)
     }
 
-    private func checked(_ line: MeetingSummaryReply.Line, kind: MeetingSummaryLineKind, heading: String? = nil)
-        -> MeetingSummaryLineDraft?
-    {
-        citations(for: line).map {
-            MeetingSummaryLineDraft(
-                kind: kind, heading: heading, text: line.text, segmentIDs: $0.map { turns[$0].id })
+    private func checked(_ original: MeetingSummaryReply.Line) -> MeetingSummaryLineDraft? {
+        let line = original.kind == .action ? withoutLeadingName(original) : original
+        guard var cited = citations(for: line) else { return nil }
+        if line.kind == .action {
+            addOwnPromise(line, to: &cited)
+            guard !isEnglish || cited.contains(where: { asksOrPromises(turns[$0].text) }) else { return nil }
         }
-    }
-
-    private func checked(_ action: MeetingSummaryReply.Action) -> MeetingSummaryLineDraft? {
-        guard var cited = citations(for: action.line) else { return nil }
-        let due = action.due.flatMap { duePhrase($0, cited: &cited) }
-        let owner = action.owner.flatMap { owner($0, cited: &cited) }
+        let due = line.due.flatMap { duePhrase($0, cited: &cited) }
+        let owner = line.owner.flatMap { owner($0, cited: &cited) }
         return MeetingSummaryLineDraft(
-            kind: .action, text: action.line.text, owner: owner, duePhrase: due?.phrase, dueDay: due?.day,
-            segmentIDs: cited.map { turns[$0].id })
+            kind: line.kind, heading: line.heading, text: line.text, owner: owner, duePhrase: due?.phrase,
+            dueDay: due?.day, segmentIDs: cited.map { turns[$0].id })
     }
 
     /// The transcript lines that support `line`, the one that says most of it first, or nil when none do.
@@ -77,7 +80,13 @@ struct MeetingSummaryCheck {
                 if a != b { return a < b }
                 return !refs.contains(left) && refs.contains(right)
             }
-            guard let best, !content[best].isDisjoint(with: missing) else { break }
+            // A line that shares one stray word is no proof, unless it holds a number the others do not.
+            guard let best else { break }
+            let added = content[best].intersection(missing)
+            guard
+                added.count >= (chosen.isEmpty ? 1 : 2) || added.contains(where: { $0.allSatisfy(\.isNumber) })
+                    || (!added.isEmpty && refs.contains(best))
+            else { break }
             chosen.append(best)
             missing.subtract(content[best])
         }
@@ -95,6 +104,71 @@ struct MeetingSummaryCheck {
     private func isSpeakerName(_ name: String, cited: [Int]) -> Bool {
         guard let othersName else { return false }
         return MeetingSummaryWords.tokens(othersName).contains(name) && cited.contains { turns[$0].track == .others }
+    }
+
+    // MARK: Work
+
+    /// "Jon updates the page" claims an owner in the sentence, where nothing checks it. The name moves to the owner,
+    /// which stands only when somebody said it.
+    private func withoutLeadingName(_ line: MeetingSummaryReply.Line) -> MeetingSummaryReply.Line {
+        let words = line.text.split(separator: " ")
+        guard words.count > 2, let first = MeetingSummaryWords.tokens(String(words[0])).first, people.contains(first)
+        else { return line }
+        // "Jon Park updates", and "Jon to update" or "Jon will update".
+        let name = words.prefix { people.contains(MeetingSummaryWords.tokens(String($0)).first ?? "") }
+        var rest = words.dropFirst(name.count)
+        guard let next = rest.first?.lowercased() else { return line }
+        if ["to", "will", "should", "must"].contains(next) {
+            rest = rest.dropFirst()
+        } else if !next.hasSuffix("s") {
+            return line
+        }
+        guard let verb = rest.first else { return line }
+        var result = line
+        result.text = ([verb.prefix(1).uppercased() + verb.dropFirst()] + rest.dropFirst().map(String.init))
+            .joined(separator: " ")
+        if result.owner == nil { result.owner = first == "me" ? "Me" : name.joined(separator: " ") }
+        return result
+    }
+
+    /// "Can you draft it?" and "I'll take it, then" belong together: the model cites both, but the second shares few
+    /// words with the task. It is kept because it says who.
+    private func addOwnPromise(_ line: MeetingSummaryReply.Line, to cited: inout [Int]) {
+        guard line.owner?.lowercased() == "me", cited.count < Self.maximumCitations else { return }
+        let words = MeetingSummaryWords.content(line.text)
+        let promise = line.refs.map { $0 - 1 }.first { index in
+            turns.indices.contains(index) && !cited.contains(index) && turns[index].track == .me
+                && speaksForItself(index) && !content[index].isDisjoint(with: words)
+        }
+        if let promise { cited.append(promise) }
+    }
+
+    /// In English a task needs someone promising it, asking for it or saying it has to be done. "The new mesh is
+    /// stiffer" is not "Check the mesh". Other languages rely on the model's own review.
+    private func asksOrPromises(_ text: String) -> Bool {
+        text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().contains(
+            /\b(will|shall|must|please|i'll|we'll|he'll|she'll|they'll|i can|we can|i could|i'd|let me|let's|going to|gonna|(can|could|would) (you|we|someone|somebody)|(need|needs|have|has|got) to|should(?! have)|make sure|remember to|don't forget)\b/
+        )
+    }
+
+    /// True when a cited English sentence plainly promises or asks for the work, with no condition in it. The model's
+    /// review is not asked about such a task: it also turned down real ones.
+    func isPlainlyAgreed(_ line: MeetingSummaryLineDraft) -> Bool {
+        guard isEnglish, line.kind == .action else { return false }
+        return turns.contains { turn in
+            line.segmentIDs.contains(turn.id)
+                && turn.text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
+                    .split(whereSeparator: { ".?!".contains($0) })
+                    .contains {
+                        $0.contains(
+                            /\b(i'll|i will|(can|could|would|will) you|please|(somebody|someone) (needs to|has to|should|must))\b/
+                        ) && !$0.contains(/\b(if|unless|maybe|might)\b/)
+                    }
+        }
+    }
+
+    private func promises(_ text: String) -> Bool {
+        text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().contains(/\bi(?:'ll| will| can)\b/)
     }
 
     // MARK: Owner
@@ -121,6 +195,8 @@ struct MeetingSummaryCheck {
             !["others", "other", "speaker", "they", "them", "someone", "team", "we", "everyone", "us", "you"]
                 .contains(where: tokens.contains)
         else { return nil }
+        // "Thanks, Jon. I'll update the page": the person who promises is the owner, not the one they talk to.
+        if let first = cited.first, turns[first].track == .me, promises(turns[first].text) { return nil }
         if cited.contains(where: { Set(tokens).isSubset(of: spoken[$0]) }) { return name }
         guard cited.count < Self.maximumCitations, let first = cited.first,
             let near = [first - 1, first + 1].first(where: {

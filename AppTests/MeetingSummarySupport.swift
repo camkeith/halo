@@ -69,6 +69,12 @@ final class FakeSummaryService: MeetingSummaryService {
     func generateStreaming(
         _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
     ) async throws -> LLMResult {
+        var done = LLMResult.cancelled(modelID: generation.expectedModelID ?? "")
+        // The review of the written lines finds nothing wrong.
+        if generation.messages.first?.content.hasPrefix("You check notes") == true {
+            done.finish = .stop
+            return done
+        }
         let step = state.withLock { state in
             state.requests.append(generation)
             return state.steps.isEmpty ? .cancelled : state.steps.removeFirst()
@@ -76,7 +82,6 @@ final class FakeSummaryService: MeetingSummaryService {
         func send(_ phase: LLMPhase) {
             onEvent(LLMStreamEvent(requestID: generation.id, sequence: 0, kind: .phase(phase)))
         }
-        var done = LLMResult.cancelled(modelID: generation.expectedModelID ?? "")
         switch step {
         case .reply(let text):
             done.text = text

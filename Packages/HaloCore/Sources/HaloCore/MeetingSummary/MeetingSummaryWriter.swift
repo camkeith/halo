@@ -20,15 +20,19 @@ public struct MeetingSummaryWriter: Sendable {
         /// The name the person gave the other side, or nil while it is just "Others".
         public var othersName: String?
         public var startedAt: Date
+        /// The transcript's language code.
+        public var language: String?
         public var calendar: Calendar
 
         public init(
-            turns: [MeetingSummaryTurn], title: String?, othersName: String?, startedAt: Date, calendar: Calendar
+            turns: [MeetingSummaryTurn], title: String?, othersName: String?, startedAt: Date, language: String?,
+            calendar: Calendar
         ) {
             self.turns = turns
             self.title = title
             self.othersName = othersName
             self.startedAt = startedAt
+            self.language = language
             self.calendar = calendar
         }
     }
@@ -95,8 +99,12 @@ public struct MeetingSummaryWriter: Sendable {
             turns: turns, title: source.title, othersName: source.othersName, template: template, part: position)
         let result = try await generate(messages, Self.maxTokens)
         if result.finish == .cancelled { throw CancellationError() }
-        guard result.finish == .stop, let reply = MeetingSummaryReply(result.text) else {
-            // A reply that ran on or broke off usually had too much to say: ask again for each half.
+        let reply = MeetingSummaryReply(result.text)
+        // Topics come last, so a reply cut off there has everything that matters. Cut off earlier it had too much to
+        // say: ask again for each half, then take what is there.
+        guard let reply,
+            result.finish == .stop || !mayRetry || turns.count < 8 || reply.lines.contains(where: { $0.kind == .topic })
+        else {
             guard mayRetry, turns.count >= 8 else { throw MeetingSummaryFailure.unreadableReply }
             var output = Output(lines: [], droppedLines: 0)
             for half in [Array(turns[..<(turns.count / 2)]), Array(turns[(turns.count / 2)...])] {
@@ -109,9 +117,32 @@ public struct MeetingSummaryWriter: Sendable {
             return output
         }
         let check = MeetingSummaryCheck(
-            turns: turns, othersName: source.othersName, startedAt: source.startedAt, calendar: source.calendar)
+            turns: turns, othersName: source.othersName, startedAt: source.startedAt,
+            isEnglish: source.language?.hasPrefix("en") == true, calendar: source.calendar)
         let checked = check.lines(reply)
-        return Output(lines: checked.kept, droppedLines: checked.dropped)
+        let reviewed = try await reviewed(checked.kept, by: check)
+        return Output(lines: reviewed, droppedLines: checked.dropped + checked.kept.count - reviewed.count)
+    }
+
+    /// The word check cannot tell "about a third" from "most": the model reads every line again beside the words it
+    /// cites and the ones it calls wrong are dropped. An unreadable verdict drops nothing.
+    private func reviewed(_ lines: [MeetingSummaryLineDraft], by check: MeetingSummaryCheck)
+        async throws -> [MeetingSummaryLineDraft]
+    {
+        guard !lines.isEmpty else { return [] }
+        try Task.checkCancellation()
+        let notes = lines.map { line in
+            (
+                line: line,
+                quotes: MeetingSummaryPrompt.transcript(
+                    check.turns.filter { line.segmentIDs.contains($0.id) }, othersName: check.othersName)
+            )
+        }
+        let result = try await generate(MeetingSummaryPrompt.reviewMessages(notes), 40 + lines.count * 20)
+        if result.finish == .cancelled { throw CancellationError() }
+        let wrong = MeetingSummaryReply.rejectedNotes(result.text)
+        return lines.enumerated().filter { !wrong.contains($0.offset + 1) || check.isPlainlyAgreed($0.element) }
+            .map(\.element)
     }
 
     /// The opening of a long meeting, written from its checked lines and held to them in turn. A poor reply leaves the
@@ -125,9 +156,10 @@ public struct MeetingSummaryWriter: Sendable {
         let turns = lines.enumerated().map {
             MeetingSummaryTurn(id: String($0), track: .me, startMs: 0, endMs: 0, text: $1.text)
         }
-        let check = MeetingSummaryCheck(turns: turns, othersName: nil, startedAt: .distantPast, calendar: .current)
+        let check = MeetingSummaryCheck(
+            turns: turns, othersName: nil, startedAt: .distantPast, isEnglish: false, calendar: .current)
         var output = Output(lines: [], droppedLines: 0)
-        for line in reply.overview {
+        for line in reply.lines where line.kind == .overview {
             guard let cited = check.citations(for: line) else {
                 output.droppedLines += 1
                 continue

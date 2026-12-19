@@ -24,25 +24,46 @@ import Testing
     }
 
     private func check(_ lines: [(MeetingTrack, String)], others: String? = nil) -> MeetingSummaryCheck {
-        MeetingSummaryCheck(turns: turns(lines), othersName: others, startedAt: start, calendar: calendar)
+        MeetingSummaryCheck(
+            turns: turns(lines), othersName: others, startedAt: start, isEnglish: true, calendar: calendar)
     }
 
     private func reply(_ text: String) throws -> MeetingSummaryReply { try #require(MeetingSummaryReply(text)) }
 
-    @Test func replyReadsFencedJSONAndSkipsMalformedEntries() throws {
+    @Test func aBrokenLineCostsOnlyItself() throws {
         let reply = try reply(
             """
             ```json
-            {"overview":[{"text":"A","refs":["[2]",3]},{"refs":[1]}],"topics":[{"lines":[]},{"heading":"Plan","lines":[{"text":"B"}]}],
-             "actions":[{"task":"Send","owner":"null","due":null,"refs":[1]},"x"]}
+            {"kind":"overview","text":"A","refs":["[2]",3]}
+            {"kind":"topic","heading":"Plan","text":"B"},
+            {"kind":"topic","text":"No heading","refs":[1]}
+            {"kind":"decision","text":"Cut off
+            {"kind":"rumor","text":"C","refs":[1]}
+            {"kind":"action","text":"Send","owner":"null","due":"by Friday","refs":[1]}
             ```
             """)
-        #expect(reply.overview == [.init(text: "A", refs: [2, 3])])
-        #expect(reply.topics == [.init(heading: "Plan", lines: [.init(text: "B", refs: [])])])
-        #expect(reply.actions == [.init(line: .init(text: "Send", refs: [1]), owner: nil, due: nil)])
-        for text in ["", "Here are your notes.", "{\"overview\":", "[1]", "{\"summary\":\"x\"}"] {
+        #expect(
+            reply.lines == [
+                .init(kind: .overview, text: "A", refs: [2, 3]),
+                .init(kind: .topic, text: "B", refs: [], heading: "Plan"),
+                .init(kind: .action, text: "Send", refs: [1], due: "by Friday"),
+            ])
+        for text in ["", "Here are your notes.", "{\"kind\":", "[1]", "{\"summary\":\"x\"}"] {
             #expect(MeetingSummaryReply(text) == nil)
         }
+    }
+
+    @Test func spokenNumbersCompareAsDigits() {
+        func digits(_ text: String) -> Set<String> { MeetingSummaryWords.digits(text) }
+        #expect(digits("We had four hundred and twelve sign-ups") == ["412"])
+        #expect(digits("thirty-one messages and nine yesterday") == ["31", "9"])
+        #expect(digits("a library of ten thousand notes") == digits("a library of 10,000 notes"))
+        #expect(digits("the twelfth of January") == digits("January 12th"))
+        #expect(digits("seven out of nine") == ["7", "9"])
+        #expect(digits("one hundred and twenty five") == ["125"] && digits("$4,200") == ["4200"])
+        // "one" alone is a word, and lists of numbers stay apart.
+        #expect(digits("one more thing").isEmpty && digits("two, four and six") == ["2", "4", "6"])
+        #expect(digits("four seconds") == digits("a 4-second wait"))
     }
 
     @Test func aLineNeedsACitationThatHoldsItsWords() throws {
@@ -51,7 +72,9 @@ import Testing
             (.me, "Fine, then marketing waits."),
             (.others, "We have fifteen customers signed."),
         ])
-        func cited(_ text: String, _ refs: [Int]) -> [Int]? { check.citations(for: .init(text: text, refs: refs)) }
+        func cited(_ text: String, _ refs: [Int]) -> [Int]? {
+            check.citations(for: .init(kind: .topic, text: text, refs: refs))
+        }
         #expect(cited("Launch moved to March", [1]) == [0])
         // A citation one line off is corrected to the line that says it.
         #expect(cited("Launch moved to March", [2]) == [0])
@@ -72,7 +95,7 @@ import Testing
         ]
         func owner(_ task: String, _ owner: String, _ ref: Int, others: String? = nil) throws -> String? {
             let reply = try reply(
-                "{\"actions\":[{\"task\":\"\(task)\",\"owner\":\"\(owner)\",\"due\":null,\"refs\":[\(ref)]}]}")
+                "{\"kind\":\"action\",\"text\":\"\(task)\",\"owner\":\"\(owner)\",\"due\":null,\"refs\":[\(ref)]}")
             return try #require(check(lines, others: others).lines(reply).kept.first).owner
         }
         #expect(try owner("Send the budget", "Me", 1) == "Me")
@@ -84,10 +107,54 @@ import Testing
         #expect(try owner("Update the website", "Somebody else", 4) == nil)
     }
 
+    @Test func aTaskNeedsSomeoneWhoAsksOrPromises() throws {
+        let check = check([
+            (.others, "The new speaker mesh is stiffer, so it does not touch the grille."),
+            (.me, "Jon, could you draft the battery spec by Thursday?"),
+            (.others, "I'm buried this week."),
+            (.me, "Fair enough. I'll take the battery spec myself, then."),
+            (.others, "I've changed the routing, I should have caught that."),
+        ])
+        func task(_ text: String, _ refs: String, owner: String = "null") throws -> MeetingSummaryLineDraft? {
+            check.lines(
+                try reply("{\"kind\":\"action\",\"text\":\"\(text)\",\"owner\":\"\(owner)\",\"refs\":[\(refs)]}")
+            ).kept.first
+        }
+        #expect(try task("Check the speaker mesh and the grille", "1") == nil)
+        #expect(try task("Change the routing", "5") == nil)
+        #expect(try task("Draft the battery spec", "2") != nil)
+        // The review cannot turn down a plain request, only one that hangs on a condition.
+        #expect(check.isPlainlyAgreed(try #require(try task("Draft the battery spec", "2"))))
+        let waits = self.check([(.others, "If people still ask after the launch, I will move the help link then.")])
+        let moved = try reply("{\"kind\":\"action\",\"text\":\"Move the help link\",\"refs\":[1]}")
+        #expect(!waits.isPlainlyAgreed(try #require(waits.lines(moved).kept.first)))
+        // The promise that settles who does it is cited too.
+        let mine = try #require(try task("Draft the battery spec by Thursday", "2,4", owner: "Me"))
+        #expect(mine.owner == "Me" && mine.segmentIDs == ["s2", "s4"])
+    }
+
+    @Test func aNameAtTheStartOfATaskIsHeldToTheOwnerRule() throws {
+        let check = check([
+            (.others, "Morning. I have the pricing question."),
+            (.me, "Morning, Jon. I will update the pricing page by Friday so it matches."),
+            (.me, "Could you book the venue, Jon?"),
+        ])
+        func task(_ text: String, _ ref: Int) throws -> MeetingSummaryLineDraft {
+            try #require(
+                check.lines(try reply("{\"kind\":\"action\",\"text\":\"\(text)\",\"refs\":[\(ref)]}")).kept.first)
+        }
+        let asked = try task("Jon books the venue", 3)
+        #expect(asked.text == "Books the venue" && asked.owner == "Jon")
+        let wrong = try task("Jon updates the pricing page", 2)
+        #expect(wrong.text == "Updates the pricing page" && wrong.owner == nil)
+        #expect(try task("Me to update the pricing page", 2).owner == "Me")
+        #expect(try task("Update the pricing page by Friday", 2).text == "Update the pricing page by Friday")
+    }
+
     @Test func aDuePhraseIsKeptAsSaidAndResolvedOnlyToOneDay() throws {
         func due(_ said: String, _ phrase: String) throws -> MeetingSummaryLineDraft {
             let reply = try reply(
-                "{\"actions\":[{\"task\":\"Send the budget\",\"owner\":null,\"due\":\"\(phrase)\",\"refs\":[1]}]}")
+                "{\"kind\":\"action\",\"text\":\"Send the budget\",\"owner\":null,\"due\":\"\(phrase)\",\"refs\":[1]}")
             return try #require(check([(.me, "I will send the budget \(said).")]).lines(reply).kept.first)
         }
         #expect(try due("by Friday", "by Friday").dueDay == "2026-03-06")
@@ -118,14 +185,22 @@ import Testing
     }
 
     private func source(_ turns: [MeetingSummaryTurn]) -> MeetingSummaryWriter.Source {
-        .init(turns: turns, title: "Harbor", othersName: nil, startedAt: start, calendar: calendar)
+        .init(turns: turns, title: "Harbor", othersName: nil, startedAt: start, language: "en", calendar: calendar)
     }
 
     private actor Replies {
         var texts: [String]
         private(set) var prompts: [String] = []
-        init(_ texts: [String]) { self.texts = texts }
+        /// The answer to every review of the written lines.
+        let verdict: String
+        init(_ texts: [String], verdict: String = "") {
+            self.texts = texts
+            self.verdict = verdict
+        }
         func next(_ messages: [LLMMessage]) -> LLMResult {
+            if messages.first?.content == MeetingSummaryPrompt.reviewSystem {
+                return LLMResult(text: verdict, finish: .stop, stats: LLMStats(modelID: "m"))
+            }
             prompts.append(messages.last?.content ?? "")
             return LLMResult(
                 text: texts.isEmpty ? "" : texts.removeFirst(), finish: .stop, stats: LLMStats(modelID: "m"))
@@ -142,7 +217,7 @@ import Testing
     }
 
     @Test func anUnreadableReplyIsAskedAgainInHalvesThenFails() async throws {
-        let good = "{\"decisions\":[{\"text\":\"Shipping crates to harbor station\",\"refs\":[1]}]}"
+        let good = "{\"kind\":\"decision\",\"text\":\"Shipping crates to harbor station\",\"refs\":[1]}"
         let replies = Replies(["not json", good, good])
         let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
             .write(source(long(20)), template: .general)
@@ -153,11 +228,27 @@ import Testing
             _ = try await MeetingSummaryWriter { messages, _ in await bad.next(messages) }
                 .write(source(long(20)), template: .general)
         }
-        let invented = Replies(["{\"decisions\":[{\"text\":\"Acquire a bakery\",\"refs\":[1]}]}"])
+        let invented = Replies(["{\"kind\":\"decision\",\"text\":\"Acquire a bakery\",\"refs\":[1]}"])
         await #expect(throws: MeetingSummaryFailure.nothingSupported) {
             _ = try await MeetingSummaryWriter { messages, _ in await invented.next(messages) }
                 .write(source(long(20)), template: .general)
         }
+    }
+
+    @Test func aLineTheReviewCallsWrongIsDropped() async throws {
+        let written = """
+            {"kind":"decision","text":"Shipping crates to harbor station","refs":[1]}
+            {"kind":"topic","heading":"Crates","text":"Crates to station 7 without delay","refs":[8]}
+            """
+        func output(_ verdict: String) async throws -> MeetingSummaryWriter.Output {
+            let replies = Replies([written], verdict: verdict)
+            return try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+                .write(source(long(20)), template: .general)
+        }
+        let checked = try await output("{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
+        #expect(checked.lines.map(\.kind) == [.decision] && checked.droppedLines == 1)
+        // A verdict nobody can read drops nothing.
+        #expect(try await output("All good.").lines.count == 2)
     }
 
     @Test func aLongTranscriptIsReadInPartsThatCoverEveryLine() async throws {
@@ -167,10 +258,16 @@ import Testing
         #expect(Set(parts.flatMap { $0.map(\.id) }) == Set(turns.map(\.id)))
         #expect(parts.allSatisfy { $0.reduce(0) { $0 + $1.text.count } <= MeetingSummaryWriter.partCharacters * 5 / 4 })
         let reply =
-            "{\"overview\":[{\"text\":\"Harbor shipping\",\"refs\":[2]}],\"topics\":[{\"heading\":\"Crates\",\"lines\":[{\"text\":\"Shipping crates to harbor\",\"refs\":[2]}]}]}"
+            """
+            {"kind":"overview","text":"Harbor shipping","refs":[2]}
+            {"kind":"topic","heading":"Crates","text":"Shipping crates to harbor","refs":[2]}
+            """
         let replies = Replies(
             Array(repeating: reply, count: parts.count) + [
-                "{\"overview\":[{\"text\":\"Crates go to the harbor\",\"refs\":[1]},{\"text\":\"Jon was fired\",\"refs\":[1]}]}"
+                """
+                {"kind":"overview","text":"Crates go to the harbor","refs":[1]}
+                {"kind":"overview","text":"Jon was fired","refs":[1]}
+                """
             ])
         let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
             .write(source(turns), template: .general)

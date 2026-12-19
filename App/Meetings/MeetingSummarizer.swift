@@ -203,7 +203,8 @@ enum MeetingSummaryModel: Equatable {
         guard !MeetingSummaryWriter.isTooShort(turns) else { throw MeetingSummaryFailure.tooShort }
         let source = MeetingSummaryWriter.Source(
             turns: turns, title: input.record.title, othersName: input.record.speakerOthers,
-            startedAt: input.record.startedAt ?? input.record.createdAt, calendar: dependencies.calendar)
+            startedAt: input.record.startedAt ?? input.record.createdAt, language: input.record.language,
+            calendar: dependencies.calendar)
         let used = UsedModel()
         let writer = MeetingSummaryWriter(
             progress: { [weak self] part, parts in

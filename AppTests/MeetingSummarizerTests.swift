@@ -17,11 +17,11 @@ import Testing
         (.me, "That works for me, and I think we covered everything we wanted to cover today."),
     ]
     private static let reply = """
-        {"overview":[{"text":"The launch moves to March.","refs":[1]}],
-         "topics":[{"heading":"Marketing","lines":[{"text":"Marketing waits for the numbers.","refs":[3]}]}],
-         "decisions":[{"text":"Launch the new site in March.","refs":[1]}],
-         "actions":[{"task":"Send the budget to the team","owner":"Me","due":null,"refs":[2]},
-                    {"task":"Hire a designer","owner":"Jon","due":"Friday","refs":[2]}]}
+        {"kind":"overview","text":"The launch moves to March.","refs":[1]}
+        {"kind":"decision","text":"Launch the new site in March.","refs":[1]}
+        {"kind":"action","text":"Send the budget to the team","owner":"Me","due":null,"refs":[2]}
+        {"kind":"action","text":"Hire a designer","owner":"Jon","due":"Friday","refs":[2]}
+        {"kind":"topic","heading":"Marketing","text":"Marketing waits for the numbers.","refs":[3]}
         """
 
     @Observable @MainActor final class Recording { var on = false }
@@ -90,7 +90,7 @@ import Testing
     }
 
     @Test func aShortMeetingAndAnUnsupportedReplySayWhy() async throws {
-        let rig = try await Rig([.reply(#"{"overview":[{"text":"Aliens landed in Ohio.","refs":[1]}]}"#)])
+        let rig = try await Rig([.reply(#"{"kind":"overview","text":"Aliens landed in Ohio.","refs":[1]}"#)])
         let short = try await rig.meeting([(.me, "Hello, can you hear me?"), (.others, "Yes, bye.")])
         rig.summarizer.summarize(short, template: .general)
         await rig.summarizer.settle()

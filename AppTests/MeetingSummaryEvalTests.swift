@@ -80,7 +80,15 @@ import Testing
             let elapsed = (ContinuousClock.now - start) / .seconds(1)
             lock.withLock {
                 stats.append((elapsed, result.stats))
-                replies.append("finish=\(result.finish.rawValue)\n\(result.text)")
+                let stats = result.stats
+                replies.append(
+                    """
+                    finish=\(result.finish.rawValue) seconds=\(elapsed) prompt=\(stats.promptTokens) \
+                    generated=\(stats.generatedTokens) load=\(stats.loadMilliseconds) \
+                    prefill=\(stats.prefillTokensPerSecond) decode=\(stats.decodeTokensPerSecond) \
+                    waits=\(stats.guardWaits) preemptions=\(stats.preemptions)
+                    \(result.text)
+                    """)
             }
             return result
         }
