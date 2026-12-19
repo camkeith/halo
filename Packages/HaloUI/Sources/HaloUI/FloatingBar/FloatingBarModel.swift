@@ -33,6 +33,32 @@ public enum FloatingBarMotion {
     /// Writing says why it is slow only after this long, so a normal dictation never shows the words
     /// (add-model-self-test D16).
     public static let gettingReadyDelay: TimeInterval = 1
+    /// Hovering a paused bar draws the hourglass's figure-eight once in ink (add-small-requests D5).
+    public static let hoverTrace: TimeInterval = 0.42
+    /// The pointer must be away this long before the figure-eight draws again, so jitter at the edge never flickers.
+    public static let hoverTraceRest: TimeInterval = 1
+}
+
+/// When hovering the bar draws the figure-eight (add-small-requests D5).
+struct HoverTrace: Equatable {
+    /// Bumped for each trace to play.
+    private(set) var count = 0
+    private var leftAt: Date?
+    private var inside = false
+
+    /// The pointer came in. A live mark or Reduce Motion plays nothing.
+    mutating func enter(at now: Date, plays: Bool) {
+        guard !inside else { return }
+        inside = true
+        let rested = leftAt.map { now.timeIntervalSince($0) >= FloatingBarMotion.hoverTraceRest } ?? true
+        if plays, rested { count += 1 }
+    }
+
+    mutating func leave(at now: Date) {
+        guard inside else { return }
+        inside = false
+        leftAt = now
+    }
 }
 
 /// Words the Writing state adds when a dictation waits on something the user should know about.
@@ -61,6 +87,13 @@ public enum FloatingBarKind: Equatable, Sendable {
     /// A meeting notice with its own buttons (add-meeting-capture D5, D12, D15). It stays on the bar until the
     /// meeting notices move to the toast presenter (task 17.5, issue #116).
     case meetingNotice(MeetingNotice)
+
+    /// Only a still mark draws its figure-eight under the pointer; Listening and Writing already move and Ready is
+    /// on screen for a moment.
+    var tracesOnHover: Bool {
+        if case .paused = glyphKind { return true }
+        return false
+    }
 
     /// The dictation state whose hourglass motion this kind uses: a recording meeting is the Listening fill and a
     /// paused one the Paused freeze, so the glyph and its stills have one source.
@@ -300,10 +333,12 @@ public struct FloatingBarHide: Equatable, Sendable {
 /// Where the bar sits, and how big each state is (DESIGN.md state table).
 public enum FloatingBarFrame {
     public static let barHeight: CGFloat = 36
-    public static let narrowWidth: CGFloat = 112
-    public static let labeledWidth: CGFloat = 236
+    /// The pill under the mark (add-small-requests D5): a full capsule, wider than it is tall, 4 pt inside the bar.
+    public static let wellSize = CGSize(width: 40, height: 28)
+    public static let narrowWidth: CGFloat = 124
+    public static let labeledWidth: CGFloat = 248
     /// A labeled bar whose timer reads h:mm:ss, so the label and the timer both fit whole.
-    public static let labeledHourWidth: CGFloat = 256
+    public static let labeledHourWidth: CGFloat = 268
     /// From here the timer reads h:mm:ss.
     public static let hour: TimeInterval = 3_600
     /// The notice card's width and its smallest height; it grows to `noticeMaxHeight` for two-line text.
@@ -314,7 +349,7 @@ public enum FloatingBarFrame {
     /// Meeting notices are wider, so each one's text fits two lines beside its buttons (`MeetingNoticeFitTests`).
     public static let meetingNoticeSize = CGSize(width: 360, height: 56)
     /// Meeting recording and paused (DESIGN.md states table).
-    public static let meetingSize = CGSize(width: 300, height: 36)
+    public static let meetingSize = CGSize(width: 312, height: 36)
     public static let edgeMargin = HaloTokens.Spacing.md
     /// Room so the bar's shadow is not clipped by the panel.
     public static let shadowMargin: CGFloat = 16

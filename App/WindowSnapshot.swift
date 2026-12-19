@@ -654,6 +654,8 @@
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
+            ("floating-bar-push-to-talk", { FloatingBarFixtures.window(.pushToTalk) }),
+            ("floating-bar-paused-hover", { FloatingBarFixtures.window(.paused, hovered: true) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),

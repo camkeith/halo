@@ -60,12 +60,12 @@ import Testing
         #expect(held.accessibilityLabel == "Listening")
         #expect(held.showsPause(hovering: false) == false)
         #expect(held.showsPause(hovering: true))
-        #expect(held.size == CGSize(width: 112, height: 36))
+        #expect(held.size == CGSize(width: 124, height: 36))
 
         let locked = step(.listening(labeled: true), level: -24)
         #expect(locked.visibleLabel == "Listening")
         #expect(locked.showsPause(hovering: false))
-        #expect(locked.size == CGSize(width: 236, height: 36))
+        #expect(locked.size == CGSize(width: 248, height: 36))
         #expect(locked.showsTimer(at: t0))
         #expect(held.showsTimer(at: t0) == false)
         #expect(held.showsTimer(at: t0.addingTimeInterval(5)))
@@ -134,7 +134,7 @@ import Testing
         #expect(model.fill == 0.5)
         #expect(model.visibleLabel == nil)
         #expect(model.accessibilityLabel == "Text inserted")
-        #expect(model.size.width == 236)
+        #expect(model.size.width == 248)
     }
 
     @Test func pausedFreezesTheMeter() {
@@ -147,7 +147,7 @@ import Testing
         #expect(model.visibleLabel == "Paused")
         #expect(model.accessibilityLabel == "Dictation paused")
         #expect(model.pauseAccessibilityLabel == "Resume dictation")
-        #expect(model.size == CGSize(width: 236, height: 36))
+        #expect(model.size == CGSize(width: 248, height: 36))
         #expect(model.showsTimer(at: t0.addingTimeInterval(9)))
         #expect(model.timerText(at: t0.addingTimeInterval(9)) == "0:02")
 
@@ -245,7 +245,7 @@ import Testing
 
     @Test func placementStaysInsideAndClearsAField() {
         let usable = CGRect(x: 0, y: 100, width: 1000, height: 800)
-        let size = CGSize(width: 112, height: 36)
+        let size = CGSize(width: 124, height: 36)
         let resting = FloatingBarFrame.frame(usable: usable, size: size, avoiding: nil)
         #expect(resting.minY == 112)
         #expect(resting.midX == 500)
@@ -515,7 +515,7 @@ import Testing
         #expect(state.timerText == "1:02:03")
         #expect(MeetingBarState.paused(elapsed: 724).timerText == "0:12:04")
         let model = FloatingBarReducer.meeting(.hidden, state, reduceMotion: false)
-        #expect(model.size == CGSize(width: 300, height: 36))
+        #expect(model.size == CGSize(width: 312, height: 36))
         #expect(model.visibleLabel == "Recording")
         #expect(model.accessibilityLabel == "Recording meeting")
         #expect(model.pauseAccessibilityLabel == "Pause recording")

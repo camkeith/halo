@@ -23,3 +23,11 @@
 - [x] 4.2 Say in the save panel that the copy is not encrypted.
 - [x] 4.3 Offer it in the note's More menu, its context menu and the File menu (`NoteMenuTests`, `ShortcutCollisionTests`).
 - [x] 4.4 Review `notes-more-menu` in light and dark.
+
+## 5. Floating bar (D5)
+
+- [x] 5.1 Put the mark in a 40 by 28 capsule and widen each dictation and meeting state by 12 pt (`FloatingBarTests`, `NotchPresentingTests`).
+- [x] 5.2 Add `bar-tint-hover` with its contrast pairs, and correct DESIGN.md's well color (`make design-contrast-check`).
+- [x] 5.3 Lift the bar under the pointer and draw the figure-eight once while Paused, with Reduce Motion and the one second rest (`FloatingBarHoverTests`).
+- [x] 5.4 Review the `floating-bar-*` entries in light and dark, with push-to-talk and the hovered paused bar.
+- [ ] 5.5 Watch the hover motion on the real bar over another app (owner check).
