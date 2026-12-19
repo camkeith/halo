@@ -45,6 +45,7 @@ import Testing
             "v37-graph-name-review",
             "v41-semantic-index",
             "v43-learned-sources",
+            "v44-agent-memory",
         ]
         for pass in 0...2 {
             let store = fixture.store()
