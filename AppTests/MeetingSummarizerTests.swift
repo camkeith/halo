@@ -1,0 +1,274 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloPlatform
+import HaloUI
+import PDFKit
+import Testing
+
+@testable import Halo
+
+@Suite @MainActor struct MeetingSummarizerTests {
+    private static let date = Date(timeIntervalSince1970: 1_766_000_000)
+    private static let turns: [(track: MeetingTrack, text: String)] = [
+        (.others, "We agreed to launch the new site in March because the contract is late this year."),
+        (.me, "Fine, I will send the budget to the whole team before we talk again next week."),
+        (.others, "Good, then marketing waits for the numbers and we look at the plan after that."),
+        (.me, "That works for me, and I think we covered everything we wanted to cover today."),
+    ]
+    private static let reply = """
+        {"overview":[{"text":"The launch moves to March.","refs":[1]}],
+         "topics":[{"heading":"Marketing","lines":[{"text":"Marketing waits for the numbers.","refs":[3]}]}],
+         "decisions":[{"text":"Launch the new site in March.","refs":[1]}],
+         "actions":[{"task":"Send the budget to the team","owner":"Me","due":null,"refs":[2]},
+                    {"task":"Hire a designer","owner":"Jon","due":"Friday","refs":[2]}]}
+        """
+
+    @Observable @MainActor final class Recording { var on = false }
+
+    @MainActor private final class Rig {
+        let temporary: TemporaryStore
+        let service: FakeSummaryService
+        let settings: MeetingSettings
+        var model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_4B)
+        let recording: Recording
+        private(set) var summarizer: MeetingSummarizer!
+
+        init(_ steps: [FakeSummaryService.Step], outcomes: [SwitchOutcome] = []) async throws {
+            temporary = try await TemporaryStore()
+            service = FakeSummaryService(steps, outcomes: outcomes)
+            let name = "halo-summary-tests-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: name)!
+            defaults.removePersistentDomain(forName: name)
+            settings = MeetingSettings(defaults: defaults)
+            let recording = Recording()
+            self.recording = recording
+            summarizer = MeetingSummarizer(
+                .init(
+                    store: temporary.store, service: service, model: { [unowned self] in model },
+                    isRecording: { recording.on }, settings: settings, now: { MeetingSummarizerTests.date },
+                    sleep: { _ in try Task.checkCancellation() }))
+        }
+
+        func meeting(_ turns: [(track: MeetingTrack, text: String)] = MeetingSummarizerTests.turns) async throws
+            -> String
+        {
+            try await temporary.store.finishedMeeting(at: MeetingSummarizerTests.date, turns: turns)
+        }
+    }
+
+    @Test func aFinishedMeetingGetsACheckedSummaryByItself() async throws {
+        let rig = try await Rig([.phases([.loading(fraction: 0), .prefill, .writing], then: Self.reply)])
+        let id = try await rig.meeting()
+        await rig.summarizer.transcriptWritten(id)
+        #expect(rig.summarizer.activities[id] != nil)
+        await rig.summarizer.settle()
+        let summary = try #require(try await rig.temporary.store.meetingSummary(meetingID: id))
+        #expect(summary.lines.map(\.kind) == [.overview, .decision, .action, .topic])
+        #expect(summary.lines.allSatisfy { $0.citations.contains(where: \.isAvailable) })
+        // The designer was never mentioned, so that line is dropped.
+        #expect(summary.lines.first { $0.kind == .action }?.owner == "Me" && summary.droppedLines == 1)
+        #expect(rig.summarizer.activities[id] == nil && rig.summarizer.failures[id] == nil)
+        let request = try #require(rig.service.requests.first)
+        #expect(request.role == .notes && request.expectedModelID == ModelRegistry.qwen35_4B.id)
+        #expect(rig.service.activations.first?.loadNow == false)
+        #expect(rig.service.activations.first?.initiator == .background)
+    }
+
+    @Test func nothingIsWrittenWithoutAModelOrWhenTurnedOff() async throws {
+        let rig = try await Rig([])
+        let id = try await rig.meeting()
+        rig.settings.summarizeAutomatically = false
+        await rig.summarizer.transcriptWritten(id)
+        #expect(rig.summarizer.activities.isEmpty)
+        rig.settings.summarizeAutomatically = true
+        rig.model = .missing
+        await rig.summarizer.transcriptWritten(id)
+        #expect(rig.summarizer.activities.isEmpty && rig.summarizer.failures.isEmpty)
+        rig.summarizer.summarize(id, template: .general)
+        #expect(rig.summarizer.failures[id] == .noModel && rig.service.requests.isEmpty)
+    }
+
+    @Test func aShortMeetingAndAnUnsupportedReplySayWhy() async throws {
+        let rig = try await Rig([.reply(#"{"overview":[{"text":"Aliens landed in Ohio.","refs":[1]}]}"#)])
+        let short = try await rig.meeting([(.me, "Hello, can you hear me?"), (.others, "Yes, bye.")])
+        rig.summarizer.summarize(short, template: .general)
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.failures[short] == .tooShort && rig.service.requests.isEmpty)
+        let made = try await rig.meeting()
+        rig.summarizer.summarize(made, template: .general)
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.failures[made] == .unsupported)
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: made) == nil)
+    }
+
+    @Test func itWaitsForARecordingAndForMemory() async throws {
+        let rig = try await Rig(
+            [.reply(Self.reply)], outcomes: [.queued(neededBytes: 5, freeBytes: 1), .selected])
+        let id = try await rig.meeting()
+        rig.recording.on = true
+        rig.summarizer.summarize(id, template: .general)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.service.activations.isEmpty && rig.summarizer.activities[id] == .queued)
+        rig.recording.on = false
+        await rig.summarizer.settle()
+        #expect(rig.service.activations.count == 2)
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
+    }
+
+    @Test func dictationShowsAsAPauseAndCancelStoresNothing() async throws {
+        let rig = try await Rig([.hang(.pausedForDictation)])
+        let id = try await rig.meeting()
+        rig.summarizer.summarize(id, template: .general)
+        for await activity in Observations({ rig.summarizer.activities[id] }) where activity == .pausedForDictation {
+            break
+        }
+        rig.summarizer.cancel(id)
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.activities.isEmpty && rig.summarizer.failures.isEmpty)
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id) == nil)
+    }
+
+    @Test func aLostServiceIsAskedAgainAndThenReported() async throws {
+        let rig = try await Rig([.cancelled, .reply(Self.reply), .cancelled, .cancelled, .cancelled])
+        let id = try await rig.meeting()
+        rig.summarizer.summarize(id, template: .standup)
+        await rig.summarizer.settle()
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id)?.template == "standup")
+        rig.summarizer.summarize(id, template: .general)
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.failures[id] == .modelFailed)
+        // The earlier summary stays.
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id)?.template == "standup")
+    }
+
+    @Test func anEditedSummaryIsNotReplacedByItself() async throws {
+        let rig = try await Rig([.reply(Self.reply), .reply(Self.reply)])
+        let id = try await rig.meeting()
+        await rig.summarizer.transcriptWritten(id)
+        await rig.summarizer.settle()
+        let line = try #require(try await rig.temporary.store.meetingSummary(meetingID: id)?.lines.first)
+        _ = try await rig.temporary.store.editMeetingSummaryLine(id: line.id, .text("My words"), at: Self.date)
+        await rig.summarizer.transcriptWritten(id)
+        #expect(rig.summarizer.activities.isEmpty && rig.service.requests.count == 1)
+    }
+
+    @Test func launchWritesWhatAQuitInterruptedOnceThereIsAModel() async throws {
+        let rig = try await Rig([.reply(Self.reply)])
+        let id = try await rig.temporary.store.finishedMeeting(at: Date(), turns: Self.turns)
+        let summarizer = MeetingSummarizer(
+            .init(
+                store: rig.temporary.store, service: rig.service, model: { rig.model }, isRecording: { false },
+                settings: rig.settings))
+        await summarizer.recover()
+        await summarizer.settle()
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
+    }
+
+    // MARK: Editing from both places
+
+    @Test func oneUndoStackRevertsAndRepeatsEditsFromEitherPlace() async throws {
+        let rig = try await Rig([.reply(Self.reply)])
+        let store = rig.temporary.store
+        let id = try await rig.meeting()
+        rig.summarizer.summarize(id, template: .general)
+        await rig.summarizer.settle()
+        let manager = UndoManager()
+        let editor = MeetingSummaryEditor(store: store, undoManager: { manager })
+        let action = try #require(try await store.actionItems().first)
+        await editor.apply(.setStatus(id: action.id, .done))
+        #expect(try await store.meetingSummary(meetingID: id)?.lines.first { $0.id == action.id }?.status == .done)
+        #expect(manager.undoActionName == "Complete Action Item")
+        func status() async throws -> ActionItemStatus? { try await store.actionItems().first?.line.status }
+        func wait(_ expected: ActionItemStatus) async throws {
+            for _ in 0..<500 {
+                if try await status() == expected { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("the status never became \(expected)")
+        }
+        manager.undo()
+        try await wait(.open)
+        manager.redo()
+        try await wait(.done)
+        manager.undo()
+        try await wait(.open)
+        #expect(try await store.actionItems().count == 1)
+    }
+
+    // MARK: What the page says
+
+    @Test func everyStateHasItsSentence() {
+        func state(
+            _ activity: MeetingSummarizer.Activity? = nil, _ failure: MeetingSummarizer.Failure? = nil,
+            short: Bool = false, model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_4B), gigabytes: UInt64 = 16,
+            free: Int64 = 0
+        ) -> MeetingSummaryViewState {
+            MeetingSummaryMapping.state(
+                record: nil, activity: activity, failure: failure, tooShort: short,
+                machine: .init(model: model, memoryBytes: gigabytes << 30, freeBytes: free), othersName: "Others",
+                defaultTemplate: .general)
+        }
+        #expect(state().notice?.button == .summarize && state().canSummarize)
+        #expect(state(short: true).notice?.text == "Too little was said to summarize.")
+        #expect(!state(short: true).canSummarize)
+        #expect(state(model: .missing).notice?.button == .openModels)
+        #expect(state(model: .missing, gigabytes: 8).notice?.detail?.contains("8 GB") == true)
+        #expect(state(nil, .unsupported).notice?.button == .tryAgain)
+        #expect(state(.pausedForDictation).progress?.text == "Paused while you dictate")
+        #expect(state(.writing(part: 2, parts: 5)).progress?.detail == "Part 2 of 5")
+        #expect(
+            state(.waitingForMemory, gigabytes: 8, free: 3_000_000_000).progress?.detail
+                == "Close other apps to free about 1.8 GB. Halo goes on by itself.")
+        #expect(state(.writing(part: 1, parts: 1)).notice == nil)
+    }
+
+    // MARK: Export
+
+    @Test func exportsKeepCitationsAndNeverRunSpokenMarkup() async throws {
+        let rig = try await Rig([.reply(Self.reply)])
+        var turns = Self.turns
+        turns.append((.others, "Type [link](http://x) and <b>bold</b> # heading"))
+        let id = try await rig.meeting(turns)
+        rig.summarizer.summarize(id, template: .general)
+        await rig.summarizer.settle()
+        let page = MeetingPageModel(
+            id: id,
+            context: MeetingPageContext(
+                store: rig.temporary.store, coordinator: nil, languageSupport: { _ in .live },
+                echoModel: { .downloaded }, downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {}))
+        await page.refresh()
+        let state = try #require(page.state)
+        let record = try #require(try await rig.temporary.store.meetingSummary(meetingID: id))
+        let content = MeetingSummaryMapping.content(
+            record, othersName: "Others", timeZone: .gmt, locale: Locale(identifier: "en_US"))
+        let text = MeetingExport.markdown(state, summary: content)
+        #expect(text.hasPrefix("# Planning\n"))
+        #expect(text.contains("- [ ] Send the budget to the team (Me) [0:06](#^t-"))
+        #expect(text.contains(##"\[link\](http://x) and \<b>bold\</b> \# heading"##))
+        // Every link has its block.
+        let links = text.matches(of: /\(#(\^t-[a-z0-9-]+)\)/).map { String($0.1) }
+        #expect(!links.isEmpty && links.allSatisfy { text.contains(" \($0)\n") })
+        let pdf = try #require(MeetingExport.pdf(state, summary: content))
+        let words = try #require(PDFDocument(data: pdf)?.string)
+        #expect(words.contains("Send the budget to the team") && words.contains("0:06"))
+        #expect(words.contains("marketing waits"))
+    }
+
+    @Test func aLongExportKeepsItsLastLine() async throws {
+        let rig = try await Rig([])
+        let turns = (1...600).map {
+            (track: $0 % 2 == 0 ? MeetingTrack.me : .others, text: "This is spoken line \($0)")
+        }
+        let id = try await rig.meeting(turns)
+        let page = MeetingPageModel(
+            id: id,
+            context: MeetingPageContext(
+                store: rig.temporary.store, coordinator: nil, languageSupport: { _ in .live },
+                echoModel: { .downloaded }, downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {}))
+        await page.refresh()
+        let state = try #require(page.state)
+        let document = try #require(MeetingExport.pdf(state, summary: nil).flatMap { PDFDocument(data: $0) })
+        #expect(document.pageCount > 5 && document.string?.contains("spoken line 600") == true)
+    }
+}

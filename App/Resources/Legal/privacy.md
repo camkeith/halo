@@ -85,6 +85,8 @@ For some languages, or while Halo's own speech model is not available, Halo can 
 
 **Learning.** With Learn from my corrections on (Settings, Dictation), Halo learns a spelling when you correct a dictation in Dictations, and when you dictate into the same field again after fixing a word Halo typed there. Teach Halo and Add to Halo Dictionary add a word whenever you choose them. Halo never watches you type. A spelling it learns from the same field is kept as a suggestion until Halo sees the same change twice; then Halo learns it and tells you, with Undo. Every learned spelling is listed in Settings, Dictionary, Learned, where you can remove it.
 
+**Meeting summaries.** When a meeting's final transcript is written, Halo gives the transcript, the meeting's title and the name you gave the other side to a language model running in Halo's language model service on your Mac, which writes a summary, the decisions and the action items. Halo keeps only lines that point to words in the transcript. To stop this, turn off Summarize meetings when they end in Settings › Meetings; Halo then writes a summary only when you ask for one. Nothing about the meeting leaves your Mac.
+
 **Ask.** Ask finds passages in your library that match your question and gives them, with your message, to a language model running in Halo's language model service on your Mac, which writes the reply and cites the passages it used. Halo keeps the excerpts a reply cites with that reply. Neither your question nor the passages leave your Mac, except the public query you approve for a web search, as [What leaves your Mac](privacy.md#what-leaves-your-mac) describes.
 
 **Apple text services.** In your notes, Writing Tools, Look Up, Translate, Services, Search With and Share are off, because they can send text to Apple or hand it to another app. **Allow Writing Tools, Look Up, Translate and Services in Halo's text** in Settings › Privacy turns them on in notes; it is off unless you turn it on. In other text in Halo, such as Ask messages and replies, dictations and meeting transcripts, these macOS features stay available. Whenever you use one, what it does with that text is up to Apple, or the app you choose, under their terms. Halo also adds one item to the Services menu, Add to Halo Dictionary, which hands Halo the text you selected in another app only when you choose it.
@@ -110,7 +112,9 @@ Offline in Settings › Privacy pauses managed model downloads: it prevents them
 
 **Export Everything** writes a versioned plaintext JSONL bundle with notes, retained versions, their organization and links, supported attachments, dictionary entries, snippets, and the displayed dictation text and any explicit corrections. Canvas and Base files are included as inert payloads with their original relative names for manual restoration. Audio, meetings and Ask chats stay in the library.
 
-Halo asks you to confirm before writing an export. Spotlight, backups and sync services can read the exported files. If you export again to the same managed output, Halo verifies the earlier files before replacing them. Independently kept copies, clones or edited exports can keep older data. When you choose Copy, Copy Last Transcript, Copy Answer or Copy Report, Halo puts that text on the clipboard.
+**Export** on a meeting writes its summary, action items and transcript as a plaintext Markdown or PDF file where you choose.
+
+Halo asks you to confirm before it exports your library. Spotlight, backups and sync services can read the exported files. If you export again to the same managed output, Halo verifies the earlier files before replacing them. Independently kept copies, clones or edited exports can keep older data. When you choose Copy, Copy Last Transcript, Copy Answer or Copy Report, Halo puts that text on the clipboard.
 
 ## Permissions Halo asks for
 
@@ -182,6 +186,7 @@ How long each kind of data is kept in this build:
 - **How long you spoke, how many words and your time zone's offset:** with the dictation they belong to.
 - **Meeting audio:** your side (your microphone) for 30 days and the call (other people's voices) for 7 days, unless you change Keep my meeting audio or Keep call audio, and never before the final transcript is written.
 - **Meeting titles and transcripts:** until you delete the meeting.
+- **Meeting summaries, decisions and action items:** until you delete the meeting or redact part of it. Halo keeps the three newest versions of a summary.
 - **Notes, their attachments and the words Today's note adds:** until you delete them; earlier versions as [Version history](privacy.md#keeping-and-deleting-data) below explains.
 - **Ask chats, their attachments and the excerpts their replies cite:** until you delete them, unless you choose 1 year, 90 days or 30 days in Settings › Ask › Keep chats.
 - **Ask web search results, public citations and the replies that use them:** in memory for the session only.
@@ -200,8 +205,10 @@ Reset Settings returns the dictation, cleanup, learning, dictation history, note
 
 **Don't keep.** With Don't keep, Halo still writes each dictation into the library while you speak, so that Halo can recover it after a crash (except about the last second of audio, or about the last ten seconds if your Mac loses power), and deletes it when the dictation ends. With Don't keep, a dictation recovered after a crash, and one whose words could not be transcribed, keeps its audio and is kept for 24 hours so that you can see it and transcribe it again. Dictations from the 24 hours before you choose Don't keep also stay until they are 24 hours old.
 
-**Meetings.** Halo keeps your side of a meeting (your microphone) and the call (other people's voices) as separate audio, each for its own time. In Settings › Privacy, **Keep my meeting audio** is 30 days and **Keep call audio** is 7 days unless you choose Until transcribed, 7 days, 30 days, 90 days or Forever for either. Titles and transcripts are kept until you delete the meeting. Halo's keep settings never remove a meeting's audio before its final transcript is written. When a shorter choice would erase audio you already have, Halo tells you how many meetings and asks first. **Delete All Meeting Audio** erases the audio of every meeting that is not still recording or being transcribed, including a meeting whose final transcript could not be finished, and keeps the transcripts (for such a meeting, its live captions), so that meeting can no longer be transcribed again.
-**Deleting a meeting.** Deleting a meeting moves it to Trash with its title, transcript and audio. Its audio stays encrypted and can still be played, and **Restore** puts the whole meeting back. Keep my meeting audio and Keep call audio still apply while a meeting is in Trash: when a window ends, Halo deletes that audio right away, and Restore puts the meeting back without it. Trash keeps a meeting for 30 days and then deletes it for good: its title, transcript and search index entries, and its audio, for which Halo deletes the keys from the library and then deletes the audio files. In Trash, **Delete Now** does this for one meeting at once, and **Empty Trash** for every meeting in Trash. Neither can be undone.
+**Meetings.** Halo keeps your side of a meeting (your microphone) and the call (other people's voices) as separate audio, each for its own time. In Settings › Privacy, **Keep my meeting audio** is 30 days and **Keep call audio** is 7 days unless you choose Until transcribed, 7 days, 30 days, 90 days or Forever for either. Titles, transcripts, summaries and action items are kept until you delete the meeting. Halo's keep settings never remove a meeting's audio before its final transcript is written. When a shorter choice would erase audio you already have, Halo tells you how many meetings and asks first. **Delete All Meeting Audio** erases the audio of every meeting that is not still recording or being transcribed, including a meeting whose final transcript could not be finished, and keeps the transcripts (for such a meeting, its live captions), so that meeting can no longer be transcribed again.
+**Deleting a meeting.** Deleting a meeting moves it to Trash with its title, transcript and audio. Its audio stays encrypted and can still be played, and **Restore** puts the whole meeting back. Keep my meeting audio and Keep call audio still apply while a meeting is in Trash: when a window ends, Halo deletes that audio right away, and Restore puts the meeting back without it. Trash keeps a meeting for 30 days and then deletes it for good: its title, transcript, summaries, action items and search index entries, and its audio, for which Halo deletes the keys from the library and then deletes the audio files. In Trash, **Delete Now** does this for one meeting at once, and **Empty Trash** for every meeting in Trash. Neither can be undone.
+
+**Redacting part of a meeting.** **Redact…** on a line of a transcript erases that line and any line that overlaps it, replaces both tracks' audio for that time with silence, and erases every summary and action item of the meeting, with their earlier versions, because any of them could repeat the words. Ask replies that used the meeting are erased too. This cannot be undone. Files you exported or copied earlier are outside Halo and keep the words.
 
 **Notes.** Notes are kept until you delete them. **Move to Trash** keeps a note in Trash for 30 days, then Halo erases it; **Delete Now** and **Empty Trash** erase it at once. Erasing a note deletes its text, its versions and its links from the library and removes it from the search index. Halo keeps an attachment while a surviving note or retained version refers to it, then removes the attachment's key and file after the last reference goes away.
 
@@ -271,15 +278,10 @@ Nothing in this section is in this build. It describes how features that are des
 A later release is designed to keep more in the encrypted library:
 
 - audio while Halo is recording in the background;
-- meeting notes, summaries, decisions and next steps;
 - the knowledge graph Halo builds from your library: the people, projects, decisions and dates it finds, and the links between them;
 - voiceprints, in their own encrypted files beside the library, as described in [Voice recognition](privacy.md#voice-recognition);
 - the record of the changes Halo's agent makes for you, so that they can be undone;
 - if you connect them, events from your calendars (including the past 12 months) and names, organizations, job titles and email addresses from your contacts.
-
-### Meeting notes and summaries
-
-Halo is designed to write notes, a summary, decisions and next steps for a meeting with a language model on your Mac, kept in the library until you delete them, and always shown apart from the transcript, which stays a record of what was said.
 
 ### Voice recognition
 

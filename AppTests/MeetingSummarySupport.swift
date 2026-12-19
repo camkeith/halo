@@ -1,0 +1,96 @@
+import Foundation
+import HaloCore
+import HaloData
+import Synchronization
+
+@testable import Halo
+
+extension LocalStore {
+    /// A finished meeting with one segment per turn, written the way the final pass writes one.
+    func finishedMeeting(
+        title: String? = "Planning", at date: Date, turns: [(track: MeetingTrack, text: String)]
+    ) async throws -> String {
+        var clock = 0
+        var tracks: [MeetingTrack: [LiveTranscriptSegment]] = [:]
+        for turn in turns {
+            let length = max(1, turn.text.split(separator: " ").count) * 400
+            tracks[turn.track, default: []].append(
+                LiveTranscriptSegment(startMilliseconds: clock, endMilliseconds: clock + length, text: turn.text))
+            clock += length + 200
+        }
+        let id = try await createMeeting(
+            createdAt: date, title: title, sourceApp: nil, inPerson: false, language: "en", calendarSeriesKey: nil,
+            occurrenceDate: nil, calendarProof: nil)
+        try await setMeetingState(
+            id: id, .processing, endedAt: date.addingTimeInterval(Double(clock) / 1_000), durationMs: clock,
+            autoStopReason: nil)
+        try await commitFinalTranscript(
+            id: id,
+            tracks: tracks.mapValues {
+                MeetingTranscript(segments: $0, engine: .ultra, audioMilliseconds: clock, decodeMilliseconds: 1)
+            })
+        return id
+    }
+}
+
+/// The language model service as a test drives it: each request gets the next scripted step.
+final class FakeSummaryService: MeetingSummaryService {
+    enum Step: Sendable {
+        case reply(String)
+        case phases([LLMPhase], then: String)
+        case cancelled
+        case error(LLMServiceError)
+        /// Stays in this phase until the request is cancelled.
+        case hang(LLMPhase)
+    }
+
+    private struct State {
+        var steps: [Step]
+        var requests: [LLMRequest] = []
+        var activations: [ActivateRequest] = []
+        var outcomes: [SwitchOutcome] = []
+    }
+    private let state: Mutex<State>
+
+    init(_ steps: [Step], outcomes: [SwitchOutcome] = []) {
+        state = Mutex(State(steps: steps, outcomes: outcomes))
+    }
+
+    var requests: [LLMRequest] { state.withLock { $0.requests } }
+    var activations: [ActivateRequest] { state.withLock { $0.activations } }
+
+    func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome {
+        state.withLock { state in
+            state.activations.append(activation)
+            return state.outcomes.isEmpty ? .selected : state.outcomes.removeFirst()
+        }
+    }
+
+    func generateStreaming(
+        _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+    ) async throws -> LLMResult {
+        let step = state.withLock { state in
+            state.requests.append(generation)
+            return state.steps.isEmpty ? .cancelled : state.steps.removeFirst()
+        }
+        func send(_ phase: LLMPhase) {
+            onEvent(LLMStreamEvent(requestID: generation.id, sequence: 0, kind: .phase(phase)))
+        }
+        var done = LLMResult.cancelled(modelID: generation.expectedModelID ?? "")
+        switch step {
+        case .reply(let text):
+            done.text = text
+            done.finish = .stop
+        case .phases(let phases, let text):
+            phases.forEach(send)
+            done.text = text
+            done.finish = .stop
+        case .cancelled: break
+        case .error(let error): throw error
+        case .hang(let phase):
+            send(phase)
+            try? await Task.sleep(for: .seconds(600))
+        }
+        return done
+    }
+}

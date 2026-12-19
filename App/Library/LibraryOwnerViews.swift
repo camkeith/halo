@@ -14,8 +14,8 @@ enum LibraryOwnerViews {
         shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
 
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`: Dictations
-    /// (add-dictation-history) and Calendar (add-calendar-views D2).
-    static let sections: Set<LibrarySection> = [.dictations, .calendar]
+    /// (add-dictation-history), Calendar (add-calendar-views D2) and Action items (add-meeting-notes).
+    static let sections: Set<LibrarySection> = [.dictations, .calendar, .actionItems]
 
     /// The live owners. Missing owners (a test host, a snapshot run) leave their references to the built-in view.
     /// A note opens once `notes` has a context (the library opened, add-notes-editor D18).
@@ -135,6 +135,11 @@ enum LibraryOwnerViews {
                         graphInspector(.meeting(id), nil)
                     }
                     .id(id))
+            case .section(.actionItems):
+                guard let library, let summaries = library.meetingPages?.summaries,
+                    let store = library.meetingPages?.store as? LocalStore
+                else { return nil }
+                return AnyView(ActionItemsRoot(library: library, store: store, editor: summaries.editor))
             case .item(.note, let id):
                 guard let context = notes() else { return nil }
                 return AnyView(
@@ -156,7 +161,8 @@ enum LibraryOwnerViews {
     /// `meeting` is the page drawn for any meeting item.
     static func fixed(
         _ state: DictationsViewState, actions: DictationsActions = DictationsActions(),
-        meeting: MeetingViewState? = nil, dialog: MeetingViewDialog? = nil
+        meeting: MeetingViewState? = nil, dialog: MeetingViewDialog? = nil, summary: MeetingSummaryViewState? = nil,
+        tab: MeetingTab? = nil, cited: String? = nil, actionItems: ActionItemsViewState? = nil
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in
             switch ref {
@@ -166,7 +172,16 @@ enum LibraryOwnerViews {
             case .item(.dictation, let id):
                 AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil, actions: actions))
             case .item(.meeting, _):
-                meeting.map { AnyView(MeetingView(state: $0, actions: MeetingViewActions(), dialog: dialog)) }
+                meeting.map {
+                    AnyView(
+                        MeetingView(
+                            state: $0, actions: MeetingViewActions(), dialog: dialog, citedSegmentID: cited,
+                            summary: summary, tab: tab))
+                }
+            case .section(.actionItems):
+                actionItems.map {
+                    AnyView(ActionItemsView(state: $0, showsDone: true, perform: { _ in }, open: { _, _ in }))
+                }
             default:
                 nil
             }
@@ -299,6 +314,9 @@ private struct MeetingItemRoot: View {
     let graphInspector: (() -> AnyView?)?
     @State private var model: MeetingPageModel
     @State private var showingGraph = false
+    /// The moment Action items opened this meeting at: shown in the transcript, and played once the audio is ready.
+    @State private var opened: MeetingSummaryAnchor?
+    @State private var plays: Bool
     @Environment(\.undoManager) private var undoManager
 
     init(
@@ -309,6 +327,9 @@ private struct MeetingItemRoot: View {
         self.graphInspector = graphInspector
         self.citedSegmentID = citedSegmentID
         _model = State(initialValue: MeetingPageModel(id: id, context: context))
+        let anchor = library.meetingCitation.flatMap { $0.meetingID == id ? $0.anchor : nil }
+        _opened = State(initialValue: anchor)
+        _plays = State(initialValue: anchor != nil)
     }
 
     var body: some View {
@@ -316,7 +337,8 @@ private struct MeetingItemRoot: View {
             if let state = model.state {
                 let panel = model.input?.phase == .done ? graphInspector?() : nil
                 MeetingItemColumn(
-                    state: state, actions: model.actions, playback: model.playback, citedSegmentID: citedSegmentID
+                    state: state, actions: model.actions, playback: model.playback,
+                    citedSegmentID: opened?.segmentIDs.first ?? citedSegmentID, summary: model.summary
                 )
                 .toolbar {
                     if panel != nil {
@@ -343,12 +365,75 @@ private struct MeetingItemRoot: View {
             model.undoManager = undoManager
             model.connectDeletion(to: library)
             model.start()
+            library.meetingCitation = nil
         }
         .onDisappear { model.stop() }
         .task(id: model.playback?.refreshRevision) {
             guard let revision = model.playback?.refreshRevision, revision != 0 else { return }
             await model.refresh()
         }
+        .task(id: model.playback?.ready) {
+            guard plays, let opened, model.playback?.ready == true else { return }
+            plays = false
+            model.play(from: opened)
+        }
+        .task(id: model.waitsForMemory) {
+            while model.waitsForMemory, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                await model.refresh()
+            }
+        }
+        .alert("Halo couldn\u{2019}t redact this.", isPresented: $model.redactFailed) {
+            Button("OK") {}
+        } message: {
+            Text("Nothing was erased. Try again in a moment.")
+        }
+    }
+}
+
+/// Action items over the live store: what people took on in every meeting, each opening its meeting at the moment it
+/// was said (add-meeting-notes).
+private struct ActionItemsRoot: View {
+    let library: LibraryWindowModel
+    let store: LocalStore
+    let editor: MeetingSummaryEditor
+    @State private var items: [ActionItemRecord]?
+
+    var body: some View {
+        Group {
+            if let items {
+                ActionItemsView(
+                    state: ActionItemsViewState(rows: items.map(Self.row)),
+                    perform: { action in Task { await editor.apply(action) } },
+                    open: { [weak library] meeting, anchor in
+                        library?.meetingCitation = anchor.map { (meeting, $0) }
+                        library?.state.open(.item(.meeting, meeting))
+                    })
+            } else {
+                ScrollView { Color.clear }
+                    .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+            }
+        }
+        .task {
+            do {
+                for try await next in try await store.observeActionItems() {
+                    items = next
+                    let open = next.count { $0.line.status != .done }
+                    library.state.ownerSubtitles[.actionItems] = open == 0 ? "" : "\(open) to do"
+                }
+            } catch {
+                items = []
+            }
+        }
+    }
+
+    static func row(_ record: ActionItemRecord) -> ActionItemsViewState.Row {
+        let day = record.meetingDate.formatted(.dateTime.month(.abbreviated).day())
+        return .init(
+            action: MeetingSummaryMapping.action(
+                record.line, othersName: record.othersLabel ?? MeetingViewState.othersLabelDefault),
+            meetingID: record.meetingID,
+            meeting: "\(record.meetingTitle ?? MeetingViewState.defaultTitle) \u{00B7} \(day)")
     }
 }
 
@@ -358,9 +443,10 @@ struct MeetingItemColumn: View {
     let actions: MeetingViewActions
     var playback: MeetingPlaybackController? = nil
     var citedSegmentID: String? = nil
+    var summary: MeetingSummaryViewState? = nil
 
     var body: some View {
-        MeetingView(state: state, actions: actions, citedSegmentID: citedSegmentID)
+        MeetingView(state: state, actions: actions, citedSegmentID: citedSegmentID, summary: summary)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let playback, playback.meetingID != nil {
                     MeetingReplayBar(playback: playback)
