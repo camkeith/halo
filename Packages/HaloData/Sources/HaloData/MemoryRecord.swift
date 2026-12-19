@@ -42,6 +42,26 @@ public struct MemoryDate: Equatable, Sendable {
         self.init(day: first, precision: precision, zone: zone.identifier)
     }
 
+    /// The start that the owner's own words end with, such as "since March 3" or "since 2024". Nil for anything that is
+    /// not a past day, month or year: no date is guessed.
+    static func said(in words: String, now: Date, in zone: TimeZone, calendar: Calendar = .current) -> MemoryDate? {
+        guard let match = words.firstMatch(of: /(?i)\bsince\s+(.+?)[\s.!]*$/) else { return nil }
+        var calendar = Calendar.gregorian(matching: calendar)
+        calendar.timeZone = zone
+        let phrase = String(match.1)
+        if phrase.wholeMatch(of: /\d{4}/) != nil {
+            guard let year = calendar.date(from: DateComponents(year: Int(phrase))), year <= now else { return nil }
+            return MemoryDate(year, .year, in: zone)
+        }
+        guard let span = DateResolver(calendar: calendar).resolveRange(phrase, now: now, preference: .recent),
+            span.start <= now
+        else { return nil }
+        let units: [(Calendar.Component, Precision)] = [(.day, .day), (.month, .month), (.year, .year)]
+        return units.first { calendar.dateInterval(of: $0.0, for: span.start) == span }.map {
+            MemoryDate(span.start, $0.1, in: zone)
+        }
+    }
+
     /// The calendar day of an instant as memories compare them.
     public static func day(of date: Date, in zone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
@@ -188,10 +208,26 @@ public enum MemorySaveResult: Equatable, Sendable {
     case alreadySaved(memoryID: String)
 }
 
+/// The memory that came from a message, for the card under its reply.
+public struct AskSavedMemory: Equatable, Sendable {
+    public let memoryID: String
+    public let kind: MemoryKind
+    /// Set while Undo can still take it back: this message made it, and no answer has read it.
+    public let undo: String?
+
+    public init(memoryID: String, kind: MemoryKind, undo: String?) {
+        self.memoryID = memoryID
+        self.kind = kind
+        self.undo = undo
+    }
+}
+
 /// Why a memory was not saved, changed or forgotten. Nothing was written.
 public enum MemoryError: Error, Equatable {
     /// Only a fact in the owner's own unchanged words is saved without Save on a card.
     case needsSave
+    /// Halo does not keep this kind of sentence (D2).
+    case refused(MemoryRefusal)
     /// A preference with a part that the owner did not type or dictate.
     case notOwnWords
     case tooManyMemories

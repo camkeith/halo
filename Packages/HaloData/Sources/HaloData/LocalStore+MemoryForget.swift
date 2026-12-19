@@ -135,20 +135,55 @@ extension LocalStore {
                 )
             }
             await onCommit?(report)
-            let isLogClean = await self.deferringCleanup("memory") {
-                try self.afterForgetStep?(.committed)
-                try await self.requireFullTruncate()
-                try await self.finishMeetingPurgesAfterTruncate()
-            }
-            // The file goes only after the log, which can still hold its key.
-            guard isLogClean else { return false }
-            var isClean = true
-            for path in paths {
-                let isRemoved = await self.deferringCleanup("audio") { try self.removeRelative(path) }
-                isClean = isClean && isRemoved
-            }
-            return isClean
+            return await self.cleanUpAfterForget(paths)
         }
+    }
+
+    /// Delete on a message that Halo refused to remember (D4): the message, its copies, every answer after them and the
+    /// dictations that spoke it, in one transaction like Forget and without Undo. Throws `stillSaving` before it writes.
+    @discardableResult
+    public func eraseRefusedMessage(
+        versionID: String, onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
+    ) async throws -> Bool {
+        try await exclusive {
+            let spoken = try await self.read { db in
+                try MemoryEraser.plan(db, versions: [], message: versionID).dictations
+            }
+            try await self.reconcileDictationJournals(ids: Set(spoken))
+            for id in spoken where try await self.isJournaled(id) { throw MemoryError.stillSaving }
+            let (report, paths) = try await self.write { db in
+                let plan = try MemoryEraser.plan(db, versions: [], message: versionID)
+                guard plan.requests.contains(versionID) else { throw MemoryError.notFound }
+                try MemoryEraser.erase(db, plan)
+                let kept = try String.fetchAll(
+                    db, sql: "SELECT id FROM dictation WHERE id IN (SELECT value FROM json_each(?))",
+                    arguments: [try MemoryEraser.list(plan.dictations)])
+                let paths = try Self.deleteDictationRows(db, ids: kept, erasing: true)
+                return (
+                    MemoryForgetReport(
+                        dictationIDs: plan.dictations, erasesDictations: true, chatIDs: plan.chats.sorted()), paths
+                )
+            }
+            await onCommit?(report)
+            return await self.cleanUpAfterForget(paths)
+        }
+    }
+
+    /// True when the log and the audio files are clean. The next open or retention does the rest.
+    private func cleanUpAfterForget(_ paths: [String]) async -> Bool {
+        let isLogClean = await deferringCleanup("memory") {
+            try self.afterForgetStep?(.committed)
+            try await self.requireFullTruncate()
+            try await self.finishMeetingPurgesAfterTruncate()
+        }
+        // The file goes only after the log, which can still hold its key.
+        guard isLogClean else { return false }
+        var isClean = true
+        for path in paths {
+            let isRemoved = await deferringCleanup("audio") { try self.removeRelative(path) }
+            isClean = isClean && isRemoved
+        }
+        return isClean
     }
 
     /// The spoken requests that cannot leave the dictation journal yet.

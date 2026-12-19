@@ -28,7 +28,10 @@ enum MemoryEraser {
 
     /// A fact can have shaped every answer that read it and every answer after that one. A wish about style cannot, so
     /// only the answers that repeat it go.
-    static func plan(_ db: Database, versions: [String]) throws -> Plan {
+    ///
+    /// `message` instead of versions is a sent message that Halo refused to remember, with its copies. An edit or a retry
+    /// of it goes too, unless a memory came from it.
+    static func plan(_ db: Database, versions: [String], message: String? = nil) throws -> Plan {
         let ids = try list(versions)
         let rows = try Row.fetchAll(
             db, sql: "SELECT kind, words FROM memory WHERE id IN (SELECT value FROM json_each(?))", arguments: [ids])
@@ -38,14 +41,18 @@ enum MemoryEraser {
             sql: """
                 WITH RECURSIVE root(id) AS (
                   SELECT COALESCE((SELECT copied_from FROM ask_version WHERE id = source_id), source_id)
-                  FROM memory_source WHERE kind = 'ask' AND version_id IN (SELECT value FROM json_each(?))
+                  FROM memory_source WHERE kind = 'ask' AND version_id IN (SELECT value FROM json_each(?1))
+                  UNION SELECT COALESCE(copied_from, id) FROM ask_version WHERE id = ?2
                   UNION
                   SELECT COALESCE(sibling.copied_from, sibling.id) FROM root
                   JOIN ask_version ON ask_version.id = root.id OR ask_version.copied_from = root.id
                   JOIN ask_version AS sibling ON sibling.turn_id = ask_version.turn_id
                 )
-                SELECT id FROM ask_version WHERE id IN (SELECT id FROM root) OR copied_from IN (SELECT id FROM root)
-                """, arguments: [ids])
+                SELECT id FROM ask_version
+                WHERE (id IN (SELECT id FROM root) OR copied_from IN (SELECT id FROM root))
+                  AND (?2 IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM memory_source WHERE kind = 'ask' AND source_id = ask_version.id))
+                """, arguments: [ids, message])
         let requests = try list(plan.requests)
         plan.dictations = try String.fetchAll(
             db,
@@ -58,7 +65,7 @@ enum MemoryEraser {
                 """, arguments: [ids, requests])
         let citing = try quoting(db, plan).map(\.reply)
         var replies = try repeating(db, plan.words).union(citing)
-        if rows.contains(where: { $0["kind"] == MemoryKind.fact.rawValue }) {
+        if message != nil || rows.contains(where: { $0["kind"] == MemoryKind.fact.rawValue }) {
             replies.formUnion(
                 try String.fetchAll(
                     db,
@@ -100,7 +107,7 @@ enum MemoryEraser {
     }
 
     static func erase(_ db: Database, _ plan: Plan) throws {
-        guard !plan.versions.isEmpty else { return }
+        guard !plan.versions.isEmpty || !plan.requests.isEmpty else { return }
         let versions = try list(plan.versions)
         let requests = try list(plan.requests)
         // Also the bit that Ask's windows watch, and that refuses every later write to a running reply.

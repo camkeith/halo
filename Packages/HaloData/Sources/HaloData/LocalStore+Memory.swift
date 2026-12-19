@@ -24,7 +24,8 @@ extension LocalStore {
     }
 
     /// Saves one sentence as it was said. `confirmed` is the owner's Save on a card that showed it; without it only a
-    /// fact in the owner's own unchanged words from an Ask message is saved. The store reads whose words they are from
+    /// fact in the owner's own unchanged words from an Ask message is saved. Without `since` it starts on the date that the
+    /// owner's words end with, or else by the day it was said. The store reads whose words they are from
     /// the message's marks or the item (D2, D4).
     @discardableResult
     public func saveMemory(
@@ -41,7 +42,10 @@ extension LocalStore {
             }
             return try await self.write { db in
                 let found = try MemoryStore.provenance(db, of: origin, words: words)
-                guard confirmed || (kind == .fact && found.made == .told) else { throw MemoryError.needsSave }
+                try MemoryStore.requireOwnHealth(words, found.made)
+                guard confirmed || (kind == .fact && found.made == .told && !MemoryRefusal.isOwnHealth(words)) else {
+                    throw MemoryError.needsSave
+                }
                 guard kind == .fact || found.made != .taken else { throw MemoryError.notOwnWords }
                 let key = MemoryStore.key(words)
                 let current = try MemoryStore.versions(
@@ -54,7 +58,9 @@ extension LocalStore {
                 }
                 let draft = MemoryStore.Draft(
                     memoryID: Self.newID(), kind: kind, words: words, made: found.made, taint: found.taint,
-                    from: since ?? MemoryDate(time, .by, in: timeZone), sources: found.sources)
+                    from: since ?? (found.made == .taken ? nil : .said(in: words, now: time, in: timeZone))
+                        ?? MemoryDate(time, .by, in: timeZone),
+                    sources: found.sources)
                 try MemoryStore.requireRoom(db, for: draft)
                 let version = try MemoryStore.insert(db, draft, at: stamp)
                 return .saved(
@@ -63,6 +69,27 @@ extension LocalStore {
                         db, memoryID: draft.memoryID, key: "saved-memory", added: [version],
                         createdAt: StoreTime.string(from: time)))
             }
+        }
+    }
+
+    /// Those of these dictations that Dictations still holds, also one that is not moved out of its journal yet.
+    public func heldDictations(_ ids: [String]) async throws -> [String] {
+        try await exclusive {
+            try await self.reconcileDictationJournals(ids: Set(ids))
+            let kept = try await self.read { db in
+                try String.fetchSet(
+                    db, sql: "SELECT id FROM dictation WHERE id IN (SELECT value FROM json_each(?))",
+                    arguments: [try MemoryEraser.list(ids)])
+            }
+            var held: [String] = []
+            for id in ids {
+                if kept.contains(id) {
+                    held.append(id)
+                } else if try await self.isJournaled(id) {
+                    held.append(id)
+                }
+            }
+            return held
         }
     }
 
@@ -154,6 +181,7 @@ extension MemoryStore {
     ) throws -> Draft {
         let typed = try typedSource(marks, words: words)
         let own = old.made != .taken && typed.taint == .firstParty
+        try requireOwnHealth(words, own ? .typed : .taken)
         let kind = kind ?? old.kind
         guard kind == .fact || own else { throw MemoryError.notOwnWords }
         return Draft(

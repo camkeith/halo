@@ -4,10 +4,6 @@ import HaloCore
 
 /// Memory's statements, run inside a caller's transaction (add-agent-memory D1 to D3). Nothing here is logged.
 enum MemoryStore {
-    static let maximumOpen = 1_000
-    static let preferenceTokens = 100
-    static let maximumLength = 280
-
     /// The values of a version that is about to be written.
     struct Draft {
         var memoryID: String
@@ -120,11 +116,19 @@ enum MemoryStore {
     static func checked(_ words: String) throws -> String {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard words.contains(where: { $0.isLetter || $0.isNumber }), !words.contains("\0"),
-            words.unicodeScalars.count <= maximumLength
+            words.unicodeScalars.count <= MemoryLimits.characters
         else {
             throw StoreError.invalidText
         }
+        if let refusal = MemoryRefusal.check(words) { throw MemoryError.refused(refusal) }
         return words
+    }
+
+    /// The owner's health is kept only in the owner's own words.
+    static func requireOwnHealth(_ words: String, _ made: MemoryMade) throws {
+        guard made != .taken || !MemoryRefusal.isOwnHealth(words) else {
+            throw MemoryError.refused(.healthOfOthers)
+        }
     }
 
     /// Two sentences with one key say the same: case, spaces, curly quotes and the final mark do not count.
@@ -149,10 +153,10 @@ enum MemoryStore {
                 SELECT kind, words FROM memory
                 WHERE expired_at IS NULL AND valid_to IS NULL AND memory_id IS NOT ?
                 """, arguments: [replacing])
-        guard current.count < maximumOpen else { throw MemoryError.tooManyMemories }
+        guard current.count < MemoryLimits.open else { throw MemoryError.tooManyMemories }
         guard kind == .preference else { return }
         let preferences = current.filter { $0["kind"] == MemoryKind.preference.rawValue }.map { $0["words"] as String }
-        guard AskPrompt.tokens((preferences + [words]).joined(separator: "\n")) <= preferenceTokens else {
+        guard AskPrompt.tokens((preferences + [words]).joined(separator: "\n")) <= MemoryLimits.preferenceTokens else {
             throw MemoryError.tooManyPreferences
         }
     }
@@ -214,12 +218,6 @@ enum MemoryStore {
         var sources: [SourceDraft]
     }
 
-    /// Whether typed or dictated marks cover every unit of a range.
-    static func areOwn(_ spans: [AskInputSpan], in range: Range<Int>) -> Bool {
-        let own = spans.filter { $0.origin != .outside }.reduce(0) { $0 + $1.range.clamped(to: range).count }
-        return !range.isEmpty && own == range.count
-    }
-
     static func provenance(
         _ db: Database, of origin: MemoryOrigin, words: String
     ) throws -> Provenance {
@@ -232,7 +230,7 @@ enum MemoryStore {
                 let place = Range(NSRange(range), in: text)
             else { throw StoreError.invalidChat }
             let marks = try AskInputSpans.load(db, versionID: versionID)
-            let said = areOwn(marks, in: range)
+            let said = marks.areOwn(in: range)
             var sources = [
                 SourceDraft(kind: .ask, id: versionID, range: range, taint: said ? .firstParty : .thirdParty)
             ]
@@ -263,7 +261,37 @@ enum MemoryStore {
     static func typedSource(_ spans: [AskInputSpan], words: String) throws -> SourceDraft {
         try AskInputSpans.check(spans, text: words)
         return SourceDraft(
-            kind: .typed, taint: areOwn(spans, in: 0..<words.utf16.count) ? .firstParty : .thirdParty)
+            kind: .typed, taint: spans.areOwn(in: 0..<words.utf16.count) ? .firstParty : .thirdParty)
+    }
+
+    /// What the messages of one chat left in Memory. A copied message shares its original's memory, and only the message
+    /// that made a memory can undo it.
+    static func saved(_ db: Database, conversationID: String) throws -> [String: AskSavedMemory] {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT asked.id AS asked, made.memory_id, made.kind, (
+                    SELECT change_set.id FROM change_field JOIN change_set ON change_set.id = change_set_id
+                    WHERE after_version_id = made.id AND message_key = 'saved-memory' AND undo_state = 'available'
+                      AND asked.id = source_id AND memory_source.ordinal = 0 AND made.expired_at IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM ask_reply_memory WHERE ask_reply_memory.version_id = made.id)
+                  ) AS undo
+                FROM ask_turn JOIN ask_version AS asked ON asked.turn_id = ask_turn.id
+                JOIN ask_version AS root
+                  ON root.id = COALESCE(asked.copied_from, asked.id)
+                  OR root.copied_from = COALESCE(asked.copied_from, asked.id)
+                JOIN memory_source ON memory_source.kind = 'ask' AND source_id = root.id
+                JOIN memory AS made ON made.id = memory_source.version_id
+                WHERE conversation_id = ?
+                  AND EXISTS (SELECT 1 FROM memory WHERE memory_id = made.memory_id AND expired_at IS NULL)
+                ORDER BY undo IS NULL, made.recorded_at DESC
+                """, arguments: [conversationID])
+        return Dictionary(
+            rows.compactMap { row in
+                MemoryKind(rawValue: row["kind"]).map {
+                    (row["asked"], AskSavedMemory(memoryID: row["memory_id"], kind: $0, undo: row["undo"]))
+                }
+            }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The dictations that spoke a request, so Forget can offer to erase them.

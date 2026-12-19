@@ -507,7 +507,17 @@ extension LocalStore {
             }
             return AskConversationSnapshot(
                 thread: thread, replies: try AskStore.details(db, conversationID: id),
-                blobs: Dictionary(uniqueKeysWithValues: blobs))
+                blobs: Dictionary(uniqueKeysWithValues: blobs),
+                memories: try MemoryStore.saved(db, conversationID: id),
+                inDictations: Set(
+                    try String.fetchAll(
+                        db,
+                        sql: """
+                            SELECT ask_version.id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                            JOIN agent_input_span ON version_id = ask_version.id AND source_kind = 'dictation'
+                            JOIN dictation ON dictation.id = source_id
+                            WHERE conversation_id = ?
+                            """, arguments: [id])))
         }
     }
 

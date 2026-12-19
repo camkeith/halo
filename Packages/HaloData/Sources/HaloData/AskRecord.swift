@@ -223,6 +223,10 @@ public struct AskConversationSnapshot: Equatable, Sendable {
     public let thread: AskThread
     public let replies: [String: AskReplyDetails]
     public let blobs: [String: AskAttachmentCardMetadata]
+    /// By the version that asked to remember it.
+    public let memories: [String: AskSavedMemory]
+    /// The versions that a dictation spoke, in whole or in part, which is still in Dictations.
+    public let inDictations: Set<String>
 }
 
 /// Only what the thread needs to draw a sent card, not the extracted text or file bytes.
