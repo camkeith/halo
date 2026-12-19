@@ -199,6 +199,27 @@ import Testing
         if case .failure(LLMServiceError.notEnoughMemory) = result { true } else { false }
     }
 
+    /// Both are background work and take turns, so a summary does not wait for the end of the indexing, and neither
+    /// model unloads the other when both fit (add-meeting-notes).
+    @Test func aSummaryStartsWhileIndexingRuns() async throws {
+        let h = try await Harness()
+        _ = await h.manager.activate(ActivateRequest(spec: fakeSpec("main", bytes: 2_700_000_000), loadNow: true))
+        h.loader.willEmbedStep.withLock { $0 = { Thread.sleep(forTimeInterval: 0.002) } }
+        let manager = h.manager
+        let indexing = Task {
+            while !Task.isCancelled { _ = try await manager.embed(request(["p", "pp"])) }
+        }
+        await eventually { !h.loader.embedSteps.all.isEmpty }
+        let summary = try await manager.generate(
+            LLMRequest(role: .notes, messages: userMessage("hi"), maxTokens: 4))
+        #expect(summary.stats.generatedTokens > 0)
+        let steps = h.loader.embedSteps.all.count
+        await eventually { h.loader.embedSteps.all.count > steps }
+        indexing.cancel()
+        _ = await indexing.result
+        #expect(h.loader.loads.withLock { $0.sorted() } == [embeddingSpec.id, "test/main"])
+    }
+
     /// A summary waiting for memory unloads the search model only when that makes room, and only once.
     @Test(arguments: [(1_100_000_000 as Int64, 1), (1_200_000_000, 2)])
     func aWaitingSummaryDoesNotKeepUnloadingTheSearchModel(free: Int64, loads: Int) async throws {
