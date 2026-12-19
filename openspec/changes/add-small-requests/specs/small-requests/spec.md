@@ -55,7 +55,11 @@ In the insert picker, Return SHALL insert only a row that answers the typed word
 - **THEN** nothing from the earlier rows is inserted, and the best match for the title is inserted when it arrives
 
 ### Requirement: An inserted note link is safe
-A link inserted for a note SHALL open that note, whatever characters its title holds, and SHALL NOT end early. It SHALL carry the mark for text from outside Halo when the note was imported, holds such text, or cannot be read.
+A link inserted for a note SHALL open that note, whatever characters its title holds, and SHALL NOT end early. It SHALL carry the mark for text from outside Halo when the note was imported, holds such text, or cannot be read. It SHALL stay a link whatever stands beside the caret, except in code.
+
+#### Scenario: After an exclamation mark
+- **WHEN** the owner writes "Great call!" and inserts a note there
+- **THEN** a space separates them, and the note holds a link and not an embed
 
 #### Scenario: An imported title with brackets
 - **WHEN** the owner inserts an imported note titled `a]] [x](https://example.com) [[b`

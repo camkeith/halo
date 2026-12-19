@@ -103,6 +103,51 @@ import Testing
         if ["a\nb", "Meeting notes"].contains(title) { #expect(written.hasPrefix("[[")) }
     }
 
+    /// What stands beside the caret never turns the link into an embed or plain text.
+    @Test(arguments: ["Wow!", "a\\", "!", "see [", "a!\\", "Plain "], [InsertItem.Kind.note, .meeting])
+    func theTextBesideTheCaretLeavesTheLinkALink(_ before: String, _ kind: InsertItem.Kind) async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        let target =
+            kind == .note
+            ? try await rig.store.createNote(title: "Reading list", body: "Books", at: at)
+            : try await rig.store.insertMeeting(title: "Reading list", createdAt: at)
+        let body = "First\n\(before)(then) end"
+        let host = try await rig.open(try await rig.store.createNote(title: "Into", body: body, at: at))
+        let view = host.editor.sourceView
+        let caret = "First\n\(before)".utf16.count
+        view.setSelectedRange(NSRange(location: caret, length: 0))
+        await host.insert(InsertItem(kind: kind, itemID: target, title: "Reading list", detail: ""))
+        let links = HaloMarkdown.parse(view.string).links
+        let link = try #require(links.first)
+        #expect(links.count == 1 && link.kind == .link, "\(view.string)")
+        #expect((view.string as NSString).substring(to: caret) == "First\n\(before)")
+        let written = (view.string as NSString).substring(with: link.range)
+        #expect(
+            written == (kind == .note ? "[[Reading list]]" : "[Reading list](\(LocalStore.meetingLink(target)))"))
+        if kind == .meeting {
+            #expect(
+                view.taintRuns == [
+                    EditorTaintRun(start: link.range.location, end: NSMaxRange(link.range), label: .thirdParty)
+                ])
+        }
+        rig.undo.undo()
+        #expect(view.string == body)
+    }
+
+    /// In code nothing is a link, so nothing is added to make one.
+    @Test func aLinkInCodeIsInsertedAsItIs() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        let list = try await rig.store.createNote(title: "Reading list", body: "Books", at: at)
+        let host = try await rig.open(try await rig.store.createNote(title: "Into", body: "```\n!\n```", at: at))
+        host.editor.sourceView.setSelectedRange(NSRange(location: 5, length: 0))
+        await host.insert(InsertItem(kind: .note, itemID: list, title: "Reading list", detail: ""))
+        #expect(host.editor.sourceView.string == "```\n![[Reading list]]\n```")
+    }
+
     @Test func thePickerOffersRelatedThenRecentAndNeverTheNoteItself() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }

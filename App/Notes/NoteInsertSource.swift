@@ -138,12 +138,12 @@ extension NoteEditorHost {
             let url = LocalStore.noteLink(item.itemID)
             let target = try? await store.noteLinkTarget(id: item.itemID)
             let title = target?.title ?? item.title
-            place(
+            placeLink(
                 target?.holdsTitle == true
                     ? InsertItem.noteLink(title: title, url: url) : InsertItem.link(title: title, url: url),
                 in: view, label: target?.label == .firstParty ? .firstParty : .thirdParty)
         case .meeting:
-            place(
+            placeLink(
                 InsertItem.link(title: item.title, url: LocalStore.meetingLink(item.itemID)), in: view,
                 label: .thirdParty)
         case .dictation:
@@ -156,10 +156,29 @@ extension NoteEditorHost {
         }
     }
 
-    private func place(_ text: String, in view: HaloTextView, label: EditorTaint) {
+    /// Inserts a link so that it reads as one where it lands. A `!` or `\` before the caret, or a `(` after it, would
+    /// make it an embed, plain text or part of another link, so a space goes between them. Where nothing is a link, as
+    /// in code, it goes in as it is.
+    private func placeLink(_ link: String, in view: HaloTextView, label: EditorTaint) {
+        let selection = view.selectedRange()
+        let length = link.utf16.count
+        for (before, after) in [("", ""), (" ", ""), ("", " "), (" ", " ")] {
+            let text = before + link + after
+            let landed = (view.string as NSString).replacingCharacters(in: selection, with: text)
+            let range = NSRange(location: selection.location + before.utf16.count, length: length)
+            if HaloMarkdown.parse(landed).links.contains(where: { $0.kind == .link && $0.range == range }) {
+                return place(text, linkAt: before.utf16.count, length: length, in: view, label: label)
+            }
+        }
+        place(link, in: view, label: label)
+    }
+
+    private func place(
+        _ text: String, linkAt start: Int = 0, length: Int? = nil, in view: HaloTextView, label: EditorTaint
+    ) {
         view.window?.makeFirstResponder(view)
         view.insert(
-            text, runs: [EditorTaintRun(start: 0, end: text.utf16.count, label: label)],
+            text, runs: [EditorTaintRun(start: start, end: start + (length ?? text.utf16.count), label: label)],
             actionName: InsertPicker.title)
     }
 
