@@ -111,6 +111,68 @@ import Testing
         #expect(lateNight.beforeDay == "2026-11-02")
     }
 
+    /// São Paulo's clocks skipped midnight on November 4, 2018.
+    @Test func aDayAfterASkippedMidnightEndsAtTheNextMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        let start = try #require(ISO8601DateFormatter().date(from: "2018-11-04T03:00:00Z"))
+        let end = try #require(ISO8601DateFormatter().date(from: "2018-11-05T02:00:00Z"))
+        for (question, now) in [
+            ("today", end.addingTimeInterval(-60)), ("yesterday", end.addingTimeInterval(60)),
+            ("cobalt on 2018-11-04", end),
+        ] {
+            let query = AskQueryTerms.parse(question, now: now, calendar: calendar)
+            #expect(query.range == DateInterval(start: start, end: end), "\(question)")
+            #expect(query.beforeDay == "2018-11-05")
+        }
+        let month = AskQueryTerms.parse("this month", now: end.addingTimeInterval(-60), calendar: calendar)
+        #expect(month.range?.end == end)
+    }
+
+    @Test(arguments: [
+        "cobalt on 2026-03-08", "cobalt during March 8, 2026", "what about cobalt from 8 March 2026?",
+        "On March 8th, 2026 cobalt",
+    ])
+    func aFullDateIsItsLocalDay(question: String) {
+        let query = parse(question)
+        #expect(query.range == DateInterval(start: date(2026, 3, 8, 0), end: date(2026, 3, 9, 0)))
+        #expect(query.range?.duration == TimeInterval(23 * 3_600))
+        #expect(query.terms.map(\.text) == ["cobalt"])
+    }
+
+    @Test func aFullDateInTheCalendarsLanguage() {
+        var french = calendar
+        french.locale = Locale(identifier: "fr_FR")
+        let query = AskQueryTerms.parse("cobalt le 8 mars 2026", now: monday, calendar: french)
+        #expect(query.afterDay == "2026-03-08")
+        #expect(query.beforeDay == "2026-03-09")
+        #expect(query.terms.map(\.text) == ["cobalt"])
+        #expect(AskQueryTerms.parse("cobalt le 30 février 2026", now: monday, calendar: french).range == nil)
+    }
+
+    @Test(arguments: [
+        "cobalt since 2026-03-08", "cobalt before March 8, 2026", "cobalt on 2026-02-30", "cobalt on September 3",
+        "cobalt from 2026-03-08 to 2026-03-09", "cobalt on 2027-03-08", "the 2026-03-08 cobalt invoice",
+    ])
+    func aDateThatNamesNoSingleDayStaysInTheWords(question: String) {
+        let query = parse(question)
+        #expect(query.range == nil)
+        #expect(query.terms.contains { $0.text == "cobalt" })
+        #expect(query.terms.count > 1 || question.hasSuffix("September 3"))
+    }
+
+    @Test func aRelativeDayWinsOverADateInTheSameQuestion() {
+        let query = parse("what did I say yesterday about moving to ship on 2026-03-08")
+        #expect(query.afterDay == "2026-12-06")
+    }
+
+    @Test func lastMonthIsTheWholeMonthBeforeThisOne() {
+        let query = parse("budget last month")
+        #expect(query.range == DateInterval(start: date(2026, 11, 1, 0), end: date(2026, 12, 1, 0)))
+        #expect(query.terms.map(\.text) == ["budget"])
+        #expect(parse("last month", now: date(2027, 1, 5)).afterDay == "2026-12-01")
+    }
+
     @Test func historyCuesPreserveScopeTermsAndTime() {
         let query = parse("What did the earlier versions say about Juniper yesterday?")
         #expect(query.includesEarlierVersions)

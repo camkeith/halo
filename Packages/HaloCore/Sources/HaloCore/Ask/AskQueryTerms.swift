@@ -66,7 +66,12 @@ public enum AskQueryTerms {
         let snapshot = takeSnapshot(&unquoted, now: now, calendar: calendar)
         var words = tokens(unquoted)
         let includesEarlierVersions = takeHistoryCues(&words)
-        let range = takeDate(&words, now: now, calendar: calendar)
+        var range = takeDate(&words, now: now, calendar: calendar)
+        if range == nil, let day = takeDay(&unquoted, now: now, calendar: calendar) {
+            range = day
+            words = tokens(unquoted)
+            _ = takeHistoryCues(&words)
+        }
         var terms: [AskQuery.Term] = phrases.map { AskQuery.Term(text: $0, isPhrase: true) }
         for word in words where word.count >= minimumLetters && !stopWords.contains(word) {
             guard !terms.contains(where: { $0.text == word }) else { continue }
@@ -208,6 +213,44 @@ public enum AskQueryTerms {
     /// Words that name a date on their own, so they are never search terms.
     static let dateWords: Set<String> = Set(weekdays.keys).union(["today", "tonight", "yesterday"])
 
+    /// Removes one full date after "on", "during" or "from" (French "le") and returns its day: `2026-03-08`,
+    /// `March 8, 2026` or `8 March 2026`, with month names in English or the calendar's language. Two dates, a date
+    /// without a year, a future day and "since", "before" or "after" a date name no single day to search, so their
+    /// words stay terms.
+    private static func takeDay(_ text: inout String, now: Date, calendar: Calendar) -> DateInterval? {
+        var months: [String: Int] = [:]
+        for language in [Locale(identifier: "en_US"), calendar.locale ?? Locale(identifier: "en_US")] {
+            var gregorian = Calendar(identifier: .gregorian)
+            gregorian.locale = language
+            for (index, name) in gregorian.monthSymbols.enumerated() where !name.isEmpty {
+                months[name.lowercased(with: language)] = index + 1
+            }
+        }
+        let name = months.keys.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        let ordinal = "(?:st|nd|rd|th)?"
+        let date =
+            #"\b(?:(\d{4})-(\d{2})-(\d{2})|(\#(name)) (\d{1,2})\#(ordinal),? (\d{4})|(\d{1,2})\#(ordinal) (\#(name)) (\d{4}))\b"#
+        guard let regex = try? NSRegularExpression(pattern: date, options: .caseInsensitive) else { return nil }
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        guard matches.count == 1, let match = matches.first, let found = Range(match.range, in: text),
+            let cue = text[..<found.lowerBound].range(
+                of: #"\b(?:on|during|from|le)\s+$"#, options: [.regularExpression, .caseInsensitive])
+        else { return nil }
+        func part(_ group: Int) -> String? { Range(match.range(at: group), in: text).map { String(text[$0]) } }
+        let month = (part(4) ?? part(8)).flatMap { months[$0.lowercased(with: calendar.locale)] }
+        guard let year = (part(1) ?? part(6) ?? part(9)).flatMap(Int.init),
+            let month = month ?? part(2).flatMap(Int.init),
+            let day = (part(3) ?? part(5) ?? part(7)).flatMap(Int.init)
+        else { return nil }
+        let gregorian = Calendar.gregorian(matching: calendar)
+        let parts = DateComponents(year: year, month: month, day: day)
+        guard parts.isValidDate(in: gregorian), let start = gregorian.date(from: parts), start <= now,
+            let range = gregorian.dateInterval(of: .day, for: start)
+        else { return nil }
+        text.replaceSubrange(cue.lowerBound..<found.upperBound, with: " ")
+        return range
+    }
+
     /// Removes every relative date phrase from `words` and returns the first one's range.
     private static func takeDate(_ words: inout [String], now: Date, calendar: Calendar) -> DateInterval? {
         var found: DateInterval?
@@ -229,6 +272,11 @@ public enum AskQueryTerms {
             case "last" where next == "week":
                 length = 2
                 range = lastWeek(now: now, calendar: calendar)
+            case "last" where next == "month":
+                length = 2
+                range = calendar.dateInterval(of: .month, for: now).flatMap {
+                    calendar.dateInterval(of: .month, for: $0.start.addingTimeInterval(-1))
+                }
             case "on", "last":
                 if let next, let weekday = weekdays[next] {
                     length = 2
@@ -290,15 +338,14 @@ public enum AskQueryTerms {
     /// The whole day `back` days before today.
     private static func days(back: Int, now: Date, calendar: Calendar) -> DateInterval? {
         let today = calendar.startOfDay(for: now)
-        guard let start = calendar.date(byAdding: .day, value: -back, to: today),
-            let end = calendar.date(byAdding: .day, value: 1, to: start)
-        else { return nil }
-        return DateInterval(start: start, end: end)
+        // Adding a day to a skipped midnight would carry its shifted hour into the following day.
+        return calendar.date(byAdding: .day, value: -back, to: today).flatMap {
+            calendar.dateInterval(of: .day, for: $0)
+        }
     }
 
     private static func tomorrow(now: Date, calendar: Calendar) -> Date {
-        let today = calendar.startOfDay(for: now)
-        return calendar.date(byAdding: .day, value: 1, to: today) ?? now
+        calendar.dateInterval(of: .day, for: now)?.end ?? now
     }
 
     private static func day(_ date: Date, _ calendar: Calendar) -> String {
