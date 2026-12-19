@@ -24,6 +24,18 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** an action has an ambiguous deadline and no named owner
 - **THEN** the phrase remains visible and owner and resolved date remain unset
 
+#### Scenario: A task that was refused
+- **WHEN** somebody asks for work and the answer refuses it, or a later line takes it back
+- **THEN** the summary lists no action item for it
+
+#### Scenario: A person named nearby
+- **WHEN** a name is spoken next to work that this person neither promised, accepted nor was asked for
+- **THEN** the action item has no owner, and no sentence says that this person does it
+
+#### Scenario: Summarize Again
+- **WHEN** the person edited an action item and summarizes the meeting again
+- **THEN** the edited item replaces at most one new item that says nearly the same, every other item stays, and Undo and Redo restore what was there
+
 #### Scenario: Failed regeneration
 - **WHEN** model JSON fails validation or a quote lacks evidence
 - **THEN** Halo preserves the previous version and offers retry

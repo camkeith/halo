@@ -135,7 +135,15 @@ enum MeetingSummaryModel: Equatable {
             return
         }
         cancel(id)
+        dependencies.settings.cancelledSummaries.removeAll { $0 == id }
         enqueue(Job(id: id, template: template, completed: completed))
+    }
+
+    /// The person pressed Cancel: Halo does not start this summary again by itself, also not after a relaunch.
+    func cancelForGood(_ id: String) {
+        cancel(id)
+        guard !dependencies.settings.cancelledSummaries.contains(id) else { return }
+        dependencies.settings.cancelledSummaries.append(id)
     }
 
     /// Cancel, a redaction, or the meeting moved to Trash.
@@ -160,8 +168,11 @@ enum MeetingSummaryModel: Equatable {
 
     private func enqueue(_ job: Job) {
         guard activities[job.id] == nil else { return }
-        // A transcript that ended Halo once would end it at every launch: only the person starts it again.
-        guard job.completed != nil || !dependencies.settings.unfinishedSummaries.contains(job.id) else { return }
+        // A transcript that ended Halo once would end it at every launch, and a cancelled summary is not wanted: only
+        // the person starts these again.
+        let settings = dependencies.settings
+        guard job.completed != nil || !(settings.unfinishedSummaries + settings.cancelledSummaries).contains(job.id)
+        else { return }
         failures[job.id] = nil
         activities[job.id] = .queued
         queue.append(job)

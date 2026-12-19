@@ -193,6 +193,27 @@ import Testing
         #expect(next.failures.isEmpty && settings.unfinishedSummaries.isEmpty)
     }
 
+    @Test func aCancelledSummaryStaysCancelledUntilAskedFor() async throws {
+        let rig = try await Rig([.hang(.writing), .reply(Self.reply)])
+        let id = try await rig.temporary.store.finishedMeeting(at: Date(), turns: Self.turns)
+        await rig.summarizer.transcriptWritten(id)
+        for await activity in Observations({ rig.summarizer.activities[id] })
+        where activity == .writing(part: 1, parts: 1) { break }
+        while rig.service.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        rig.summarizer.cancelForGood(id)
+        let next = MeetingSummarizer(
+            .init(
+                store: rig.temporary.store, service: rig.service, model: { rig.model }, isRecording: { false },
+                settings: MeetingSettings(defaults: rig.defaults)))
+        await next.recover()
+        await next.transcriptWritten(id)
+        #expect(next.activities.isEmpty && next.failures.isEmpty)
+        next.summarize(id, template: .general)
+        await next.settle()
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
+        #expect(MeetingSettings(defaults: rig.defaults).cancelledSummaries.isEmpty)
+    }
+
     @Test func everyEndAndAnOrdinaryQuitTakeTheAttemptOffTheList() async throws {
         let rig = try await Rig([.cancelled, .cancelled, .cancelled, .hang(.writing), .hang(.writing)])
         let id = try await rig.meeting()

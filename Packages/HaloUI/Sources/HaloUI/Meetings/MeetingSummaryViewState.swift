@@ -220,8 +220,8 @@ public struct MeetingSummaryViewState: Equatable, Sendable {
     }
 
     public static let citationUnavailable = "The transcript changed here, so Halo can't show the words behind this."
-    public static let noDecisions = "No decisions were made."
-    public static let noActions = "Nobody took on anything to do."
+    public static let noDecisions = "Halo found no decisions."
+    public static let noActions = "Halo found no action items."
 
     /// "on this Mac · Qwen3.5-9B · 12.4 s · 14:02".
     public static func hallmark(

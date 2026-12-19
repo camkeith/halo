@@ -56,6 +56,8 @@ import Testing
         var found: [String]
         var missed: [String]
         var decoysListed: [String]
+        /// Action items that match none of the expected ones: a person reads them.
+        var otherTasks: [String]
         var wrongOwners: [String]
         var wrongDays: [String]
         var decisionsFound: [String]
@@ -94,12 +96,16 @@ import Testing
         }
     }
 
-    nonisolated static let sets = ["short", "medium", "long"]
+    nonisolated static let sets = ["short", "medium", "long", "vendor", "accounts"]
     nonisolated static let models =
         (ProcessInfo.processInfo.environment["HALO_SUMMARY_EVAL"] ?? "").split(separator: ",").map(String.init)
 
     @Test(arguments: models, sets) func summarize(model: String, set: String) async throws {
-        if let only = ProcessInfo.processInfo.environment["HALO_SUMMARY_SETS"], !only.contains(set) { return }
+        if let only = ProcessInfo.processInfo.environment["HALO_SUMMARY_SETS"],
+            !only.split(separator: ",").contains(Substring(set))
+        {
+            return
+        }
         let spec = try #require(ModelRegistry.languageModels.first { $0.id == model })
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let decoder = JSONDecoder()
@@ -109,9 +115,9 @@ import Testing
         }
         let parts: [Fixture] =
             switch set {
-            case "short": [try load("meeting-summary/short")]
             case "medium": [try load("llm-gate/notes-device")]
-            default: [try load("llm-gate/notes-device"), try load("llm-gate/notes-reference")]
+            case "long": [try load("llm-gate/notes-device"), try load("llm-gate/notes-reference")]
+            default: [try load("meeting-summary/\(set)")]
             }
         var turns: [(track: MeetingTrack, text: String)] = []
         for part in parts {
@@ -143,7 +149,9 @@ import Testing
         // What the model wrote before the checks, to see why a line or a whole reply was refused.
         let folder = root.appending(path: "build/eval", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = "summary-\(set)-\(URL(filePath: model).lastPathComponent)"
+        // Single runs vary, so a run can be numbered and the earlier reports stay.
+        let run = ProcessInfo.processInfo.environment["HALO_SUMMARY_RUN"].map { "-\($0)" } ?? ""
+        let name = "summary-\(set)-\(URL(filePath: model).lastPathComponent)\(run)"
         let replies = service.replies.joined(separator: "\n\n")
         try Data(replies.utf8).write(to: folder.appending(path: "\(name).txt"))
         #expect(summarizer.failures[id] == nil)
@@ -159,7 +167,10 @@ import Testing
             requests: service.stats.count, longestRequest: service.stats.map(\.seconds).max() ?? 0,
             promptTokens: service.stats.reduce(0) { $0 + $1.stats.promptTokens },
             generatedTokens: service.stats.reduce(0) { $0 + $1.stats.generatedTokens }, dropped: record.droppedLines,
-            found: [], missed: [], decoysListed: [], wrongOwners: [], wrongDays: [], decisionsFound: [],
+            found: [], missed: [], decoysListed: [],
+            otherTasks: actions.filter { line in
+                !parts.contains { $0.actionItems.contains { matches(line, $0.match) } }
+            }.map(\.text), wrongOwners: [], wrongDays: [], decisionsFound: [],
             lines: record.lines.map { line in
                 .init(
                     kind: line.kind.rawValue, text: line.text, owner: line.owner, due: line.duePhrase, day: line.dueDay,

@@ -59,7 +59,7 @@ extension LocalStore: MeetingPageStore {}
     private(set) var deleted = false
     private(set) var summaryRecord: MeetingSummaryRecord?
     /// The last Redact did not finish; the page says so once.
-    var redactFailed = false
+    var redactFailure: RedactFailure?
     private var tooShort = false
 
     @ObservationIgnored weak var undoManager: UndoManager?
@@ -286,7 +286,7 @@ extension LocalStore: MeetingPageStore {}
             summaries.summarizer.summarize(id, template: .init(rawValue: raw) ?? .general) { set in
                 if let set { editor.registerUndo(set, name: "Summarize Again") }
             }
-        case .cancel: summaries.summarizer.cancel(id)
+        case .cancel: summaries.summarizer.cancelForGood(id)
         case .openModels: summaries.openModels()
         case .play(let anchor): play(from: anchor)
         case .exportMarkdown: await export(.markdown, in: summaries.window())
@@ -306,6 +306,24 @@ extension LocalStore: MeetingPageStore {}
         await MeetingExport.save(format, meeting: state, summary: summary?.content, in: window)
     }
 
+    enum RedactFailure {
+        case nothingErased
+        /// The words are gone and an encrypted copy of the old audio is not.
+        case cleanupLeft
+        case unknown
+
+        var title: String {
+            self == .cleanupLeft ? "The words are erased" : "Halo couldn\u{2019}t redact this."
+        }
+        var message: String {
+            switch self {
+            case .nothingErased: "Nothing was erased. Try again in a moment."
+            case .cleanupLeft: "Halo finishes clearing the old audio the next time it opens."
+            case .unknown: "Look at the transcript to see whether the words are still there."
+            }
+        }
+    }
+
     /// Redact…: the words, the audio and everything written from this meeting are erased for good.
     func redact(_ segmentID: String) async {
         guard let store = context.store as? LocalStore else { return }
@@ -314,7 +332,14 @@ extension LocalStore: MeetingPageStore {}
             try await store.redactMeetingSegment(meetingID: id, segmentID: segmentID)
         } catch {
             HaloLog.app.notice("meeting redact failed")
-            redactFailed = true
+            // The old audio file is removed after the words are gone, and that step can fail alone.
+            let words = try? await store.meetingSegments(id: id)
+            redactFailure =
+                switch words?.contains(where: { $0.id == segmentID }) {
+                case true?: .nothingErased
+                case false?: .cleanupLeft
+                case nil: .unknown
+                }
         }
         context.onChanged()
     }

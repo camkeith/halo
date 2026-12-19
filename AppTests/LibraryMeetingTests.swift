@@ -164,13 +164,38 @@ import Testing
         #expect(output.buffers?.1.floatChannelData?[0][0] ?? 0 > 0.2)
 
         await page.redact(segment.id)
-        #expect(!page.redactFailed && output.buffers == nil)
+        #expect(page.redactFailure == nil && output.buffers == nil)
         #expect(try await store.meetingSummary(meetingID: id) == nil)
         #expect(try await store.meetingSummaryInput(id: id)?.segments.isEmpty ?? true)
         try #require(await eventually { playback.ready })
         page.play(from: .init(id: "c", segmentIDs: [segment.id], startMilliseconds: segment.startMs, quote: nil))
         try #require(await eventually { output.buffers != nil })
         #expect(output.buffers?.0.floatChannelData?[0][0] == 0 && output.buffers?.1.floatChannelData?[0][0] == 0)
+    }
+
+    /// The words go first; the old audio file can stay behind when the disk refuses, and the page has to say which.
+    @Test func aRedactionThatFailsSaysWhatIsGone() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await store.finishedMeeting(
+            at: Date(), turns: [(.me, "The secret word is pelican"), (.others, "We ship on Monday")])
+        let segment = try #require(try await store.meetingSegments(id: id).first)
+        let page = MeetingPageModel(id: id, context: context(store))
+        await page.redact("nowhere")
+        // A segment that is not there was erased earlier.
+        #expect(page.redactFailure == .cleanupLeft)
+        page.redactFailure = nil
+        await store.close()
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .unknown)
+        try await store.open()
+        page.redactFailure = nil
+        try FileManager.default.moveItem(
+            at: temporary.root.appending(path: "Audio"), to: temporary.root.appending(path: "Elsewhere"))
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .nothingErased)
+        #expect(try await store.meetingSegments(id: id).contains { $0.id == segment.id })
     }
 
     @Test func meetingPageReplansSilenceSkippingWhenTheTranscriptChanges() async throws {

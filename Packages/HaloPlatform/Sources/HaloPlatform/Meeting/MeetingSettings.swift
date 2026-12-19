@@ -49,6 +49,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         public static let summarizeAutomatically = "meetings.summarizeAutomatically"
         public static let summaryTemplate = "meetings.summaryTemplate"
         public static let unfinishedSummaries = "meetings.unfinishedSummaries"
+        public static let cancelledSummaries = "meetings.cancelledSummaries"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -86,6 +87,11 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
             // The work that follows may end the process, so the list leaves it first.
             defaults.synchronize()
         }
+    }
+
+    /// The meetings whose summary the person cancelled: ids only. Halo writes none for them until it is asked to.
+    public var cancelledSummaries: [String] {
+        didSet { defaults.set(cancelledSummaries, forKey: Key.cancelledSummaries) }
     }
 
     /// The first-use consent was continued (D14).
@@ -137,6 +143,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         summaryTemplate =
             defaults.string(forKey: Key.summaryTemplate).flatMap(MeetingSummaryTemplate.init(rawValue:)) ?? .general
         unfinishedSummaries = defaults.stringArray(forKey: Key.unfinishedSummaries) ?? []
+        cancelledSummaries = defaults.stringArray(forKey: Key.cancelledSummaries) ?? []
         consentShown = defaults.bool(forKey: Key.consentShown)
         firstUseDone = defaults.bool(forKey: Key.firstUseDone)
         presentingHintShown = defaults.bool(forKey: Key.presentingHintShown)

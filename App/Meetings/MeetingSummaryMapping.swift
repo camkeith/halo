@@ -85,7 +85,7 @@ enum MeetingSummaryMapping {
         if let record {
             return record.isStale
                 ? .init(
-                    text: "The transcript changed after this summary was written.", status: .info,
+                    text: "The transcript or a name changed after this summary was written.", status: .info,
                     button: machine.model == .missing ? nil : .summarizeAgain)
                 : nil
         }

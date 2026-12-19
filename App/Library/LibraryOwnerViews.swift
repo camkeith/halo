@@ -383,10 +383,14 @@ private struct MeetingItemRoot: View {
                 await model.refresh()
             }
         }
-        .alert("Halo couldn\u{2019}t redact this.", isPresented: $model.redactFailed) {
+        .alert(
+            model.redactFailure?.title ?? "",
+            isPresented: Binding(get: { model.redactFailure != nil }, set: { if !$0 { model.redactFailure = nil } }),
+            presenting: model.redactFailure
+        ) { _ in
             Button("OK") {}
         } message: {
-            Text("Nothing was erased. Try again in a moment.")
+            Text($0.message)
         }
     }
 }

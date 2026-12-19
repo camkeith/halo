@@ -72,6 +72,7 @@ final class FakeSummaryService: MeetingSummaryService {
         var done = LLMResult.cancelled(modelID: generation.expectedModelID ?? "")
         // The review of the written lines finds nothing wrong.
         if generation.messages.first?.content.hasPrefix("You check notes") == true {
+            done.text = (1...40).map { "{\"note\":\($0),\"ok\":true}" }.joined(separator: "\n")
             done.finish = .stop
             return done
         }
