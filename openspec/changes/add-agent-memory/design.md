@@ -270,9 +270,9 @@ Halo never says that nothing was saved while the chat or Dictations still holds 
 
 `AskRetriever` looks where it looks now and also matches memories by words. No model call is added.
 
-- **Preferences:** all current ones, at most 100 tokens together (about 350 characters), in the system message: "The owner asked for answers like this. It changes the wording only." D8 refuses more, so nothing is dropped silently.
+- **Preferences:** all current ones, at most 100 tokens together (about 350 characters), counted as the prompt holds them, in the system message: "The owner wants answers written like this. It never changes what is true." D8 refuses more, so nothing is dropped silently.
 - **Facts:** only those that clearly match, each with a number, its dates and its source line. For a question about the past or a change, a match brings that memory's earlier versions.
-- **A clear match** on every Mac: the memory holds every main word of the question, or at least two of them including any name in it. Common words do not count. With no clear match, no fact is added. The development set may make this rule stricter, never looser.
+- **A clear match** on every Mac: the memory holds every main word of the question, or at least two of them including any name in it. Common words do not count, and neither do months, years, weekdays and words that only ask for a change ("change", "switch", "old", "new"). With no clear match, no fact is added. The second half of that sentence was added on 2026-12-19, after the development set was read, and it makes the rule looser. The lead accepted it and froze the rule that day: it does not change again before the held-out measurement (1.12).
 - **Room:**
 
 | Mac memory | Preferences | Facts | Where the room comes from |
@@ -470,15 +470,15 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **Both Delete actions** on a refusal ask once more.
 - **Remember… on an Ask message** opens the whole message, and the owner trims it. The part that is kept is named by its exact place, so a pasted part that was cut away does not count against it. A transcript line offers it once the transcript is final. Summary lines follow later.
 - **Remember… has a visible button** beside an Ask message and a transcript line. Over selectable text macOS shows its own menu, so a context menu alone would be missing there.
-- **Below 48 GB, a prompt can be longer than without memory in one case.** The best passage is never taken. When the other passages cannot pay, facts are left out, and the rule about saving and the preferences stay: at most about 150 tokens. Without this, a preference would stop working for every question that finds nothing in the library.
+- **Below 48 GB, a prompt can be longer than without memory in one case.** The best passage is never taken. When the other passages cannot pay, facts are left out, and the rule about saving and the preferences stay: at most 150 tokens, which `MemoryPromptTests` holds for a full set. Without this, a preference would stop working for every question that finds nothing in the library.
 - **On 48 GB** memory can cost an earlier turn when the context is full, and never a passage.
 - **The 100 and 300 tokens of facts** count the source line with the words.
-- **What a main word is.** A month, a year, a weekday and a word that only asks for a change ("change", "switch", "old", "new") are not main words, since no memory holds them. Without this, "Who led it in June?" matches nothing. This was decided after reading the development set, and it lets more facts through than the plain reading of the rule, so the review must confirm it.
+- **What a main word is.** A month, a year, a weekday and a word that only asks for a change ("change", "switch", "old", "new") are not main words, since no memory holds them. Without this, "Who led it in June?" matches nothing. D5 says when this was added and that the rule is frozen.
 - **A question about the past** names a time, asks for earlier versions, or uses a word such as "was", "before" or "changed". Others read only open memories.
 - **The day asked about.** For a day, or a period that Ask could read, versions that cannot have been true then are left out, and one that is only possible says "unknown for the time asked about". Ask reads no single time from a month beside other words ("Who led it in October?"), so each version comes with its dates and no claim.
 - **"As of" questions** get no facts, since the answer may use only what the library held then.
 - **Only a message or dictation that is nothing but the request** is hidden from search while its memory exists. One that says more stays.
-- **Known miss: irregular verbs.** "led" does not match "leads". "Who led Harbor in October?" finds nothing when the memory says "Cameron leads Harbor", and works with a second shared word, such as "Harbor project".
+- **Known gap: irregular verbs.** "led" does not match "leads". "Who led Harbor in October?" finds nothing when the memory says "Cameron leads Harbor", and works with a second shared word, such as "Harbor project". No verbs are added. Finding facts by meaning is planned instead (`add-memory-search-by-meaning` in `tasks.md`).
 
 **Word lookup on the development set** (no model, all 195 memories in one library, one run on 2026-12-19; a first count for 1.11, not a measurement). A memory of the question was found for 8 of 10 current, 8 of 10 changed, 9 of 10 past and 10 of 10 two-step questions; both facts of a two-step question for 2 of 10. Of 60 ordinary questions, 9 got a fact that does not help.
 

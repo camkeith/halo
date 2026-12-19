@@ -108,7 +108,7 @@ No model SHALL save, change, merge, close or rewrite a memory. A fact that a mod
 A change SHALL add a version and end the old one on the day given. The end day SHALL NOT count as a day on which the old words were true. A correction SHALL replace the old words for the same period and keep them in history as corrected. A saved version SHALL NOT be edited in place, and a memory SHALL have at most one open version.
 
 #### Scenario: What was true in October
-- **WHEN** "Cameron leads Harbor" is true since August 1, was changed on November 2 to "Jon leads Harbor", and the owner asks who led it in October
+- **WHEN** "Cameron leads the Harbor project" is true since August 1, was changed on November 2 to "Jon leads the Harbor project", and the owner asks "Who led the Harbor project in October?"
 - **THEN** the answer names Cameron and cites the earlier version
 
 #### Scenario: A change told late

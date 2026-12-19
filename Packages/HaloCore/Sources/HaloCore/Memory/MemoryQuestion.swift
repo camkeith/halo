@@ -1,8 +1,8 @@
 import Foundation
 
 /// Decides whether a memory clearly matches a question, from words alone (add-agent-memory D5): it holds every main word
-/// of the question, or at least two of them and every name in it. The development questions may make this stricter,
-/// never looser.
+/// of the question, or at least two of them and every name in it. The rule is frozen until the held-out
+/// measurement (task 1.12).
 public struct MemoryQuestion: Sendable {
     private var terms: [AskQuery.Term]
     private let names: Set<String>
