@@ -54,6 +54,23 @@ The prompt and the checks keep tasks out of the overview and the topics (design 
 - Overview, decision and topic lines whose quotes say what the line says: 101 of 111 with the 4B, 103 of 109 with the 9B. The same agent read them, not an independent reviewer. Six are false: five from the 4B ("The seed budget for spring is set at two hundred and ten dollars" was last year's cost, "The spring fair, reading program, and bus are confirmed", drawings called ready that still need changes, a "net cost improvement" of eighteen cents that is an increase, and the two-cell pack called lighter) and one from the 9B (the same pack called lighter). Ten are weak: a request written as settled, a quote that is only the question, or "it" without saying what.
 - In an earlier run of the same day the 9B filed all tasks of `garden` under decisions and topics and wrote no action line, and no summary was left. Halo now asks once more for the tasks in that case. It did not happen again in this run or in six more runs of `garden`, so the second question is covered by a test and not by a real run. Those six runs found 22 of 24 tasks and listed one false item.
 
+### After the review of `3b5e97e42`
+
+No model ran for this. The 136 recorded replies went through the checks before and after the change. In the replay every second request answers "yes", so the model's own review of the newly kept decisions is not part of it.
+
+| Newest run (w3) | 4B before | 4B after | 9B before | 9B after |
+|---|---|---|---|---|
+| Expected tasks, old key | 72 of 80 | 72 of 80 | 69 of 80 | 69 of 80 |
+| Expected tasks, new key | 72 of 81 | 72 of 81 | 70 of 81 | 70 of 81 |
+| Decisions shown, of those written | 15 of 75 | 16 of 75 | 19 of 81 | 26 of 81 |
+| Expected decisions, by phrase match | 4 of 14 | 5 of 14 | 4 of 14 | 7 of 14 |
+| False overview, decision and topic lines | 5 | 5 | 1 | 1 |
+
+- **The total is now 81, not 80.** "Sign the quote" is a real task that was missing from the key of `kitchen`. Of the 164 suggestions, 20 are now outside the keys. Tables with "of 80" use the old key.
+- All 761 kept task lines are the same before and after. No recorded meeting holds a "let's hold the next call" after a promise, so the unit tests show that fix and these replies do not.
+- Over all runs 24 more decisions are kept. The agent that wrote the feature read each one against its quote: all are true. Four topic lines that overlap with such a decision are left out now. Three only repeated it. One (`long`, 9B, an older run) also said how many people the catering is for.
+- Most decisions the models write are still not shown. Of the refused lines in this run, 51 (4B) and 47 (9B) had no words that settle something. Many of those are facts or tasks, but not all. "We switch the episode length to thirty minutes" is true and stays out because nobody says "switch": the citation check refuses it, not the decision rule.
+
 ## Results, 19 December 2026
 
 Tasks became suggestions that a person adds or dismisses, and the rules that cost real tasks were removed (design D23, D24). Expected tasks found, one run per set and model, before and after that change:
