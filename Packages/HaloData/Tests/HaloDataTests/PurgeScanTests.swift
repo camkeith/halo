@@ -365,3 +365,138 @@ private func isText(_ declared: String) -> Bool {
     }
     return true
 }
+
+extension PurgeScanTests {
+    /// What the dictations of one learned-word path leave behind once they are erased (add-small-requests D2).
+    enum LearnedPath: String, CaseIterable, Sendable {
+        case correct, promote, add, addThenUndoLast, addAndStar, addTrashedSpelling, calibrate, calibrateKnown,
+            importNew
+        case importKnown, clear, clearThenLearnAgain, remove, edit
+    }
+
+    /// Every path that puts a learned word in the library, undone, and its dictations erased each way: the word and the
+    /// heard spellings are in no text column and no decrypted page, except those the owner kept.
+    @Test(arguments: LearnedPath.allCases, ["delete", "trash, then empty", "trash, then expire", "erase all"])
+    func erasedDictationsLeaveNoLearnedWord(_ path: LearnedPath, _ erasing: String) async throws {
+        try await withStore { store in
+            let (word, heard, other) = (purgeToken(), purgeToken(), purgeToken())
+            let pair = LearnedPair(wrong: heard, right: word)
+            let otherPair = LearnedPair(wrong: other, right: word)
+            let first = try await heardDictation(store, "ask \(heard)")
+            let second = try await heardDictation(store, "ask \(other)")
+            var kept: [String] = []
+            var undoneLast: String?
+
+            func add() async throws -> String {
+                _ = try await store.recordCandidate(wrong: heard, right: word, from: .dictation(first))
+                return try await store.addCandidateAsWord(id: try #require(try await store.learnCandidates().first).id)
+            }
+            func learn(_ pair: LearnedPair, from id: String) async throws -> String {
+                try #require(try await store.learn(pairs: [pair], via: .correction, from: .dictation(id)))
+            }
+            switch path {
+            case .correct:
+                try await store.undoChangeSet(try await learn(pair, from: first))
+            case .promote:
+                _ = try await store.recordCandidate(wrong: heard, right: word, from: .dictation(first))
+                let learned = try #require(try await store.learnInField(pairs: [pair], from: .dictation(second)))
+                try await store.undoChangeSet(learned.changeSetID)
+            case .add:
+                try await store.undoChangeSet(try await add())
+            case .addThenUndoLast:
+                undoneLast = try await add()
+            case .addAndStar:
+                // Changed and changed back, so Undo of the add still removes the word.
+                let added = try await add()
+                let id = try #require(try await store.dictionaryEntries().first).id
+                _ = try await store.setStarred(id: id, starred: true)
+                _ = try await store.setStarred(id: id, starred: false)
+                try await store.undoChangeSet(added)
+            case .addTrashedSpelling:
+                // Clear Learned Words takes the spelling of a word the owner added. Undo of the word takes both.
+                let added = try await store.addWord(term: word)
+                _ = try await learn(pair, from: first)
+                _ = try await store.clearLearned()
+                try await store.undoChangeSet(added)
+            case .calibrate, .calibrateKnown:
+                if path == .calibrateKnown { _ = try await learn(pair, from: first) }
+                let taught = [LocalStore.TaughtWord(term: word, spellings: [.init(text: other, isCommon: false)])]
+                let saved = try #require(try await store.teachWords(taught))
+                _ = try await store.undoTeachWords(changeSetID: saved, words: taught)
+                // Undo there also tells Halo never to learn the pair again, and Clear Learned Words forgets that.
+                #expect(try await textHit(store, token: other) != nil)
+                if path == .calibrateKnown {
+                    kept = [word, other]
+                } else {
+                    _ = try await store.clearLearned()
+                    try await store.emptyTrash()
+                }
+            case .importNew, .importKnown:
+                if path == .importKnown {
+                    _ = try await learn(pair, from: first)
+                    kept = [word]  // The file names it.
+                }
+                let imported = try await store.importWords([.alias(wrong: other, right: word)])
+                try await store.undoChangeSet(try #require(imported))
+            case .clear:
+                _ = try await learn(pair, from: first)
+                _ = try await store.clearLearned()
+            case .clearThenLearnAgain:
+                _ = try await learn(pair, from: first)
+                let cleared = try #require(try await store.clearLearned())
+                _ = try await learn(otherPair, from: second)
+                try await store.undoChangeSet(cleared)
+                kept = [word]  // Undo asked for it.
+            case .remove:
+                _ = try await learn(pair, from: first)
+                _ = try await store.removeWords(ids: try await store.dictionaryEntries().map(\.id))
+            case .edit:
+                _ = try await learn(pair, from: first)
+                let id = try #require(try await store.dictionaryEntries().first).id
+                _ = try await store.editWord(id: id, term: word, aliases: [])
+                kept = [word]
+            }
+            #expect(try await tokensRemain(store, [heard]))
+
+            try await erase([first, second], in: store, by: erasing)
+            if let undoneLast { try await store.undoChangeSet(undoneLast) }
+            _ = try await store.walTruncateCounts()
+            let pages = try await decryptedPages(store)
+            for (name, token) in [("word", word), ("heard", heard), ("other", other)] {
+                let hit = try await textHit(store, token: token)
+                if kept.contains(token) {
+                    #expect(hit != nil, "\(name)")
+                } else {
+                    #expect(hit == nil, "\(name)")
+                    #expect(!contains(Data(token.utf8), in: pages), "\(name)")
+                }
+            }
+        }
+    }
+
+    private func heardDictation(_ store: LocalStore, _ words: String) async throws -> String {
+        let id = UUID()
+        try await beginJournal(store, id: id, at: Date())
+        try await appendInChunks(store, id: id, samples: sineSamples(16_000))
+        try await store.finishDictationJournal(id: id, text: textFields(words))
+        return LocalStore.key(id)
+    }
+
+    private func erase(_ ids: [String], in store: LocalStore, by path: String) async throws {
+        switch path {
+        case "delete": for id in ids { try await store.deleteDictation(id: id) }
+        case "erase all": _ = try await store.deleteAllDictations()
+        case "trash, then empty":
+            _ = try await store.trashDictations(ids: ids, at: Date())
+            try await store.emptyTrash()
+        default:
+            _ = try await store.trashDictations(ids: ids, at: Date())
+            try await store.write { db in
+                try db.execute(
+                    sql: "UPDATE dictation SET expires_at = ?",
+                    arguments: [StoreTime.string(from: Date().addingTimeInterval(-60))])
+            }
+            try await store.runRetention(at: Date())
+        }
+    }
+}

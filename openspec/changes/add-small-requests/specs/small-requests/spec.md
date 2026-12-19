@@ -16,7 +16,7 @@ An event's popover SHALL offer Open Meeting when the library holds a recording o
 - **THEN** the popover shows no recording
 
 ### Requirement: Learned spellings go with their dictations
-A word, spelling or suggestion Halo learned SHALL go to Trash when every dictation that taught it is in Trash, SHALL return when one returns, and SHALL be erased with them, including its copies in the change journal. A row the owner added, edited, starred, taught, imported, put back or brought back with Undo SHALL stay. A dictation that expires by retention SHALL leave the row in place.
+A word, spelling or suggestion Halo learned SHALL go to Trash when every dictation that taught it is in Trash, SHALL return when one returns, and SHALL be erased with them, including its copies in the change journal. A row the owner added, edited, starred, taught, imported, put back or brought back with Undo SHALL stay. Undo of the change that added a row SHALL erase its copies in the change journal. A dictation that expires by retention SHALL leave the row in place.
 
 #### Scenario: Deleting the only source
 - **WHEN** the owner corrects a name in a dictation and later deletes that dictation immediately

@@ -165,7 +165,9 @@ struct PersonalizationJournal {
                 keep(change.kind.table)
                 continue
             }
-            try db.execute(sql: "DELETE FROM \(change.kind.table) WHERE id = ?", arguments: [change.id])
+            // Nothing can bring this row back: an undone set writes nothing, so there is no Redo, and an edit of a missing
+            // row is skipped. Its copies go now, because a row the owner added names no dictation to erase them with.
+            try PersonalizationTrash.erase(db, change.kind, id: change.id)
         }
         for change in edited.reversed() {
             guard let before = change.before, let after = change.after else { continue }
