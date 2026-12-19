@@ -11,14 +11,4 @@ public enum MeetingTaskText {
         guard shared == 1 || MeetingSummaryWords.verb(first) == MeetingSummaryWords.verb(second) else { return nil }
         return shared >= (sameMoment ? 0.6 : 0.8) ? shared : nil
     }
-
-    /// The share of words two tasks have in common, or nil when there is none or they differ in a name or a
-    /// number. A dismissed task that cites the same
-    /// moment is the same one in other words, as long as it is about the same thing.
-    public static func overlap(_ first: String, _ second: String) -> Double? {
-        let (a, b) = (MeetingSummaryWords.content(first), MeetingSummaryWords.content(second))
-        let shared = a.intersection(b).count
-        guard shared > 0, !MeetingSummaryWords.differ(first, second) else { return nil }
-        return Double(shared) / Double(a.union(b).count)
-    }
 }

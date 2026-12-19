@@ -197,7 +197,7 @@ How long each kind of data is kept in this build:
 - **How long you spoke, how many words and your time zone's offset:** with the dictation they belong to.
 - **Meeting audio:** your side (your microphone) for 30 days and the call (other people's voices) for 7 days, unless you change Keep my meeting audio or Keep call audio, and never before the final transcript is written.
 - **Meeting titles and transcripts:** until you delete the meeting.
-- **Meeting summaries, decisions and action items:** until you delete the meeting or redact part of it. Halo keeps the three newest versions of a summary and every version you edited. A suggestion you dismissed is kept for the same time, hidden, so that Halo does not suggest it again.
+- **Meeting summaries, decisions and action items:** until you delete the meeting or redact part of it. Halo keeps the three newest versions of a summary and every version you edited. A suggestion you dismissed is kept for the same time, hidden, so that Halo does not suggest it again in nearly the same words.
 - **Notes, their attachments and the words Today's note adds:** until you delete them; earlier versions as [Version history](privacy.md#keeping-and-deleting-data) below explains.
 - **Ask chats, their attachments and the excerpts their replies cite:** until you delete them, unless you choose 1 year, 90 days or 30 days in Settings › Ask › Keep chats.
 - **Ask web search results, public citations and the replies that use them:** in memory for the session only.
