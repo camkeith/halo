@@ -136,11 +136,11 @@ nonisolated enum AskMemory {
         for version in matched.flatMap(\.versions) where recalled.sources.count < factLimit {
             let (who, day) = origin(of: version)
             let origin = "\(who) on \(said(day, locale))"
-            var dates = dates(of: version, locale: locale)
+            var dates = dates(of: version) { said($0, locale) }
             if let days, !days.contains(where: { version.standing(on: $0) == .certain }) {
                 dates += ", unknown for the time asked about"
             }
-            // "True by November 12" already says the day it was told.
+            // "Already true on November 12" already says the day it was told.
             let isSameDay = version.from.precision == .by && version.from.day == day.day
             let taint = version.taint == .firstParty ? "" : " · \(version.taint.rawValue) evidence"
             let fact = AskPrompt.Passage(
@@ -173,15 +173,15 @@ nonisolated enum AskMemory {
         return (who, day)
     }
 
-    /// "true since March 2024", or "true from March 2024, no longer true from November 12, 2026". "By" a day means that
-    /// nobody said when, and it was so on that day.
-    private static func dates(of version: MemoryVersion, locale: Locale) -> String {
-        let start = said(version.from, locale)
-        guard let until = version.until else {
-            return version.from.precision == .by ? "true by \(start)" : "true since \(start)"
-        }
-        return "true \(version.from.precision == .by ? "by" : "from") \(start), "
-            + "no longer true \(until.precision == .by ? "by" : "from") \(said(until, locale))"
+    /// "true since March 2024", or "true from March 2024, no longer true since November 12", in the prompt and on the
+    /// memory's page. When nobody said when it began or ended, it was so on the day that was said: "already true on
+    /// November 12". "By" would read like a deadline.
+    static func dates(of version: MemoryVersion, day: (MemoryDate) -> String) -> String {
+        let isBy = version.from.precision == .by
+        let start = day(version.from)
+        guard let until = version.until else { return (isBy ? "already true on " : "true since ") + start }
+        return (isBy ? "already true on " : "true from ") + start
+            + ", no longer true \(until.precision == .by ? "on" : "since") \(day(until))"
     }
 
     static func said(_ date: MemoryDate, _ locale: Locale, omitsYear: Bool = false) -> String {

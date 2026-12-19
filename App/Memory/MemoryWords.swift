@@ -24,15 +24,10 @@ nonisolated struct MemoryWords {
         return "\(who), \(day(learned))." + (isTold ? "" : " \(dates(version))")
     }
 
-    /// "True since March 2024." or "True from March 2024, no longer true since November 12." When nobody said when it began
-    /// or ended, it was so on the day that was said: "Already true on November 12." "By" would read like a deadline.
+    /// "True since March 2024.", as the prompt says it.
     func dates(_ version: MemoryVersion) -> String {
-        let start = day(version.from)
-        guard let until = version.until else {
-            return version.from.precision == .by ? "Already true on \(start)." : "True since \(start)."
-        }
-        return (version.from.precision == .by ? "Already true on" : "True from") + " \(start), "
-            + "no longer true \(until.precision == .by ? "on" : "since") \(day(until))."
+        let dates = AskMemory.dates(of: version, day: day)
+        return dates.prefix(1).uppercased() + dates.dropFirst() + "."
     }
 
     /// An earlier version on the page. Only a corrected one was never true.

@@ -153,7 +153,8 @@ import Testing
         let past = try #require(await ask.service.requests.last?.messages.last?.content)
         let (jon, cameron) = (past.range(of: "Jon leads"), past.range(of: "Cameron leads"))
         #expect(try #require(jon).lowerBound < #require(cameron).lowerBound)
-        #expect(past.contains("no longer true by "))
+        #expect(past.contains(", no longer true on "))
+        #expect(!past.contains("true by "), "a deadline")
     }
 
     /// Swift decides what was true on the day asked about, and says when nobody knows (D3).
@@ -196,7 +197,8 @@ import Testing
 
         try await tell("The alarm company is Sentrix", since: nil, at: day(2026, 11, 12))
         let alarm = try await sources("What was the alarm company on October 12, 2026?")
-        #expect(alarm["The alarm company is Sentrix"]?.contains("true by November 12, 2026, \(unknown)") == true)
+        #expect(
+            alarm["The alarm company is Sentrix"]?.contains("already true on November 12, 2026, \(unknown)") == true)
 
         try await tell(
             "My dentist is at Mill Square", since: MemoryDate(day(2024, 3, 1), .month, in: .gmt), at: day(2026, 11, 12))
