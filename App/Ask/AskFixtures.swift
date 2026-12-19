@@ -272,6 +272,15 @@
                 ("ask-memory-near-miss", { memory("Can you remember I'm vegetarian?") }),
                 ("ask-memory-pasted", { memory("Remember that Jon leads the Harbor project", typed: 14) }),
                 ("ask-memory-saved", { memory("Remember that Jon leads the Harbor project", saved: true) }),
+                (
+                    "ask-memory-replace",
+                    {
+                        memory(
+                            "Remember that Jon sits on floor 4",
+                            card: AskMemory.replaceCard("Jon sits on floor 3"))
+                    }
+                ),
+                ("ask-memory-off", { memory("Remember that Jon leads the Harbor project", isOn: false) }),
                 ("ask-memory-undone", { memory("Remember that Jon leads the Harbor project") }),
                 ("ask-memory-refused", { memory("Remember that Jon has diabetes", spoken: true) }),
                 ("ask-memory-editor", { memoryEditor(nil) }),
@@ -292,6 +301,10 @@
                 (
                     "ask-citation-text-only",
                     { citation(.available(source: sources[1], words: words, recordingDuration: nil)) }
+                ),
+                (
+                    "ask-citation-memory",
+                    { citation(.available(source: memorySource, words: memoryWords, recordingDuration: nil)) }
                 ),
                 ("ask-citation-deleted", { citation(.deleted(number: 2)) }),
                 ("ask-all-chats-states", { allChats() }),
@@ -479,7 +492,8 @@
         /// A request to remember with the reply and the card that Ask shows for it (add-agent-memory D4). `typed` is how
         /// much of it the owner typed, and the rest was pasted.
         private static func memory(
-            _ text: String, typed: Int? = nil, saved: Bool = false, spoken: Bool = false, deleting: Bool = false
+            _ text: String, typed: Int? = nil, saved: Bool = false, spoken: Bool = false, deleting: Bool = false,
+            isOn: Bool = true, card: AskMemoryCard? = nil
         )
             -> NSWindow
         {
@@ -490,7 +504,7 @@
             guard let plan = AskMemory.plan(for: version) else { return thread(nil) }
             let line =
                 switch plan {
-                case .save: AskMemory.savedLine(.fact)
+                case .save: isOn ? AskMemory.savedLine(.fact) : AskMemory.isOff
                 case .card: AskMemory.needsSave
                 case .refuse: AskMemory.refused
                 }
@@ -504,11 +518,13 @@
             shown.sources = []
             return thread(
                 shown, asked: text,
-                memory: AskMemory.card(
-                    for: version, plan: plan,
-                    saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
-                    isInDictations: spoken, choice: .init(isDeleting: deleting), isLast: true, canOpen: true,
-                    canEdit: true))
+                memory: card
+                    ?? AskMemory.card(
+                        for: version, plan: plan,
+                        saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
+                        isInDictations: spoken, choice: .init(isDeleting: deleting), isLast: true, isOn: isOn,
+                        canOpen: true,
+                        canEdit: true))
         }
 
         /// The Ask section with one turn (or the landing composer alone when `reply` is nil), the composer docked.
@@ -640,11 +656,17 @@
             return window
         }
 
+        private static let memoryWords = AskCitationWords(cited: "Jon leads the Harbor project")
+        private static let memorySource = AskSourceInput(
+            id: 1, sourceID: "memory", title: "You told Halo on November 12, 2026", symbol: "brain", time: "",
+            excerpt: memoryWords.cited)
+
         private static func memoryEditor(_ problem: String?) -> NSWindow {
             let request = MemoryRequest("Jon leads the Harbor project", in: MemoryItem(.note, id: "fixture"))
             let sheet = NSHostingView(
                 rootView: MemoryEditorSheet(
-                    input: request.input, caption: request.caption, problem: problem, save: { _ in nil }, close: {}))
+                    input: request.input, caption: request.caption,
+                    step: problem.map(MemorySaveStep.problem), save: { _, _ in .saved }, close: {}))
             let window = NSWindow(
                 contentRect: NSRect(origin: .zero, size: sheet.fittingSize), styleMask: [.titled, .closable],
                 backing: .buffered, defer: false)

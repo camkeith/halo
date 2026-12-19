@@ -494,7 +494,8 @@ enum AskViewInputs {
         return AskSourceInput(
             id: number, sourceID: "\(source.number):\(source.itemID)",
             title: source.excerptRemoved ? "This source was deleted." : (source.title ?? kind?.title ?? "Source"),
-            symbol: kind?.section.systemImage ?? "doc.text",
+            symbol: source.kind == "memory"
+                ? LibrarySection.memory.systemImage : kind?.section.systemImage ?? "doc.text",
             time: time,
             excerpt: source.excerpt ?? "")
     }

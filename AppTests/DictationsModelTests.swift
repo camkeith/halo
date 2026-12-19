@@ -79,7 +79,7 @@ import Testing
         checks: [SpeechEngineID: SpeechEngineCheck] = [:],
         libraryTryAgain: @escaping @MainActor () -> Void = {},
         dwellClock: any Clock<Duration> = ContinuousClock(), showsDetail: Bool = false,
-        movedToTrash: @escaping @MainActor (DictationTrashResult) -> Void = { _ in }
+        movedToTrash: @escaping @MainActor (DictationTrashResult, String) -> Void = { _, _ in }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -349,7 +349,7 @@ import Testing
         let reported = Reports()
         let model = await makeModel(
             fixture.store, speech: ScriptedSpeech([]).transcriber,
-            movedToTrash: { reported.results.append($0) })
+            movedToTrash: { result, _ in reported.results.append(result) })
         #expect(fixture.audioFiles().count == 2)
         await model.delete(id: gone)
         #expect(model.state.orderedIDs == [keep])

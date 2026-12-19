@@ -1,0 +1,108 @@
+import Foundation
+import HaloData
+import HaloUI
+
+/// Every sentence the Memory section, its page and its questions say about a memory (add-agent-memory D6, D7).
+nonisolated struct MemoryWords {
+    var now = Date()
+    var locale = Locale.autoupdatingCurrent
+    var timeZone = TimeZone.current
+
+    /// "November 12", with the year when it is not this one.
+    func day(_ date: MemoryDate) -> String {
+        let thisYear = MemoryDate.day(of: now, in: timeZone).prefix(4)
+        return AskMemory.said(date, locale, omitsYear: date.precision != .year && date.day.prefix(4) == thisYear)
+    }
+
+    func day(_ date: Date) -> String { day(MemoryDate(date, in: timeZone)) }
+
+    /// "You told Halo, November 12. True since March 2024."
+    func line(_ version: MemoryVersion) -> String {
+        let (who, learned) = AskMemory.origin(of: version)
+        // Nobody said when, so the day it was told says it all.
+        let isTold = version.until == nil && version.from.precision == .by && version.from.day == learned.day
+        return "\(who), \(day(learned))." + (isTold ? "" : " \(dates(version))")
+    }
+
+    /// "True since March 2024." or "True from March 2024, no longer true since November 12."
+    func dates(_ version: MemoryVersion) -> String {
+        let start = day(version.from)
+        guard let until = version.until else {
+            return version.from.precision == .by ? "True by \(start)." : "True since \(start)."
+        }
+        return "True \(version.from.precision == .by ? "by" : "from") \(start), "
+            + "no longer true \(until.precision == .by ? "by" : "since") \(day(until))."
+    }
+
+    /// An earlier version on the page. Only a corrected one was never true.
+    func earlier(_ version: MemoryVersion) -> String {
+        version.expiredAt.map { "Corrected on \(day($0))." } ?? dates(version)
+    }
+
+    static func noun(_ kind: MemorySource.Kind, _ count: Int = 1) -> String {
+        let noun =
+            switch kind {
+            case .note: "note"
+            case .meeting: "call"
+            case .dictation: "dictation"
+            case .ask: "chat"
+            case .typed, .kept: "source"
+            }
+        return count == 1 ? noun : noun + "s"
+    }
+
+    /// "1 note and 1 call"
+    static func count(_ kinds: [MemorySource.Kind]) -> String {
+        [MemorySource.Kind.ask, .note, .meeting, .dictation].compactMap { kind in
+            let count = kinds.count { $0 == kind }
+            return count == 0 ? nil : "\(count.formatted()) \(noun(kind, count))"
+        }.formatted(.list(type: .and))
+    }
+
+    /// What is special about a memory now: why no answer reads it, or that its note says something else.
+    static func note(_ version: MemoryVersion, changedNotes: Set<String>) -> String? {
+        if !version.isUsable {
+            let items = version.sources.filter { $0.id != nil && !$0.isMissing }
+            return items.count == 1
+                ? "Its \(noun(items[0].kind)) is in Trash, so Ask does not use it."
+                : "Everything it came from is in Trash, so Ask does not use it."
+        }
+        return changedNotes.contains(version.id) ? "The note has changed since." : nil
+    }
+
+    /// What would take the memory with it, for Keep. Nil for the owner's own words and for a kept one.
+    static func goesWith(_ version: MemoryVersion) -> String? {
+        let items = version.sources.filter { $0.id != nil && !$0.isMissing }
+        guard version.made == .taken, let first = items.first, !version.sources.contains(where: { $0.kind == .kept })
+        else { return nil }
+        return items.count > 1
+            ? "Halo forgets this when you delete all of these."
+            : first.isInTrash
+                ? "Halo forgets this when Trash erases its \(noun(first.kind))."
+                : "Halo forgets this when you delete this \(noun(first.kind))."
+    }
+
+    /// "2 memories came only from this call, and 3 answers used them." Nil when nothing goes.
+    static func loss(_ loss: MemoryLoss, from items: String) -> String? {
+        let count = Set(loss.memories.map(\.memoryID)).count
+        guard count > 0 else { return nil }
+        let answers =
+            switch loss.answers {
+            case 0: ""
+            case 1: ", and 1 answer used \(count == 1 ? "it" : "them")"
+            default: ", and \(loss.answers.formatted()) answers used \(count == 1 ? "it" : "them")"
+            }
+        return "\(memories(count)) came only from \(items)\(answers)."
+    }
+
+    static func memories(_ count: Int) -> String { count == 1 ? "1 memory" : "\(count.formatted()) memories" }
+    static func answers(_ count: Int) -> String { count == 1 ? "1 answer" : "\(count.formatted()) answers" }
+}
+
+extension MemoryKind {
+    nonisolated var title: AskMemoryCard.Kind { self == .fact ? .fact : .howHaloAnswers }
+}
+
+extension AskMemoryCard.Kind {
+    nonisolated var memoryKind: MemoryKind { self == .fact ? .fact : .preference }
+}

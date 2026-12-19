@@ -41,6 +41,8 @@ public struct LibraryActions {
     public var emptyTrash: @MainActor () -> Void
     /// Erases a chat that is not in Trash, after Delete Immediately… was confirmed (add-ask D14).
     public var deleteChat: @MainActor (_ id: String) -> Void
+    /// The memories that a deletion takes, for its question (add-agent-memory D6).
+    public var memories: @MainActor (LibraryAlert) -> DeletionExtra? = { _ in nil }
 
     public init(
         copyDictations: @escaping @MainActor ([String]) -> Void = { _ in },

@@ -91,12 +91,12 @@ import Testing
             let sheet = NSHostingView(
                 rootView: MemoryEditorSheet(
                     input: request.input, caption: request.caption,
-                    save: { [store = rig.store] input in
+                    save: { [store = rig.store] input, _ in
                         do {
                             _ = try await request.save(input, in: store)
-                            return nil
+                            return .saved
                         } catch {
-                            return AskMemory.reason(error)
+                            return .problem(AskMemory.reason(error))
                         }
                     }, close: { isSaved = true }))
             let window = NSWindow(

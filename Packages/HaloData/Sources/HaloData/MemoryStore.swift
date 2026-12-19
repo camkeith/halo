@@ -318,7 +318,7 @@ enum MemoryStore {
     }
 
     /// Letters and numbers only, so words chosen in a reading view are found in their Markdown.
-    private static func plain(_ text: String) -> String {
+    static func plain(_ text: String) -> String {
         text.replacing(/\]\([^)\s]*\)/, with: " ").replacing(/\[\[[^\]|]*\|/, with: " ").lowercased()
             .split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }

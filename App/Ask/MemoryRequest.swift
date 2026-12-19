@@ -8,11 +8,21 @@ struct MemoryRequest {
     enum Source {
         case message(AskVersion, Range<Int>)
         case item(MemoryItem)
+        /// New Memory: the owner writes it.
+        case typed
     }
 
     let input: AskInput
     let source: Source
     let kind: MemoryKind
+
+    static let new = MemoryRequest()
+
+    private init() {
+        input = AskInput("")
+        source = .typed
+        kind = .fact
+    }
 
     /// Words from a note, a dictation or a transcript line. They can only become a fact.
     init(_ words: String, in item: MemoryItem) {
@@ -37,17 +47,19 @@ struct MemoryRequest {
     var caption: String {
         switch (source, kind) {
         case (.item, _): "Halo keeps this as a fact, and forgets it when you delete where it came from."
+        case (.typed, _): "One sentence. Halo keeps it on this Mac and can use it in Ask."
         case (.message, .fact): "Halo keeps this as a fact."
         case (.message, .preference): "Halo keeps this as how it answers."
         }
     }
 
-    func save(_ edited: AskInput, in store: LocalStore) async throws -> MemorySaveResult {
+    func save(_ edited: AskInput, as kind: MemoryKind? = nil, in store: LocalStore) async throws -> MemorySaveResult {
         let trimmed = edited.trimmed
         // A part of the words is that part, with its own marks. Anything else was changed in the sheet.
         let part = Range((input.text as NSString).range(of: trimmed.text, options: .literal))
         let origin: MemoryOrigin
         switch source {
+        case .typed: origin = .typed(trimmed.origins)
         case .item(let item): origin = .taken(item, edited: part == nil ? trimmed.origins : nil)
         case .message(let version, let range):
             origin = .asked(
@@ -55,13 +67,14 @@ struct MemoryRequest {
                 range: part.map { range.lowerBound + $0.lowerBound..<range.lowerBound + $0.upperBound } ?? range,
                 edited: part == nil ? trimmed.origins : nil)
         }
-        return try await store.saveMemory(trimmed.text, kind: kind, from: origin, confirmed: true, at: .now)
+        return try await store.saveMemory(
+            trimmed.text, kind: kind ?? self.kind, from: origin, confirmed: true, at: .now)
     }
 }
 
 extension AskInput {
     /// Without the space around the words, and with the marks of what is left.
-    fileprivate var trimmed: AskInput {
+    var trimmed: AskInput {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let start = (text as NSString).range(of: words).location
         guard !words.isEmpty, start != NSNotFound else { return AskInput("") }

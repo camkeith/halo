@@ -488,6 +488,17 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **Typing before words that a draft already had** kept no mark for what came after the cursor, because AppKit reports the rest as changed when the text was set as a whole. The field now sees that only the key's own character is new.
 - **Known gap: irregular verbs.** "led" does not match "leads". "Who led Harbor in October?" finds nothing when the memory says "Cameron leads Harbor", and works with a second shared word, such as "Harbor project". No verbs are added. Finding facts by meaning is planned instead (`add-memory-search-by-meaning` in `tasks.md`).
 
+**Settled while building the screens (1.10):**
+
+- **The empty page also says what Memory keeps and where,** since that is where someone first asks.
+- **Undo on the Ask card after Replace** takes both changes back: the new memory and the end of the old one. In the Memory section each has its own Undo. Replace ends the old one where the new one starts, or by today when that is before its own start.
+- **With Use memory off** the reply says "Halo saves this only while Use memory is on." and its card offers Turn On. Turning it on saves nothing by itself: the card then has Save. Forget, Edit… and New Memory still work, since the list is the owner's.
+- **Keep is a ticked box,** "Delete them too", beside the sentence that counts them. Unticked, Halo keeps them first, also when the items only move to Trash. When that fails, nothing is deleted. When the count cannot be read, the question says so.
+- **Forget All Memories** does not name each place that holds the words. It says that other notes, calls, dictations and messages that say the same stay.
+- **After a kept dictation,** Forget drops the app's copies of it in RAM and reads the lists again, as for an erased one.
+- **Meetings move to Trash** from their own page, so they say it in a toast. A shorter keeping time does not ask, because facts stay when an item reaches its end (D6).
+- **The switch is kept as `ask.usesMemory`.** Reset Settings turns it on again. It is drawn only when a model passed (`MemoryOffer.models`).
+
 **Word lookup on the development set** (no model, all 195 memories in one library, one run on 2026-12-19; a first count for 1.11, not a measurement). A memory of the question was found for 8 of 10 current, 8 of 10 changed, 9 of 10 past and 10 of 10 two-step questions; both facts of a two-step question for 2 of 10. Of 60 ordinary questions, 9 got a fact that does not help.
 
 ## Where the review was not followed to the letter

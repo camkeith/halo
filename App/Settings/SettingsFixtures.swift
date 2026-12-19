@@ -240,6 +240,22 @@
             window(dictation, ask: askPane(choices: [], web: .none, confirmsDeleteAll: true))
         }
 
+        /// Use memory, as it looks once Memory is offered (add-agent-memory D7). `going` opens Delete All Chats with the
+        /// memories that would go too.
+        static func askMemoryWindow(going: Bool = false) -> NSWindow {
+            window(
+                dictation,
+                ask: askPane(
+                    choices: [], web: .none, confirmsDeleteAll: going, usesMemory: .constant(true),
+                    memories: going
+                        ? DeletionExtra(
+                            load: {
+                                .init(
+                                    text: "2 memories came only from your chats, and 3 answers used them.",
+                                    box: "Delete them too")
+                            }, keep: { true }) : nil))
+        }
+
         private final class FixtureCredentials: AskWebCredentialStore {
             let saved: Bool
             init(saved: Bool) { self.saved = saved }
@@ -252,7 +268,8 @@
         private static func askPane(
             choices: [AskSettingsView.ModelChoice], web: AskWebProviderSettings.Provider, shortcut: Bool = false,
             refused: Bool = false, keep: AskSettingsView.KeepChats = .forever,
-            question: AskSettingsView.RetentionQuestion? = nil, confirmsDeleteAll: Bool = false
+            question: AskSettingsView.RetentionQuestion? = nil, confirmsDeleteAll: Bool = false,
+            usesMemory: Binding<Bool>? = nil, memories: DeletionExtra? = nil
         ) -> AskSettingsView {
             let suite = "halo-fixture-ask-web-\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -276,7 +293,7 @@
                 keepChats: .constant(keep), retentionQuestion: question,
                 storage: AskSettingsHost.storageLine(312_000_000), shortcut: shortcutRows,
                 webSearchSection: AnyView(AskWebProviderSettingsSection(settings: provider)), getModel: {},
-                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll)
+                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll, usesMemory: usesMemory, memories: memories)
         }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(6, language: language, scrollTo: offset)

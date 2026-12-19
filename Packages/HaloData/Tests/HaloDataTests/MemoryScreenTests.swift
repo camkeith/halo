@@ -1,0 +1,182 @@
+import Foundation
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+/// What the Memory section reads and asks beside the store's own rules (add-agent-memory D3, D6, D7, task 1.10).
+@Suite struct MemoryScreenTests {
+    @Test func theListFollowsEveryChange() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.tell("I live in Boston")
+        var lists = try await store.observeMemories().makeAsyncIterator()
+        #expect(try await lists.next()?.versions.map(\.words) == ["I live in Boston"])
+
+        let note = try await store.createNote(title: "Harbor", body: "Harbor has two docks.", at: askEpoch)
+        let taken = try await store.save("Harbor has two docks", from: .taken(MemoryItem(.note, id: note)))
+        var list = try #require(try await lists.next())
+        while list.versions.count < 2 { list = try #require(try await lists.next()) }
+        #expect(list.changedNotes.isEmpty)
+
+        // Other words in the note leave the fact alone; losing its words marks it.
+        for (body, isChanged) in [
+            ("Harbor has two docks. And a crane.", false), ("Harbor has three docks.", true),
+            ("**Harbor** has [two docks](https://example.com).", false),
+        ] {
+            let record = try #require(try await store.noteRecord(id: note))
+            _ = try await store.saveNote(
+                id: note, base: NoteBase(versionID: record.versionID, title: record.title), body: body, runs: nil,
+                at: askEpoch)
+            list = try await first(store.observeMemories())
+            let version = try #require(list.versions.first { $0.memoryID == taken })
+            #expect(list.changedNotes == (isChanged ? [version.id] : []), "\(body)")
+        }
+
+        try await store.trashNote(id: note, at: askEpoch)
+        list = try await first(store.observeMemories())
+        #expect(list.versions.first { $0.memoryID == taken }?.isUsable == false)
+
+        try await store.endMemory(id: id, on: on("2026-11-29"), at: askEpoch)
+        list = try await first(store.observeMemories())
+        #expect(list.versions.first { $0.memoryID == id }?.until != nil, "ended ones stay in the list")
+    }
+
+    private func first(_ stream: AsyncThrowingStream<MemoryList, Error>) async throws -> MemoryList {
+        for try await list in stream { return list }
+        throw StoreError.notOpen
+    }
+
+    @Test(arguments: [
+        ("I live in Boston", "I live in Lisbon", true),
+        ("Cameron leads the Harbor project", "Jon leads the Harbor project", true),
+        ("My favorite color is blue", "My favorite color is green", true),
+        ("Jon leads the Harbor project", "Jon likes tea", false),
+        ("I live in Boston", "The dentist is on Mill Road", false),
+        ("I drink tea", "Jon likes tea with milk", false),
+    ])
+    func aNewMemoryFindsTheOneItMayReplace(_ old: String, _ new: String, _ isClose: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let first = try await store.tell(old)
+        let second = try await store.tell(new)
+        #expect(try await store.closestMemory(to: second)?.memoryID == (isClose ? first : nil))
+        // One that ended is not there to replace.
+        try await store.endMemory(id: first, on: on("2026-11-29"), at: askEpoch)
+        #expect(try await store.closestMemory(to: second) == nil)
+    }
+
+    @Test func aWishAndAFactDoNotReplaceEachOther() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await store.tell("I like short answers")
+        let wish = try await store.save(
+            "I like long answers", kind: .preference, from: .typed(typed("I like long answers")))
+        #expect(try await store.closestMemory(to: wish) == nil)
+    }
+
+    @Test func aMessageNamesItsChat() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let sent = try await store.ask(toRemember: "I live in Boston")
+        let chat = try await store.chat(of: sent.version)
+        let found = try await store.memoryChats(of: [sent.version.id, "none"])
+        #expect(found.keys.sorted() == [sent.version.id])
+        #expect(found[sent.version.id]?.id == chat)
+        #expect(found[sent.version.id]?.title == "Remember that I live in Boston")
+    }
+
+    /// Forget All is Forget for every memory, in one transaction, with the same question.
+    @Test func forgetAllLeavesNoMemory() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        await #expect(throws: MemoryError.notFound) { try await store.memoryForgetQuestion(id: nil) }
+        let token = memoryToken()
+        let words = "Jon leads \(token)"
+        let dictation = try await store.journaledDictation("Remember that \(words)")
+        let told = try await store.tell(words, dictation: dictation)
+        let ended = try await store.tell("I lived at \(token)")
+        try await store.endMemory(id: ended, on: on("2026-11-29"), at: askEpoch)
+        let reply = try await store.answer("\(words).", reading: [try await store.openVersion(told)]).replyID
+
+        let question = try await store.memoryForgetQuestion(id: nil)
+        #expect(question.answers == 1 && question.dictationIDs == [dictation])
+        #expect(question.alsoIn.isEmpty && question.similar.isEmpty)
+
+        // A memory that the question did not count stops it.
+        let late = try await store.tell("I live in Boston")
+        await #expect(throws: MemoryError.changed) {
+            try await store.forgetMemory(question, eraseDictation: true)
+        }
+        try await store.forget(late)
+        #expect(try await store.forgetMemory(question, eraseDictation: true))
+        #expect(try await store.memories(includingPast: true).isEmpty)
+        #expect(try await store.replyText(reply)?.contains(token) != true)
+        #expect(try await remains(of: token, store, fixture).isEmpty)
+    }
+
+    /// A cited version is found by its own id, also after a correction, until it is forgotten.
+    @Test func aCitedVersionIsFoundUntilItIsForgotten() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.tell("Jon sits on floor 2")
+        let cited = try await store.openVersion(id)
+        try await store.correctMemory(
+            id: id, to: "Jon sits on floor 3", marks: typed("Jon sits on floor 3"), at: askEpoch)
+        #expect(try await store.memory(version: cited)?.words == "Jon sits on floor 2")
+        #expect(try await store.memory(version: cited)?.memoryID == id)
+        try await store.forget(id)
+        #expect(try await store.memory(version: cited) == nil)
+    }
+
+    /// Delete All Dictations and Delete All Chats count what each would take, and nothing of the other.
+    @Test func deletingAllOfAKindCountsItsMemories() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.memoryLoss(fromAll: .dictation).memories.isEmpty)
+        let first = try await store.insertDictation(
+            rawText: "Harbor has two docks.", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+        let trashed = try await store.insertDictation(
+            rawText: "Harbor opens at six.", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+        let ids = [
+            try await store.save("Harbor has two docks", from: .taken(MemoryItem(.dictation, id: first))),
+            try await store.save("Harbor opens at six", from: .taken(MemoryItem(.dictation, id: trashed))),
+        ]
+        try await store.tell("I live in Boston")
+        _ = try await store.trashDictations(ids: [trashed], at: askEpoch)
+        #expect(try await store.memoryLoss(fromAll: .dictation).memories.map(\.memoryID).sorted() == ids.sorted())
+        #expect(try await store.memoryLoss(fromAll: .ask).memories.isEmpty, "the owner's own words stay")
+    }
+
+    @Test func keepCanBeUndoneWhileTheItemIsThere() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let note = try await store.createNote(title: "Harbor", body: "Harbor has two docks.", at: askEpoch)
+        let id = try await store.save("Harbor has two docks", from: .taken(MemoryItem(.note, id: note)))
+        try await store.keepMemories(ids: [id], at: askEpoch)
+        #expect(try await store.memoryLoss(from: [.notes([note])]).memories.isEmpty)
+        try await store.unkeepMemories(ids: [id])
+        #expect(try await store.memoryLoss(from: [.notes([note])]).memories.map(\.memoryID) == [id])
+
+        try await store.keepMemories(ids: [id], at: askEpoch)
+        try await store.deleteNoteNow(id: note)
+        await #expect(throws: MemoryError.changed) { try await store.unkeepMemories(ids: [id]) }
+        #expect(try await store.memories().map(\.memoryID) == [id])
+    }
+}

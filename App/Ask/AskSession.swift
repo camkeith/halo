@@ -111,15 +111,17 @@ import Observation
     }
     /// The dictations that spoke a message which was not sent, for Delete on its notice.
     private var refusedDictations: [String] = []
-    @ObservationIgnored private let remembers: Bool
+    @ObservationIgnored private let memory: MemorySwitch
     private var memoryChoices: [String: AskMemory.Choice] = [:]
     /// What each shown message asks for, read once for each text: erasing replaces the text of a version.
     @ObservationIgnored private var memoryPlans: [String: (textHash: Int, plan: MemoryPlan?)] = [:]
     /// Erases a refused message or dictation and the app's own copies of it. True once its words are gone.
     @ObservationIgnored var eraseMessage: ((String) async -> Bool)?
     @ObservationIgnored var eraseDictation: ((String) async -> Bool)?
-    /// Opens a memory in the Memory section, which 1.10 adds.
+    /// Opens a memory in the Memory section.
     @ObservationIgnored var openMemory: ((String) -> Void)?
+    /// Settings › Ask › Use memory, from a card that says it is off.
+    @ObservationIgnored var useMemory: (() -> Void)?
     /// Remember… on a message and Edit… on a card; nil in Quick Ask, which has no window for the sheet.
     @ObservationIgnored var remember: ((MemoryRequest) -> Void)?
     private(set) var recent: [AskConversationRow] = []
@@ -187,7 +189,7 @@ import Observation
         },
         readAloud: ReadAloud = ReadAloud(),
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
-        remembers: Bool = MemoryOffer.isEnabled,
+        memory: MemorySwitch = MemorySwitch(),
         resolveModel: @escaping () -> AskRunner.Model? = { nil },
         qualifiedModels: (() -> [ModelSpec])? = nil
     ) {
@@ -207,7 +209,7 @@ import Observation
         self.announceCopy = announceCopy
         self.readAloud = readAloud
         self.presentReplyMenu = presentReplyMenu
-        self.remembers = remembers
+        self.memory = memory
         recordingWebOffline = runner.webSearch?.egress.isOffline == true
         webOfflineObservation = runner.webSearch?.egress.observeOffline { [weak self] offline in
             self?.recordingWebOffline = offline
@@ -317,6 +319,8 @@ import Observation
     func dictationSource(_ id: String) async throws -> DictationRecord? {
         try await store.dictation(id: id)
     }
+
+    func memory(version id: String) async throws -> MemoryVersion? { try await store.memory(version: id) }
 
     func indexedCitation(replyID: String, number: Int) async throws -> AskBoundRetrievalCitation? {
         try await store.askRetrievalCitation(replyID: replyID, number: number)
@@ -910,6 +914,7 @@ import Observation
                 }) {
                     preview = nil
                 }
+                await findClosestMemory()
             }
         } catch {
             if !Task.isCancelled, chatRead == read {
@@ -1230,7 +1235,7 @@ extension AskSession {
     /// True when the message asks Halo to remember what is certainly a secret. It is checked before anything is stored,
     /// and the words stay in the composer.
     private func refusesToSend(_ input: AskInput) async -> Bool {
-        guard remembers, case .refuse(let refusal, _)? = MemoryPlan.read(input), refusal.isCertainSecret else {
+        guard memory.isOffered, case .refuse(let refusal, _)? = MemoryPlan.read(input), refusal.isCertainSecret else {
             return false
         }
         let text = AskMemory.notSent(refusal)
@@ -1263,7 +1268,7 @@ extension AskSession {
     }
 
     private func memoryPlan(for version: AskVersion) -> MemoryPlan? {
-        guard remembers else { return nil }
+        guard memory.isOffered else { return nil }
         let hash = version.text.hashValue
         if let known = memoryPlans[version.id], known.textHash == hash { return known.plan }
         let plan = AskMemory.plan(for: version)
@@ -1280,7 +1285,7 @@ extension AskSession {
             for: version, plan: plan, saved: transcript.memories[version.id],
             isInDictations: transcript.inDictations.contains(version.id), choice: memoryChoices[version.id] ?? .init(),
             isLast: transcript.thread.selectedPath().last?.id == version.id && preview == nil,
-            canOpen: openMemory != nil, canEdit: remember != nil)
+            isOn: memory.isOn, canOpen: openMemory != nil, canEdit: remember != nil)
     }
 
     func chooseMemoryKind(_ kind: AskMemoryCard.Kind, for version: AskVersion) {
@@ -1316,11 +1321,26 @@ extension AskSession {
             }
         case .undo:
             guard let undo = saved?.undo else { return }
+            let replaced = memoryChoices[version.id]?.replaced
             await changeMemory(of: version) { store in
+                // The sentence that Replace ended is true again.
+                if let replaced, try await store.undoChangeSet(id: replaced, at: .now).state != .undone {
+                    throw MemoryError.changed
+                }
+                memoryChoices[version.id]?.replaced = nil
                 guard try await store.undoChangeSet(id: undo, at: .now).state == .undone else {
                     throw MemoryError.changed
                 }
                 return "Not in Memory."
+            }
+        case .turnOn: useMemory?()
+        case .keepBoth: memoryChoices[version.id]?.closest = nil
+        case .replace:
+            guard let saved, let old = memoryChoices[version.id]?.closest else { return }
+            await changeMemory(of: version) { store in
+                memoryChoices[version.id]?.replaced = try await AskMemory.replace(old, with: saved.memoryID, in: store)
+                memoryChoices[version.id]?.closest = nil
+                return "Replaced."
             }
         case .cancel: memoryChoices[version.id]?.isDeleting = false
         case .delete:
@@ -1333,6 +1353,16 @@ extension AskSession {
             let isErased = await eraseMessage?(version.id) == true
             memoryChoices[version.id] = isErased ? nil : .init(problem: "Not deleted. Try again.")
         }
+    }
+
+    /// Whether the last message saved something close to an older memory (D3).
+    private func findClosestMemory() async {
+        guard let transcript, let last = transcript.thread.selectedPath().last, last.reply?.state.isFinal == true,
+            let saved = transcript.memories[last.id], saved.undo != nil,
+            memoryChoices[last.id]?.asked != saved.memoryID
+        else { return }
+        memoryChoices[last.id, default: .init()].asked = saved.memoryID
+        memoryChoices[last.id]?.closest = try? await store.closestMemory(to: saved.memoryID)
     }
 
     private func changeMemory(of version: AskVersion, _ change: (LocalStore) async throws -> String) async {

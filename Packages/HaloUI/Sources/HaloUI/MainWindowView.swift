@@ -112,7 +112,7 @@ public struct MainWindowView: View {
             let copy = state.copy(for: alert)
             HaloDestructiveConfirmation(
                 title: copy.title, message: copy.message, confirmTitle: copy.confirm,
-                cancel: { state.alert = nil }, confirm: { confirm(alert) })
+                cancel: { state.alert = nil }, confirm: { confirm(alert) }, extra: actions.memories(alert))
         }
         .alert(
             undoable.wrappedValue.map { state.copy(for: $0).title } ?? "",
@@ -188,6 +188,8 @@ public struct MainWindowView: View {
             graphView(.graphCitation(evidenceID: evidenceID, scope: scope, time: time))
         case .askCitation(let replyID, let number):
             if let owned = ownerView(.askCitation(replyID: replyID, number: number)) { owned } else { Ground() }
+        case .memory(let id):
+            if let owned = ownerView(.memory(id)) { owned } else { Ground() }
         case .askChatList:
             // The Ask owner draws this route inside its own stack.
             Ground()
@@ -315,7 +317,7 @@ private struct LibraryDetailRoot: View {
                 return .handled
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if searchPresented && !state.isSearching && !state.searchHints.isEmpty {
+                if searchPresented && !state.isSearching && !state.searchHints.isEmpty && state.section != .memory {
                     SearchHintRow(hints: state.searchHints)
                 }
             }
@@ -365,7 +367,8 @@ private struct LibraryDetailRoot: View {
         if let owned, state.section == .calendar {
             // Calendar draws its own period views, header and search list (add-calendar-views D2, D3).
             owned
-        } else if let owned, state.section == .graph {
+        } else if let owned, state.section == .graph || state.section == .memory {
+            // Memory searches its own sentences (add-agent-memory D7).
             owned
         } else if let owned, state.section == .inbox {
             owned.safeAreaInset(edge: .top, spacing: 0) { LensBar(state: $state) }

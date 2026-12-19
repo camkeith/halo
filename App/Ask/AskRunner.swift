@@ -159,7 +159,7 @@ actor AskRunner: AskQuitWork {
     nonisolated let webSearch: AskWebSearch?
     private let appendTurn: AppendTurn
     private let beforeSavingReply: @Sendable (ReplyWrite) async throws -> Void
-    private let remembers: Bool
+    private let memory: MemorySwitch
     private let now: @Sendable () -> Date
     private let replyCompleted: @MainActor @Sendable (String, String) -> Void
     /// A reply ended with a saved failure (not a Stop); its chat id only (add-ask D25).
@@ -198,18 +198,18 @@ actor AskRunner: AskQuitWork {
         embedder: (any PassageEmbedder)? = nil, webSearch: AskWebSearch? = nil,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
-        remembers: Bool = MemoryOffer.isEnabled,
+        memory: MemorySwitch = MemorySwitch(),
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
         replyFailed: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.store = store
         self.service = service
         self.webSearch = webSearch
-        retriever = AskRetriever(store: store, tier: tier, embedder: embedder, remembers: remembers)
+        retriever = AskRetriever(store: store, tier: tier, embedder: embedder)
         admission = AskAdmission(tier: tier)
         self.now = now
         self.beforeSavingReply = beforeSavingReply
-        self.remembers = remembers
+        self.memory = memory
         self.replyCompleted = replyCompleted
         self.replyFailed = replyFailed
         self.appendTurn =
@@ -924,15 +924,17 @@ actor AskRunner: AskQuitWork {
 
         answering: do {
             try Task.checkCancellation()
-            if remembers, let plan = AskMemory.wholeRequest(version) {
+            if memory.isOffered, let plan = AskMemory.wholeRequest(version) {
                 cancelWebSearch(in: chatID, versionID: version.id)
-                finalText = try await AskMemory.reply(to: plan, version: version, store: store)
+                finalText = try await AskMemory.reply(to: plan, version: version, isOn: memory.isOn, store: store)
                 state = .done
                 break answering
             }
             let attachments = try await chunks(for: version, excerpts: run.excerpts)
             let budget = max(0, (run.model?.contextTokens ?? 0) - AskPrompt.replyTokens)
             let calendar = Calendar.current
+            var retriever = retriever
+            retriever.remembers = memory.isRead(by: run.model?.id)
             let result = try await retriever.retrieve(
                 version.text, scope: version.lookIn, excluding: chatID,
                 attachments: attachments, attachmentBudget: Int(Double(budget) * AskPrompt.charactersPerToken * 0.4),
@@ -1008,7 +1010,7 @@ actor AskRunner: AskQuitWork {
                         // Take a new store snapshot, not the potentially lagging preview from before readiness.
                         // Memory is read here, so the prompt holds what it holds now and not what it held before the wait.
                         let recalled =
-                            remembers
+                            memory.isRead(by: model.id)
                             ? try await AskMemory.recall(
                                 for: version.text, asked: version.sentAt, store: store, tier: retriever.tier,
                                 calendar: calendar) : nil

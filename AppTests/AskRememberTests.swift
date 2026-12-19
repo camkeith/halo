@@ -245,6 +245,47 @@ import Testing
         #expect(try await store.dictation(id: id) == nil)
     }
 
+    /// Use memory off (D7): the request is answered without a model, saves nothing and offers to turn it on.
+    @Test func switchedOffARequestOffersToTurnItOn() async throws {
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        ask.memory.isUsed = false
+        ask.session.useMemory = { ask.memory.isUsed = true }
+        try await ask.send("Remember that Jon leads Harbor")
+        #expect(ask.last?.reply?.text == "Halo saves this only while Use memory is on.")
+        #expect(ask.card?.title == "Turn on Use memory to save this" && ask.card?.actions == [.turnOn, .notNow])
+        #expect(try await ask.words().isEmpty)
+        await ask.session.performMemory(.turnOn, for: try #require(ask.last))
+        #expect(try await ask.words().isEmpty, "turning it on saves nothing by itself")
+        #expect(ask.card?.title == "Not in Memory" && ask.card?.actions.contains(.save) == true)
+        await ask.session.performMemory(.save, for: try #require(ask.last))
+        try await waitUntil { ask.card?.actions == [.undo] }
+        #expect(try await ask.words() == ["Jon leads Harbor"])
+    }
+
+    /// A new fact close to an older one (D3): both stay until the owner chooses, and Undo takes both changes back.
+    @Test(arguments: [true, false]) func aCloseFactAsksWhetherItReplacesTheOldOne(replaces: Bool) async throws {
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        try await ask.send("Remember that Cameron sits on floor 2")
+        #expect(ask.card?.actions == [.undo])
+        try await ask.send("Remember that Cameron sits on floor 3")
+        try await waitUntil { ask.card?.actions == [.replace, .keepBoth] }
+        #expect(ask.card?.words == "Cameron sits on floor 2")
+        #expect(try await ask.words().count == 2)
+
+        let last = try #require(ask.last)
+        await ask.session.performMemory(replaces ? .replace : .keepBoth, for: last)
+        try await waitUntil { ask.card?.actions == [.undo] }
+        let left = replaces ? ["Cameron sits on floor 3"] : ["Cameron sits on floor 2", "Cameron sits on floor 3"]
+        #expect(try await ask.words() == left)
+        #expect(try await ask.fixture.store.memories(includingPast: true).count == 2)
+
+        await ask.session.performMemory(.undo, for: last)
+        try await waitUntil { ask.card?.title == "Not in Memory" }
+        #expect(try await ask.words() == ["Cameron sits on floor 2"])
+    }
+
     /// Off, the same messages go to the model as before, and nothing reads them.
     @Test func offNothingIsReadAndNothingIsSaved() async throws {
         let ask = try await AskMemoryRig(remembers: false)
@@ -296,16 +337,19 @@ private nonisolated let rigAnswer = "An answer."
     let fixture: TemporaryStore
     let service = AskRememberTests.Model()
     let session: AskSession
+    let memory: MemorySwitch
     private(set) var chat: String?
     private var watch: Task<Void, Never>?
 
     init(remembers: Bool = true, tier: HardwareTier = .essentials) async throws {
         fixture = try await TemporaryStore()
         let store = fixture.store
+        let memory = MemorySwitch(isOffered: remembers, models: nil)
+        self.memory = memory
         session = AskSession(
             store: store,
-            runner: AskRunner(store: store, service: service, tier: tier, remembers: remembers),
-            remembers: remembers,
+            runner: AskRunner(store: store, service: service, tier: tier, memory: memory),
+            memory: memory,
             resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192) })
         session.eraseMessage = { (try? await store.eraseRefusedMessage(versionID: $0)) != nil }
         session.eraseDictation = { (try? await store.deleteDictation(id: $0)) != nil }

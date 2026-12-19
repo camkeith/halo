@@ -99,7 +99,7 @@ extension DictationsStore {
         var personalization: @MainActor () -> PersonalizationStore? = { nil }
         /// A dictation moved to Trash from this section: the main window registers Undo and shows its notice
         /// (add-trash-everywhere D7).
-        var movedToTrash: @MainActor (DictationTrashResult) -> Void = { _ in }
+        var movedToTrash: @MainActor (DictationTrashResult, _ id: String) -> Void = { _, _ in }
     }
 
     /// What the last Correct… taught Halo, shown under that dictation's text until the selection changes (D11).
@@ -930,7 +930,7 @@ extension DictationsStore {
         do {
             guard let result = try await store.trashDictations(ids: [id], at: Date()) else { return nil }
             evictDeleted([id])
-            environment.movedToTrash(result)
+            environment.movedToTrash(result, id)
             await history?.post(.removed(id: id))
             await reload()
             return .finished
@@ -959,6 +959,37 @@ extension DictationsStore {
         await performDeletion { commit in
             _ = try await store.eraseRefusedMessage(versionID: versionID) { commit?(Set($0.dictationIDs)) }
         }
+    }
+
+    /// Forget on a memory (add-agent-memory D6), with every copy here of the dictations that spoke it. When they are kept,
+    /// only the copies in RAM go. False while the disk is not clean yet; throws when nothing was forgotten.
+    func forgetMemory(
+        _ question: MemoryForgetQuestion, erasesDictation: Bool, in store: LocalStore,
+        onCommit: @escaping @MainActor (MemoryForgetReport) -> Void
+    ) async throws -> Bool {
+        guard erasesDictation else {
+            let isClean = try await store.forgetMemory(question, eraseDictation: false) { report in
+                self.evictDeleted(Set(report.dictationIDs))
+                onCommit(report)
+            }
+            if !question.dictationIDs.isEmpty { await everythingChanged() }
+            return isClean
+        }
+        var isClean = false
+        var refused: (any Error)?
+        _ = await performDeletion { commit in
+            do {
+                isClean = try await store.forgetMemory(question, eraseDictation: true) { report in
+                    commit?(Set(report.dictationIDs))
+                    onCommit(report)
+                }
+            } catch {
+                refused = error
+                throw error
+            }
+        }
+        if let refused { throw refused }
+        return isClean
     }
 
     /// Settings › Privacy › Delete All Dictations, Move to Trash (add-trash-everywhere D8).

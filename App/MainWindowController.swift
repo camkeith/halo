@@ -31,7 +31,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(
         model: LibraryWindowModel, dictations: DictationsModel? = nil, calendar: CalendarSection? = nil,
-        ask: AskSession? = nil,
+        ask: AskSession? = nil, memory: (@MainActor () -> MemoryModel?)? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
         graphAdmission: GraphCanvasAdmission? = nil,
@@ -55,11 +55,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             model.state.ownedSections.formUnion(model.state.registry.shipped.intersection([.people, .graph, .inbox]))
         }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
+        if memory != nil, model.state.registry.shipped.contains(.memory) { model.state.ownedSections.insert(.memory) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
-                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes,
+                    library: model, dictations: dictations, calendar: calendar, ask: ask, memory: memory, notes: notes,
                     sources: sources, graphStore: graphStore, graphAdmission: graphAdmission,
                     calendarSource: calendarSource, contactsSource: contactsSource
                 ),
@@ -494,13 +495,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    func presentMemoryEditor(_ request: MemoryRequest, save: @escaping @MainActor (AskInput) async -> String?) {
+    /// A sheet of the Memory section. `make` gets the way to close it.
+    func presentMemorySheet(_ make: @escaping (@escaping @MainActor () -> Void) -> AnyView) {
         guard let content = window.contentViewController, window.attachedSheet == nil else { return }
         let sheet = NSHostingController(rootView: AnyView(EmptyView()))
-        sheet.rootView = AnyView(
-            MemoryEditorSheet(
-                input: request.input, caption: request.caption, save: save,
-                close: { [weak content, weak sheet] in sheet.map { content?.dismiss($0) } }))
+        sheet.rootView = make { [weak content, weak sheet] in sheet.map { content?.dismiss($0) } }
         content.presentAsSheet(sheet)
         sheet.view.window?.isRestorable = false
     }

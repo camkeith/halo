@@ -16,6 +16,9 @@ public struct AskMemoryCard: Equatable {
         case open = "Open in Memory"
         case delete = "Delete"
         case cancel = "Cancel"
+        case replace = "Replace"
+        case keepBoth = "Keep Both"
+        case turnOn = "Turn On"
     }
 
     public var title: String?

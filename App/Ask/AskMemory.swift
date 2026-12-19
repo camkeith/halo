@@ -2,11 +2,46 @@ import Foundation
 import HaloCore
 import HaloData
 import HaloUI
+import Observation
+import Synchronization
 
 /// Whether Ask remembers (add-agent-memory). Off: no request is read, no card appears, nothing is saved, and the prompt
 /// is the one without memory. It turns on when the Memory section ships and the measurement passed (D9).
 nonisolated enum MemoryOffer {
-    static let isEnabled = false
+    /// The models that passed. Task 1.13 fills this in.
+    static let models: Set<String> = []
+    static var isEnabled: Bool { !models.isEmpty }
+}
+
+/// What Settings › Ask › Use memory says, for everything that asks (D7). The runner reads it off the main actor.
+@Observable nonisolated final class MemorySwitch: Sendable, ExpressibleByBooleanLiteral {
+    /// The section, the cards and the switch exist in this build.
+    let isOffered: Bool
+    @ObservationIgnored private let models: Set<String>?
+    @ObservationIgnored private let used = Mutex(true)
+
+    /// `models` nil is every model, for tests.
+    init(isOffered: Bool = MemoryOffer.isEnabled, models: Set<String>? = MemoryOffer.models) {
+        self.isOffered = isOffered
+        self.models = models
+    }
+
+    convenience init(booleanLiteral value: Bool) { self.init(isOffered: value, models: nil) }
+
+    /// The owner's choice.
+    var isUsed: Bool {
+        get {
+            access(keyPath: \.isUsed)
+            return used.withLock { $0 }
+        }
+        set { withMutation(keyPath: \.isUsed) { used.withLock { $0 = newValue } } }
+    }
+
+    /// Ask may save what it is asked to remember.
+    var isOn: Bool { isOffered && isUsed }
+
+    /// Answers with this model read Memory.
+    func isRead(by model: String?) -> Bool { isOn && model.map { models?.contains($0) ?? true } == true }
 }
 
 /// A request to remember, as the runner answers it and the card under the reply shows it (D4). The library decides what
@@ -22,10 +57,12 @@ nonisolated enum AskMemory {
         return plan
     }
 
-    /// The reply to such a message. Only the exact form with a fact in the owner's own words saves here.
-    static func reply(to plan: MemoryPlan, version: AskVersion, store: LocalStore) async throws -> String {
+    /// The reply to such a message. Only the exact form with a fact in the owner's own words saves here, while Use memory
+    /// is on.
+    static func reply(to plan: MemoryPlan, version: AskVersion, isOn: Bool, store: LocalStore) async throws -> String {
         switch plan {
         case .refuse: return refused
+        case .card where !isOn, .save where !isOn: return isOff
         case .card: return needsSave
         case .save(let range):
             do {
@@ -121,7 +158,7 @@ nonisolated enum AskMemory {
     }
 
     /// "You told Halo", and the day.
-    private static func origin(of version: MemoryVersion) -> (who: String, day: MemoryDate) {
+    static func origin(of version: MemoryVersion) -> (who: String, day: MemoryDate) {
         let source = version.sources.first
         let day = MemoryDate(source?.observedAt ?? version.recordedAt)
         let who =
@@ -129,7 +166,7 @@ nonisolated enum AskMemory {
             case (.told, _): "You told Halo"
             case (.typed, _): "You wrote it"
             case (.taken, .note): "From a note"
-            case (.taken, .meeting): "From a meeting"
+            case (.taken, .meeting): "From a call"
             case (.taken, .dictation): "From a dictation"
             case (.taken, _): "Saved"
             }
@@ -147,14 +184,15 @@ nonisolated enum AskMemory {
             + "no longer true \(until.precision == .by ? "by" : "from") \(said(until, locale))"
     }
 
-    private static func said(_ date: MemoryDate, _ locale: Locale) -> String {
+    static func said(_ date: MemoryDate, _ locale: Locale, omitsYear: Bool = false) -> String {
         let parts = date.day.split(separator: "-").compactMap { Int($0) }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         guard parts.count == 3,
             let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
         else { return date.day }
-        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: .gmt).year()
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: .gmt)
+        if !omitsYear { style = style.year() }
         if date.precision != .year { style = style.month(.wide) }
         if date.precision == .day || date.precision == .by { style = style.day() }
         return day.formatted(style)
@@ -164,7 +202,15 @@ nonisolated enum AskMemory {
 
     static let refused = "Not remembered. It is still in this chat."
     static let needsSave = "Halo keeps this only after you choose Save."
+    static let isOff = "Halo saves this only while Use memory is on."
     static let alreadySaved = "Already in Memory."
+
+    static func replaceCard(_ words: String, problem: String? = nil, isBusy: Bool = false) -> AskMemoryCard {
+        AskMemoryCard(
+            title: "Replace what Halo remembered before?", words: words,
+            note: problem ?? "Replace marks this sentence as no longer true. Halo keeps it in Memory.",
+            actions: [.replace, .keepBoth], isBusy: isBusy)
+    }
 
     static func savedLine(_ kind: MemoryKind) -> String {
         kind == .fact ? "Saved to Memory as a fact." : "Saved to Memory as how Halo answers."
@@ -186,6 +232,37 @@ nonisolated enum AskMemory {
         }
     }
 
+    /// Why an open memory was not changed, ended, kept or forgotten.
+    static func notChanged(_ error: any Error) -> String {
+        switch error as? MemoryError {
+        case .changed, .notFound: "Not changed. This memory is not the same any more. Look at it again."
+        case .endsBeforeStart: "Not changed. It became true after that day."
+        case .inFuture: "Not changed. Choose today or an earlier day. Memory cannot hold a day that has not come yet."
+        default: reason(error).replacing("Not saved.", with: "Not changed.", maxReplacements: 1)
+        }
+    }
+
+    static func notForgotten(_ error: any Error) -> String {
+        switch error as? MemoryError {
+        case .stillSaving: "Not forgotten. Its dictation is still being saved. Try again in a moment."
+        case .notFound: "It is not in Memory any more."
+        default: "Not forgotten. Try again."
+        }
+    }
+
+    /// Replace: the old memory ends where the new one starts. Returns the change set.
+    static func replace(_ old: MemoryVersion, with id: String, in store: LocalStore) async throws -> String {
+        let now = Date()
+        guard let new = try await store.memories().first(where: { $0.memoryID == id }) else {
+            throw MemoryError.notFound
+        }
+        do {
+            return try await store.endMemory(version: old.id, on: new.from, at: now)
+        } catch MemoryError.endsBeforeStart {
+            return try await store.endMemory(version: old.id, on: MemoryDate(now, .by), at: now)
+        }
+    }
+
     /// A message with a certain secret is not sent, so neither a chat nor the log on disk ever holds it.
     static func notSent(_ refusal: MemoryRefusal) -> String {
         "Not sent. This looks like a \(refusal == .cardNumber ? "card number" : "secret key"), "
@@ -204,11 +281,17 @@ nonisolated enum AskMemory {
         var isDeleting = false
         var isBusy = false
         var problem: String?
+        /// An older memory that says almost the same as the saved one. Nil once the owner chose.
+        var closest: MemoryVersion?
+        /// The memory that was looked for, so it is asked once.
+        var asked: String?
+        /// What Replace changed, for Undo.
+        var replaced: String?
     }
 
     static func card(
         for version: AskVersion, plan: MemoryPlan, saved: AskSavedMemory?, isInDictations: Bool, choice: Choice,
-        isLast: Bool, canOpen: Bool, canEdit: Bool = false
+        isLast: Bool, isOn: Bool = true, canOpen: Bool, canEdit: Bool = false
     ) -> AskMemoryCard? {
         switch plan {
         case .refuse(_, let isWholeMessage):
@@ -231,6 +314,9 @@ nonisolated enum AskMemory {
             return AskMemoryCard(
                 title: isWholeMessage ? nil : "Not remembered", note: choice.problem ?? (place.isEmpty ? nil : place),
                 actions: [.delete], isBusy: choice.isBusy)
+        case .save where saved == nil && !isOn, .card where saved == nil && !isOn:
+            guard isLast, !choice.isDismissed else { return nil }
+            return AskMemoryCard(title: "Turn on Use memory to save this", actions: [.turnOn, .notNow])
         case .save where saved == nil:
             return AskMemoryCard(
                 title: "Not in Memory", note: choice.problem, actions: isLast ? [.save] : [], isBusy: choice.isBusy)
@@ -250,6 +336,9 @@ nonisolated enum AskMemory {
                 actions: (isTooLong ? [] : [.save]) + (canEdit ? [.edit] : []) + [.notNow], isBusy: choice.isBusy)
         case .save, .card:
             guard let saved else { return nil }
+            if isLast, saved.undo != nil, let closest = choice.closest {
+                return replaceCard(closest.words, problem: choice.problem, isBusy: choice.isBusy)
+            }
             let actions: [AskMemoryCard.Action] =
                 (isLast && saved.undo != nil ? [.undo] : []) + (canOpen ? [.open] : [])
             // The reply to the exact form already says what was saved.

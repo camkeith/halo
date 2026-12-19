@@ -12,7 +12,7 @@ import Testing
         #expect(
             LibrarySection.allCases == [
                 .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox,
-                .folders, .tags, .trash, .sources,
+                .memory, .folders, .tags, .trash, .sources,
             ])
         #expect(!LibrarySection.allCases.map(\.title).contains("Timeline"))
     }

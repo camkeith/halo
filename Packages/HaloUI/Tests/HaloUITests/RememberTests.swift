@@ -28,7 +28,7 @@ import Testing
     @Test func theSheetFitsItsWords() {
         let sheet = NSHostingView(
             rootView: MemoryEditorSheet(
-                input: "Jon leads Harbor", caption: "Halo keeps this as a fact.", save: { _ in nil }, close: {}))
+                input: "Jon leads Harbor", caption: "Halo keeps this as a fact.", save: { _, _ in .saved }, close: {}))
         #expect(sheet.fittingSize.width == 520 && sheet.fittingSize.height > 100)
     }
 }

@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
         settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
-        trashAll: { [weak self] in await self?.dictations?.trashAll() ?? .failed },
+        trashAll: { [weak self] in await self?.trashAllDictations() ?? .failed },
         undoTrash: { [weak self] id in await self?.dictations?.undoTrash(changeSetID: id) ?? false })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
@@ -482,6 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
         let runner = AskRunner(
             store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
+            memory: settings.memory,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
             replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
         askRunner = runner
@@ -507,11 +508,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             languageModels: languageModels,
             openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, memory: settings.memory)
         askSession?.notices = notices
         if let askSession {
             connectMemory(askSession, store: store)
-            if MemoryOffer.isEnabled { askSession.remember = { [weak self] in self?.remember($0) } }
+            if let memories { askSession.remember = { memories.remember($0) } }
         }
         VoiceInventory.shared.prepare()
         if let quickAskRegistration {
@@ -958,43 +959,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Delete on something that Ask refused to remember drops the app's copies too (add-agent-memory D4).
-    /// Remember… and Edit… open over the main window.
-    private func remember(_ request: MemoryRequest) {
-        guard let store = localStore else { return }
-        mainWindowController?.presentMemoryEditor(request) { [weak self] input in
-            do {
-                let saved = try await request.save(input, in: store)
-                self?.postSavedMemory(saved, kind: request.kind, store: store)
-                return nil
-            } catch {
-                return AskMemory.reason(error)
-            }
+    /// The Memory section's model over the open library (add-agent-memory D7). Nil while Memory is not offered.
+    private(set) lazy var memories: MemoryModel? = {
+        guard let localStore, let askSettings, askSettings.memory.isOffered else { return nil }
+        return MemoryModel(
+            store: localStore, library: libraryModel,
+            host: .init(
+                use: { [weak self] in
+                    guard askSettings.usesMemory else { return .off }
+                    guard let model = self?.askSession?.modelID else { return .on }
+                    return askSettings.memory.isRead(by: model) ? .on : .modelNotPassed
+                },
+                turnOn: { askSettings.usesMemory = true },
+                post: { [weak self] in self?.notices?.postToast($0) },
+                retire: { [weak self] in self?.notices?.retireToast(key: $0) },
+                forget: { [weak self] question, erasesDictation in
+                    guard let self, let dictations else { throw MemoryError.changed }
+                    return try await dictations.forgetMemory(
+                        question, erasesDictation: erasesDictation, in: localStore
+                    ) { report in self.libraryModel.memoryForgotten(in: report.chatIDs) }
+                },
+                present: { [weak self] in self?.mainWindowController?.presentMemorySheet($0) }))
+    }()
+
+    private func trashAllDictations() async -> DictationsTrashOutcome {
+        let outcome = await dictations?.trashAll() ?? .failed
+        if case .moved = outcome {
+            await libraryModel.sayMemoriesGoing { try await $0.memoryLoss(fromAll: .dictation) }
         }
+        return outcome
     }
 
-    private func postSavedMemory(_ saved: MemorySaveResult, kind: MemoryKind, store: LocalStore) {
-        let key = "memory.saved"
-        guard case .saved(_, let changeSetID) = saved else {
-            notices?.postToast(.init(key: key, title: AskMemory.alreadySaved))
-            return
-        }
-        notices?.postToast(
-            .init(
-                key: key, title: AskMemory.savedLine(kind),
-                primary: .init("Undo", hint: "Takes it out of Memory.") { [weak self] in
-                    Task {
-                        let result = try? await store.undoChangeSet(id: changeSetID, at: .now)
-                        self?.notices?.postToast(
-                            .init(
-                                key: key, title: result?.state == .undone ? "Not in Memory." : "Not undone. Try again.")
-                        )
-                    }
-                    return true
-                }))
+    private func openMemory(_ id: String) {
+        libraryModel.state.select(.section(.memory))
+        libraryModel.state.lens.query = ""
+        libraryModel.state.overlay = nil
+        libraryModel.state.open(.memory(id))
+        showMainWindow()
     }
 
+    /// Delete on something that Ask refused to remember drops the app's copies too (D4).
     private func connectMemory(_ session: AskSession, store: LocalStore) {
+        if memories != nil {
+            session.openMemory = { [weak self] in self?.openMemory($0) }
+            session.useMemory = { [weak self] in self?.askSettings?.usesMemory = true }
+        }
         session.eraseMessage = { [weak self] id in
             guard let dictations = self?.dictations else { return false }
             return await dictations.eraseRefusedMessage(id, in: store) != .failed
@@ -1032,7 +1041,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             languageModels: languageModels,
             openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud,
+            memory: askSettings?.memory ?? false)
         session.dictation = dictation?.controller
         session.notices = askSession?.notices
         connectMemory(session, store: store)
@@ -1320,7 +1330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
                 learnFromCorrections: { wiring.personalization.learn },
                 personalization: { [weak self] in self?.personalizationStore },
-                movedToTrash: { [weak self] result in self?.libraryModel.dictationsMovedToTrash(result) }),
+                movedToTrash: { [weak self] result, id in self?.libraryModel.dictationsMovedToTrash(result, id: id) }),
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
@@ -1631,7 +1641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeLibraryModel() -> LibraryWindowModel {
         var sections = LibrarySectionRegistry.shipping.shipped
         if localStore == nil { sections = LibraryOwnerViews.liveRegistry.shipped }
-        if !asksEnabled { sections.remove(.ask) }
+        if !asksEnabled { sections.subtract([.ask, .memory]) }
         if vaultImports == nil { sections.remove(.sources) }
         let registry = LibrarySectionRegistry(shipped: sections)
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
@@ -1651,7 +1661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showMainWindow()
                 mainWindowController?.askHalo(text)
             },
-            remember: { [weak self] in self?.remember($0) },
+            remember: { [weak self] in self?.memories?.remember($0) },
             chatRemoved: { [weak self] id in self?.quickAsk?.chatRemoved(id) },
             allChatsTrashed: { [weak self] count, undo in
                 self?.notices?.postToast(
@@ -1685,6 +1695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             teachWords: { [weak self] in self?.showWordCalibration() },
             dismissTeachWords: { [weak self] in self?.retireCalibrationOffer() })
+        model.host.postToast = { [weak self] in self?.notices?.postToast($0) }
         return model
     }
 
@@ -2665,6 +2676,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return MainWindowController(
             model: libraryModel, dictations: dictations, calendar: calendar, ask: askSession,
+            memory: { [weak self] in self?.memories },
             notes: { [weak self] in self?.noteViews }, sources: sources, graphStore: localStore,
             graphAdmission: resourceCoordinator.map {
                 GraphCanvasAdmission(gate: notesGate, resources: $0, shouldPause: $0.shouldPause)

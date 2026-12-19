@@ -1,0 +1,210 @@
+import AppKit
+import HaloCore
+import HaloData
+import SwiftUI
+import Testing
+
+@testable import Halo
+@testable import HaloUI
+
+/// The Memory section over a temporary library (add-agent-memory D6, D7). `MemoryFixture` is also what
+/// `make snapshots` draws.
+@Suite(.serialized) @MainActor struct MemorySectionTests {
+    private func fixture(_ scene: MemoryFixtures.Scene = .full) async throws -> MemoryFixture {
+        let fixture = MemoryFixture(scene: scene)
+        try await fixture.prepare()
+        return fixture
+    }
+
+    private func wait(
+        at location: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while try await !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(try await condition(), sourceLocation: location)
+    }
+
+    private func words(_ fixture: MemoryFixture) async throws -> Set<String> {
+        Set(try await fixture.store.memories().map(\.words))
+    }
+
+    @Test func memoryIsNotInTheShippedWindow() {
+        #expect(!LibrarySectionRegistry.shipping.shipped.contains(.memory))
+        #expect(!MemoryOffer.isEnabled && MemorySwitch().isOn == false)
+        #expect(LibrarySectionRegistry(shipped: [.memory]).shipped.contains(.memory))
+    }
+
+    @Test func theListHasItsGroupsItsNotesAndItsSearch() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let state = memories.state(query: "")
+        #expect(state.groups.map(\.title) == ["How Halo answers", "Facts"] && state.notices.isEmpty)
+        #expect(state.groups[0].rows.map(\.words) == ["Write dates as day, then month", "Keep answers short"])
+        let rows = state.groups[1].rows
+        let venue = try #require(rows.first { $0.words == "The venue holds 80 people." })
+        #expect(venue.isGrey && venue.note == "Its call is in Trash, so Ask does not use it.")
+        #expect(venue.line == "From a call, November 3.")
+        let launch = try #require(rows.first { $0.words == "The launch is on January 15." })
+        #expect(!launch.isGrey && launch.note == "The note has changed since.")
+        #expect(
+            rows.first { $0.words.contains("Boston") }?.line == "You wrote it, October 2. True since March 2024.")
+        #expect(MemoryModel.subtitle(state) == "9 memories")
+
+        let found = memories.state(query: "PROJECT harbor")
+        #expect(found.groups.flatMap(\.rows).map(\.words) == ["Jon leads the Harbor project"])
+        #expect(MemoryModel.subtitle(found) == "1 result")
+        #expect(MemoryModel.subtitle(memories.state(query: "greenhouse")) == "No matches")
+
+        memories.showsPast = true
+        let past = try #require(memories.state(query: "").groups.last)
+        #expect(past.title == "No longer true" && past.rows.map(\.words) == ["The office closes at 6"])
+        #expect(past.rows[0].isPast && past.rows[0].line.hasSuffix("no longer true since October 20."))
+
+        fixture.use = .off
+        #expect(memories.state(query: "").notices.map(\.turnsOn) == [true])
+        fixture.use = .modelNotPassed
+        #expect(memories.state(query: "").notices.map(\.turnsOn) == [false])
+    }
+
+    @Test func thePageNamesItsSourcesAndItsEarlierVersions() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let harbor = try #require(try await memories.detail(fixture.ids["harbor"] ?? ""))
+        #expect(harbor.state.sources.map(\.canOpen) == [true, true] && harbor.state.goesWith == nil)
+        #expect(harbor.state.alsoIn.map(\.title) == ["Harbor notes", "Old Harbor list", "Harbor weekly"])
+        #expect(harbor.state.alsoIn.map(\.canOpen) == [true, false, true])
+        #expect(harbor.routes.count == 4)
+        let floor = try #require(try await memories.detail(fixture.ids["floor"] ?? ""))
+        #expect(floor.state.earlier.map(\.words) == ["Jon sits on floor 3", "Jon sits on floor 2"])
+        #expect(
+            floor.state.earlier.map(\.line) == [
+                "True by November 4, no longer true since November 20.", "Corrected on November 5.",
+            ])
+        let venue = try #require(try await memories.detail(fixture.ids["venue"] ?? ""))
+        #expect(venue.state.goesWith == "Halo forgets this when Trash erases its call.")
+        #expect(try await memories.detail("gone") == nil)
+    }
+
+    @Test func replaceAndKeepHaveAnUndo() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let floor = try #require(memories.version(fixture.ids["floor"] ?? ""))
+        await memories.replace(floor, with: fixture.ids["harbor"] ?? "")
+        #expect(try await !words(fixture).contains("Jon sits on floor 4"))
+        let replaced = try #require(fixture.toasts.last)
+        #expect(replaced.title == "Replaced." && replaced.primary?.title == "Undo")
+        _ = replaced.primary?.perform()
+        try await wait { try await words(fixture).contains("Jon sits on floor 4") }
+
+        let launch = fixture.ids["launch"] ?? ""
+        let note = try #require(fixture.ids["launch-note"])
+        func goes() async throws -> Bool {
+            try await !fixture.store.memoryLoss(from: [.notes([note])]).memories.isEmpty
+        }
+        #expect(try await goes())
+        await memories.keep(launch)
+        #expect(try await !goes())
+        _ = fixture.toasts.last?.primary?.perform()
+        try await wait { try await goes() }
+    }
+
+    /// The question counts everything, follows the box, and asks again when the library changed under it (D6).
+    @Test func forgetAsksOnceWithEverythingAndErasesIt() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let id = try #require(fixture.ids["harbor"])
+        let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
+        #expect(question.state.title == "Forget “Jon leads the Harbor project”?" && question.erasesDictation)
+        #expect(
+            question.state.intro == [
+                "The whole message where you said this will be erased, in every copy of the chat.",
+                "1 answer will be cleared.",
+            ])
+        let lines = question.state.lines.map(\.text)
+        #expect(
+            lines.prefix(3) == [
+                "This also forgets 1 other fact that came only from that dictation.",
+                "Also said in 1 note and 1 call. Halo keeps those and may answer from them.",
+                "Also in Trash: 1 note. Putting it back brings the words back.",
+            ])
+        #expect(lines.last == "This cannot be undone.")
+        question.erasesDictation = false
+        #expect(question.state.lines.map(\.text) == Array(lines.dropFirst()), "the count follows the box")
+
+        _ = try await fixture.store.createNote(title: "New", body: "Jon leads the Harbor project.", at: .now)
+        let launch = try #require(fixture.ids["launch"])
+        let answered = try await fixture.store.memoryForgetQuestion(id: launch)
+        #expect(answered.dictationIDs.isEmpty)
+        question.erasesDictation = true
+        #expect(await question.confirm())
+        #expect(
+            try await words(fixture).isDisjoint(with: [
+                "Jon leads the Harbor project", "The Harbor demo is on Thursday.",
+            ]))
+        #expect(fixture.toasts.last?.title == "Forgotten." && fixture.toasts.last?.primary == nil)
+    }
+
+    @Test func aChangedMemoryIsAskedAgainAndNothingIsForgotten() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let id = try #require(fixture.ids["floor"])
+        let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
+        let open = try #require(memories.version(id))
+        _ = try await fixture.store.endMemory(version: open.id, on: MemoryDate(.now), at: .now)
+        #expect(await !question.confirm())
+        #expect(question.state.problem == "This changed while you read it. Check it again." && !question.isBusy)
+        #expect(await question.confirm())
+        #expect(try await fixture.store.memoryHistory(id: id).isEmpty)
+    }
+
+    @Test func forgetAllNamesNoSingleMemory() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let question = try await MemoryForgetModel(id: nil, version: nil, memories: try #require(fixture.memories))
+        #expect(question.state.title == "Forget all memories?")
+        #expect(
+            question.state.lines.contains {
+                $0.text.hasSuffix("that say the same stay, and Halo may answer from them.")
+            })
+        #expect(await question.confirm())
+        #expect(try await fixture.store.memories(includingPast: true).isEmpty)
+        #expect(try await fixture.store.noteRecord(id: fixture.ids["launch-note"] ?? "") != nil)
+    }
+
+    /// The line and the box in a deletion's question, and the line after Move to Trash (D6).
+    @Test func aDeletionSaysWhichMemoriesGo() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let library = fixture.library
+        let note = try #require(fixture.ids["launch-note"])
+        let row = LibraryWindowState.rowID(.note, note)
+        let extra = try #require(library.memories(goingWith: .deleteImmediately(rowIDs: [row])))
+        #expect(await extra.load() == .init(text: "1 memory came only from this note.", box: "Delete it too"))
+        library.makeActions().moveToTrash([row])
+        try await wait { library.state.trashNotice?.detail != nil }
+        #expect(library.state.trashNotice?.detail?.text == "1 memory goes too when Trash empties in 30 days")
+        library.state.trashNotice?.detail?.show()
+        #expect(library.state.path.last == .memory(fixture.ids["launch"] ?? ""))
+
+        #expect(await extra.keep())
+        #expect(await extra.load() == nil)
+        try await fixture.store.deleteNoteNow(id: note)
+        #expect(try await words(fixture).contains("The launch is on January 15."))
+    }
+
+    @Test func whileMemoryIsNotOfferedNoQuestionNamesIt() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        let row = LibraryWindowState.rowID(.note, fixture.ids["launch-note"] ?? "")
+        #expect(library.memories(goingWith: .deleteImmediately(rowIDs: [row])) == nil)
+        #expect(DeletionExtra.memories(from: "your chats", in: fixture.store) { _ in fatalError() } == nil)
+    }
+}

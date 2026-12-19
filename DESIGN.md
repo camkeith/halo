@@ -734,12 +734,22 @@ Template image of the mark, monochrome, adapting to the menu bar. While capturin
 
 `.listStyle(.sidebar)` on system glass over sunken; SF Pro 13; SF Symbols in their default rendering (do not hard-code gold); neutral selection drawn by the system. Sidebar text uses only ink and ink-2 (or the system label colors), never ink-3 or gold, because the selection under a row is system-drawn and ink-3 drops to 3.82:1 on it in dark.
 
-- **Order (brain-first):** Home, Calendar (add-calendar-views), Ask, Notes, Meetings, Dictations, People, Graph, Action items and Inbox, with no group header; then a **Library** group with Folders (a disclosure tree), Tags (a disclosure tree built from nested paths) and Trash, with Smart collections and Bookmarks joining it when `add-notes-workspace` ships them; then **Sources**. There is no Timeline section: Timeline is a view mode.
+- **Order (brain-first):** Home, Calendar (add-calendar-views), Ask, Notes, Meetings, Dictations, People, Graph, Action items and Inbox, with no group header; then a **Library** group with Memory (hidden until add-agent-memory passes its measurement), Folders (a disclosure tree), Tags (a disclosure tree built from nested paths) and Trash, with Smart collections and Bookmarks joining it when `add-notes-workspace` ships them; then **Sources**. There is no Timeline section: Timeline is a view mode.
 - **Visible when shipped:** a section appears only when its feature has shipped, so no placeholder screen and no section nobody can fill. Folders and Tags follow Notes; Trash ships with Notes and Meetings, since a deleted note or meeting waits there.
 - **Shortcuts:** Cmd-1 to Cmd-9 go to the visible primary sections by position (Home Cmd-1 to Inbox Cmd-9 when all nine ship; while only Home and Dictations ship, Dictations is Cmd-2). Library rows and Sources have no digit. Shortcuts live in the View menu and in each row's help tag, never as hints inside the rows, as in Mail and Finder.
 - **Footer row:** the installed dictation model's name in Martian Mono with a plain "On this Mac" line, not a badge; it opens Settings > Models. With no model installed it is a small secondary button, "Get a speech model" with a download glyph, that opens the same pane.
 - **View modes** live in the toolbar picker: Timeline, List, Calendar, Board and Graph. Each section shows only its own modes (Home: Timeline, List; Calendar is its own section with no mode picker; Notes and Dictations: Timeline, List; Meetings: Timeline, List, Calendar; a folder, a tag and Trash: List; Board with Action items; Graph with People and Graph), the last mode is remembered per section, and the picker hides when a section has one mode. Timeline and List carry the Lens bar (range, tags, and on Home a kinds menu with "All kinds"); the Lens is one per window and shared by every mode and search.
 - **Controls that cannot act in a build are omitted, not disabled:** the Organize menu, the note actions and Cmd-O exist only with Notes; the Lens tag control only with Tags and at least one tag; Home's kinds menu only when two or more kinds are visible; Search Everything only when the wider scope has more kinds. Disabled is for transient states only (a mode the current section lacks, Back at the root, Move to Trash while a text field is editing).
+
+### Memory (add-agent-memory)
+
+One list with the groups **How Halo answers** and **Facts**, each shown when it has rows, under one `callout` ink-2 sentence that says what Memory keeps and where. No mode picker and no Lens bar: the search field searches the sentences.
+
+- **Row:** the sentence in `body` ink, and under it the source and date in `caption` ink-2. A memory that no answer reads now has its sentence in ink-2, and the line says why. Nothing in the section is gold: gold stays on the citation number and the cited words under an answer.
+- **Notices** (Use memory is off, the model did not pass, Memory is full) are one `surface` fill with the info glyph, above the groups.
+- **Page:** the sentence in `heading`, then Edit…, No Longer True… and Forget… as plain labels with a soft hover fill, then **Where it came from**, **Also said in** and **Earlier** as `surface` groups without outlines.
+- **Every change has Undo** in its toast, and in Edit › Undo except Keep. Forget has none, so its sheet says everything first: one sentence for each thing that goes or stays, with Show, and Cancel has the focus. Return never forgets.
+- **Another deletion** that takes memories says so in its own question, with a ticked box. After Move to Trash the Undo notice has a second `callout` line with Show.
 
 ### Calendar (add-calendar-views)
 

@@ -11,7 +11,8 @@ import SwiftUI
 enum LibraryOwnerViews {
     /// A window with no library (a test host's own launch) has no section that reads one through its owner.
     nonisolated static let liveRegistry = LibrarySectionRegistry(
-        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask, .people, .graph, .inbox, .sources]))
+        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask, .memory, .people, .graph, .inbox, .sources])
+    )
 
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`: Dictations
     /// (add-dictation-history) and Calendar (add-calendar-views D2).
@@ -21,7 +22,7 @@ enum LibraryOwnerViews {
     /// A note opens once `notes` has a context (the library opened, add-notes-editor D18).
     static func make(
         library: LibraryWindowModel, dictations: DictationsModel?, calendar: CalendarSection? = nil,
-        ask: AskSession? = nil,
+        ask: AskSession? = nil, memory: (@MainActor () -> MemoryModel?)? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
         graphAdmission: GraphCanvasAdmission? = nil,
@@ -116,6 +117,10 @@ enum LibraryOwnerViews {
             case .section(.ask):
                 guard let ask, let library else { return nil }
                 return AnyView(AskOwnerView(session: ask, library: library, dictations: dictations))
+            case .section(.memory):
+                return memory?().map { AnyView(MemorySectionRoot(model: $0)) }
+            case .memory(let id):
+                return memory?().map { AnyView(MemoryItemRoot(model: $0, id: id).id(id)) }
             case .section(.dictations):
                 guard let dictations, let actions else { return nil }
                 return AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
