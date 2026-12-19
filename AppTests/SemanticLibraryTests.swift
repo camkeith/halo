@@ -169,6 +169,15 @@ import Testing
         #expect(model.state.search?.similar.isEmpty == true)
     }
 
+    /// Critical memory pressure ends the service, and indexing must not start it again after two seconds.
+    @Test func onlyALanguageModelsNeedOrTheCallerPausesIndexing() {
+        let memory = LLMServiceError.notEnoughMemory(neededBytes: 2, freeBytes: 1)
+        #expect(ServiceEmbedder.isPause(memory, cancelled: false))
+        #expect(ServiceEmbedder.isPause(LLMServiceError.cancelled, cancelled: true))
+        #expect(!ServiceEmbedder.isPause(LLMServiceError.cancelled, cancelled: false))
+        #expect(!ServiceEmbedder.isPause(LLMServiceError.loadFailed("x"), cancelled: false))
+    }
+
     @Test func aNoteShowsRelatedNotesItDoesNotLinkTo() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }

@@ -150,6 +150,8 @@ public actor ModelManager {
     /// The embedding model, beside the language models and gone soon after its last use (add-context-retrieval D8).
     private var embedder: (spec: ModelSpec, model: any ResidentEmbedder, epoch: Int)?
     private var embedderTimer: Task<Void, Never>?
+    /// Embedding jobs ended to give their memory to a language model.
+    private var evictedJobs: Set<UUID> = []
     private var embeddingMsPerToken = StepSizer.targetMilliseconds / Double(StepSizer.maximumTokens)
     private var epochs = 0
     private var lastMainActivity: ContinuousClock.Instant
@@ -552,15 +554,17 @@ public actor ModelManager {
     }
 
     /// Waits until free plus inactive memory, less the unallocated part of other generations' reservations, covers
-    /// `peak` plus the margin; interactive work gives up after 30 s. Background work (`id` set) waits without the
+    /// `peak` plus the margin; interactive work gives up after `wait`. Background work (`id` set) waits without the
     /// token, so interactive and control work run meanwhile; so does an interactive generation while another
     /// interactive generation holds a reservation, which keeps writing (add-ask D5). With
     /// `reservingKVBytesPerToken`, an admitted generation reserves `peak` until it ends.
     private func admit(
-        peak: Int64, interactive: Bool, id: UUID?, reservingKVBytesPerToken kv: Int64? = nil
+        peak: Int64, interactive: Bool, id: UUID?, wait: Duration = interactiveMemoryWait,
+        reservingKVBytesPerToken kv: Int64? = nil
     ) async throws {
-        let deadline = env.now() + Self.interactiveMemoryWait
+        let deadline = env.now() + wait
         var announced = false
+        var evicted = false
         while true {
             let free = env.memory.freeBytes() - outstandingReservations(excluding: id)
             if Admission.admits(freeBytes: free, peakBytes: peak, memoryBytes: env.memory.memoryBytes) {
@@ -569,7 +573,15 @@ public actor ModelManager {
                 }
                 return
             }
-            if await evictEmbedder() { continue }
+            // Only when it makes room, and once for background work: indexing would load it again at every poll.
+            if interactive || !evicted,
+                Admission.admits(
+                    freeBytes: free + embedderBytes, peakBytes: peak, memoryBytes: env.memory.memoryBytes),
+                await evictEmbedder()
+            {
+                evicted = true
+                continue
+            }
             if interactive, env.now() >= deadline {
                 throw LLMServiceError.notEnoughMemory(neededBytes: peak, freeBytes: free)
             }
@@ -591,14 +603,20 @@ public actor ModelManager {
     // MARK: Embedding
 
     /// Turns texts into vectors. A query goes ahead of background work; passages yield the token between steps of
-    /// about 80 ms, and no step starts while dictation holds the gate.
+    /// about 80 ms, and no step starts while dictation holds the gate. Throws `notEnoughMemory` when a language model
+    /// needs the memory, and `cancelled` for every other end.
     public func embed(_ request: EmbeddingRequest) async throws -> EmbeddingReply {
         guard Self.isWellFormed(request.spec), request.dimensions > 0,
             (1...EmbeddingRequest.maximumTexts).contains(request.texts.count)
         else { throw LLMServiceError.malformedSpec }
+        defer { evictedJobs.remove(request.id) }
         do {
             return try await runJob(id: request.id) { [self] in try await embedHoldingToken(request) }
         } catch is CancellationError {
+            guard !evictedJobs.contains(request.id) else {
+                throw LLMServiceError.notEnoughMemory(
+                    neededBytes: request.spec.totalBytes, freeBytes: env.memory.freeBytes())
+            }
             throw LLMServiceError.cancelled
         }
     }
@@ -649,7 +667,10 @@ public actor ModelManager {
         embedderTimer?.cancel()
         if let embedder, embedder.spec == spec { return embedder }
         embedder = nil
-        try await admit(peak: predictedBytes(spec, context: 0), interactive: interactive, id: id)
+        // A question has word search to fall back on, so it does not wait for memory.
+        try await admit(
+            peak: predictedBytes(spec, context: 0), interactive: interactive, id: id,
+            wait: interactive ? .zero : Self.interactiveMemoryWait)
         // Waiting for memory gives up the token, so another request may have loaded it meanwhile.
         if let embedder, embedder.spec == spec { return embedder }
         await env.gate.waitUntilOpen()
@@ -701,6 +722,7 @@ public actor ModelManager {
     /// using it waits for a turn and ends here, which frees the weights. True when there was one to unload.
     private func evictEmbedder() async -> Bool {
         guard let epoch = embedder?.epoch else { return false }
+        evictedJobs.formUnion(jobs.filter { $0.value.epoch == epoch }.keys)
         cancelJobs(boundTo: epoch)
         while jobs.values.contains(where: { $0.epoch == epoch }) { await Task.yield() }
         unloadEmbedder(epoch)

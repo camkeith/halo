@@ -39,10 +39,16 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
             return try await client.embed(
                 EmbeddingRequest(
                     spec: SemanticSearch.model, texts: texts, purpose: purpose, dimensions: space.dimensions))
-        } catch LLMServiceError.cancelled {
-            // A language model needed the memory. That is a pause, not a failure.
-            throw CancellationError()
+        } catch {
+            throw Self.isPause(error, cancelled: Task.isCancelled) ? CancellationError() : error
         }
+    }
+
+    /// Indexing tries again soon after a pause and waits a minute after a failure. A service that ends, as it does
+    /// under critical memory pressure, reports `cancelled` too, and starting it again at once would not help.
+    static func isPause(_ error: any Error, cancelled: Bool) -> Bool {
+        if case LLMServiceError.notEnoughMemory = error { return true }
+        return cancelled
     }
 }
 

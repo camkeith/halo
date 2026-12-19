@@ -190,8 +190,73 @@ import Testing
         _ = try await whileFreeing(h, clock) {
             try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
         }
-        await #expect(throws: LLMServiceError.cancelled) { try await indexing.value }
+        // Not `cancelled`: the index waits longer after that.
+        #expect(Self.isMemoryRefusal(await indexing.result))
         #expect(h.loader.embedSteps.all.count < 60)
+    }
+
+    private static func isMemoryRefusal(_ result: Result<EmbeddingReply, any Error>) -> Bool {
+        if case .failure(LLMServiceError.notEnoughMemory) = result { true } else { false }
+    }
+
+    /// A summary waiting for memory unloads the search model only when that makes room, and only once.
+    @Test(arguments: [(1_100_000_000 as Int64, 1), (1_200_000_000, 2)])
+    func aWaitingSummaryDoesNotKeepUnloadingTheSearchModel(free: Int64, loads: Int) async throws {
+        let clock = ManualClock()
+        let h = try await Harness(gibibytes: 16, clock: clock)
+        _ = await h.manager.activate(
+            ActivateRequest(spec: fakeSpec("main", bytes: 2_700_000_000), loadNow: true))
+        let small = fakeSpec("small-embedder", bytes: 100_000_000)
+        func embed() async throws {
+            _ = try await h.manager.embed(
+                EmbeddingRequest(spec: small, texts: ["p"], purpose: .passage, dimensions: 4))
+        }
+        func loaded() -> Int { h.loader.loads.withLock { $0.filter { $0 == small.id }.count } }
+        h.memory.free.withLock { $0 = 1_200_000_000 }
+        try await embed()
+        h.memory.free.withLock { $0 = free }
+        let manager = h.manager
+        let steps = h.log.all.count
+        let summary = Task {
+            try await manager.generate(
+                LLMRequest(role: .notes, messages: userMessage("hi"), maxTokens: 4_000))
+        }
+        await eventually { clock.sleeperCount > 0 }
+        for _ in 0..<5 {
+            try await embed()
+            clock.advance(by: .seconds(1))
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(h.log.all.count == steps)
+        #expect(loaded() == loads)
+        summary.cancel()
+        _ = await summary.result
+    }
+
+    /// Word search answers at once instead of after a wait for memory that a question cannot use.
+    @Test func aQuestionDoesNotWaitForMemory() async throws {
+        let clock = ManualClock()
+        let h = try await tightHarness(clock)
+        h.memory.free.withLock { $0 = 1_000_000_000 }
+        let manager = h.manager
+        let question = request(["q"], .query)
+        let asked = Task { try await manager.embed(question) }
+        await eventually { await manager.waitingJobs == 0 }
+        #expect(Self.isMemoryRefusal(await asked.result))
+        #expect(clock.sleeperCount == 0)
+        h.memory.free.withLock { $0 = 4_000_000_000 }
+        _ = try await manager.embed(request(["q"], .query))
+    }
+
+    @Test func criticalPressureEndsPassagesAsCancelled() async throws {
+        let h = try await Harness()
+        h.loader.willEmbedStep.withLock { $0 = { Thread.sleep(forTimeInterval: 0.01) } }
+        let manager = h.manager
+        let passages = request([String](repeating: String(repeating: "p", count: 300), count: 60))
+        let indexing = Task { try await manager.embed(passages) }
+        await eventually { !h.loader.embedSteps.all.isEmpty }
+        await manager.handlePressure(.critical)
+        await #expect(throws: LLMServiceError.cancelled) { try await indexing.value }
     }
 
     @Test func theServiceStaysOpenWhileTheEmbedderIsLoaded() async throws {
