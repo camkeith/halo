@@ -287,6 +287,7 @@ Forget asks once and cannot be undone. The question holds everything that will h
 > [x] Also erase the whole dictation where you said it, and its audio.
 > This also forgets 2 other facts that came only from that dictation, and 1 word it taught Halo. **Show**
 > Also said in 1 note and 1 call. Halo keeps those and may answer from them. **Show**
+> Also in Trash: 1 chat and 1 note. Putting them back brings the words back. **Show**
 > Halo finds answers that used this memory or repeat its words. It can miss one that says it in other words.
 > Backups made before today still hold it, and restoring one brings it back.
 > This cannot be undone.
@@ -319,7 +320,7 @@ Forget gets the question back and checks it in the same transaction: the version
 
 The commit also stops a reply being written from the memory, and its report clears the composer's recall, open cards, loaded chats and Last Transcript in RAM, also when the box is not ticked. Each model run has its own cache (`MLXStepRunner`), so the service keeps nothing.
 
-**It does not come back from something Halo made.** Ask searches the owner's items and messages, and never Halo's replies. Titles and the spoken request are covered above. What is left is the owner's: notes, dictations, calls (with their summaries) and messages in other chats. Halo names each one that holds the exact words, or has all the main words in one passage. It also names other memories that match, each with its own Forget. Reworded text can be missed. If a later answer does use it, the citation names the item.
+**It does not come back from something Halo made.** Ask searches the owner's items and messages, and never Halo's replies. Titles and the spoken request are covered above. What is left is the owner's: notes, dictations, calls (with their summaries) and messages in other chats. Halo names each one that holds the exact words, or has all the main words in one passage, and marks those in Trash. A linked copy of the request is erased in Trash too. It also names other memories that match, each with its own Forget. Reworded text can be missed. If a later answer does use it, the citation names the item.
 
 Forget keeps no mark or hash of what was forgotten, because a short sentence can be guessed from a hash.
 

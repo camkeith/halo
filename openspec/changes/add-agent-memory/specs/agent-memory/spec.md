@@ -152,6 +152,10 @@ Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the w
 - **WHEN** the owner forgets a fact with its dictation, and one of the owner's notes also says it
 - **THEN** the question named that note, and the next answer uses the fact only with a citation of that note
 
+#### Scenario: The same words in Trash
+- **WHEN** a chat and a note in Trash hold the same words
+- **THEN** the question names them apart from the others and says that putting them back brings the words back
+
 ### Requirement: Forget covers the spoken request
 When the request was spoken, Forget SHALL offer to erase that whole dictation and its audio, with that choice selected. The question SHALL count the other facts, answers and learned words that go with the dictation.
 

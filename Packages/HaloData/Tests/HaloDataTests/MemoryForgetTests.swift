@@ -749,6 +749,30 @@ import Testing
 
     // MARK: What else says it
 
+    /// Putting one of these back after Forget would bring the words back, so the question marks them (second look N3).
+    @Test func theQuestionNamesWhatIsInTrash() async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let sent = try await store.ask(toRemember: words)
+            _ = try await store.trashConversation(id: try await store.chat(of: sent.version), at: askEpoch)
+            let named = try await store.answer("No.", question: "Is the crane broken?")
+            let chat = try await store.chat(of: named.version)
+            _ = try await store.renameConversation(id: chat, title: words, at: askEpoch)
+            _ = try await store.trashConversation(id: chat, at: askEpoch)
+            let note = try await store.createNote(title: "Plan", body: words, at: askEpoch)
+            try await store.trashNote(id: note, at: askEpoch)
+            let dictation = try await store.insertDictation(
+                rawText: words, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            _ = try await store.trashDictations(ids: [dictation], at: askEpoch)
+            let call = try await store.call(words)
+            _ = try await store.trashMeeting(id: call, at: askEpoch)
+            let places = try await store.memoryForgetQuestion(id: id).alsoIn
+            #expect(Set(places.map(\.id)) == [sent.version.id, named.version.id, note, dictation, call])
+            #expect(places.count == 5 && places.allSatisfy(\.isInTrash))
+        }
+    }
+
     @Test func theQuestionNamesWhatStillSaysIt() async throws {
         try await withAskStore { store, _ in
             let id = try await store.tell("Jon leads the Harbor project")
@@ -763,13 +787,13 @@ import Testing
             try await store.trashNote(id: trashed, at: askEpoch)
             let similar = try await store.tell("Jon leads the Harbor project with Cameron")
             let question = try await store.memoryForgetQuestion(id: id)
-            let places = Set(question.alsoIn.map { "\($0.kind.rawValue) \($0.id)" })
+            let places = Set(question.alsoIn.map { "\($0.kind.rawValue) \($0.id)\($0.isInTrash ? " in Trash" : "")" })
             let similarRequest = try await store.memories().first { $0.memoryID == similar }?.sources.first?.id
             let message = try #require(other.selectedPath().first?.id)
             #expect(
                 places == [
                     "note \(note)", "dictation \(dictation)", "meeting \(call)", "ask \(message)",
-                    "ask \(similarRequest ?? "")",
+                    "ask \(similarRequest ?? "")", "note \(trashed) in Trash",
                 ])
             #expect(question.similar.map(\.memoryID) == [similar])
         }

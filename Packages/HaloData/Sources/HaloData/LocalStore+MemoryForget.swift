@@ -26,6 +26,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public let kind: MemorySource.Kind
         /// The item's id, or the message version's for `ask`.
         public let id: String
+        /// Putting it back would bring the words back.
+        public let isInTrash: Bool
     }
 
     /// What erasing the dictations takes as well.
@@ -271,36 +273,43 @@ private struct MemoryMentions {
             (
                 .note, "note_fts", "", "note.title || ' ' || note.body",
                 """
-                SELECT note.id FROM note JOIN note_fts ON note_fts.rowid = note.rowid
-                WHERE note.trashed_at IS NULL AND
+                SELECT note.id, note.trashed_at IS NOT NULL AS trashed FROM note
+                JOIN note_fts ON note_fts.rowid = note.rowid WHERE
                 """
             ),
             (
                 .dictation, "dictation_fts", "",
                 "COALESCE(dictation.corrected_text, dictation.cleaned_text, dictation.raw_text)",
                 """
-                SELECT dictation.id FROM dictation JOIN dictation_fts ON dictation_fts.rowid = dictation.rowid
-                WHERE dictation.trashed_at IS NULL AND
+                SELECT dictation.id, dictation.trashed_at IS NOT NULL AS trashed FROM dictation
+                JOIN dictation_fts ON dictation_fts.rowid = dictation.rowid WHERE
                 """
             ),
             (
                 .meeting, "transcript_fts", "", "transcript_segment.text",
                 """
-                SELECT meeting_id FROM transcript_segment
+                SELECT meeting.id, meeting.trashed_at IS NOT NULL AS trashed FROM transcript_segment
                 JOIN transcript_fts ON transcript_fts.rowid = transcript_segment.rowid
-                JOIN meeting ON meeting.id = meeting_id WHERE meeting.trashed_at IS NULL AND
+                JOIN meeting ON meeting.id = meeting_id WHERE
                 """
             ),
             (
                 .ask, "ask_fts", "your_words : ", "ask_version.text",
                 """
-                SELECT ask_version.id FROM ask_version JOIN ask_fts ON ask_fts.rowid = ask_version.rowid
+                SELECT ask_version.id, ask_conversation.trashed_at IS NOT NULL AS trashed FROM ask_version
+                JOIN ask_fts ON ask_fts.rowid = ask_version.rowid
                 JOIN ask_turn ON ask_turn.id = turn_id JOIN ask_conversation ON ask_conversation.id = conversation_id
-                WHERE ask_conversation.trashed_at IS NULL AND
+                WHERE
                 """
             ),
         ]
         var found: [MemoryForgetQuestion.Place] = []
+        func add(_ rows: [Row], _ kind: MemorySource.Kind) {
+            for row in rows {
+                let place = MemoryForgetQuestion.Place(kind: kind, id: row["id"], isInTrash: row["trashed"])
+                if !known.contains(place.id), !found.contains(place) { found.append(place) }
+            }
+        }
         for index in indexes {
             for (words, terms) in zip(words, terms) {
                 var query = MemoryEraser.phrase(words)
@@ -310,41 +319,38 @@ private struct MemoryMentions {
                     }
                     query += " OR NEAR(\(near.joined(separator: " ")), 60)"
                 }
-                var ids = try String.fetchAll(
-                    db, sql: "\(index.sql) \(index.fts) MATCH ?",
-                    arguments: ["\(index.column)(\(query))"])
+                add(
+                    try Row.fetchAll(
+                        db, sql: "\(index.sql) \(index.fts) MATCH ?", arguments: ["\(index.column)(\(query))"]),
+                    index.kind)
                 if MemoryEraser.isUnspaced(words) {
-                    ids += try String.fetchAll(
-                        db, sql: "\(index.sql) instr(\(index.text), ?) > 0", arguments: [words])
-                }
-                for id in ids where !known.contains(id) {
-                    let place = MemoryForgetQuestion.Place(kind: index.kind, id: id)
-                    if !found.contains(place) { found.append(place) }
+                    add(
+                        try Row.fetchAll(
+                            db, sql: "\(index.sql) instr(\(index.text), ?) > 0", arguments: [words]), index.kind)
                 }
             }
         }
-        let same = try String.fetchAll(
+        let same = try Row.fetchAll(
             db,
             sql: """
-                SELECT ask_version.id FROM ask_version JOIN ask_turn ON ask_turn.id = turn_id
-                JOIN ask_conversation ON ask_conversation.id = conversation_id
-                WHERE ask_conversation.trashed_at IS NULL AND text != ? AND text IN (
+                SELECT ask_version.id, ask_conversation.trashed_at IS NOT NULL AS trashed FROM ask_version
+                JOIN ask_turn ON ask_turn.id = turn_id JOIN ask_conversation ON ask_conversation.id = conversation_id
+                WHERE text != ? AND text IN (
                   SELECT text FROM ask_version WHERE id IN (SELECT value FROM json_each(?)))
                 """, arguments: [MemoryEraser.forgotten, try MemoryEraser.list(requests)])
         let titled = try Row.fetchAll(
             db,
             sql: """
-                SELECT title, (SELECT ask_version.id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
-                  WHERE conversation_id = ask_conversation.id ORDER BY ask_version.rowid LIMIT 1) AS first
-                FROM ask_conversation WHERE trashed_at IS NULL AND id NOT IN (
+                SELECT title, ask_version.id, trashed_at IS NOT NULL AS trashed FROM ask_conversation
+                JOIN ask_version ON ask_version.rowid = (
+                  SELECT min(message.rowid) FROM ask_turn JOIN ask_version AS message ON message.turn_id = ask_turn.id
+                  WHERE conversation_id = ask_conversation.id)
+                WHERE ask_conversation.id NOT IN (
                   SELECT conversation_id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
                   WHERE ask_version.id IN (SELECT value FROM json_each(?)))
                 """, arguments: [try MemoryEraser.list(requests)]
-        ).filter { matches($0["title"]) }.compactMap { $0["first"] as String? }
-        for id in same + titled where !known.contains(id) {
-            let place = MemoryForgetQuestion.Place(kind: .ask, id: id)
-            if !found.contains(place) { found.append(place) }
-        }
+        ).filter { matches($0["title"]) }
+        add(same + titled, .ask)
         return found
     }
 }
