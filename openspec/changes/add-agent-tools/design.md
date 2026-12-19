@@ -339,6 +339,20 @@ A model that misses the first bar or the bar on named items keeps the read tools
 - **The promise of 12 months.** The Privacy Policy plans to keep what the agent changes for 12 months. 1.21 moves that line out of the planned section and makes it exact.
 - **`AgentToolCoverageTests` is a shared test.** Every later change that adds a public writer to `LocalStore` decides there: a tool, a named exception, or "not yet".
 
+## Decided while building 1.1 to 1.6a
+
+- **One check of arguments, in `HaloCore`.** `AgentArguments` checks every call. `GateToolbox.validate` calls it, so `ToolCalls.swift` has no check of its own. An unknown value now gets a sentence that lists the allowed ones.
+- **The service and the gate read replies with `ToolCallReader`.** It counts what mlx-swift-lm rejects. The gate used to count start marks. The two can differ, for example for a `<function=` without its frame, or a stray close mark, which is no longer shown as text. The published Ask scores were measured with the old count, so run `make catalog` again before quoting them for this code (**GPU**).
+- **A repeated parameter makes a call malformed.** The library keeps the last value without a word. Only Qwen's dialect is checked, because every language model in the registry that was installed on 2026-12-19 teaches it. Qwen4 was not installed; `LLMRealModelTests.installedTemplatesTeachTheDialectHaloReads` checks it once it is.
+- **`prompted(in:)` reads only `chat_template.jinja`.** A model with its template in `tokenizer_config.json` counts as one without tools.
+- **The last round sends an empty tool list, not nil.** After earlier calls a model can still write one. With nil that text would reach the owner as the answer. With an empty list it is left out and counted as malformed.
+- **`rawCalls` is the whole reply,** with the text before the call, so the next round shows the model what it wrote. `AgentRun` sends it back in `LLMMessage.calls` with empty `content`.
+- **The outside mark is a `Bool`.** D6 only asks whether a label is first-party, and `HaloCore` does not see `TaintLabel`. The app turns it into a label: text that Halo writes is `third-party` when the mark is set, else `mixed`; an answer is `third-party`, else `first-party`.
+- **Numbers.** The same words keep their number, and so does an item in a list. Other words of a known item get a new number, so that a citation opens the right place.
+- **The same call again.** A wrong call may be tried again, since it did nothing. A good one returns its first result, also after a change in between: a page read before `add_to_note` comes back as it was. Task 1.12 must check whether that misleads the model.
+- **No role logs counts (1.6a),** so the responder no longer asks for the role. The line `llm preempted background` lost its step count too, because a decode step is one token of a meeting's notes.
+- **Two switches in the app** (`LanguageModelCoordinator`, `LanguageModelsPane`) name `toolsUnsupported`, because they list every error. Nothing the owner sees changes.
+
 ## Review
 
 An independent review on 2026-12-19 read this plan against 3b5e97e42, `feature/engine-qwen4` (1b0209862) and `feature/add-agent-memory` (c235e62d0 and its open edits). Nothing was built and no test ran. The triggers were tried with `/usr/bin/python3` on an in-memory SQLite database made from the repository's migrations v1 to v43. Only the two trigger findings (the blanked answer and the waiting card) were reproduced; the others come from reading the code, so their tests must first fail without the fix. The named files, types and functions that were looked up exist, except one wrong line number, and the gate scores match the catalog. These parts were wrong or missing:
