@@ -7,11 +7,57 @@
 
 # Halo
 
-Halo is a native macOS app for system-wide dictation, meeting capture, and a local notes library.
+Halo is a Mac app that types what you say in any app, keeps your meetings, notes and people, and answers questions about them. Speech recognition and answers run on your Mac.
 
-- [What Halo does](docs/features.md): every feature, what is planned, privacy and system requirements
-- [Building and testing Halo](docs/building.md), with benchmarks, the website and the project documents
-- [Releasing Halo](docs/releasing.md)
+<!-- Task 8.6: when the notarized installer is on the published release, replace the next paragraph with the download button. -->
+**Halo 0.0.2 isn’t out yet.** To hear when it is, choose **Watch**, then **Custom**, then **Releases** at the top of this page. You can also [build it from source](docs/building.md).
+
+<!-- Task 8.3: the demo goes here (docs/launch.md, shot 1). -->
+
+## Type by voice, in any app
+
+Hold Fn, speak, and let go. Halo types the words where your cursor is. It leaves out the “um” and follows you when you change your mind: say “um can you send Jon the deck on Thursday no wait Friday” and it types “Can you send Jon the deck on Friday?”
+
+- **It learns your words.** Correct a name once, or read a few sentences aloud to teach it several.
+- **Nothing gets lost.** With no text field in front of you, the words wait in your library. Undo any of Halo’s edits there.
+- **93.7% word accuracy** on 10,276 short public English recordings, before cleanup. That is 100 minus the word error rate of 6.33%. Your voice, room and microphone will differ. [How it was measured](docs/benchmarks/methodology.md)
+
+<!-- Task 8.3: screenshot, shot 2. -->
+
+## Meetings, without a bot in the call
+
+Press Option-Command-R to record a call or a conversation. Halo records your microphone and the call’s sound as two separate tracks, shows captions while people talk, and writes a more accurate transcript when you stop. You can play a meeting back while its audio is kept: 30 days for your side and 7 for the call, unless you change it.
+
+<!-- Task 8.3: screenshot, shot 3. -->
+
+## Notes you can ask questions about
+
+Write Markdown notes with links, tags and version history, or bring in an Obsidian vault. Then ask: Halo answers from your notes, meetings and dictations, and numbers every source so you can open it and check. Add the people and companies you work with, and the Graph shows what connects them, and what did at an earlier date.
+
+<!-- Task 8.3: screenshots, shots 4 and 5. -->
+
+[Everything Halo does, and what is planned](docs/features.md)
+
+## Private by design
+
+- **Your voice never leaves your Mac**, and nothing you record or write is sent to us.
+- **No account and no telemetry.** The library is encrypted, and its key is in your Mac’s keychain.
+- **You decide what uses the internet:** model downloads, web images in a note, and web search in Ask, which is off until you set it up and sends only the search you approve.
+
+The [Privacy Policy](docs/legal/privacy.md) has the details.
+
+## What you need
+
+A Mac with Apple silicon and macOS 26 or later.
+
+| For | Memory | Download |
+|---|---|---|
+| Dictation and meetings | 8 GB | about 1.1 GB during setup |
+| Answers in Ask | 16 GB or more recommended | 3 to 21 GB more, by your Mac’s memory |
+
+## More
+
+[Build and test](docs/building.md) · [Benchmarks](docs/benchmarks/methodology.md) · [Design](DESIGN.md) · [Contributing](CONTRIBUTING.md) · [Terms of Service](docs/legal/terms.md)
 
 ## License
 
