@@ -108,6 +108,10 @@ struct MeetingTalk: Equatable, Sendable {
             if index > 0, ["whether", "if", "when", "what", "how", "until", "once", "why"].contains(plain[index - 1]) {
                 return nil
             }
+            // "My boss always says I'll do it", "I was thinking I'll do it."
+            if plain[..<index].contains(where: { ["says", "said", "thinking", "thought", "joked"].contains($0) }) {
+                return nil
+            }
             // "I'll be honest" promises nothing; "I'll be sending it" does.
             if verb == "be" { return word(length + 1).hasSuffix("ing") ? (.promise, length + 1) : nil }
             return (.promise, length)
@@ -127,9 +131,15 @@ struct MeetingTalk: Equatable, Sendable {
         case "i" where ["will", "can", "shall"].contains(second): return promise(2)
         case "i'm" where second == "gonna": return promise(2)
         case "i'm" where second == "going" && third == "to": return promise(3)
+        // "I'm sending it tonight."
+        case "i'm" where second.hasSuffix("ing") && second != "going": return promise(1)
         case "i" where second == "am" && third == "going" && word(3) == "to": return promise(4)
+        case "i" where ["need", "have"].contains(second) && third == "to": return promise(3)
+        case "i" where second == "must": return promise(2)
+        case "happy", "glad": if second == "to" { return promise(2) }
         case "let" where second == "me": return third == "know" ? nil : promise(2)
         case "can", "could", "would", "will": if second == "you" { return request(2) }
+        case "are" where second == "you" && third == "able" && word(3) == "to": return request(4)
         case "please":
             if case .request = last { return nil }
             return request(1)
@@ -152,8 +162,19 @@ struct MeetingTalk: Equatable, Sendable {
             var length: Int?
             if ["will", "shall", "must", "should"].contains(word(next)) { length = next + 1 }
             if ["needs", "has"].contains(word(next)), word(next + 1) == "to" { length = next + 2 }
+            if ["agreed", "volunteered", "promised", "offered"].contains(word(next)), word(next + 1) == "to" {
+                length = next + 2
+            }
             if word(next) == "is", word(next + 1) == "going", word(next + 2) == "to" { length = next + 3 }
             if word(next) == "to", index == 0 || words[index - 1].endsClause { length = next + 1 }
+            if word(next) == "is", word(next + 1).hasSuffix("ing"), word(next + 1) != "going" { length = next + 1 }
+            // "Either Grace or Jon will book it", "I hope Jon will book it": nobody in particular, or not settled.
+            let isPaired = index > 1 && ["or", "and", "nor"].contains(previous) && isPerson(words[index - 2].text)
+            let isWeighed = plain[..<index].contains {
+                ["hope", "doubt", "wish", "think", "guess", "assume", "suppose", "believe", "said", "says", "whether"]
+                    .contains($0)
+            }
+            if let length, isPaired || isWeighed { return (.need, length) }
             // "I'll ask Jon to book it": Jon has not heard of it yet.
             if word(next) == "to", ["ask", "get", "want", "need", "tell", "asked", "told"].contains(previous) {
                 return (last == .promise ? .need : .assignment(to: name.text), next + 1)
@@ -165,6 +186,8 @@ struct MeetingTalk: Equatable, Sendable {
         if !negated, ["need", "needs", "has", "have", "got", "ought"].contains(first), second == "to" {
             return (.need, 2)
         }
+        // "Nobody should book it yet."
+        if index > 0, ["nobody", "one", "never"].contains(plain[index - 1]) { return nil }
         if ["should", "must"].contains(first), !["have", "i", "we", "you", "be"].contains(second) {
             return (.need, 1)
         }
@@ -217,8 +240,13 @@ enum MeetingAnswer: Equatable, Sendable {
         let accepted = start.contains(
             /^((oh|ah|well|um|hmm|and|great|good|perfect|thanks) )?(yes|yeah|yep|yup|sure|ok|okay|absolutely|definitely|certainly|of course|will do|on it|i'm on it|no problem|no worries|not a problem|not at all|happy to|gladly|consider it done|can do|got it|right|alright|all right|fine|sounds good|deal|i'll|i will|i can|leave (it|that) (with|to) me|that works|works for me|agreed|understood|you got it|my pleasure)\b/
         )
-        if accepted, !hedged || start.hasPrefix("not a") {
+        // "Yeah, no."
+        let turnsAround = accepted && start.contains(/\bno\b(?! (problem|worries|issue|trouble))/)
+        let isFine = !hedged && start.contains(/^(\w+ ){1,2}(works|is (fine|good|okay|ok))\b/)
+        if isFine || accepted, !turnsAround, !hedged || start.hasPrefix("not a") {
             self = .accepts
+        } else if turnsAround {
+            self = .refuses
         } else if !accepted,
             start.contains(
                 /^((oh|ah|well|um|hmm|honestly|actually|yeah) )*(no|nope|nah|sorry|unfortunately|already|not|never|i can't|i cannot|i won't|i don't|i couldn't|we can't|we won't|don't|it's done|that's done)\b/
@@ -235,7 +263,7 @@ enum MeetingAnswer: Equatable, Sendable {
     /// Words that take the last thing back, whatever it was. "Let's not forget that" does not.
     static func withdraws(_ plain: String) -> Bool {
         plain.replacing(/(\bnot|n't) forget\b/, with: "").contains(
-            /\b(scratch that|never ?mind|no need|not necessary|don't (bother|worry about (it|that))|(forget|skip|drop|cancel|scrap) (it|that|this|about it|about that)|(took|taken) care of|(is|was|it's|that's|already) (done|handled|sorted|finished|sent|off)|already (did|got|have|has)|(finished|completed|handled|did) (it|that|this))\b/
+            /\b(scratch that|never ?mind|no need|not necessary|don't (bother|worry about (it|that)|need (it|that|this))|actually,? no|let me not|(he|she|they) (refused|declined|can't|won't|couldn't|said no)|(park|leave) (it|that|this)(?! (with|to|for me))|(forget|skip|drop|cancel|scrap) (it|that|this|about it|about that)|(took|taken) care of|(is|was|it's|that's|already) (done|handled|sorted|finished|sent|off)|already (did|got|have|has)|(finished|completed|handled|did) (it|that|this))\b/
         )
     }
 }

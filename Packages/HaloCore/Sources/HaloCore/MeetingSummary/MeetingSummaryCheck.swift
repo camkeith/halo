@@ -301,6 +301,7 @@ struct MeetingSummaryCheck {
         guard !wanted.isEmpty, wanted.count <= 12, !phrase.lowercased().contains(/\b(yesterday|last|ago|earlier)\b/)
         else { return nil }
         let words = MeetingSummaryWords.content(line.text).subtracting(MeetingSummaryWords.content(phrase))
+        let verb = MeetingSummaryWords.tokens(line.text).first.map(MeetingSummaryWords.root)
         func holds(_ index: Int) -> Bool {
             MeetingTalk.split(turns[index].text).contains { sentence in
                 let text = sentence.words.map(\.text).joined(separator: " ")
@@ -310,10 +311,20 @@ struct MeetingSummaryCheck {
                         Array(said[$0..<($0 + wanted.count)]) == wanted
                     })
                 else { return false }
-                // "I'm away by Friday" says nothing about the task.
-                return !isEnglish || !words.isDisjoint(with: MeetingSummaryWords.content(text))
+                guard isEnglish, said.count > wanted.count + 2 else { return true }
+                // "I'm away by Friday" and "the bank closes on Friday" say nothing about the task "Call the bank".
+                let isAbout =
+                    !words.isDisjoint(with: MeetingSummaryWords.content(text))
                     || said.contains { ["it", "that", "this", "those", "them"].contains($0) }
-                    || said.count <= wanted.count + 2
+                return isAbout
+                    && said.contains { word in
+                        MeetingSummaryWords.root(word) == verb
+                            || [
+                                "i'll", "will", "can", "could", "need", "needs", "want", "have", "has", "due",
+                                "deadline",
+                                "ready", "done", "finished", "get", "should", "must",
+                            ].contains(word)
+                    }
             }
         }
         var source = cited.first(where: holds)

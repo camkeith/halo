@@ -43,6 +43,8 @@ struct MeetingCommitments: Sendable {
         var namesVerb: Bool
         /// The words of the work that were said.
         var said: Set<String>
+        /// Asked for, and the answer was neither yes nor no. Nobody took it on unless somebody does so later.
+        var isOpen = false
     }
 
     let turns: [MeetingSummaryTurn]
@@ -54,6 +56,8 @@ struct MeetingCommitments: Sendable {
     /// Words somebody used in lowercase, which are no names.
     private let ordinary: Set<String>
     private let spoken: Set<String>
+    /// Words somebody used with a capital, also where a sentence starts.
+    private let capitalized: Set<String>
 
     static let calendarWords: Set<String> = [
         "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march",
@@ -70,7 +74,8 @@ struct MeetingCommitments: Sendable {
         "true", "exactly", "again", "then", "finally", "next", "hmm", "oh", "ah", "look", "listen", "honestly",
         "basically", "obviously", "maybe", "fair", "understood", "excellent", "awesome", "wonderful", "lovely",
         "brilliant", "absolutely", "definitely", "certainly", "anyway", "meanwhile", "however", "otherwise", "please",
-        "guys", "everybody", "somebody", "anybody", "anyone", "nobody", "folks", "welcome", "correct", "noted",
+        "happy", "glad", "have", "guys", "everybody", "somebody", "anybody", "anyone", "nobody", "folks", "welcome",
+        "correct", "noted",
         "indeed", "a", "an", "i", "we", "it", "he", "if",
         "to", "in", "on", "at", "of", "by", "as", "or", "is", "be", "do", "my",
     ]
@@ -94,6 +99,7 @@ struct MeetingCommitments: Sendable {
         var ordinary: Set<String> = []
         var spoken: Set<String> = []
         var openings: Set<String> = []
+        var capitalized: Set<String> = []
         for turn in turns {
             names.formUnion(MeetingSummaryWords.names(turn.text))
             for sentence in MeetingTalk.split(turn.text) {
@@ -102,14 +108,18 @@ struct MeetingCommitments: Sendable {
             for word in turn.text.split(whereSeparator: \.isWhitespace) {
                 let tokens = MeetingSummaryWords.tokens(String(word))
                 spoken.formUnion(tokens.map(MeetingSummaryWords.root))
-                if word.first(where: \.isLetter)?.isLowercase == true { ordinary.formUnion(tokens) }
+                if word.first(where: \.isLetter)?.isLowercase == true {
+                    ordinary.formUnion(tokens)
+                } else {
+                    capitalized.formUnion(tokens)
+                }
             }
         }
         names.formUnion(openings.subtracting(ordinary))
         names.subtract(Self.calendarWords.union(Self.openers))
         // "The Granary."
         names = names.filter { !MeetingSummaryWords.isFunctionWord($0) }
-        (self.names, self.ordinary, self.spoken) = (names, ordinary, spoken)
+        (self.names, self.ordinary, self.spoken, self.capitalized) = (names, ordinary, spoken, capitalized)
         talk = turns.map { turn in
             MeetingTalk.sentences(turn.text) { Self.isPerson($0, names: names, ordinary: ordinary) }
         }
@@ -186,7 +196,7 @@ struct MeetingCommitments: Sendable {
                 }
             }
         }
-        return found
+        return found?.isOpen == true ? nil : found
     }
 
     /// "Sofia, could you take the packet?" before "Yes, I'll draft it": the one who promises is Sofia.
@@ -271,7 +281,7 @@ struct MeetingCommitments: Sendable {
                 } else {
                     (result.party, result.alias) = (answerer, name)
                 }
-            case .unsure: break
+            case .unsure: result.isOpen = true
             case .somethingElse:
                 if match.namesVerb, !sentence.isConditional { result.party = name.map { .person($0) } }
             }
@@ -406,12 +416,23 @@ struct MeetingCommitments: Sendable {
             else { return false }
             let next = index + 1 < turns.count ? turns[index + 1].text : ""
             let isAccepted = MeetingAnswer(next) == .accepts
+            // "I was thinking I'll do it, but", "I told them I'll do it and I did": a plain promise opens its sentence.
+            let lead = sentence.words[..<max(0, act.body.lowerBound - 1)].map(\.plain)
+            let isDirect =
+                lead.count <= 4 && !sentence.words.contains { ["but", "did", "told", "would"].contains($0.plain) }
             return switch act.kind {
-            case .promise: isAccepted || !returns(to: work, next)
+            case .promise:
+                isDirect && (isAccepted || !returns(to: work, next))
+                    && !(index + 2 < turns.count && undoes(work, turns[index + 2].text))
             case .request: isAccepted
             case .assignment, .need, .plan: false
             }
         }
+    }
+
+    private func undoes(_ work: Work, _ text: String) -> Bool {
+        MeetingAnswer.withdraws(MeetingSummaryWords.plain(text))
+            || (MeetingSummaryWords.isOpposed(text) && returns(to: work, text))
     }
 
     private func returns(to work: Work, _ text: String) -> Bool {
@@ -520,7 +541,7 @@ extension MeetingCommitments {
             ["will", "is", "was", "has", "had", "should", "must", "can", "needs", "to"].contains(next)
             || next.hasSuffix("ed") || (next.hasSuffix("s") && !next.hasSuffix("ss"))
         var name = words.prefix { word in
-            isPerson(word.text) && (!isFirstWord || names.contains(MeetingSummaryWords.tokens(word.text).first ?? ""))
+            isPerson(word.text) && (!isFirstWord || isNamed(MeetingSummaryWords.tokens(word.text).first ?? ""))
         }
         // "New screens arrived" is about screens, also after "New York".
         if isFirstWord, ordinary.contains(token), !isVerb { name = [] }
@@ -550,6 +571,11 @@ extension MeetingCommitments {
             if isAgent, ["Me", "Others"].contains(next.text) || isPerson(next.text) { return (next.text, next) }
         }
         return nil
+    }
+
+    /// Somebody said it, and never in lowercase.
+    private func isNamed(_ token: String) -> Bool {
+        names.contains(token) || (capitalized.contains(token) && !ordinary.contains(token))
     }
 
     private static func promise(_ rest: [MeetingTalk.Word]) -> (Bool, [MeetingTalk.Word]) {
@@ -600,18 +626,7 @@ extension MeetingCommitments {
                 // "Has Jon signed?", "Jon might sign", "Jon didn't sign".
                 let start = speaks ? 0 : subjectIndex(name, in: sentence)
                 guard let start, !sentence.isQuestion, !sentence.isConditional else { continue }
-                // "Jon liked the deck that Priya made": Priya made it.
-                let verb = MeetingSummaryWords.root(rest[0].plain)
-                let before = sentence.words[start...].prefix { MeetingSummaryWords.root($0.plain) != verb }
-                if !speaks, before.endIndex < sentence.words.endIndex,
-                    before.contains(where: { word in
-                        isPerson(word.text)
-                            && Set(MeetingSummaryWords.tokens(name)).isDisjoint(
-                                with: MeetingSummaryWords.tokens(word.text))
-                    })
-                {
-                    continue
-                }
+                guard speaks || doesIt(name, rest, from: start, in: sentence) else { continue }
                 let clause = sentence.words[start...].prefix { !$0.endsClause }.map(\.text).joined(separator: " ")
                 guard speaks || MeetingSummaryWords.isOpposed(clause) == MeetingSummaryWords.isOpposed(text) else {
                     continue
@@ -631,6 +646,26 @@ extension MeetingCommitments {
         return false
     }
 
+    /// "Jon liked the deck that Priya made": Priya made it. "Jon should leave" is not "Jon left".
+    private func doesIt(
+        _ name: String, _ claim: [MeetingTalk.Word], from start: Int, in sentence: MeetingTalk
+    ) -> Bool {
+        let helpers: Set<String> = ["is", "was", "has", "had", "been", "have", "did", "does", "already", "also", "be"]
+        guard
+            let verb = claim.first(where: { !helpers.contains($0.plain) }).map({ MeetingSummaryWords.root($0.plain) }),
+            sentence.words.contains(where: { MeetingSummaryWords.root($0.plain) == verb })
+        else { return true }
+        // "Signed by Jon."
+        if start > 0, sentence.words[start - 1].plain == "by" { return true }
+        let after = sentence.words[start...]
+        guard let place = after.firstIndex(where: { MeetingSummaryWords.root($0.plain) == verb }) else { return false }
+        let wanted = Set(MeetingSummaryWords.tokens(name))
+        return !after[..<place].contains { word in
+            ["should", "would", "could", "may", "might", "must", "can"].contains(word.plain)
+                || (isPerson(word.text) && wanted.isDisjoint(with: MeetingSummaryWords.tokens(word.text)))
+        }
+    }
+
     /// "Priya finished it", not "Hi Priya," nor "to Priya".
     private func subjectIndex(_ name: String, in sentence: MeetingTalk) -> Int? {
         let wanted = Set(MeetingSummaryWords.tokens(name))
@@ -646,7 +681,20 @@ extension MeetingCommitments {
             {
                 return false
             }
-            return previous == "by" || !Self.notVerbs.contains(next) && !Self.calendarWords.contains(next)
+            if previous == "by" { return index < 2 || words[index - 2].plain != "not" }
+            guard !Self.notVerbs.contains(next), !Self.calendarWords.contains(next) else { return false }
+            // "We pay Priya forty dollars": she is paid.
+            let opens =
+                index == 0 || words[index - 1].endsClause
+                || [
+                    "and", "but", "so", "that", "because", "since", "while", "when", "if", "then", "now", "or",
+                    "thinks",
+                    "think", "said", "says", "where", "which", "as", "after", "before", "until", "unless", "okay",
+                    "yes",
+                    "also", "only", "both", "maybe", "today", "yesterday", "how", "what", "why",
+                ].contains(previous)
+            return opens || next.hasSuffix("ed") || next.hasSuffix("s")
+                || ["will", "had", "did", "can", "should", "made", "sent", "got", "took", "went"].contains(next)
         }
     }
 }

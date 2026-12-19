@@ -94,7 +94,24 @@ import Testing
             "Me"
         ),
         ([(.others, "Could you resend the invoice?"), (.me, "No need, they paid it.")], "Resend the invoice", "Me"),
+        // Neither yes nor no.
+        ([(.others, "Could you send the deck?"), (.me, "My deck is a mess.")], "Send the deck", "Me"),
+        ([(.others, "Could you send the deck?"), (.me, "Over my dead body.")], "Send the deck", "Me"),
+        ([(.others, "Could you send the deck?"), (.me, "That's Priya's thing, not mine.")], "Send the deck", "Me"),
+        ([(.others, "Could you send the deck?"), (.me, "Yeah, no.")], "Send the deck", "Me"),
+        ([(.others, "Could you send the deck?"), (.me, "Sure, if we ever finish it.")], "Send the deck", "Me"),
+        (
+            [(.me, "Jon, could you send the deck?"), (.others, "Honestly, I'm buried until March.")], "Send the deck",
+            "Jon"
+        ),
+        ([(.me, "Jon, would you mind sending the deck?"), (.others, "I'd rather not.")], "Send the deck", "Jon"),
         // Taken back.
+        (
+            [(.me, "I'll send the deck."), (.others, "Hold on, legal has to see it, so leave it.")], "Send the deck",
+            "Me"
+        ),
+        ([(.me, "I'll send the deck."), (.others, "Let's park that.")], "Send the deck", "Me"),
+        ([(.me, "I'll send the deck."), (.others, "We don't need it anymore.")], "Send the deck", "Me"),
         (
             [(.me, "I'll send the draft to legal."), (.others, "Actually, scratch that, we have it covered.")],
             "Send the draft to legal", "Me"
@@ -125,6 +142,8 @@ import Testing
         ([(.me, "I'll send the deck to Priya.")], "Send the deck and the signed contract", "Me"),
         ([(.me, "I'll send the budget.")], "Send the budget to competitors tonight", "Me"),
         // Wishes, questions and the past.
+        ([(.me, "My boss always says I'll update the wiki myself.")], "Update the wiki", "Me"),
+        ([(.others, "Nobody should update the wiki yet.")], "Update the wiki", nil),
         ([(.me, "I was going to update the wiki, but the team deleted it.")], "Update the wiki", "Me"),
         ([(.me, "I'll never update the wiki again.")], "Update the wiki", "Me"),
         ([(.me, "I wish I could update the wiki.")], "Update the wiki", "Me"),
@@ -170,6 +189,11 @@ import Testing
             try await stays(
                 [(.me, "Raj, can you send the drawings to Kestrel?"), (.others, "Yes, I'll do that.")],
                 "Send the drawings to Kestrel"))
+        #expect(try await !stays([(.me, "I told them I'll send the draft and I did.")], "Send the draft"))
+        #expect(
+            try await !stays(
+                [(.me, "I'll send the draft."), (.others, "Hmm."), (.me, "Actually no, let me not do that.")],
+                "Send the draft"))
         // A word that sentence does not hold, a condition, or an answer that comes back to it.
         #expect(try await !stays([(.me, "I'll send the draft to legal.")], "Send the new draft to legal"))
         #expect(try await !stays([(.me, "I'll send the draft if legal asks.")], "Send the draft"))
@@ -195,19 +219,17 @@ import Testing
         ([(.me, "I'm going to call the hotel.")], "Call the hotel", "Me", "Me"),
         ([(.others, "Could you send the deck?"), (.me, "Sure, no problem.")], "Send the deck", "Jon", "Me"),
         ([(.others, "Cameron, could you send the deck?"), (.me, "Yes, will do.")], "Send the deck", "Cameron", "Me"),
-        ([(.others, "Could you send the deck?"), (.me, "My deck is a mess.")], "Send the deck", "Me", nil),
         ([(.others, "Somebody has to send the deck."), (.me, "I'll do it.")], "Send the deck", nil, "Me"),
         ([(.me, "My deck has to go out this week.")], "Send the deck out this week", "Me", nil),
         ([(.me, "I'll review the deck, and Jon will book the venue.")], "Book the venue", "Me", "Jon"),
+        ([(.me, "I have to send the deck.")], "Send the deck", nil, "Me"),
+        ([(.me, "Happy to send the deck.")], "Send the deck", nil, "Me"),
+        ([(.others, "Jon agreed to book the venue.")], "Book the venue", nil, "Jon"),
         // A name: their own yes, or asked by name and not refused.
         ([(.me, "Jon, can you book the venue?"), (.others, "Yes, I'll do it today.")], "Book the venue", nil, "Jon"),
         ([(.me, "Could you book the venue, Jon?"), (.others, "Sure.")], "Book the venue", "Priya", "Jon"),
         ([(.me, "Jon will book the venue.")], "Book the venue", "Jon", "Jon"),
         ([(.others, "Jon should book the venue."), (.others, "Jon can't, he's away.")], "Book the venue", "Jon", nil),
-        (
-            [(.me, "Jon, could you book the venue?"), (.others, "Honestly, I'm buried until March.")],
-            "Book the venue", "Jon", nil
-        ),
         // Somebody else takes it.
         (
             [
@@ -222,10 +244,6 @@ import Testing
             [(.others, "We still need someone to call the bank."), (.me, "Leave it with me.")], "Call the bank", nil,
             "Me"
         ),
-        (
-            [(.me, "Jon, would you mind updating the wiki?"), (.others, "I'd rather not, I'm swamped.")],
-            "Update the wiki", "Jon", nil
-        ),
         // Two people asked at once, and one yes.
         (
             [(.others, "Cameron, can you send the deck and Jon, can you book the room?"), (.me, "Sure.")],
@@ -233,6 +251,15 @@ import Testing
         ),
         ([(.me, "You send the deck, Jon, and I'll book the room.")], "Book the room", "Jon", "Me"),
         ([(.me, "Jon said I should update the wiki.")], "Update the wiki", "Jon", nil),
+        (
+            [(.others, "Can you visit the factory on Tuesday?"), (.me, "Tuesday works.")], "Visit the factory", nil,
+            "Me"
+        ),
+        ([(.others, "Grace is sending the invoice on Monday.")], "Send the invoice", nil, "Grace"),
+        // One of two, or only hoped for.
+        ([(.me, "Either Grace or Omar will visit the factory.")], "Visit the factory", "Omar", nil),
+        ([(.me, "I doubt Grace will visit the factory.")], "Visit the factory", "Grace", nil),
+        ([(.me, "Last year Omar said Grace will visit the factory.")], "Visit the factory", "Grace", nil),
         // Nearby, spoken to, or only a recipient.
         (
             [(.me, "I asked Jon about the venue."), (.me, "Somebody needs to book the venue.")], "Book the venue",
@@ -328,6 +355,19 @@ import Testing
         ([(.me, "Jon liked the deck that Priya made.")], "Priya made the deck.", true),
         ([(.me, "The deck is for Jon and Priya wrote it.")], "Jon wrote the deck.", false),
         ([(.me, "I finished the deck."), (.others, "I booked the room.")], "Me booked the room.", false),
+        (
+            [(.others, "Grace and Omar argued about the price, and Omar won.")],
+            "Grace won the argument about the price.", false
+        ),
+        ([(.me, "Omar got the job that Grace wanted.")], "Grace got the job.", false),
+        ([(.others, "We pay Grace forty dollars an hour.")], "Grace pays forty dollars an hour.", false),
+        ([(.me, "I think Omar should leave the team.")], "Omar is leaving the team.", false),
+        (
+            [(.me, "Omar asked Grace to check the contract."), (.others, "She refused.")],
+            "Grace will check the contract.", false
+        ),
+        ([(.me, "The contract was signed by the client, not by Omar.")], "The contract was signed by Omar.", false),
+        ([(.me, "The contract was signed by Omar on Monday.")], "The contract was signed by Omar.", true),
         ([(.others, "The launch is set for March.")], "The launch is set for March.", true),
         ([(.others, "Kestrel quoted four dollars per unit.")], "Kestrel quoted four dollars per unit.", true),
     ]
@@ -400,6 +440,10 @@ import Testing
                 [(.me, "I'll send the budget."), (.others, "I'm on vacation by Friday, so hurry.")], "by Friday")
                 == (nil, nil))
         #expect(try await due([(.me, "I'll send the budget. I'm away by Friday.")], "by Friday") == (nil, nil))
+        #expect(
+            try await due(
+                [(.me, "I'll send the budget."), (.others, "The budget team closes on Friday.")], "on Friday")
+                == (nil, nil))
         #expect(
             try await due([(.me, "I'll send the budget."), (.others, "I need it by Friday.")], "by Friday")
                 == ("by Friday", "2026-12-18"))
