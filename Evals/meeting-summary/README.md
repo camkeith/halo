@@ -25,6 +25,51 @@ Reports go to `build/eval/summary-<set>-<model name>.json`: time, requests, toke
 
 The people and companies in these meetings are invented.
 
+## Larger models for summaries, 19 December 2026
+
+One run per set and model on an M4 Max with 48 GB, optimized build (`-O`), with the checks of `a451eec56`. The stored replies were then counted again with the checks of `9dc9a32f9`, without a model. The replay gave all 60 stored reports again with the old checks.
+
+| | Qwen4 4-bit | Qwen4 3-bit | Qwen3.5-4B | Qwen3.5-9B |
+|---|---|---|---|---|
+| Expected tasks | 69 of 81 | 75 of 81 | 71 of 81 | 65 of 81 |
+| `medium` and `long` together | 18 of 18 | 18 of 18 | 18 of 18 | 16 of 18 |
+| Suggestions, outside the key | 74, 3 | 76, 0 | 89, 15 | 73, 7 |
+| Suggestions that are no task | 0 | 0 | 12 | 4 |
+| Decoys | 0 | 0 | 1 | 1 |
+| Wrong owners, wrong days | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
+| Overview, decision and topic lines, false | 97, 0 | 80, 1 | 122, 12 | 118, 6 |
+| Meetings with an opening, of 15 | 3 to 13 | 4 to 14 | 12 to 13 | 10 |
+| Seconds, `medium` and `long` | 70, 118 | 82, 194 | 52, 100 | 106, 148 |
+| Peak memory of `HaloLLM` | 20 GB | 17 GB | 4 GB | 6.5 GB |
+
+Incomplete and not counted: Qwen3.6-35B-A3B has 5 of 15 sets on this engine, Qwen3.5-35B-A3B 2 of 15 on the one before.
+
+- All of these are practice sets, and the rules were tuned on the 4B and the 9B. A single run varies by a task or two.
+- The overview, decision and topic lines of the four models were mixed, read without the model's name by one agent, and matched to the models after the verdicts were fixed. The suggestions outside the key were read with the name known.
+- The recorded reviews judged whole openings, not their sentences. The low number of openings counts every sentence that no model reviewed as refused, the high one as approved. The line counts use the high one.
+- Both Qwen4 builds left out the line numbers on 35 (4-bit) and 83 (3-bit) lines. The app now asks for them again. No stored reply answers that, so their topics are a minimum and their times are a little too low.
+- The other work on the Mac was heavier during the Qwen4 runs, so the times are not a fair race. No run used a 32 GB Mac.
+
+### New runs with the code of `2546ac2af`
+
+One new run per set and model with the follow-up request for line numbers, openings cut into sentences and joined objects read. Same Mac and `-O` build. The lines of both models were mixed and read without the model's name.
+
+| | Qwen4 4-bit | Qwen3.5-9B |
+|---|---|---|
+| Expected tasks | 71 of 81 | 67 of 81 |
+| `medium` and `long` together | 18 of 18 | 16 of 18 |
+| Suggestions, that are no task | 75, 0 | 75, 3 |
+| Decoys | 0 | 1 |
+| Wrong owners, wrong days | 0, 0 | 0, 0 |
+| Overview, decision and topic lines, false | 130, 0 | 110, 5 |
+| Overstated or badly quoted | 4 | 5 |
+| Topics shown | 67 | 71 |
+| Meetings with an opening | 15 of 15 | 10 of 15 |
+| Seconds, `medium` and `long` | 102, 291 | 131, 203 |
+
+- Qwen4 left out the line numbers on 48 topics in 4 sets. All 48 came back with numbers after the follow-up request. In `long` 24 topics are shown, 5 before.
+- The follow-up requests cost about 69 s in `long`. One other request there wrote at 12 tokens a second instead of about 80, which cost about 60 s more. Other work ran on the Mac, so the times are provisional.
+
 ## Results with tasks kept out of the overview and topics, 19 December 2026
 
 The prompt and the checks keep tasks out of the overview and the topics (design D26). Same Mac and build as below, one run per set and model. "Before" is the table after this one.
