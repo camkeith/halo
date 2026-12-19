@@ -907,6 +907,7 @@ import Testing
         try await rig.click("day")
         try await rig.waitForTypedLine()
         let frame = try #require(rig.pickerWindow?.frame)
+        let field = try rig.point("day")
         #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, today, selected, has items" })
 
         rig.host.context = .fixed(now: D.date(2026, 12, 8, 0, 5), calendar: D.calendar)
@@ -914,7 +915,11 @@ import Testing
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Tuesday, December 8, today" } }
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Wednesday, December 9, has items" } }
         #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, selected, has items" })
-        #expect(rig.pickerWindow?.frame == frame)
+        // "Today" became a longer label, so the field's center moved; macOS 27.3 keeps the popover centered on it.
+        let moved = try #require(rig.pickerWindow?.frame)
+        let shift = try rig.point("day").x - field.x
+        #expect(moved.size == frame.size && moved.minY == frame.minY)
+        #expect(moved.minX == frame.minX || abs(moved.minX - frame.minX - shift) <= 1)
     }
 
     @Test func anOpenRangePickerRefreshesItsZoneAndRequestsMarksAfterPaging() async throws {

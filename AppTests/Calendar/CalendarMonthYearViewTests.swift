@@ -190,6 +190,8 @@ import Testing
         func clickButton(_ label: String) async throws {
             let rect = try await button(label).frame
             let point = window.convertPoint(fromScreen: NSPoint(x: rect.midX, y: screen.frame.maxY - rect.midY))
+            // Until a layout pass the scroll view's content takes no clicks (macOS 27.3), though AX lists it.
+            window.contentView?.layoutSubtreeIfNeeded()
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(
                     NSEvent.mouseEvent(
