@@ -291,11 +291,13 @@ Forget asks once and cannot be undone. The question holds everything that will h
 > Backups made before today still hold it, and restoring one brings it back.
 > This cannot be undone.
 
+When a dictation that spoke it is still being saved, the question says so next to the box: "This dictation is still being saved. Try again in a moment, or keep it and forget the rest. If this stays, reopen Halo." The box then starts unticked and cannot be ticked.
+
 A count appears only when it is not zero. The number of answers and the line about other facts follow the box. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere".
 
 **One transaction, so never half forgotten.** Everything that can refuse comes first, and then one commit erases:
 
-1. A recent dictation can still be in `dictation-journal.db`. If the box is ticked, it is moved into the library with `reconcileDictationJournals`, as `deleteDictation` does. That database uses secure delete and keeps no log after a commit. A dictation that cannot move yet refuses the Forget.
+1. A recent dictation can still be in `dictation-journal.db`. If the box is ticked, it is moved into the library with `reconcileDictationJournals`, as `deleteDictation` does. That database uses secure delete and keeps no log after a commit. A dictation that cannot move yet refuses the Forget with an error of its own (`stillSaving`), and the question names it (`savingDictationIDs`).
 2. One library transaction checks the question again and erases everything listed below. Until it commits nothing is forgotten, and Halo says "Not forgotten. Try again." Once it has, no reader can return the words, and Memory says "Forgotten".
 3. The store empties its log and removes the audio file, whose key went with the commit. If that fails it is logged without names and repeated at the next open or retention pass. It never keeps the library from opening. Until then Memory says "Forgotten. Halo is still removing the last traces from disk."
 
@@ -437,7 +439,7 @@ Each is its own OpenSpec change and starts only after this one ships.
 
 - **Repeated words** are found with the search index, which ignores case and punctuation. A sentence without spaces (Chinese, Japanese, Thai) is compared as it is written.
 - **"All the main words"** needs at least two main words. One alone, such as "tea", would name half the library.
-- **A dictation that the journal cannot hand over yet** refuses Forget before anything is written. It has to be asked again.
+- **A dictation that the journal cannot hand over yet** refuses Forget before anything is written, with `stillSaving`. This normally lasts a moment. When its end could not be written, it lasts until Halo is opened again. Forget without the box works.
 - **No half-forgotten state.** The first version marked the rows first and finished at the next open, over both databases. The review found ways in which that stayed unfinished, forgot more than the question had named, or kept the library from opening. Everything that can refuse now comes first, and one transaction erases. The price: a Forget that stopped before its commit must be asked again.
 - **Chats branched before v44** had no link to their original. The migration adds it only where it is proven: the chat is younger than its own first message, as only a branch is, and its messages repeat the words, the sent times and the order of an older chat from the first one on. Titles do not count, since a chat can be renamed. A message that only has the same text is not linked. Forget names it in "Also said in", and the owner decides.
 - **Words need a letter or a number.** Marks and emoji alone say nothing, and no search finds an answer that repeats them. Words with a NUL character are refused too, because a search stops there.
@@ -447,7 +449,7 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **A second memory from the same message** stays when the first is forgotten. Its message then reads "[forgotten]", so its history shows "You told Halo".
 - **A fact with words from outside, changed on the Save card,** has only the message as its source, so it goes when that chat is deleted.
 - **A chat that reaches the end of its keeping time** still hands its source to a copy that stays, or a later Forget could not find that copy.
-- **A fact from a dictation that just ended** is refused until the dictation is in the library (seconds), because the library decides what follows it.
+- **A fact from a dictation that just ended** is refused with the same error until the dictation is in the library (seconds), because the library decides what follows it.
 - **A redacted passage** also takes facts from that call whose exact passage is not known.
 
 ## Where the review was not followed to the letter

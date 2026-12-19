@@ -201,4 +201,7 @@ public enum MemoryError: Error, Equatable {
     case notFound
     /// Something changed since the owner was shown it: "This memory changed. Check it again."
     case changed
+    /// The dictation is still being saved, so the library cannot erase it or follow it yet. It normally takes a moment;
+    /// when its end could not be written, the next open does it.
+    case stillSaving
 }

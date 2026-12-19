@@ -247,7 +247,7 @@ import Testing
             try await store.save(words, from: origin)
             #expect(try await store.memories().first?.sources.map(\.isMissing) == [false])
         } else {
-            await #expect(throws: StoreError.conflict) { try await store.save(words, from: origin) }
+            await #expect(throws: MemoryError.stillSaving) { try await store.save(words, from: origin) }
         }
         await store.close()
     }

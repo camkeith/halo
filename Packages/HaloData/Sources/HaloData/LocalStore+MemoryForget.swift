@@ -44,6 +44,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public let answers: Int
     /// The dictations that spoke the request, which the owner can erase with it.
     public let dictationIDs: [String]
+    /// Those of them that are still being saved. Until that is done, Forget works only when they are kept.
+    public let savingDictationIDs: [String]
     public let withDictations: DictationLoss
     /// The owner's other items and messages that hold the same words, or all the main ones near each other.
     public let alsoIn: [Place]
@@ -85,6 +87,7 @@ extension LocalStore {
                     db, where: "expired_at IS NULL AND valid_to IS NULL AND memory_id != ?", [id])
                 return MemoryForgetQuestion(
                     memoryID: id, version: version, answers: scope.plan.answers, dictationIDs: scope.dictations,
+                    savingDictationIDs: journaled.sorted(),
                     withDictations: .init(
                         answers: scope.answersWithDictations,
                         memories: try MemoryStore.versions(
@@ -99,7 +102,8 @@ extension LocalStore {
     }
 
     /// Erases a memory and what Halo made from it, without Undo, in one transaction (add-agent-memory D6). When it
-    /// throws, nothing is forgotten: `changed` when it would erase anything else than the question showed.
+    /// throws, nothing is forgotten: `changed` when it would erase anything else than the question showed, and `stillSaving`
+    /// when a dictation to erase cannot leave the journal yet.
     ///
     /// False when the log or an audio file could not be cleaned yet. The words are gone from the library either way, and
     /// the next open or retention tries again.
@@ -112,7 +116,7 @@ extension LocalStore {
             // Everything that can refuse comes before the one commit.
             if eraseDictation { try await self.reconcileDictationJournals(ids: Set(question.dictationIDs)) }
             let journaled = try await self.journaledRequests(of: question.memoryID, version: question.version)
-            if eraseDictation, !journaled.isEmpty { throw StoreError.conflict }
+            if eraseDictation, !journaled.isEmpty { throw MemoryError.stillSaving }
             try self.afterForgetStep?(.prepared)
             let (report, paths) = try await self.write { db in
                 let scope = try ForgetScope(

@@ -37,6 +37,7 @@ extension LocalStore {
             // A fact follows its dictation through the library, so one that cannot leave the journal yet is refused.
             if case .taken(let item) = origin, item.kind == .dictation {
                 try await self.reconcileDictationJournals(ids: [item.id])
+                if try await self.isJournaled(item.id) { throw MemoryError.stillSaving }
             }
             return try await self.write { db in
                 let found = try MemoryStore.provenance(db, of: origin, words: words)

@@ -195,7 +195,7 @@ Forget SHALL erase in one transaction, after everything that can refuse. When it
 
 #### Scenario: A dictation that just ended
 - **WHEN** the owner forgets a memory with its dictation, and that dictation is still in the dictation journal
-- **THEN** it is erased there and in the library, or nothing is forgotten and Halo says so
+- **THEN** it is erased there and in the library, or nothing is forgotten and Halo says that this dictation is still being saved
 
 #### Scenario: A locked audio file
 - **WHEN** the audio file cannot be removed

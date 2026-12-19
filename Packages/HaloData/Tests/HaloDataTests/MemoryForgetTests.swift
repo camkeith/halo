@@ -260,13 +260,20 @@ import Testing
         let id = try await store.tell("Jon leads \(token)", dictation: dictation)
         let question = try await store.memoryForgetQuestion(id: id)
         #expect(question.dictationIDs == [dictation], "the owner can choose to keep it")
-        await #expect(throws: StoreError.conflict) { try await store.forgetMemory(question, eraseDictation: true) }
+        #expect(question.savingDictationIDs == [dictation])
+        // Asking again or a retention pass does not help.
+        try await store.runRetention(at: askEpoch)
+        await #expect(throws: MemoryError.stillSaving) { try await store.forgetMemory(question, eraseDictation: true) }
+        await #expect(throws: MemoryError.stillSaving) { try await store.forget(id) }
         #expect(try await store.memories().count == 1)
         #expect(try await store.search(.chat, query: token).count == 1)
+        let other = try await store.tell("Cameron leads Pier", dictation: dictation)
+        #expect(try await store.forget(other, eraseDictation: false), "without the box it works")
         await store.close()
         let reopened = fixture.store()
         try await reopened.openJournalFixture()
         #expect(try await reopened.memories().count == 1, "it has to be asked again")
+        #expect(try await reopened.memoryForgetQuestion(id: id).savingDictationIDs == [])
         #expect(try await reopened.forget(id))
         #expect(try await remains(of: token, reopened, fixture) == [])
         await reopened.close()
