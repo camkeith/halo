@@ -104,6 +104,13 @@ public struct MeetingSummaryWriter: Sendable {
             (line.kind == .overview || line.kind == .topic)
                 && (talk?.promisesWork(line.text) == true || tasks.contains { $0.isRestated(by: line.text) })
         }
+        // A model may say its opening again as a topic.
+        let opening = lines.filter { $0.kind == .overview }.map { MeetingSummaryWords.content($0.text) }
+        lines.removeAll { line in
+            let words = MeetingSummaryWords.content(line.text)
+            return line.kind == .topic
+                && opening.contains { 5 * words.intersection($0).count >= 4 * words.count }
+        }
         guard !lines.isEmpty else { throw MeetingSummaryFailure.nothingSupported }
         if Self.isEnglish(source) {
             for index in lines.indices { lines[index].text = MeetingSummaryWords.addressed(lines[index].text) }
@@ -200,7 +207,7 @@ public struct MeetingSummaryWriter: Sendable {
         let check = MeetingSummaryCheck(
             turns: turns, othersName: source.othersName, startedAt: source.startedAt,
             isEnglish: Self.isEnglish(source), calendar: source.calendar)
-        let written = reply.lines.filter { $0.kind == .overview }
+        let written = reply.lines.filter { $0.kind == .overview }.prefix(MeetingSummaryCheck.maximumOverviews)
         let openings = written.compactMap { line -> MeetingSummaryLineDraft? in
             guard let cited = notes.citations(for: line) else { return nil }
             let segments = Set(cited.flatMap { lines[$0].segmentIDs })

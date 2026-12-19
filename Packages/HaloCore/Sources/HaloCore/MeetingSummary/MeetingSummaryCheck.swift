@@ -11,6 +11,7 @@ struct MeetingSummaryCheck {
     /// How far from the model's citation a better one is looked for.
     private static let reach = 4
     /// Per part of the transcript.
+    static let maximumOverviews = 3
     static let maximumDecisions = 5
     static let maximumTopics = 8
     static let maximumActions = 10
@@ -58,7 +59,8 @@ struct MeetingSummaryCheck {
         var kept: [MeetingSummaryLineDraft] = []
         var dropped = 0
         let limits: [MeetingSummaryLineKind: Int] = [
-            .decision: Self.maximumDecisions, .topic: Self.maximumTopics, .action: Self.maximumActions,
+            .overview: Self.maximumOverviews, .decision: Self.maximumDecisions, .topic: Self.maximumTopics,
+            .action: Self.maximumActions,
         ]
         for line in reply.lines {
             if let limit = limits[line.kind], kept.count(where: { $0.kind == line.kind }) >= limit { continue }

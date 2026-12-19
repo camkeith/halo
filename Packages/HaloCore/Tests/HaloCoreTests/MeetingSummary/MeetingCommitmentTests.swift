@@ -534,9 +534,27 @@ import Testing
             ] { #expect(try await !kept(kind, text, ref), "\(kind) \(text)") }
         }
         #expect(try await kept("decision", "We will fix the fence too.", 7))
+        let task = MeetingSummaryLineDraft(
+            kind: .action, text: "Send the shortlist", owner: "Dana", duePhrase: "by Thursday morning", segmentIDs: [])
+        #expect(task.isRestated(by: "The shortlist will be sent by Thursday morning."))
+        #expect(!task.isRestated(by: "The shortlist has five strong people for two support roles."))
         let commitments = MeetingCommitments(turns: [], othersName: "Priya")
         #expect(!commitments.promisesWork("Priya will be away on Friday."))
         #expect(commitments.promisesWork("The assistant Priya will drop off the samples."))
+    }
+
+    /// The opening is short, and the topics do not say it again.
+    @Test func aTopicDoesNotRepeatTheOpening() async throws {
+        let talk: Talk = [
+            (.others, "The last delivery had two torn bags."), (.others, "The discount is seven percent."),
+            (.others, "A new rye bread from Oregon is available."), (.others, "The earliest delivery is at seven."),
+        ]
+        let lines = talk.indices.flatMap { index in
+            ["overview", "topic"].map { line($0, talk[index].1, [index + 1]) }
+        }
+        let kept = try await write(talk, lines.joined(separator: "\n"))
+        #expect(kept.filter { $0.kind == .overview }.map(\.text) == talk.prefix(3).map(\.1))
+        #expect(kept.filter { $0.kind == .topic }.map(\.text) == [talk[3].1])
     }
 
     /// A model may forget the line numbers of a task. Who took it on shows where it was said; nothing else is looked up.

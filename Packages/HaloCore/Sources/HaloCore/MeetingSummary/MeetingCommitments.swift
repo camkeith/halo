@@ -890,12 +890,15 @@ extension MeetingCommitments {
 }
 
 extension MeetingSummaryLineDraft {
-    /// Most of the line is this task: its verb, its thing and who does it. "The bill doubled because of a leak" has
-    /// more to say than "Fix the leak".
+    /// Most of the line is this task: its verb, its thing and who does it, or "will be" and when. "The bill doubled
+    /// because of a leak" has more to say than "Fix the leak".
     func isRestated(by line: String) -> Bool {
+        let isPassive = line.lowercased().contains(/\b(will|must|needs to|has to) be\b/)
         let words = MeetingSummaryWords.content(line)
-        let shared = words.intersection(MeetingSummaryWords.content(text + " " + (owner ?? "")))
+        let task = [text, owner, isPassive ? duePhrase : nil].compactMap(\.self).joined(separator: " ")
+        let shared = words.intersection(MeetingSummaryWords.content(task))
         let verb = MeetingSummaryWords.tokens(text).first.flatMap(MeetingSummaryWords.stem)
-        return shared.count > 1 && 5 * shared.count >= 3 * words.count && verb.map(shared.contains) != false
+        return shared.count > 1 && 5 * shared.count >= 3 * words.count
+            && (isPassive || verb.map(shared.contains) != false)
     }
 }
