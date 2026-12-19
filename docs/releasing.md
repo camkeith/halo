@@ -6,7 +6,7 @@ Debug builds are signed with the local identity once `make dev-signing` has run;
 
 For local signature QA, run the Release build and smoke checks first, then run `Scripts/release-local.sh --sign-only <Halo.app> <new output directory>` with `TEAM_ID` and `SIGN_IDENTITY`. The command checks the app and both XPC services, including the Release entitlements, and reports the signed app’s fingerprint. The full DMG command also requires `NOTARY_PROFILE`.
 
-Create a GitHub Release for each release tag. Prepare the release notes in a draft while qualification runs. After the release pull request from `develop` lands on `main`, check that the README and [What Halo does](features.md) describe the qualified build and its download. Tag that `main` commit with `v<version>` and attach the signed and notarized DMG to the matching draft.
+Create a GitHub Release for each release tag. Write the release notes in `docs/releases/<version>.md` while qualification runs ([0.0.2](releases/0.0.2.md)), settle every `PENDING` comment in them, and paste them into the draft without the `#` title, which is the release’s own. After the release pull request from `develop` lands on `main`, check that the README and [What Halo does](features.md) describe the qualified build and its download. Tag that `main` commit with `v<version>` and attach the signed and notarized DMG to the matching draft.
 
 For a direct release, record the clean `main` commit before building. Keep the notarization receipts and the DMG SHA-256. Confirm the mounted app's version and build number, then verify that the release tag resolves to the recorded commit. After upload, download the release asset and compare its SHA-256 with the verified local DMG. Verify a clean install before publishing the draft.
 
