@@ -291,7 +291,7 @@ extension LocalStore: MeetingPageStore {}
         case .play(let anchor): play(from: anchor)
         case .exportMarkdown: await export(.markdown, in: summaries.window())
         case .exportPDF: await export(.pdf, in: summaries.window())
-        case .edit, .setOwner, .setDueDay, .setStatus, .remove: await summaries.editor.apply(action)
+        case .edit, .setOwner, .setDueDay, .setStatus, .remove, .add, .dismiss: await summaries.editor.apply(action)
         }
     }
 

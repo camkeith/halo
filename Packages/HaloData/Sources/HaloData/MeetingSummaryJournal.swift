@@ -7,12 +7,14 @@ import HaloCore
 enum MeetingSummaryJournal {
     static let lineKind = "summaryLine"
     static let versionKind = "meetingSummary"
+    private static let suggested = ActionItemStatus.suggested.rawValue
     private static let lineFields: Set<String> = ["text", "owner", "due_phrase", "due_day", "status", "removed"]
 
     static func edit(
         _ db: Database, line id: String, changes: [(field: String, value: String?)], key: String, createdAt: String
     ) throws -> String? {
         let meeting = try owner(db, line: id)
+        let isSuggestion = try lineValue(db, id: id, field: "status") == suggested
         var written: [(field: String, before: String?, after: String?)] = []
         for (field, value) in changes {
             let current = try lineValue(db, id: id, field: field)
@@ -21,9 +23,16 @@ enum MeetingSummaryJournal {
             written.append((field, current, value))
         }
         guard !written.isEmpty else { return nil }
+        // Changing a suggestion is taking it on, so one Undo takes back both.
+        if isSuggestion, !written.contains(where: { $0.field == "status" }) {
+            try write(db, line: id, field: "status", value: ActionItemStatus.open.rawValue)
+            written.append(("status", suggested, ActionItemStatus.open.rawValue))
+        }
         try db.execute(sql: "UPDATE meeting_summary_line SET touched=1 WHERE id=?", arguments: [id])
+        let isAdded = isSuggestion && written.last?.after != ActionItemStatus.dismissed.rawValue
         return try insert(
-            db, meeting: meeting, key: key, createdAt: createdAt, kind: lineKind, object: id, fields: written)
+            db, meeting: meeting, key: isAdded ? "meeting.addAction" : key, createdAt: createdAt, kind: lineKind,
+            object: id, fields: written)
     }
 
     /// Makes `version` current and returns the change set, or nil when the meeting had no summary to go back to.
@@ -96,14 +105,18 @@ enum MeetingSummaryJournal {
         return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: recorded)
     }
 
-    /// Action items the person touched belong to the meeting, not to a version: they move to the version that becomes
-    /// current, and the copies written there give way to them.
+    /// Action items the person added or dismissed belong to the meeting, not to a version: they move to the version that
+    /// becomes current, and the suggestions written there give way to them. One that became a suggestion again goes
+    /// along only to the version it was written in, or where a copy already gave way to it.
     private static func makeCurrent(_ db: Database, meeting: String, version: String, previous: String?) throws {
         if let previous {
             try db.execute(sql: "UPDATE meeting_summary SET is_current=0 WHERE id=?", arguments: [previous])
             try db.execute(
-                sql: "UPDATE meeting_summary_line SET summary_id=? WHERE summary_id=? AND kind='action' AND touched=1",
-                arguments: [version, previous])
+                sql: """
+                    UPDATE meeting_summary_line AS l SET summary_id=?1 WHERE summary_id=?2 AND kind='action' AND (
+                      status<>'suggested' OR written_in=?1 OR EXISTS (
+                        SELECT 1 FROM meeting_summary_line WHERE summary_id=?1 AND replaced_by=l.id))
+                    """, arguments: [version, previous])
             try hideCopies(db, version: version)
         }
         try db.execute(
@@ -114,11 +127,13 @@ enum MeetingSummaryJournal {
     private struct Action {
         let id: String
         let texts: [String]
+        let isDismissed: Bool
         let spans: [(track: String, start: Int, end: Int)]
 
         init(_ db: Database, _ row: Row) throws {
             id = row["id"]
             texts = [row["text"], row["machine_text"]]
+            isDismissed = row["status"] == ActionItemStatus.dismissed.rawValue
             spans = try Row.fetchAll(
                 db,
                 sql: """
@@ -134,31 +149,31 @@ enum MeetingSummaryJournal {
             }
             return texts.compactMap {
                 MeetingTaskText.similarity($0, other.texts[1], sameMoment: sameMoment)
-            }.max()
+            }.max() ?? (isDismissed && sameMoment ? MeetingTaskText.overlap(texts[1], other.texts[1]) : nil)
         }
     }
 
-    /// Each touched action from another version hides at most one untouched copy of itself here, the most alike first.
+    /// Each action decided in another version hides at most one suggestion of itself here, the most alike first.
     /// A line stays hidden: what it gave way to always moves back with the current version.
     private static func hideCopies(_ db: Database, version: String) throws {
-        let touched = try Row.fetchAll(
+        let decided = try Row.fetchAll(
             db,
             sql: """
-                SELECT id,text,machine_text FROM meeting_summary_line l
-                WHERE summary_id=?1 AND kind='action' AND touched=1 AND written_in<>?1 AND NOT EXISTS (
+                SELECT id,text,machine_text,status FROM meeting_summary_line l
+                WHERE summary_id=?1 AND kind='action' AND status<>'suggested' AND written_in<>?1 AND NOT EXISTS (
                   SELECT 1 FROM meeting_summary_line WHERE summary_id=?1 AND replaced_by=l.id)
                 ORDER BY position,rowid
                 """, arguments: [version]
         ).map { try Action(db, $0) }
-        guard !touched.isEmpty else { return }
+        guard !decided.isEmpty else { return }
         let copies = try Row.fetchAll(
             db,
             sql: """
-                SELECT id,text,machine_text FROM meeting_summary_line
-                WHERE summary_id=? AND kind='action' AND touched=0 AND replaced_by IS NULL ORDER BY position,rowid
+                SELECT id,text,machine_text,status FROM meeting_summary_line
+                WHERE summary_id=? AND kind='action' AND status='suggested' AND replaced_by IS NULL ORDER BY position,rowid
                 """, arguments: [version]
         ).map { try Action(db, $0) }
-        var pairs = touched.flatMap { item in
+        var pairs = decided.flatMap { item in
             copies.compactMap { copy in item.likeness(copy).map { (item: item.id, copy: copy.id, likeness: $0) } }
         }
         while let best = pairs.max(by: { $0.likeness < $1.likeness }) {

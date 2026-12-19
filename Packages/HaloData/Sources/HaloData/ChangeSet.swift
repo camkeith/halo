@@ -1565,6 +1565,8 @@ public enum ChangeMessage {
         case "meeting.actionOwner": "Changed who has an action item"
         case "meeting.actionDue": "Changed when an action item is due"
         case "meeting.actionStatus": "Changed an action item's status"
+        case "meeting.addAction": "Added a suggested action item"
+        case "meeting.dismissAction": "Dismissed a suggested action item"
         case "meeting.summaryUndone": "Undid a meeting summary change"
         case "added-word": "Added a word"
         case "edited-word": "Edited a word"

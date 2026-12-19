@@ -106,6 +106,10 @@ public enum MeetingSummaryAction: Equatable, Sendable {
     case setDueDay(id: String, String?)
     case setStatus(id: String, MeetingActionStatus)
     case remove(id: String)
+    /// Takes suggestions on as action items.
+    case add(ids: [String])
+    /// Turns a suggestion down.
+    case dismiss(id: String)
     case play(MeetingSummaryAnchor)
     case exportMarkdown
     case exportPDF
@@ -179,17 +183,21 @@ public struct MeetingSummaryViewState: Equatable, Sendable {
     public struct Content: Equatable, Sendable {
         public var overview: [MeetingSummaryLineState]
         public var decisions: [MeetingSummaryLineState]
+        /// What the person added.
         public var actions: [MeetingActionState]
+        /// What Halo found and nobody has added or dismissed. Exports leave these out.
+        public var suggestions: [MeetingActionState]
         public var topics: [Topic]
         public var hallmark: String
 
         public init(
             overview: [MeetingSummaryLineState], decisions: [MeetingSummaryLineState], actions: [MeetingActionState],
-            topics: [Topic], hallmark: String
+            suggestions: [MeetingActionState] = [], topics: [Topic], hallmark: String
         ) {
             self.overview = overview
             self.decisions = decisions
             self.actions = actions
+            self.suggestions = suggestions
             self.topics = topics
             self.hallmark = hallmark
         }
@@ -221,7 +229,9 @@ public struct MeetingSummaryViewState: Equatable, Sendable {
 
     public static let citationUnavailable = "The transcript changed here, so Halo can't show the words behind this."
     public static let noDecisions = "Halo found no decisions."
-    public static let noActions = "Halo found no action items."
+    public static let noActions = "No action items."
+    public static let suggestionsCaution =
+        "Halo can miss or misread tasks. Check the words, then add the ones you want to keep."
 
     /// "on this Mac · Qwen3.5-9B · 12.4 s · 14:02".
     public static func hallmark(

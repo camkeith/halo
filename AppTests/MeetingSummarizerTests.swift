@@ -113,8 +113,8 @@ import Testing
         #expect(rig.service.activations.isEmpty && rig.summarizer.activities[id] == .queued)
         rig.recording.on = false
         await rig.summarizer.settle()
-        // Refused for memory, then selected to write, then selected again to review the lines.
-        #expect(rig.service.activations.count == 3)
+        // Refused for memory, then selected to write, to review the lines and to review the tasks.
+        #expect(rig.service.activations.count == 4)
         #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
     }
 
@@ -238,9 +238,13 @@ import Testing
         let id = try await rig.meeting()
         rig.summarizer.summarize(id, template: .general)
         await rig.summarizer.settle()
+        // Each click is its own step, as it is in the app's event loop.
         let manager = UndoManager()
+        manager.groupsByEvent = false
         let editor = MeetingSummaryEditor(store: store, undoManager: { manager })
-        let action = try #require(try await store.actionItems().first)
+        let action = try #require(try await store.meetingSummary(meetingID: id)?.lines.first { $0.kind == .action })
+        await editor.apply(.add(ids: [action.id]))
+        #expect(manager.undoActionName == "Add Action Item")
         await editor.apply(.setStatus(id: action.id, .done))
         #expect(try await store.meetingSummary(meetingID: id)?.lines.first { $0.id == action.id }?.status == .done)
         #expect(manager.undoActionName == "Complete Action Item")
@@ -259,6 +263,48 @@ import Testing
         manager.undo()
         try await wait(.open)
         #expect(try await store.actionItems().count == 1)
+    }
+
+    @Test func oneUndoTakesBackAddAllAndADismissal() async throws {
+        let rig = try await Rig([])
+        let store = rig.temporary.store
+        let id = try await rig.meeting()
+        let input = try #require(try await store.meetingSummaryInput(id: id))
+        let cited = input.segments[0].id
+        try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: ["Send the budget", "Book the venue"].map {
+                    .init(kind: .action, text: $0, segmentIDs: [cited])
+                }), for: input, at: Self.date)
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        let editor = MeetingSummaryEditor(store: store, undoManager: { manager })
+        func content() async throws -> MeetingSummaryViewState.Content {
+            MeetingSummaryMapping.content(
+                try #require(try await store.meetingSummary(meetingID: id)), othersName: "Others", timeZone: .gmt,
+                locale: Locale(identifier: "en_US"))
+        }
+        func wait(added: Int, suggested: Int) async throws {
+            for _ in 0..<500 {
+                let shown = try await content()
+                if shown.actions.count == added, shown.suggestions.count == suggested { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("never \(added) added and \(suggested) suggested")
+        }
+        try await wait(added: 0, suggested: 2)
+        await editor.apply(.add(ids: try await content().suggestions.map(\.id)))
+        try await wait(added: 2, suggested: 0)
+        #expect(manager.undoActionName == "Add All")
+        manager.undo()
+        try await wait(added: 0, suggested: 2)
+        #expect(!manager.canUndo)
+        await editor.apply(.dismiss(id: try #require(try await content().suggestions.first).id))
+        try await wait(added: 0, suggested: 1)
+        manager.undo()
+        try await wait(added: 0, suggested: 2)
+        #expect(try await store.actionItems().isEmpty)
     }
 
     // MARK: What the page says
@@ -304,9 +350,20 @@ import Testing
                 echoModel: { .downloaded }, downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {}))
         await page.refresh()
         let state = try #require(page.state)
-        let record = try #require(try await rig.temporary.store.meetingSummary(meetingID: id))
-        let content = MeetingSummaryMapping.content(
-            record, othersName: "Others", timeZone: .gmt, locale: Locale(identifier: "en_US"))
+        func written() async throws -> MeetingSummaryViewState.Content {
+            let record = try #require(try await rig.temporary.store.meetingSummary(meetingID: id))
+            return MeetingSummaryMapping.content(
+                record, othersName: "Others", timeZone: .gmt, locale: Locale(identifier: "en_US"))
+        }
+        // A suggestion nobody added is in neither file.
+        let suggested = try await written()
+        #expect(suggested.suggestions.count == 1 && suggested.actions.isEmpty)
+        #expect(!MeetingExport.markdown(state, summary: suggested).contains("- [ ]"))
+        let early = try #require(MeetingExport.pdf(state, summary: suggested))
+        #expect(try #require(PDFDocument(data: early)?.string).contains("Action items") == false)
+        _ = try await rig.temporary.store.editMeetingSummaryLine(
+            id: suggested.suggestions[0].id, .status(.open), at: Self.date)
+        let content = try await written()
         let text = MeetingExport.markdown(state, summary: content)
         #expect(text.hasPrefix("# Planning\n"))
         #expect(text.contains("- [ ] Send the budget to the team (Me) [0:06](#^t-"))

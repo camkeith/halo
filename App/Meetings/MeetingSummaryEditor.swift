@@ -30,26 +30,34 @@ extension LocalStore: MeetingSummaryEditing {}
 
     /// Writes an edit; false when `action` is not one.
     @discardableResult func apply(_ action: MeetingSummaryAction) async -> Bool {
-        let (line, edit, name): (String, MeetingSummaryEdit, String)
+        let (lines, edit, name): ([String], MeetingSummaryEdit, String)
         switch action {
-        case .edit(let id, let text): (line, edit, name) = (id, .text(text), "Edit Summary")
-        case .setOwner(let id, let owner): (line, edit, name) = (id, .owner(owner), "Change Owner")
-        case .setDueDay(let id, let day): (line, edit, name) = (id, .dueDay(day), "Change Due Date")
+        case .edit(let id, let text): (lines, edit, name) = ([id], .text(text), "Edit Summary")
+        case .setOwner(let id, let owner): (lines, edit, name) = ([id], .owner(owner), "Change Owner")
+        case .setDueDay(let id, let day): (lines, edit, name) = ([id], .dueDay(day), "Change Due Date")
         case .setStatus(let id, let status):
-            (line, edit, name) = (
-                id, .status(ActionItemStatus(rawValue: status.rawValue) ?? .open),
+            (lines, edit, name) = (
+                [id], .status(ActionItemStatus(rawValue: status.rawValue) ?? .open),
                 status == .done ? "Complete Action Item" : "Change Status"
             )
-        case .remove(let id): (line, edit, name) = (id, .remove, "Remove Summary Line")
+        case .remove(let id): (lines, edit, name) = ([id], .remove, "Remove Summary Line")
+        case .add(let ids): (lines, edit, name) = (ids, .status(.open), ids.count == 1 ? "Add Action Item" : "Add All")
+        case .dismiss(let id): (lines, edit, name) = ([id], .status(.dismissed), "Dismiss Suggestion")
         case .summarize, .cancel, .openModels, .play, .exportMarkdown, .exportPDF: return false
         }
+        var sets: [String] = []
         do {
-            if let set = try await store.editMeetingSummaryLine(id: line, edit, at: now()) {
-                registerUndo(set, name: name)
+            for line in lines {
+                if let set = try await store.editMeetingSummaryLine(id: line, edit, at: now()) { sets.append(set) }
             }
         } catch {
             HaloLog.app.notice("meeting summary edit failed")
         }
+        guard !sets.isEmpty else { return true }
+        // One Undo takes back everything one click did.
+        undoManager()?.beginUndoGrouping()
+        for set in sets { registerUndo(set, name: name) }
+        undoManager()?.endUndoGrouping()
         return true
     }
 

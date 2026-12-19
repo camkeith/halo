@@ -88,10 +88,28 @@ struct MeetingSummaryView: View {
                 }
             }
         }
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            heading("Action items")
-            if content.actions.isEmpty { nothing(MeetingSummaryViewState.noActions) }
-            ForEach(content.actions) { MeetingActionRow(action: $0, perform: perform, cite: cite) }
+        if !content.actions.isEmpty || content.suggestions.isEmpty {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                heading("Action items")
+                if content.actions.isEmpty { nothing(MeetingSummaryViewState.noActions) }
+                ForEach(content.actions) { MeetingActionRow(action: $0, perform: perform, cite: cite) }
+            }
+        }
+        if !content.suggestions.isEmpty {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                    heading("Suggested action items")
+                    Spacer(minLength: HaloTokens.Spacing.sm)
+                    if content.suggestions.count > 1 {
+                        Button("Add All") { perform(.add(ids: content.suggestions.map(\.id))) }
+                            .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                            .accessibilityLabel("Add all suggested action items")
+                    }
+                }
+                nothing(MeetingSummaryViewState.suggestionsCaution)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(content.suggestions) { MeetingSuggestionRow(action: $0, perform: perform, cite: cite) }
+            }
         }
         ForEach(content.topics) { topic in
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
@@ -128,6 +146,8 @@ struct MeetingSummaryView: View {
 struct MeetingSummaryLineView: View {
     let line: MeetingSummaryLineState
     var dimmed = false
+    /// False where the moments are listed with their words.
+    var showsAnchors = true
     let perform: @MainActor @Sendable (MeetingSummaryAction) -> Void
     let cite: @MainActor (MeetingSummaryAnchor) -> Void
     @State private var draft = ""
@@ -152,19 +172,7 @@ struct MeetingSummaryLineView: View {
                 .accessibilityLabel(line.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: HaloTokens.Spacing.sm) {
-                ForEach(line.anchors) { anchor in
-                    Button(anchor.time) { cite(anchor) }
-                        .buttonStyle(.plain)
-                        .haloTextStyle(HaloTokens.Typography.monoMeta)
-                        .foregroundStyle(
-                            anchor.isAvailable ? HaloTokens.Color.goldInk.color : HaloTokens.Color.ink3.color
-                        )
-                        .strikethrough(!anchor.isAvailable)
-                        .monospacedDigit()
-                        .disabled(!anchor.isAvailable)
-                        .help(anchor.help)
-                        .accessibilityLabel(anchor.accessibilityLabel)
-                }
+                ForEach(showsAnchors ? line.anchors : []) { MeetingAnchorButton(anchor: $0, cite: cite) }
             }
             .fixedSize()
         }
@@ -180,15 +188,75 @@ struct MeetingSummaryLineView: View {
     }
 }
 
-/// One action item: its checkbox, words, owner, date and citations. Shared by the Summary tab and Action items, so
-/// both show and change the same thing.
-struct MeetingActionRow: View {
-    private enum Editor { case owner, due }
+/// The moment a line came from: it plays there and shows the words.
+private struct MeetingAnchorButton: View {
+    let anchor: MeetingSummaryAnchor
+    let cite: @MainActor (MeetingSummaryAnchor) -> Void
 
+    var body: some View {
+        Button(anchor.time) { cite(anchor) }
+            .buttonStyle(.plain)
+            .haloTextStyle(HaloTokens.Typography.monoMeta)
+            .foregroundStyle(anchor.isAvailable ? HaloTokens.Color.goldInk.color : HaloTokens.Color.ink3.color)
+            .strikethrough(!anchor.isAvailable)
+            .monospacedDigit()
+            .disabled(!anchor.isAvailable)
+            .help(anchor.help)
+            .accessibilityLabel(anchor.accessibilityLabel)
+    }
+}
+
+/// A task Halo found: its words, who and when if that was said, and the lines it came from, so the person can judge it
+/// without leaving the page. Add takes it on, and so does changing it.
+private struct MeetingSuggestionRow: View {
     let action: MeetingActionState
     let perform: @MainActor @Sendable (MeetingSummaryAction) -> Void
     let cite: @MainActor (MeetingSummaryAnchor) -> Void
-    @State private var editor: Editor?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                MeetingSummaryLineView(line: action.line, showsAnchors: false, perform: perform, cite: cite)
+                MeetingActionChips(action: action, showsEmpty: false, perform: perform)
+                ForEach(action.line.anchors) { anchor in
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                        MeetingAnchorButton(anchor: anchor, cite: cite)
+                        Text(anchor.help)
+                            .haloTextStyle(HaloTokens.Typography.caption)
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            // The button beside it already reads these words.
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            Button("Add") { perform(.add(ids: [action.id])) }
+                .accessibilityLabel("Add, \(action.line.text)")
+            Button("Dismiss") { perform(.dismiss(id: action.id)) }
+                .accessibilityLabel("Dismiss, \(action.line.text)")
+        }
+        .buttonStyle(HaloButtonStyle(.plain, size: .small))
+        .padding(.horizontal, HaloTokens.Spacing.sm)
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .background(
+            HaloTokens.Color.sidebarSelection.color.opacity(hovering ? AskWash.hover : 0),
+            in: RoundedRectangle(cornerRadius: HaloTokens.Radius.lg)
+        )
+        // The words line up with the page's other text; the fill reaches past them.
+        .padding(.horizontal, -HaloTokens.Spacing.sm)
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// One action item: its checkbox, words, owner, date and citations. Shared by the Summary tab and Action items, so
+/// both show and change the same thing.
+struct MeetingActionRow: View {
+    let action: MeetingActionState
+    let perform: @MainActor @Sendable (MeetingSummaryAction) -> Void
+    let cite: @MainActor (MeetingSummaryAnchor) -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
@@ -204,8 +272,40 @@ struct MeetingActionRow: View {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                 MeetingSummaryLineView(
                     line: action.line, dimmed: action.status == .done, perform: perform, cite: cite)
-                FlowRow(spacing: HaloTokens.Spacing.xs) {
-                    if action.status == .waiting { Chip(title: MeetingActionStatus.waiting.title, isSet: true) }
+                MeetingActionChips(action: action, showsEmpty: true, perform: perform)
+            }
+        }
+        .contextMenu {
+            Picker(
+                "Status",
+                selection: Binding(
+                    get: { action.status }, set: { perform(.setStatus(id: action.id, $0)) })
+            ) {
+                ForEach(MeetingActionStatus.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("Remove") { perform(.remove(id: action.id)) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Who has an action item and when it is due, each with its editor.
+private struct MeetingActionChips: View {
+    private enum Editor { case owner, due }
+
+    let action: MeetingActionState
+    /// "No owner" and "No date" too.
+    let showsEmpty: Bool
+    let perform: @MainActor @Sendable (MeetingSummaryAction) -> Void
+    @State private var editor: Editor?
+
+    var body: some View {
+        if showsEmpty || action.owner != nil || action.dueLabel() != nil {
+            FlowRow(spacing: HaloTokens.Spacing.xs) {
+                if action.status == .waiting { Chip(title: MeetingActionStatus.waiting.title, isSet: true) }
+                if showsEmpty || action.owner != nil {
                     Button {
                         editor = .owner
                     } label: {
@@ -218,6 +318,8 @@ struct MeetingActionRow: View {
                             perform(.setOwner(id: action.id, owner))
                         }
                     }
+                }
+                if showsEmpty || action.dueLabel() != nil {
                     Button {
                         editor = .due
                     } label: {
@@ -234,22 +336,9 @@ struct MeetingActionRow: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
             }
+            .buttonStyle(.plain)
         }
-        .contextMenu {
-            Picker(
-                "Status",
-                selection: Binding(
-                    get: { action.status }, set: { perform(.setStatus(id: action.id, $0)) })
-            ) {
-                ForEach(MeetingActionStatus.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.inline)
-            Divider()
-            Button("Remove") { perform(.remove(id: action.id)) }
-        }
-        .accessibilityElement(children: .contain)
     }
 
     private func shows(_ which: Editor) -> Binding<Bool> {

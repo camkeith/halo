@@ -1,7 +1,10 @@
 import Foundation
 import HaloCore
 
+/// A task the model found is `suggested`, and an action item only once the person adds it.
 public enum ActionItemStatus: String, Sendable, Equatable, CaseIterable {
+    case suggested
+    case dismissed
     case open
     case waiting
     case done
@@ -62,7 +65,7 @@ public struct MeetingSummaryRecord: Equatable, Sendable, Identifiable {
     public let lines: [MeetingSummaryLine]
 }
 
-/// One action item of a current summary, with the meeting it came from.
+/// One added action item of a current summary, with the meeting it came from.
 public struct ActionItemRecord: Equatable, Sendable, Identifiable {
     public var id: String { line.id }
     public let meetingID: String

@@ -38,7 +38,7 @@
   Summary and Transcript tabs ship with light and dark snapshots. Open: the Notes tab, split editor and embeds (D8), and spoken VoiceOver.
 - [ ] 3.2 Bind Board checkboxes to action IDs and publish tainted graph evidence. Test both edit directions, Undo, conflicts and third-party suggestions.
 
-  The Action items section and the meeting page edit one record in both directions with one Undo stack (D9). Open: graph relations (D11) and third-party suggestions.
+  The Action items section and the meeting page edit one record in both directions with one Undo stack (D9). Tasks are suggestions until the person adds them (D23). Open: graph relations (D11) and third-party suggestions.
 - [x] 3.3 Export Markdown and PDF. Verify Vault links round-trip and timestamps render. Document supported exports and exclusions.
 
   Markdown and PDF carry the summary, decisions, action items and the transcript with its timestamps. In Markdown every transcript line ends in a block ID and each citation links to it (`MeetingSummarizerTests.exportsKeepCitationsAndNeverRunSpokenMarkup`). Links from a note to a meeting need embeds (3.1).

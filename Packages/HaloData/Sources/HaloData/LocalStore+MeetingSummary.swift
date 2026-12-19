@@ -74,15 +74,16 @@ extension LocalStore {
                     try Self.insertSummaryLine(
                         db, line, version: version, meeting: meeting, position: position, taint: taint)
                 }
+                let replaced = try MeetingSummaryJournal.currentVersion(db, meeting: meeting)
                 let set = try MeetingSummaryJournal.activate(
                     db, meeting: meeting, version: version, createdAt: stamp)
                 try db.execute(
                     sql: """
-                        DELETE FROM meeting_summary WHERE meeting_id=?1 AND is_current=0 AND id NOT IN (
+                        DELETE FROM meeting_summary WHERE meeting_id=?1 AND is_current=0 AND id IS NOT ?3 AND id NOT IN (
                           SELECT id FROM meeting_summary WHERE meeting_id=?1 ORDER BY is_current DESC,rowid DESC LIMIT ?2)
                           AND NOT EXISTS (
                             SELECT 1 FROM meeting_summary_line l WHERE l.summary_id=meeting_summary.id AND l.touched=1)
-                        """, arguments: [meeting, Self.keptSummaryVersions])
+                        """, arguments: [meeting, Self.keptSummaryVersions, replaced])
                 return set
             }
         }
@@ -129,7 +130,7 @@ extension LocalStore {
                 """,
             arguments: [
                 id, version, line.kind.rawValue, line.heading, position, line.text, line.text, line.owner,
-                line.duePhrase, line.dueDay, line.kind == .action ? ActionItemStatus.open.rawValue : nil,
+                line.duePhrase, line.dueDay, line.kind == .action ? ActionItemStatus.suggested.rawValue : nil,
                 taint.rawValue, version,
             ])
         var ordinal = 0
@@ -142,7 +143,7 @@ extension LocalStore {
         }
     }
 
-    /// Changes one line through the journal. Nil when nothing changed.
+    /// Changes one line through the journal. Nil when nothing changed. Any change to a suggestion adds it.
     @discardableResult
     public func editMeetingSummaryLine(id: String, _ edit: MeetingSummaryEdit, at time: Date) async throws -> String? {
         let key: String
@@ -159,7 +160,9 @@ extension LocalStore {
             // The spoken phrase no longer describes a day the person chose or cleared.
             (key, changes) = ("meeting.actionDue", [("due_day", day), ("due_phrase", nil)])
         case .status(let status):
-            (key, changes) = ("meeting.actionStatus", [("status", status.rawValue)])
+            (key, changes) = (
+                status == .dismissed ? "meeting.dismissAction" : "meeting.actionStatus", [("status", status.rawValue)]
+            )
         case .remove:
             (key, changes) = ("meeting.removeSummaryLine", [("removed", "1")])
         }
@@ -181,7 +184,7 @@ extension LocalStore {
         try observeLibrary { db in try Self.storedSummary(db, meeting: meetingID) }
     }
 
-    /// Every action item of a current summary, newest meeting first. Meetings in Trash are left out.
+    /// Every added action item of a current summary, newest meeting first. Meetings in Trash are left out.
     public func actionItems() async throws -> [ActionItemRecord] {
         try await exclusive {
             try await self.read { db in try Self.storedActionItems(db) }
@@ -233,7 +236,8 @@ extension LocalStore {
 
     private static func storedActionItems(_ db: Database) throws -> [ActionItemRecord] {
         let lines = try lines(
-            db, matching: "l.kind='action' AND s.is_current=1 AND m.trashed_at IS NULL", arguments: [])
+            db, matching: "l.kind='action' AND l.status<>'suggested' AND s.is_current=1 AND m.trashed_at IS NULL",
+            arguments: [])
         return lines.map { entry in
             ActionItemRecord(
                 meetingID: entry.row["meeting_id"], meetingTitle: entry.row["title"],
@@ -245,12 +249,13 @@ extension LocalStore {
     private static func lines(
         _ db: Database, matching filter: String, arguments: StatementArguments
     ) throws -> [(row: Row, line: MeetingSummaryLine)] {
+        let shown = "l.removed=0 AND l.replaced_by IS NULL AND l.status IS NOT 'dismissed'"
         let rows = try Row.fetchAll(
             db,
             sql: """
                 SELECT l.*,s.meeting_id,m.title,m.speaker_others,COALESCE(m.started_at,m.created_at) AS meeting_date
                 FROM meeting_summary_line l JOIN meeting_summary s ON s.id=l.summary_id JOIN meeting m ON m.id=s.meeting_id
-                WHERE l.removed=0 AND l.replaced_by IS NULL AND \(filter)
+                WHERE \(shown) AND \(filter)
                 ORDER BY meeting_date DESC,m.id,l.position,l.rowid
                 """, arguments: arguments)
         var citations: [String: [TranscriptCitation]] = [:]
@@ -259,7 +264,7 @@ extension LocalStore {
             sql: """
                 SELECT e.line_id,e.block_id FROM meeting_summary_evidence e
                 JOIN meeting_summary_line l ON l.id=e.line_id JOIN meeting_summary s ON s.id=l.summary_id
-                JOIN meeting m ON m.id=s.meeting_id WHERE l.removed=0 AND l.replaced_by IS NULL AND \(filter) ORDER BY e.line_id,e.ordinal
+                JOIN meeting m ON m.id=s.meeting_id WHERE \(shown) AND \(filter) ORDER BY e.line_id,e.ordinal
                 """, arguments: arguments)
         for row in evidence {
             if let citation = try transcriptCitation(db, blockID: row["block_id"]) {

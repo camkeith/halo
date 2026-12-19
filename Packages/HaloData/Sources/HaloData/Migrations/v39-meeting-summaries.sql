@@ -27,13 +27,14 @@ CREATE TABLE meeting_summary_line (
   owner TEXT CHECK(length(owner)>0),
   due_phrase TEXT CHECK(length(due_phrase)>0),
   due_day TEXT CHECK(due_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
-  status TEXT CHECK(status IN ('open','waiting','done')),
+  -- A task the model found is a suggestion until the person adds or dismisses it.
+  status TEXT CHECK(status IN ('suggested','dismissed','open','waiting','done')),
   taint TEXT NOT NULL CHECK(taint IN ('first-party','mixed','third-party')),
   touched INTEGER NOT NULL DEFAULT 0 CHECK(touched IN (0,1)),
   removed INTEGER NOT NULL DEFAULT 0 CHECK(removed IN (0,1)),
-  -- The version this line was written in. An action the person touched moves with the current version.
+  -- The version this line was written in. An action the person added or dismissed moves with the current version.
   written_in TEXT NOT NULL CHECK(length(written_in)>0),
-  -- The touched action this copy gave way to. The copy is hidden, not deleted, so Undo and Redo find it.
+  -- The action this copy gave way to. The copy is hidden, not deleted, so Undo and Redo find it.
   replaced_by TEXT REFERENCES meeting_summary_line(id) ON DELETE SET NULL CHECK(replaced_by<>id),
   CHECK((kind='action')=(status IS NOT NULL)),
   CHECK(kind='action' OR (owner IS NULL AND due_phrase IS NULL AND due_day IS NULL)),

@@ -7,7 +7,8 @@
     /// conversation as `MeetingFixtures`.
     @MainActor enum MeetingSummaryFixtures {
         enum Summary {
-            case written, changed, writing, paused, memory, missing, missingSmall, short, unsupported
+            case written, suggested, partlyAdded, noTasks, changed, writing, paused, memory, missing, missingSmall,
+                short, unsupported
         }
 
         static func window(_ summary: Summary) -> NSWindow { window(state(summary)) }
@@ -71,6 +72,12 @@
                 state.notice = nil
                 state.content = content
                 return state
+            case .suggested, .partlyAdded, .noTasks:
+                var state = self.state(.written)
+                let added = summary == .partlyAdded ? 1 : 0
+                state.content?.actions = Array(found.prefix(added))
+                state.content?.suggestions = summary == .noTasks ? [] : Array(found.dropFirst(added))
+                return state
             case .changed:
                 var state = self.state(.written)
                 state.notice = .init(
@@ -119,6 +126,17 @@
                 dueDay: "2026-12-09"),
             .init(line: line("a2", "Share the rollout plan with the team", [8]), duePhrase: "this afternoon"),
             .init(line: line("a3", "Fix the progress label", [4])),
+        ]
+
+        /// As Halo wrote them, before anyone added one.
+        private static let found: [MeetingActionState] = [
+            .init(
+                line: line("a1", "Send the new help page so the steps can be checked", [6]), owner: "Others",
+                duePhrase: "after this call"),
+            .init(
+                line: line("a2", "Share the rollout plan", [8]), owner: "Others", duePhrase: "this afternoon",
+                dueDay: "2026-12-07"),
+            .init(line: line("a3", "Fix the progress label", [3, 4])),
         ]
 
         private static let content = MeetingSummaryViewState.Content(

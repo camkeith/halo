@@ -56,6 +56,25 @@ import Testing
         return try await store.saveMeetingSummary(try draft(input, action: action), for: input, at: now)
     }
 
+    /// The tasks on the meeting's page, suggested and added.
+    private func tasks(_ store: LocalStore, _ id: String) async throws -> [MeetingSummaryLine] {
+        try await store.meetingSummary(meetingID: id)?.lines.filter { $0.kind == .action } ?? []
+    }
+
+    /// The tasks nobody has added or dismissed yet.
+    private func suggestions(_ store: LocalStore, _ id: String) async throws -> [MeetingSummaryLine] {
+        try await tasks(store, id).filter { $0.status == .suggested }
+    }
+
+    @discardableResult
+    private func add(_ store: LocalStore, _ id: String) async throws -> [String] {
+        var sets: [String] = []
+        for line in try await suggestions(store, id) {
+            sets.append(try #require(try await store.editMeetingSummaryLine(id: line.id, .status(.open), at: now)))
+        }
+        return sets
+    }
+
     @Test func aSummaryKeepsItsLinesCitationsAndTrust() async throws {
         try await withStore { store, fixture in
             let id = try await meeting(store, title: "Planning")
@@ -66,15 +85,20 @@ import Testing
             #expect(summary.lines.map(\.taint) == [.mixed, .mixed, .mixed])
             #expect(summary.droppedLines == 1 && !summary.isStale && !summary.isTouched)
             let action = try #require(summary.lines.last)
-            #expect(action.status == .open && action.owner == "Me" && action.dueDay == "2025-12-19")
+            #expect(action.status == .suggested && action.owner == "Me" && action.dueDay == "2025-12-19")
             #expect(action.citations.map(\.quote) == ["I will send the budget on Friday"])
             #expect(action.citations.map(\.startMs) == [100])
+            #expect(try await store.actionItems().isEmpty)
+            let set = try #require(try await add(store, id).first)
             let item = try #require(try await store.actionItems().first)
-            #expect(item.meetingID == id && item.meetingTitle == "Planning" && item.line == action)
+            #expect(item.meetingID == id && item.meetingTitle == "Planning")
+            #expect(item.line.id == action.id && item.line.status == .open && item.line.citations == action.citations)
+            _ = try await store.undoChangeSet(id: set, at: now)
+            #expect(try await store.actionItems().isEmpty)
             await store.close()
             let reopened = fixture.store()
             try await reopened.open()
-            #expect(try await reopened.meetingSummary(meetingID: id) == summary)
+            #expect(try await reopened.meetingSummary(meetingID: id)?.lines.last?.status == .suggested)
             await reopened.close()
         }
     }
@@ -260,7 +284,7 @@ import Testing
             }
             let restored = try #require(try await store.meetingSummary(meetingID: id)?.lines.last)
             #expect(restored.text == action.text && restored.owner == "Me" && restored.duePhrase == "on Friday")
-            #expect(restored.status == .open)
+            #expect(restored.status == .suggested)
             for set in redo.reversed() { _ = try await store.undoChangeSet(id: set, at: now) }
             #expect(try await store.actionItems().isEmpty)
             await #expect(throws: StoreError.invalidText) {
@@ -305,8 +329,8 @@ import Testing
             for: input, at: now)
     }
 
-    private func items(_ store: LocalStore) async throws -> [String] {
-        try await store.actionItems().map { "\($0.line.id) \($0.line.text) \($0.line.status?.rawValue ?? "")" }
+    private func items(_ store: LocalStore, _ id: String) async throws -> [String] {
+        try await tasks(store, id).map { "\($0.id) \($0.text) \($0.status?.rawValue ?? "")" }.sorted()
     }
 
     private enum Touch: CaseIterable { case done, removed, reworded }
@@ -317,7 +341,7 @@ import Testing
             let id = try await alone(store)
             try await sayAlone(store, id, "I will send the deck and book the venue")
             try await summarize(store, id, tasks: ["Send the deck", "Book the venue"])
-            let deck = try #require(try await store.actionItems().first { $0.line.text == "Send the deck" }).id
+            let deck = try #require(try await tasks(store, id).first { $0.text == "Send the deck" }).id
             let edit: MeetingSummaryEdit =
                 switch touch {
                 case .done: .status(.done)
@@ -325,17 +349,17 @@ import Testing
                 case .reworded: .text("Mail the slides to the board")
                 }
             try await store.editMeetingSummaryLine(id: deck, edit, at: now)
-            let before = try await items(store)
+            let before = try await items(store, id)
             #expect(before.count == (touch == .removed ? 1 : 2))
             let set = try #require(try await summarize(store, id, tasks: ["Send the deck", "Book the venue"]))
-            let after = try await items(store)
+            let after = try await items(store, id)
             #expect(after.count == before.count)
             #expect(after.filter { $0.hasPrefix(deck) } == before.filter { $0.hasPrefix(deck) })
-            #expect(after.contains { $0.hasSuffix("Book the venue open") })
+            #expect(after.contains { $0.hasSuffix("Book the venue suggested") })
             var next = set
             for expected in [before, after, before, after] {
                 next = try #require(try await store.undoChangeSet(id: next, at: now).recordedChangeSetID)
-                #expect(try await items(store) == expected)
+                #expect(try await items(store, id) == expected)
             }
         }
     }
@@ -350,13 +374,81 @@ import Testing
             ]
             try await summarize(store, id, tasks: tasks)
             for text in ["Send the contract to Acme", "Order 20 chairs", "Book the venue", "Send the notes"] {
-                let item = try #require(try await store.actionItems().first { $0.line.text == text }).id
+                let item = try #require(try await self.tasks(store, id).first { $0.text == text }).id
                 try await store.editMeetingSummaryLine(id: item, .status(.done), at: now)
             }
             try await summarize(store, id, tasks: tasks)
-            let shown = try await store.actionItems().map(\.line)
+            let shown = try await self.tasks(store, id)
             #expect(shown.map(\.text).sorted() == tasks.sorted())
             #expect(shown.count { $0.status == .done } == 4)
+        }
+    }
+
+    private enum Decision: CaseIterable { case dismissed, added, untouched }
+
+    /// A dismissed task never comes back from the same moment, in the same words or in others. One nobody decided is
+    /// replaced, and an added one stays as it is.
+    @Test(arguments: Decision.allCases) private func summarizingAgainRespectsWhatThePersonDecided(
+        decision: Decision
+    ) async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            try await sayAlone(store, id, "I will send the budget to Jon and book the venue")
+            try await summarize(store, id, tasks: ["Send the budget to Jon"])
+            let first = try #require(try await tasks(store, id).first).id
+            var decided: String?
+            if decision != .untouched {
+                decided = try await store.editMeetingSummaryLine(
+                    id: first, .status(decision == .added ? .open : .dismissed), at: now)
+            }
+            func shown() async throws -> [String] {
+                try await tasks(store, id).map { "\($0.text) \($0.status?.rawValue ?? "")" }.sorted()
+            }
+            for words in ["Send the budget to Jon", "Get Jon the numbers for the budget"] {
+                let set = try #require(try await summarize(store, id, tasks: [words, "Book the venue"]))
+                switch decision {
+                case .dismissed: #expect(try await shown() == ["Book the venue suggested"])
+                case .added:
+                    #expect(try await shown().contains("Send the budget to Jon open"))
+                    #expect(try await shown().contains("Book the venue suggested"))
+                    #expect(try await store.actionItems().map(\.line.id) == [first])
+                case .untouched:
+                    #expect(try await shown() == ["Book the venue suggested", "\(words) suggested"])
+                    #expect(try await !tasks(store, id).contains { $0.id == first })
+                }
+                _ = try await store.undoChangeSet(id: set, at: now)
+                #expect(try await tasks(store, id).count == (decision == .dismissed ? 0 : 1))
+            }
+            // Undo of the decision works after another summary too, and shows the task once.
+            guard let decided else { return }
+            let again = try #require(try await summarize(store, id, tasks: ["Send the budget to Jon"]))
+            _ = try await store.undoChangeSet(id: decided, at: now)
+            #expect(try await shown() == ["Send the budget to Jon suggested"])
+            let redo = try #require(try await store.undoChangeSet(id: again, at: now).recordedChangeSetID)
+            #expect(try await tasks(store, id).map(\.id) == [first])
+            _ = try await store.undoChangeSet(id: redo, at: now)
+            #expect(try await shown() == ["Send the budget to Jon suggested"])
+        }
+    }
+
+    /// Changing a suggestion adds it, and one Undo takes back both.
+    @Test(arguments: [MeetingSummaryEdit.text("Mail the budget"), .owner("Jon"), .dueDay("2026-01-05")])
+    func changingASuggestionAddsIt(edit: MeetingSummaryEdit) async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            try await summarize(store, id)
+            let before = try await tasks(store, id)
+            let line = try #require(before.first)
+            // Nothing changed, so nothing is taken on.
+            #expect(try await store.editMeetingSummaryLine(id: line.id, .text(line.text), at: now) == nil)
+            #expect(try await store.actionItems().isEmpty)
+            let set = try #require(try await store.editMeetingSummaryLine(id: line.id, edit, at: now))
+            #expect(try await store.actionItems().map(\.line.status) == [.open])
+            _ = try await store.undoChangeSet(id: set, at: now)
+            #expect(try await store.actionItems().isEmpty)
+            let after = try #require(try await tasks(store, id).first)
+            #expect(after.text == line.text && after.owner == line.owner && after.dueDay == line.dueDay)
+            #expect(after.duePhrase == line.duePhrase && after.status == .suggested)
         }
     }
 
@@ -365,7 +457,7 @@ import Testing
         try await withStore { store, _ in
             let id = try await alone(store)
             try await summarize(store, id, tasks: ["Send the budget"])
-            let item = try #require(try await store.actionItems().first).id
+            let item = try #require(try await tasks(store, id).first).id
             try await store.editMeetingSummaryLine(id: item, .text("Mail it"), at: now)
             try await summarize(store, id, tasks: ["Send the budget"])
             func count(_ sql: String) async throws -> Int? {
@@ -481,6 +573,7 @@ import Testing
             let id = try await meeting(store)
             let kept = try await meeting(store)
             try await summarize(store, kept)
+            try await add(store, kept)
             let words = ["orchidbudget", "orchidedit", "orchidowner"]
             try await summarize(store, id, action: words[0])
             let line = try #require(try await store.meetingSummary(meetingID: id)?.lines.last)

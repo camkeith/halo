@@ -125,9 +125,13 @@ enum MeetingSummaryMapping {
                 topics.append(.init(heading: heading, lines: [state]))
             }
         }
+        func actions(suggested: Bool) -> [MeetingActionState] {
+            record.lines.filter { $0.kind == .action && ($0.status == .suggested) == suggested }
+                .map { action($0, othersName: othersName) }
+        }
         return .init(
             overview: lines(.overview), decisions: lines(.decision),
-            actions: record.lines.filter { $0.kind == .action }.map { action($0, othersName: othersName) },
+            actions: actions(suggested: false), suggestions: actions(suggested: true),
             topics: topics,
             hallmark: MeetingSummaryViewState.hallmark(
                 model: modelName(record.modelID), milliseconds: record.milliseconds, at: record.createdAt,

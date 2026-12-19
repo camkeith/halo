@@ -32,9 +32,17 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** a name is spoken next to work that this person neither promised, accepted nor was asked for
 - **THEN** the action item has no owner, and no sentence says that this person does it
 
+#### Scenario: A task Halo found
+- **WHEN** a summary holds a task that the person neither added nor changed
+- **THEN** the meeting page lists it under Suggested action items with its cited words, Add and Dismiss, and Action items and exports leave it out
+
+#### Scenario: Add and Dismiss
+- **WHEN** the person adds a suggestion, changes it, adds all or dismisses one
+- **THEN** added and changed suggestions become action items, a dismissed one is no longer shown, and one Undo takes back one click
+
 #### Scenario: Summarize Again
-- **WHEN** the person edited an action item and summarizes the meeting again
-- **THEN** the edited item replaces at most one new item that says nearly the same, every other item stays, and Undo and Redo restore what was there
+- **WHEN** the person added or dismissed a task and summarizes the meeting again
+- **THEN** the added task stays and replaces at most one new suggestion that says nearly the same, a dismissed task does not come back from the same cited moment, every undecided suggestion is replaced, and Undo and Redo restore what was there
 
 #### Scenario: Failed regeneration
 - **WHEN** model JSON fails validation or a quote lacks evidence

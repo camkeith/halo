@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Action items section: what people took on in every meeting, by status. Each row is the same record the
+/// The Action items section: what the person added from every meeting's suggestions, by status. Each row is the same record the
 /// meeting's Summary tab shows, so a change in one place shows in the other.
 public struct ActionItemsViewState: Equatable, Sendable {
     public struct Row: Equatable, Sendable, Identifiable {
@@ -41,7 +41,7 @@ public struct ActionItemsViewState: Equatable, Sendable {
 
     public static let emptyTitle = "Nothing to do yet"
     public static let emptyDetail =
-        "When someone takes something on in a meeting, Halo lists it here with the moment it was said."
+        "Halo suggests action items on each meeting's page. The ones you add are listed here."
 }
 
 public struct ActionItemsView: View {
