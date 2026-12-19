@@ -216,6 +216,14 @@ import Testing
                     (.others, "Somebody should ask the hosting company about the spike."),
                     (.me, "Good point. Let's not forget that."),
                 ], "Ask the hosting company about the spike"))
+        // What Priya finished is the case study.
+        #expect(
+            try await stays(
+                [
+                    (.me, deck), (.others, "Great, the deck looks much better now."),
+                    (.me, "And I'll draft the case study for the website."),
+                    (.others, "Oh, never mind that one, Priya finished it yesterday."),
+                ], "Send the pitch deck"))
         // "He won't do it again" answers the question about the food.
         let poster = "I can write the text for the poster, that part is easy."
         let food = "Last year Peter ran the grill. He told me he won't do it again."

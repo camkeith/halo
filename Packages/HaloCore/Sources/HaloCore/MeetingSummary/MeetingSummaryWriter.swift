@@ -141,10 +141,18 @@ public struct MeetingSummaryWriter: Sendable {
 
     /// The word check cannot tell "about a third" from "most": the model reads every line again beside the words it
     /// cites and what was said next, and the ones it calls wrong are dropped. A line it passed over is asked about once
-    /// more and then dropped too.
-    private func reviewed(_ lines: [MeetingSummaryLineDraft], by check: MeetingSummaryCheck)
-        async throws -> [MeetingSummaryLineDraft]
-    {
+    /// more and then dropped too. Tasks are judged on their own: beside a dozen topics a model called plain promises
+    /// wrong.
+    private func reviewed(
+        _ lines: [MeetingSummaryLineDraft], by check: MeetingSummaryCheck
+    ) async throws -> [MeetingSummaryLineDraft] {
+        let isKept = try await verdicts(on: lines.filter { $0.kind != .action }, by: check)
+        let isTaken = try await verdicts(on: lines.filter { $0.kind == .action }, by: check)
+        var (rest, tasks) = (isKept[...], isTaken[...])
+        return lines.filter { $0.kind == .action ? tasks.removeFirst() : rest.removeFirst() }
+    }
+
+    private func verdicts(on lines: [MeetingSummaryLineDraft], by check: MeetingSummaryCheck) async throws -> [Bool] {
         var verdicts: [Int: Bool] = [:]
         for _ in 0..<2 {
             let open = lines.indices.filter { verdicts[$0] == nil }
@@ -160,8 +168,7 @@ public struct MeetingSummaryWriter: Sendable {
                 verdicts[open[note - 1]] = ok
             }
         }
-        return lines.enumerated().filter { verdicts[$0.offset] == true || check.isPlainlyAgreed($0.element) }
-            .map(\.element)
+        return lines.enumerated().map { verdicts[$0.offset] == true || check.isPlainlyAgreed($0.element) }
     }
 
     /// The opening of a long meeting, written from its checked lines and held to the transcript like every other line.

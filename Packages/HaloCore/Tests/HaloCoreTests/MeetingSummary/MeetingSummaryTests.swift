@@ -222,14 +222,18 @@ import Testing
             let replies = Replies(
                 ["{\"kind\":\"overview\",\"text\":\"Lovely weather over the weekend\",\"refs\":[3]}\n" + sent],
                 verdict: verdict)
-            let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
-                .write(source(said), template: .general)
-            if effect == .isWeighed { #expect(await replies.reviews[0].contains(" Others: \(later)")) }
-            return output.lines.count { $0.kind == .action }
+            var count = 0
+            do {
+                count = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
+                    .write(source(said), template: .general).lines.count { $0.kind == .action }
+            } catch MeetingSummaryFailure.nothingSupported {}
+            // Tasks are judged in a request of their own, the last one.
+            if effect == .isWeighed { #expect(await replies.reviews.last?.contains(" Others: \(later)") == true) }
+            return count
         }
         #expect(try await tasks(nil) == (effect == .ends ? 0 : 1))
         #expect(
-            try await tasks("{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
+            try await tasks("{\"note\":1,\"ok\":false}")
                 == (effect == .changesNothing ? 1 : 0))
         // Said in a later part of a long meeting, it counts the same.
         let first = MeetingSummaryCheck(

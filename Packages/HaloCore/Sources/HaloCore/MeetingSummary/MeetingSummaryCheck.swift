@@ -258,8 +258,10 @@ struct MeetingSummaryCheck {
         let thing = line.kind == .action && words.count > 1 ? words.subtracting([verb].compactMap(\.self)) : words
         guard !thing.isEmpty else { return [] }
         let soon = ((last + 1)..<min(last + 4, turns.count + later.count)).filter { index in
-            Self.withoutReminders(turn(index).text)
-                .contains(/\b(skip|cancel|drop|forget|scrap|finished|completed|did|done) (it|that|this)\b/)
+            // "And I'll draft the study." "Never mind, Priya finished it": the study, not the task before it.
+            !(index - 1 > last && commitments?.startsWork(index - 1) == true)
+                && Self.withoutReminders(turn(index).text)
+                    .contains(/\b(skip|cancel|drop|forget|scrap|finished|completed|did|done) (it|that|this)\b/)
         }
         // One stray word of several ("sponsor" for "the sponsor packet") is another subject.
         let named = reversals.filter { index, said in

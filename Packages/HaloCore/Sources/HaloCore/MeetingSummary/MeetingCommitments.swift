@@ -332,6 +332,18 @@ struct MeetingCommitments: Sendable {
         !Set(MeetingSummaryWords.tokens(name)).isDisjoint(with: MeetingSummaryWords.tokens(turns[index].text))
     }
 
+    /// Somebody takes or asks for work in this turn: "finished it" right after it is about that.
+    func startsWork(_ index: Int) -> Bool {
+        talk[index].contains { sentence in
+            sentence.acts.contains { act in
+                switch act.kind {
+                case .promise, .request, .offer: true
+                case .assignment, .need, .plan: false
+                }
+            }
+        }
+    }
+
     // MARK: Is this the same work
 
     struct Match {
