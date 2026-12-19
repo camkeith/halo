@@ -65,7 +65,11 @@ import Testing
 
     @Test func theHallmarkNamesTheModelWithoutItsConversion() {
         let names = ModelRegistry.languageModels.map { MeetingSummaryMapping.modelName($0.id) }
-        #expect(names == ["Qwen3.5-4B", "Qwen3.5-9B", "Qwen3.6-35B-A3B", "Qwen4-35B-A3B", "Qwen4-35B-A3B"])
+        #expect(
+            names == [
+                "Qwen3.5-4B", "Qwen3.5-9B", "Qwen3.6-35B-A3B", "Qwen4-35B-A3B (3-bit)", "Qwen4-35B-A3B (4-bit)",
+            ])
+        #expect(Set(ModelRegistry.languageModels.map(\.displayName)).count == names.count)
     }
 
     @Test func aFinishedMeetingGetsACheckedSummaryByItself() async throws {

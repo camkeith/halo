@@ -64,13 +64,19 @@ private enum Fixture {
             selectionRule: "fixture", entries: entries)
     }
 
+    static func bundled() throws -> ModelCatalog {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(
+            path: "../../../../App/Resources/ModelCatalog.json")
+        return try ModelCatalog.decode(Data(contentsOf: url))
+    }
+
     static let tierDefaults = catalog([qwen4B, qwen9B, qwen4Compact, qwen4])
 
     /// Memory sizes with a working set of about two thirds below 48 GiB and the measured or 75% figure above.
     static let macs: [(memory: UInt64, workingSet: UInt64, expected: String)] = [
         (16 * gibibyte, 11_453_246_122, HardwareModelTiers.qwen4B),
         (24 * gibibyte, 17_179_869_184, HardwareModelTiers.qwen9B),
-        (32 * gibibyte, 22_906_492_245, HardwareModelTiers.qwen4Compact),
+        (32 * gibibyte, 22_906_492_245, HardwareModelTiers.qwen9B),
         (48 * gibibyte, 40_201_000_000, HardwareModelTiers.qwen4),
         (64 * gibibyte, 51_539_607_552, HardwareModelTiers.qwen4),
     ]
@@ -159,9 +165,7 @@ private enum Fixture {
 
     /// The committed `App/Resources/ModelCatalog.json` (task 10.6) names the D10 default on the dev Mac's tier.
     @Test func theBundledCatalogNamesTheTierDefaultOn48GiB() throws {
-        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(
-            path: "../../../../App/Resources/ModelCatalog.json")
-        let catalog = try ModelCatalog.decode(Data(contentsOf: url))
+        let catalog = try Fixture.bundled()
         #expect(catalog.entries.allSatisfy { !$0.results.isEmpty })
         let pick = Fixture.pick(catalog, memory: 48 * Fixture.gibibyte, workingSet: 40_201_000_000)
         #expect(pick?.best == HardwareModelTiers.qwen4)
@@ -173,7 +177,25 @@ private enum Fixture {
         let pick = Fixture.pick(memory: 32 * Fixture.gibibyte, workingSet: 22_906_492_245, chip: .m1)
         #expect(pick?.best == HardwareModelTiers.qwen4B)
         #expect(pick?.slowerThanTarget == true)
-        #expect(pick?.alternatives == [HardwareModelTiers.qwen4Compact, HardwareModelTiers.qwen9B])
+        #expect(pick?.alternatives == [HardwareModelTiers.qwen9B])
+    }
+
+    /// update-model-picks D1: a 35B build can fit the budget of a 32 or 36 GB Mac and stays a choice by hand there, also
+    /// when the smaller models miss the speed target or fail their quick check.
+    @Test(arguments: [ChipProfile.m1, .m2, .m3, .m4, .m5, .m4Max], [UInt64(32), 36])
+    func a35BBuildIsNeverOfferedOnA32GigabyteMac(_ chip: ChipProfile, _ gibibytes: UInt64) throws {
+        let memory = gibibytes * Fixture.gibibyte
+        let workingSet = memory / 3 * 2
+        let small = [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen9B]
+        let pick = try #require(Fixture.pick(Fixture.bundled(), memory: memory, workingSet: workingSet, chip: chip))
+        #expect(Set([pick.best] + pick.alternatives) == Set(small))
+        #expect(pick.moreCount >= 1)
+
+        let failed = QuickCheckResult(passed: false, failure: "<think>")
+        let none = try Fixture.pick(
+            Fixture.bundled(), memory: memory, workingSet: workingSet, chip: chip,
+            quickChecks: Dictionary(uniqueKeysWithValues: small.map { ($0, failed) }))
+        #expect(none == nil)
     }
 
     @Test func pythonProxyRowsAreIgnored() {

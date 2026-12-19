@@ -15,7 +15,18 @@
 
 - [ ] 3.1 Wait until the 3-bit pin is 7 days old (2026-12-20).
 - [ ] 3.2 Run the hosted app tests and `make snapshots` for Settings, Models and Terms when the screen is free.
-- [ ] 3.3 Run the 32 GB pick on a 32 GB Mac beside dictation.
+- [ ] 3.3 Run the 3-bit build on a 32 GB Mac beside dictation. Only after that may it become the default there (D1). Not needed for 0.0.2.
 - [x] 3.4 Update the model names in the website's demonstrations. Verify: `make site-check`.
 - [x] 3.5 Keep the chosen model through the engine update (D5). Verify: `LanguageModelCoordinatorTests`.
 - [x] 3.6 End a check that finds no memory, and run it again by itself (D5). Verify: `aCheckWithoutMemoryEndsTheQuestionAndRunsAgainByItself`, `aSummaryIsWrittenOnceTheRefusedCheckFindsMemory`, `aCheckWithoutMemoryEndsAfterItsWait`.
+- [x] 3.7 Keep Qwen3.5-9B on 32 GB and never offer a 35B build there (D1). Verify: `HardwareModelTiersTests`, `a35BBuildIsNeverOfferedOnA32GigabyteMac`.
+- [x] 3.8 Tell the two Qwen4 builds apart by name (D1). Verify: `theHallmarkNamesTheModelWithoutItsConversion`.
+
+## 4. Follow-ups after 0.0.2
+
+- [ ] 4.1 While another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and so does a question for the unchecked model (D5). Shorten that wait.
+- [ ] 4.2 Count MLX's buffer cache (1 GiB limit) in the memory prediction.
+- [ ] 4.3 Refuse a lookup table without `biases` before loading. Upstream's `try!` ends the service today. No pinned model has such a table.
+- [ ] 4.4 Check the type of a lookup table's `scales` and `biases`. Integer scales load without an error today.
+- [ ] 4.5 Leave out of the prediction only the tables that the loader maps.
+- [ ] 4.6 Search question embedding went from about 28 to 42 ms at the median with the new engine (Debug build). Find out why.

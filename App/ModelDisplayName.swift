@@ -11,6 +11,8 @@ extension ModelSpec {
         case ModelRegistry.localVqe.id: "LocalVQE"
         case ModelRegistry.parakeetCtc110m.id: "Parakeet CTC 110M"
         case ModelRegistry.qwen3Embedding.id: "Qwen3-Embedding 0.6B"
+        case ModelRegistry.qwen4_35BA3B3bit.id: "Qwen4-35B-A3B (3-bit)"
+        case ModelRegistry.qwen4_35BA3B.id: "Qwen4-35B-A3B (4-bit)"
         default: name
         }
     }
