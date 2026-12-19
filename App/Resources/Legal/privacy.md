@@ -1,9 +1,9 @@
 # Privacy Policy
-Effective date: 2026-12-14
+Effective date: 2026-12-20
 
 This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings: the words for 30 days unless you change it, and the audio for 7 days. It keeps the meetings you record there too: your side's audio for 30 days and the call's audio for 7 days unless you change them, and their transcripts until you delete them. It keeps your notes, with their attachments, your Ask chats, with their attachments, and your dictionary and snippets there until you delete them, unless you choose a shorter time for chats in Settings › Ask; earlier versions of a note are thinned over time, as [Version history](privacy.md#keeping-and-deleting-data) explains. It stores dictation settings, and the settings of the other features, in Halo's preferences on your Mac (macOS calls them UserDefaults) and keeps the last transcript, with the words as you spoke them, in memory until you quit Halo. You can verify your recovery key in Settings › Privacy. Halo and this website are owned and published by CSK Venture Holdings, Inc., a Delaware corporation ("we", "us"), which is responsible for the personal information described in [This website](privacy.md#this-website) and [When you contact us](privacy.md#when-you-contact-us).
 
-In this policy, "Halo" means the Halo app for Mac; "this build" means the version of Halo that this policy was published with; and "this website" means the Halo website where this policy is published, whether you read it there or inside Halo. Halo is not yet generally available.
+In this policy, "Halo" means the Halo app for Mac; "this build" means the version of Halo that this policy was published with; and "this website" means the Halo website where this policy is published, whether you read it there or inside Halo.
 
 Everything in this policy describes this build, except the section [Planned for later releases](privacy.md#planned-for-later-releases), which describes how features that are not in this build are designed to handle your data. When one of those features ships, this policy is updated first.
 
