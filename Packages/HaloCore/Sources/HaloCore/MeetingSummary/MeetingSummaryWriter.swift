@@ -151,9 +151,7 @@ public struct MeetingSummaryWriter: Sendable {
             guard !open.isEmpty else { break }
             try Task.checkCancellation()
             let notes = open.map { index in
-                MeetingSummaryPrompt.Note(
-                    line: lines[index], said: check.turns.filter { lines[index].segmentIDs.contains($0.id) },
-                    next: check.next(lines[index]))
+                MeetingSummaryPrompt.Note(line: lines[index], turns: check.context(of: lines[index]))
             }
             let result = try await generate(
                 MeetingSummaryPrompt.reviewMessages(notes, othersName: check.othersName), 40 + open.count * 20)

@@ -224,7 +224,7 @@ import Testing
                 verdict: verdict)
             let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
                 .write(source(said), template: .general)
-            if effect == .isWeighed { #expect(await replies.reviews[0].contains("- Others: \(later)")) }
+            if effect == .isWeighed { #expect(await replies.reviews[0].contains(" Others: \(later)")) }
             return output.lines.count { $0.kind == .action }
         }
         #expect(try await tasks(nil) == (effect == .ends ? 0 : 1))

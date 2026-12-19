@@ -400,8 +400,8 @@ struct MeetingCommitments: Sendable {
             ? Match(namesVerb: namesVerb, share: share, leans: leans, said: said) : nil
     }
 
-    /// Nothing is left to judge: one sentence promises every word of the work without a condition, and what follows does
-    /// not come back to the subject, or it asks for it and the answer is yes.
+    /// Nothing is left to judge: one sentence promises or calls for every word of the work without a condition, and what
+    /// follows does not come back to the subject, or it asks for it and the answer is yes.
     func isPlain(_ text: String, in index: Int) -> Bool {
         let work = Work(text)
         let every = MeetingSummaryWords.content(text)
@@ -412,7 +412,7 @@ struct MeetingCommitments: Sendable {
             guard
                 let act = sentence.acts.first(where: {
                     match($0, in: sentence, place: place, at: index, work)?.namesVerb == true
-                }), !talk[index][(place + 1)...].contains(where: { returns(to: work, $0.text) })
+                }), !talk[index][(place + 1)...].contains(where: { !$0.isConditional && returns(to: work, $0.text) })
             else { return false }
             let next = index + 1 < turns.count ? turns[index + 1].text : ""
             let isAccepted = MeetingAnswer(next) == .accepts
@@ -425,7 +425,8 @@ struct MeetingCommitments: Sendable {
                 isDirect && (isAccepted || !returns(to: work, next))
                     && !(index + 2 < turns.count && undoes(work, turns[index + 2].text))
             case .request: isAccepted
-            case .assignment, .need, .plan: false
+            case .need: !sentence.isQuestion && (isAccepted || !returns(to: work, next))
+            case .assignment, .plan: false
             }
         }
     }

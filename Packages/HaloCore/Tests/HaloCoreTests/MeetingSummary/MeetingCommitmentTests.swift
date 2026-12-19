@@ -174,8 +174,10 @@ import Testing
         let seen = Seen()
         #expect(try await write(talk, action("Send the draft to legal", owner: "Me"), .rejects, seen: seen).isEmpty)
         let review = try #require(await seen.reviews.first)
-        #expect(review.contains("Note 1 (task for Me): Send the draft to legal"))
-        #expect(review.contains("Written from:\n- Me: I'll send the draft to legal.\nSaid next:\n- Others: \(answer)"))
+        #expect(
+            review.contains(
+                "Note 1 (task for Me): Send the draft to legal\n> Me: I'll send the draft to legal.\n- Others: \(answer)"
+            ))
     }
 
     /// The model also called real tasks wrong, so it cannot turn down one that a single sentence settles.
@@ -194,6 +196,15 @@ import Testing
             try await !stays(
                 [(.me, "I'll send the draft."), (.others, "Hmm."), (.me, "Actually no, let me not do that.")],
                 "Send the draft"))
+        #expect(
+            try await stays(
+                [
+                    (
+                        .me,
+                        "Somebody needs to check whether the charger covers Japan. If it doesn't, we ship without one."
+                    ),
+                    (.others, "Good point."),
+                ], "Check whether the charger covers Japan"))
         // A word that sentence does not hold, a condition, or an answer that comes back to it.
         #expect(try await !stays([(.me, "I'll send the draft to legal.")], "Send the new draft to legal"))
         #expect(try await !stays([(.me, "I'll send the draft if legal asks.")], "Send the draft"))

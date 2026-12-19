@@ -266,12 +266,12 @@ struct MeetingSummaryCheck {
         text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().replacing(/(\bnot|n't) forget\b/, with: "")
     }
 
-    /// What was said right after each cited line, where somebody may refuse, change the plan or say it is done.
-    func next(_ line: MeetingSummaryLineDraft) -> [MeetingSummaryTurn] {
-        let cited = Set(turns.indices.filter { line.segmentIDs.contains(turns[$0].id) })
-        let after = Set(cited.flatMap { [$0 + 1, $0 + 2] }).subtracting(cited)
-        let next = after.sorted().filter { $0 < turns.count + later.count }.map(turn)
-        return next + doubts(line).filter { !next.contains($0) }
+    /// The cited lines and what was said right after each, where somebody may refuse, change the plan or say it is
+    /// done, in the order they were spoken.
+    func context(of line: MeetingSummaryLineDraft) -> [MeetingSummaryTurn] {
+        let cited = turns.indices.filter { line.segmentIDs.contains(turns[$0].id) }
+        let near = Set(cited.flatMap { $0...($0 + 2) }).sorted().filter { $0 < turns.count + later.count }.map(turn)
+        return near + doubts(line).filter { !near.contains($0) }
     }
 
     /// True when one cited sentence asks for or promises every word of the task, without a condition, and nothing said
