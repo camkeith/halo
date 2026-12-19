@@ -107,7 +107,7 @@ The library stays in the app's own container. The sandbox blocks `fdesetup`, so 
 ## Rules
 
 - Only `Halo.app` links this package. `HaloAppTests` imports it with `link: false`. Neither XPC service imports it (lint guard 9, `storeConfinement`).
-- SQLCipher is static. Smoke check 15 requires a defined `_sqlite3_open_v2` in the app image (`Halo.debug.dylib` when Debug emitted one) and rejects `libsqlite3` and `SQLCipher.framework`.
+- SQLCipher is static. Smoke check 15 requires defined `_sqlite3_open_v2` and `_sqlite3_key` in the app, rejects them in both services, and rejects `libsqlite3` and `SQLCipher.framework`. It reads each executable and its Debug image; `Scripts/test_smoke_symbols.py` holds its fixtures.
 - The database key stays in the `LocalStore` actor. It is not `Codable` and it is not a type in `HaloCore`.
 - Schema changes are a new migration file with its digest pinned. Do not edit an existing migration.
 - Deletes commit, then `wal_checkpoint(TRUNCATE)` must report both frame counts as 0, and only then is the audio file unlinked. The one exception is the words' finish of a journal whose frame write failed (during the recording or for the tail): its `Staging/` file is unlinked before the text commit, so the words have the space on a full disk (QA RES-2, #176). That is safe for privacy, because only ciphertext goes sooner.

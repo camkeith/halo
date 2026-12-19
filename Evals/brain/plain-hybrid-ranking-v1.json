@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "passageMembership": "current-only",
+  "embeddingSpaceBinding": "per-qualified-space-and-tier",
+  "lexicalScorer": "fts5-bm25-ascending",
+  "tieBreak": "stable-passage-id-ascending",
+  "lexicalCutoff": 200,
+  "semanticCutoff": 200,
+  "rankStartsAt": 1,
+  "rrfConstant": 60,
+  "missingListContribution": 0,
+  "recencyBoost": 0.3,
+  "recencyDecayDays": 30,
+  "recencyUnboundedOnly": true,
+  "mmr": false
+}

@@ -26,7 +26,7 @@ Share dated, scope-aware evidence across local consumers while keeping toolbar o
 
 5. **Resume and yield.** Persist a resumable source/revision cursor with idempotent commits for preexisting content and reconcile concurrent edits. Ordinary background embeddings follow P5 on AC or idle with ≥40% battery. Bulk imports follow P6 on AC and idle outside capture. On 8 GB use lexical retrieval during meetings and embed on charger and idle. Release bulk work and caches under pressure before shedding the embedder. Use row 13's shared guard, warm-up-discarded per-chip calibration, per-job EWMA targeting 80 ms (16–512 tokens), halving after >120 ms or a thermal rise. Emit duration signposts only. CPU work yields between ≤10 ms items with width capped at efficiency cores.
 
-Decisions 6 to 11 record what was built for search by meaning in December 2026. Where they differ from decisions 2 to 5, they replace them.
+Decisions 6 to 12 record what was built for search by meaning in December 2026. Where they differ from decisions 2 to 5, they replace them.
 
 6. **Rank words and meaning together.** Both searches run over the same scope and dates, and reciprocal rank fusion (k = 60) joins them. The word part counts in proportion to how much of the question its words cover, so one shared common word cannot outrank a close meaning, and an exact name still comes first. Recency multiplies the score by at most 1.02 with a 30-day half-weight and is off inside a date window. The planned 0.3 recency weight with plain fusion found 47 of 73 development answers against 71 for this rule, so it was dropped. At most two passages per item replace maximal marginal relevance, which needs the vectors in the app. As of and Include earlier versions stay word search only, because closed text has no vectors. A question waits at most 1.5 s for its vector and then uses words alone.
 
@@ -81,6 +81,22 @@ Decisions 6 to 11 record what was built for search by meaning in December 2026. 
 - Pair at least 150 questions by ID across known-item, current, history, change, multi-hop, aggregate, disambiguation, time-window, link-structure, edited-away-text and late-added-section strata. Fix tier, prompts, seed, context budget and corpus per comparison. Grade required regex groups, veto stale answers and retain evidence IDs. Reject skipped, missing or duplicate observations. Report paired wins/losses and exact two-sided McNemar diagnostics.
 - G1 compares each default-on addition, including closed chunks, with plain BM25/vector hybrid plus recency. Require a paired one-sided 95% lower bound on strict accuracy difference ≥ −1 percentage point and no stratum down more than 3 points. Use seeded resampling of whole question pairs. G2 requires ≤2% stale current answers and ≥10 percentage points over hybrid on time-window questions. G3 requires Find@5 ≥0.90 and MRR ≥0.75 on Corpus R. Missing real evidence stays pending.
 - Measure cold-cache retrieval overhead p95 ≤20 ms at 50,000 chunks. Separately run [G0](../../../docs/research/14-second-brain.md#92-the-dictationguard-and-gate-g0) before merge on M4 Max and before release on base hardware. Interleave at least 200 matched idle/load pairs per condition with 3 s and 6.5 s holds. Exercise saturated brain work, meeting notes prefill at ≥30k KV, Ask generation and post-pass summary. Require real work, one-sided 95% bootstrap upper bound on insertion p50 ratio ≤1.05, insertion p95 within the synthesis §7 headline budget (500 ms on Max/Pro), cleanup p95 ≤250 ms, background GPU step p99 ≤150 ms, drain ≤300 ms and zero database-lock waits. Record the applicable base-chip budget before certification.
+
+12. **The first prototype.** `feature/add-context-retrieval` holds 30 commits cut from `c67bcb47a`, before the stored index, As of and Ask's use of them were written. Each was read against the current code. What still added something was brought forward with its cases; the rest stays on that branch.
+
+   | Prototype work | Outcome |
+   |---|---|
+   | Time windows (`29dca540f`, `86822493a`, `96b329e43`, `cec9f82f8`) | The date grammar is in `AskQueryTerms`: a full date after "on", "during" or "from", French month names after "le", and "last month". Its refusal of any question with "when", "since" or "after" is not, because it would block ordinary questions such as when a person was met; those words stay search terms. An uncued or future date is not a window either, since it is more often the subject than the day of writing. |
+   | Skipped midnight (`0e68b91e7`) | The Lens code it fixed is gone. Ask's relative days had the same fault and are fixed. |
+   | French As of (`d7be3591c`, `1c1e7a8be`) | Not brought. As of is read in English only. |
+   | Retained passages and lexical evidence (`9e11cbd66`, `2e3da7c4d`, `26a5fdec2`, `0356d311f`, `e9ccad248`) | Replaced by the stored index, which reads the real library; the prototype read a list of fixture notes. Its history cases now run against the index in `RetrievalHistoryTests`. |
+   | Ranking (`46aed4e3f`, `9b53f8d5e`) | `plain-hybrid-ranking-v1.json` is kept as the G1 comparator. Its 0.3 recency rule was measured and lost (decision 6). The 256 and 768 dimension ranker is replaced by decision 7. |
+   | Embedding engine (`5c84fcc96` to `4ed88049d`) | Written for EmbeddingGemma through MLXEmbedders, which Halo does not link. Qwen3 uses the loader's existing verified, bounded reads (decision 8). |
+   | Scheduling (`1c940aba0`, `28645e6fd`, `6202813e8`) | Replaced by `ModelManager.embed`. A vector depends only on its text, so work that waited out a dictation is still right and is not thrown away. Its memory warning case is in `EmbeddingTests`. |
+   | Symbol checks (`ac87122b2`, `d496f951e`) | Smoke check 15 now reads the Debug images of both services and rejects the database key functions. `make smoke` runs its fixtures first. |
+   | Scoring and synthetic entry (`ea85a6977`, `101d00cc4`, `702c40106`) | Replaced by `paired.py` and `workflow_guard.py`, written later for the same gates. |
+
+   The prototype has no migration, so nothing was renumbered.
 
 ## Risks / Trade-offs
 

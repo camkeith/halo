@@ -165,7 +165,7 @@ Requires Xcode 26.0.1 (see `.xcode-version`). Every action has a Makefile target
 | `make resolve` | create or update package pins; all other builds resolve only from `Package.resolved` |
 | `make build` | Debug build into `build/DerivedData`; `BUILD_SETTINGS` passes extra build settings, for example `make build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'` for latency measurement (never in CI) |
 | `make run` | build and open the app |
-| `make smoke` | structural checks of the built bundle; run on a plain build, before `make test` |
+| `make smoke` | the symbol check's fixtures (`Scripts/test_smoke_symbols.py`), then structural checks of the built bundle; run on a plain build, before `make test` |
 | `make test` | full suite through `xcodebuild` (result bundle at `build/Test.xcresult`) |
 | `make test-tsan` | same suite with ThreadSanitizer (`-enableThreadSanitizer YES`; result bundle at `build/TestTSan.xcresult`) |
 | `make test-core` | `HaloCore` tests with SwiftPM, no Xcode project needed |
