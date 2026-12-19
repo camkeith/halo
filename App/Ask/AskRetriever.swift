@@ -202,6 +202,11 @@ nonisolated struct AskRetriever: Sendable {
                     && PassageFusion.isSamePassage($0.passage.text, hit.text)
             }) {
                 entries[same].meaningRank = index + 1
+                // A note that word search found by its title comes without a trust label; this copy has it.
+                if let excerpt = hit.passage, excerpt.taint != .firstParty {
+                    entries[same].passage = found.passage
+                    entries[same].source = found.source
+                }
             } else {
                 entries.append(Entry(passage: found.passage, source: found.source, meaningRank: index + 1))
             }

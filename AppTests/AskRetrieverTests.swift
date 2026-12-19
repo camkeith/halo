@@ -226,6 +226,20 @@ import Testing
         #expect(both.sources.contains { $0.earlierVersionDate != nil && $0.excerpt?.contains("300") == true })
     }
 
+    @Test func aNoteFoundByItsTitleKeepsItsTrustLabel() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let body = "The furnace needs a new valve before winter."
+        _ = try await fixture.store.createNote(
+            title: "Boiler", body: body, runs: [TaintRun(start: 0, end: body.utf16.count, label: .thirdParty)], at: now)
+        let embedder = ConceptEmbedder(concepts: [["boiler", "furnace"], ["milk"]])
+        try await embedder.index(fixture.store)
+        let result = try await AskRetriever(store: fixture.store, embedder: embedder).retrieve(
+            "boiler", scope: AskScope(shipped: [.notes]), now: now, calendar: calendar)
+        #expect(result.passages.count == 1)
+        #expect(result.passages.first?.source.hasSuffix("third-party evidence") == true)
+    }
+
     @Test func aSlowOrFailingModelLeavesWordSearchAsItWas() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
