@@ -17,6 +17,13 @@ public enum PassageFusion {
         return (words + meaning) * (1 + recency)
     }
 
+    /// Whether two excerpts of one item show the same place: the middle half of the shorter is inside the longer.
+    public static func isSamePassage(_ a: String, _ b: String) -> Bool {
+        let (short, long) = a.count <= b.count ? (a, b) : (b, a)
+        let quarter = short.count / 4
+        return long.contains(short.dropFirst(quarter).dropLast(quarter))
+    }
+
     public static func coverage(of terms: [AskQuery.Term], in text: String) -> Double {
         guard !terms.isEmpty else { return 0 }
         let found = terms.filter { !AskPassages.matches(in: text, terms: [$0]).isEmpty }.count

@@ -16,6 +16,10 @@ nonisolated struct AskRetriever: Sendable {
 
     let store: LocalStore
     var tier: HardwareTier = .essentials
+    /// Nil without the search model: word search alone.
+    var embedder: (any PassageEmbedder)?
+    /// Covers loading the model. Past it, Ask answers from word search.
+    private static let meaningDeadline: Duration = .milliseconds(1_500)
     private var passageLimit: Int { tier == .gigabytes48 ? 16 : 12 }
     private static let searchLimit = 40
 
@@ -59,6 +63,9 @@ nonisolated struct AskRetriever: Sendable {
         guard !query.isEmpty, query.snapshot != .needsDate else { return result }
 
         let time = AskTimeFormat(locale: locale, calendar: calendar)
+        // An As of question reads past versions, which have no vectors.
+        let byMeaning = query.snapshot == nil && !query.terms.isEmpty
+        async let vector = byMeaning ? embedder?.queryVector(question, within: Self.meaningDeadline) : nil
         var items: Set<Item> = []
         if query.dateOnly, let range = query.range, kinds.contains(.dictations) {
             var cursor: DictationSummary?
@@ -86,6 +93,15 @@ nonisolated struct AskRetriever: Sendable {
                 }
             }
             try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
+        }
+        if let vector = await vector, let space = embedder?.space {
+            let request =
+                indexedQuery(query, scope: scope) ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
+            let close = try await store.semanticPassages(
+                near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
+                limit: Self.searchLimit)
+            if !close.isEmpty { fuse(close, query: query, time: time, now: now, into: &result) }
+            items = Set(result.sources.compactMap { Item(source: $0) })
         }
         result.evidence.passages = result.passages.count
         result.evidence.items = items.count
@@ -143,11 +159,99 @@ nonisolated struct AskRetriever: Sendable {
     private struct Item: Hashable {
         let kind: SearchScope
         let id: String
+
+        init(kind: SearchScope, id: String) {
+            self.kind = kind
+            self.id = id
+        }
+
+        init?(source: AskSourceRecord) {
+            guard let kind = SearchScope(rawValue: source.kind) else { return nil }
+            self.init(kind: kind, id: source.itemID)
+        }
     }
 
-    private func appendIndexed(
-        _ query: AskQuery, scope: AskScope, time: AskTimeFormat, now: Date, to result: inout Result
-    ) async throws -> Set<Item> {
+    /// Orders the word search's passages and the ones close in meaning as one list, best first, within the same
+    /// limits: two per item, and the tokens word search may use.
+    private func fuse(
+        _ close: [SemanticHit], query: AskQuery, time: AskTimeFormat, now: Date, into result: inout Result
+    ) {
+        struct Entry {
+            var passage: AskPrompt.Passage
+            var source: AskSourceRecord
+            var wordRank: Int?
+            var meaningRank: Int?
+        }
+        var entries = zip(result.passages, result.sources).enumerated().map { index, pair in
+            Entry(passage: pair.0, source: pair.1, wordRank: index + 1)
+        }
+        for (index, hit) in close.enumerated() {
+            let found: (passage: AskPrompt.Passage, source: AskSourceRecord)
+            if let excerpt = hit.passage {
+                found = indexedEvidence(excerpt, time: time, now: now)
+            } else {
+                found = (
+                    .init(source: "Dictation · \(time.time(hit.date, now: now))", text: hit.text),
+                    AskSourceRecord(
+                        number: 0, kind: hit.kind.rawValue, itemID: hit.id, spanStart: hit.range.lowerBound,
+                        spanEnd: hit.range.upperBound, excerpt: hit.text, title: "Dictation", itemDate: hit.date)
+                )
+            }
+            if let same = entries.firstIndex(where: {
+                $0.meaningRank == nil && $0.source.kind == hit.kind.rawValue && $0.source.itemID == hit.id
+                    && PassageFusion.isSamePassage($0.passage.text, hit.text)
+            }) {
+                entries[same].meaningRank = index + 1
+            } else {
+                entries.append(Entry(passage: found.passage, source: found.source, meaningRank: index + 1))
+            }
+        }
+        let scored = entries.enumerated().map { index, entry in
+            let text = (entry.source.title ?? "") + "\n" + entry.passage.text
+            // A question about a time already chose its dates, so newer is not better there.
+            let age = query.range == nil ? entry.source.itemDate.map { now.timeIntervalSince($0) } : nil
+            let score = PassageFusion.score(
+                wordRank: entry.wordRank, coverage: PassageFusion.coverage(of: query.terms, in: text),
+                meaningRank: entry.meaningRank, age: age)
+            return (score: score, index: index)
+        }
+        var tokens = max(result.passages.reduce(0) { $0 + Self.cost($1) }, indexedTokens)
+        var count: [Item: Int] = [:]
+        result.passages = []
+        result.sources = []
+        for (_, index) in scored.sorted(by: { ($0.score, -$0.index) > ($1.score, -$1.index) })
+        where result.passages.count < passageLimit {
+            var entry = entries[index]
+            guard let item = Item(source: entry.source), count[item, default: 0] < 2,
+                Self.cost(entry.passage) <= tokens
+            else { continue }
+            tokens -= Self.cost(entry.passage)
+            count[item, default: 0] += 1
+            entry.source.number = result.passages.count + 1
+            result.passages.append(entry.passage)
+            result.sources.append(entry.source)
+        }
+    }
+
+    private static func cost(_ passage: AskPrompt.Passage) -> Int {
+        AskPrompt.tokens(passage.source) + AskPrompt.tokens(passage.text)
+    }
+
+    private var indexedTokens: Int { tier == .gigabytes48 ? 1_500 : 1_000 }
+
+    private func indexedEvidence(
+        _ excerpt: RetrievalPassage, time: AskTimeFormat, now: Date, number: Int = 0
+    ) -> (passage: AskPrompt.Passage, source: AskSourceRecord) {
+        let label = excerpt.kind == .meeting ? "Meeting" : (excerpt.title ?? "Note")
+        let provenance = excerpt.taint == .firstParty ? "" : " · \(excerpt.taint.rawValue) evidence"
+        let source = excerpt.askSource(number: number)
+        let dateLabel =
+            source.earlierVersionDate.map { "Earlier version, \(time.long($0))" }
+            ?? time.time(excerpt.observedAt, now: now)
+        return (.init(source: "\(label) · \(dateLabel)\(provenance)", text: excerpt.text), source)
+    }
+
+    private func indexedQuery(_ query: AskQuery, scope: AskScope) -> RetrievalLexicalQuery? {
         let notes: RetrievalLexicalQuery.Notes
         if scope.kinds.contains(.notes) {
             notes = .all
@@ -157,15 +261,21 @@ nonisolated struct AskRetriever: Sendable {
             notes = .none
         }
         let meetings = scope.kinds.contains(.meetings)
-        guard notes != .none || meetings, result.passages.count < passageLimit else { return [] }
+        guard notes != .none || meetings else { return nil }
         let history: RetrievalLexicalQuery.History =
             if case .at(let date) = query.snapshot { .asOf(date) } else {
                 query.includesEarlierVersions ? .includeEarlier : .current
             }
-        let request = RetrievalLexicalQuery(query: query, notes: notes, meetings: meetings, history: history)
+        return RetrievalLexicalQuery(query: query, notes: notes, meetings: meetings, history: history)
+    }
+
+    private func appendIndexed(
+        _ query: AskQuery, scope: AskScope, time: AskTimeFormat, now: Date, to result: inout Result
+    ) async throws -> Set<Item> {
+        guard let request = indexedQuery(query, scope: scope), result.passages.count < passageLimit else { return [] }
         var cursor: RetrievalLexicalCursor?
         var count: [Item: Int] = [:]
-        var tokens = tier == .gigabytes48 ? 1_500 : 1_000
+        var tokens = indexedTokens
         for _ in 0..<2 {
             let page = try await store.retrievalLexicalPage(request, after: cursor, limit: Self.searchLimit)
             for passage in page.passages where result.passages.count < passageLimit {
@@ -174,16 +284,9 @@ nonisolated struct AskRetriever: Sendable {
                 let matches = AskPassages.matches(in: passage.text, terms: query.terms)
                 let windows = AskPassages.windows(text: passage.text, matches: matches.isEmpty ? [0..<0] : matches)
                 guard let window = windows.first, let excerpt = passage.excerpt(in: window.range) else { continue }
-                let label = excerpt.kind == .meeting ? "Meeting" : (excerpt.title ?? "Note")
-                let provenance =
-                    excerpt.taint == .firstParty ? "" : " · \(excerpt.taint.rawValue) evidence"
-                let source = excerpt.askSource(number: result.passages.count + 1)
-                let dateLabel =
-                    source.earlierVersionDate.map { "Earlier version, \(time.long($0))" }
-                    ?? time.time(excerpt.observedAt, now: now)
-                let prompt = AskPrompt.Passage(
-                    source: "\(label) · \(dateLabel)\(provenance)", text: excerpt.text)
-                let cost = AskPrompt.tokens(prompt.source) + AskPrompt.tokens(prompt.text)
+                let (prompt, source) = indexedEvidence(
+                    excerpt, time: time, now: now, number: result.passages.count + 1)
+                let cost = Self.cost(prompt)
                 guard cost <= tokens else { continue }
                 tokens -= cost
                 count[item, default: 0] += 1

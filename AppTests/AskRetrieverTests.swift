@@ -1,10 +1,10 @@
 import Foundation
 import HaloCore
-import HaloData
 import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 @Suite struct AskRetrieverTests {
     private let calendar: Calendar = {
@@ -171,6 +171,49 @@ import Testing
         #expect(result.sources.first?.meetingGeneration == 0)
         #expect(result.passages.first?.text.contains("Dev: We decided the pricing stays at ten dollars.") == true)
         #expect(result.passages.first?.text.contains("Me: What about pricing?") == true)
+    }
+
+    /// add-context-retrieval D6: words that mean the same find the passage, and an exact word still comes first.
+    @Test func searchByMeaningAddsPassagesWordSearchMisses() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let roof = try await store.createNote(title: "House", body: "# Jobs\nThe gutter is cracked.\n", at: now)
+        let spoken = try await store.insertDictation(
+            rawText: "Harbor can mend the shingles in May.", cleanedText: nil, bundleID: nil, createdAt: now)
+        try await store.insertDictation(rawText: "Buy oat milk.", cleanedText: nil, bundleID: nil, createdAt: now)
+        let embedder = ConceptEmbedder(concepts: [["roof", "gutter", "shingles"], ["milk"]])
+        try await embedder.index(store)
+
+        let scope = AskScope(shipped: [.notes, .dictations])
+        let words = try await AskRetriever(store: store).retrieve("roof", scope: scope, now: now, calendar: calendar)
+        #expect(words.passages.isEmpty)
+        let both = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            "roof", scope: scope, now: now, calendar: calendar)
+        #expect(Set(both.sources.map(\.itemID)) == [roof, spoken])
+        #expect(both.sources.map(\.number) == [1, 2])
+        #expect(both.evidence.passages == 2 && both.evidence.items == 2)
+        #expect(both.sources.first { $0.itemID == roof }?.indexedCitation != nil)
+
+        let exact = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            "shingles", scope: dictations, now: now, calendar: calendar)
+        #expect(exact.sources.map(\.itemID) == [spoken])
+        let past = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            "roof as of yesterday", scope: scope, now: now, calendar: calendar)
+        #expect(past.passages.isEmpty)
+    }
+
+    @Test func aSlowOrFailingModelLeavesWordSearchAsItWas() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        try await fixture.store.insertDictation(
+            rawText: "The puffin report is late.", cleanedText: nil, bundleID: nil, createdAt: now)
+        for delay in [Duration.zero, .seconds(60)] {
+            let embedder = ConceptEmbedder(concepts: [["puffin"]], delay: delay, fails: delay == .zero)
+            let result = try await AskRetriever(store: fixture.store, embedder: embedder).retrieve(
+                "puffin", scope: dictations, now: now, calendar: calendar)
+            #expect(result.passages.map(\.text) == ["The puffin report is late."])
+        }
     }
 
     @Test func attachmentChunksShareOneBudgetAndPreferMatches() async throws {

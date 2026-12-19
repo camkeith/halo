@@ -32,3 +32,21 @@ public protocol PassageEmbedder: Sendable {
     var space: EmbeddingSpace { get }
     func embed(_ texts: [String], purpose: EmbeddingPurpose) async throws -> [[Float]]
 }
+
+extension PassageEmbedder {
+    /// Nil when the model has no answer within `limit`, so word search never waits for it.
+    public func queryVector(_ text: String, within limit: Duration) async -> [Float]? {
+        let (answers, continuation) = AsyncStream.makeStream(of: [Float]?.self)
+        let work = Task { continuation.yield(try? await embed([text], purpose: .query).first) }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            continuation.yield(nil)
+        }
+        defer {
+            work.cancel()
+            timer.cancel()
+        }
+        for await answer in answers { return answer }
+        return nil
+    }
+}
