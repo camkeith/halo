@@ -273,6 +273,7 @@ public struct LinksPanel: View {
     let state: LinksPanelState
     let actions: NoteInspectorActions
     @State private var mentionsExpanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(state: LinksPanelState, actions: NoteInspectorActions, mentionsExpanded: Bool = false) {
         self.state = state
@@ -333,6 +334,7 @@ public struct LinksPanel: View {
                 } label: {
                     InspectorSectionTitle(text: "\(NoteInspectorCopy.unlinkedMentions) (\(state.mentions.count))")
                 }
+                .disclosureGroupStyle(HaloDisclosureStyle(ink: HaloTokens.Color.ink2, reduceMotion: reduceMotion))
             }
             if !state.related.isEmpty {
                 section(NoteInspectorCopy.related) {
