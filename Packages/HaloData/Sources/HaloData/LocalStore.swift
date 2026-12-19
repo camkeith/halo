@@ -2344,6 +2344,7 @@ public actor LocalStore {
         let graphSources = try migrationSQL(name: "v33-graph-sources")
         let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
         let graphInboxSeed = try migrationSQL(name: "v36-graph-inbox-seed")
+        let semanticIndex = try migrationSQL(name: "v41-semantic-index")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
@@ -2362,6 +2363,8 @@ public actor LocalStore {
         let blocks = try migrationSQL(name: "v14-meeting-notes")
         let vault = try migrationSQL(name: "v13-notes-vault")
         let trash = try migrationSQL(name: Self.trashMigration)
+        let semanticIndexDigest = SHA256.hash(data: Data(semanticIndex.utf8)).map { String(format: "%02x", $0) }
+            .joined()
         let publicationDigest = SHA256.hash(data: Data(publication.utf8)).map { String(format: "%02x", $0) }.joined()
         let calendarGraphGrantDigest = SHA256.hash(data: Data(calendarGraphGrant.utf8))
             .map { String(format: "%02x", $0) }.joined()
@@ -2400,6 +2403,7 @@ public actor LocalStore {
         let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
+            semanticIndexDigest == "bf8b4870ad1a61e372f33030c7f43573bcfd4ba8f49950bc82d5c405fadf80f5",
             publicationDigest == "bd22eaa25fb442fabfa37be9d3ee4dba81bb0f71135b429c2c154efa3bd94ead",
             calendarGraphGrantDigest == "6866f0d335d6d80de8461b9869aac2b74fdd46f1aba6621340fb13e35475c332",
             aliasHistoryDigest == "9e8e84d97cae11dd3424044bf6ccdb8e8d5582ce0bbe4aa87a1ca9fe043a63f8",
@@ -2596,6 +2600,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v36-graph-inbox-seed") { db in
                 try db.execute(sql: graphInboxSeed)
+            }
+            migrator.registerMigration("v41-semantic-index") { db in
+                try db.execute(sql: semanticIndex)
             }
         }
         return migrator

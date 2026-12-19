@@ -299,6 +299,73 @@ extension PurgeScanTests {
     }
 }
 
+extension PurgeScanTests {
+    /// Deleting or forgetting a source removes its passages and the bytes of its vectors from every page.
+    @Test(arguments: ["note", "imported", "meeting", "dictation"])
+    func aDeletedSourceLeavesNoPassageOrVector(kind: String) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        try await store.open()
+        let token = purgeToken()
+        let when = try at("2026-11-01T00:00:00Z")
+        // A neighbour of each kind's table must stay searchable.
+        let kept = try await store.insertDictation(
+            rawText: "The boiler is old.", cleanedText: nil, bundleID: nil, createdAt: when)
+        let id: String
+        switch kind {
+        case "note": id = try await store.createNote(title: "Plan", body: "\(token) roof", at: when)
+        case "imported":
+            id = "doc"
+            try await store.beginVaultImport(sourceID: "batch", at: when)
+            try await store.importVaultNote(
+                VaultImportNote(
+                    sourceID: "batch", entryID: id, noteID: id, title: "Plan", body: "\(token) roof", folders: [],
+                    clipping: false, occurrences: []), at: when)
+        case "meeting":
+            id = try await finishedMeeting(store, at: when, state: .processing)
+            try await store.replaceSegments(
+                meetingID: id, track: .others,
+                with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "\(token) roof")], engine: "parakeetUltra",
+                ms: 10)
+            try await store.setMeetingState(id: id, .done)
+        default:
+            id = try await store.insertDictation(
+                rawText: "\(token) roof", cleanedText: nil, bundleID: nil, createdAt: when)
+        }
+        let embedder = FakePassageEmbedder()
+        try await indexEverything(store, embedder)
+        let vectors = try await store.withDatabase { db in
+            try Data.fetchAll(
+                db,
+                sql: """
+                    SELECT embedding FROM semantic_passage
+                    WHERE chunk_id IN (SELECT id FROM retrieval_chunk WHERE source_id = ?1) OR dictation_id = ?1
+                    """, arguments: [id])
+        }
+        let vector = try #require(vectors.first)
+        #expect(contains(vector, in: try await decryptedPages(store)))
+
+        switch kind {
+        case "note": try await store.deleteNoteNow(id: id)
+        case "imported":
+            let preview = try #require(try await store.vaultForgetPreview(sourceID: "batch"))
+            _ = try await store.forgetVaultSource(confirming: preview)
+        case "meeting": try await store.deleteMeetingNow(id: id)
+        default: try await store.deleteDictation(id: id)
+        }
+        #expect(try await tokensRemain(store, [token]) == false)
+        let pages = try await decryptedPages(store)
+        for vector in vectors { #expect(!contains(vector, in: pages)) }
+        let left = try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT dictation_id FROM semantic_passage")
+        }
+        #expect(left == [kept])
+        await store.close()
+    }
+}
+
 /// Every application table the scan reads, from `sqlite_master`.
 private func applicationTables(_ store: LocalStore) async throws -> [String] {
     try await store.withDatabase { db in

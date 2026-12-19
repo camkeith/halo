@@ -84,6 +84,41 @@ public enum AskPassages {
         }
     }
 
+    /// The whole text as consecutive windows of at most `windowLimit` units, cut between sentences and, inside a
+    /// longer sentence, between words. Blank stretches are left out.
+    public static func split(_ text: String) -> [Range<Int>] {
+        let string = text as NSString
+        guard string.length > 0 else { return [] }
+        var windows: [Range<Int>] = []
+        func add(_ range: Range<Int>) {
+            let kept = trimmed(range, string: string)
+            if !kept.isEmpty { windows.append(kept) }
+        }
+        var open: Range<Int>?
+        for sentence in sentenceRanges(string) {
+            if let window = open, sentence.upperBound - window.lowerBound <= windowLimit {
+                open = window.lowerBound..<sentence.upperBound
+                continue
+            }
+            if let window = open { add(window) }
+            var rest = sentence
+            while rest.count > windowLimit {
+                var end = rest.lowerBound + windowLimit
+                while end > rest.lowerBound, !isSpace(string, end) { end -= 1 }
+                if end == rest.lowerBound {
+                    // One unbroken run: cut it without splitting a character.
+                    end = string.rangeOfComposedCharacterSequence(at: rest.lowerBound + windowLimit).location
+                    if end <= rest.lowerBound { end = rest.upperBound }
+                }
+                add(rest.lowerBound..<end)
+                rest = end..<rest.upperBound
+            }
+            open = rest
+        }
+        if let window = open { add(window) }
+        return windows
+    }
+
     /// Paragraph chunks of at most 1,200 UTF-16 units, the best by term overlap first, filling at most
     /// `budgetCharacters`; returned in document order.
     public static func rankChunks(text: String, terms: [AskQuery.Term], budgetCharacters: Int) -> [AskChunk] {

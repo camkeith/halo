@@ -19,6 +19,8 @@ public struct RetrievalLexicalQuery: Equatable, Sendable {
     let notes: Notes
     let meetings: Bool
     var history: History = .current
+    /// The passage was found by meaning, so its words need not match the question.
+    var byMeaning = false
 
     public init(query: AskQuery, notes: Notes, meetings: Bool, history: History = .current) {
         self.query = query
@@ -199,7 +201,7 @@ extension LocalStore {
     }
 }
 
-private struct RetrievalLexicalPlan: Sendable {
+struct RetrievalLexicalPlan: Sendable {
     let query: RetrievalLexicalQuery
     let match: String?
     let times: Times
@@ -210,9 +212,11 @@ private struct RetrievalLexicalPlan: Sendable {
 
     init?(_ query: RetrievalLexicalQuery) throws {
         let parsed = SearchQuery.askEvidence(query.query)
-        guard !parsed.matchesNothing, query.query.range.map({ $0.start < $0.end }) != false else { return nil }
-        let match = parsed.plan(for: .note)?.match
-        if match == nil && query.query.range == nil {
+        guard query.byMeaning || !parsed.matchesNothing, query.query.range.map({ $0.start < $0.end }) != false else {
+            return nil
+        }
+        let match = query.byMeaning ? nil : parsed.plan(for: .note)?.match
+        if match == nil && query.query.range == nil && !query.byMeaning {
             guard case .asOf = query.history else { return nil }
         }
         self.query = query
@@ -265,6 +269,38 @@ private struct RetrievalLexicalPlan: Sendable {
         }
     }
 
+    /// Every chunk this query may read, whatever its words.
+    func eligibleChunks(in db: Database) throws -> Set<Int64> {
+        let (clauses, values) = scope()
+        return try Set(
+            Int64.fetchAll(
+                db,
+                sql: """
+                    SELECT c.id FROM retrieval_chunk AS c
+                    \(Self.sourceJoins)
+                    WHERE \(clauses.joined(separator: " AND "))
+                    """, arguments: StatementArguments(values)))
+    }
+
+    private static let sourceJoins = """
+        LEFT JOIN note AS n ON n.id = c.note_id
+        LEFT JOIN note_version ON note_version.id = c.revision AND note_version.note_id = n.id
+        LEFT JOIN meeting AS m ON m.id = c.meeting_id
+        """
+
+    private func scope() -> (clauses: [String], values: [(any DatabaseValueConvertible)?]) {
+        var clauses = [scopeSQL]
+        var values: [(any DatabaseValueConvertible)?] = []
+        if let folderIDs { values.append(folderIDs) }
+        clauses.append(noteHistorySQL)
+        if let asOfSecond { values += [asOfSecond, asOfSecond] }
+        if let span = times.condition {
+            clauses.append("EXISTS (SELECT 1 FROM retrieval_span AS s WHERE s.chunk_id = c.id AND \(span))")
+            values += times.arguments
+        }
+        return (clauses, values)
+    }
+
     func rows(in db: Database, after: RetrievalLexicalCursor? = nil, id: Int64? = nil, limit: Int) throws -> [Row] {
         var clauses: [String] = []
         var values: [(any DatabaseValueConvertible)?] = []
@@ -274,14 +310,9 @@ private struct RetrievalLexicalPlan: Sendable {
             clauses.append("retrieval_fts MATCH ?")
             values.append(match)
         }
-        clauses.append(scopeSQL)
-        if let folderIDs { values.append(folderIDs) }
-        clauses.append(noteHistorySQL)
-        if let asOfSecond { values += [asOfSecond, asOfSecond] }
-        if let span = times.condition {
-            clauses.append("EXISTS (SELECT 1 FROM retrieval_span AS s WHERE s.chunk_id = c.id AND \(span))")
-            values += times.arguments
-        }
+        let scope = scope()
+        clauses += scope.clauses
+        values += scope.values
         if let after {
             clauses.append(
                 """
@@ -302,9 +333,7 @@ private struct RetrievalLexicalPlan: Sendable {
                     COALESCE(n.retrieval_revision, m.retrieval_revision) AS live_revision, \(score) AS score
                 FROM retrieval_chunk AS c
                 \(ftsJoin)
-                LEFT JOIN note AS n ON n.id = c.note_id
-                LEFT JOIN note_version ON note_version.id = c.revision AND note_version.note_id = n.id
-                LEFT JOIN meeting AS m ON m.id = c.meeting_id
+                \(Self.sourceJoins)
                 WHERE \(clauses.joined(separator: " AND "))
                 ORDER BY score, c.observed_at DESC, c.id LIMIT ?
                 """, arguments: StatementArguments(values))
@@ -372,6 +401,8 @@ private struct RetrievalLexicalPlan: Sendable {
             previousEnd = endInBody
         }
         guard !anchors.isEmpty else { return nil }
+        // One vector covers every turn of a window, so a partly visible window cannot be judged by meaning.
+        if query.byMeaning, anchors.count < rows.count { return nil }
         // A matching turn outside the requested window cannot justify returning the visible turns.
         if anchors.count < rows.count, match != nil {
             let matches = AskPassages.matches(in: rawBody, terms: query.query.terms)

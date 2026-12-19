@@ -65,7 +65,7 @@ import Testing
                 "v24-retrieval-projection",
                 "v25-ask-retrieval-lineage",
             ]
-            #expect(try await store.migrationIdentifiers() == previous + appended)
+            #expect(try await store.migrationIdentifiers().starts(with: previous + appended))
             #expect(try await store.noteVersionID(id: note) == version)
             try await store.withWrite { db in
                 if pass == 0 {
@@ -75,13 +75,14 @@ import Testing
                               (kind,source_id,revision,generation,ordinal,note_id,body,taint,observed_at,valid_from)
                             VALUES ('note',?,?,1,0,?,'peregrine','first-party','2025','2025')
                             """, arguments: [note, version, note])
-                    #expect(throws: DatabaseError.self) {
-                        try db.execute(sql: "INSERT INTO retrieval_vector VALUES (1,'m','r','v',1,'p',X'01')")
-                    }
-                    try db.execute(sql: "INSERT INTO retrieval_vector VALUES (1,'m','r','v',1,'p',zeroblob(4))")
+                    try db.execute(sql: "INSERT INTO semantic_space VALUES (1, 'm', 4)")
+                    let insert =
+                        "INSERT INTO semantic_passage(chunk_id,start_offset,utf16_length,embedding) VALUES (1,0,9,?)"
+                    #expect(throws: DatabaseError.self) { try db.execute(sql: insert, arguments: [Data(count: 3)]) }
+                    try db.execute(sql: insert, arguments: [Data(count: 4)])
                     try db.execute(sql: "UPDATE retrieval_chunk SET valid_until='2026'")
                 }
-                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_vector") == 0)
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM semantic_passage") == 0)
                 let search = "SELECT count(*) FROM retrieval_fts WHERE retrieval_fts MATCH 'peregrine'"
                 #expect(try Int.fetchOne(db, sql: search) == 1)
                 if pass == 2 {
