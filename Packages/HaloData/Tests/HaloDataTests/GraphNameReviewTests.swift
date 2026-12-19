@@ -294,6 +294,54 @@ struct GraphNameFixture {
         #expect(found.first?.sources.map(\.id) == ["note:\(note)"])
     }
 
+    /// A library from before people, the Graph and the Inbox existed: nothing is lost, nothing links by itself, and
+    /// its old notes and meetings are read for names.
+    @Test func aLibraryFromBeforeThePeopleSectionOpensAndOffersItsNames() async throws {
+        let files = StoreFixture()
+        defer { files.remove() }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = LocalStore(root: files.root, keys: files.keys, migrationTarget: "v22-note-retrieval-revisions")
+        try await old.open()
+        await old.setNoteIndexer(FakeNoteIndexer())
+        let note = try await old.createNote(title: "Plan", body: "Jon Rivera sent the plan.", at: start)
+        let meeting = try await startMeeting(old, at: start, title: "Review")
+        try await old.setMeetingState(id: meeting, .processing)
+        try await old.replaceSegments(
+            meetingID: meeting, track: .others, with: [.init(startMs: 0, endMs: 1000, text: "Ask Cameron Ortiz.")],
+            engine: "fixture", ms: 5)
+        try await old.markFinalDone(id: meeting)
+        var dictations: Set<String> = []
+        for word in ["One", "Two", "Three", "Four", "Five"] {
+            dictations.insert(
+                try await old.insertDictation(
+                    rawText: "\(word) for Jon Park", cleanedText: nil, bundleID: nil, createdAt: start))
+        }
+        await old.close()
+
+        let store = files.store()
+        let scope = GraphEvidenceScope(notes: .all, meetings: .all, relationScopes: ["owner"], ownerIdentities: true)
+        let detector = GraphWordIndexer(detects: [
+            ("Jon Rivera", .person), ("Cameron Ortiz", .person), ("Jon Park", .person),
+        ])
+        for _ in 0..<2 {
+            try await store.open()
+            await store.setNoteIndexer(FakeNoteIndexer())
+            for _ in 0..<50 {
+                let notes = try await store.advanceGraphNoteWork(indexer: detector, mayProceed: { true })
+                let meetings = try await store.advanceGraphMeetingWork(indexer: detector, mayProceed: { true })
+                if notes == .idle, meetings == .idle { break }
+            }
+            #expect(try await store.ownerGraphDirectory(kind: .person).entries.isEmpty)
+            #expect(try await store.graphInbox(scope: scope).isEmpty)
+            // Dictations stay out, so Jon Park is not offered.
+            #expect(
+                Set(try await store.graphNameSuggestions(scope: scope).map(\.name)) == ["Jon Rivera", "Cameron Ortiz"])
+            #expect(try await store.noteBody(id: note) == "Jon Rivera sent the plan.")
+            #expect(Set(try await store.dictationTexts(ids: Array(dictations)).keys) == dictations)
+            await store.close()
+        }
+    }
+
     @Test func turningSuggestionsOffErasesTheNamesAndOnFindsThemAgain() async throws {
         let f = try await GraphNameFixture()
         defer { f.files.remove() }
