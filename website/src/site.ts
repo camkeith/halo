@@ -66,7 +66,7 @@ export const next = {
   people: false, // People and companies: ships in 0.0.2
   graph: false, // Graph: ships in 0.0.2
   meaning: false, // Search by meaning: ships in 0.0.2
-  summaries: true, // meeting summaries and action items: planned
+  summaries: false, // Meeting summaries: ships in 0.0.2
   speakers: true, // telling speakers apart on a call: planned
   tools: true, // an agent that edits and uses tools, with Undo: planned
 };
