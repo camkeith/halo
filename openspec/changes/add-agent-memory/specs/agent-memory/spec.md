@@ -135,7 +135,15 @@ An edit, an end and Forget SHALL apply only to the version that the window showe
 - **THEN** the second writes nothing and says "This memory changed. Check it again."
 
 ### Requirement: Memories are used in a bounded, cited way
-Ask SHALL read at most 100 tokens of preferences, and facts only on a clear match. Below 48 GB, facts SHALL take at most 100 tokens and the whole prompt SHALL NOT be longer than without memory. On 48 GB and up, memory SHALL take at most 400 tokens and SHALL NOT remove a passage. A fact SHALL be given as quoted material with its dates and SHALL be cited like a passage. Reading memories SHALL NOT call a model, and saving or reading them SHALL NOT run on the dictation path.
+Ask SHALL read at most 100 tokens of preferences, and facts only on a clear match: at most 100 tokens below 48 GB, 300 from 48 GB. Below 48 GB, memory SHALL take its room from the lowest passages, never the best one. From 48 GB it SHALL NOT remove a passage. A fact SHALL be quoted material with its dates and SHALL be cited like a passage. Reading memories SHALL NOT call a model, and saving or reading them SHALL NOT run on the dictation path.
+
+#### Scenario: The passages make room
+- **WHEN** a Mac below 48 GB answers with passages and a matching fact
+- **THEN** the lowest passages are left out until the prompt is no longer than without memory
+
+#### Scenario: No passage can make room
+- **WHEN** a Mac below 48 GB answers with at most one passage and the owner has preferences
+- **THEN** facts that do not fit are left out, the preferences stay, and the prompt is longer by at most 150 tokens
 
 #### Scenario: No clear match
 - **WHEN** the owner asks an ordinary question and no memory clearly matches it

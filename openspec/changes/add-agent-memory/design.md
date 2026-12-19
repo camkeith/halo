@@ -277,7 +277,7 @@ Halo never says that nothing was saved while the chat or Dictations still holds 
 
 | Mac memory | Preferences | Facts | Where the room comes from |
 |---|---|---|---|
-| 16 to 32 GB | 100 tokens | at most 5, 100 tokens | the passages: the lowest-ranked are left out until the prompt is no longer than without memory |
+| 16 to 32 GB | 100 tokens | at most 5, 100 tokens | the passages: the lowest-ranked are left out until the prompt is no longer than without memory. The best passage stays, and a fact that does not fit is left out (see "Settled while building the tools") |
 | 48 GB and up | 100 tokens | at most 5, 300 tokens | on top; every passage stays |
 
 - **Citations.** A fact is cited like a passage, and a fact that is not first-party carries the label Ask already writes after a source (" · mixed evidence", " · third-party evidence"). Its card says "You told Halo on November 12" or names the item, and opens the memory and then its source. Preferences appear in the evidence row as "Used 2 preferences".
@@ -460,6 +460,27 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **A chat that reaches the end of its keeping time** still hands its source to a copy that stays, or a later Forget could not find that copy.
 - **A fact from a dictation that just ended** is refused with the same error until the dictation is in the library (seconds), because the library decides what follows it.
 - **A redacted passage** also takes facts from that call whose exact passage is not known.
+
+**Settled while building the tools (1.8 and 1.9):**
+
+- **The stored reply says only what stays true.** The card under it reads the library, so it is right after Undo, Forget or a restart.
+- **Where the card is.** Only under the last message. A refusal always shows.
+- **A whole request with files attached** is answered as a question, because the files are not what Halo remembers.
+- **Words that cannot be a preference** show the reason in place of the switch. A sentence over the limit is saved only through Edit…, which Quick Ask does not have.
+- **Both Delete actions** on a refusal ask once more.
+- **Remember… on an Ask message** opens the whole message, and the owner trims it. The part that is kept is named by its exact place, so a pasted part that was cut away does not count against it. A transcript line offers it once the transcript is final. Summary lines follow later.
+- **Remember… has a visible button** beside an Ask message and a transcript line. Over selectable text macOS shows its own menu, so a context menu alone would be missing there.
+- **Below 48 GB, a prompt can be longer than without memory in one case.** The best passage is never taken. When the other passages cannot pay, facts are left out, and the rule about saving and the preferences stay: at most about 150 tokens. Without this, a preference would stop working for every question that finds nothing in the library.
+- **On 48 GB** memory can cost an earlier turn when the context is full, and never a passage.
+- **The 100 and 300 tokens of facts** count the source line with the words.
+- **What a main word is.** A month, a year, a weekday and a word that only asks for a change ("change", "switch", "old", "new") are not main words, since no memory holds them. Without this, "Who led it in June?" matches nothing. This was decided after reading the development set, and it lets more facts through than the plain reading of the rule, so the review must confirm it.
+- **A question about the past** names a time, asks for earlier versions, or uses a word such as "was", "before" or "changed". Others read only open memories.
+- **The day asked about.** For a day, or a period that Ask could read, versions that cannot have been true then are left out, and one that is only possible says "unknown for the time asked about". Ask reads no single time from a month beside other words ("Who led it in October?"), so each version comes with its dates and no claim.
+- **"As of" questions** get no facts, since the answer may use only what the library held then.
+- **Only a message or dictation that is nothing but the request** is hidden from search while its memory exists. One that says more stays.
+- **Known miss: irregular verbs.** "led" does not match "leads". "Who led Harbor in October?" finds nothing when the memory says "Cameron leads Harbor", and works with a second shared word, such as "Harbor project".
+
+**Word lookup on the development set** (no model, all 195 memories in one library, one run on 2026-12-19; a first count for 1.11, not a measurement). A memory of the question was found for 8 of 10 current, 8 of 10 changed, 9 of 10 past and 10 of 10 two-step questions; both facts of a two-step question for 2 of 10. Of 60 ordinary questions, 9 got a fact that does not help.
 
 ## Where the review was not followed to the letter
 
