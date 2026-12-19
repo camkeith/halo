@@ -99,7 +99,7 @@ Estimated time for an Ask step of 2,000 prompt and 100 answer tokens, from the l
 | Qwen4 3-bit DWQ | 22 s | 16 s | 14 s | 12 s | 7 s |
 | Qwen4 4-bit | 19 s | 13 s | 12 s | 10 s | 5 s |
 
-Halo's target is 6 s. On base M1 to M4 chips no model meets it, so the ranking in Settings names Qwen3.5-4B as Best there at every memory size, and the tier's model as the alternative. That was already so. The 3-bit Qwen4 build is estimated to be faster than the 9B on M1 to M4.
+Halo's target is 6 s. On base M1 to M4 chips no model meets it, so the ranking in Settings names Qwen3.5-4B as Best there at every memory size, and the tier's model as the alternative. That was already so. On a base M5 below 48 GB it is Qwen3.5-4B as well: it meets the target and the 9B does not. The 3-bit Qwen4 build is estimated to be faster than the 9B on M1 to M4.
 
 ### Rejected
 
