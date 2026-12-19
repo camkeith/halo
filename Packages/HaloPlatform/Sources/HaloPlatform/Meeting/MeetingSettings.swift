@@ -48,6 +48,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         public static let lastProbe = "meetings.lastProbe"
         public static let summarizeAutomatically = "meetings.summarizeAutomatically"
         public static let summaryTemplate = "meetings.summaryTemplate"
+        public static let unfinishedSummaries = "meetings.unfinishedSummaries"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -75,6 +76,16 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
     /// What a new summary looks for (add-meeting-notes). Default General.
     public var summaryTemplate: MeetingSummaryTemplate {
         didSet { defaults.set(summaryTemplate.rawValue, forKey: Key.summaryTemplate) }
+    }
+
+    /// The meetings whose summary was started and never came to an end: ids only. Halo writes one down before the work
+    /// and takes it off after, so one that is here at launch ended the app, and Halo does not start it by itself.
+    public var unfinishedSummaries: [String] {
+        didSet {
+            defaults.set(unfinishedSummaries, forKey: Key.unfinishedSummaries)
+            // The work that follows may end the process, so the list leaves it first.
+            defaults.synchronize()
+        }
     }
 
     /// The first-use consent was continued (D14).
@@ -125,6 +136,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         summarizeAutomatically = defaults.object(forKey: Key.summarizeAutomatically) as? Bool ?? true
         summaryTemplate =
             defaults.string(forKey: Key.summaryTemplate).flatMap(MeetingSummaryTemplate.init(rawValue:)) ?? .general
+        unfinishedSummaries = defaults.stringArray(forKey: Key.unfinishedSummaries) ?? []
         consentShown = defaults.bool(forKey: Key.consentShown)
         firstUseDone = defaults.bool(forKey: Key.firstUseDone)
         presentingHintShown = defaults.bool(forKey: Key.presentingHintShown)

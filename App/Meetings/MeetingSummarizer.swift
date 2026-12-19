@@ -48,6 +48,8 @@ enum MeetingSummaryModel: Equatable {
     }
 
     enum Failure: String, Equatable {
+        /// Halo ended while it wrote, in an earlier launch.
+        case interrupted
         case noModel
         case tooShort
         case unreadable
@@ -90,6 +92,7 @@ enum MeetingSummaryModel: Equatable {
 
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
+        for id in dependencies.settings.unfinishedSummaries { failures[id] = .interrupted }
     }
 
     var availability: MeetingSummaryModel { dependencies.model() }
@@ -106,6 +109,11 @@ enum MeetingSummaryModel: Equatable {
             Job(
                 id: id, template: previous.flatMap { .init(rawValue: $0.template) } ?? defaultTemplate,
                 completed: nil))
+    }
+
+    /// An ordinary quit: the summary being written is not at fault, so launch may start it again.
+    func applicationWillTerminate() {
+        if let id = current?.id { finished(id) }
     }
 
     /// Writes the summaries that a quit interrupted, or that had no language model yet, once there is one.
@@ -136,9 +144,10 @@ enum MeetingSummaryModel: Equatable {
         if current?.id == id {
             current?.task.cancel()
             current = nil
+            finished(id)
         }
         activities[id] = nil
-        failures[id] = nil
+        failures[id] = dependencies.settings.unfinishedSummaries.contains(id) ? .interrupted : nil
         startNext()
     }
 
@@ -147,8 +156,12 @@ enum MeetingSummaryModel: Equatable {
         while let task = current?.task { await task.value }
     }
 
+    private func finished(_ id: String) { dependencies.settings.unfinishedSummaries.removeAll { $0 == id } }
+
     private func enqueue(_ job: Job) {
         guard activities[job.id] == nil else { return }
+        // A transcript that ended Halo once would end it at every launch: only the person starts it again.
+        guard job.completed != nil || !dependencies.settings.unfinishedSummaries.contains(job.id) else { return }
         failures[job.id] = nil
         activities[job.id] = .queued
         queue.append(job)
@@ -158,11 +171,15 @@ enum MeetingSummaryModel: Equatable {
     private func startNext() {
         guard current == nil, !queue.isEmpty else { return }
         let job = queue.removeFirst()
+        if !dependencies.settings.unfinishedSummaries.contains(job.id) {
+            dependencies.settings.unfinishedSummaries.append(job.id)
+        }
         current = (
             job.id,
             Task { [weak self] in
                 await self?.run(job)
                 guard !Task.isCancelled, let self else { return }
+                self.finished(job.id)
                 self.activities[job.id] = nil
                 self.current = nil
                 self.startNext()

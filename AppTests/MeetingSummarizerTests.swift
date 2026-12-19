@@ -30,6 +30,7 @@ import Testing
         let temporary: TemporaryStore
         let service: FakeSummaryService
         let settings: MeetingSettings
+        let defaults: UserDefaults
         var model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_4B)
         let recording: Recording
         private(set) var summarizer: MeetingSummarizer!
@@ -38,7 +39,7 @@ import Testing
             temporary = try await TemporaryStore()
             service = FakeSummaryService(steps, outcomes: outcomes)
             let name = "halo-summary-tests-\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: name)!
+            defaults = UserDefaults(suiteName: name)!
             defaults.removePersistentDomain(forName: name)
             settings = MeetingSettings(defaults: defaults)
             let recording = Recording()
@@ -164,6 +165,48 @@ import Testing
         await summarizer.recover()
         await summarizer.settle()
         #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
+    }
+
+    /// The attempt is written down before the work. A crash leaves it there, and then only the person starts again.
+    @Test func anAttemptThatNeverEndedIsNotStartedAgainByItself() async throws {
+        let rig = try await Rig([.hang(.writing), .reply(Self.reply)])
+        let id = try await rig.temporary.store.finishedMeeting(at: Date(), turns: Self.turns)
+        await rig.summarizer.transcriptWritten(id)
+        #expect(MeetingSettings(defaults: rig.defaults).unfinishedSummaries == [id])
+        for await activity in Observations({ rig.summarizer.activities[id] }) where activity != .queued { break }
+        // The next launch, with nothing cleaned up: the first summarizer never returns.
+        let settings = MeetingSettings(defaults: rig.defaults)
+        let next = MeetingSummarizer(
+            .init(
+                store: rig.temporary.store, service: rig.service, model: { rig.model }, isRecording: { false },
+                settings: settings))
+        #expect(next.failures[id] == .interrupted)
+        await next.recover()
+        await next.transcriptWritten(id)
+        next.cancel(id)
+        #expect(next.activities.isEmpty && next.failures[id] == .interrupted)
+        #expect(rig.service.requests.count == 1 && settings.unfinishedSummaries == [id])
+        // Try Again.
+        next.summarize(id, template: .general)
+        await next.settle()
+        #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
+        #expect(next.failures.isEmpty && settings.unfinishedSummaries.isEmpty)
+    }
+
+    @Test func everyEndAndAnOrdinaryQuitTakeTheAttemptOffTheList() async throws {
+        let rig = try await Rig([.cancelled, .cancelled, .cancelled, .hang(.writing), .hang(.writing)])
+        let id = try await rig.meeting()
+        rig.summarizer.summarize(id, template: .general)
+        await rig.summarizer.settle()
+        #expect(rig.summarizer.failures[id] == .modelFailed && rig.settings.unfinishedSummaries.isEmpty)
+        rig.summarizer.summarize(id, template: .general)
+        #expect(rig.settings.unfinishedSummaries == [id])
+        rig.summarizer.cancel(id)
+        #expect(rig.settings.unfinishedSummaries.isEmpty && rig.summarizer.failures.isEmpty)
+        rig.summarizer.summarize(id, template: .general)
+        rig.summarizer.applicationWillTerminate()
+        #expect(MeetingSettings(defaults: rig.defaults).unfinishedSummaries.isEmpty)
+        rig.summarizer.cancel(id)
     }
 
     // MARK: Editing from both places

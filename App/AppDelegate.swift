@@ -1195,6 +1195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
+        libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).

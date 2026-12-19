@@ -69,6 +69,10 @@ enum MeetingSummaryMapping {
             return .init(
                 text: "Halo couldn't write a summary that the transcript backs up.", detail: untouched,
                 status: .attention, button: .tryAgain)
+        case .interrupted:
+            return .init(
+                text: "Halo closed unexpectedly while it wrote this summary.", detail: untouched,
+                status: .attention, button: .tryAgain)
         case .modelFailed:
             return .init(
                 text: "The language model stopped before the summary was finished.", detail: untouched,
