@@ -81,6 +81,47 @@ import Testing
         #expect(calls.withLock { $0 } == 2)
     }
 
+    @Test func aWaitingOwnerWakesTheRunnerForNamesOnlyAndNeverDuringARecording() async {
+        var recording = true
+        var sleeps: [Duration] = []
+        @MainActor final class Box { var runner: RetrievalBackfillRunner? }
+        let box = Box()
+        let background = Mutex(0)
+        let names = Mutex(0)
+        let runner = RetrievalBackfillRunner(
+            mayRun: { false }, shouldPause: { false }, mayRunForOwner: { !recording },
+            advanceGraph: { _ in
+                names.withLock { $0 += 1 }
+                return .projected
+            },
+            advance: { _ in
+                background.withLock { $0 += 1 }
+                return .idle
+            },
+            sleep: { delay in
+                sleeps.append(delay)
+                switch sleeps.count {
+                case 1:
+                    // A page opens while a meeting records: the request wakes the runner, which still waits.
+                    box.runner?.ownerIsWaiting(steps: 2)
+                    try Task.checkCancellation()
+                    Issue.record("The request did not wake the runner")
+                case 2:
+                    #expect(names.withLock { $0 } == 0)
+                    recording = false
+                case 5: throw CancellationError()
+                default: break
+                }
+            },
+            onError: { _ in Issue.record("Projection failed") })
+        box.runner = runner
+        await runner.run()
+        #expect(
+            sleeps == [.seconds(10), .seconds(10), .milliseconds(100), .milliseconds(100), .seconds(10)])
+        #expect(names.withLock { $0 } == 2)
+        #expect(background.withLock { $0 } == 0)
+    }
+
     @Test func aClosedStoreStopsTheRunner() async {
         let runner = RetrievalBackfillRunner(
             mayRun: { true }, shouldPause: { false },

@@ -200,6 +200,8 @@ public actor LocalStore {
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
     var vaultAssetStages: Set<String> = []
+    /// Settings › Privacy › Suggest people and companies. While off, no text is read for names nobody added.
+    var findsGraphNames = true
     var pool: DatabasePool?
     private(set) var vaultExportSession = UUID()
     private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?

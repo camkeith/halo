@@ -11,6 +11,8 @@ public struct GraphInboxItem: Identifiable, Equatable, Sendable {
     public let sourceTitle: String?
     /// The words as they are written there.
     public let name: String
+    /// A few words around it, read from the live source.
+    public let context: String
     public let candidates: [GraphOwnerIdentity]
     public let observedAt: Date
     fileprivate let decisions: [String: GraphNameDecision]
@@ -19,7 +21,7 @@ public struct GraphInboxItem: Identifiable, Equatable, Sendable {
 
     init(
         source: GraphEvidenceLocation.Source, name: String, candidates: [GraphOwnerIdentity], stamp: String,
-        sourceTitle: String? = nil, decisions: [String: GraphNameDecision] = [:]
+        sourceTitle: String? = nil, context: String = "", decisions: [String: GraphNameDecision] = [:]
     ) throws {
         guard let date = StoreTime.retrievalDate(from: stamp) ?? StoreTime.date(from: stamp) else {
             throw StoreError.invalidText
@@ -35,6 +37,7 @@ public struct GraphInboxItem: Identifiable, Equatable, Sendable {
         self.source = source
         self.sourceTitle = sourceTitle
         self.name = name
+        self.context = context
         self.candidates = candidates.sorted { $0.id < $1.id }
         self.decisions = decisions
         observedAt = date
@@ -172,7 +175,7 @@ enum GraphInboxJournal {
             guard case .tie(let group) = roster.resolve(name, decisions: answers), group.count <= 20 else { continue }
             let item = try GraphInboxItem(
                 source: source, name: name, candidates: group, stamp: stamp, sourceTitle: loaded.title,
-                decisions: answers)
+                context: excerpt(loaded.text, around: indices), decisions: answers)
             guard item.id == row["dedup_key"] as String,
                 seen.insert([item.nodeKey] + item.candidates.map(\.id)).inserted
             else { continue }
@@ -180,6 +183,20 @@ enum GraphInboxJournal {
             if result.count == min(20, limit) { break }
         }
         return result
+    }
+
+    /// One line with up to about 60 characters on each side, cut between words.
+    static func excerpt(_ text: String, around range: Range<String.Index>) -> String {
+        var start = text.index(range.lowerBound, offsetBy: -60, limitedBy: text.startIndex) ?? text.startIndex
+        var end = text.index(range.upperBound, offsetBy: 60, limitedBy: text.endIndex) ?? text.endIndex
+        if start > text.startIndex, let space = text[start..<range.lowerBound].firstIndex(where: \.isWhitespace) {
+            start = text.index(after: space)
+        }
+        if end < text.endIndex, let space = text[range.upperBound..<end].lastIndex(where: \.isWhitespace) {
+            end = space
+        }
+        let words = text[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return (start > text.startIndex ? "…" : "") + words + (end < text.endIndex ? "…" : "")
     }
 
     static func text(_ db: Database, of source: GraphEvidenceLocation.Source) throws -> String? {

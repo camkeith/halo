@@ -223,6 +223,15 @@ enum GraphIdentityJournal {
     }
 
     static func trash(_ db: Database) throws -> [TrashedGraphIdentity] {
+        try hidden(db).compactMap(\.trashEntry).sorted { $0.trashedAt > $1.trashedAt }
+    }
+
+    /// Records the owner took back with Undo right after adding them: hidden, but not in Trash and not merged.
+    static func takenBack(_ db: Database) throws -> Set<String> {
+        Set(try hidden(db).filter { $0.trashEntry == nil && $0.state.mergedInto == nil }.map(\.id))
+    }
+
+    private static func hidden(_ db: Database) throws -> [Owner] {
         guard try db.tableExists("entity") else { return [] }
         let keys = try String.fetchAll(
             db,
@@ -236,7 +245,7 @@ enum GraphIdentityJournal {
                 )='trashed'
                 ORDER BY e.node_key
                 """)
-        return try keys.compactMap { try owner(db, key: $0)?.trashEntry }.sorted { $0.trashedAt > $1.trashedAt }
+        return try keys.compactMap { try owner(db, key: $0) }.filter { !$0.state.visible }
     }
 
     static func purgeTrash(_ db: Database, expired: [GraphOwnerIdentity]? = nil) throws -> Int {

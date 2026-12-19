@@ -114,6 +114,7 @@ struct GraphNameFixture {
         #expect(try await f.linked(to: first.id).isEmpty)
 
         let item = try #require(items.first { $0.nodeKey == "meeting:\(one)" })
+        #expect(item.context == "Jon Rivera will send it. Thanks, Jon Rivera.")
         let set = try await f.store.answerGraphInboxItem(item, with: first, scope: f.scope, at: f.start)
         #expect(try await f.store.graphInbox(scope: f.scope).map(\.nodeKey) == ["meeting:\(two)"])
         try await f.index()
@@ -178,6 +179,9 @@ struct GraphNameFixture {
         #expect(Set(found.map(\.name)) == ["Jon Rivera", "Cameron", "Northwind"])
         let jon = try #require(found.first { $0.name == "Jon Rivera" })
         #expect(jon.sourceCount == 2)
+        #expect(
+            ["Jon Rivera from Northwind met Cameron on Monday. Northwind agreed.", "Cameron here. Jon Rivera is late."]
+                .contains(jon.context))
         #expect(Set(jon.sources.map(\.id)) == ["note:\(note)", "meeting:\(meeting)"])
         #expect(found.first { $0.name == "Northwind" }?.kind == .company)
         #expect(try await f.store.graphNameSuggestions(scope: .init(notes: .all, meetings: .all)).isEmpty)
@@ -199,6 +203,8 @@ struct GraphNameFixture {
         #expect(try await f.linked(to: second.identity.id).count == 2)
         let undone = try await f.store.undoChangeSet(id: second.changeSetID, at: f.start)
         #expect(try await f.store.ownerGraphDirectory(kind: .person).entries.map(\.id) == [added.identity.id])
+        // Taken back, so the name is offered again.
+        #expect(try await f.store.graphNameSuggestions(scope: f.scope).contains { $0.id == cameron.id })
         _ = try await f.store.undoChangeSet(id: try #require(undone.recordedChangeSetID), at: f.start)
         #expect(try await f.store.ownerGraphDirectory(kind: .person).entries.count == 2)
         #expect(
@@ -215,6 +221,14 @@ struct GraphNameFixture {
         #expect(try await f.store.graphNameSuggestions(scope: f.scope).isEmpty)
         _ = try await f.store.undoChangeSet(id: dismissal, at: f.start)
         #expect(try await f.store.graphNameSuggestions(scope: f.scope).map(\.name) == ["Northwind"])
+    }
+
+    @Test func anExcerptCutsBetweenWords() throws {
+        let text = String(repeating: "left ", count: 30) + "Jon\nRivera " + String(repeating: "right ", count: 30)
+        let range = try #require(text.range(of: "Jon\nRivera"))
+        let excerpt = GraphInboxJournal.excerpt(text, around: range)
+        #expect(excerpt.hasPrefix("…left left") && excerpt.hasSuffix("right right…"))
+        #expect(excerpt.contains("left Jon Rivera right"))
     }
 
     @Test func aSuggestionCanNameSomeoneAlreadyAdded() async throws {
@@ -278,6 +292,33 @@ struct GraphNameFixture {
         let found = try await store.graphNameSuggestions(scope: scope)
         #expect(found.map(\.name) == ["Jon Rivera"])
         #expect(found.first?.sources.map(\.id) == ["note:\(note)"])
+    }
+
+    @Test func turningSuggestionsOffErasesTheNamesAndOnFindsThemAgain() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let detector = GraphWordIndexer(detects: [("Jon Rivera", .person), ("Cameron Ortiz", .person)])
+        _ = try await f.store.createNote(title: "Plan", body: "Jon Rivera called.", at: f.start)
+        _ = try await f.meeting("Cameron Ortiz is late.")
+        try await f.index(detector)
+        let jon = try #require(
+            try await f.store.graphNameSuggestions(scope: f.scope).first { $0.name == "Jon Rivera" })
+        let added = try await f.store.addGraphNameSuggestion(jon, as: .person, at: f.start).identity
+
+        try await f.store.setFindsGraphNames(false)
+        #expect(try await f.store.graphNameSuggestions(scope: f.scope).isEmpty)
+        #expect(try await f.rows() == [0, 0, 0])
+        // New writing is still linked to the people already added, and no new name is recorded.
+        let later = try await f.store.createNote(
+            title: "Later", body: "Jon Rivera met Cameron Ortiz.", at: f.start)
+        _ = try await f.meeting("Cameron Ortiz again.")
+        try await f.index(detector)
+        #expect(try await f.rows() == [0, 0, 0])
+        #expect(try await f.linked(to: added.id).contains("note:\(later)"))
+
+        try await f.store.setFindsGraphNames(true)
+        try await f.index(detector)
+        #expect(try await f.store.graphNameSuggestions(scope: f.scope).map(\.name) == ["Cameron Ortiz"])
     }
 }
 

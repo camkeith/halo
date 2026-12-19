@@ -26,6 +26,8 @@ public struct GraphNameSuggestion: Identifiable, Equatable, Sendable {
 
     public let id: String
     public let name: String
+    /// A few words around it in the newest source.
+    public let context: String
     public let kind: GraphOwnerIdentity.Kind
     /// The newest places, at most three.
     public let sources: [Source]
@@ -33,9 +35,30 @@ public struct GraphNameSuggestion: Identifiable, Equatable, Sendable {
 }
 
 extension LocalStore {
+    /// Off erases every name found so far and stops looking. On reads the notes and meetings again. The app calls
+    /// this at each launch too, so a switch changed while the library was closed still takes effect.
+    public func setFindsGraphNames(_ on: Bool) async throws {
+        try await exclusive {
+            self.findsGraphNames = on
+            try await self.write { db in
+                if on {
+                    guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM graph_name_scan)") == false
+                    else { return }
+                    for table in ["graph_note_seed", "graph_meeting_seed"] {
+                        try db.execute(
+                            sql: "INSERT INTO \(table)(id) VALUES (1) ON CONFLICT(id) DO UPDATE SET after_id=''")
+                    }
+                } else {
+                    try db.execute(sql: "DELETE FROM graph_name_candidate")
+                    try db.execute(sql: "DELETE FROM graph_name_scan")
+                }
+            }
+        }
+    }
+
     /// Up to `limit` names, the ones in the most notes and meetings first. The words are read from the live sources.
     public func graphNameSuggestions(scope: GraphEvidenceScope, limit: Int = 12) async throws -> [GraphNameSuggestion] {
-        guard scope.ownerIdentities, limit > 0 else { return [] }
+        guard findsGraphNames, scope.ownerIdentities, limit > 0 else { return [] }
         let generation = try await vaultExportGeneration()
         let result = try await read { db in
             try GraphSuggestionJournal.suggestions(db, scope: scope, limit: min(20, limit))
@@ -124,7 +147,8 @@ extension LocalStore {
     }
 
     func needsGraphNameScan(source: String, revision: String) async throws -> Bool {
-        try await read { db in
+        guard findsGraphNames else { return false }
+        return try await read { db in
             try String.fetchOne(
                 db, sql: "SELECT revision FROM graph_name_scan WHERE source_key=?", arguments: [source]) != revision
         }
@@ -138,6 +162,7 @@ extension LocalStore {
         let found = GraphSuggestionJournal.group(names, in: text)
         try Task.checkCancellation()
         try await exclusive {
+            guard self.findsGraphNames else { return }
             try await self.write { db in
                 guard mayProceed() else { throw CancellationError() }
                 guard try GraphInboxJournal.text(db, of: source)?.utf8.elementsEqual(text.utf8) == true
@@ -152,6 +177,7 @@ extension LocalStore {
     ) async throws {
         try Task.checkCancellation()
         try await exclusive {
+            guard self.findsGraphNames else { return }
             try await self.write { db in
                 guard mayProceed() else { throw CancellationError() }
                 try db.execute(
@@ -245,11 +271,17 @@ enum GraphSuggestionJournal {
             arguments: [hash])
     }
 
-    /// Names the owner already handled: every person and company, in Trash or merged too, and every alias.
+    /// Names the owner already handled: every person and company, in Trash or merged too, and every alias. A record
+    /// taken back with Undo does not count, so its name is offered again.
     private static func known(_ db: Database) throws -> Set<String> {
-        let names = try String.fetchAll(
-            db, sql: "SELECT display_name FROM entity UNION SELECT spelling FROM graph_alias_revision WHERE active=1")
-        return Set(names.map(GraphResolver.nameKey))
+        let takenBack = try GraphIdentityJournal.takenBack(db)
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id AS entity_id,display_name AS name FROM entity
+                UNION SELECT entity_id,spelling FROM graph_alias_revision WHERE active=1
+                """)
+        return Set(rows.filter { !takenBack.contains($0["entity_id"]) }.map { GraphResolver.nameKey($0["name"]) })
     }
 
     static func isOpen(_ db: Database, _ suggestion: GraphNameSuggestion) throws -> Bool {
@@ -308,6 +340,7 @@ enum GraphSuggestionJournal {
                 ORDER BY coalesce(g.started_at,n.created_at) DESC,c.source_key,c.block_id LIMIT 400
                 """, arguments: [hash])
         var name: String?
+        var context = ""
         var kinds: [String: Int] = [:]
         var occurrences = 0
         var sources: [GraphNameSuggestion.Source] = []
@@ -337,6 +370,7 @@ enum GraphSuggestionJournal {
                 else { continue }
                 if known.contains(GraphResolver.nameKey(spelling)) { return nil }
                 name = spelling
+                context = GraphInboxJournal.excerpt(text, around: indices)
             }
             occurrences += row["occurrences"] as Int
             kinds[row["kind"], default: 0] += row["occurrences"] as Int
@@ -350,7 +384,7 @@ enum GraphSuggestionJournal {
         guard let name, GraphResolver.nameKey(name).contains(" ") || occurrences >= 2 else { return nil }
         let company = kinds[GraphOwnerIdentity.Kind.company.rawValue, default: 0]
         return GraphNameSuggestion(
-            id: hash, name: name, kind: company > kinds["person", default: 0] ? .company : .person,
+            id: hash, name: name, context: context, kind: company > kinds["person", default: 0] ? .company : .person,
             sources: sources, sourceCount: seen.count)
     }
 
