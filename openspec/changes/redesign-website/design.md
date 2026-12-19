@@ -21,7 +21,7 @@ Hero, In any app, Privacy, the app's window, the calendar, the second brain, dic
 
 The owner asked for the notch and Quick Ask right after the hero, privacy in the upper half, and the app and the second brain next. The page now goes from what a visitor can do at once, to why it is safe, to what it adds up to. Dictation step by step moved down, because the hero and the scene already show it. The calendar stands beside the window it belongs to and before the question that uses it. The four facts, the What leaves your Mac table and the drawn path of a voice became the Privacy section, so each fact is said once.
 
-Measured with every demonstration finished: 9,675 px at 1440 and 13,716 px at 390, so the caps went down to 10,500 and 14,500.
+Measured with every demonstration finished: 9,743 px at 1440 and 13,665 px at 390, so the caps went down to 10,500 and 14,500.
 
 ### D3. The nav belongs to the stage
 
@@ -137,7 +137,7 @@ The owner wants to hold Fn and see it work. No browser on a Mac tells a page abo
 
 Pointer events do not help either: Chromium and WebKit never set an Fn modifier on them, and Firefox sets one only on key events.
 
-Right Option is one of Halo's own dictation keys, and all three engines report it as `AltRight`. So on a Mac, holding right Option anywhere on the page drives the hero while at least 60 percent of the mark is in view, and the key says "Hold right Option". The note under it says why it is not Fn. An `Fn` event is also accepted, so the page needs no change if a browser starts to send one. On a phone, or on a computer that is not a Mac, the button says "Press and hold". Without JavaScript it is a drawing that says "Hold Fn to talk", which is true of Halo.
+Right Option is one of Halo's own dictation keys, and all three engines report it as `AltRight`. So on a Mac, holding right Option anywhere on the page drives the hero while at least 60 percent of the mark is in view, and the key says "Hold right Option". The dictation section says why it is not Fn (D28). An `Fn` event is also accepted, so the page needs no change if a browser starts to send one. On a phone, or on a computer that is not a Mac, the button says "Press and hold". Without JavaScript it is a drawing that says "Hold Fn to talk", which is true of Halo.
 
 The page never calls `preventDefault` for that key. A second key while it is held means a shortcut or a special character, so the demonstration stops and the browser does what it always does. It also ignores the key with Command, Control or Shift, and in a text field. The hold ends on key-up, when the window loses focus, when the page is hidden, when the mark leaves the view, when a pointer event shows that Option is no longer down, and after 20 seconds. The button takes a pointer, a finger, Space and Return.
 
