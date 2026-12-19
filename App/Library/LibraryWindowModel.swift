@@ -575,9 +575,15 @@ final class LibraryWindowModel {
                 guard let similar else { return }
                 // Typing on cancels this before a model runs.
                 try await Task.sleep(for: Self.similarDelay)
-                let hits = try await similar()
-                guard !hits.isEmpty, generation == self.searchGeneration else { return }
-                self.state.search?.addSimilar(hits, calendar: calendar)
+                // The word results stand on their own, so a failure here is not the library's.
+                do {
+                    let hits = try await similar()
+                    guard !hits.isEmpty, generation == self.searchGeneration else { return }
+                    self.state.search?.addSimilar(hits, calendar: calendar)
+                } catch  where !(error is CancellationError) {
+                    let reason = DictationHistory.reason(error)
+                    HaloLog.store.notice("library similar failed reason=\(reason, privacy: .public)")
+                }
             } catch is CancellationError {
                 return
             } catch StoreError.notOpen {

@@ -56,7 +56,9 @@ struct EmbeddingModelTests {
     /// step already on the GPU is done. No other step may start before the guard opens.
     @Test(.timeLimit(.minutes(5))) func dictationWaitsForAtMostOneStep() async throws {
         let text = String(repeating: "The marketing budget was cut by ten percent this quarter. ", count: 10)
-        _ = try await embed(["warm up"], .passage)
+        let started = ContinuousClock.now
+        _ = try await embed(["warm up"], .query)
+        print("embedding first question with load ms=\((ContinuousClock.now - started) / .milliseconds(1))")
         let indexing = Task {
             while !Task.isCancelled { _ = try await embed(Array(repeating: text, count: 16), .passage) }
         }
