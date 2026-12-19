@@ -308,7 +308,7 @@ extension LocalStore: MeetingPageStore {}
 
     enum RedactFailure {
         case nothingErased
-        /// The words are gone and an encrypted copy of the old audio is not.
+        /// The store committed the erasure, and an encrypted copy of the old audio is left.
         case cleanupLeft
         case unknown
 
@@ -332,13 +332,11 @@ extension LocalStore: MeetingPageStore {}
             try await store.redactMeetingSegment(meetingID: id, segmentID: segmentID)
         } catch {
             HaloLog.app.notice("meeting redact failed")
-            // The old audio file is removed after the words are gone, and that step can fail alone.
-            let words = try? await store.meetingSegments(id: id)
             redactFailure =
-                switch words?.contains(where: { $0.id == segmentID }) {
-                case true?: .nothingErased
-                case false?: .cleanupLeft
-                case nil: .unknown
+                switch error as? MeetingRedactionFailure {
+                case .cleanupLeft: .cleanupLeft
+                case .unknown: .unknown
+                case nil: .nothingErased
                 }
         }
         context.onChanged()

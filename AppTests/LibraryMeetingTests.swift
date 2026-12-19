@@ -119,27 +119,7 @@ import Testing
         defer { temporary.remove() }
         let store = temporary.store
         let created = Date()
-        let id = try await store.createMeeting(
-            createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
-            calendarSeriesKey: nil, occurrenceDate: nil)
-        for track in MeetingTrack.allCases {
-            try await store.beginMeetingJournal(
-                id: id, track: track, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
-            // Silence for half a second, then sound for half a second.
-            let half = SpeechAudioFormat.sampleRate / 2
-            try await store.appendMeetingAudio(
-                id: id, track: track,
-                samples: Array(repeating: 0, count: half) + Array(repeating: track == .me ? 0.5 : 0.25, count: half))
-            try await store.finishMeetingJournal(id: id, track: track)
-        }
-        try await store.setMeetingState(id: id, .processing, endedAt: created, durationMs: 1_000, autoStopReason: nil)
-        try await store.commitFinalTranscript(
-            id: id,
-            tracks: [
-                .me: MeetingTranscript(
-                    segments: [.init(startMilliseconds: 500, endMilliseconds: 1_000, text: "We ship on Monday")],
-                    engine: .ultra, audioMilliseconds: 1_000, decodeMilliseconds: 1)
-            ])
+        let id = try await meetingWithAudio(store, at: created)
         let input = try #require(try await store.meetingSummaryInput(id: id))
         let segment = try #require(input.segments.first)
         try await store.saveMeetingSummary(
@@ -173,22 +153,47 @@ import Testing
         #expect(output.buffers?.0.floatChannelData?[0][0] == 0 && output.buffers?.1.floatChannelData?[0][0] == 0)
     }
 
-    /// The words go first; the old audio file can stay behind when the disk refuses, and the page has to say which.
+    private func meetingWithAudio(_ store: LocalStore, at created: Date) async throws -> String {
+        let id = try await store.createMeeting(
+            createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        for track in MeetingTrack.allCases {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
+            // Silence for half a second, then sound for half a second.
+            let half = SpeechAudioFormat.sampleRate / 2
+            try await store.appendMeetingAudio(
+                id: id, track: track,
+                samples: Array(repeating: 0, count: half) + Array(repeating: track == .me ? 0.5 : 0.25, count: half))
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .processing, endedAt: created, durationMs: 1_000, autoStopReason: nil)
+        try await store.commitFinalTranscript(
+            id: id,
+            tracks: [
+                .me: MeetingTranscript(
+                    segments: [.init(startMilliseconds: 500, endMilliseconds: 1_000, text: "We ship on Monday")],
+                    engine: .ultra, audioMilliseconds: 1_000, decodeMilliseconds: 1)
+            ])
+        return id
+    }
+
+    /// "The words are erased" needs the store's word that the write committed. A line that is not there proves nothing: a
+    /// new final transcript that hears it differently gives it a new id.
     @Test func aRedactionThatFailsSaysWhatIsGone() async throws {
         let temporary = try await TemporaryStore()
         defer { temporary.remove() }
         let store = temporary.store
-        let id = try await store.finishedMeeting(
-            at: Date(), turns: [(.me, "The secret word is pelican"), (.others, "We ship on Monday")])
+        let id = try await meetingWithAudio(store, at: Date())
         let segment = try #require(try await store.meetingSegments(id: id).first)
         let page = MeetingPageModel(id: id, context: context(store))
         await page.redact("nowhere")
-        // A segment that is not there was erased earlier.
-        #expect(page.redactFailure == .cleanupLeft)
+        #expect(page.redactFailure == .nothingErased)
+        #expect(try await store.meeting(id: id)?.redactionGeneration == 0)
         page.redactFailure = nil
         await store.close()
         await page.redact(segment.id)
-        #expect(page.redactFailure == .unknown)
+        #expect(page.redactFailure == .nothingErased)
         try await store.open()
         page.redactFailure = nil
         try FileManager.default.moveItem(
@@ -196,6 +201,16 @@ import Testing
         await page.redact(segment.id)
         #expect(page.redactFailure == .nothingErased)
         #expect(try await store.meetingSegments(id: id).contains { $0.id == segment.id })
+        try FileManager.default.moveItem(
+            at: temporary.root.appending(path: "Elsewhere"), to: temporary.root.appending(path: "Audio"))
+        // The write commits and the old file cannot be removed.
+        page.redactFailure = nil
+        let recording = try #require(try await store.meeting(id: id)?.recordings.first)
+        try FileManager.default.createDirectory(
+            at: temporary.root.appending(path: "Staging/\(recording.id).haloaudio"), withIntermediateDirectories: false)
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .cleanupLeft)
+        #expect(try await store.meetingSegments(id: id).allSatisfy { $0.id != segment.id })
     }
 
     @Test func meetingPageReplansSilenceSkippingWhenTheTranscriptChanges() async throws {

@@ -105,6 +105,26 @@ import Testing
         await store.close()
     }
 
+    /// A new final transcript hears a line differently and gives it a new id. The old id is gone and nothing was erased.
+    @Test func aRedactionOfAReplacedSegmentNeverSaysItErased() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Date())
+        try await replace(store, meeting: id, track: .me, drafts: [.init(startMs: 50, endMs: 75, text: "Keep this")])
+        let old = try #require(try await store.meetingSegments(id: id).first)
+        try await replace(
+            store, meeting: id, track: .me, drafts: [.init(startMs: 50, endMs: 75, text: "Keep this secret")])
+        #expect(try await store.meetingSegments(id: id).allSatisfy { $0.id != old.id })
+        await #expect(throws: StoreError.invalidJournal) {
+            try await store.redactMeetingSegment(meetingID: id, segmentID: old.id)
+        }
+        #expect(try await store.meetingSegments(id: id).map(\.text) == ["Keep this secret"])
+        #expect(try await store.meeting(id: id)?.redactionGeneration == 0)
+        await store.close()
+    }
+
     @Test func reopenFinishesAnInterruptedRedactionCleanup() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -118,7 +138,8 @@ import Testing
         let blocker = fixture.root.appending(path: blockedPath)
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
 
-        await #expect(throws: StoreError.fileSystem) {
+        // The write committed, and the store says so.
+        await #expect(throws: MeetingRedactionFailure.cleanupLeft) {
             try await store.redactMeetingSegment(meetingID: id, segmentID: selected.id)
         }
         #expect(try await store.meetingSegments(id: id).isEmpty)
