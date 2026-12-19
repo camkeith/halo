@@ -26,6 +26,21 @@ nonisolated struct GraphCanvasScene: Sendable {
         let pairs: Set<Pair>
         let bands: [String: GraphLayout.Band]
         let points: [String: SIMD2<Double>]
+
+        /// Each occupied band with one of its items, oldest first and Undated last: where its name is drawn.
+        func rows(of nodes: [GraphNodeSummary]) -> [(band: GraphLayout.Band, node: Int)] {
+            var seen: [GraphLayout.Band: Int] = [:]
+            for (index, node) in nodes.enumerated() {
+                if let band = bands[node.id], seen[band] == nil { seen[band] = index }
+            }
+            return seen.map { (band: $0.key, node: $0.value) }.sorted {
+                switch ($0.band, $1.band) {
+                case (.month(let first), .month(let second)): first < second
+                case (.month, .undated): true
+                case (.undated, _): false
+                }
+            }
+        }
     }
 
     var strata: Strata? = nil

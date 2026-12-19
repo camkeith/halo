@@ -5,8 +5,11 @@ enum StoreTime {
     /// `expires_at` for a dictation kept forever. The column is `NOT NULL`.
     static let forever = "9999-12-31T23:59:59Z"
 
+    /// The second that holds the date's nearest millisecond, exactly as the `DateFormatter` that wrote older libraries.
+    /// A graph read calls this once per proof, so it makes no formatter.
     static func string(from date: Date) -> String {
-        formatter().string(from: date)
+        let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded()
+        return Date(timeIntervalSince1970: floor(milliseconds / 1_000)).formatted(parser)
     }
 
     /// The Dictations cursor compares the stored UTC second, its fraction and the session ID.
@@ -58,15 +61,5 @@ enum StoreTime {
         calendar.timeZone = timeZone
         calendar.locale = Locale(identifier: "en_US_POSIX")
         return calendar.date(byAdding: .month, value: months, to: date)
-    }
-
-    /// A new formatter each call. `DateFormatter` is not safe to share across the parallel test processes' stores.
-    private static func formatter() -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        return formatter
     }
 }

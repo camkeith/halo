@@ -17,10 +17,10 @@ enum VaultImportProvenance {
     static func decisions(_ db: Database, versionID: String?) throws -> [NSRange: Decision] {
         guard let versionID, try db.tableExists("source_occurrence") else { return [:] }
         let rows = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT utf16_start, utf16_length, target_note_id, target_attachment_id FROM source_occurrence WHERE version_id = ?
-                """, arguments: [versionID])
+            db.cachedStatement(
+                sql: """
+                    SELECT utf16_start, utf16_length, target_note_id, target_attachment_id FROM source_occurrence WHERE version_id = ?
+                    """), arguments: [versionID])
         var decisions: [NSRange: Decision] = [:]
         for row in rows {
             let range = NSRange(location: row["utf16_start"], length: row["utf16_length"])

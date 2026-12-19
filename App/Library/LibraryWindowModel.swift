@@ -103,6 +103,9 @@ final class LibraryWindowModel {
     /// A VoiceOver announcement; tests record it.
     @ObservationIgnored var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
 
+    /// Reads up to this many blocks for names now, because a page is waiting for them (add-knowledge-graph D17).
+    @ObservationIgnored var readNames: @MainActor (Int) -> Void = { _ in }
+
     @ObservationIgnored private let store: LocalStore?
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
@@ -1315,6 +1318,32 @@ final class LibraryWindowModel {
         var recorded: [String] = []
         var failure: NoticeCatalog.LibraryOutcome.UndoFailure?
         var kept = false
+    }
+
+    /// Opens the note or meeting behind a graph node. Back returns to the page it was opened from.
+    func openGraphSource(_ nodeKey: String) {
+        let parts = nodeKey.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let kind = ItemKind(rawValue: parts[0]), kind == .note || kind == .meeting else {
+            return
+        }
+        state.open(.item(kind, parts[1]))
+    }
+
+    /// Erases a person or company after its confirmation. This is not undoable. Its page closes only once the record
+    /// is gone, and a failure is always said.
+    func forgetGraphIdentity(_ identity: GraphOwnerIdentity) async {
+        let route = LibraryRoute.graphIdentity(identity.id)
+        guard let store, state.registry.shipped.contains(.people), state.path.last == route else { return }
+        let commit = EraseCommit()
+        do {
+            try await store.forgetGraphIdentity(
+                id: identity.id, expectedRevision: identity.revision, at: Date(), onErase: { commit.erased = true })
+        } catch {
+            HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            host.postOutcome(commit.erased ? .forgetIncomplete : .forgetRefused)
+        }
+        if commit.erased { state.path.removeAll { $0 == route } }
+        await reload()
     }
 
     func registerGraphIdentityUndo(changeSetID: String, name: String) {

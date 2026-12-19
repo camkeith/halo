@@ -108,7 +108,7 @@ import Testing
             // close fails at once under load, so this library can still be closed when the
             // assertions read it. Open it and wait until the window has loaded it. notOpen is
             // not caught: a library that never opens still fails the test.
-            let deadline = ContinuousClock.now + .seconds(4)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(4))
             while app.libraryModel.state.load != .ready {
                 do {
                     try await library.open()
@@ -141,6 +141,7 @@ import Testing
             "v34-graph-named-views",
             "v35-meeting-calendar-proof",
             "v36-graph-inbox-seed",
+            "v37-graph-name-review",
             "v43-learned-sources",
         ]
         #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
@@ -481,7 +482,7 @@ import Testing
         try await openWebAndReview(from: composer)
         try await press("Search and Send")
 
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while await recorder.requests.isEmpty, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1070,7 +1071,7 @@ import Testing
         now += .seconds(5 * 60)
         controller.summon()
         // The idle summon checks for a running reply off the main actor before it detaches the chat.
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while controller.chatID != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(controller.chatID == nil)
     }
@@ -1441,7 +1442,7 @@ import Testing
     private func wait(
         in window: NSWindow, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         repeat {
             window.contentView?.layoutSubtreeIfNeeded()
             if condition() { return }
@@ -1478,7 +1479,7 @@ import Testing
             requests.append(request.id)
             if requests.count == 1 {
                 onEvent(.init(requestID: request.id, sequence: 0, kind: .text("First partial")))
-                try await Task.sleep(for: .seconds(10))
+                try await Task.sleep(for: waitLimit(.seconds(10)))
                 Issue.record("First reply should be stopped by Command-Return")
             }
             return .init(text: "Second reply", finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))

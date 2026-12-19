@@ -138,9 +138,9 @@ import Testing
     }
 }
 
-/// `eventually` for a condition that reads the store: polls every 5 ms until it holds or 5 s pass.
+/// `eventually` for a condition that reads the store: polls every 5 ms until it holds or 5 s pass (`waitLimit`: longer on CI).
 @MainActor func eventuallyAsync(_ condition: () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
     while ContinuousClock.now < deadline {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(5))

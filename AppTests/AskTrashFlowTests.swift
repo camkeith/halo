@@ -89,7 +89,7 @@ import Vision
         controller.show()
         let undo = try #require(controller.window.undoManager)
         try await runner.enqueue(chatID: id, versionID: first.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -254,7 +254,7 @@ import Vision
         let id = try await store.createConversation(id: thread.id, firstVersion: first, attachments: [], at: .now)
         try await runner.enqueue(
             chatID: id, versionID: first.id, model: .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192))
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -280,7 +280,7 @@ import Vision
             let chatRow = "Harbor question Chat " + retention
             let noteRow = "Orchard plan Note " + retention
             var text = ""
-            let deadline = ContinuousClock.now + timingBudget(.seconds(3))
+            let deadline = ContinuousClock.now + waitLimit(.seconds(3))
             // Both rows show the retention, and Vision sometimes drops a word: retry until every row reads (#221).
             repeat {
                 try await Task.sleep(for: .milliseconds(150))
@@ -544,24 +544,6 @@ import Vision
         }
     }
 
-    private func withReadSnapshot(of peer: LocalStore, _ body: () async throws -> Void) async throws {
-        let (snapshot, ready) = AsyncStream<Void>.makeStream()
-        let release = DispatchSemaphore(value: 0)
-        let reading = Task {
-            defer { ready.finish() }
-            try await peer.read { db in
-                try db.execute(sql: "SELECT id FROM note")
-                ready.finish()
-                guard release.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
-            }
-        }
-        defer { release.signal() }
-        for await _ in snapshot {}
-        try await body()
-        release.signal()
-        try await reading.value
-    }
-
     @Test func trashConfirmationKeepsAChatRestoredByAnotherStore() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -638,7 +620,7 @@ import Vision
         library.askRunner = runner
         let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         try await runner.enqueue(chatID: id, versionID: first.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -704,7 +686,7 @@ import Vision
 
         let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         try await runner.enqueue(chatID: id, versionID: first.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -844,7 +826,7 @@ import Vision
         let version = try #require(original.selectedPath().first)
         let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         try await runner.enqueue(chatID: id, versionID: version.id, model: model)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -929,7 +911,7 @@ import Vision
     private func waitUntil(
         seconds: Double = 2, at location: SourceLocation = #_sourceLocation, _ condition: () -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(seconds)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(seconds))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(condition(), sourceLocation: location)
     }
@@ -942,7 +924,7 @@ import Vision
         {
             requestCount += 1
             onEvent(.init(requestID: request.id, sequence: 1, kind: .text("Original partial")))
-            try await Task.sleep(for: .seconds(10))
+            try await Task.sleep(for: waitLimit(.seconds(10)))
             throw LLMServiceError.cancelled
         }
 

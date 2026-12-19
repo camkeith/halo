@@ -436,7 +436,7 @@ import Testing
             y: metrics.top - metrics.t - NotchContentState.rowTop - 14)
         pointer.location = primaryPoint
         probe.now = 10.5
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.acceptsBodyClicks }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { canvas.acceptsBodyClicks }
 
         // Start through the menu path, which can replace the open dial's Start slot in place.
         probe.now = 11
@@ -459,7 +459,7 @@ import Testing
         #expect(probe.calls.isEmpty, "the replacement slot must ignore the early click")
 
         probe.now = 11.31
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.acceptsBodyClicks }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { canvas.acceptsBodyClicks }
         clickInsert()
         #expect(probe.calls == [.insertNow])
 
@@ -697,7 +697,7 @@ import Testing
         date = ended.addingTimeInterval(120)
         if openedBy == "hover" {
             // Let the scheduled wake redraw the real panel. Do not send any pointer, state or hover tick.
-            try await waitUntil(timeout: timingBudget(.seconds(3))) { host.committed == .dial(withText: false) }
+            try await waitUntil(timeout: waitLimit(.seconds(3))) { host.committed == .dial(withText: false) }
         } else {
             host.update(snapshot)
         }
@@ -767,7 +767,7 @@ import Testing
             Issue.record("Recent did not open the hub")
             return
         }
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.restCost.scheduledTimers == 0 }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { rig.host.restCost.scheduledTimers == 0 }
         let reads = menu.reads
         rig.pointer.send(.moved, to: target)
         #expect(menu.reads == reads)
@@ -796,11 +796,11 @@ import Testing
         let rig = NotchRig()
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
         rig.host.reachedSensor()
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.committed?.isExpanded == true }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { rig.host.committed?.isExpanded == true }
 
         rig.pointer.send(.moved, to: rig.global(x: 400, y: 400))
         #expect(rig.host.committed?.isExpanded == true)
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.committed == nil }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { rig.host.committed == nil }
     }
 
     @Test func menuGuardLeavesNoHoverWorkAtRestAndRecoversOnSensorReentry() {

@@ -26,7 +26,7 @@ import Testing
             return descendants(of: window.contentView).compactMap { $0 as? NSTextField }
                 .contains { $0.isEditable && $0.stringValue == "Siobhan" }
         }
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while !editingWord(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         #expect(editingWord())
     }
@@ -91,7 +91,7 @@ import Testing
                     context: nil, eventNumber: 1, trackingNumber: 1, userData: nil))
             _ = owner.perform(selector, with: event)
         }
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while row.layer?.sublayers?.contains(where: { $0.name == LedgerSelectionPainter.layerName && !$0.isHidden })
             != true,
             ContinuousClock.now < deadline

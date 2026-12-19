@@ -313,7 +313,7 @@ private func purgeToken() -> String {
 }
 
 /// First `table.column` whose text contains `token`, or nil. Tables come from `sqlite_master`, skipping `sqlite_*`.
-private func textHit(_ store: LocalStore, token: String) async throws -> String? {
+func textHit(_ store: LocalStore, token: String) async throws -> String? {
     try await store.withDatabase { db in
         let tables = try String.fetchAll(
             db,
@@ -472,6 +472,123 @@ extension PurgeScanTests {
                 }
             }
         }
+    }
+
+    enum NameReview: CaseIterable, Sendable { case offered, dismissed, answered, answerUndone, linked }
+    enum SourceErasing: CaseIterable, Sendable { case deleteNow, deleteFromTrash, emptyTrash, thirtyDays }
+
+    /// Halo found names in a note and a meeting, and the owner reviewed them. Erasing both leaves none of the words,
+    /// no answer and no code for a name, in any text column or decrypted page (add-knowledge-graph D17).
+    @Test(arguments: NameReview.allCases, SourceErasing.allCases)
+    func erasedSourcesLeaveNoFoundName(_ review: NameReview, _ erasing: SourceErasing) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let store = f.store
+        let (found, shared, said) = (purgeToken(), purgeToken(), purgeToken())
+        var owners: [GraphOwnerIdentity] = []
+        for name in ["Jon Rivera", "Cameron Park"] {
+            owners.append(try await store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity)
+        }
+        // One owner's alias links at once. Two owners' alias is a question for the Inbox.
+        var aliases: [String] = []
+        for owner in review == .linked ? Array(owners.prefix(1)) : owners {
+            aliases.append(try await store.confirmGraphAlias(shared, for: owner, at: f.start).revision)
+        }
+        let note = try await store.createNote(title: "Plan", body: "\(found) and \(shared) \(said)", at: f.start)
+        let meeting = try await f.meeting("\(found) met \(shared) \(said)")
+        try await f.index(.init(detects: [(found, .person)]))
+        while try await store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {}
+        let codes = try await store.read { db in
+            try String.fetchSet(db, sql: "SELECT name_hash FROM graph_name_candidate")
+        }
+        #expect(!codes.isEmpty)
+        switch review {
+        case .offered: #expect(!(try await store.graphNameSuggestions(scope: f.scope).isEmpty))
+        case .linked: #expect(try await f.linked(to: owners[0].id).count == 2)
+        case .dismissed:
+            let suggestion = try #require(
+                try await store.graphNameSuggestions(scope: f.scope).first { $0.name == found })
+            _ = try await store.dismissGraphNameSuggestion(suggestion, at: f.start)
+        case .answered, .answerUndone:
+            let asked = try await store.graphInbox(scope: f.scope)
+            #expect(asked.count == 2)
+            for item in asked {
+                let set = try await store.answerGraphInboxItem(item, with: owners[0], scope: f.scope, at: f.start)
+                if review == .answerUndone { _ = try await store.undoChangeSet(id: set, at: f.start) }
+            }
+            try await f.index(.init(detects: [(found, .person)]))
+        }
+        // The aliases belong to the people, who stay, so only what the sources hold is left to scan.
+        for alias in aliases { _ = try await store.undoChangeSet(id: alias, at: f.start) }
+        let before = try await store.read { db in
+            try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM retrieval_chunk WHERE body LIKE ?", arguments: ["%\(said)%"])
+        }
+        #expect(before == 2)
+
+        if erasing != .deleteNow {
+            try await store.trashNote(id: note, at: f.start)
+            try await store.trashMeeting(id: meeting, at: f.start)
+        }
+        switch erasing {
+        case .deleteNow:
+            try await store.deleteNoteNow(id: note)
+            try await store.deleteMeetingNow(id: meeting)
+        case .deleteFromTrash:
+            #expect(try await store.deleteTrashedItem(id: note, kind: .note))
+            #expect(try await store.deleteTrashedItem(id: meeting, kind: .meeting))
+        case .emptyTrash: try await store.emptyTrash()
+        case .thirtyDays: try await store.runRetention(at: f.start.addingTimeInterval(31 * 86_400))
+        }
+        _ = try await store.walTruncateCounts()
+        let pages = try await decryptedPages(store)
+        for token in [found, said] + codes {
+            #expect(try await textHit(store, token: token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages))
+        }
+        let rows = try await store.read { db in
+            try [
+                "graph_name_candidate", "graph_name_scan", "graph_name_choice", "graph_name_dismissal",
+                "graph_name_dismissal_source", "mention", "retrieval_chunk",
+            ].filter { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") != 0 }
+        }
+        #expect(rows.isEmpty)
+        for owner in owners { #expect(try await store.ownerGraphIdentity(id: owner.id) != nil) }
+        await store.close()
+    }
+
+    /// A learned word can also be a person's name. Each erasure takes its own copy, and after both none is left.
+    @Test(arguments: [true, false])
+    func aLearnedWordAndAPersonAreErasedSeparately(wordFirst: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let store = f.store
+        let (word, heard) = (purgeToken(), purgeToken())
+        let dictation = try await heardDictation(store, "ask \(heard)")
+        _ = try await store.learn(
+            pairs: [LearnedPair(wrong: heard, right: word)], via: .correction, from: .dictation(dictation))
+        let person = try await store.createGraphIdentity(kind: .person, displayName: word, at: f.start).identity
+        func forget() async throws {
+            try await store.forgetGraphIdentity(id: person.id, expectedRevision: person.revision, at: f.start)
+        }
+        if wordFirst {
+            try await store.deleteDictation(id: dictation)
+            #expect(try await store.dictionaryEntries().isEmpty)
+            #expect(try await store.ownerGraphIdentity(id: person.id) == person)
+            #expect(try await textHit(store, token: heard) == nil)
+            try await forget()
+        } else {
+            try await forget()
+            #expect(try await store.dictionaryEntries().map(\.term) == [word])
+            try await store.deleteDictation(id: dictation)
+        }
+        _ = try await store.walTruncateCounts()
+        let pages = try await decryptedPages(store)
+        for token in [word, heard] {
+            #expect(try await textHit(store, token: token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages))
+        }
+        await store.close()
     }
 
     private func heardDictation(_ store: LocalStore, _ words: String) async throws -> String {

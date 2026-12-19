@@ -96,7 +96,8 @@ private final class StubHub: URLProtocol, @unchecked Sendable {
     /// Waits up to 5 s for the client to write the first `cutOff` bytes.
     private func waitForPartialFile() {
         guard let file = Self.state.withLock({ $0.partialFile }) else { return }
-        for _ in 0..<1000 {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while ContinuousClock.now < deadline {
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
             if size >= Self.cutOff { return }
             Thread.sleep(forTimeInterval: 0.005)

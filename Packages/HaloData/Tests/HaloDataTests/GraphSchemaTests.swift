@@ -42,6 +42,7 @@ import Testing
             "v34-graph-named-views",
             "v35-meeting-calendar-proof",
             "v36-graph-inbox-seed",
+            "v37-graph-name-review",
             "v43-learned-sources",
         ]
         for pass in 0...2 {

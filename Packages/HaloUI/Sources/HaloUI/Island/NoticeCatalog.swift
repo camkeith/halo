@@ -69,6 +69,10 @@ public enum NoticeCatalog {
         case keptLaterChange(Revert)
         case dictationDeleteRefused(session: UUID?)
         case dictationCleanupIncomplete
+        /// Forget on a person or company erased nothing.
+        case forgetRefused
+        /// The record is gone, but the library file could not be cleaned after it.
+        case forgetIncomplete
         /// An erase that stopped partway, after something was erased for good.
         case erasureIncomplete(Erasure)
 
@@ -114,8 +118,15 @@ public enum NoticeCatalog {
             return notice
         case .dictationCleanupIncomplete:
             copy = ("library.erasure", "Erasure incomplete", "Dictation removed. Some data could not be erased.")
+        case .forgetRefused:
+            copy = ("library.forget", "Couldn't forget this record", "Nothing was erased. Try Forget again.")
+        case .forgetIncomplete:
+            copy = ("library.forget", "Erasure incomplete", "Record removed. Some data could not be erased.")
         case .erasureIncomplete(let erasure):
-            copy = ("library.erasure", "Erasure incomplete", erasure.rawValue)
+            // The bar and the notch have room for one sentence; the toast and VoiceOver get all of it.
+            return make(
+                .operationResult, key: "library.erasure", .p1, .warning, nil, "Erasure incomplete",
+                "Halo will finish cleaning up.", nil, home: .none, fullDetail: erasure.rawValue)
         }
         return operationResult(key: copy.key, title: copy.title, detail: copy.detail)
     }

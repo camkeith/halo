@@ -312,6 +312,10 @@ import Testing
         let tracking = try #require(table.trackingAreas.first { $0.owner is LedgerSelectionPainter })
         let owner = try #require(tracking.owner as? LedgerSelectionPainter)
         #expect(tracking.options.contains([.inVisibleRect, .activeInKeyWindow, .mouseMoved]))
+        // The Mac's own pointer may rest over the table, and its moves would replace the ones sent here. The area is
+        // checked above, so take it out while the painter gets its events directly.
+        table.removeTrackingArea(tracking)
+        defer { table.addTrackingArea(tracking) }
 
         func hoverFill(_ view: NSTableRowView) -> CALayer? {
             view.layer?.sublayers?.first { $0.name == LedgerSelectionPainter.layerName && !$0.isHidden }

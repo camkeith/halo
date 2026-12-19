@@ -241,7 +241,7 @@ import Testing
         var inputs = Self.inputs
         inputs.copied = true
         #expect(DiagnosticsInputs.makeState(inputs).copyReportTitle == "Copied")
-        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + waitLimit(.seconds(3))
         while diagnostics.reportCopied && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }

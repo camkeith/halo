@@ -105,7 +105,7 @@ import Testing
     private func waitUntil(
         at location: SourceLocation = #_sourceLocation, _ condition: () async -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while await !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(await condition(), sourceLocation: location)
     }
@@ -189,7 +189,7 @@ import Testing
 
     private func waitForFocus(in content: NSView, until focused: () -> Bool) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(2)
+        let deadline = clock.now + waitLimit(.seconds(2))
         while !focused(), clock.now < deadline {
             content.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(10))

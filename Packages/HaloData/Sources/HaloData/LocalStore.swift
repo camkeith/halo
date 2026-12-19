@@ -200,6 +200,8 @@ public actor LocalStore {
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
     var vaultAssetStages: Set<String> = []
+    /// Settings › Privacy › Suggest people and companies. While off, no text is read for names nobody added.
+    var findsGraphNames = true
     var pool: DatabasePool?
     private(set) var vaultExportSession = UUID()
     private var meetingPlaybackInvalidation: (@MainActor @Sendable (Set<String>?) -> Void)?
@@ -843,6 +845,11 @@ public actor LocalStore {
                 return (try Self.deleteDictationRows(db, ids: ids), ids.count)
             }
             if dictations.count > 0 { await onErase?() }
+            let personalization = try await self.write { db in
+                try PersonalizationTrash.purgeAll(db, cutoff: nil)
+            }
+            if personalization > 0 { await onErase?() }
+            // The chats go last, so no other purge can fail between erasing them and removing their files.
             var chats: [String] = []
             var paths: [String] = []
             if self.includesAsk {
@@ -856,10 +863,6 @@ public actor LocalStore {
                     await onChatsPurged?(chats)
                 }
             }
-            let personalization = try await self.write { db in
-                try PersonalizationTrash.purgeAll(db, cutoff: nil)
-            }
-            if personalization > 0 { await onErase?() }
             if identities > 0 || !ids.isEmpty || !meetings.isEmpty || dictations.count > 0 || personalization > 0 {
                 // Notes and meeting audio keep their checked truncate. The chats are erased already, so their files
                 // wait for the sweep.
@@ -2003,7 +2006,7 @@ public actor LocalStore {
         let cutoff = instant.addingTimeInterval(-StoreTime.retentionSeconds)
         let trashCutoff = StoreTime.string(from: cutoff)
         let (purgesGraphSources, expiredIdentities) = try await read { db in
-            let expired = try GraphIdentityJournal.trash(db).filter { $0.trashedAt <= cutoff }.map(\.identity)
+            let expired = try GraphIdentityJournal.expired(db, cutoff: cutoff)
             let sourcesDue =
                 try Bool.fetchOne(
                     db,
@@ -2110,6 +2113,8 @@ public actor LocalStore {
             return (paths, askPaths, dictationIDs.count, dictationAudio.count, expired)
         }
         expiredDictations.formUnion(expired)
+        // The chats are erased. If a step below fails, the next retention sweeps their files.
+        if !askPaths.isEmpty { askDeleteCleanupPending = true }
         try await requireFullTruncate()
         try await finishMeetingPurgesAfterTruncate()
         for path in paths {
@@ -2373,6 +2378,7 @@ public actor LocalStore {
         let graphSources = try migrationSQL(name: "v33-graph-sources")
         let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
         let graphInboxSeed = try migrationSQL(name: "v36-graph-inbox-seed")
+        let graphNameReview = try migrationSQL(name: "v37-graph-name-review")
         let learnedSources = try migrationSQL(name: "v43-learned-sources")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
@@ -2626,6 +2632,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v36-graph-inbox-seed") { db in
                 try db.execute(sql: graphInboxSeed)
+            }
+            migrator.registerMigration("v37-graph-name-review") { db in
+                try db.execute(sql: graphNameReview)
             }
             migrator.registerMigration("v43-learned-sources") { db in
                 try db.execute(sql: learnedSources)

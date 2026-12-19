@@ -109,10 +109,9 @@ nonisolated final class ThreadProbeStore: DictationCalendarStore {
         defer { follower.cancel() }
         try await temporary.store.deleteDictation(id: deleted)
         // The subscription starts asynchronously: post until the source passes a change on.
-        var posted = 0
-        while changes.withLock({ $0 }) == 0, posted < 200 {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while changes.withLock({ $0 }) == 0, ContinuousClock.now < deadline {
             await history.post(.removed(id: deleted))
-            posted += 1
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(changes.withLock { $0 } > 0)
@@ -141,10 +140,9 @@ nonisolated final class ThreadProbeStore: DictationCalendarStore {
         }
         defer { follower.cancel() }
         _ = try await temporary.store.deleteAllDictations()
-        var posted = 0
-        while changes.withLock({ $0 }) == 0, posted < 200 {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while changes.withLock({ $0 }) == 0, ContinuousClock.now < deadline {
             await history.post(.deletedAll)
-            posted += 1
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(changes.withLock { $0 } > 0)

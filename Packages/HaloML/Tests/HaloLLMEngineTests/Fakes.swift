@@ -297,7 +297,7 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
 func eventually(
     _ message: String = "condition never became true", _ condition: @Sendable () async -> Bool
 ) async {
-    let deadline = ContinuousClock.now + .seconds(10)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(10))
     while ContinuousClock.now < deadline {
         if await condition() { return }
         try? await Task.sleep(for: .milliseconds(5))

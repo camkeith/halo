@@ -117,7 +117,7 @@ import Testing
     private func waitFor(
         sourceLocation: SourceLocation = #_sourceLocation, _ condition: @MainActor () async -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let deadline = ContinuousClock.now.advanced(by: waitLimit(.seconds(2)))
         while ContinuousClock.now < deadline {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(10))

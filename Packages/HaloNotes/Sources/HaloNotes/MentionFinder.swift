@@ -54,7 +54,8 @@ public enum MentionFinder {
         return result
     }
 
-    private static func excludedRanges(_ document: NoteDocument) -> [NSRange] {
+    /// Front matter, code, links and tags: text that is not prose.
+    public static func excludedRanges(_ document: NoteDocument) -> [NSRange] {
         var ranges: [NSRange] = []
         if let frontMatter = document.frontMatter { ranges.append(frontMatter.range) }
         for block in document.blocks {

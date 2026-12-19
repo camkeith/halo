@@ -29,7 +29,8 @@ struct LibrarySidebar: View {
             ForEach(state.registry.visibleSections(in: .primary), id: \.self) { section in
                 SidebarRow(
                     title: section.title, systemImage: section.systemImage,
-                    count: section == .ask ? state.askWorkingCount : nil, countKind: .chat
+                    count: section == .ask ? state.askWorkingCount : section == .inbox ? state.inboxCount : nil,
+                    countKind: section == .ask ? .chat : nil
                 )
                 .sidebarHover(selected: state.destination == .section(section))
                 .help(help(for: section))
@@ -163,21 +164,23 @@ private struct FolderRow: View {
     }
 
     private var row: some View {
-        SidebarRow(title: folder.name, systemImage: "folder", count: folder.noteCount)
-            .sidebarHover(selected: state.destination == .folder(folder.id))
-            .tag(LibraryDestination.folder(folder.id))
-            .contextMenu {
-                Button("New Folder…") { state.sheet = .newFolder(parentID: folder.id) }
-                Button("Rename Folder…") { state.sheet = .renameFolder(id: folder.id) }
-                Divider()
-                Button("Delete Folder…") { state.alert = .deleteFolder(id: folder.id) }
-            }
-            .dropDestination(for: String.self) { rowIDs, _ in
-                let notes = NoteDrag.noteIDs(rowIDs)
-                guard !notes.isEmpty else { return false }
-                actions.fileNotes(notes, folder.id)
-                return true
-            }
+        SidebarRow(
+            title: folder.name, systemImage: "folder", count: folder.noteCount
+        )
+        .sidebarHover(selected: state.destination == .folder(folder.id))
+        .tag(LibraryDestination.folder(folder.id))
+        .contextMenu {
+            Button("New Folder…") { state.sheet = .newFolder(parentID: folder.id) }
+            Button("Rename Folder…") { state.sheet = .renameFolder(id: folder.id) }
+            Divider()
+            Button("Delete Folder…") { state.alert = .deleteFolder(id: folder.id) }
+        }
+        .dropDestination(for: String.self) { rowIDs, _ in
+            let notes = NoteDrag.noteIDs(rowIDs)
+            guard !notes.isEmpty else { return false }
+            actions.fileNotes(notes, folder.id)
+            return true
+        }
     }
 }
 

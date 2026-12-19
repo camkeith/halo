@@ -1,4 +1,5 @@
 import AppKit
+import HaloData
 import HaloUI
 import SwiftUI
 import Testing
@@ -12,6 +13,8 @@ import Testing
 enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
     case empty, homeTimeline, homeList, trash, dictationsList
     case dictationsNoMatches, dictationsDetail
+    /// People in the native host that Trash and Forget can withdraw, over a library that is not open.
+    case people, inbox
 
     var testDescription: String { rawValue }
 
@@ -23,6 +26,13 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         case .trash: LibraryFixtures.state(destination: .section(.trash), mode: .list)
         case .dictationsList, .dictationsNoMatches, .dictationsDetail:
             DictationsFixtures.windowState(sample)
+        case .people, .inbox:
+            {
+                let section: LibrarySection = self == .people ? .people : .inbox
+                var state = LibraryWindowState(registry: .shipping, destination: .section(section))
+                state.ownedSections = [section]
+                return state
+            }()
         }
     }
 
@@ -33,6 +43,17 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
             LibraryOwnerViews.fixed(DictationsFixtures.state(sample))
         case .empty, .homeTimeline, .homeList, .trash:
             { _ in nil }
+        case .people, .inbox:
+            {
+                let store = LocalStore(
+                    root: FileManager.default.temporaryDirectory.appending(path: "halo-chrome-\(UUID().uuidString)"),
+                    keys: MemoryKeyStore())
+                return { ref in
+                    LibraryOwnerViews.protected(store, ref: ref, admission: nil) {
+                        GraphOwnerDirectoryView(store: store, open: { _ in }, create: { _ in })
+                    }
+                }
+            }()
         }
     }
 
@@ -49,7 +70,8 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
 /// band or divider (fix-main-window-chrome D8, add-library-views D15). Windows come from the factory, so none gets
 /// an autosave name.
 @Suite @MainActor struct MainWindowChromeTests {
-    @Test(arguments: ChromeCase.allCases)
+    /// The graph pages' own scroll views sit in a native host below the toolbar, over a ground scroll view.
+    @Test(arguments: ChromeCase.allCases.filter { $0 != .people && $0 != .inbox })
     func detailScrollViewSpansWindow(_ chrome: ChromeCase) async throws {
         let window = MainWindowController.makeWindow(state: chrome.state, ownerView: chrome.ownerView)
         defer { window.close() }

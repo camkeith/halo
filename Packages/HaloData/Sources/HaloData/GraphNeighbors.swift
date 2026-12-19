@@ -231,7 +231,8 @@ enum GraphNeighborReader {
         _ db: Database, id: String, scope: GraphEvidenceScope, time: GraphTimeFilter
     ) throws -> GraphNodeSummary? {
         guard
-            let node = try Row.fetchOne(db, sql: "SELECT kind,note_id FROM graph_node WHERE key=?", arguments: [id]),
+            let node = try Row.fetchOne(
+                db.cachedStatement(sql: "SELECT kind,note_id FROM graph_node WHERE key=?"), arguments: [id]),
             let kind = GraphNodeSummary.Kind(rawValue: node["kind"])
         else { return nil }
         if scope.ownerIdentities, kind == .person || kind == .organization {
@@ -247,13 +248,16 @@ enum GraphNeighborReader {
             guard let note: String = node["note_id"], id == NoteGraph.noteKey(note),
                 scope.notes.contains(note),
                 let row = try Row.fetchOne(
-                    db, sql: "SELECT title,created_at FROM note WHERE id=? AND trashed_at IS NULL AND is_template=0",
+                    db.cachedStatement(
+                        sql: "SELECT title,created_at FROM note WHERE id=? AND trashed_at IS NULL AND is_template=0"),
                     arguments: [note]),
                 existed(row["created_at"], at: time)
             else { return nil }
             title = try visibleTitle(db, title: row["title"], kind: "note", id: note, time: time)
             if try db.tableExists("source_item"),
-                try Int.fetchOne(db, sql: "SELECT 1 FROM source_item WHERE note_id=? LIMIT 1", arguments: [note]) != nil
+                try Int.fetchOne(
+                    db.cachedStatement(sql: "SELECT 1 FROM source_item WHERE note_id=? LIMIT 1"), arguments: [note])
+                    != nil
             {
                 taint = .thirdParty
             }
@@ -262,7 +266,8 @@ enum GraphNeighborReader {
             let meeting = String(id.dropFirst("meeting:".count))
             guard scope.meetings.contains(meeting),
                 let row = try Row.fetchOne(
-                    db, sql: "SELECT title,started_at FROM meeting WHERE id=? AND state='done' AND trashed_at IS NULL",
+                    db.cachedStatement(
+                        sql: "SELECT title,started_at FROM meeting WHERE id=? AND state='done' AND trashed_at IS NULL"),
                     arguments: [meeting]),
                 existed(row["started_at"], at: time)
             else { return nil }
@@ -271,7 +276,7 @@ enum GraphNeighborReader {
         default:
             guard try db.tableExists("entity"),
                 let entity = try Row.fetchOne(
-                    db, sql: "SELECT display_name,lineage_id FROM entity WHERE node_key=? AND kind=?",
+                    db.cachedStatement(sql: "SELECT display_name,lineage_id FROM entity WHERE node_key=? AND kind=?"),
                     arguments: [id, kind.rawValue]),
                 let provenance = try GraphEvidenceReader.entityTaint(
                     db, lineage: entity["lineage_id"], scope: scope, time: time)
@@ -301,11 +306,11 @@ enum GraphNeighborReader {
     ) throws -> String? {
         guard case .asOf(let at) = time else { return title }
         let changed = try Int.fetchOne(
-            db,
-            sql: """
-                SELECT 1 FROM change_field f JOIN change_set c ON c.id=f.change_set_id
-                WHERE f.object_kind=? AND f.object_id=? AND f.field_name='title' AND c.created_at>? LIMIT 1
-                """, arguments: [kind, id, StoreTime.string(from: at)])
+            db.cachedStatement(
+                sql: """
+                    SELECT 1 FROM change_field f JOIN change_set c ON c.id=f.change_set_id
+                    WHERE f.object_kind=? AND f.object_id=? AND f.field_name='title' AND c.created_at>? LIMIT 1
+                    """), arguments: [kind, id, StoreTime.string(from: at)])
         return changed == nil ? title : nil
     }
 

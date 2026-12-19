@@ -41,7 +41,7 @@ import Testing
         let edge = ContinuousClock.now
         receiver.deliver(Array(repeating: 0.2, count: 480))
         // Sleep returns to the main run loop so the wake can clear isPaused. A yield does not.
-        let deadline = edge + .milliseconds(200)
+        let deadline = edge + waitLimit(.milliseconds(200))
         while mark.instant == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(1))
         }

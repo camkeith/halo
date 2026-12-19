@@ -66,3 +66,4 @@
 ## 9. Before the merge
 
 - [x] 9.1 An erase that stops partway says so instead of "This change wasn't made" (`AskTrashFlowTests`).
+- [x] 9.2 After the merge with People and graph (v37): Forget reports the erasure through `onErase` too, and the purge scans cover found names, Inbox answers, dismissals, graph passages and a learned word that is also a person's name. Verify: `GraphReviewTests`, `PurgeScanTests`.

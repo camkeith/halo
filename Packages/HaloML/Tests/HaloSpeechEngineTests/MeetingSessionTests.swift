@@ -187,7 +187,7 @@ import Testing
             loader: loader.load, apple: FakeAppleBackend(languages: apple), root: store.root, specs: store.specs,
             keepAlive: {}, voiceSpec: store.voiceSpec, echoSpec: store.echoSpec, voiceLoader: voiceLoader,
             echoLoader: echoLoader)
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while await engine.prepare().engines[.ultra] != .ready {
             guard ContinuousClock.now < deadline else { throw FakeError() }
             try await Task.sleep(for: .milliseconds(5))
