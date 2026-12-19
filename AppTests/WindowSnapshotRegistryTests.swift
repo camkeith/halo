@@ -4,7 +4,7 @@ import Testing
 @testable import Halo
 
 /// add-calendar-views D37, task 14.4: the snapshot registry's names are unique and its size is the figure
-/// CLAUDE.md section 8 and README.md state (the `rg -c` count it replaces missed multi-line entries).
+/// CLAUDE.md section 8 and docs/building.md state (the `rg -c` count it replaces missed multi-line entries).
 @MainActor @Suite struct WindowSnapshotRegistryTests {
     private static var repository: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -24,7 +24,7 @@ import Testing
         }
     }
 
-    @Test(arguments: ["CLAUDE.md", "README.md"])
+    @Test(arguments: ["CLAUDE.md", "docs/building.md"])
     func countMatchesTheDocs(file: String) throws {
         let stated = try Self.statedCount(in: file)
         #expect(stated.entries == WindowSnapshot.windows.count, "\(file) states \(stated.entries)")
