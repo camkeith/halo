@@ -272,10 +272,23 @@ enum MeetingSummaryModel: Equatable {
     private func generate(_ messages: [LLMMessage], maxTokens: Int, for id: String) async throws -> LLMResult {
         let writing = activities[id]
         var attempt = 0
+        func lost() async throws {
+            attempt += 1
+            guard attempt <= Self.restarts else { throw LLMServiceError.cancelled }
+            show(.waitingForMemory, of: id)
+            try await dependencies.sleep(Self.memoryPoll)
+        }
         while true {
             try await waitForRecording(id)
             let spec = try await readyModel(id)
-            if let pause = try await select(spec) {
+            let pause: Duration?
+            do { pause = try await select(spec) } catch LLMServiceError.cancelled {
+                // Critical memory pressure ends a load and the service with it.
+                try Task.checkCancellation()
+                try await lost()
+                continue
+            }
+            if let pause {
                 show(.waitingForMemory, of: id)
                 try await dependencies.sleep(pause)
                 continue
@@ -309,10 +322,7 @@ enum MeetingSummaryModel: Equatable {
                 isShortOfMemory = false
                 return result
             }
-            attempt += 1
-            guard attempt <= Self.restarts else { throw LLMServiceError.cancelled }
-            show(.waitingForMemory, of: id)
-            try await dependencies.sleep(Self.memoryPoll)
+            try await lost()
         }
     }
 
