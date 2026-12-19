@@ -2102,6 +2102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hasCommittedTranscript: { [weak self] session in
                     await self?.history?.hasCommittedTranscript(session: session) ?? false
                 },
+                saveResult: { [weak self] session in
+                    await self?.history?.saveResult(session: session) ?? .failed(reported: false)
+                },
+                showNotSaved: { [weak self] session in
+                    guard let self else { return }
+                    showNotSaved(id: DictationHistory.key(session), outOfSpace: localStore?.isLowOnSpace ?? false)
+                },
                 quickAsk: { [weak self] in self?.dialQuickAsk },
                 gettingReady: gettingReady,
                 savesToToday: { today.destinations().contains(.today) }

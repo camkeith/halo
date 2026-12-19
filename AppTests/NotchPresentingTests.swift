@@ -450,11 +450,23 @@ import Testing
         #expect(link.host.lastDictationInput?.status == .pasteable(prefix: expected))
     }
 
-    @MainActor private final class PasteLibrary {
-        var saved = true
-        var reads = 0
+    @MainActor private final class PasteLog {
+        var settled = 0
         var opened = 0
     }
+
+    /// Counts the toasts the center shows.
+    @MainActor private final class ToastLog: NoticeToastSink {
+        private(set) var titles: [String] = []
+        private var last: UUID?
+        func setNotice(_ notice: NoticeQueue.Shown?, center: NoticeCenter) {
+            guard let notice, notice.presentationID != last else { return }
+            last = notice.presentationID
+            titles.append(notice.notice.title)
+        }
+    }
+
+    enum PasteSave: CaseIterable { case saved, off, writeFails, libraryClosed }
 
     private static func menuTools(openDictations: @escaping @MainActor () -> Void) -> StatusItemController.Tools {
         .init(
@@ -463,65 +475,92 @@ import Testing
             showControlsAvailable: { false }, showControls: {}, hideState: { .shown }, setHideState: { _ in })
     }
 
-    /// The store edition's paste notice shows three times on a Mac, then only for words that are not in Dictations, and
-    /// then without an announcement. The words stay ready for Paste Last each time (add-macos-testflight D3).
-    @Test func thePasteNoticeShowsThreeTimesThenOnlyForUnsavedWords() async throws {
-        let fixture = BarFixture(storePaste: true)
+    /// The store edition's paste notice shows three times on a Mac, also with history off by choice. A failed save says
+    /// so every time, in one announced toast. The words stay ready for Paste Last each time (add-macos-testflight D3).
+    @Test(arguments: PasteSave.allCases)
+    func thePasteNoticeShowsThreeTimesAndAFailedSaveEveryTime(_ save: PasteSave) async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let historySettings = temporaryHistorySettings()
+        if save == .off { historySettings.keep = .off }
+        let history = DictationHistory(settings: historySettings, pausePlayback: {})
+        if save != .libraryClosed {
+            await history.attach(
+                DictationHistoryTests.StoreDouble(library.store, failFinish: save == .writeFails ? .fileSystem : nil))
+        }
+        let fixture = BarFixture(history: history.sink, storePaste: true)
+        let notices = fixture.notices
+        let toasts = ToastLog()
+        notices.toast = toasts
+        let changes = await history.changes()
+        let consumer = Task {
+            await AppDelegate.consumeHistoryChanges(
+                changes, store: library.store, recent: nil, reloadLibrary: {}, showRecovered: { _, _ in },
+                showNotSaved: { id, full in notices.postToast(AppDelegate.notSavedToast(id: id, outOfSpace: full)) })
+        }
+        defer { consumer.cancel() }
         let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
-        let library = PasteLibrary()
+        let log = PasteLog()
         let link = fixture.liveLink(
             workspace: NotificationCenter(),
-            hasCommittedTranscript: { _ in
-                library.reads += 1
-                return library.saved
+            saveResult: { session in
+                let result = await history.saveResult(session: session)
+                log.settled += 1
+                return result
+            },
+            showNotSaved: { session in
+                notices.postToast(AppDelegate.notSavedToast(id: DictationHistory.key(session), outOfSpace: false))
             }, settings: settings, isAppStore: true, read: { .normalWindow })
         defer { link.host.setScreenSuppressed(true) }
         link.start()
 
-        /// One dictation, and whether its notice and its announcement came.
-        func paste() async throws -> (detail: String?, announcements: Int) {
-            let before = library.reads
-            let spoken = fixture.noticeAnnouncements.count
+        /// One dictation, and the toasts and announcements it brought.
+        func paste() async throws -> (toasts: [String], announcements: Int) {
+            let (settled, shown, spoken) = (log.settled, toasts.titles.count, fixture.noticeAnnouncements.count)
             fixture.dictation.startFromMenu()
             fixture.dictation.stop()
-            try #require(await eventually { library.reads == before + 1 })
+            try #require(await eventually { log.settled == settled + 1 })
             let session = try #require(fixture.dictation.lastOutcomeSessionID)
             #expect(fixture.dictation.lastOutcome == .inserted(.unverified))
-            try #require(await eventually { fixture.notices.latestSession == session })
+            try #require(await eventually { notices.latestSession == session })
             let transcript = try #require(fixture.dictation.lastTranscript)
             #expect(transcript.sessionID == session)
             #expect(fixture.copiedWords == transcript.text)
             let menu = StatusItemTests.menu(.init(transcript: transcript))
-            menu.tools = Self.menuTools(openDictations: { library.opened += 1 })
+            menu.tools = Self.menuTools(openDictations: { log.opened += 1 })
             menu.refreshTools()
             menu.menu.update()
             #expect(!menu.pasteItem.isHidden && menu.pasteItem.isEnabled)
             #expect(!menu.dictationsItem.isHidden && menu.dictationsItem.isEnabled)
-            let opened = library.opened
+            let opened = log.opened
             menu.menu.performActionForItem(at: menu.menu.index(of: menu.dictationsItem))
-            #expect(library.opened == opened + 1)
-            let notice = fixture.notices.queue.visible?.notice
-            return (
-                notice?.sourceSessionID == session ? notice?.detail : nil,
-                fixture.noticeAnnouncements.count - spoken
-            )
+            #expect(log.opened == opened + 1)
+            // Time for a second toast to arrive, if there were one.
+            await history.flush()
+            try await Task.sleep(for: .milliseconds(50))
+            let result = (Array(toasts.titles.dropFirst(shown)), fixture.noticeAnnouncements.count - spoken)
+            notices.close()
+            return result
         }
 
-        let learnable = "Not there? Press \u{2318}V, or see Dictations."
-        for count in 1...3 {
-            let result = try await paste()
-            #expect(result == (learnable, 1), "paste \(count)")
-            #expect(settings.pasteNoticesShown == count)
+        switch save {
+        case .saved, .off:
+            for count in 1...3 {
+                #expect(try await paste() == (["Paste sent."], 1), "paste \(count)")
+                #expect(settings.pasteNoticesShown == count)
+            }
+            #expect(try await paste() == ([], 0))
+            #expect(settings.pasteNoticesShown == 3)
+            settings.resetDictation()
+            #expect(try await paste() == (["Paste sent."], 1))
+        case .writeFails, .libraryClosed:
+            for count in 1...4 {
+                #expect(try await paste() == (["Couldn't save to Dictations."], 1), "paste \(count)")
+            }
+            #expect(settings.pasteNoticesShown == 0)
+            settings.pasteNoticesShown = 3
+            #expect(try await paste() == (["Couldn't save to Dictations."], 1))
         }
-        #expect(try await paste() == (nil, 0))
-        #expect(settings.pasteNoticesShown == 3)
-
-        library.saved = false
-        #expect(try await paste() == ("Not there? Press \u{2318}V. Not saved to Dictations.", 0))
-
-        library.saved = true
-        settings.resetDictation()
-        #expect(try await paste() == (learnable, 1))
     }
 
     @Test(arguments: [NoticeQueue.Surface.notch, .floatingBar])
@@ -1176,6 +1215,8 @@ import Testing
             shortcuts: ShortcutLookup = .fixed(),
             hasRetryAudio: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             hasCommittedTranscript: @escaping @MainActor (UUID) async -> Bool = { _ in false },
+            saveResult: @escaping @MainActor (UUID) async -> DictationHistory.SaveResult = { _ in .saved },
+            showNotSaved: @escaping @MainActor (UUID) -> Void = { _ in },
             silenceClock: any InsertionClock = SystemInsertionClock(),
             perform: @escaping @MainActor (DialAction) -> Bool = { _ in false },
             presentationSource: IslandLiveLink.PresentationSource? = nil,
@@ -1189,6 +1230,7 @@ import Testing
                     controller: dictation, settings: settings, bar: bar, status: nil,
                     speech: { nil }, keepsDictations: keeps, shortcuts: shortcuts, perform: perform,
                     notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript,
+                    saveResult: saveResult, showNotSaved: showNotSaved,
                     isAppStore: isAppStore, silenceClock: silenceClock, microphoneAllowed: { true }),
                 fullScreenSource: .init(workspace: workspace, read: read), presentationSource: presentationSource)
         }

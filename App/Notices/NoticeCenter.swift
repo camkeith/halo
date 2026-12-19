@@ -573,7 +573,7 @@ import QuartzCore
         if let personal, !queue.containsPersonalNotice(personal.id) { self.personal = nil }
         features = features.filter { queue.containsFeatureNotice($0.value.id) }
         toast?.setNotice(queue.visible, center: self)
-        for announcement in announcements where !announcement.text.isEmpty { deps.announce(announcement) }
+        for announcement in announcements { deps.announce(announcement) }
         let forBar = usesToasts ? nil : queue.visible.flatMap { $0.surface == .floatingBar ? $0 : nil }
         if forBar?.presentationID != barNotice?.presentationID || forBar?.notice != barNotice?.notice {
             barNotice = forBar
