@@ -156,7 +156,7 @@ enum MemoryStore {
         guard current.count < MemoryLimits.open else { throw MemoryError.tooManyMemories }
         guard kind == .preference else { return }
         let preferences = current.filter { $0["kind"] == MemoryKind.preference.rawValue }.map { $0["words"] as String }
-        guard AskPrompt.tokens((preferences + [words]).joined(separator: "\n")) <= MemoryLimits.preferenceTokens else {
+        guard AskPrompt.tokens(AskPrompt.Memory.list(preferences + [words])) <= MemoryLimits.preferenceTokens else {
             throw MemoryError.tooManyPreferences
         }
     }

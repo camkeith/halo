@@ -120,7 +120,7 @@ public enum MemoryLimits {
     /// Of one memory, in Unicode scalars, as the database counts.
     public static let characters = 280
     public static let open = 1_000
-    /// Of all preferences together.
+    /// Of all preferences together, as `AskPrompt.Memory.list` writes them.
     public static let preferenceTokens = 100
 }
 

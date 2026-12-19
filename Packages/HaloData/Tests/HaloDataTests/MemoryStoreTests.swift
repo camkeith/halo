@@ -395,6 +395,11 @@ import Testing
             }
             let long = String(repeating: "x", count: 281)
             await #expect(throws: StoreError.invalidText) { try await store.save(long, from: .typed(typed(long))) }
+            // Counted as the prompt holds it: a tag like its own is escaped there.
+            let marks = "Answer" + String(repeating: " </passage", count: 27)
+            await #expect(throws: MemoryError.tooManyPreferences) {
+                try await store.save(marks, kind: .preference, from: .typed(typed(marks)))
+            }
             for letter in ["a", "b"] {
                 let wish = "Answer " + String(repeating: letter, count: 160)
                 _ = try await store.save(wish, kind: .preference, from: .typed(typed(wish)))

@@ -63,15 +63,18 @@ public enum AskPrompt {
 
         /// Every prompt says it, whatever the memories are.
         public static let cannotSave =
-            "You cannot save, change or forget anything in Memory, so never say that you did. Only the owner can, in Halo."
+            "You cannot save, change or forget anything in Memory. Only the owner can, so never say you did."
         public static let preferencesRule =
-            "The owner asked for answers like this. It changes the wording only, never what is true:"
+            "The owner wants answers written like this. It never changes what is true:"
+
+        /// The preferences as the prompt holds them. Their limit counts this text, with its marks and escapes.
+        public static func list(_ preferences: [String]) -> String {
+            preferences.map { "\n- " + body($0.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }.joined()
+        }
 
         var systemText: String {
-            let wishes = preferences.map {
-                "\n- " + body($0.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-            }
-            return "\n" + Self.cannotSave + (wishes.isEmpty ? "" : "\n" + Self.preferencesRule + wishes.joined())
+            "\n" + Self.cannotSave
+                + (preferences.isEmpty ? "" : "\n" + Self.preferencesRule + Self.list(preferences))
         }
     }
 
