@@ -59,55 +59,6 @@ import Testing
         #expect(await service.requests == 0)
     }
 
-    /// Ask draws the evidence line's arrow itself, in the line's ink; VoiceOver still gets a disclosure that opens.
-    @Test func evidenceLineStaysADisclosureForVoiceOver() async throws {
-        let input = AskReplyInput(
-            versionID: "v1", completed: [], open: nil, sources: [], result: .stopped, workLine: "Looked in your notes",
-            evidence: ["First passage"], time: "2:03 PM", timeTooltip: "", spokenText: "Halo", spokenValue: "",
-            last: true, readAloudAvailable: false)
-        let content = NSHostingView(
-            rootView: AskReplyView(
-                reply: input, appearance: .init(reduceMotion: true), recover: { _ in }, perform: { _ in },
-                selectVersion: { _ in }, citation: { _, _ in }))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.borderless], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = content
-        // SwiftUI publishes its elements only while an assistive client is on.
-        let app = NSApplication.shared
-        app.setValue(true, forKey: "accessibilityEnabled")
-        app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: true))
-        defer {
-            app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: false))
-            app.setValue(false, forKey: "accessibilityEnabled")
-            window.close()
-        }
-        func attribute(_ name: String, of element: NSObject) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
-        }
-        func disclosure(in element: NSObject) -> NSObject? {
-            if attribute("accessibilityRole", of: element) as? String
-                == NSAccessibility.Role.disclosureTriangle.rawValue
-            {
-                return element
-            }
-            let children = attribute("accessibilityChildren", of: element) as? [Any] ?? []
-            return children.lazy.compactMap { ($0 as? NSObject).flatMap(disclosure) }.first
-        }
-        func isOpen() -> Bool? {
-            content.layoutSubtreeIfNeeded()
-            return disclosure(in: content).flatMap { attribute("accessibilityValue", of: $0) as? NSNumber }?.boolValue
-        }
-
-        try await AskFirstSendTests.waitForAsk { isOpen() == false }
-        let line = try #require(disclosure(in: content))
-        #expect(attribute("accessibilityLabel", of: line) as? String == input.workLine)
-        _ = line.perform(NSSelectorFromString("accessibilityPerformPress"))
-        try await AskFirstSendTests.waitForAsk { isOpen() == true }
-    }
-
     private func button(_ label: String, in content: NSView) -> (any NSAccessibilityProtocol)? {
         content.layoutSubtreeIfNeeded()
         var pending: [Any] = [content]

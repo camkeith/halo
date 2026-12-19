@@ -35,7 +35,7 @@ import Observation
     var inspectorShown = true
     var inspectorTab: NoteInspectorTab = .properties
     /// Whether the Links tab opens with Unlinked mentions expanded; read when the tab appears.
-    @ObservationIgnored var mentionsExpanded = false
+    var mentionsExpanded = false
     private(set) var inspector = NoteInspectorState(
         properties: PropertiesPanelState(rows: []), links: LinksPanelState(), outline: OutlineState(items: []),
         history: HistoryPanelState(rows: [], noteTitle: ""))

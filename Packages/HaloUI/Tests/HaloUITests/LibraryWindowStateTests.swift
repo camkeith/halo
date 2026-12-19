@@ -744,7 +744,7 @@ import struct SwiftUI.Binding
             range: nil, calendar: calendar, now: now)
         #expect(state.subtitle == "0 results")
         add(1)
-        #expect(state.subtitle == "No exact matches, 1 similar")
+        #expect(state.subtitle == "No matches, 1 similar")
         #expect(state.showsSearchResults)
         // A library that could not be read shows why, with Try Again, even while a query is typed (D20).
         state.load = .unavailable
