@@ -200,7 +200,8 @@ Requires Xcode 27.3 (see `.xcode-version`). Every action has a Makefile target; 
 | `make bench-latency` | measure end of speech to insertion in a scratch TextEdit document (opt-in) |
 | `make g0` | dictation-under-load gate (D21): optimized Debug build, `say` fixtures in `build/g0/fixtures/`, `G0_PAIRS` (default 200) ABBA pairs of idle and `G0_LOAD` (default `spin`) through `-HaloG0 <absolute plan>`, then `Evals/dictation-load/g0.py report build/g0/g0.jsonl`; takes the screen for about 30 minutes, so it is a lead-scheduled idle-Mac run |
 | `make g0-check` | `g0.py selftest`: the report's percentiles and every gate clause on in-memory cases and `Evals/dictation-load/testdata/`; no app; CI runs it after `make test-core` |
-| `make design-contrast-check` | the contrast checker's fixture suite (`Scripts/design-contrast/test_check.py`); no app, no network; CI runs it after `make g0-check` |
+| `make memory-check` | tests of the memory questions' checker, scorer and gate simulation (`Evals/memory/`) on invented replies; no app, no network, no model; CI runs it after `make g0-check` |
+| `make design-contrast-check` | the contrast checker's fixture suite (`Scripts/design-contrast/test_check.py`); no app, no network; CI runs it after `make memory-check` |
 | `make personalization-eval-data` | opt-in, network: downloads the pinned Earnings-22 contextual dev split (about 46 MB, shared Hugging Face cache) with `uv` (pyarrow 26.0.1, huggingface_hub 2.5.0) and writes 100 clips and `cases.json` to `build/eval/earnings22-dev/`; needs `brew install uv`; never run by `make test`, `make build` or CI |
 | `make site` | website: `npm ci` when the lock is newer than `node_modules`, then `astro dev` on 127.0.0.1:8787 |
 | `make site-build` | website: `npm ci`, then `astro build` into `website/dist/` (gitignored) with `SITE_URL` (default `http://127.0.0.1:8787/`) |

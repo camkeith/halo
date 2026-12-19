@@ -7,7 +7,7 @@ Invented questions that decide whether Ask uses memories (`openspec/changes/add-
 - `gate_simulation.py`: the limits, and how often simulated memories pass them.
 - `check.py`: whether a set is sound. `score.py`: whether a model passes.
 
-`/usr/bin/python3 -I -B -m unittest discover -s Evals/memory` tests all of it without a model.
+`make memory-check` tests all of it without a model. CI runs it.
 
 ## A run
 

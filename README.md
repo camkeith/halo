@@ -349,6 +349,7 @@ Other targets:
 | `make g0` | the dictation-under-load gate: builds an optimized Debug app, makes three spoken fixtures with `say`, runs `G0_PAIRS` (default 200) idle and `G0_LOAD` (default `spin`) dictations in ABBA order into Halo's own test window, and prints the gate report from `build/g0/g0.jsonl`; it takes the screen for about 30 minutes |
 | `make vault-acceptance` | run the opt-in Vault scale tests with synthetic notes and versions on an idle Mac on AC power |
 | `make g0-check` | self-test of the `make g0` report and gate (`Evals/dictation-load/g0.py selftest`), no app needed; CI runs it |
+| `make memory-check` | tests of the memory questions' checker and scorer (`Evals/memory/`), no app, network or model needed; CI runs it |
 | `make design-contrast-check` | the contrast checker's own fixture tests (`Scripts/design-contrast/test_check.py`), no app needed; CI runs it |
 | `make personalization-eval-data` | opt-in: download and prepare the Earnings-22 dev split for the term-recall harness (needs `uv`; never in CI) |
 | `make release-local` | lead only: build Release, sign it with Developer ID, notarize and staple the app and a DMG in `build/release-local/` (needs `TEAM_ID`, `SIGN_IDENTITY` and `NOTARY_PROFILE`; publishes nothing) |

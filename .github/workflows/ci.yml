@@ -83,6 +83,7 @@ jobs:
       - run: make lint
       - run: make test-core
       - run: make g0-check
+      - run: make memory-check
       - run: make design-contrast-check
       - run: make bench-check
       - run: make brain-check
