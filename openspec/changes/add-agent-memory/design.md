@@ -4,6 +4,8 @@ The owner asked not to be questioned, so each choice below was made here or by t
 
 ## Context
 
+Brought in line with `release-002/candidate` (`6b8151df0`) on 2026-12-19, after People and graph (v37), search by meaning (v41) and small requests (v43) merged. "What the merged code changed" lists the differences.
+
 Read for this: [report 14](../../../docs/research/14-second-brain.md) sections 4 to 6, 8, 10 and 11; the [graph evaluation](../../../docs/research/gap-context-graph-value-eval.md); synthesis D14, D27 and D31; `add-agent` (`feature/add-agent`, design D3 to D6, O4 and its Integration section); and the store at `37a8854b3`.
 
 - Correct facts helped. Guessed facts did not help, and may have hurt. In Halo's own 80-question test, gold facts raised answers from 71.3% to 86.3%. Facts a model extracted and accepted by itself gave 66.3% (5 wins, 9 losses, p = 0.42).
@@ -149,7 +151,8 @@ BEGIN UPDATE ask_fts SET your_words=NEW.text WHERE rowid=NEW.rowid; END;
 - The tables and triggers were tried in SQLite 3.54.0, in memory, on top of `v6-ask.sql`: 57 statements, each accepted or refused as intended. Task 1.3 turns these cases into Swift tests.
 - `agent_input_span` is the table `add-agent` plans, built here once. Whichever change merges second uses the first one's table. It holds no text.
 - A memory's words are copied nowhere else. They are read into RAM and matched there (1,000 open rows of at most 280 characters), so there is no word index. Past versions are read only when a memory is opened or a question asks about the past.
-- There are no memory vectors in the first version. If word lookup misses the right memory in its first five for more than 10% of the development questions, a later migration adds them.
+- There are no memory vectors in the first version. v41 keeps vectors for notes, calls and dictations only, and a dictation's vectors go with its row, so Forget has none of its own to erase. The scan checks that too.
+- If word lookup misses the right memory in its first five for more than 10% of the development questions, a later migration adds memory vectors.
 
 ### D2. What is a memory, and what never becomes one
 
@@ -214,7 +217,7 @@ An imported note gives `taken` facts with the third-party label, also when the i
 | month, year | certain after that month or year, possible inside it | certain before it, possible inside it |
 | by | certain from that day, possible before it | possible until that day, not certain |
 
-For a day in question, Halo answers from the rows that are certain. A row that is only possible is given with its limits: "Cameron led it until November 2. I don't know since when." Rows that are neither are left out. A range such as "in October" uses every row that touches it, each with its dates. Swift reads dates from the owner's phrase, and a month or year keeps its precision. The model never computes one.
+For a day in question, Halo answers from the rows that are certain. A row that is only possible is given with its limits: "Cameron led it until November 2. I don't know since when." Rows that are neither are left out. A range such as "in October" uses every row that touches it, each with its dates. Swift reads the dates, and a month or year keeps its precision: the owner's own phrase with `DateResolver`, and a question's dates from the `AskQuery` that search already built (`range`, `snapshot`, `searchesEveryDate`), so memory and passages never read one question in two ways. A question whose time Ask could not read (`searchesEveryDate`) gets a memory's versions with their dates and no claim about one day. The model never computes a date.
 
 **Conflicts.** Two facts can both be true (two homes, two phone plans). When a new memory is close to an open one, Halo shows the old sentence with **Replace** and **Keep Both**. Until then both stay open and both reach the model, newest first.
 
@@ -271,8 +274,8 @@ Halo never says that nothing was saved while the chat or Dictations still holds 
 | 16 to 32 GB | 100 tokens | at most 5, 100 tokens | the passages: the lowest-ranked are left out until the prompt is no longer than without memory |
 | 48 GB and up | 100 tokens | at most 5, 300 tokens | on top; every passage stays |
 
-- **Citations.** A fact is cited like a passage. Its card says "You told Halo on November 12" or names the item, and opens the memory and then its source. Preferences appear in the evidence row as "Used 2 preferences".
-- A request message, and a dictation that spoke it, is not also offered as a passage while its memory exists. The memory is the one record.
+- **Citations.** A fact is cited like a passage, and a fact that is not first-party carries the label Ask already writes after a source (" · mixed evidence", " · third-party evidence"). Its card says "You told Halo on November 12" or names the item, and opens the memory and then its source. Preferences appear in the evidence row as "Used 2 preferences".
+- A request message, and a dictation that spoke it, is not also offered as a passage while its memory exists, neither by word search nor by `semanticPassages`. The memory is the one record.
 - `ask_reply_memory` gets every version that went into the prompt, and those of the earlier replies in that prompt.
 
 Nothing here needs the assistant (D10).
@@ -290,10 +293,12 @@ Forget asks once and cannot be undone. The question holds everything that will h
 **Two databases, so not one transaction.** A recent dictation can still be in `dictation-journal.db`. Forget therefore runs in steps that can be repeated:
 
 1. **The record comes first.** Halo sets `erasing` on the memory's rows, with the owner's choice about the dictation, and commits. From then on nothing uses, lists or cites the memory. The row and its sources say what is left to do, so no new table is needed.
-2. If the box was ticked, the dictation is moved out of the journal database with `reconcileDictationJournals`, as `deleteDictation` does today. That database uses secure delete and keeps no log after a commit.
+2. If the box was ticked, the dictation is moved out of the journal database with `reconcileDictationJournals`, as `deleteDictation` does. That database uses secure delete and keeps no log after a commit.
 3. One transaction in the library erases everything listed below. It also puts the dictation's audio path and the empty path into `meeting_purge_pending`.
 4. The store empties its log, removes the audio file and clears those paths, as the meeting purge does.
 5. Only then does Memory say "Forgotten". Before that it says "Forgetting…", and after a failure "Not finished. Halo erases the rest the next time it opens."
+
+The store reports each commit before the cleanup that can still fail, as `deleteDictation(id:onCommit:)` and `emptyTrash(onErase:)` do now: once after step 1, with the dictations that spoke it, so the app drops its copies in RAM, and once after step 3, with the dictations and chats that changed.
 
 At the next start, before Ask or Memory can be used, Halo continues from step 2 when a row has `erasing`, and from step 4 when only paths are left.
 
@@ -301,10 +306,11 @@ At the next start, before Ask or Memory can be used, Halo continues from step 2 
 
 - every row marked in step 1, with its sources. For Forget that is every version. For Remove This Version it is the rows with those words, and the rest below then follows only those rows;
 - **the request messages.** Every message with the same root (`copied_from`, or its own id) becomes "[forgotten]" in every version, with its marks. This finds the original also when Save was pressed in a copy, and a branch of a branch;
-- **answers.** For a fact: every reply that read any version, cited or not; every later reply in that chat; and every reply after a request message in its chat and in each copied chat, found through the parent links. The fact rule holds when any version was ever a fact. For a memory that was always a preference: only replies that repeat its words. The line "This answer used something you asked Halo to forget" stays (`erased_for`). Their excerpts and titles of the memory go too;
+- **answers.** For a fact: every reply that read any version, cited or not; every later reply in that chat; and every reply after a request message in its chat and in each copied chat, found through the parent links. The fact rule holds when any version was ever a fact. For a memory that was always a preference: only replies that repeat its words. The line "This answer used something you asked Halo to forget" stays (`erased_for`). A cleared reply also gets `meeting_inputs_erased`, the bit that Ask's windows watch and that refuses every later write, so a running answer stops without new code. Excerpts and titles that quote the memory or a request message go too;
+- **answers elsewhere that repeat the words,** or whose cited excerpt came from a request message. Both are found by reading the stored text. A passage that an answer read from another chat and did not cite is not recorded by Ask, so a reworded answer of that kind can be missed;
 - **titles.** A chat title that holds the words becomes the chat's date. The old titles kept by Rename in those chats are cleared, so those renames can no longer be undone;
 - **the dictation,** when the box stayed ticked. It starts ticked. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words;
-- the journal's sets for this memory.
+- the journal's sets for this memory become tombstones. They hold ids only and can no longer be undone.
 
 `copyReply` copies named columns, so it must also copy `ask_reply_memory` and `erased_for`. A branch copies a message's marks before `copyReply` runs, because marks are refused once a reply exists.
 
@@ -316,20 +322,20 @@ Step 1 also stops a reply being written from the memory, and clears the composer
 
 Forget keeps no mark or hash of what was forgotten, because a short sentence can be guessed from a hash.
 
-**When a source goes:**
+**When a source goes,** each version is judged by its own sources, and a fact never outlives its last one. A `taken` version goes when its last source row goes. A change copies the sources of a taken fact to the new version, so an edited call fact still goes with its call:
 
 | | Moved to Trash | Put back | Erased or redacted | Expired by its own window |
 |---|---|---|---|---|
 | The owner's own words | stays | | stays, shown as "You told Halo" | stays |
 | Taken from a source, no other source left | greyed, not used: "Its call is in Trash" | used again | the question offers **Delete** and **Keep** | stays |
 
-- The question: "2 memories came only from this call, and 3 answers used them. Delete them too?" Delete is the default and uses the Forget path. **Keep** drops the source and adds a `kept` one, "Kept by you on December 18". The fact then stays for good, with its trust label.
+- The question: "2 memories came only from this call, and 3 answers used them. Delete them too?" Delete is the default and uses the Forget path. **Keep** adds a `kept` source, "Kept by you on December 18", and the deletion then drops the other. The fact then stays for good, with its trust label.
 - This matches learned words in `small-requests` (v43): once the owner confirms, the source can go and the entry stays. The default differs, because a spelling says nothing about the deleted call and a fact repeats it.
 - Moving to Trash says "2 memories go too when Trash empties in 30 days", with Show. The memory itself says "Goes if you delete this call" with Keep.
 - Being in Trash is read from the source, never stored on the memory. History thinning of a note keeps the source row and drops the exact place.
 - When a chat is deleted and any message with the same root remains, the source moves to one of those. For the builder: `memory_source_fixed` refuses an update of `source_id`, so the move is a delete and an insert in one transaction.
 
-**The test that scans.** `MemoryForgetTests` puts one random token through every path: typed, spoken with audio, cited, used without a citation, carried into later turns, corrected twice, in a renamed chat, a retried message, a branch of a branch, a memory saved from a copy, and a dictation still in `dictation-journal.db`. It forgets it, closes and reopens the library, and reads every text and blob column, every decrypted page with free pages of both databases (a byte scan of an encrypted file proves nothing), the log, and every other file and preference in the test root. It must find nothing. One case stops after each of steps 1 to 4 and opens again. One asks the same question again and may get only items the Forget question named. One expects to find the token before Forget, so a scan that reads nothing cannot pass.
+**The test that scans.** `MemoryForgetTests` puts one random token through every path: typed, spoken with audio, cited, used without a citation, carried into later turns, corrected twice, in a renamed chat, a retried message, a branch of a branch, a memory saved from a copy, and a dictation still in `dictation-journal.db`. It uses the scan of `PurgeScanTests` (`textHit`, `decryptedPages`). It forgets the token, closes and reopens the library, and reads every text and blob column, every decrypted page with free pages of both databases (a byte scan of an encrypted file proves nothing), the log, and every other file and preference in the test root. It must find nothing. One case stops after each of steps 1 to 4 and opens again. One asks the same question again and may get only items the Forget question named. One expects to find the token before Forget, so a scan that reads nothing cannot pass.
 
 ### D7. The screen
 
@@ -416,6 +422,17 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **Suggested facts.** A daily background pass over the owner's own first-party notes and kept dictations proposes facts with their exact quote. Nothing it proposes reaches an answer before the owner's OK. Proposals live in their own table, so a memory's `recorded_at` is the day of the OK. The pass never reads transcripts, imported notes (by import record, not only by label), web text, replies, memories, or a dictation that spoke a "remember that" request. It never proposes health facts or anything in a language without a word list. It is off until turned on, never runs on 8 GB, runs on AC power after idle time, stops at key-down and needs its own G0 run. Expected cost, for 20 windows a night from report 14: about 1.6 to 2.4 minutes on an M4 Max and 6 to 19 on a base chip (its 4x to 8x estimate). Its bar is G7's: at least 80% right on 200 audited real proposals and 95% of quotes located, judged by an agent that did not build it.
 - **The assistant's tools.** The assistant chooses among search by words and meaning (`search_memory`, the synthesis's name for library search), `get_entity`, `graph_neighbors`, `timeline`, and two new ones: `find_memories` (10 rows and 400 tokens a page, with dates and labels) and `remember` (saves at once only a fact in words the owner typed or dictated in that chat as a request; a preference and everything else shows the Save card). No tool may accept, forget or turn memory on or off. A result carries its label into the taint latch, and `intent_ref` never points to a memory. It needs `add-agent`, `add-context-retrieval` and a held-out set of its own.
 - **Only if the development set or use shows a need:** memory vectors, filing under people, and a "Still true?" check for old facts.
+
+## What the merged code changed
+
+- **Reports.** Erasing calls report each commit before their cleanup (`onCommit`, `onErase`). Forget does the same (D6).
+- **The fence.** v25 reuses `meeting_inputs_erased` for every erased input. Forget sets it as well, and `erased_for` only chooses the sentence (D6).
+- **Branches.** `copyReply` also copies `evidence_dates` now. It holds dates only, so Forget leaves it.
+- **Message and reply in one transaction.** With `startsReply`, the store writes the message and its waiting reply together. The marks go between the two, since none can be added after a reply exists (D4).
+- **Dates.** `AskQueryTerms` reads whole periods and says when it could not read one. Memory uses its result (D3).
+- **Trust labels.** Ask writes the label after a source's date. Facts use the same words (D5).
+- **Passages.** Search by meaning has its own room (1,000 tokens, 1,500 on 48 GB, and 12 or 16 passages in all). The room in D5 is taken from the whole list.
+- **Learned words** follow a dictation through `LearnedSources`. Memory's sources are handled at the same places, in the same transactions.
 
 ## Where the review was not followed to the letter
 
