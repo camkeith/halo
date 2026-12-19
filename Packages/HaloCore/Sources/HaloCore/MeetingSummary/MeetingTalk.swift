@@ -284,6 +284,11 @@ enum MeetingAnswer: Equatable, Sendable {
             .replacing(
                 /\b(if|when|once|after|whether|as soon as|make sure|let me know|tell me)\b[^.,;:!?]*/, with: "when"
             )
+            // "Until January" puts the task off. "Until Jon joins" is about the call.
+            .replacing(
+                /\blet's wait until (january|february|march|april|may|june|july|august|september|october|november|december)(?=[.,;:!]|$)/,
+                with: "let's wait"
+            )
             .replacing(/\b(until|till)\b[^.,;:!?]*/, with: "until")
             .replacing(/(\bnot|n't|\bnever) (forget|skip|cancel|scrap|drop|leave|park|postpone)\b/, with: "")
             .replacing(/(\balways|\bi|\byou|'ll|\bmight|\bwould) forget\b/, with: "")
