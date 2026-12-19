@@ -34,7 +34,6 @@ enum MemoryStore {
 
     // MARK: Read
 
-    /// Versions whose Forget has started are gone for every reader.
     static func versions(_ db: Database, where clause: String, _ arguments: StatementArguments = []) throws
         -> [MemoryVersion]
     {
@@ -44,7 +43,7 @@ enum MemoryStore {
             sql: """
                 SELECT memory_source.*, \(inTrash) AS in_trash
                 FROM memory_source JOIN memory ON memory.id = memory_source.version_id
-                WHERE memory.erasing IS NULL AND \(clause) ORDER BY version_id, ordinal
+                WHERE \(clause) ORDER BY version_id, ordinal
                 """, arguments: arguments)
         {
             sources[row["version_id"], default: []].append(try source(row))
@@ -52,7 +51,7 @@ enum MemoryStore {
         return try Row.fetchAll(
             db,
             sql: """
-                SELECT * FROM memory WHERE erasing IS NULL AND \(clause) ORDER BY recorded_at DESC, rowid DESC
+                SELECT * FROM memory WHERE \(clause) ORDER BY recorded_at DESC, rowid DESC
                 """, arguments: arguments
         ).map { try version($0, sources: sources[$0["id"]] ?? []) }
     }
@@ -138,7 +137,7 @@ enum MemoryStore {
             db,
             sql: """
                 SELECT kind, words FROM memory
-                WHERE expired_at IS NULL AND valid_to IS NULL AND erasing IS NULL AND memory_id IS NOT ?
+                WHERE expired_at IS NULL AND valid_to IS NULL AND memory_id IS NOT ?
                 """, arguments: [replacing])
         guard current.count < maximumOpen else { throw MemoryError.tooManyMemories }
         guard draft.kind == .preference else { return }
@@ -346,7 +345,7 @@ enum MemoryJournal {
             let free = try Bool.fetchOne(
                 db,
                 sql: """
-                    SELECT expired_at IS NULL AND erasing IS NULL
+                    SELECT expired_at IS NULL
                       AND NOT EXISTS (SELECT 1 FROM ask_reply_memory WHERE version_id = memory.id)
                     FROM memory WHERE id = ?
                     """, arguments: [id])

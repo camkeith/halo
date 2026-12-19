@@ -37,12 +37,21 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public let similar: [MemoryVersion]
 }
 
-/// Forget reports each commit before the cleanup that can still fail.
-public enum MemoryForgetReport: Equatable, Sendable {
-    /// Nothing reads the memory any more. The app drops its copies of these from RAM.
-    case started(dictationIDs: [String], chatIDs: [String])
-    /// The words are erased from both databases. The dictations are empty when the owner kept them.
-    case erased(dictationIDs: [String], chatIDs: [String])
+/// What Forget erased, reported after its commit and before the cleanup that can still fail.
+public struct MemoryForgetReport: Equatable, Sendable {
+    /// The dictations that spoke the request. The app drops its copies of them from RAM, also when they are kept.
+    public let dictationIDs: [String]
+    public let erasesDictations: Bool
+    /// The chats with an erased message or answer.
+    public let chatIDs: [String]
+}
+
+/// Where tests stop a Forget.
+enum ForgetStep: CaseIterable, Sendable {
+    /// Everything that can refuse has run, and nothing is written yet.
+    case prepared
+    /// The words are erased, and the log and the audio file are not cleaned yet.
+    case committed
 }
 
 extension LocalStore {
@@ -68,65 +77,51 @@ extension LocalStore {
         }
     }
 
-    /// Erases a memory and what Halo made from it, without Undo. `version` erases only the past rows with that version's
-    /// words. It runs in steps that the next open repeats when one fails (add-agent-memory D6). Throws `answersChanged`,
-    /// with nothing written, when the question showed another number of answers.
+    /// Erases a memory and what Halo made from it, without Undo, in one transaction (add-agent-memory D6). When it
+    /// throws, nothing is forgotten. `version` erases only the past rows with that version's words. Throws
+    /// `answersChanged` when the question showed another number of answers.
+    ///
+    /// False when the log or an audio file could not be cleaned yet. The words are gone from the library either way, and
+    /// the next open or retention tries again.
+    @discardableResult
     public func forgetMemory(
         id: String, version: String? = nil, eraseDictation: Bool, expectedAnswers: Int,
         onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
-    ) async throws {
+    ) async throws -> Bool {
         try await exclusive {
-            let plan = try await self.write { db in
+            // Everything that can refuse comes before the one commit.
+            if eraseDictation {
+                let spoken = try await self.read { db in
+                    try MemoryEraser.plan(db, versions: try Self.forgettable(db, id: id, version: version)).dictations
+                }
+                try await self.reconcileDictationJournals(ids: Set(spoken))
+                for id in spoken where try await self.isJournaled(id) { throw StoreError.conflict }
+            }
+            try self.afterForgetStep?(.prepared)
+            let (plan, paths) = try await self.write { db in
                 let plan = try MemoryEraser.plan(db, versions: try Self.forgettable(db, id: id, version: version))
                 guard plan.answers == expectedAnswers else { throw MemoryError.answersChanged(plan.answers) }
-                try db.execute(
-                    sql: "UPDATE memory SET erasing = ? WHERE id IN (SELECT value FROM json_each(?))",
-                    arguments: [
-                        eraseDictation ? Self.erasingBoth : "memory", try MemoryEraser.list(plan.versions),
-                    ])
-                return plan
-            }
-            await onCommit?(.started(dictationIDs: plan.dictations, chatIDs: plan.chats))
-            try self.afterForgetStep?(1)
-            try await self.finishForgettingNow(onCommit: onCommit)
-        }
-    }
-
-    private static let erasingBoth = "memory and dictation"
-
-    /// Steps 2 to 4 for every memory whose Forget was confirmed, after that or at the next open.
-    func finishForgettingNow(onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil) async throws {
-        let started = try await read { db -> [String: [String]] in
-            guard try MemoryStore.isReady(db) else { return [:] }
-            let rows = try Row.fetchAll(db, sql: "SELECT id, memory_id, erasing FROM memory WHERE erasing IS NOT NULL")
-            return Dictionary(grouping: rows) { "\($0["memory_id"] as String) \($0["erasing"] as String)" }
-                .mapValues { $0.map { $0["id"] } }
-        }
-        guard !started.isEmpty else { return }
-        for (key, versions) in started {
-            let erasesDictations = key.hasSuffix(Self.erasingBoth)
-            if erasesDictations {
-                let spoken = try await read { db in try MemoryEraser.plan(db, versions: versions).dictations }
-                try await reconcileDictationJournals(ids: Set(spoken))
-                for id in spoken where try await isJournaled(id) { throw StoreError.conflict }
-            }
-            try afterForgetStep?(2)
-            let (dictations, chats) = try await write { db in
-                let plan = try MemoryEraser.plan(db, versions: versions)
                 try MemoryEraser.erase(db, plan)
-                guard erasesDictations else { return ([String](), plan.chats) }
-                for path in try Self.deleteDictationRows(db, ids: plan.dictations, erasing: true) {
-                    let id = URL(filePath: path).deletingPathExtension().lastPathComponent
-                    try MeetingJournal.enqueueAudioPurge(db, id: id, path: path)
-                }
-                return (plan.dictations, plan.chats)
+                guard eraseDictation else { return (plan, [String]()) }
+                return (plan, try Self.deleteDictationRows(db, ids: plan.dictations, erasing: true))
             }
-            await onCommit?(.erased(dictationIDs: dictations, chatIDs: chats))
-            try afterForgetStep?(3)
+            await onCommit?(
+                MemoryForgetReport(
+                    dictationIDs: plan.dictations, erasesDictations: eraseDictation, chatIDs: plan.chats))
+            let isLogClean = await self.deferringCleanup("memory") {
+                try self.afterForgetStep?(.committed)
+                try await self.requireFullTruncate()
+                try await self.finishMeetingPurgesAfterTruncate()
+            }
+            // The file goes only after the log, which can still hold its key.
+            guard isLogClean else { return false }
+            var isClean = true
+            for path in paths {
+                let isRemoved = await self.deferringCleanup("audio") { try self.removeRelative(path) }
+                isClean = isClean && isRemoved
+            }
+            return isClean
         }
-        try await requireFullTruncate()
-        try await finishMeetingPurgesAfterTruncate()
-        try afterForgetStep?(4)
     }
 
     /// The versions that Forget erases: all of them, or every past row with the words of one.

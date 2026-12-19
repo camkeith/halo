@@ -30,7 +30,7 @@ Reused: `ChangeJournal` (object kind `memory`, version ids only, never words), `
 New in `v44-agent-memory`, and nothing else:
 
 ```sql
-CREATE TABLE memory (                     -- one row per version; only the last two columns are set later
+CREATE TABLE memory (                     -- one row per version; only `expired_at` is set later
   id TEXT PRIMARY KEY NOT NULL,
   memory_id TEXT NOT NULL,                -- the same for every version of one memory
   kind TEXT NOT NULL CHECK(kind IN ('fact','preference')),
@@ -45,7 +45,6 @@ CREATE TABLE memory (                     -- one row per version; only the last 
   to_zone TEXT,
   recorded_at TEXT NOT NULL,
   expired_at TEXT,                        -- when Halo stopped believing this row
-  erasing TEXT CHECK(erasing IN ('memory','memory and dictation')),   -- Forget was confirmed and is not finished
   CHECK((valid_to IS NULL)=(to_precision IS NULL) AND (valid_to IS NULL)=(to_zone IS NULL)),
   CHECK(valid_to IS NULL OR
     substr(valid_to,1,CASE to_precision WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END)>=
@@ -100,7 +99,6 @@ WHEN (NEW.id,NEW.memory_id,NEW.kind,NEW.words,NEW.made,NEW.taint,NEW.valid_from,
   IS NOT (OLD.id,OLD.memory_id,OLD.kind,OLD.words,OLD.made,OLD.taint,OLD.valid_from,OLD.from_precision,OLD.from_zone,
       OLD.valid_to,OLD.to_precision,OLD.to_zone,OLD.recorded_at)
   OR (OLD.expired_at IS NOT NULL AND NEW.expired_at IS NOT OLD.expired_at)
-  OR (OLD.erasing IS NOT NULL AND NEW.erasing IS NOT OLD.erasing)
 BEGIN SELECT RAISE(ABORT,'a memory version cannot change'); END;
 
 CREATE TRIGGER memory_label BEFORE INSERT ON memory          -- trust never rises within one memory
@@ -290,21 +288,17 @@ Forget asks once and cannot be undone. The question holds everything that will h
 > Also said in 1 note and 1 call. Halo keeps those and may answer from them. **Show**
 > Backups made before today still hold it, and restoring one brings it back.
 
-**Two databases, so not one transaction.** A recent dictation can still be in `dictation-journal.db`. Forget therefore runs in steps that can be repeated:
+**One transaction, so never half forgotten.** Everything that can refuse comes first, and then one commit erases:
 
-1. **The record comes first.** Halo sets `erasing` on the memory's rows, with the owner's choice about the dictation, and commits. From then on nothing uses, lists or cites the memory. The row and its sources say what is left to do, so no new table is needed.
-2. If the box was ticked, the dictation is moved out of the journal database with `reconcileDictationJournals`, as `deleteDictation` does. That database uses secure delete and keeps no log after a commit.
-3. One transaction in the library erases everything listed below. It also puts the dictation's audio path and the empty path into `meeting_purge_pending`.
-4. The store empties its log, removes the audio file and clears those paths, as the meeting purge does.
-5. Only then does Memory say "Forgotten". Before that it says "Forgetting…", and after a failure "Not finished. Halo erases the rest the next time it opens."
+1. A recent dictation can still be in `dictation-journal.db`. If the box is ticked, it is moved into the library with `reconcileDictationJournals`, as `deleteDictation` does. That database uses secure delete and keeps no log after a commit. A dictation that cannot move yet refuses the Forget.
+2. One library transaction checks the question again and erases everything listed below. Until it commits nothing is forgotten, and Halo says "Not forgotten. Try again." Once it has, no reader can return the words, and Memory says "Forgotten".
+3. The store empties its log and removes the audio file, whose key went with the commit. If that fails it is logged without names and repeated at the next open or retention pass. It never keeps the library from opening. Until then Memory says "Forgotten. Halo is still removing the last traces from disk."
 
-The store reports each commit before the cleanup that can still fail, as `deleteDictation(id:onCommit:)` and `emptyTrash(onErase:)` do now: once after step 1, with the dictations that spoke it, so the app drops its copies in RAM, and once after step 3, with the dictations and chats that changed.
+The store reports the commit before the cleanup that can still fail, as `deleteDictation(id:onCommit:)` and `emptyTrash(onErase:)` do now. The report names the dictations that spoke it, so the app drops its copies in RAM, and the chats that changed.
 
-At the next start, before Ask or Memory can be used, Halo continues from step 2 when a row has `erasing`, and from step 4 when only paths are left.
+**What the commit erases:**
 
-**What step 3 erases:**
-
-- every row marked in step 1, with its sources. For Forget that is every version. For Remove This Version it is the rows with those words, and the rest below then follows only those rows;
+- the rows of the memory, with their sources. For Forget that is every version. For Remove This Version it is the rows with those words, and the rest below then follows only those rows;
 - **the request messages.** Every message with the same root (`copied_from`, or its own id) becomes "[forgotten]" in every version, with its marks. This finds the original also when Save was pressed in a copy, and a branch of a branch;
 - **answers.** For a fact: every reply that read any version, cited or not; every later reply in that chat; and every reply after a request message in its chat and in each copied chat, found through the parent links. The fact rule holds when any version was ever a fact. For a memory that was always a preference: only replies that repeat its words. The line "This answer used something you asked Halo to forget" stays (`erased_for`). A cleared reply also gets `meeting_inputs_erased`, the bit that Ask's windows watch and that refuses every later write, so a running answer stops without new code. Excerpts and titles that quote the memory or a request message go too;
 - **answers elsewhere that repeat the words,** or whose cited excerpt came from a request message. Both are found by reading the stored text. A passage that an answer read from another chat and did not cite is not recorded by Ask, so a reworded answer of that kind can be missed;
@@ -316,7 +310,7 @@ At the next start, before Ask or Memory can be used, Halo continues from step 2 
 
 If the number of answers changed while the question was open, Halo asks again with the new number.
 
-Step 1 also stops a reply being written from the memory, and clears the composer's recall, open cards, loaded chats and Last Transcript in RAM, also when the box is not ticked. Each model run has its own cache (`MLXStepRunner`), so the service keeps nothing.
+The commit also stops a reply being written from the memory, and its report clears the composer's recall, open cards, loaded chats and Last Transcript in RAM, also when the box is not ticked. Each model run has its own cache (`MLXStepRunner`), so the service keeps nothing.
 
 **It does not come back from something Halo made.** Ask searches the owner's items and messages, and never Halo's replies. Titles and the spoken request are covered above. What is left is the owner's: notes, dictations, calls (with their summaries) and messages in other chats. Halo names each one that holds the exact words, or has all the main words in one passage. It also names other memories that match, each with its own Forget. Reworded text can be missed. If a later answer does use it, the citation names the item.
 
@@ -335,7 +329,7 @@ Forget keeps no mark or hash of what was forgotten, because a short sentence can
 - Being in Trash is read from the source, never stored on the memory. History thinning of a note keeps the source row and drops the exact place.
 - When a chat is deleted and any message with the same root remains, the source moves to one of those. For the builder: `memory_source_fixed` refuses an update of `source_id`, so the move is a delete and an insert in one transaction.
 
-**The test that scans.** `MemoryForgetTests` puts one random token through every path: typed, spoken with audio, cited, used without a citation, carried into later turns, corrected twice, in a renamed chat, a retried message, a branch of a branch, a memory saved from a copy, and a dictation still in `dictation-journal.db`. It uses the scan of `PurgeScanTests` (`textHit`, `decryptedPages`). It forgets the token, closes and reopens the library, and reads every text and blob column, every decrypted page with free pages of both databases (a byte scan of an encrypted file proves nothing), the log, and every other file and preference in the test root. It must find nothing. One case stops after each of steps 1 to 4 and opens again. One asks the same question again and may get only items the Forget question named. One expects to find the token before Forget, so a scan that reads nothing cannot pass.
+**The test that scans.** `MemoryForgetTests` puts one random token through every path: typed, spoken with audio, cited, used without a citation, carried into later turns, corrected twice, in a renamed chat, a retried message, a branch of a branch, a memory saved from a copy, and a dictation still in `dictation-journal.db`. It uses the scan of `PurgeScanTests` (`textHit`, `decryptedPages`). It forgets the token, closes and reopens the library, and reads every text and blob column, every decrypted page with free pages of both databases (a byte scan of an encrypted file proves nothing), the log, and every other file and preference in the test root. It must find nothing. One case copies the files right before and right after the commit, as a crash would leave them, and opens each copy: the first is whole and the second holds nothing. One asks the same question again and may get only items the Forget question named. One expects to find the token before Forget, so a scan that reads nothing cannot pass.
 
 ### D7. The screen
 
@@ -438,7 +432,8 @@ Each is its own OpenSpec change and starts only after this one ships.
 
 - **Repeated words** are found with the search index, which ignores case and punctuation. A sentence without spaces (Chinese, Japanese, Thai) is compared as it is written.
 - **"All the main words"** needs at least two main words. One alone, such as "tea", would name half the library.
-- **A dictation that the journal cannot hand over yet** stops Forget after step 1 with an error. The next open finishes it.
+- **A dictation that the journal cannot hand over yet** refuses Forget before anything is written. It has to be asked again.
+- **No half-forgotten state.** The first version marked the rows first and finished at the next open, over both databases. The review found ways in which that stayed unfinished, forgot more than the question had named, or kept the library from opening. Everything that can refuse now comes first, and one transaction erases. The price: a Forget that stopped before its commit must be asked again.
 - **A title counts as made from a request** when it is exactly the title Halo makes from that message, or when it holds the words.
 - **A second memory from the same message** stays when the first is forgotten. Its message then reads "[forgotten]", so its history shows "You told Halo".
 - **A fact with words from outside, changed on the Save card,** has only the message as its source, so it goes when that chat is deleted.
@@ -449,7 +444,7 @@ Each is its own OpenSpec change and starts only after this one ships.
 
 - **Point 5, sources of a preference.** The review allows `typed` and `ask`. The trigger also allows a first-party `dictation`. Without that row, a preference told by voice would lose its link to the dictation when its chat is deleted, and Forget could no longer offer to erase it. Words selected from a dictation are still `taken`, and can only be a fact.
 - **Point 7, an `edited` value.** It is not stored. An edit is visible as a new version. If it replaced `taken`, an edited call fact would lose the mark that decides what happens when the call is deleted. `suggested` comes with the change that needs it.
-- **Second pass B4, the audio path.** Taken as written. The pending record itself is a column on the memory's rows instead of a table, because those rows already name the dictation and the messages.
+- **Second pass B4, the audio path.** Taken as written. No record of the request is kept: one transaction erases, so there is nothing to resume (D6).
 - **Second pass D3, 24 and 32 GB.** The review names only 16 and 48 GB. The tiers between follow the 16 GB rule until their delay is measured.
 
 ## Risks

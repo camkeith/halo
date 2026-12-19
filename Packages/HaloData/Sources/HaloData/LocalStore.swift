@@ -191,8 +191,8 @@ public actor LocalStore {
     let beforeAskAttachmentDirectorySync: @Sendable (Int32) throws -> Void
     /// Tests only: inject a failure after a single-chat purge commits, before truncating the WAL.
     let beforeAskDeleteCheckpoint: @Sendable () throws -> Void
-    /// Tests stop a Forget after one of its steps.
-    var afterForgetStep: (@Sendable (Int) throws -> Void)?
+    /// Tests only: runs after each step of a Forget, and can fail it there.
+    var afterForgetStep: (@Sendable (ForgetStep) throws -> Void)?
     // The files and the live blob rows are the durable inputs for this sweep; open also reconstructs it.
     var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
@@ -2137,11 +2137,15 @@ public actor LocalStore {
     /// Runs a file cleanup that follows a committed erase. The rows and the wrapped keys are gone, so a file that
     /// cannot be removed is unreadable: it is logged, the next open or retention tries again, and it never keeps the
     /// owner out of the library.
-    private func deferringCleanup(_ step: String, _ body: () async throws -> Void) async {
+    /// Returns whether it ran to its end.
+    @discardableResult
+    func deferringCleanup(_ step: String, _ body: () async throws -> Void) async -> Bool {
         do {
             try await body()
+            return true
         } catch {
             HaloLog.store.error("cleanup deferred step=\(step, privacy: .public)")
+            return false
         }
     }
 
@@ -2207,8 +2211,10 @@ public actor LocalStore {
             try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM meeting_purge_pending)") == true
         }
         if pendingPurge {
-            try await requireFullTruncate()
-            await deferringCleanup("meetings") { try await finishMeetingPurgesAfterTruncate() }
+            await deferringCleanup("log") {
+                try await requireFullTruncate()
+                try await finishMeetingPurgesAfterTruncate()
+            }
         }
         if let keys {
             var secret = try RecoverySecret.random()
@@ -2248,7 +2254,6 @@ public actor LocalStore {
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
         HaloLog.store.notice("\(recovery, privacy: .public)")
         let meetingRecoveryBatch = try await recoverMeetingsNow()
-        try await finishForgettingNow()
         try await retainNow(at: Date())
         _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()

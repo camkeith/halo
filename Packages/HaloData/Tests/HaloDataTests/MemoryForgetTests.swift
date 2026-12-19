@@ -65,7 +65,7 @@ import Testing
         #expect(question.dictationIDs == [dictation] && question.alsoIn.isEmpty)
         let reports = Reports()
         try await store.forget(id) { reports.all.append($0) }
-        #expect(await reports.all.count == 2)
+        #expect(await reports.all.map(\.dictationIDs) == [[dictation]])
 
         func check(_ store: LocalStore) async throws {
             #expect(try await remains(of: token, store, fixture) == [])
@@ -120,65 +120,154 @@ import Testing
         }
     }
 
-    /// Stopped after any step, nothing reads the memory, and the next open erases the rest.
-    @Test(arguments: 1...4) func aStoppedForgetFinishesAtTheNextOpen(step: Int) async throws {
+    /// A Forget that stops before its one commit forgets nothing, and says so by throwing (review M1).
+    @Test func aForgetThatStopsBeforeItsCommitChangesNothing() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        let words = "Jon leads Harbor"
+        let dictation = try await store.journaledDictation("Remember that \(words)")
+        let id = try await store.tell(words, dictation: dictation)
+        let used = try await store.answer("It is Jon.", reading: [try await store.openVersion(id)])
+        let memories = try await store.memories()
+        await store.stopForget(at: .prepared)
+        let reports = Reports()
+        await #expect(throws: StoreError.diskFull) { try await store.forget(id) { reports.all.append($0) } }
+        #expect(await reports.all.isEmpty)
+        for attempt in 1...2 {
+            #expect(try await store.memories() == memories)
+            #expect(try await store.replyText(used.replyID) == "It is Jon.")
+            #expect(try await store.dictation(id: dictation) != nil)
+            if attempt == 1 {
+                // The erase itself fails in the middle: all of it is taken back.
+                await store.setForgetStep(nil)
+                try await store.write {
+                    try $0.execute(
+                        sql: """
+                            CREATE TRIGGER stuck BEFORE DELETE ON dictation BEGIN SELECT RAISE(ABORT,'stuck'); END
+                            """)
+                }
+                await #expect(throws: (any Error).self) { try await store.forget(id) }
+            }
+        }
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.openJournalFixture()
+        #expect(try await reopened.memories() == memories)
+        await reopened.close()
+    }
+
+    /// The files as they are right after a step, without a clean close: whole before the commit, and nothing after it.
+    @Test(arguments: ForgetStep.allCases) func aCrashDuringForgetLeavesNoHalf(step: ForgetStep) async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.openJournalFixture()
         let token = memoryToken()
-        let session = UUID()
-        try await beginJournal(store, id: session, at: askEpoch)
-        try await appendInChunks(store, id: session, samples: sineSamples(16_000))
-        try await store.finishDictationJournal(id: session, text: textFields("Remember that Jon leads \(token)"))
-        try await store.setDictationOutcome(id: session, .inserted, fieldGroupID: nil)
-        let id = try await store.tell("Jon leads \(token)", dictation: LocalStore.key(session))
-        let version = try await store.openVersion(id)
-        let used = try await store.answer("Jon, of \(token).", reading: [version])
-
-        await store.stopForget(after: step)
-        let reports = Reports()
-        await #expect(throws: StoreError.diskFull) { try await store.forget(id) { reports.all.append($0) } }
-        #expect(await reports.all.count == (step < 3 ? 1 : 2))
-        #expect(try await store.memories(includingPast: true).isEmpty)
-        #expect(try await store.memoryHistory(id: id).isEmpty)
-        await #expect(throws: MemoryError.notFound) {
-            try await store.endMemory(id: id, on: on("2026-12-30"), at: askEpoch)
-        }
-        await #expect(throws: (any Error).self) { try await store.answer("Jon.", reading: [version]) }
+        let dictation = try await store.journaledDictation("Remember that Jon leads \(token)")
+        let id = try await store.tell("Jon leads \(token)", dictation: dictation)
+        let used = try await store.answer("Jon, of \(token).", reading: [try await store.openVersion(id)])
+        let crashed = fixture.support.appendingPathExtension("crash")
+        defer { try? FileManager.default.removeItem(at: crashed) }
+        let support = fixture.support
+        await store.setForgetStep { if $0 == step { try FileManager.default.copyItem(at: support, to: crashed) } }
+        #expect(try await store.forget(id))
         await store.close()
 
+        let root = StoreLocation.root(applicationSupport: crashed, bundleIdentifier: "io.github.camkeith.halo.dev")
+        let after = LocalStore(root: root, keys: fixture.keys)
+        try await after.openJournalFixture()
+        let left = try await askCount(after, "memory")
+        let files = regularFiles(under: crashed).filter { $0.pathExtension == "haloaudio" }
+        if step == .prepared {
+            #expect(left == 1 && files.count == 1)
+            #expect(try await after.replyText(used.replyID) == "Jon, of \(token).")
+        } else {
+            #expect(left == 0 && files.isEmpty)
+            #expect(try await textHit(after, token: token) == nil)
+            #expect(!contains(Data(token.utf8), in: try await decryptedPages(after)))
+            #expect(try await askCount(after, "meeting_purge_pending") == 0)
+        }
+        await after.close()
+    }
+
+    /// The words are gone for every reader as soon as it commits, also when the log cannot be cleaned yet. The next
+    /// open cleans it.
+    @Test func aFailedCleanupShowsNothingAndIsRepeated() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        let token = memoryToken()
+        let dictation = try await store.journaledDictation("Remember that Jon leads \(token)")
+        let id = try await store.tell("Jon leads \(token)", dictation: dictation)
+        let used = try await store.answer("It is \(token).", reading: [try await store.openVersion(id)])
+        await store.stopForget(at: .committed)
+        #expect(try await store.forget(id) == false, "not clean yet")
+        #expect(try await store.search(.chat, query: token).isEmpty)
+        #expect(try await store.search(.dictation, query: token).isEmpty)
+        #expect(try await store.replyText(used.replyID) == "")
+        #expect(try await store.allConversations(before: nil, limit: 9).allSatisfy { !$0.title.contains(token) })
+        let own = try await store.searchAskOwnWords(
+            SearchQuery.parse(token, visibleKinds: [.chat]), excluding: nil, limit: 5)
+        #expect(own.isEmpty)
+        #expect(try await store.dictation(id: dictation) == nil)
+        #expect(try await store.memories(includingPast: true).isEmpty)
+        #expect(regularFiles(under: fixture.support).contains { $0.pathExtension == "haloaudio" }, "kept for the log")
+        await store.close()
         let reopened = fixture.store()
         try await reopened.openJournalFixture()
         #expect(try await remains(of: token, reopened, fixture) == [])
-        #expect(try await askCount(reopened, "memory") == 0)
-        #expect(try await askCount(reopened, "meeting_purge_pending") == 0)
-        #expect(try await reopened.replyText(used.replyID) == "")
         #expect(regularFiles(under: fixture.support).allSatisfy { $0.pathExtension != "haloaudio" })
         await reopened.close()
     }
 
-    /// A dictation that the journal cannot hand over yet still holds the words, so Forget does not say it is done.
-    @Test func forgetWaitsForAnUnsettledDictation() async throws {
+    /// The audio file cannot be removed. Its key is gone, so the library opens and tries again.
+    @Test func aLockedAudioFileDoesNotLockTheLibrary() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        let dictation = try await store.journaledDictation("Remember that Jon leads Harbor")
+        let id = try await store.tell("Jon leads Harbor", dictation: dictation)
+        _ = try await store.memoryForgetQuestion(id: id)
+        let audio = try #require(regularFiles(under: fixture.support).first { $0.pathExtension == "haloaudio" })
+        #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(audio.path, 0) }
+        #expect(try await store.forget(id) == false)
+        #expect(try await store.memories().isEmpty)
+        await store.close()
+        let again = fixture.store()
+        try await again.openJournalFixture()
+        await again.close()
+        #expect(chflags(audio.path, 0) == 0)
+        let last = fixture.store()
+        try await last.openJournalFixture()
+        #expect(!FileManager.default.fileExists(atPath: audio.path))
+        await last.close()
+    }
+
+    /// A dictation that the journal cannot hand over yet still holds the words, so nothing is forgotten until it can.
+    @Test func forgetRefusesAnUnsettledDictation() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.openJournalFixture()
         let token = memoryToken()
-        let session = UUID()
-        try await beginJournal(store, id: session, at: askEpoch)
-        try await appendInChunks(store, id: session, samples: sineSamples(16_000))
-        try await store.finishDictationJournal(id: session, text: textFields("Remember that Jon leads \(token)"))
-        let id = try await store.tell("Jon leads \(token)", dictation: LocalStore.key(session))
+        let dictation = try await store.journaledDictation("Remember that Jon leads \(token)", settled: false)
+        let id = try await store.tell("Jon leads \(token)", dictation: dictation)
         await #expect(throws: StoreError.conflict) {
             try await store.forgetMemory(id: id, eraseDictation: true, expectedAnswers: 0)
         }
-        #expect(try await store.memories().isEmpty)
+        #expect(try await store.memories().count == 1)
+        #expect(try await store.search(.chat, query: token).count == 1)
         await store.close()
         let reopened = fixture.store()
         try await reopened.openJournalFixture()
+        #expect(try await reopened.memories().count == 1, "it has to be asked again")
+        #expect(try await reopened.forget(id))
         #expect(try await remains(of: token, reopened, fixture) == [])
-        #expect(try await askCount(reopened, "memory") == 0)
         await reopened.close()
     }
 
@@ -427,11 +516,9 @@ import Testing
             let reports = Reports()
             try await store.forget(id, eraseDictation: false) { reports.all.append($0) }
             #expect(try await store.dictation(id: dictation) != nil)
-            let all = await reports.all
-            guard case .started(let heard, let chats)? = all.first else { return #expect(Bool(false)) }
-            #expect(heard == [dictation] && chats.count == 1, "Last Transcript in RAM goes either way")
-            guard case .erased(let erased, _)? = all.last else { return #expect(Bool(false)) }
-            #expect(erased.isEmpty)
+            let report = try #require(await reports.all.first)
+            #expect(report.dictationIDs == [dictation], "Last Transcript in RAM goes either way")
+            #expect(!report.erasesDictations && report.chatIDs.count == 1)
         }
     }
 

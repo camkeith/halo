@@ -68,19 +68,30 @@ extension LocalStore {
 func typed(_ words: String) -> [AskInputSpan] { [AskInputSpan(0..<words.utf16.count, .typed)] }
 
 extension LocalStore {
-    func stopForget(after step: Int?) {
-        afterForgetStep = step.map { stop in
-            { @Sendable step in if step == stop { throw StoreError.diskFull } }
-        }
+    func setForgetStep(_ step: (@Sendable (ForgetStep) throws -> Void)?) { afterForgetStep = step }
+
+    func stopForget(at stop: ForgetStep) {
+        setForgetStep { step in if step == stop { throw StoreError.diskFull } }
+    }
+
+    /// A finished dictation that is still in the dictation journal. One that is not `settled` cannot leave it yet.
+    func journaledDictation(_ text: String, settled: Bool = true) async throws -> String {
+        let session = UUID()
+        try await beginJournal(self, id: session, at: askEpoch)
+        try await appendInChunks(self, id: session, samples: sineSamples(16_000))
+        try await finishDictationJournal(id: session, text: textFields(text))
+        if settled { try await setDictationOutcome(id: session, .inserted, fieldGroupID: nil) }
+        return LocalStore.key(session)
     }
 
     /// Asks, then forgets as the owner would with the number just shown.
+    @discardableResult
     func forget(
         _ id: String, version: String? = nil, eraseDictation: Bool = true,
         onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
-    ) async throws {
+    ) async throws -> Bool {
         let answers = try await memoryForgetQuestion(id: id, version: version).answers
-        try await forgetMemory(
+        return try await forgetMemory(
             id: id, version: version, eraseDictation: eraseDictation, expectedAnswers: answers, onCommit: onCommit)
     }
 

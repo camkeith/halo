@@ -72,9 +72,6 @@ import Testing
             for column in ["words", "memory_id", "recorded_at", "valid_from"] {
                 #expect(!db.takes("UPDATE memory SET \(column) = 'x' WHERE id = 'a1'"), "\(column)")
             }
-            #expect(!db.takes("UPDATE memory SET erasing = 'later' WHERE id = 'a1'"))
-            #expect(db.takes("UPDATE memory SET erasing = 'memory and dictation' WHERE id = 'a1'"))
-            #expect(!db.takes("UPDATE memory SET erasing = NULL WHERE id = 'a1'"), "Forget cannot be called off")
             #expect(db.takes("UPDATE memory SET expired_at = 't' WHERE id = 'a1'"))
             #expect(!db.takes("UPDATE memory SET expired_at = NULL WHERE id = 'a1'"))
             #expect(db.takes(memory("a2", of: "a", to: "2026-12-01", toPrecision: "day")))
@@ -223,8 +220,7 @@ private func memory(
 ) -> String {
     """
     INSERT INTO memory VALUES ('\(id)', '\(memoryID ?? id)', '\(kind)', '\(words)', '\(made)', '\(taint)', '\(from)',
-      '\(fromPrecision)', 'UTC', \(quoted(to)), \(quoted(toPrecision)), \(quoted(to == nil ? nil : "UTC")), 't', NULL,
-      NULL)
+      '\(fromPrecision)', 'UTC', \(quoted(to)), \(quoted(toPrecision)), \(quoted(to == nil ? nil : "UTC")), 't', NULL)
     """
 }
 

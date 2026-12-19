@@ -281,7 +281,7 @@ extension LocalStore {
                     try db.execute(
                         sql: """
                             INSERT OR IGNORE INTO ask_reply_memory
-                            SELECT ?, id FROM memory WHERE id = ? AND expired_at IS NULL AND erasing IS NULL
+                            SELECT ?, id FROM memory WHERE id = ? AND expired_at IS NULL
                             """, arguments: [replyID, memory])
                     guard db.changesCount == 1 else { throw StoreError.conflict }
                 }
@@ -1253,7 +1253,7 @@ enum AskStore {
         case "meeting":
             (query, expected) = ("SELECT redaction_generation FROM meeting WHERE id = ?", source.meetingGeneration ?? 0)
         case "chat": (query, expected) = ("SELECT 1 FROM ask_conversation WHERE id = ?", 1)
-        case "memory": (query, expected) = ("SELECT 1 FROM memory WHERE id = ? AND erasing IS NULL", 1)
+        case "memory": (query, expected) = ("SELECT 1 FROM memory WHERE id = ?", 1)
         default: return source
         }
         // A purge or redaction may have run before this source had a row.

@@ -1,6 +1,6 @@
 -- add-agent-memory: one sentence per memory version, its sources, which replies read it, and where the words of a sent
 -- message came from.
-CREATE TABLE memory (                     -- one row per version; only the last two columns are set later
+CREATE TABLE memory (                     -- one row per version; only `expired_at` is set later
   id TEXT PRIMARY KEY NOT NULL,
   memory_id TEXT NOT NULL,                -- the same for every version of one memory
   kind TEXT NOT NULL CHECK(kind IN ('fact','preference')),
@@ -15,7 +15,6 @@ CREATE TABLE memory (                     -- one row per version; only the last 
   to_zone TEXT,
   recorded_at TEXT NOT NULL,
   expired_at TEXT,                        -- when Halo stopped believing this row
-  erasing TEXT CHECK(erasing IN ('memory','memory and dictation')),   -- Forget was confirmed and is not finished
   CHECK((valid_to IS NULL)=(to_precision IS NULL) AND (valid_to IS NULL)=(to_zone IS NULL)),
   CHECK(valid_to IS NULL OR
     substr(valid_to,1,CASE to_precision WHEN 'year' THEN 4 WHEN 'month' THEN 7 ELSE 10 END)>=
@@ -70,7 +69,6 @@ WHEN (NEW.id,NEW.memory_id,NEW.kind,NEW.words,NEW.made,NEW.taint,NEW.valid_from,
   IS NOT (OLD.id,OLD.memory_id,OLD.kind,OLD.words,OLD.made,OLD.taint,OLD.valid_from,OLD.from_precision,OLD.from_zone,
       OLD.valid_to,OLD.to_precision,OLD.to_zone,OLD.recorded_at)
   OR (OLD.expired_at IS NOT NULL AND NEW.expired_at IS NOT OLD.expired_at)
-  OR (OLD.erasing IS NOT NULL AND NEW.erasing IS NOT OLD.erasing)
 BEGIN SELECT RAISE(ABORT,'a memory version cannot change'); END;
 
 CREATE TRIGGER memory_label BEFORE INSERT ON memory          -- trust never rises within one memory

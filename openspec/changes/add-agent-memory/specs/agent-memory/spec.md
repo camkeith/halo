@@ -168,16 +168,20 @@ Forget SHALL erase every version and source row, the request message in every co
 - **WHEN** the owner forgets "I like short answers" after 300 answers, two of which repeat those words
 - **THEN** the question says that 2 answers will be cleared, and the other 298 stay
 
-### Requirement: Forgotten means finished
-Halo SHALL record that a memory is being erased before it erases anything, and from then on SHALL NOT use it. It SHALL say "Forgotten" only when the memory, the chosen dictation in either database, its audio and the write-ahead log are done. When it stops before that, it SHALL finish at the next start, before Ask or Memory can be used.
+### Requirement: Never half forgotten
+Forget SHALL erase in one transaction, after everything that can refuse. When it stops before that, Halo SHALL change nothing and SHALL say that nothing was forgotten. After it, no list, search, chat or answer SHALL return the words. Cleaning the log and removing the audio file SHALL be repeated until done, and SHALL NOT keep the library from opening.
 
-#### Scenario: A crash between two steps
-- **WHEN** Halo stops after any step of a Forget
-- **THEN** the next start finishes the remaining steps, and the memory is never used again
+#### Scenario: A crash during Forget
+- **WHEN** Halo stops at any moment of a Forget
+- **THEN** after the next start the memory is either whole, with its answers and its dictation, or erased with everything that Forget names
 
 #### Scenario: A dictation that just ended
-- **WHEN** the owner forgets a memory whose dictation is still in the dictation journal
-- **THEN** it is erased there and in the library before Halo says "Forgotten"
+- **WHEN** the owner forgets a memory with its dictation, and that dictation is still in the dictation journal
+- **THEN** it is erased there and in the library, or nothing is forgotten and Halo says so
+
+#### Scenario: A locked audio file
+- **WHEN** the audio file cannot be removed
+- **THEN** the memory is forgotten, the library still opens, and Halo tries again
 
 ### Requirement: Memories follow their sources
 A memory in the owner's own words SHALL stay when its source is deleted. One taken from a source SHALL be listed but not used while its only source is in Trash. Before its only source is erased or redacted, Halo SHALL give the number of such memories and of answers that used them, and offer Delete and Keep. A kept memory SHALL stay with its trust label. A source that ends by its own retention window SHALL leave memories in place.
