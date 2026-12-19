@@ -91,10 +91,12 @@
                 return
             }
             print("graph-window noPositionsMS=\(milliseconds)")
+            // The first picture arrives while the layout settles. Its positions are saved once it has.
+            try await waitUntil(timeout: .seconds(300)) {
+                GraphSectionModel.measuredStrataRows(store: store, scope: initial.scope, checkpoint: true) == 20_000
+            }
+            print("graph-window settledAndSavedMS=\((CACurrentMediaTime() - opened) * 1_000)")
             if prepare {
-                try await waitUntil(timeout: .seconds(300)) {
-                    GraphSectionModel.measuredStrataRows(store: store, scope: initial.scope, checkpoint: true) == 20_000
-                }
                 print("graph-window checkpointRows=20000 scope=\(initial.scope)")
                 return
             }
