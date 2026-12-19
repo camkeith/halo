@@ -112,7 +112,8 @@ import Testing
         #expect(rig.service.activations.isEmpty && rig.summarizer.activities[id] == .queued)
         rig.recording.on = false
         await rig.summarizer.settle()
-        #expect(rig.service.activations.count == 2)
+        // Refused for memory, then selected to write, then selected again to review the lines.
+        #expect(rig.service.activations.count == 3)
         #expect(try await rig.temporary.store.meetingSummary(meetingID: id) != nil)
     }
 
