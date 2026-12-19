@@ -160,26 +160,30 @@ public struct MeetingSummaryWriter: Sendable {
             reply.lines += MeetingSummaryReply(again.text)?.lines.filter { $0.kind == .action } ?? []
             written += "\n" + again.text
         }
-        // Or it leaves out the line numbers, and then nothing can show that a line is true. Half a part was asked about
-        // twice already.
-        if mayRetry {
-            reply.lines = try await withRefs(reply.lines, written: written, after: messages, turns: turns.count)
-        }
         let check = MeetingSummaryCheck(
             turns: turns, othersName: source.othersName, startedAt: source.startedAt,
             isEnglish: Self.isEnglish(source), calendar: source.calendar,
             later: source.turns.lastIndex { $0.id == turns.last?.id }.map { Array(source.turns[($0 + 1)...]) } ?? [])
+        // Or it leaves out the line numbers, and then nothing can show that a line is true. Half a part was asked about
+        // twice already.
+        if mayRetry {
+            reply.lines = try await withRefs(reply.lines, written: written, after: messages, by: check)
+        }
         let checked = check.lines(reply)
         let reviewed = try await reviewed(checked.kept, by: check)
         return Output(lines: reviewed, droppedLines: checked.dropped + checked.kept.count - reviewed.count)
     }
 
     /// Asks once for the numbers of the lines that came without any. Only numbers are taken from the answer, and only
-    /// for a line it repeats word for word; the others stay as they are, for the checks to refuse.
+    /// for a line it repeats word for word; the others stay as they are, for the checks to refuse. The model looks for
+    /// these numbers after it wrote the line, so each one has to be about the line.
     private func withRefs(
-        _ lines: [MeetingSummaryReply.Line], written: String, after messages: [LLMMessage], turns: Int
+        _ lines: [MeetingSummaryReply.Line], written: String, after messages: [LLMMessage],
+        by check: MeetingSummaryCheck
     ) async throws -> [MeetingSummaryReply.Line] {
-        func isCited(_ line: MeetingSummaryReply.Line) -> Bool { line.refs.contains { (1...turns).contains($0) } }
+        func isCited(_ line: MeetingSummaryReply.Line) -> Bool {
+            line.refs.contains { (1...check.turns.count).contains($0) }
+        }
         let raw = written.split(whereSeparator: \.isNewline)
         let open = lines.filter { !isCited($0) }.compactMap { line in
             raw.first { MeetingSummaryReply(String($0))?.lines == [line] }
@@ -193,12 +197,12 @@ public struct MeetingSummaryWriter: Sendable {
             ],
             Self.maxTokens)
         if again.finish == .cancelled { throw CancellationError() }
-        let cited = MeetingSummaryReply(again.text)?.lines.filter(isCited) ?? []
+        let answers = MeetingSummaryReply(again.text)?.lines ?? []
         return lines.map { line in
-            guard !isCited(line), let same = cited.first(where: { $0.kind == line.kind && $0.text == line.text })
+            guard !isCited(line), let same = answers.first(where: { $0.kind == line.kind && $0.text == line.text })
             else { return line }
             var line = line
-            line.refs = same.refs
+            line.refs = same.refs.filter { check.isAbout(line.text, ref: $0) }
             return line
         }
     }

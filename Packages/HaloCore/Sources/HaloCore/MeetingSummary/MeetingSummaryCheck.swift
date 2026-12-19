@@ -184,6 +184,14 @@ struct MeetingSummaryCheck {
         index < turns.count ? turns[index] : later[index - turns.count]
     }
 
+    /// The transcript line with this 1-based number says more of the text than one stray word. "Sunday" alone, said about
+    /// something else, would lend a wrong line its day.
+    func isAbout(_ text: String, ref: Int) -> Bool {
+        let words = MeetingSummaryWords.content(text)
+        return turns.indices.contains(ref - 1)
+            && content[ref - 1].intersection(words).count >= min(2, max(1, words.count))
+    }
+
     /// The transcript lines that support `line`, the one that says most of it first, or nil when none do.
     func citations(for line: MeetingSummaryReply.Line) -> [Int]? {
         let words = MeetingSummaryWords.content(line.text)
