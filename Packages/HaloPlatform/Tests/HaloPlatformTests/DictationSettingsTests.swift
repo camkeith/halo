@@ -69,6 +69,15 @@ struct DictationSettingsTests {
         #expect(settings(globe: globe).controlOption)
     }
 
+    /// The store edition cannot read the Globe key: the fallback chord stays on, but Fn is the key to press.
+    @Test func anUnreadGlobeKeyKeepsFnAsTheInstructedKey() {
+        let unread = settings(globe: .notRead)
+        unread.key = .fn
+        #expect(unread.controlOption)
+        #expect(unread.instructedKey == .fn)
+        #expect(settings(globe: .systemDefault).instructedKey == .controlOption)
+    }
+
     @Test func controlOptionOffForDoNothing() {
         #expect(!settings(globe: .doNothing).controlOption)
     }
@@ -212,6 +221,7 @@ struct DictationSettingsTests {
         #expect(!fresh.showRecentDictations)
         #expect(!fresh.presentingHintShown)
         #expect(!fresh.tipShown)
+        #expect(fresh.pasteNoticesShown == 0)
         #expect(fresh.showAttentionNotices)
         #expect(fresh.showBackgroundNotices)
         #expect(fresh.keepNoticesOnScreen == .standard)
@@ -222,6 +232,7 @@ struct DictationSettingsTests {
         fresh.showRecentDictations = true
         fresh.presentingHintShown = true
         fresh.tipShown = true
+        fresh.pasteNoticesShown = 3
         fresh.showAttentionNotices = false
         fresh.showBackgroundNotices = false
         fresh.keepNoticesOnScreen = .untilClosed
@@ -252,6 +263,7 @@ struct DictationSettingsTests {
         #expect(!stored.trackpadFeedback)
         #expect(stored.presentingHintShown)
         #expect(stored.tipShown)
+        #expect(stored.pasteNoticesShown == 3)
         #expect(!stored.showAttentionNotices)
         #expect(!stored.showBackgroundNotices)
         #expect(stored.keepNoticesOnScreen == .untilClosed)
@@ -264,6 +276,7 @@ struct DictationSettingsTests {
         #expect(!reset.showRecentDictations)
         #expect(!reset.presentingHintShown)
         #expect(!reset.tipShown)
+        #expect(reset.pasteNoticesShown == 0)
         #expect(reset.showAttentionNotices)
         #expect(reset.showBackgroundNotices)
         #expect(reset.keepNoticesOnScreen == .standard)

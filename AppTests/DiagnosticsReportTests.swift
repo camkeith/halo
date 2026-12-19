@@ -248,6 +248,12 @@ import Testing
         #expect(Self.row("hotkey", inputs)?.consequence == "Holding Fn in other apps won't start dictation.")
         #expect(Self.row("globe", inputs)?.status == .attention)
         #expect(Self.row("globe", inputs)?.words == "Show Emoji & Symbols")
+        // The store edition does not read it, so there is nothing to fix.
+        inputs.report.globe = .notRead
+        #expect(Self.row("globe", inputs)?.status == .info)
+        #expect(Self.row("globe", inputs)?.words == "Not checked")
+        #expect(Self.row("globe", inputs)?.fix == nil)
+        inputs.report.globe = .emojiAndSymbols
         // Control and Option.
         inputs.key = .controlOption
         #expect(Self.row("hotkey", inputs)?.name == "Control and Option keys listening")

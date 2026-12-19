@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 public enum DictationDeletion: Equatable, Sendable {
@@ -124,8 +125,10 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
     public static let personalizationLine =
-        "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text Halo reads on "
-        + "screen are used for that dictation only; nothing read is kept unless it ends up in your dictated text."
+        HaloEdition.isAppStore
+        ? "Dictionary, snippets and learned spellings are kept in your encrypted library."
+        : "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text Halo reads on "
+            + "screen are used for that dictation only; nothing read is kept unless it ends up in your dictated text."
     public static let deleteModelsTitle = "Delete Downloaded Models"
     public static let deleteModelsConfirm =
         "Delete every model Halo has downloaded? Dictation needs Parakeet Ultra, and you can download the models again later."
@@ -275,7 +278,8 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
                     status: input.microphoneStatus, actionTitle: "Open Microphone Settings"),
                 Permission(
                     id: "typing", name: input.typingName, words: input.typingWords, status: input.typingStatus,
-                    actionTitle: "Open \(input.typingName) Settings"),
+                    actionTitle: HaloEdition.isAppStore
+                        ? "Open System Settings" : "Open \(input.typingName) Settings"),
                 Permission(
                     id: "inputMonitoring", name: "Input Monitoring", words: input.inputMonitoringWords,
                     status: input.inputMonitoringStatus, actionTitle: "Open Input Monitoring Settings"),

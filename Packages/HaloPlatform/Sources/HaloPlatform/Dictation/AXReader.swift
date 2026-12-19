@@ -188,20 +188,22 @@ public final class AXReader: Sendable {
     }
 }
 
-/// 0.1 s messaging timeout on one element. Never applied to the system-wide element.
-public enum AXMessaging {
-    public static let timeout: Float = 0.1
+#if !HALO_APP_STORE
+    /// 0.1 s messaging timeout on one element. Never applied to the system-wide element.
+    public enum AXMessaging {
+        public static let timeout: Float = 0.1
 
-    public static func prepare(
-        _ element: AXUIElement,
-        apply: (_ element: AXUIElement, _ seconds: Float) -> Void = { element, seconds in
-            AXUIElementSetMessagingTimeout(element, seconds)
+        public static func prepare(
+            _ element: AXUIElement,
+            apply: (_ element: AXUIElement, _ seconds: Float) -> Void = { element, seconds in
+                AXUIElementSetMessagingTimeout(element, seconds)
+            }
+        ) {
+            if CFEqual(element, AXUIElementCreateSystemWide()) { return }
+            apply(element, timeout)
         }
-    ) {
-        if CFEqual(element, AXUIElementCreateSystemWide()) { return }
-        apply(element, timeout)
     }
-}
+#endif
 
 /// Prepares every element before it is read, including an element an earlier step returned.
 /// A system-wide element is not prepared and stops the chain.

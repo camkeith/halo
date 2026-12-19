@@ -10,7 +10,7 @@ import IOKit.hidsystem
 public struct PermissionProbes: Sendable {
     public var microphone: @MainActor () -> MicrophoneAccess
     public var inputDevice: @MainActor () -> InputDevice?
-    /// `AXIsProcessTrusted()`.
+    /// `ControlPermission.processTrusted()`.
     public var accessibilityTrusted: @MainActor () -> Bool
     /// The 27.3 all-applications trust check; nil before 27.3.
     public var allAppsTrusted: @MainActor () -> Bool?
@@ -54,23 +54,38 @@ public struct PermissionProbes: Sendable {
         self.secureInputHolder = secureInputHolder
     }
 
-    /// The system calls.
-    public static let live = PermissionProbes(
-        microphone: { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
-        inputDevice: { InputDevice.current() },
-        accessibilityTrusted: { AXIsProcessTrusted() },
-        allAppsTrusted: { ControlPermission.allAppsTrusted() },
-        listenAccess: { IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted },
-        listenPreflight: { CGPreflightListenEventAccess() },
-        postPreflight: { CGPreflightPostEventAccess() },
-        fnUsage: {
+    /// Undocumented, so the store edition never reads it and reports `notRead` (D10).
+    @MainActor private static func liveFnUsage() -> Int? {
+        #if HALO_APP_STORE
+            nil
+        #else
             let domain = "com.apple.HIToolbox" as CFString
             // Without the synchronize, a change made in System Settings is not seen until relaunch (D5).
             CFPreferencesAppSynchronize(domain)
             return CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? Int
-        },
+        #endif
+    }
+
+    @MainActor private static func liveSecureInputHolder() -> String? {
+        #if HALO_APP_STORE
+            nil
+        #else
+            SecureInputHolder.currentAppName()
+        #endif
+    }
+
+    /// The system calls.
+    public static let live = PermissionProbes(
+        microphone: { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
+        inputDevice: { InputDevice.current() },
+        accessibilityTrusted: { ControlPermission.processTrusted() },
+        allAppsTrusted: { ControlPermission.allAppsTrusted() },
+        listenAccess: { IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted },
+        listenPreflight: { CGPreflightListenEventAccess() },
+        postPreflight: { CGPreflightPostEventAccess() },
+        fnUsage: { liveFnUsage() },
         secureInput: { IsSecureEventInputEnabled() },
         pasteboard: { PasteboardAccess(NSPasteboard.general.accessBehavior) },
-        secureInputHolder: { SecureInputHolder.currentAppName() }
+        secureInputHolder: { liveSecureInputHolder() }
     )
 }

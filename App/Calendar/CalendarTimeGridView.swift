@@ -788,7 +788,7 @@ struct CalendarDayHeaderView: View {
                 .foregroundStyle(HaloTokens.Color.ink2.color)
             Text("\(number)")
                 .haloTextStyle(HaloTokens.Typography.headline)
-                .foregroundStyle(isToday ? HaloTokens.Color.surface.color : HaloTokens.Color.ink.color)
+                .foregroundStyle(isToday ? HaloTokens.Color.onGraphite.color : HaloTokens.Color.ink.color)
                 .frame(minWidth: 22, minHeight: 22)
                 .background(isToday ? HaloTokens.Color.graphite.color : .clear, in: Circle())
         }

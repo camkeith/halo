@@ -152,9 +152,12 @@ final class DictationWiring {
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) { wiring in
             wiring.controller.dropInsertionRecord(unlessIn: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         }
-        observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")) { wiring in
-            wiring.controller.dropInsertionRecord()
-        }
+        // Undocumented names stay out of the store edition, which reads no field and so keeps no record (D10).
+        #if !HALO_APP_STORE
+            observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")) { wiring in
+                wiring.controller.dropInsertionRecord()
+            }
+        #endif
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { wiring in
             wiring.tap.recreate(reason: .session)
         }

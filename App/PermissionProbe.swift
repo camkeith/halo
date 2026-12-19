@@ -1,7 +1,6 @@
 #if DEBUG
     import AVFoundation
     import AppKit
-    import ApplicationServices
     import HaloPlatform
 
     /// Debug-only permission probe: writes the app's current TCC state as one JSON object and exits, so an agent can
@@ -17,7 +16,7 @@
             let path = arguments.indices.contains(index + 1) ? arguments[index + 1] : ""
             guard path.hasPrefix("/") else { fail("relativePath") }
             let state: [String: Any] = [
-                "accessibilityTrusted": AXIsProcessTrusted(),
+                "accessibilityTrusted": ControlPermission.processTrusted(),
                 "keyboards": keyboardsLine(),
                 "listenEventPreflight": CGPreflightListenEventAccess(),
                 "microphone": microphoneState(),

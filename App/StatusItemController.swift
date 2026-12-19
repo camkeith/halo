@@ -203,7 +203,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
         let teachItem = NSMenuItem(
-            title: "Teach Halo the Selected Word", action: #selector(teachHalo), keyEquivalent: "")
+            title: HaloEdition.isAppStore ? "Teach Halo the Copied Word" : "Teach Halo the Selected Word",
+            action: #selector(teachHalo), keyEquivalent: "")
         /// Shown in place of its primary while Option is held (add-dictation-cleanup D9).
         let pasteSpokenItem = NSMenuItem(
             title: "Paste Last Transcript as Spoken", action: #selector(pasteLastAsSpoken), keyEquivalent: "")
@@ -379,7 +380,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
                 haloSeparator, controlsItem, presentingItem, hideItem, engineItem,
             ]
-            teachItem.toolTip = "In apps Halo can't read, copy the word first."
+            teachItem.toolTip =
+                HaloEdition.isAppStore ? "Copy the word first." : "In apps Halo can't read, copy the word first."
             for item in [pasteSpokenItem, copySpokenItem] {
                 item.isAlternate = true
                 item.keyEquivalentModifierMask = .option

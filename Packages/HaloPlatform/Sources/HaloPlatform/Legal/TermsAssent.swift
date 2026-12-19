@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// The terms version and date stored in preferences (update-legal-terms OD-15). A missing record, or one older than
 /// `currentVersion`, means Halo has not accepted the bundled terms. `currentVersion` is an ISO date. Bump it whenever
@@ -18,7 +19,10 @@ public struct TermsAssent: Equatable, Sendable {
     }
 
     /// True when nothing is recorded, the date is missing, or the stored version is older than `currentVersion`.
+    /// Never in the store edition: App Review guideline 2.4.5(vi) allows no license screen at launch, so its Terms are
+    /// a link (add-macos-testflight D5).
     public var needsAcceptance: Bool {
+        if HaloEdition.isAppStore { return false }
         guard let version, acceptedAt != nil else { return true }
         return version < Self.currentVersion
     }

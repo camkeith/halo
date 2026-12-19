@@ -374,7 +374,7 @@
 
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        private static let standaloneWindows = fixed + notch + AskFixtures.entries
+        private static let standaloneWindows = fixed + notch + AskFixtures.entries + WordCalibrationFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
         private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
@@ -451,6 +451,7 @@
             ("library-trash-dictations", { L.window(L.trashDictations) }),
             ("library-delete-immediately", { L.window(L.deletingImmediately) }),
             ("library-rail-now", { L.window(L.railNow) }),
+            ("library-rail-teach-offer", { L.window(L.railTeachOffer) }),
             ("library-rail-past", { L.window(L.railPast) }),
             ("library-rail-gap", { L.window(L.railGap) }),
             ("library-rail-single", { L.window(L.railSingle) }),
@@ -866,6 +867,8 @@
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),
+            ("notification-toast-paste-sent-saved", { pasteSentToastWindow(saved: true) }),
             ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
             ("notification-toast-ask-failed", { askToastWindow(.failed) }),
             ("notification-toast-ask-chats-trashed", { askChatsTrashedToastWindow() }),
@@ -986,6 +989,17 @@
         private static func notSavedToastWindow() -> NSWindow {
             let window = MainWindowController.makeWindow()
             let notice = AppDelegate.notSavedToast(id: "fixture", outOfSpace: true)
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
+
+        /// The store edition's notice after each paste (add-macos-testflight D3).
+        private static func pasteSentToastWindow(saved: Bool) -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.pasteSent(saved: saved)
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
             let host = WindowNotificationToast()

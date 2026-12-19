@@ -1,0 +1,11 @@
+# Tasks: support-macos-27-3
+
+- [x] 1. Move the Xcode pin to 27.3 in `.xcode-version`, the workflows, README.md and CLAUDE.md (D6). Verify: `make bootstrap` and `make docs-check` pass.
+- [x] 2. Add the notch tracking areas at creation (D1). Verify: `NotchRestCostTests` passes.
+- [x] 3. Capture the key window in `toolbarRegionMatchesDetail` on macOS 27 (D2). Verify: `MainWindowChromeTests` passes.
+- [x] 4. Lay out before the synthetic clicks (D3). Verify: `CalendarDayLedgerTests` passes.
+- [x] 5. Make the Year month title focusable (D4). Verify: `CalendarMonthYearViewTests` passes.
+- [x] 6. Follow the field in the date picker redraw test (D5). Verify: `DatePickerPopoverTests` passes.
+- [x] 7. Fix the display and migration fixtures (D7). Verify: `NotchPresentingTests` and `RetrievalMigrationTests` pass.
+- [ ] 8. Run `make lint`, `make build`, `make smoke`, `make test` and `make docs-check` on macOS 27.3.
+- [ ] 9. After the push: one hosted `ci.yml` run passes on `xcode-27`.

@@ -32,7 +32,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
 	notices notices-check release-notices release-dmg-rehearsal \
-	release-archive release-export release-local
+	release-archive release-export release-local store-build store-check store-archive store-snapshots store-probe test-store
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -445,6 +445,45 @@ dev-signing:
 
 dev-signing-remove:
 	Scripts/dev-signing.sh remove
+
+# The sandboxed edition for TestFlight and the Mac App Store (add-macos-testflight). HALO_APP_STORE is set here so it
+# reaches the packages too. Signing uses the installed Apple Development identity and no profile; nothing here contacts
+# Apple, registers an identifier or uploads. STORE_TEAM also prefixes the app group; it defaults to that identity's team.
+STORE_TEAM ?= $(shell security find-certificate -c 'Apple Development' -p 2>/dev/null | openssl x509 -noout -subject -nameopt multiline 2>/dev/null | sed -n 's/.*organizationalUnitName *= //p')
+STORE_APP := $(DERIVED)/Build/Products/AppStoreDebug/Halo.app
+STORE_ARCHIVE := build/store/Halo.xcarchive
+STORE_FLAGS = -project Halo.xcodeproj -scheme HaloAppStore -destination 'platform=macOS,arch=arm64' \
+	-derivedDataPath "$(DERIVED)" $(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_APP_STORE' \
+	ARCHS=arm64 DEVELOPMENT_TEAM=$(STORE_TEAM)
+store-build:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py store-build AppStoreDebug "$(DERIVED)" $(STORE_FLAGS) \
+		-configuration AppStoreDebug
+
+# The store edition's package tests, compiled with its condition into their own build folder.
+STORE_TEST = swift test -Xswiftc -DHALO_APP_STORE --scratch-path build/store-tests
+test-store:
+	$(STORE_TEST)/core --package-path Packages/HaloCore --filter ModelStoreLocationTests
+	$(STORE_TEST)/data --package-path Packages/HaloData --filter StoreEdition
+	$(STORE_TEST)/platform --package-path Packages/HaloPlatform --filter StoreEdition
+	$(STORE_TEST)/ui --package-path Packages/HaloUI --filter StoreEdition
+
+# The store edition's windows into build/store-snapshots, with ONLY as in `make snapshots`. Run `make store-build` first.
+store-snapshots:
+	Scripts/store-snapshots.sh "$(STORE_APP)" '$(ONLY)'
+
+# Import and export on a granted folder, inside the real sandbox. Run `make store-build` first; needs a GUI session.
+store-probe:
+	Scripts/store-probe.sh "$(STORE_APP)"
+
+# STORE_CHECK_APP names another copy, for example the app inside the archive.
+STORE_CHECK_APP ?= $(STORE_APP)
+store-check:
+	Scripts/store-check.sh "$(STORE_CHECK_APP)"
+
+store-archive:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py store-archive AppStore "$(DERIVED)" $(STORE_FLAGS) \
+		-configuration AppStore -archivePath "$(STORE_ARCHIVE)"
+	Scripts/store-check.sh "$(STORE_ARCHIVE)/Products/Applications/Halo.app"
 
 # Lead only: a Release build, its smoke checks (ad hoc, before signing), then Developer ID signing, notarization and
 # stapling of the app and a DMG under build/release-local/. Publishes nothing; the only upload is Apple's notary

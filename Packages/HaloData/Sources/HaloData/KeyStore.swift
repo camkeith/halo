@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import Security
 
 /// The database key, the audio key, and the pending recovery secret.
@@ -77,7 +78,7 @@ public struct LoginKeychainStore: KeyStore, Sendable {
     public static func query(account: String, bundleIdentifier: String) -> [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "io.github.camkeith.halo.store.\(bundleIdentifier)",
+            kSecAttrService: HaloEdition.keychainService("io.github.camkeith.halo.store.\(bundleIdentifier)"),
             kSecAttrAccount: account,
             kSecAttrSynchronizable: false,
         ]
