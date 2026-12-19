@@ -44,7 +44,7 @@ One section after the hero SHALL show the notch, Quick Ask and the floating bar 
 - **THEN** the scene shows no notch, and the bar listens, writes, lands a sentence and goes, then shows a second dictation paused
 
 ### Requirement: The app's window
-The page SHALL show one window with the app's own sidebar order, drawn from the app's layout, where choosing Home, Calendar, Ask, Notes, Meetings or Dictations changes the view and one line of text. It SHALL work without JavaScript and by the arrow keys, and SHALL show only what a standard build ships.
+The page SHALL show one window with the app's own sidebar order, drawn from the app's layout, where choosing Home, Calendar, Ask, Notes, Meetings, Dictations, People, Graph, Action items or Inbox changes the view and one line of text. It SHALL work without JavaScript and by the arrow keys, and SHALL show only what a standard build ships.
 
 #### Scenario: Without JavaScript
 - **WHEN** JavaScript is disabled and the visitor chooses Notes

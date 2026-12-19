@@ -392,7 +392,7 @@ h2 {
 .glyph-warn { color: var(--warning); }
 .glyph-cut { fill: var(--glyph-ground, var(--bar-tint)); }
 
-/* Floating bar mock (D9): opaque bar-tint, radius 12, height 36, a 28 px sunken well, 28 px
+/* Floating bar mock (D9): opaque bar-tint, radius 12, height 36, a 40 by 28 px capsule well, 28 px
    buttons; the only element with --shadow-bar, plus a 1 px rule stroke in dark. */
 .bar {
   display: inline-flex;
@@ -407,17 +407,17 @@ h2 {
   white-space: nowrap;
   font: 500 var(--type-label-size) / var(--type-label-line) var(--font-ui);
 }
-.bar-ptt { width: 112px; }
-.bar-toggle { width: 236px; }
+.bar-ptt { width: 124px; }
+.bar-toggle { width: 248px; }
 .well {
   position: relative;
   display: grid;
   place-items: center;
   flex: none;
-  width: var(--bar-well);
+  width: var(--bar-well-width);
   height: var(--bar-well);
-  border-radius: var(--bar-well-radius);
-  background: var(--sunken);
+  border-radius: var(--bar-well);
+  background: var(--surface);
 }
 .well > * { grid-area: 1 / 1; }
 .well > .mk { width: var(--bar-mark); height: var(--bar-mark); }
@@ -429,7 +429,7 @@ h2 {
   color: var(--ink-2);
 }
 .bar > .bar-timer { margin-right: auto; }
-.bar-btn { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--bar-well-radius); color: var(--ink-2); }
+.bar-btn { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--bar-button-radius); color: var(--ink-2); }
 .bar-btn > * { grid-area: 1 / 1; }
 
 /* Bar notices (320 by 56, never wider than their column, D19). */
@@ -564,7 +564,6 @@ time[data-measured] { white-space: nowrap; }
 
 /* On How Halo is measured each table sits in a focusable region that scrolls inside itself. */
 .bench-region { margin: var(--space-2xl) 0; overflow-x: auto; }
-.bench-region .bench-wide { min-width: 520px; }
 .bench-region .bench-table caption {
   /* The caption stays in view and wraps to the region's width while a wide table scrolls. */
   position: sticky;
@@ -581,6 +580,9 @@ time[data-measured] { white-space: nowrap; }
 @media (max-width: 599px) {
   .bench-table th, .bench-table td { padding-right: var(--space-md); }
   .bench-table, .fig { font-size: var(--type-body-size); }
+  /* Every figure fits a phone without sideways scrolling: what goes is a difference between two figures
+     in the same row, and a row name that the caption already gives. */
+  .wide-only { display: none; }
 }
 
 /* 404 (D4) */
@@ -1041,6 +1043,13 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
 .shelf button { position: relative; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; font: 400 12px / 1 var(--font-ui); color: var(--ink-2); transition: color var(--t-press); }
 @media (hover: hover) { .shelf li:hover { background: var(--sunken); } .shelf button:hover { color: var(--ink); } }
 
+/* On a phone the open dial is almost as wide as the desktop, so what is behind it steps back instead of
+   showing half words at its sides. */
+@media (max-width: 599px) {
+  .menubar span, .draft { transition: opacity var(--t-open); }
+  :is([data-shape="dial"], [data-shape="hub"]) :is(.menubar span, .draft) { opacity: 0; }
+}
+
 /* Quick Ask, above where the Dock would be. */
 .qa { position: absolute; left: calc(50% - min(240px, 50% - 12px)); bottom: 16px; width: min(480px, 100% - 24px); display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--ink); opacity: 0; visibility: hidden; transform: translateY(12px); transition: opacity var(--t-open), transform var(--t-open), visibility var(--t-open); }
 [data-panel="open"] .qa { opacity: 1; visibility: visible; transform: none; }
@@ -1052,7 +1061,7 @@ kbd { padding: 1px 6px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0
 .qa-field, .field { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: var(--radius-xl); background: var(--sunken); font: 400 14px / 20px var(--font-ui); color: var(--ink-2); }
 
 /* The floating bar. */
-.any-bar { position: absolute; left: calc(50% - 118px); bottom: 16px; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity var(--t-open), transform var(--t-open), visibility var(--t-open); }
+.any-bar { position: absolute; left: calc(50% - 124px); bottom: 16px; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity var(--t-open), transform var(--t-open), visibility var(--t-open); }
 [data-view="bar"]:not([data-bar="away"]) .any-bar { opacity: 1; visibility: visible; transform: none; }
 .any-bar .live > *, .any-bar .stack > *, .any-bar .bar-btn > .glyph { transition: opacity var(--t-press); }
 .stack { display: inline-grid; }
@@ -1131,8 +1140,8 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .side-more span { display: flex; align-items: center; gap: 10px; font: 400 15px / 20px var(--font-ui); }
 .panes, .win-lines, .cal-faces { display: grid; }
 .pane, .win-lines > *, .cal-face { grid-area: 1 / 1; min-width: 0; opacity: 0; visibility: hidden; transition: opacity var(--t-view), visibility var(--t-view); }
-.win:has(#t-home:checked) #p-home, .win:has(#t-calendar:checked) #p-calendar, .win:has(#t-ask:checked) #p-ask, .win:has(#t-notes:checked) #p-notes, .win:has(#t-meetings:checked) #p-meetings, .win:has(#t-dictations:checked) #p-dictations,
-.app:has(#t-home:checked) #l-home, .app:has(#t-calendar:checked) #l-calendar, .app:has(#t-ask:checked) #l-ask, .app:has(#t-notes:checked) #l-notes, .app:has(#t-meetings:checked) #l-meetings, .app:has(#t-dictations:checked) #l-dictations,
+.win:has(#t-home:checked) #p-home, .win:has(#t-calendar:checked) #p-calendar, .win:has(#t-ask:checked) #p-ask, .win:has(#t-notes:checked) #p-notes, .win:has(#t-meetings:checked) #p-meetings, .win:has(#t-dictations:checked) #p-dictations, .win:has(#t-people:checked) #p-people, .win:has(#t-graph:checked) #p-graph, .win:has(#t-actions:checked) #p-actions, .win:has(#t-inbox:checked) #p-inbox,
+.app:has(#t-home:checked) #l-home, .app:has(#t-calendar:checked) #l-calendar, .app:has(#t-ask:checked) #l-ask, .app:has(#t-notes:checked) #l-notes, .app:has(#t-meetings:checked) #l-meetings, .app:has(#t-dictations:checked) #l-dictations, .app:has(#t-people:checked) #l-people, .app:has(#t-graph:checked) #l-graph, .app:has(#t-actions:checked) #l-actions, .app:has(#t-inbox:checked) #l-inbox,
 .cal-demo:has(#d-7:checked) #f-7, .cal-demo:has(#d-8:checked) #f-8, .cal-demo:has(#d-9:checked) #f-9, .cal-demo:has(#d-10:checked) #f-10, .cal-demo:has(#d-11:checked) #f-11 { opacity: 1; visibility: visible; }
 .pane { display: grid; align-content: start; gap: var(--space-lg); padding: var(--space-xl); font: 400 15px / 22px var(--font-ui); }
 .pane-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-lg); padding-bottom: var(--space-md); border-bottom: 1px solid var(--rule); font-family: var(--font-display); font-stretch: 112%; font-weight: 560; font-size: 24px; line-height: 30px; }
@@ -1165,20 +1174,46 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .turns li { display: grid; grid-template-columns: 36px 52px minmax(0, 1fr); gap: var(--space-md); align-items: baseline; padding-block: 6px; }
 .turns b { font-size: 13px; color: var(--ink-2); }
 .turns li:nth-child(2) { margin-inline: -8px; padding-inline: 8px; border-radius: var(--radius-md); background: var(--selection); }
+/* A meeting's two pages: Summary and Transcript, as the app's own tabs. */
+.pages { display: flex; justify-self: start; gap: 2px; padding: 2px; border-radius: var(--radius-lg); background: var(--sunken); }
+.pages label { position: relative; display: grid; place-items: center; min-height: 40px; padding: 0 var(--space-lg); border-radius: var(--radius-md); font: 500 14px / 20px var(--font-ui); cursor: pointer; transition: background-color var(--t-press); }
+.pages label:has(:checked) { background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.pages label:has(:focus-visible) { outline: 2px solid var(--graphite); outline-offset: -2px; }
+/* The times are drawn as the app draws them. They open nothing in this picture, so they do not look like links. */
+.pane .anchor:not(.cite) { margin: 0; padding: 0; text-decoration: none; }
+.faces { display: grid; }
+.face { display: grid; align-content: start; gap: var(--space-lg); grid-area: 1 / 1; min-width: 0; opacity: 0; visibility: hidden; transition: opacity var(--t-view), visibility var(--t-view); }
+.win:has(#t-meetings:checked):has(#m-summary:checked) .face-summary,
+.win:has(#t-meetings:checked):has(#m-transcript:checked) .face-transcript { opacity: 1; visibility: visible; }
+.face-summary > div, .tasks { display: grid; align-content: start; gap: var(--space-sm); }
+.face-summary p:not(:first-child):has(> b), .tasks p:not(:first-child):has(> b) { margin-top: var(--space-md); }
+.task { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; }
+.task i { width: 14px; height: 14px; margin-top: 4px; border: 1px solid var(--ink-2); border-radius: 4px; }
 .playbar { display: flex; align-items: center; gap: var(--space-md); }
 .playbar i { flex: 1; height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) 20%, var(--border) 0); }
 #p-dictations .playbar i { background: var(--border); }
 .said-big { font: 400 clamp(20px, 2vw, 24px) / 1.35 var(--font-ui); }
+.web { display: block; }
+.web line { stroke: var(--border); }
+.web line.is-near { stroke: var(--ink-2); stroke-width: 1.5; }
+.web path { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.25; }
+.web path.is-chosen { fill: var(--ink); stroke: var(--ink); }
+.web text { fill: var(--ink); font: 400 13px / 18px var(--font-ui); text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.found { display: grid; gap: 4px; padding-top: var(--space-lg); border-top: 1px solid var(--rule); }
+.found-acts { display: flex; gap: var(--space-sm); margin-top: var(--space-sm); }
+.found-acts span { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); font: 500 13px / 20px var(--font-ui); color: var(--ink); }
 .win-lines { margin-top: var(--space-lg); }
 .win-lines p { max-width: 72ch; }
 .win-lines b { font-weight: 600; color: var(--ink); }
-@media (min-width: 800px) { .win { grid-template-columns: 208px minmax(0, 1fr); } .pane { padding: var(--space-xl) var(--space-3xl) var(--space-3xl); } }
+@media (min-width: 800px) and (hover: hover) and (pointer: fine) { .side label { min-height: 36px; } .pages label { min-height: 28px; } }
+@media (min-width: 800px) { .win { grid-template-columns: 208px minmax(0, 1fr); } .pane { padding: var(--space-xl) var(--space-3xl) var(--space-3xl); } .face-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3xl); } .face-summary > .hallmark-slot { grid-column: 1 / -1; } }
 @media (max-width: 799px) {
-  .side { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: var(--space-sm); }
+  .side { grid-template-columns: repeat(5, minmax(0, 1fr)); padding: var(--space-sm); }
   .side label { gap: 6px; padding: 0 8px; font-size: 14px; }
   .side-more { display: none; }
 }
 @media (max-width: 599px) {
+  .side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pane { padding: var(--space-lg); }
   .month li { min-height: 48px; padding: 2px; text-align: center; }
   /* A dot for each event: a name does not fit in a day this narrow. */

@@ -625,6 +625,11 @@ public final class HaloTextView: NSTextView {
         return true
     }
 
+    /// Undo and Redo do not ask `shouldChangeText`, so `UndoneTextReporter` says what they changed for the styler.
+    func willReportUndo(of range: NSRange, changeInLength delta: Int) {
+        pendingEdit = (NSRange(location: range.location, length: range.length - delta), range.length)
+    }
+
     public override func didChangeText() {
         super.didChangeText()
         if let edit = pendingEdit {

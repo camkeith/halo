@@ -407,7 +407,11 @@ import Testing
             for words in ["Send the budget to Jon", "Get Jon the numbers for the budget"] {
                 let set = try #require(try await summarize(store, id, tasks: [words, "Book the venue"]))
                 switch decision {
-                case .dismissed: #expect(try await shown() == ["Book the venue suggested"])
+                case .dismissed:
+                    // In other words it may be another task of that sentence, so it is offered.
+                    let isSame = words == "Send the budget to Jon"
+                    #expect(
+                        try await shown() == ["Book the venue suggested"] + (isSame ? [] : ["\(words) suggested"]))
                 case .added:
                     #expect(try await shown().contains("Send the budget to Jon open"))
                     #expect(try await shown().contains("Book the venue suggested"))
@@ -443,11 +447,30 @@ import Testing
             try await store.editMeetingSummaryLine(id: lines[1].id, .status(.dismissed), at: now)
             for words in [
                 ["Send the contract to Acme", "Send the invoice to Globex"],
-                ["Send Acme the contract", "Get the invoice over to Globex"],
+                ["Send Acme the contract", "Send Globex the invoice"],
             ] {
                 try await summarize(store, id, tasks: words)
                 #expect(try await tasks(store, id).map(\.text) == [lines[0].text])
                 #expect(try await store.actionItems().map(\.line.id) == [lines[0].id])
+            }
+        }
+    }
+
+    /// A dismissed task hides itself and never another task of the same sentence.
+    @Test(arguments: [
+        ("I will call Jon and write to Jon", "Call Jon", "Write to Jon"),
+        ("I will draft the report and print the report", "Draft the report", "Print the report"),
+        ("I will order the paint and return the paint", "Order the paint", "Return the paint"),
+    ]) func aDismissedTaskHidesNoOther(said: String, dismissed: String, other: String) async throws {
+        try await withStore { store, _ in
+            let id = try await alone(store)
+            try await sayAlone(store, id, said)
+            try await summarize(store, id, tasks: [dismissed])
+            let line = try #require(try await tasks(store, id).first).id
+            try await store.editMeetingSummaryLine(id: line, .status(.dismissed), at: now)
+            for found in [[other], [dismissed, other]] {
+                try await summarize(store, id, tasks: found)
+                #expect(try await tasks(store, id).map(\.text) == [other])
             }
         }
     }

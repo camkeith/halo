@@ -40,6 +40,18 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** the model repeats a task as an overview or topic line, or writes there what a person will do
 - **THEN** that line is dropped, the task is listed only as a suggestion or an action item, and a decision that is a plan stays
 
+#### Scenario: Too little memory for the model
+- **WHEN** the language model cannot load because too little memory is free
+- **THEN** the page says that Halo waits for free memory, the summary is written once there is enough, it can be cancelled meanwhile, and other meetings stay queued
+
+#### Scenario: A section without lines
+- **WHEN** a summary has no decisions or no action items to show
+- **THEN** the page and the export leave that section out and do not claim that there were none, and a summary without any line says so in one sentence
+
+#### Scenario: Words after a promise that are about something else
+- **WHEN** the next speaker says "let's hold the next call on Tuesday" or "no need to call me back"
+- **THEN** the promised task stays, and "let's wait", "let's hold off" or "no need to send it" takes it back
+
 #### Scenario: A search for a suggested task
 - **WHEN** the person asks Ask or searches for words that only a suggested, dismissed or added task holds
 - **THEN** nothing from the summary is found or quoted
@@ -54,7 +66,7 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 
 #### Scenario: Summarize Again
 - **WHEN** the person added or dismissed a task and summarizes the meeting again
-- **THEN** the added task stays and replaces at most one new suggestion that says nearly the same, a dismissed task does not come back from the same cited moment, every undecided suggestion is replaced, and Undo and Redo restore what was there
+- **THEN** the added task stays and replaces at most one new suggestion that says nearly the same, a dismissed task hides at most one new suggestion that says nearly the same and no other task of the same sentence, every undecided suggestion is replaced, and Undo and Redo restore what was there
 
 #### Scenario: Failed regeneration
 - **WHEN** model JSON fails validation or a quote lacks evidence
@@ -100,6 +112,10 @@ Halo SHALL purge redacted content and its derived copies from managed storage in
 #### Scenario: The transcript changed before the redaction
 - **WHEN** a new final transcript replaced the line before the redaction was written
 - **THEN** nothing is erased, Halo says that the transcript changed, and an open Redact question about that line closes
+
+#### Scenario: A redaction of a meeting in Trash
+- **WHEN** the meeting was moved to Trash before the redaction
+- **THEN** nothing is erased and Halo says that the meeting is in Trash and has to be restored first
 
 #### Scenario: A redaction with an unknown end
 - **WHEN** the write reports an error and the store cannot be read afterwards

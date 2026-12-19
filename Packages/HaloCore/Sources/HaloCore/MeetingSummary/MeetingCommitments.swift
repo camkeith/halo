@@ -184,7 +184,7 @@ struct MeetingCommitments: Sendable {
                     if let found, match.share < found.share { continue }
                     // "Yes, I'll book it" was read with its request.
                     if found?.answer == index, found?.party != nil, act.kind == .promise { continue }
-                    guard var next = settle(act, sentence, place: place, at: index, match) else {
+                    guard var next = settle(act, sentence, place: place, at: index, match, work) else {
                         (found, isRefused) = (nil, true)
                         continue
                     }
@@ -232,7 +232,7 @@ struct MeetingCommitments: Sendable {
     }
 
     private func settle(
-        _ act: MeetingTalk.Act, _ sentence: MeetingTalk, place: Int, at index: Int, _ match: Match
+        _ act: MeetingTalk.Act, _ sentence: MeetingTalk, place: Int, at index: Int, _ match: Match, _ work: Work
     ) -> Commitment? {
         var result = Commitment(
             party: nil, alias: nil, turns: [index], answer: nil, share: match.share, leans: match.leans,
@@ -240,19 +240,19 @@ struct MeetingCommitments: Sendable {
         result.isDoubtful = sentence.isConditional
         let speaker: Party = turns[index].track == .me ? .me : .others
         // "I'll send it. Actually, scratch that."
-        let rest = talk[index][(place + 1)...].map { $0.text.lowercased() }
+        let rest = talk[index][(place + 1)...].map { MeetingTalk.marked([($0.words, $0.isQuestion)]) }
         if rest.contains(where: MeetingAnswer.withdraws) { return nil }
         let next = index + 1 < turns.count ? index + 1 : nil
         switch act.kind {
         case .promise:
-            if let next, MeetingAnswer.withdraws(opening(next)) { return nil }
+            if let next, MeetingAnswer.withdraws(start(next)) || isDone(work, next) { return nil }
             if match.namesVerb, !match.isFar, !sentence.isConditional, !(sentence.isQuestion && !isFirm(sentence)) {
                 result.party = speaker
             }
         case .offer:
             // "I could add a form." "Yes, please do that."
             let answers = (index + 1..<min(index + 5, turns.count)).filter { turns[$0].track != turns[index].track }
-            if answers.contains(where: { MeetingAnswer.withdraws(opening($0)) })
+            if answers.contains(where: { MeetingAnswer.withdraws(start($0)) })
                 || (sentence.isQuestion && answers.contains { MeetingAnswer(turns[$0].text) == .refuses })
             {
                 return nil
@@ -269,7 +269,7 @@ struct MeetingCommitments: Sendable {
             if match.namesVerb, !sentence.isConditional { result.party = speaker }
         case .need, .plan:
             if let next {
-                if MeetingAnswer.withdraws(opening(next)) { return nil }
+                if MeetingAnswer.withdraws(start(next)) || MeetingAnswer.someoneRefuses(start(next)) { return nil }
                 if opening(next).contains(
                     /^(yes |ok |okay |sure )?(leave (it|that) (with|to) me|(i'm )?on it|i've got (it|this|that)|consider it done)\b/
                 ),
@@ -347,6 +347,17 @@ struct MeetingCommitments: Sendable {
     /// The first two sentences of a turn, lowercased.
     private func opening(_ index: Int) -> String {
         talk[index].prefix(2).map { $0.text.lowercased() }.joined(separator: " ")
+    }
+
+    /// "I already sent the draft."
+    private func isDone(_ work: Work, _ index: Int) -> Bool {
+        !work.things.isEmpty && work.things.isSubset(of: content[index])
+            && opening(index).contains(/\balready (did|done|handled|sorted|finished|sent)\b/)
+    }
+
+    /// The same with its clauses marked.
+    private func start(_ index: Int) -> String {
+        MeetingTalk.marked(talk[index].prefix(2).map { ($0.words, $0.isQuestion) })
     }
 
     private func mentions(_ name: String, _ index: Int) -> Bool {

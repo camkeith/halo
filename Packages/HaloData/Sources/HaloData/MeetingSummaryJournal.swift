@@ -127,13 +127,11 @@ enum MeetingSummaryJournal {
     private struct Action {
         let id: String
         let texts: [String]
-        let isDismissed: Bool
         let spans: [(track: String, start: Int, end: Int)]
 
         init(_ db: Database, _ row: Row) throws {
             id = row["id"]
             texts = [row["text"], row["machine_text"]]
-            isDismissed = row["status"] == ActionItemStatus.dismissed.rawValue
             spans = try Row.fetchAll(
                 db,
                 sql: """
@@ -149,7 +147,7 @@ enum MeetingSummaryJournal {
             }
             return texts.compactMap {
                 MeetingTaskText.similarity($0, other.texts[1], sameMoment: sameMoment)
-            }.max() ?? (isDismissed && sameMoment ? MeetingTaskText.overlap(texts[1], other.texts[1]) : nil)
+            }.max()
         }
     }
 
@@ -159,7 +157,7 @@ enum MeetingSummaryJournal {
         let decided = try Row.fetchAll(
             db,
             sql: """
-                SELECT id,text,machine_text,status FROM meeting_summary_line l
+                SELECT id,text,machine_text FROM meeting_summary_line l
                 WHERE summary_id=?1 AND kind='action' AND status<>'suggested' AND written_in<>?1 AND NOT EXISTS (
                   SELECT 1 FROM meeting_summary_line WHERE summary_id=?1 AND replaced_by=l.id)
                 ORDER BY position,rowid
@@ -169,7 +167,7 @@ enum MeetingSummaryJournal {
         let copies = try Row.fetchAll(
             db,
             sql: """
-                SELECT id,text,machine_text,status FROM meeting_summary_line
+                SELECT id,text,machine_text FROM meeting_summary_line
                 WHERE summary_id=? AND kind='action' AND status='suggested' AND replaced_by IS NULL ORDER BY position,rowid
                 """, arguments: [version]
         ).map { try Action(db, $0) }

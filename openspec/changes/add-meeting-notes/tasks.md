@@ -48,3 +48,14 @@
 - [ ] 4.1 Run G0 loads 2 (30k or more KV) and 4 (summary) separately with at least 200 paired trials per condition using the 3 and 6.5 second fixtures on M4 Max. Record synthesis section 7 latency, drain and lock results and repeat on base hardware before release.
 - [ ] 4.2 Publish G4 audit results per tier and verify acceptance remains gated below threshold.
 - [x] 4.3 Update the README, tracked project and package guides, and canonical and bundled privacy copy where affected. Match the claims to verified app behavior and run `make docs-check`.
+
+## 5. Follow-ups from the review
+
+- [ ] 5.1 Keep a dismissed task away when Summarize Again words it differently ("Send the deck", then "Email the slides over") without hiding another task of the same sentence. Extend `MeetingSummaryStoreTests.aDismissedTaskHidesNoOther`.
+- [ ] 5.2 Do not count company and place names as people in the filter for overview and topic lines (`MeetingCommitments.promisesWork`). "Acme will host the site from March" and "The Boston office will close in June" stay; "Jon will send the deck" still goes.
+- [ ] 5.3 Keep the other fact when a line is dropped for the task in it. Verify with the forty free tickets in `theater`: "We promised the school forty free tickets and Tessa will design the program booklet" leaves the tickets on the page.
+- [ ] 5.4 Make Add All, Add and Dismiss respect a decision made in another window that this one has not shown yet: Add All skips a task that was just dismissed, and Dismiss leaves one that was just added. Test both with two windows and Undo.
+- [ ] 5.5 Let the model's second request decide where a word list cannot. When an answer may take a task back without naming it ("She can't do it, she's on leave.", "The hotel is too expensive, cancel it."), ask instead of dropping the task. Find decisions the same way ("We switch to Globex in May.", "Fine, Tuesdays it is."): 4 of 14 expected ones are shown today, and "Do we keep the studio?" and "We keep the keys in the drawer." have to stay out. Do not extend the word lists.
+- [ ] 5.6 Keep a requested task when the answer agrees and adds something: "Yes. I already have the address.", "Sure, they can't reach me before noon though.", "Sure. Never mind the price, right?" and "Okay, they can't say no." all lose it today.
+- [ ] 5.7 Refuse "So no decision yet on the gate." as a decision: the word "decision" settles nothing there.
+- [ ] 5.8 Say something in the export of a meeting that has only suggestions. Today the file shows the model line with nothing above it and does not say why.
