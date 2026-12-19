@@ -72,6 +72,37 @@ import Testing
         #expect(try await f.store.undoChangeSet(id: set, at: f.start).state == .tombstone)
     }
 
+    /// Names, aliases, an Inbox answer, links, a merge and Undo history: none of it is left in a table or in a page
+    /// of the file, freed pages included.
+    @Test func forgetLeavesNothingInTheFile() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let same = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let other = try await f.store.createGraphIdentity(kind: .person, displayName: "J Quillfeather", at: f.start)
+            .identity
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        _ = try await f.store.confirmGraphAlias("Quillfeather JR", for: jon, at: f.start)
+        _ = try await f.store.createWorksAt(person: jon, company: acme, start: day(0), at: f.start)
+        let note = try await f.store.createNote(title: "Plan", body: "Jon Rivera called.", at: f.start)
+        try await f.index()
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: jon, scope: f.scope, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: jon.id) == ["note:\(note)"])
+        _ = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+
+        try await f.store.forgetGraphIdentity(id: jon.id, expectedRevision: jon.revision, at: f.start)
+        let pages = try await decryptedPages(f.store)
+        for token in ["Quillfeather", jon.id, other.id].map({ $0.replacingOccurrences(of: "entity:", with: "") }) {
+            #expect(try await f.leftover(token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages))
+        }
+        // The note and the other Jon Rivera stay.
+        #expect(try await f.store.ownerGraphIdentity(id: same.id) == same)
+        #expect(try await f.leftover("Jon Rivera called.") != nil)
+    }
+
     @Test func forgettingAfterASeparationKeepsTheOtherPerson() async throws {
         let f = try await GraphNameFixture()
         defer { f.files.remove() }
