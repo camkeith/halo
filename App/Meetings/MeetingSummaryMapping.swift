@@ -8,6 +8,8 @@ enum MeetingSummaryMapping {
     /// What this Mac can do about a missing or crowded-out model.
     struct Machine {
         var model: MeetingSummaryModel
+        /// The models that may write summaries and fit; nil when that is unknown.
+        var choices: [ModelSpec]? = nil
         var memoryBytes: UInt64
         var freeBytes: Int64
     }
@@ -18,6 +20,8 @@ enum MeetingSummaryMapping {
         timeZone: TimeZone = .current, locale: Locale = .autoupdatingCurrent
     ) -> MeetingSummaryViewState {
         let content = record.map { self.content($0, othersName: othersName, timeZone: timeZone, locale: locale) }
+        // A summary that waited for a model that may not write it ends by itself.
+        let activity = machine.model.isUnsuitable ? nil : activity
         return MeetingSummaryViewState(
             progress: activity.map { progress($0, machine: machine) },
             notice: activity == nil
@@ -25,7 +29,7 @@ enum MeetingSummaryMapping {
             content: content,
             templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },
             template: record?.template ?? defaultTemplate.rawValue,
-            canSummarize: activity == nil && !tooShort && machine.model != .missing)
+            canSummarize: activity == nil && !tooShort && machine.model.mayWrite)
     }
 
     static func progress(_ activity: MeetingSummarizer.Activity, machine: Machine) -> MeetingSummaryViewState.Progress {
@@ -62,6 +66,13 @@ enum MeetingSummaryMapping {
     ) -> MeetingSummaryViewState.Notice? {
         let untouched =
             record == nil ? "The transcript is untouched." : "Your earlier summary and the transcript are untouched."
+        if case .unsuitable(let spec) = machine.model, record != nil || !(tooShort || failure == .tooShort) {
+            let reason = unsuitable(spec, machine)
+            guard record?.isStale == true else { return reason }
+            return .init(
+                text: stale, detail: [reason.text, reason.detail].compactMap(\.self).joined(separator: " "),
+                button: reason.button)
+        }
         switch failure {
         case .noModel: return missingModel(machine)
         case .tooShort: return Self.tooShort
@@ -85,7 +96,7 @@ enum MeetingSummaryMapping {
         if let record {
             return record.isStale
                 ? .init(
-                    text: "The transcript or a name changed after this summary was written.", status: .info,
+                    text: stale, status: .info,
                     button: machine.model == .missing ? nil : .summarizeAgain)
                 : nil
         }
@@ -97,14 +108,43 @@ enum MeetingSummaryMapping {
     private static let tooShort = MeetingSummaryViewState.Notice(
         text: "Too little was said to summarize.", detail: "The transcript has every word.")
 
+    private static let stale = "The transcript or a name changed after this summary was written."
+    private static let needsMemory = MeetingSummaryViewState.Notice(
+        text: "Meeting summaries need a Mac with more memory.")
+
     private static func missingModel(_ machine: Machine) -> MeetingSummaryViewState.Notice {
-        .init(
+        if machine.choices?.isEmpty == true { return needsMemory }
+        return .init(
             text: "Summaries need a language model on this Mac.",
-            detail: isSmall(machine)
-                ? "This Mac has 8 GB of memory, so a summary needs about 5 GB of it free. Halo writes it after the "
-                    + "call, when other apps leave room."
-                : "Download one once. After that, summaries are written here and nothing leaves this Mac.",
+            detail:
+                "Download \(names(machine.choices) ?? "one") once. After that, summaries are written here and nothing "
+                + "leaves this Mac.",
             button: .openModels)
+    }
+
+    private static func unsuitable(_ spec: ModelSpec, _ machine: Machine) -> MeetingSummaryViewState.Notice {
+        if machine.choices?.isEmpty == true { return needsMemory }
+        let failed = LanguageModelCoordinator.summaryVerdicts[spec.id] == false
+        return .init(
+            text: modelName(spec.id)
+                + (failed
+                    ? " isn't accurate enough for meeting summaries."
+                    : " hasn't passed Halo's test for meeting summaries."),
+            detail: names(machine.choices).map { "Choose \($0) in Settings › Models." }, button: .openModels)
+    }
+
+    /// Settings › Meetings, under the switch; nil when the main model writes summaries.
+    static func settingsNote(model: MeetingSummaryModel, choices: [ModelSpec]?) -> String? {
+        guard !model.mayWrite else { return nil }
+        if choices?.isEmpty == true { return "Needs a Mac with more memory." }
+        return names(choices).map { "Needs \($0) as the main model in Models." }
+            ?? "Needs another main model in Models."
+    }
+
+    /// "Qwen3.5-9B or Qwen4-35B-A3B (4-bit)".
+    private static func names(_ choices: [ModelSpec]?) -> String? {
+        guard let names = choices?.map({ modelName($0.id) }), !names.isEmpty else { return nil }
+        return names.joined(separator: " or ")
     }
 
     // MARK: Lines

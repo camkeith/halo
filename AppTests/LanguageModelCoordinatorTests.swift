@@ -532,8 +532,8 @@ private final class FakeLanguageModelService: LanguageModelService {
 
     /// A question that gave up for lack of memory must not leave the summary without its check until the next launch.
     @Test func aSummaryIsWrittenOnceTheRefusedCheckFindsMemory() async throws {
-        installs.install(Self.model36)
-        service.state.withLock { $0.tooLarge = [Self.model36] }
+        installs.install(Self.model9B)
+        service.state.withLock { $0.tooLarge = [Self.model9B] }
         let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
         coordinator.start()
         let temporary = try await TemporaryStore()
@@ -552,9 +552,55 @@ private final class FakeLanguageModelService: LanguageModelService {
         service.state.withLock { $0.tooLarge = [] }
         #expect(await eventually { clock.sleepers == 1 && coordinator.runningCheck == nil })
         clock.advance(by: LanguageModelCoordinator.conditionRetry)
-        #expect(await eventually { coordinator.summaryModel == .ready(ModelRegistry.qwen36_35BA3B) })
+        #expect(await eventually { coordinator.summaryModel == .ready(ModelRegistry.qwen35_9B) })
         await summarizer.settle()
         #expect(try await temporary.store.meetingSummary(meetingID: id) != nil)
+    }
+
+    /// Only the main model writes summaries, and only when it passed the test for them (add-meeting-notes D35).
+    @Test(arguments: ModelRegistry.languageModels) func onlyAModelThatPassedWritesSummaries(spec: ModelSpec) async {
+        let passed = [ModelRegistry.qwen4_35BA3B.id, Self.model9B].contains(spec.id)
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        #expect(coordinator.summaryModel == .missing)
+        installs.readiness[spec.id] = .downloading(completedBytes: 1, totalBytes: 2)
+        #expect(coordinator.summaryModel == (passed ? .preparing : .unsuitable(spec)))
+        installs.install(spec.id)
+        coordinator.start()
+        #expect(await eventually { coordinator.mainModelID == spec.id })
+        #expect(coordinator.summaryModel == (passed ? .ready(spec) : .unsuitable(spec)))
+    }
+
+    /// No second model steps in for the main one.
+    @Test func changingTheMainModelChangesWhetherSummariesAreWritten() async {
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        installs.install(Self.model4B)
+        installs.install(Self.model9B)
+        coordinator.start()
+        #expect(await eventually { coordinator.quickChecks.count == 2 && coordinator.runningCheck == nil })
+        _ = await coordinator.useAsMainModel(Self.model4B)
+        #expect(coordinator.summaryModel == .unsuitable(ModelRegistry.qwen35_4B))
+        _ = await coordinator.useAsMainModel(Self.model9B)
+        #expect(coordinator.summaryModel == .ready(ModelRegistry.qwen35_9B))
+    }
+
+    /// The models the page names are those Settings offers on this Mac.
+    @Test(arguments: [
+        (8, 5, []), (16, 12, []), (24, 17, [ModelRegistry.qwen35_9B.id]), (32, 22, [ModelRegistry.qwen35_9B.id]),
+        // A 35B build that fits the budget of a 32 GB Mac is not offered there.
+        (32, 32, [ModelRegistry.qwen35_9B.id]),
+        (48, 37, [ModelRegistry.qwen35_9B.id, ModelRegistry.qwen4_35BA3B.id]),
+    ]) func thePageNamesModelsThatFit(memory: UInt64, workingSet: UInt64, ids: [String]) throws {
+        func coordinator(_ catalog: ModelCatalog?) -> LanguageModelCoordinator {
+            LanguageModelCoordinator(
+                client: service, installs: installs, catalog: catalog,
+                probes: probes(
+                    memory: memory * HardwareModelTiers.gibibyte, workingSet: workingSet * HardwareModelTiers.gibibyte),
+                defaults: defaults)
+        }
+        let catalog = try #require(LanguageModelCoordinator.bundledCatalog())
+        #expect(coordinator(catalog).summaryChoices?.map(\.id) == ids)
+        // Without the catalog the fit is unknown, and Halo does not claim that the Mac is too small.
+        #expect(coordinator(nil).summaryChoices?.map(\.id) == (memory == 8 ? [] : nil))
     }
 
     @Test func theBudgetNeverAsksTheService() {

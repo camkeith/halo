@@ -8,7 +8,7 @@
     @MainActor enum MeetingSummaryFixtures {
         enum Summary {
             case written, suggested, partlyAdded, noTasks, empty, changed, writing, paused, memory, missing,
-                missingSmall,
+                missingSmall, inaccurate, untested, inaccurateWritten,
                 short, unsupported
         }
 
@@ -60,11 +60,12 @@
             func made(
                 _ activity: MeetingSummarizer.Activity? = nil, _ failure: MeetingSummarizer.Failure? = nil,
                 short: Bool = false, model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_9B),
-                gigabytes: UInt64 = 32
+                choices: [ModelSpec]? = [ModelRegistry.qwen35_9B], gigabytes: UInt64 = 32
             ) -> MeetingSummaryViewState {
                 MeetingSummaryMapping.state(
                     record: nil, activity: activity, failure: failure, tooShort: short,
-                    machine: .init(model: model, memoryBytes: gigabytes << 30, freeBytes: 3_000_000_000),
+                    machine: .init(
+                        model: model, choices: choices, memoryBytes: gigabytes << 30, freeBytes: 3_000_000_000),
                     othersName: "Others", defaultTemplate: .general)
             }
             switch summary {
@@ -97,7 +98,17 @@
             case .paused: return made(.pausedForDictation)
             case .memory: return made(.waitingForMemory, gigabytes: 16)
             case .missing: return made(model: .missing)
-            case .missingSmall: return made(model: .missing, gigabytes: 8)
+            case .missingSmall: return made(model: .missing, choices: [], gigabytes: 8)
+            case .inaccurate: return made(model: .unsuitable(ModelRegistry.qwen35_4B))
+            case .untested:
+                return made(
+                    model: .unsuitable(ModelRegistry.qwen36_35BA3B),
+                    choices: [ModelRegistry.qwen35_9B, ModelRegistry.qwen4_35BA3B], gigabytes: 48)
+            case .inaccurateWritten:
+                var state = self.state(.written)
+                state.notice = self.state(.inaccurate).notice
+                state.canSummarize = false
+                return state
             case .short: return made(short: true)
             case .unsupported: return made(nil, .unsupported)
             }

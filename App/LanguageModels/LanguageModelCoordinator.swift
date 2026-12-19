@@ -352,10 +352,34 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         }
     }
 
-    /// The model summaries use: the main model once it is ready (add-meeting-notes).
+    /// What the test of meeting summaries on unseen meetings said of each model (add-meeting-notes D35). Only a model
+    /// that passed writes summaries; one that is not listed has not been judged.
+    static let summaryVerdicts: [ModelSpec.ID: Bool] = [
+        ModelRegistry.qwen4_35BA3B.id: true, ModelRegistry.qwen35_9B.id: true, ModelRegistry.qwen35_4B.id: false,
+    ]
+
+    /// The model summaries use: the main model once it is ready, if it may write them (add-meeting-notes).
     var summaryModel: MeetingSummaryModel {
-        if let id = mainModelID, let spec = specs.first(where: { $0.id == id }) { return .ready(spec) }
-        return ModelRegistry.languageModels.contains { askReadiness($0.id) == .pending } ? .preparing : .missing
+        func passed(_ id: ModelSpec.ID) -> Bool { Self.summaryVerdicts[id] == true }
+        if let id = mainModelID, let spec = specs.first(where: { $0.id == id }) {
+            return passed(id) ? .ready(spec) : .unsuitable(spec)
+        }
+        let pending = ModelRegistry.languageModels.filter { askReadiness($0.id) == .pending }
+        let next = pending.first { $0.id == selectedModelID } ?? pending.first { passed($0.id) } ?? pending.first
+        guard let next else { return .missing }
+        return passed(next.id) ? .preparing : .unsuitable(next)
+    }
+
+    /// The models that may write summaries and that Halo offers on this Mac; nil when their fit is unknown.
+    var summaryChoices: [ModelSpec]? {
+        guard let memory = probes.memoryBytes else { return nil }
+        // Such a Mac has no budget, and no model that passed was made for it.
+        if HardwareModelTiers.recommend(memoryBytes: memory).tier == .essentials { return [] }
+        guard let catalog, let budgetBytes else { return nil }
+        return catalog.entries.filter {
+            Self.summaryVerdicts[$0.spec.id] == true
+                && CatalogRanking.isOffered($0, memoryBytes: memory, budgetBytes: budgetBytes)
+        }.map(\.spec)
     }
 
     private enum AskReadiness: Sendable { case pending, ready, checkFailed, unavailable }

@@ -35,6 +35,8 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public var autoStopSilence: Bool
     public var consentReminder: Bool
     public var summarizes: Bool
+    /// What the summaries switch needs, when this Mac writes none now.
+    public var summaryNote: String?
     public var template: String
     public var templates: [MeetingSummaryViewState.Template]
     public var meetingAudio: Permission
@@ -43,10 +45,12 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
 
     public init(
         askWhenCallStarts: Bool, autoStopSilence: Bool, consentReminder: Bool, summarizes: Bool = true,
+        summaryNote: String? = nil,
         template: String = "general", templates: [MeetingSummaryViewState.Template] = [], meetingAudio: Permission,
         calendar: Permission, models: [MeetingModelRow]
     ) {
         self.summarizes = summarizes
+        self.summaryNote = summaryNote
         self.template = template
         self.templates = templates
         self.askWhenCallStarts = askWhenCallStarts
@@ -163,7 +167,7 @@ public struct MeetingsSettingsView: View {
             Section {
                 Toggle(isOn: binding(state.summarizes, actions.setSummarizes)) {
                     Text(S.summarizesTitle)
-                    Text(S.summarizesFooter)
+                    Text(state.summaryNote ?? S.summarizesFooter)
                 }
                 Picker(S.templateTitle, selection: binding(state.template, actions.setTemplate)) {
                     ForEach(state.templates) { Text($0.title).tag($0.id) }

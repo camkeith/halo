@@ -789,6 +789,9 @@
             ("meeting-summary-memory", { MeetingSummaryFixtures.window(.memory) }),
             ("meeting-summary-no-model", { MeetingSummaryFixtures.window(.missing) }),
             ("meeting-summary-8gb", { MeetingSummaryFixtures.window(.missingSmall) }),
+            ("meeting-summary-model-inaccurate", { MeetingSummaryFixtures.window(.inaccurate) }),
+            ("meeting-summary-model-untested", { MeetingSummaryFixtures.window(.untested) }),
+            ("meeting-summary-model-inaccurate-written", { MeetingSummaryFixtures.window(.inaccurateWritten) }),
             ("meeting-summary-too-short", { MeetingSummaryFixtures.window(.short) }),
             ("meeting-summary-unsupported", { MeetingSummaryFixtures.window(.unsupported) }),
             ("meeting-action-items", { MeetingSummaryFixtures.actionItems() }),
@@ -803,6 +806,23 @@
             ("settings-meetings", { S.meetingsWindow(installed: false) }),
             ("settings-meetings-installed", { S.meetingsWindow(installed: true) }),
             ("settings-meetings-top", { S.meetingsWindow(installed: false, atTop: true) }),
+            (
+                "settings-meetings-summary-model",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(
+                            model: .unsuitable(ModelRegistry.qwen35_4B), choices: [ModelRegistry.qwen35_9B]))
+                }
+            ),
+            (
+                "settings-meetings-summary-memory",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(model: .missing, choices: []))
+                }
+            ),
             ("settings-privacy-meetings", { S.privacyMeetingsWindow(shortening: false) }),
             ("settings-privacy-meetings-shorten", { S.privacyMeetingsWindow(shortening: true) }),
             // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,

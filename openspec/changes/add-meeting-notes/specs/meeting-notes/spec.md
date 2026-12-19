@@ -52,6 +52,10 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** the language model cannot load because too little memory is free
 - **THEN** the page says that Halo waits for free memory, the summary is written once there is enough, it can be cancelled meanwhile, and other meetings stay queued
 
+#### Scenario: The main model has not passed the test for summaries
+- **WHEN** a final transcript is written, Halo opens or the main model changes while a summary waits, and the main model is not one that passed
+- **THEN** no summary is queued, written or recorded as failed, the page says why and names the models that passed and fit this Mac, or says that summaries need a Mac with more memory when none fits, and stored summaries stay readable and editable
+
 #### Scenario: A section without lines
 - **WHEN** a summary has no decisions or no action items to show
 - **THEN** the page and the export leave that section out and do not claim that there were none, and a summary without any line says so in one sentence

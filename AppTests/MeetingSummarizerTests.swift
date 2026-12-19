@@ -31,7 +31,7 @@ import Testing
         let service: FakeSummaryService
         let settings: MeetingSettings
         let defaults: UserDefaults
-        var model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_4B)
+        var model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_9B)
         let recording: Recording
         private(set) var summarizer: MeetingSummarizer!
         /// Runs at every pause, with its length.
@@ -86,7 +86,7 @@ import Testing
         #expect(summary.lines.first { $0.kind == .action }?.owner == "Me" && summary.droppedLines == 1)
         #expect(rig.summarizer.activities[id] == nil && rig.summarizer.failures[id] == nil)
         let request = try #require(rig.service.requests.first)
-        #expect(request.role == .notes && request.expectedModelID == ModelRegistry.qwen35_4B.id)
+        #expect(request.role == .notes && request.expectedModelID == ModelRegistry.qwen35_9B.id)
         #expect(rig.service.activations.first?.loadNow == false)
         #expect(rig.service.activations.first?.initiator == .background)
     }
@@ -103,6 +103,75 @@ import Testing
         #expect(rig.summarizer.activities.isEmpty && rig.summarizer.failures.isEmpty)
         rig.summarizer.summarize(id, template: .general)
         #expect(rig.summarizer.failures[id] == .noModel && rig.service.requests.isEmpty)
+    }
+
+    /// A main model that did not pass (D35): nothing is queued, sent or called a failure, also not at launch. Once the
+    /// person picks one that did, the summary is written.
+    @Test func aModelThatDidNotPassWritesNothing() async throws {
+        let rig = try await Rig([.reply(Self.reply)])
+        let id = try await rig.temporary.store.finishedMeeting(at: MeetingSummarizerTests.date, turns: Self.turns)
+        let model = Switch(.unsuitable(ModelRegistry.qwen35_4B))
+        let summarizer = MeetingSummarizer(
+            .init(
+                store: rig.temporary.store, service: rig.service, model: { model.value }, isRecording: { false },
+                settings: rig.settings, now: { MeetingSummarizerTests.date }))
+        let launch = Task { await summarizer.recover() }
+        await summarizer.transcriptWritten(id)
+        summarizer.summarize(id, template: .general)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(summarizer.activities.isEmpty && summarizer.failures.isEmpty)
+        #expect(rig.service.activations.isEmpty && rig.settings.unfinishedSummaries.isEmpty)
+        model.value = .ready(ModelRegistry.qwen35_9B)
+        await launch.value
+        await summarizer.settle()
+
+        // A stored summary stays on the page, whatever the main model is now. Only Summarize Again is off.
+        func page(_ record: MeetingSummaryRecord) -> MeetingSummaryViewState {
+            MeetingSummaryMapping.state(
+                record: record, activity: nil, failure: nil, tooShort: false,
+                machine: .init(
+                    model: .unsuitable(ModelRegistry.qwen35_4B), choices: [ModelRegistry.qwen35_9B],
+                    memoryBytes: 32 << 30, freeBytes: 0), othersName: "Others", defaultTemplate: .general)
+        }
+        let written = page(try #require(try await rig.temporary.store.meetingSummary(meetingID: id)))
+        #expect(written.content?.isEmpty == false && !written.canSummarize)
+        #expect(written.notice?.text == "Qwen3.5-4B isn't accurate enough for meeting summaries.")
+        _ = try await rig.temporary.store.renameOthersSpeaker(id: id, label: "Jon", at: Date())
+        let stale = page(try #require(try await rig.temporary.store.meetingSummary(meetingID: id)))
+        #expect(stale.content != nil && stale.notice?.button == .openModels)
+        #expect(stale.notice?.text == "The transcript or a name changed after this summary was written.")
+        #expect(stale.notice?.detail?.hasPrefix("Qwen3.5-4B isn't accurate enough") == true)
+    }
+
+    @Observable @MainActor final class Switch {
+        var value: MeetingSummaryModel
+        init(_ value: MeetingSummaryModel) { self.value = value }
+    }
+
+    /// The main model changes to one that did not pass while one meeting waits and another is behind it.
+    @Test(arguments: [true, false]) func aWaitingSummaryEndsWhenTheMainModelMayNotWriteIt(
+        recording: Bool
+    ) async throws {
+        let rig = try await Rig([])
+        let model = Switch(recording ? .ready(ModelRegistry.qwen35_9B) : .preparing)
+        let calls = Recording()
+        calls.on = recording
+        let summarizer = MeetingSummarizer(
+            .init(
+                store: rig.temporary.store, service: rig.service, model: { model.value }, isRecording: { calls.on },
+                settings: rig.settings))
+        let first = try await rig.meeting()
+        let second = try await rig.meeting()
+        await summarizer.transcriptWritten(first)
+        summarizer.summarize(second, template: .general)
+        let waiting: MeetingSummarizer.Activity = recording ? .queued : .waitingForModel
+        for await activity in Observations({ summarizer.activities[first] }) where activity == waiting { break }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(summarizer.activities.count == 2)
+        model.value = .unsuitable(ModelRegistry.qwen35_4B)
+        for await count in Observations({ summarizer.activities.count }) where count == 0 { break }
+        #expect(summarizer.failures.isEmpty && rig.settings.unfinishedSummaries.isEmpty)
+        #expect(rig.service.requests.isEmpty)
     }
 
     @Test func aShortMeetingAndAnUnsupportedReplySayWhy() async throws {
@@ -437,19 +506,40 @@ import Testing
     @Test func everyStateHasItsSentence() {
         func state(
             _ activity: MeetingSummarizer.Activity? = nil, _ failure: MeetingSummarizer.Failure? = nil,
-            short: Bool = false, model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_4B), gigabytes: UInt64 = 16,
-            free: Int64 = 0
+            short: Bool = false, model: MeetingSummaryModel = .ready(ModelRegistry.qwen35_9B), gigabytes: UInt64 = 16,
+            free: Int64 = 0, choices: [ModelSpec]? = [ModelRegistry.qwen35_9B, ModelRegistry.qwen4_35BA3B],
+            record: MeetingSummaryRecord? = nil
         ) -> MeetingSummaryViewState {
             MeetingSummaryMapping.state(
-                record: nil, activity: activity, failure: failure, tooShort: short,
-                machine: .init(model: model, memoryBytes: gigabytes << 30, freeBytes: free), othersName: "Others",
-                defaultTemplate: .general)
+                record: record, activity: activity, failure: failure, tooShort: short,
+                machine: .init(model: model, choices: choices, memoryBytes: gigabytes << 30, freeBytes: free),
+                othersName: "Others", defaultTemplate: .general)
         }
         #expect(state().notice?.button == .summarize && state().canSummarize)
         #expect(state(short: true).notice?.text == "Too little was said to summarize.")
         #expect(!state(short: true).canSummarize)
         #expect(state(model: .missing).notice?.button == .openModels)
-        #expect(state(model: .missing, gigabytes: 8).notice?.detail?.contains("8 GB") == true)
+        let models = "Qwen3.5-9B or Qwen4-35B-A3B (4-bit)"
+        #expect(state(model: .missing).notice?.detail?.hasPrefix("Download \(models) once.") == true)
+        let more = MeetingSummaryViewState.Notice(text: "Meeting summaries need a Mac with more memory.")
+        for model in [MeetingSummaryModel.missing, .unsuitable(ModelRegistry.qwen35_4B)] {
+            #expect(state(model: model, choices: []).notice == more && !state(model: model, choices: []).canSummarize)
+        }
+        let failed = state(nil, .interrupted, model: .unsuitable(ModelRegistry.qwen35_4B))
+        let why = MeetingSummaryViewState.Notice(
+            text: "Qwen3.5-4B isn't accurate enough for meeting summaries.",
+            detail: "Choose \(models) in Settings › Models.", button: .openModels)
+        #expect(failed.notice == why && !failed.canSummarize)
+        // Nobody has judged this one.
+        #expect(
+            state(model: .unsuitable(ModelRegistry.qwen36_35BA3B), choices: nil).notice
+                == .init(
+                    text: "Qwen3.6-35B-A3B hasn't passed Halo's test for meeting summaries.", button: .openModels))
+        let dropped = state(.waitingForMemory, model: .unsuitable(ModelRegistry.qwen35_4B))
+        #expect(dropped.progress == nil && dropped.notice == why)
+        #expect(
+            state(short: true, model: .unsuitable(ModelRegistry.qwen35_4B)).notice?.text
+                == "Too little was said to summarize.")
         #expect(state(nil, .unsupported).notice?.button == .tryAgain)
         #expect(state(.pausedForDictation).progress?.text == "Paused while you dictate")
         #expect(state(.writing(part: 2, parts: 5)).progress?.detail == "Part 2 of 5")
