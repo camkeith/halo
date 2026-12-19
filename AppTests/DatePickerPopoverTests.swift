@@ -1540,6 +1540,12 @@ private enum PickerKeyRoute: String {
         try #require(typedLineIsEditing, "Down Arrow must start on the typed line: \(report)")
         if let route {
             try await pressFocusKey(.down, owner: picker, route: route)
+            // AppKit's application queue can hand the synthetic press to the window behind the popover, which ignores
+            // it. Press again, as a person would.
+            for _ in 0..<3 where typedLineIsEditing {
+                try await Task.sleep(for: .seconds(1))
+                if typedLineIsEditing { try await pressFocusKey(.down, owner: picker, route: route) }
+            }
         } else {
             try await press(.down)
         }
