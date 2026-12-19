@@ -199,7 +199,7 @@ public struct MeetingSummaryWriter: Sendable {
         func isCited(_ line: MeetingSummaryReply.Line) -> Bool {
             line.refs.contains { (1...check.turns.count).contains($0) }
         }
-        let raw = written.split(whereSeparator: \.isNewline)
+        let raw = MeetingSummaryReply.objects(in: written)
         let open = lines.filter { !isCited($0) && !($0.kind == .action && check.isEnglish) }.compactMap { line in
             raw.first { MeetingSummaryReply(String($0))?.lines == [line] }
         }

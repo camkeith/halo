@@ -53,6 +53,27 @@ import Testing
         }
     }
 
+    @Test func aLineCanHoldSeveralObjects() throws {
+        let one = #"{"kind":"overview","text":"Use {name} or }, {\"kind\": here","refs":[1]}"#
+        let two = #"{"kind":"topic","heading":"Plan","text":"Ends in {","refs":[2]}"#
+        let three = #"{ "text" : "Send }", "kind" : "action", "refs" : [3] }"#
+        let all = try reply([one, two, three].joined(separator: "\n"))
+        #expect(all.lines.map(\.text) == [#"Use {name} or }, {"kind": here"#, "Ends in {", "Send }"])
+        for joined in [
+            "\(one),\(two),\(three)", "\(one) \(two)\(three)", "[\(one), \(two) , \(three)]",
+            "Notes: \(one),\(two),\n\(three),",
+        ] {
+            #expect(try reply(joined) == all, "\(joined)")
+        }
+        // A broken one costs only itself.
+        let broken = #"{"kind":"decision","text":"Cut "off","refs":[1]}"#
+        #expect(try reply("\(one),\(broken),\(two),\(three)") == all)
+        #expect(try reply(#"\#(one),\#(two),\#(three),{"kind":"decision","text":"Cut off"#) == all)
+        // An object inside another one is no line.
+        let nested = #"{"kind":"overview","text":"A","refs":[1],"more":{"kind":"decision","text":"B","refs":[1]}}"#
+        #expect(try reply(nested).lines.map(\.text) == ["A"])
+    }
+
     /// Speech recognition can repeat one word for minutes, and a model can write any number.
     @Test(arguments: [5, 20, 10_000]) func aRepeatedScaleWordStaysText(count: Int) {
         func run(_ word: String) -> [String] { Array(repeating: word, count: count) }
@@ -469,6 +490,13 @@ import Testing
         #expect(poor.prompts.count == 2)
         #expect(try await write([first, "Sorry."]).lines == poor.lines)
 
+        // Several on one line, in the reply and in the answer.
+        let joined = try await write([
+            whole + "\n" + [7, 9, 11].map { topic($0) }.joined(separator: ","),
+            "[" + [7, 9, 11].map { topic($0, refs: #","refs":[\#($0 + 1)]"#) }.joined(separator: ",") + "]",
+        ])
+        #expect(joined.lines == asked.lines && joined.dropped == 0)
+
         let full = try await write([whole + "\n" + topic(7, refs: #","refs":[8,99]"#)])
         #expect(full.lines.count == 2 && full.prompts.count == 1)
     }
@@ -533,12 +561,15 @@ import Testing
         ("The marble was dropped.", "The rent there is four thousand dollars."),
         ("The marble was dropped.", "After that the price is twenty dollars."),
         ("The marble was dropped.", "Until then the backups run by hand."),
+        ("The marble was dropped.", "Still, the sink stays."), ("The marble was dropped.", "Yet the price rose."),
+        ("The marble was dropped.", "The sink stays for now."), ("The marble was dropped.", "Mostly in Ohio."),
+        ("The marble was dropped.", "Except the interns, who get nothing."),
     ]) func aSentenceThatPointsBackNeedsTheOneBeforeIt(first: String, next: String) {
         #expect(part(first, next) == [.init(before: next), .init(after: first)])
     }
 
     @Test func aSentenceThatStandsAloneNeedsNoOther() {
-        #expect(part("The marble was dropped.", "Italy ships the sink.") == [.init(), .init()])
+        #expect(part("The marble was dropped.", "Italy made the sink.") == [.init(), .init()])
         #expect(part("The marble was dropped.", "There are two sinks.") == [.init(), .init()])
         // Which words point back is known for English only.
         let german = MeetingSummaryReply.Line(
@@ -634,7 +665,7 @@ import Testing
         let turns = long(700)
         let parts = MeetingSummaryWriter.parts(turns).count
         let written = #"""
-            {"kind":"overview","text":"Shipping crates to harbor. The crates ship without delay. Harbor station is covered.","refs":[2]}
+            {"kind":"overview","text":"Shipping crates to harbor. Crates are shipping without delay. Harbor station is covered.","refs":[2]}
             {"kind":"topic","heading":"Crates","text":"Shipping crates to harbor station","refs":[2]}
             """#
         func openings(_ combined: String) async throws -> [String] {
@@ -644,7 +675,7 @@ import Testing
         }
         // The first sentence goes on in the second, which stands alone.
         let lent = try await openings("Sorry.")
-        #expect(lent == ["The crates ship without delay."])
+        #expect(lent == ["Crates are shipping without delay."])
         let combined =
             #"{"kind":"overview","text":"Crates go to the harbor station. A bakery was acquired in Paris.","refs":[1]}"#
         #expect(try await openings(combined) == ["Crates go to the harbor station."])
@@ -679,7 +710,7 @@ import Testing
     }
 
     @Test func anOpeningStaysAtThreeSentences() async throws {
-        let text = (1...5).map { "Topic number \($0) covers shipping crates." }.joined(separator: " ")
+        let text = (1...5).map { "Topic number \($0) is about shipping crates." }.joined(separator: " ")
         let replies = Replies([#"{"kind":"overview","text":"\#(text)","refs":[2,3,4,5,6]}"#])
         let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
             .write(source(long(20)), template: .general)
