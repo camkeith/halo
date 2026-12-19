@@ -619,7 +619,7 @@ final class GatedMeetingStore: MeetingStore {
 
     /// Polls an async condition every 5 ms for up to 5 s.
     func until(_ condition: () async -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(5))

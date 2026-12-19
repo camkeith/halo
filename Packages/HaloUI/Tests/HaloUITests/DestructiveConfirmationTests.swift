@@ -43,7 +43,7 @@ import Testing
         let window = host(counts)
         defer { window.close() }
         try press("\u{1B}", keyCode: 53, in: window)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while counts.cancelled == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         #expect(counts.cancelled == 1)
         try press("\u{1B}", keyCode: 53, in: window)

@@ -176,7 +176,7 @@ import Testing
         clock.advance(by: .seconds(1))
         try await waitUntil { view.submittedFrames > 0 }
         try #require(view.submittedFrames > 0)
-        try await waitUntil(timeout: .seconds(10)) { view.presentedFrames > 0 && view.viewport != nil }
+        try await waitUntil(timeout: waitLimit(.seconds(10))) { view.presentedFrames > 0 && view.viewport != nil }
         try await receipt.value
         let first = view.presentedFrames
         let seedPoint = try #require(view.viewport?.point(at: 0))
@@ -189,7 +189,7 @@ import Testing
         #expect(view.surface === surface)
         #expect(view.selectionIndex == 0)
         view.update(selectedID: nil)
-        try await waitUntil(timeout: .seconds(10)) { view.presentedFrames > first && view.viewport != nil }
+        try await waitUntil(timeout: waitLimit(.seconds(10))) { view.presentedFrames > first && view.viewport != nil }
         #expect(surface.superlayer === view.layer)
         let viewport = try #require(view.viewport)
         #expect(viewport.point(at: 0) != seedPoint)

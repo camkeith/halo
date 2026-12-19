@@ -66,7 +66,7 @@
             do {
                 try await load.prepare()
                 try await load.start(meter: VaultG0Meter(start: .now))
-                let deadline = ContinuousClock.now + .seconds(5)
+                let deadline = ContinuousClock.now + waitLimit(.seconds(5))
                 var imported = false
                 while ContinuousClock.now < deadline {
                     if try await load.store.vaultImportStatuses().contains(where: {

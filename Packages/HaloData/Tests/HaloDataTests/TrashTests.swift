@@ -265,12 +265,12 @@ import Testing
                 try await store.emptyTrash()
                 await finished.set()
             }
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(5))
             while await !finished.value, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(20))
             }
             guard await finished.value else {
-                Issue.record("emptyTrash did not return within 5 s")
+                Issue.record("emptyTrash did not return in time")
                 return
             }
             try await work.value

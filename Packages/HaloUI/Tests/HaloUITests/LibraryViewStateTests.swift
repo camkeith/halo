@@ -74,7 +74,9 @@ import Testing
     @Test func shippingSidebarAndEmptyCopy() {
         #expect(
             LibrarySectionRegistry.shipping.visibleSections.map(\.title) == [
-                "Home", "Calendar", "Ask", "Notes", "Meetings", "Dictations", "Folders", "Tags", "Trash",
+                "Home", "Calendar", "Ask", "Notes", "Meetings", "Dictations", "People", "Graph", "Inbox", "Folders",
+                "Tags",
+                "Trash", "Sources",
             ])
         let copies: [(LibrarySection, String, String)] = [
             (.home, "Nothing here yet", "Notes, meetings and dictations you make or record on this Mac appear here."),

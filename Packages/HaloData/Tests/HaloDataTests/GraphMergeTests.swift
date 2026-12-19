@@ -1,0 +1,513 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+@Suite struct GraphMergeTests {
+    private func day(_ value: TimeInterval) -> GraphRelationshipBound {
+        GraphRelationshipBound(
+            instant: Date(timeIntervalSince1970: 1_700_006_400 + value * 86_400), zone: "UTC", precision: .day)
+    }
+
+    @Test func mergeMovesNamesWorkplacesAndEvidenceAndUndoesAsOne() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let other = try await f.store.createGraphIdentity(kind: .person, displayName: "Jonathan Rivera", at: f.start)
+            .identity
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        _ = try await f.store.confirmGraphAlias("JR", for: other, at: f.start)
+        _ = try await f.store.createWorksAt(person: other, company: acme, start: day(0), at: f.start)
+        let one = try await f.store.createNote(title: "One", body: "Jon Rivera", at: f.start)
+        let two = try await f.store.createNote(title: "Two", body: "Jonathan Rivera", at: f.start)
+        try await f.index()
+
+        let set = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+        try await f.index()
+        #expect(try await f.store.ownerGraphDirectory(kind: .person).entries == [jon])
+        #expect(try await f.store.trashedGraphIdentities().isEmpty)
+        #expect(try await f.linked(to: jon.id) == ["note:\(one)", "note:\(two)"])
+        #expect(
+            try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).map(\.spelling)
+                == ["Jonathan Rivera", "JR"].sorted { GraphResolver.nameKey($0) < GraphResolver.nameKey($1) })
+        let works = try await f.store.graphNeighbors(
+            .init(nodeID: jon.id, scope: f.scope, time: .during(nil), predicates: [.worksAt]))
+        #expect(works.neighbors.map(\.target.id) == [acme.id])
+        let merged = try await f.store.mergedGraphIdentities(into: jon.id)
+        #expect(merged.map(\.displayName) == ["Jonathan Rivera"])
+
+        let undone = try await f.store.undoChangeSet(id: set, at: f.start)
+        try await f.index()
+        #expect(undone.keptFields.isEmpty)
+        #expect(Set(try await f.store.ownerGraphDirectory(kind: .person).entries.map(\.id)) == [jon.id, other.id])
+        #expect(try await f.linked(to: jon.id) == ["note:\(one)"])
+        #expect(try await f.linked(to: other.id) == ["note:\(two)"])
+        #expect(try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).isEmpty)
+
+        // Redo, then take the record out from the page.
+        _ = try await f.store.undoChangeSet(id: try #require(undone.recordedChangeSetID), at: f.start)
+        #expect(try await f.store.mergedGraphIdentities(into: jon.id).count == 1)
+        _ = try await f.store.separateGraphIdentity(other.id, from: jon, at: f.start)
+        #expect(try await f.store.mergedGraphIdentities(into: jon.id).isEmpty)
+        #expect(try await f.store.ownerGraphDirectory(kind: .person).entries.count == 2)
+    }
+
+    @Test func forgettingTheSurvivorErasesItsMergedRecords() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Quillfeather", at: f.start)
+            .identity
+        let other = try await f.store.createGraphIdentity(kind: .person, displayName: "J Quillfeather", at: f.start)
+            .identity
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        _ = try await f.store.createWorksAt(person: other, company: acme, start: day(0), at: f.start)
+        let set = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+        try await f.store.forgetGraphIdentity(id: jon.id, expectedRevision: jon.revision, at: f.start)
+        #expect(try await f.leftover("Quillfeather") == nil)
+        #expect(try await f.leftover(String(jon.id.dropFirst("entity:".count))) == nil)
+        #expect(try await f.leftover(String(other.id.dropFirst("entity:".count))) == nil)
+        #expect(try await f.store.ownerGraphDirectory(kind: .company).entries == [acme])
+        #expect(try await f.store.undoChangeSet(id: set, at: f.start).state == .tombstone)
+    }
+
+    /// Names, aliases, an Inbox answer, links, a merge and Undo history: none of it is left in a table or in a page
+    /// of the file, freed pages included.
+    @Test func forgetLeavesNothingInTheFile() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let same = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let other = try await f.store.createGraphIdentity(kind: .person, displayName: "J Quillfeather", at: f.start)
+            .identity
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        _ = try await f.store.confirmGraphAlias("Quillfeather JR", for: jon, at: f.start)
+        _ = try await f.store.createWorksAt(person: jon, company: acme, start: day(0), at: f.start)
+        let note = try await f.store.createNote(title: "Plan", body: "Jon Rivera called.", at: f.start)
+        try await f.index()
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: jon, scope: f.scope, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: jon.id) == ["note:\(note)"])
+        _ = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+
+        try await f.store.forgetGraphIdentity(id: jon.id, expectedRevision: jon.revision, at: f.start)
+        let pages = try await decryptedPages(f.store)
+        for token in ["Quillfeather", jon.id, other.id].map({ $0.replacingOccurrences(of: "entity:", with: "") }) {
+            #expect(try await f.leftover(token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages))
+        }
+        // The note and the other Jon Rivera stay.
+        #expect(try await f.store.ownerGraphIdentity(id: same.id) == same)
+        #expect(try await f.leftover("Jon Rivera called.") != nil)
+    }
+
+    @Test func forgettingAfterASeparationKeepsTheOtherPerson() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let other = try await f.store.createGraphIdentity(kind: .person, displayName: "Cameron Rivera", at: f.start)
+            .identity
+        _ = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+        _ = try await f.store.separateGraphIdentity(other.id, from: jon, at: f.start)
+        try await f.store.forgetGraphIdentity(id: jon.id, expectedRevision: jon.revision, at: f.start)
+        #expect(try await f.store.ownerGraphDirectory(kind: .person).entries.map(\.displayName) == ["Cameron Rivera"])
+    }
+
+    enum Ending: CaseIterable { case undo, separate, redoneThenUndone }
+
+    /// The names and workplaces a merge copied are switched off when it ends. Erasing the record erases them too.
+    @Test(arguments: Ending.allCases, [false, true])
+    func erasingAPersonWhoseMergeEndedLeavesNoNameBehind(ending: Ending, throughTrash: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let other = try await f.store.createGraphIdentity(
+            kind: .person, displayName: "Cameron Quillfeather", at: f.start
+        )
+        .identity
+        let same = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Park", at: f.start).identity
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        _ = try await f.store.confirmGraphAlias("JR", for: jon, at: f.start)
+        for person in [other, same] { _ = try await f.store.confirmGraphAlias("Zebrawood", for: person, at: f.start) }
+        _ = try await f.store.createWorksAt(person: other, company: acme, start: day(0), at: f.start)
+        let note = try await f.store.createNote(title: "Plan", body: "Ask Zebrawood.", at: f.start)
+        try await f.index()
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: other, scope: f.scope, at: f.start)
+
+        let set = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+        if ending == .separate {
+            _ = try await f.store.separateGraphIdentity(other.id, from: jon, at: f.start)
+        } else {
+            let undone = try await f.store.undoChangeSet(id: set, at: f.start)
+            if ending == .redoneThenUndone {
+                let redone = try await f.store.undoChangeSet(
+                    id: try #require(undone.recordedChangeSetID), at: f.start)
+                _ = try await f.store.undoChangeSet(id: try #require(redone.recordedChangeSetID), at: f.start)
+            }
+        }
+        let now = try #require(try await f.store.ownerGraphIdentity(id: other.id))
+        if throughTrash {
+            _ = try await f.store.trashGraphIdentity(id: now.id, expectedRevision: now.revision, at: f.start)
+            try await f.store.runRetention(at: f.start.addingTimeInterval(31 * 86_400))
+        } else {
+            try await f.store.forgetGraphIdentity(id: now.id, expectedRevision: now.revision, at: f.start)
+        }
+        #expect(try await f.leftover("Quillfeather") == nil)
+        #expect(try await f.leftover(String(other.id.dropFirst("entity:".count))) == nil)
+        // Jon Park still has that other name. Nothing of it stays on Jon Rivera, who keeps their own.
+        let left = try await f.store.read { db in
+            try [
+                "SELECT COUNT(*) FROM graph_alias_revision a JOIN entity e ON e.id=a.entity_id WHERE e.node_key=?",
+                "SELECT COUNT(*) FROM graph_name_choice c JOIN entity e ON e.id=c.entity_id WHERE e.node_key=?",
+                "SELECT COUNT(*) FROM edge WHERE src_key=? AND type='WORKS_AT'",
+                "SELECT COUNT(*) FROM change_field WHERE after_value LIKE '%'||?||'%' AND object_kind='graph_relationship'",
+            ].map { try Int.fetchOne(db, sql: $0, arguments: [jon.id]) }
+        }
+        #expect(left == [1, 0, 0, 0])
+        #expect(
+            try await f.store.graphAliases(for: [jon.id, same.id], scope: f.scope, time: .during(nil))
+                .map(\.spelling).sorted() == ["JR", "Zebrawood"])
+        try await f.index()
+        #expect(try await f.linked(to: same.id) == [])
+        #expect(try await f.leftover("Ask Zebrawood.") != nil, "\(note)")
+    }
+
+    /// Undoing a Separate merges again, under a new change. The older Undo of that merge has to end it all the same,
+    /// so each Undo and Redo, newest first as the window does it, takes exactly one step.
+    @Test func undoAndRedoStepThroughASeparateInOrder() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func person(_ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+        }
+        let pat = try await person("Pat Quillfeather")
+        let bea = try await person("Bea Park")
+        let cat = try await person("Cat Rivera")
+        func state() async throws -> [String] {
+            var rows: [String] = []
+            for person in [pat, bea, cat] {
+                guard try await f.store.ownerGraphIdentity(id: person.id) != nil else { continue }
+                let names = try await f.store.graphAliases(for: [person.id], scope: f.scope, time: .during(nil))
+                rows.append("\(person.displayName): \(names.map(\.spelling).sorted())")
+            }
+            return rows
+        }
+        let apart = ["Pat Quillfeather: []", "Bea Park: []", "Cat Rivera: []"]
+        let first = ["Bea Park: [\"Pat Quillfeather\"]", "Cat Rivera: []"]
+        let both = ["Cat Rivera: [\"Bea Park\", \"Pat Quillfeather\"]"]
+
+        var undos = [try await f.store.mergeGraphIdentity(pat, into: bea, at: f.start)]
+        undos.append(try await f.store.mergeGraphIdentity(bea, into: cat, at: f.start))
+        #expect(try await state() == both)
+        undos.append(try await f.store.separateGraphIdentity(bea.id, from: cat, at: f.start))
+        #expect(try await state() == first)
+
+        for _ in 0..<2 {
+            var redos: [String] = []
+            for expected in [both, first, apart] {
+                let set = undos.removeLast()
+                let result = try await f.store.undoChangeSet(id: set, at: f.start)
+                redos.append(try #require(result.recordedChangeSetID))
+                #expect(try await state() == expected)
+            }
+            for expected in [first, both, first] {
+                let set = redos.removeLast()
+                let result = try await f.store.undoChangeSet(id: set, at: f.start)
+                undos.append(try #require(result.recordedChangeSetID))
+                #expect(try await state() == expected)
+            }
+        }
+        for set in undos.reversed() { _ = try await f.store.undoChangeSet(id: set, at: f.start) }
+        let now = try #require(try await f.store.ownerGraphIdentity(id: pat.id))
+        try await f.store.forgetGraphIdentity(id: pat.id, expectedRevision: now.revision, at: f.start)
+        #expect(try await f.leftover("Quillfeather") == nil)
+    }
+
+    enum Brought: CaseIterable { case name, workplace }
+
+    /// What a merge brought is removed by hand, so the Separate cannot take it back. Undo of the removal brings it
+    /// back, and then it must still end with the merge, by Undo or by a second Separate.
+    @Test(arguments: Brought.allCases, [false, true])
+    func whatAMergeBroughtEndsWithItAfterARemovalIsUndone(_ brought: Brought, bySeparate: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func person(_ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+        }
+        let pat = try await person("Pat Quillfeather")
+        let jon = try await person("Jon Rivera")
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        _ = try await f.store.createWorksAt(person: pat, company: acme, start: day(0), at: f.start)
+        let note = try await f.store.createNote(title: "Plan", body: "Ask Pat Quillfeather.", at: f.start)
+        func jobs(_ person: GraphOwnerIdentity) async throws -> [GraphNeighbor] {
+            try await f.store.graphNeighbors(
+                .init(nodeID: person.id, scope: f.scope, time: .during(nil), includeMentions: true)
+            ).neighbors.filter { $0.predicate == .worksAt && $0.status == .accepted }
+        }
+        func names() async throws -> [String] {
+            try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).map(\.spelling)
+        }
+        func undo(_ set: String) async throws -> String {
+            try #require(try await f.store.undoChangeSet(id: set, at: f.start).recordedChangeSetID)
+        }
+
+        let merge = try await f.store.mergeGraphIdentity(pat, into: jon, at: f.start)
+        let removal: String
+        switch brought {
+        case .name:
+            let alias = try #require(
+                try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).first)
+            removal = try await f.store.removeGraphAlias(alias, from: jon, at: f.start)
+        case .workplace:
+            let proof = try #require(try await jobs(jon).first).evidenceID
+            let target = try #require(
+                try await f.store.workplaceTarget(
+                    evidenceID: proof, scope: f.scope, time: .during(nil), action: .remove))
+            removal = try await f.store.removeWorksAt(target, at: f.start).changeSetID
+        }
+        let separate = try await f.store.separateGraphIdentity(pat.id, from: jon, at: f.start)
+        _ = try await undo(separate)
+        _ = try await undo(removal)
+        #expect(try await names() == ["Pat Quillfeather"])
+        #expect(try await jobs(jon).count == 1)
+
+        let end =
+            bySeparate
+            ? try await f.store.separateGraphIdentity(pat.id, from: jon, at: f.start) : try await undo(merge)
+        #expect(try await names().isEmpty)
+        #expect(try await jobs(jon).isEmpty)
+        #expect(try await jobs(pat).count == 1)
+        // Redo, or Undo of the Separate, brings all of it once, and taking that back leaves nothing either.
+        let again = try await undo(end)
+        #expect(try await names() == ["Pat Quillfeather"])
+        #expect(try await jobs(jon).count == 1)
+        _ = try await undo(again)
+        try await f.index()
+        #expect(try await f.linked(to: pat.id) == ["note:\(note)"])
+
+        let now = try #require(try await f.store.ownerGraphIdentity(id: pat.id))
+        try await f.store.forgetGraphIdentity(id: pat.id, expectedRevision: now.revision, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: jon.id).isEmpty)
+        #expect(try await jobs(jon).isEmpty)
+        #expect(try await names().isEmpty)
+    }
+
+    /// The same name given by hand belongs to the other person, so it stays when the merge ends.
+    @Test func aNameGivenByHandOutlivesTheMerge() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let pat = try await f.store.createGraphIdentity(kind: .person, displayName: "Pat Ortiz", at: f.start).identity
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        _ = try await f.store.mergeGraphIdentity(pat, into: jon, at: f.start)
+        let alias = try #require(
+            try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).first)
+        _ = try await f.store.removeGraphAlias(alias, from: jon, at: f.start)
+        _ = try await f.store.confirmGraphAlias("Pat Ortiz", for: jon, at: f.start)
+        _ = try await f.store.separateGraphIdentity(pat.id, from: jon, at: f.start)
+        let names = try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).map(\.spelling)
+        #expect(names == ["Pat Ortiz"])
+    }
+
+    /// Undo in another window can leave a newer merge open with someone else. Separate ends the one it is asked about.
+    @Test func separateEndsTheMergeIntoThisRecord() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func person(_ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+        }
+        let pat = try await person("Pat Ortiz")
+        let jon = try await person("Jon Rivera")
+        let cameron = try await person("Cameron Park")
+        _ = try await f.store.mergeGraphIdentity(pat, into: jon, at: f.start)
+        let separate = try await f.store.separateGraphIdentity(pat.id, from: jon, at: f.start)
+        let now = try #require(try await f.store.ownerGraphIdentity(id: pat.id))
+        _ = try await f.store.mergeGraphIdentity(now, into: cameron, at: f.start)
+        _ = try await f.store.undoChangeSet(id: separate, at: f.start)
+
+        _ = try await f.store.separateGraphIdentity(pat.id, from: cameron, at: f.start)
+        #expect(try await f.store.ownerGraphIdentity(id: pat.id) == now)
+        #expect(try await f.store.mergedGraphIdentities(into: cameron.id).isEmpty)
+        #expect(
+            try await f.store.graphAliases(for: [cameron.id], scope: f.scope, time: .during(nil)).isEmpty)
+    }
+
+    /// Forgetting a company erases the copied workplace. The people can still come apart.
+    @Test(arguments: [false, true]) func aMergeEndsAfterACompanyItCarriedIsForgotten(bySeparate: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let pat = try await f.store.createGraphIdentity(kind: .person, displayName: "Pat Ortiz", at: f.start).identity
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        _ = try await f.store.createWorksAt(person: pat, company: acme, start: day(0), at: f.start)
+        let merge = try await f.store.mergeGraphIdentity(pat, into: jon, at: f.start)
+        try await f.store.forgetGraphIdentity(id: acme.id, expectedRevision: acme.revision, at: f.start)
+
+        func names() async throws -> [String] {
+            try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).map(\.spelling)
+        }
+        let end =
+            bySeparate
+            ? try await f.store.separateGraphIdentity(pat.id, from: jon, at: f.start)
+            : try #require(try await f.store.undoChangeSet(id: merge, at: f.start).recordedChangeSetID)
+        #expect(try await f.store.ownerGraphIdentity(id: pat.id) == pat)
+        #expect(try await names().isEmpty)
+        _ = try await f.store.undoChangeSet(id: end, at: f.start)
+        #expect(try await f.store.mergedGraphIdentities(into: jon.id).map(\.id) == [pat.id])
+        #expect(try await names() == ["Pat Ortiz"])
+    }
+
+    /// The name went on to a third record through a second merge. It is followed there too.
+    @Test func erasingAPersonFollowsTheirNameThroughASecondMerge() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func person(_ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+        }
+        let other = try await person("Cameron Quillfeather")
+        let jon = try await person("Jon Rivera")
+        let park = try await person("Jon Park")
+        let first = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+        let second = try await f.store.mergeGraphIdentity(jon, into: park, at: f.start)
+        for set in [second, first] { _ = try await f.store.undoChangeSet(id: set, at: f.start) }
+        let now = try #require(try await f.store.ownerGraphIdentity(id: other.id))
+        try await f.store.forgetGraphIdentity(id: now.id, expectedRevision: now.revision, at: f.start)
+        #expect(try await f.leftover("Quillfeather") == nil)
+        #expect(
+            Set(try await f.store.ownerGraphDirectory(kind: .person).entries.map(\.displayName))
+                == ["Jon Rivera", "Jon Park"])
+    }
+
+    /// A name the owner gave the survivor themselves stays, and so does one a merge still in effect brought.
+    @Test func erasingAPersonKeepsTheNamesOthersHoldNow() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func person(_ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+        }
+        let jon = try await person("Jon Rivera")
+        let other = try await person("Cameron Ortiz")
+        let third = try await person("Cameron Ortiz")
+        let park = try await person("Jon Park")
+        let set = try await f.store.mergeGraphIdentity(other, into: jon, at: f.start)
+        _ = try await f.store.undoChangeSet(id: set, at: f.start)
+        _ = try await f.store.confirmGraphAlias("Cameron Ortiz", for: jon, at: f.start)
+        _ = try await f.store.mergeGraphIdentity(third, into: park, at: f.start)
+        let carried = try #require(
+            try await f.store.graphAliases(for: [park.id], scope: f.scope, time: .during(nil)).first)
+        _ = try await f.store.removeGraphAlias(carried, from: park, at: f.start)
+
+        let now = try #require(try await f.store.ownerGraphIdentity(id: other.id))
+        try await f.store.forgetGraphIdentity(id: now.id, expectedRevision: now.revision, at: f.start)
+        #expect(
+            try await f.store.graphAliases(for: [jon.id], scope: f.scope, time: .during(nil)).map(\.spelling)
+                == ["Cameron Ortiz"])
+        _ = try await f.store.separateGraphIdentity(third.id, from: park, at: f.start)
+        #expect(
+            Set(try await f.store.ownerGraphDirectory(kind: .person).entries.map(\.id)) == [jon.id, third.id, park.id])
+    }
+
+    @Test func mergeNeedsTwoCurrentRecordsOfOneKind() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let jon = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let acme = try await f.store.createGraphIdentity(kind: .company, displayName: "Acme", at: f.start).identity
+        await #expect(throws: StoreError.conflict) {
+            try await f.store.mergeGraphIdentity(acme, into: jon, at: f.start)
+        }
+        await #expect(throws: StoreError.conflict) {
+            try await f.store.mergeGraphIdentity(jon, into: jon, at: f.start)
+        }
+    }
+
+    @Test func answersFollowAMergedPerson() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let a = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let b = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let c = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start).identity
+        let note = try await f.store.createNote(title: "Plan", body: "Jon Rivera", at: f.start)
+        try await f.index()
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: b, scope: f.scope, at: f.start)
+        let set = try await f.store.mergeGraphIdentity(b, into: a, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: a.id) == ["note:\(note)"])
+        #expect(try await f.linked(to: c.id).isEmpty)
+        _ = try await f.store.undoChangeSet(id: set, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: b.id) == ["note:\(note)"])
+        #expect(try await f.linked(to: a.id).isEmpty)
+    }
+
+    /// An answer given by hand stays when the merge ends, although an earlier merge had brought the same one.
+    @Test(arguments: [false, true]) func anAnswerGivenByHandOutlivesTheMerge(bySeparate: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let (people, note) = try await undoneAnswerAndMerge(f, ["Alex Kim", "Alex Jones"])
+        let (kim, jones) = (people[0], people[1])
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: jones, scope: f.scope, at: f.start)
+
+        let merge = try await f.store.mergeGraphIdentity(kim, into: jones, at: f.start)
+        if bySeparate {
+            _ = try await f.store.separateGraphIdentity(kim.id, from: jones, at: f.start)
+        } else {
+            _ = try await f.store.undoChangeSet(id: merge, at: f.start)
+        }
+        try await f.index()
+        #expect(try await f.linked(to: jones.id) == ["note:\(note)"])
+        #expect(try await f.linked(to: kim.id).isEmpty)
+    }
+
+    /// So does an answer that came with someone who is still merged.
+    @Test(arguments: [false, true]) func anAnswerAnotherMergeBroughtStays(bySeparate: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let (people, note) = try await undoneAnswerAndMerge(f, ["Alex Kim", "Alex Jones", "Alex Lane"])
+        let (kim, jones, lane) = (people[0], people[1], people[2])
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: lane, scope: f.scope, at: f.start)
+        let standing = try await f.store.mergeGraphIdentity(lane, into: jones, at: f.start)
+
+        let merge = try await f.store.mergeGraphIdentity(kim, into: jones, at: f.start)
+        if bySeparate {
+            _ = try await f.store.separateGraphIdentity(kim.id, from: jones, at: f.start)
+        } else {
+            _ = try await f.store.undoChangeSet(id: merge, at: f.start)
+        }
+        try await f.index()
+        #expect(try await f.linked(to: jones.id) == ["note:\(note)"])
+
+        // The answer still goes back with the merge that brought it.
+        _ = try await f.store.undoChangeSet(id: standing, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: lane.id) == ["note:\(note)"])
+        #expect(try await f.linked(to: jones.id).isEmpty)
+    }
+
+    /// People who share the name Alex, and a note that says it. The first was the answer and was merged into the second;
+    /// both were undone, so the note is a question again.
+    private func undoneAnswerAndMerge(_ f: GraphNameFixture, _ names: [String]) async throws
+        -> (people: [GraphOwnerIdentity], note: String)
+    {
+        var people: [GraphOwnerIdentity] = []
+        for name in names {
+            let person = try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+            _ = try await f.store.confirmGraphAlias("Alex", for: person, at: f.start)
+            people.append(person)
+        }
+        let note = try await f.store.createNote(title: "Plan", body: "Alex sent it.", at: f.start)
+        try await f.index()
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        let answer = try await f.store.answerGraphInboxItem(item, with: people[0], scope: f.scope, at: f.start)
+        let merge = try await f.store.mergeGraphIdentity(people[0], into: people[1], at: f.start)
+        _ = try await f.store.undoChangeSet(id: merge, at: f.start)
+        _ = try await f.store.undoChangeSet(id: answer, at: f.start)
+        try await f.index()
+        return (people, note)
+    }
+}

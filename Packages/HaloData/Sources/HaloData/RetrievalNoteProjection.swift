@@ -90,13 +90,13 @@ struct RetrievalNoteProjection: Sendable {
 
     static func source(_ db: Database, noteID: String, versionID: String) throws -> Row? {
         try Row.fetchOne(
-            db,
-            sql: """
-                SELECT note_version.created_at, n.current_version_id, n.retrieval_revision
-                FROM note_version JOIN note n ON n.id = note_version.note_id
-                WHERE note_version.id = ? AND n.id = ? AND n.trashed_at IS NULL AND n.is_template = 0
-                  AND (n.current_version_id = note_version.id OR \(NoteHistory.visibleVersionSQL))
-                """,
+            db.cachedStatement(
+                sql: """
+                    SELECT note_version.created_at, n.current_version_id, n.retrieval_revision
+                    FROM note_version JOIN note n ON n.id = note_version.note_id
+                    WHERE note_version.id = +? AND n.id = +? AND n.trashed_at IS NULL AND n.is_template = 0
+                      AND (n.current_version_id = note_version.id OR \(NoteHistory.visibleVersionSQL))
+                    """),
             arguments: [versionID, noteID])
     }
 }

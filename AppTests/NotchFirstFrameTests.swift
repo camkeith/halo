@@ -262,10 +262,10 @@ import Testing
         if reduceMotion {
             #expect(canvas.content.hull.hull.animation(forKey: "path") == nil)
         } else {
-            try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.content.hull.hull.path != path }
+            try await waitUntil(timeout: waitLimit(.seconds(2))) { canvas.content.hull.hull.path != path }
             #expect(canvas.lastTarget == NotchLayout.target(.rest, metrics: metrics))
         }
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { !canvas.isShown && canvas.sensorActive }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { !canvas.isShown && canvas.sensorActive }
     }
 
     @Test func closingMidOpenToCaptureKeepsTheFadeLeadAndSpringMomentum() async throws {
@@ -300,7 +300,7 @@ import Testing
         let reversalFrame = 7
         clock.offset = Double(reversalFrame) / 120
         let compact = NotchLayout.target(.compactCapture(hovered: false), metrics: metrics)
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.lastTarget == compact }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { canvas.lastTarget == compact }
         let closing = try #require(hull.animation(forKey: "path") as? CAKeyframeAnimation)
         let closingPaths = try #require(closing.values as? [CGPath])
         try #require(openingPaths.count > reversalFrame && closingPaths.count > 1)
@@ -341,7 +341,7 @@ import Testing
         let first = try bodyBrightness()
         #expect(first.controls == 0, "newly inserted controls must start transparent")
         #expect(first.meta == 0, "newly inserted detail must start transparent")
-        try await waitUntil(timeout: timingBudget(.seconds(2))) {
+        try await waitUntil(timeout: waitLimit(.seconds(2))) {
             let sample = try bodyBrightness()
             return sample.controls > 80 && sample.meta > 80
         }
@@ -349,7 +349,7 @@ import Testing
         host.pointer(.leftDown, NotchPointer(location: outside, buttons: 1))
         let closing = try bodyBrightness()
         #expect(closing.controls > 0 && closing.meta > 0, "closing must fade drawn content, not remove it")
-        try await waitUntil(timeout: timingBudget(.seconds(2))) {
+        try await waitUntil(timeout: waitLimit(.seconds(2))) {
             let sample = try bodyBrightness()
             return sample.controls == 0 && sample.meta == 0
         }
@@ -442,7 +442,7 @@ import Testing
             rig.pointer.location = rig.global(x: 0, y: y)
             rig.host.membraneSample(NotchPointer(location: rig.global(x: 0, y: y), buttons: 0))
         }
-        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.membraneDrawn }
+        try await waitUntil(timeout: waitLimit(.seconds(2))) { rig.host.membraneDrawn }
         let readsBefore = reads.load(ordering: .sequentiallyConsistent)
         let approachChanges = rig.canvas.approachChanges
         var atWings: (reads: Int, approachChanges: Int)?

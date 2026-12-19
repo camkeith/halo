@@ -49,13 +49,13 @@ extension GraphViewProjectionPage {
         // Limit the indexed proof scan before joining and checking eligibility. Filtering first
         // could scan the whole table on a single read when the scope is narrow.
         let candidates = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT proof.id AS evidence_id,e.id,e.src_key,e.dst_key,e.layer,e.type,e.status,e.scope_key
-                FROM (
-                    SELECT id,edge_id FROM edge_evidence WHERE id>? ORDER BY id LIMIT ?
-                ) proof JOIN edge e ON e.id=proof.edge_id ORDER BY proof.id
-                """, arguments: [after ?? "", scanLimit + 1])
+            db.cachedStatement(
+                sql: """
+                    SELECT proof.id AS evidence_id,e.id,e.src_key,e.dst_key,e.layer,e.type,e.status,e.scope_key
+                    FROM (
+                        SELECT id,edge_id FROM edge_evidence WHERE id>? ORDER BY id LIMIT ?
+                    ) proof JOIN edge e ON e.id=proof.edge_id ORDER BY proof.id
+                    """), arguments: [after ?? "", scanLimit + 1])
         var rows: [GraphNeighbor] = []
         var scanned = after
         let mentionNames = GraphMentionValidation.ReadNames()

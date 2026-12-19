@@ -69,6 +69,10 @@ public enum NoticeCatalog {
         case keptLaterChange(Revert)
         case dictationDeleteRefused(session: UUID?)
         case dictationCleanupIncomplete
+        /// Forget on a person or company erased nothing.
+        case forgetRefused
+        /// The record is gone, but the library file could not be cleaned after it.
+        case forgetIncomplete
     }
 
     public static func library(_ outcome: LibraryOutcome) -> HaloNotice {
@@ -105,6 +109,10 @@ public enum NoticeCatalog {
             return notice
         case .dictationCleanupIncomplete:
             copy = ("library.erasure", "Erasure incomplete", "Dictation removed. Some data could not be erased.")
+        case .forgetRefused:
+            copy = ("library.forget", "Couldn't forget this record", "Nothing was erased. Try Forget again.")
+        case .forgetIncomplete:
+            copy = ("library.forget", "Erasure incomplete", "Record removed. Some data could not be erased.")
         }
         return operationResult(key: copy.key, title: copy.title, detail: copy.detail)
     }

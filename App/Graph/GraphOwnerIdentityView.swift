@@ -7,6 +7,7 @@ import SwiftUI
 struct GraphOwnerDirectoryRoot: View {
     let store: LocalStore
     let library: LibraryWindowModel
+    var admission: GraphCanvasAdmission? = nil
     var contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil
 
     @Environment(\.graphPresentationAccess) private var access
@@ -23,7 +24,7 @@ struct GraphOwnerDirectoryRoot: View {
                 guard access?.isCurrent != false else { return }
                 newIdentity = GraphIdentityNameEdit(action: .create(kind))
             },
-            manageContacts: contactsAction, contactsSource: contactsSource
+            library: library, admission: admission, manageContacts: contactsAction, contactsSource: contactsSource
         )
         .sheet(item: $newIdentity) { edit in
             GraphIdentityNameSheet(edit: edit, store: store, library: library) { identity in
@@ -50,7 +51,7 @@ struct GraphOwnerIdentityView: View {
     let store: LocalStore
     let library: LibraryWindowModel
     let settings: GraphWindowSettings
-    var graphInspector: ((GraphTimeFilter?) -> AnyView?)? = nil
+    var graphInspector: ((GraphOwnerIdentity.Kind, GraphTimeFilter?) -> AnyView?)? = nil
 
     @Environment(\.graphPresentationAccess) private var access
     private enum Record {
@@ -65,6 +66,16 @@ struct GraphOwnerIdentityView: View {
     @State private var workplacePerson: GraphOwnerIdentity?
     @State private var workplaceEdit: GraphWorkplaceEdit?
     @State private var workplaceRequest: UUID?
+    @State private var merging: GraphOwnerIdentity?
+    @State private var splitting: GraphOwnerIdentity?
+    @State private var forgetting: GraphOwnerIdentity?
+    @State private var erasing = false
+
+    #if DEBUG
+        enum FixtureAction { case merge, split, forget }
+        /// Opens a sheet of the page on screen for `make snapshots`, as its menu item does.
+        static var fixtureAction: ((FixtureAction) -> Void)?
+    #endif
 
     private var relationshipTime: GraphTimeFilter {
         guard let dates = settings.relationshipDates, dates.identity == id else { return .during(nil) }
@@ -74,11 +85,13 @@ struct GraphOwnerIdentityView: View {
     var body: some View {
         Group {
             switch record {
+            case _ where erasing:
+                ProgressView("Forgetting…").frame(maxWidth: .infinity, maxHeight: .infinity)
             case .available(let identity):
                 ScrollView {
                     VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
                         Text(identity.displayName)
-                            .haloTextStyle(HaloTokens.Typography.headline)
+                            .haloTextStyle(HaloTokens.Typography.titleMeeting)
                             .accessibilityAddTraits(.isHeader)
                         HStack {
                             Button("Rename…") {
@@ -90,18 +103,29 @@ struct GraphOwnerIdentityView: View {
                                     guard access?.isCurrent != false else { return }
                                     workplacePerson = identity
                                 }
-                                if graphInspector?(nil) != nil {
-                                    Button("Graph") { showingGraph.toggle() }
-                                        .help("Show the person’s Graph inspector")
+                            }
+                            if graphInspector?(identity.kind, nil) != nil {
+                                Button("Graph") { showingGraph.toggle() }
+                                    .help("Show what connects to this record")
+                            }
+                            Menu("More") {
+                                Button("Merge…") { present { merging = identity } }
+                                Button(
+                                    identity.kind == .person ? "Split into Two People…" : "Split into Two Companies…"
+                                ) {
+                                    present { splitting = identity }
                                 }
+                                Divider()
+                                Button("Move to Trash") { present { library.moveGraphIdentityToTrash(identity) } }
+                                Button("Forget…", role: .destructive) { present { forgetting = identity } }
                             }
-                            Button("Move to Trash") {
-                                guard access?.isCurrent != false else { return }
-                                library.moveGraphIdentityToTrash(identity)
-                            }
+                            .fixedSize()
+                            .accessibilityLabel("More for \(identity.displayName)")
                         }
                         GraphOwnerAliases(owner: identity, store: store, library: library)
                             .id(identity.revision)
+                        GraphMergedRecords(owner: identity, store: store, library: library)
+                            .id("merged:\(identity.revision)")
                         GraphOwnerTimelineView(
                             store: store, identityID: identity.id,
                             time: relationshipTime, onDateChange: { settings.relationshipDates = (id, $0) },
@@ -116,7 +140,7 @@ struct GraphOwnerIdentityView: View {
                 }
                 .inspector(isPresented: $showingGraph) {
                     let time = settings.relationshipDates.flatMap { $0.identity == id ? $0.filter : nil }
-                    graphInspector?(time)
+                    graphInspector?(identity.kind, time)
                         .inspectorColumnWidth(
                             min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
                             max: HaloTokens.Layout.inspectorMax)
@@ -145,6 +169,54 @@ struct GraphOwnerIdentityView: View {
             GraphWorkplaceEditSheet(edit: edit, store: store, library: library)
                 .background(GraphProtectedTransient())
         }
+        .sheet(item: $merging) { owner in
+            GraphIdentityPickerSheet(
+                title: "Merge into \(owner.displayName)",
+                message:
+                    "Choose the record that is the same \(owner.kind == .person ? "person" : "company"). Its name, other names, workplaces and links move here. You can undo this or separate them later.",
+                confirmTitle: "Merge", kind: owner.kind, excluding: owner.id, store: store, library: library,
+                undoName: owner.kind == .person ? "Merge People" : "Merge Companies"
+            ) { other in
+                try await store.mergeGraphIdentity(other, into: owner, at: Date())
+            }
+            .background(GraphProtectedTransient())
+        }
+        .sheet(item: $splitting) { owner in
+            GraphSplitSheet(owner: owner, store: store, library: library)
+                .background(GraphProtectedTransient())
+        }
+        .sheet(item: $forgetting) { owner in
+            HaloDestructiveConfirmation(
+                title: "Forget \(owner.displayName)?",
+                message:
+                    "Halo erases this record now, with its other names, workplaces, links and pinned positions. You can’t undo this. Your notes and meetings keep the name, so Halo may suggest it again.",
+                confirmTitle: "Forget", cancel: { forgetting = nil },
+                confirm: {
+                    forgetting = nil
+                    present {
+                        erasing = true
+                        Task {
+                            await library.forgetGraphIdentity(owner)
+                            erasing = false
+                        }
+                    }
+                }
+            )
+            .background(GraphProtectedTransient())
+        }
+    }
+
+    private func present(_ action: () -> Void) {
+        if access?.isCurrent != false { action() }
+    }
+
+    private func closeSheets() {
+        rename = nil
+        workplacePerson = nil
+        workplaceEdit = nil
+        merging = nil
+        splitting = nil
+        forgetting = nil
     }
 
     private func observeIdentity() async {
@@ -155,18 +227,21 @@ struct GraphOwnerIdentityView: View {
             for try await item in try await store.observeOwnerGraphIdentity(id: id) {
                 guard !Task.isCancelled, access?.isCurrent != false else { return }
                 record = item.map(Record.available) ?? .missing
-                if item == nil {
-                    rename = nil
-                    workplacePerson = nil
-                    workplaceEdit = nil
-                }
+                if item == nil { closeSheets() }
+                #if DEBUG
+                    Self.fixtureAction = { action in
+                        switch action {
+                        case .merge: merging = item
+                        case .split: splitting = item
+                        case .forget: forgetting = item
+                        }
+                    }
+                #endif
             }
         } catch {
             guard !Task.isCancelled, access?.isCurrent != false else { return }
             record = .failed
-            rename = nil
-            workplacePerson = nil
-            workplaceEdit = nil
+            closeSheets()
         }
     }
 
@@ -404,6 +479,7 @@ private struct GraphOwnerAliases: View {
     let library: LibraryWindowModel
 
     @Environment(\.graphPresentationAccess) private var access
+    @Environment(\.graphAdmission) private var admission
     @State private var aliases = [GraphOwnerAlias]()
     @State private var edit: GraphIdentityNameEdit?
     @State private var failed = false
@@ -417,8 +493,10 @@ private struct GraphOwnerAliases: View {
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             HStack {
-                Text("Current aliases").accessibilityAddTraits(.isHeader)
-                Button("Add Alias…") {
+                Text("Other names")
+                    .haloTextStyle(HaloTokens.Typography.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Button("Add Name…") {
                     guard current else { return }
                     edit = GraphIdentityNameEdit(action: .addAlias(owner))
                 }
@@ -431,12 +509,21 @@ private struct GraphOwnerAliases: View {
                         removing = true
                         Task { await remove(alias) }
                     }
-                    .accessibilityLabel("Remove alias \(alias.spelling)")
+                    .accessibilityLabel("Remove the name \(alias.spelling)")
                     .disabled(removing)
                 }
             }
+            if aliases.isEmpty, !failed {
+                Text(
+                    owner.kind == .person
+                        ? "Halo links this full name. Add a first name or nickname to link those too."
+                        : "Halo links this exact name. Add a short name to link that too."
+                )
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize(horizontal: false, vertical: true)
+            }
             if failed {
-                Text("Couldn’t load aliases.")
+                Text("Couldn’t load other names.")
                 Button("Try Again") { if current { retry += 1 } }
             }
         }
@@ -469,6 +556,7 @@ private struct GraphOwnerAliases: View {
             try Task.checkCancellation()
             guard current else { throw CancellationError() }
             do {
+                try await admission?.wait()
                 return try await store.graphAliases(for: [owner.id], scope: scope, time: .during(nil))
             } catch StoreError.conflict where attempt < 2 {
                 try await Task.sleep(for: .milliseconds(25))
@@ -482,9 +570,126 @@ private struct GraphOwnerAliases: View {
         guard current else { return }
         do {
             let receipt = try await store.removeGraphAlias(alias, from: owner, at: Date())
-            library.registerGraphIdentityUndo(changeSetID: receipt, name: "Remove Alias")
+            library.registerGraphIdentityUndo(changeSetID: receipt, name: "Remove Name")
         } catch {
             library.host.postOutcome(.changeNotMade(LibraryWindowModel.refusal(error)))
+        }
+    }
+}
+
+/// Records folded into this one, each with a way out.
+@MainActor
+private struct GraphMergedRecords: View {
+    let owner: GraphOwnerIdentity
+    let store: LocalStore
+    let library: LibraryWindowModel
+
+    @Environment(\.graphPresentationAccess) private var access
+    @Environment(\.graphAdmission) private var admission
+    @State private var merged = [GraphMergedIdentity]()
+    @State private var separating = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            if !merged.isEmpty {
+                Text("Merged records")
+                    .haloTextStyle(HaloTokens.Typography.headline)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(merged) { item in
+                    HStack {
+                        Text("\(item.displayName), \(item.mergedAt.formatted(date: .abbreviated, time: .omitted))")
+                        Button("Separate") {
+                            guard access?.isCurrent != false, !separating else { return }
+                            separating = true
+                            Task { await separate(item) }
+                        }
+                        .accessibilityLabel("Separate \(item.displayName)")
+                        .disabled(separating)
+                    }
+                }
+            }
+        }
+        .task {
+            do {
+                for try await _ in try await store.observeGraphReviewChanges() {
+                    let rows = try await GraphReviewModel.retrying {
+                        try await admission?.wait()
+                        return try await store.mergedGraphIdentities(into: owner.id)
+                    }
+                    guard !Task.isCancelled, access?.isCurrent != false else { return }
+                    merged = rows
+                }
+            } catch {
+                if !Task.isCancelled { merged = [] }
+            }
+        }
+    }
+
+    private func separate(_ item: GraphMergedIdentity) async {
+        defer { separating = false }
+        do {
+            let set = try await store.separateGraphIdentity(item.id, from: owner, at: Date())
+            library.registerGraphIdentityUndo(changeSetID: set, name: "Separate Records")
+            library.readNames(24)
+        } catch {
+            library.host.postOutcome(.changeNotMade(LibraryWindowModel.refusal(error)))
+        }
+    }
+}
+
+/// Two people can share one name. A second record makes every shared mention a question for the owner.
+@MainActor
+private struct GraphSplitSheet: View {
+    let owner: GraphOwnerIdentity
+    let store: LocalStore
+    let library: LibraryWindowModel
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.graphPresentationAccess) private var access
+    @State private var saving = false
+    @State private var failed = false
+
+    var body: some View {
+        let person = owner.kind == .person
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+            Text(person ? "Split into Two People" : "Split into Two Companies")
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text(
+                "Halo adds a second \(owner.displayName). Notes and meetings with this name wait in Inbox until you choose who each one means. Other names and workplaces stay on this record."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            if failed {
+                Text("Halo couldn’t split this record. Try again.").foregroundStyle(HaloTokens.Color.error.color)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Split") {
+                    guard access?.isCurrent != false else { return }
+                    saving = true
+                    Task { await split() }
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .disabled(saving)
+        .padding(HaloTokens.Spacing.xl2)
+        .frame(width: 400)
+    }
+
+    private func split() async {
+        defer { saving = false }
+        do {
+            let edit = try await store.createGraphIdentity(kind: owner.kind, displayName: owner.displayName, at: Date())
+            library.registerGraphIdentityUndo(
+                changeSetID: edit.changeSetID, name: owner.kind == .person ? "Split Person" : "Split Company")
+            library.readNames(24)
+            guard access?.isCurrent != false else { return }
+            dismiss()
+            if library.state.ownedSections.contains(.inbox) { library.state.select(.section(.inbox)) }
+        } catch {
+            failed = true
         }
     }
 }
@@ -504,7 +709,7 @@ private struct GraphIdentityNameEdit: Identifiable {
         case .create(.person): "New Person"
         case .create(.company): "New Company"
         case .rename(let owner): owner.kind == .person ? "Rename Person" : "Rename Company"
-        case .addAlias: "Add Alias"
+        case .addAlias: "Add Name"
         }
     }
 }
@@ -568,6 +773,7 @@ private struct GraphIdentityNameSheet: View {
             case .addAlias(let owner):
                 let alias = try await store.confirmGraphAlias(name, for: owner, at: Date())
                 library.registerGraphIdentityUndo(changeSetID: alias.revision, name: edit.title)
+                library.readNames(24)
                 if current { dismiss() }
                 return
             case .rename(let owner):
@@ -576,7 +782,10 @@ private struct GraphIdentityNameSheet: View {
             case .create(let kind):
                 result = try await store.createGraphIdentity(kind: kind, displayName: name, at: Date())
             }
-            if let result { library.registerGraphIdentityUndo(changeSetID: result.changeSetID, name: edit.title) }
+            if let result {
+                library.registerGraphIdentityUndo(changeSetID: result.changeSetID, name: edit.title)
+                library.readNames(24)
+            }
             guard current else { return }
             dismiss()
             if let result { onSave(result.identity) }

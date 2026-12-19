@@ -56,6 +56,7 @@ struct VaultSourcesView: View {
             .frame(maxWidth: 620, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .task { await coordinator.refreshSources() }
         .onChange(of: coordinator.phase, initial: true) { previous, next in
             if next == .scanning { trustsText = false }

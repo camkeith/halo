@@ -27,7 +27,7 @@ enum TaintRuns {
         guard let versionID else { return [] }
         guard
             let json = try String.fetchOne(
-                db, sql: "SELECT taint_runs FROM note_version WHERE id = ?", arguments: [versionID])
+                db.cachedStatement(sql: "SELECT taint_runs FROM note_version WHERE id = ?"), arguments: [versionID])
         else { throw StoreError.invalidJournal }
         return try decode(json)
     }

@@ -77,7 +77,7 @@ import Testing
         try input.start()
         var cycles: [StagedCycle] = []
         var batch = StagedBatch()
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while cycles.count < 3, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
             rig.ring.read(into: &batch)

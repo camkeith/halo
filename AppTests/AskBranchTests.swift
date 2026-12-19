@@ -85,7 +85,7 @@ import Testing
     }
 
     private func waitUntil(at location: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(condition(), sourceLocation: location)
     }

@@ -228,7 +228,7 @@ import Testing
         } else {
             session.beginBusy()
             defer { session.cancelBusy() }
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(5))
             while try await rig.store.attachmentData(name: name) == nil, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(1))
             }
@@ -340,7 +340,7 @@ private final class PausedNoteIndexer: NoteIndexing, Sendable {
 }
 
 @MainActor private func waitForCondition(_ ready: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
     while !ready(), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(1))
     }

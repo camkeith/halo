@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var resourceCoordinator: ResourceCoordinator?
     private var retrievalBackfill: RetrievalBackfillRunner?
     private var retrievalBackfillTask: Task<Void, Never>?
+    private var nameSuggestionsTask: Task<Void, Never>?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
@@ -747,17 +748,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return VaultExchange.historyPowerAndIdleReady()
                 }
             },
+            mayRunForOwner: { [weak self] in
+                guard let self, !GraphSectionModel.isReading else { return false }
+                switch meetings?.activity {
+                case .recording, .paused: return false
+                case .idle, .processing, nil: return true
+                }
+            },
             shouldPause: resources.shouldPause, graphNoteIndexer: mentionIndexer, graphMeetingIndexer: mentionIndexer,
             onError: { error in
                 let reason = DictationHistory.reason(error)
                 HaloLog.store.notice("library projection failed reason=\(reason, privacy: .public)")
             })
         retrievalBackfill = runner
+        notesSettings.suggestsNamesChanged = { [weak self] in self?.applyNameSuggestions(store) }
+        applyNameSuggestions(store)
+        libraryModel.readNames = { [weak self] in self?.retrievalBackfill?.ownerIsWaiting(steps: $0) }
         retrievalBackfillTask = Task(priority: .background) { [weak self] in
             await runner.run()
             guard let self, retrievalBackfill === runner else { return }
             retrievalBackfill = nil
             retrievalBackfillTask = nil
+        }
+    }
+
+    private func applyNameSuggestions(_ store: LocalStore) {
+        let on = notesSettings.suggestsNames
+        let previous = nameSuggestionsTask
+        nameSuggestionsTask = Task {
+            await previous?.value
+            do {
+                try await store.setFindsGraphNames(on)
+            } catch {
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("name suggestions failed reason=\(reason, privacy: .public)")
+            }
         }
     }
 
@@ -1532,9 +1557,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let chatsTrashedToast = "ask.chats-trashed"
 
     private func makeLibraryModel() -> LibraryWindowModel {
-        let base: LibrarySectionRegistry =
-            asksEnabled && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
-        let registry = vaultImports == nil ? base : LibrarySectionRegistry(shipped: base.shipped.union([.sources]))
+        var sections = LibrarySectionRegistry.shipping.shipped
+        if localStore == nil { sections = LibraryOwnerViews.liveRegistry.shipped }
+        if !asksEnabled { sections.remove(.ask) }
+        if vaultImports == nil { sections.remove(.sources) }
+        let registry = LibrarySectionRegistry(shipped: sections)
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
         model.observeCalendar()
         model.host = LibraryWindowModel.Host(

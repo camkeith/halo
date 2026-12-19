@@ -82,6 +82,14 @@ final class VaultGraphSources {
         calendarChanges = calendar.store.observeChanges { [weak self] in self?.checkCalendarPermission() }
     }
 
+    #if DEBUG
+        /// Fixed display state for a snapshot: Contacts connected, Calendar not. It never reads a provider.
+        func showSnapshot() {
+            opened = true
+            contactsGrant = UUID()
+        }
+    #endif
+
     isolated deinit {
         for run in readRuns.values { run.retire() }
         for job in jobs.values {

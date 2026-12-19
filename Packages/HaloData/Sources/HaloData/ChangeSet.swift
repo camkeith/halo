@@ -489,10 +489,11 @@ enum ChangeJournal {
     /// Fields are grouped by object. `title` and `body` merge against the note's versions. Every other field is
     /// reverted only while its current value is the value the change wrote; otherwise it is kept and reported.
     /// The recorded `undone` set covers the same objects, so undoing it is Redo. A note that ends outside Trash keeps
-    /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update.
+    /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update. `again` also
+    /// reverts an undone graph edit whose result stands once more, because undoing a later edit restored it.
     static func undo(
         _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false,
-        graphCreatedAt: String? = nil
+        graphCreatedAt: String? = nil, again: Bool = false
     ) throws
         -> UndoResult
     {
@@ -506,7 +507,13 @@ enum ChangeJournal {
         let isChatSet = objects?.contains { $0.kind == AskJournal.objectKind } == true
         if isChatSet && !includesAsk { throw StoreError.invalidChat }
         guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
-        guard state == .available else {
+        guard state == .available || (again && state == .undone) else {
+            if state == .undone, objects?.contains(where: { $0.kind == GraphBundleJournal.objectKind }) == true,
+                let merge = try GraphBundleJournal.standing(db, for: changeSetID)
+            {
+                return try GraphBundleJournal.undo(
+                    db, set: merge, createdAt: createdAt, graphCreatedAt: graphCreatedAt)
+            }
             // Chat sets and their inverse sets retain typed refs after the purge clears their field values.
             return UndoResult(
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
@@ -517,6 +524,13 @@ enum ChangeJournal {
         }
         if objects?.contains(where: { $0.kind == GraphNamedViewJournal.objectKind }) == true {
             return try GraphNamedViewJournal.undo(db, set: changeSetID, stamp: createdAt)
+        }
+        if objects?.contains(where: { $0.kind == GraphBundleJournal.objectKind }) == true {
+            return try GraphBundleJournal.undo(
+                db, set: changeSetID, createdAt: createdAt, graphCreatedAt: graphCreatedAt)
+        }
+        if objects?.contains(where: { $0.kind == GraphSuggestionJournal.objectKind }) == true {
+            return try GraphSuggestionJournal.undo(db, set: changeSetID, stamp: createdAt)
         }
         let relationship = objects?.contains { $0.kind == GraphRelationshipJournal.objectKind } == true
         let inbox = objects?.contains { $0.kind == GraphInboxJournal.objectKind } == true
@@ -1480,6 +1494,12 @@ public enum ChangeMessage {
         case "graph.pin": "Pin Node"
         case "graph.unpin": "Unpin Node"
         case "graph.alias.edit": "Edit Alias"
+        case "graph.inbox.confirm": "Confirm Name"
+        case "graph.inbox.ignore": "Leave Name Unlinked"
+        case "graph.suggestion.add": "Add Suggested Name"
+        case "graph.suggestion.dismiss": "Dismiss Suggestion"
+        case "graph.merge": "Merge"
+        case "graph.separate": "Separate"
         case "graph.relationship.create": "Add Workplace"
         case "graph.relationship.end": "End Workplace"
         case "graph.relationship.remove": "Remove Workplace"
@@ -1585,6 +1605,14 @@ public enum ChangeMessage {
         case "graph.pin": "Pinned a graph node"
         case "graph.unpin": "Unpinned a graph node"
         case "graph.alias.edit": "Edited an alias"
+        case "graph.inbox.confirm": "Confirmed who a name means"
+        case "graph.inbox.ignore": "Left a shared name unlinked"
+        case "graph.inbox.undo": "Undid an answer about a name"
+        case "graph.suggestion.add": "Added a suggested name"
+        case "graph.suggestion.dismiss": "Dismissed a suggested name"
+        case "graph.suggestion.undo": "Undid a dismissed name"
+        case "graph.merge": "Merged two records"
+        case "graph.separate": "Separated two records"
         case "graph.relationship.create": "Added a workplace"
         case "graph.relationship.end": "Ended a workplace"
         case "graph.relationship.remove": "Removed a workplace"
@@ -1593,6 +1621,7 @@ public enum ChangeMessage {
         case "graph.identity.rename": "Renamed a person or company"
         case "graph.identity.trash": "Moved a person or company to Trash"
         case "graph.identity.restore": "Restored a person or company"
+        case "graph.identity.merge": "Merged a person or company"
         case "graph.identity.undo": "Undid a People change"
         default: throw StoreError.invalidJournal
         }

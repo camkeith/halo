@@ -65,7 +65,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 ),
                 graphTrashFence: model.state.registry.shipped.contains(.people)
                     ? graphStore?.graphPresentationFence : nil,
-                ask: ask, homeShown: homeShown, needsRecovery: needsRecovery, enterRecovery: enterRecovery))
+                inboxStore: model.state.registry.shipped.contains(.inbox) ? graphStore : nil,
+                graphAdmission: graphAdmission, ask: ask, homeShown: homeShown, needsRecovery: needsRecovery,
+                enterRecovery: enterRecovery))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         if savesWindowFrame { window.setFrameAutosaveName("HaloMainWindow") }
@@ -717,6 +719,8 @@ private struct MainWindowHost: View {
     let calendar: CalendarSection?
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
     let graphTrashFence: GraphPresentationFence?
+    let inboxStore: LocalStore?
+    let graphAdmission: GraphCanvasAdmission?
     let ask: AskSession?
     let homeShown: @MainActor () -> Void
     let needsRecovery: @MainActor () -> Bool
@@ -755,11 +759,17 @@ private struct MainWindowHost: View {
                 if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
             }
         }
+        .task(id: model.state.load == .ready) {
+            guard model.state.load == .ready, let inboxStore else { return }
+            await GraphReviewModel.watchInbox(model, in: inboxStore, admission: graphAdmission)
+        }
     }
 
     private func protectedTrash(_ content: AnyView) -> AnyView {
         guard let graphTrashFence else { return content }
-        return AnyView(GraphProtectedPresentation(fence: graphTrashFence, content: { content }))
+        return AnyView(
+            GraphProtectedPresentation(fence: graphTrashFence, content: { content })
+                .background { ColumnGround() })
     }
 
     private func submitSearch() {

@@ -1029,6 +1029,7 @@ struct PrivacyHost: View {
         let meetings = sources.meetings?.retention
         var state = PrivacyPaneBuilder.state(sources.report(), history: history.state, meetings: meetings?.state)
         state.textServicesAllowed = notes.textServicesAllowed
+        state.suggestsNames = notes.suggestsNames
         return PrivacySettingsView(
             state: state,
             actions: PrivacySettingsActions(
@@ -1073,6 +1074,7 @@ struct PrivacyHost: View {
                 eraseAllDictations: { Task { await history.deleteAll() } },
                 undoDeleteAll: { Task { await history.undoTrashAll() } },
                 setTextServices: { notes.textServicesAllowed = $0 },
+                setSuggestsNames: { notes.suggestsNames = $0 },
                 setMeetingAudio: { id in
                     guard let choice = MeetingAudioRetention(rawValue: id) else { return }
                     Task { await meetings?.set(choice, track: .me) }

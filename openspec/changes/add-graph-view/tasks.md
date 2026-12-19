@@ -4,6 +4,28 @@ Apply-stage ledger only. Run from the integrated candidate root after independen
 
 For every SwiftPM verification below, record the expected case IDs and count per suite before running. `swift test --package-path "$PACKAGE" list` must succeed and its output must include the declared case IDs for each named suite. Run the filtered command three times and compare executed cases and counts per suite with that inventory on every run, including parameterized cases; discovery or a zero exit alone is not evidence of execution. Use the shared build-slot and job-cap policy.
 
+## State on 2026-12-18
+
+Checked against the code on `feature/ship-graph`. A box is ticked only when every part of the task was checked.
+
+| Task | State | Evidence, and what is missing |
+|---|---|---|
+| 1.1 | Partly | Decisions O2, O3, O4 and O6 are dated in `design.md`. |
+| 1.2, 1.3 | Partly | `GraphRendererSpikeTests`, `GraphAtlasSpikeTests`, `GraphTreeSpikeTests` exist. No receipt from a base Mac. |
+| 1.4 | Missing | No `GraphAXSpikeTests` or `GraphBrushSpikeTests`. The shipped strip is covered by `GraphTimeStripHostedTests`. |
+| 2.1 | Partly | `GraphStore`; `GraphViewProjectionTests`, `GraphSnapshotTests`, `GraphLocalRankTests`. No idle warmup. |
+| 2.2 | Partly | `v32-graph-layout`, `v34-graph-named-views`; `GraphLayoutStoreTests`, `MigrationTests`, `OpenTests`, `PurgeScanTests` pass and the checksum manifest verifies. The full donor upgrade matrix was not run. |
+| 2.3 | Partly | `GraphLayoutTests`, `GraphVisibilityTests`, `GraphCanvasHostedTests`. Hub visibility exists in `GraphVisibility` and has no control. |
+| 2.4 | Partly | Pin Undo and named views: `GraphViewJournalTests`, `GraphLayoutStoreTests`. There is no `GraphCanvasEditTests`; relationships are edited on the record page, not on the canvas. |
+| 3.1 | Partly | Section, Show in Graph and inspectors for notes, meetings, people and companies: `GraphLibraryRouteTests`, `ShortcutCollisionTests`, `MainWindowChromeTests`. `GraphRouteTests` and `GraphScopedFocusTests` do not exist under those names. |
+| 3.2 | Partly | During, As of, Play and saved views: `GraphTimeStripTests`, `GraphPlayTests`, `GraphNamedViewSettingsTests`. No Around mode. |
+| 3.3 | Partly | List, Connections, find, highlight and 200 accessible canvas elements: `GraphFindTests`, `GraphCanvasHostedTests`. No Hide hubs control; VoiceOver was not used by a person. |
+| 4.1 | Partly | `graph-web`, `graph-strata`, `graph-as-of`, `graph-list`, `graph-new` in light and dark. No high-contrast, lock or error entry. |
+| 4.2 | Built | README, CLAUDE.md, package guides and the Privacy Policy with its bundled copy. Counsel has not read the policy text. |
+| 5.1 | Partly | `GraphWindowPerformanceTests` on the shared, busy M4 Max (one sample, optimized Debug, 20,000 notes, 50,000 links): pan and zoom p50 and p95 8.3 ms at 120 Hz with labels, longest frame 16.7 and 66.7 ms, zero frames when idle, first picture 5.8 s, settled and saved 13.5 s, date preview filter 8.4 ms, date range applied 9.4 s. **Missed:** the 300 ms range change, the 5 s layout and the 2 ms filter. `GraphLoadPerformanceTests` times loading and layout without a window. No quiet Mac, no base Mac, no 30 cold opens. |
+| 5.2, 5.3 | Missing | `graph-layout` is not a G0 load. |
+| 5.4 | Partly | See the change report for the final run. |
+
 ## 1. Preflight and spikes
 
 - [ ] 1.1 **Waiting on O4 and integrated 18a/16a.** Review O1 to O6 and record `GRAPH_BASE` as the integrated predecessor candidate SHA; set `GRAPH_18A_SHA` and `GRAPH_16A_SHA` to the verified integrated implementation or archive SHAs, never the proposal SHAs. Verify: `openspec validate add-graph-view --strict` passes; `git merge-base --is-ancestor "$GRAPH_18A_SHA" "$GRAPH_BASE" && git merge-base --is-ancestor "$GRAPH_16A_SHA" "$GRAPH_BASE"` exits 0; `git show "$GRAPH_BASE":.xcode-version` prints the integrated pin. Compare the integrated projection, journal and TimeStrip APIs against the proposal. `git diff --exit-code c67bcb47a8115270aa48be6826f3e820b796836f "$GRAPH_BASE" -- Packages/HaloData/Vendor Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved .xcode-version` exits 0 if unchanged; if it reports differences, record the diff and reconcile each pin change with the approved predecessor pins. Recheck sources/licenses on the final tree.

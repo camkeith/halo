@@ -102,7 +102,9 @@ import Testing
                             VALUES ('closing', 'start', 'expiry', 'saved', 'done')
                             """)
                     writing.continuation.yield()
-                    guard resume.wait(timeout: .now() + 5) == .success else { throw StoreError.fileSystem }
+                    guard resume.wait(timeout: .now() + waitLimit(.seconds(5)) / .seconds(1)) == .success else {
+                        throw StoreError.fileSystem
+                    }
                 }
             }
             defer { resume.signal() }

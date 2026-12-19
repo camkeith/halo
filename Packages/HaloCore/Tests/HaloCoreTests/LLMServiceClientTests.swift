@@ -130,7 +130,7 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
             stats: LLMStats(modelID: "fake", generatedTokens: 2))
         let ready = streamReplyWhen ?? { true }
         DispatchQueue.global().async {
-            let deadline = Date().addingTimeInterval(5)
+            let deadline = Date().addingTimeInterval(waitLimit(.seconds(5)) / .seconds(1))
             while !ready(), Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
             Self.send(LLMReply.value(result), to: reply)
         }
@@ -219,7 +219,7 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
             } else {
                 await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
             }
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(5))
             while await client.hasLiveConnection, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(5))
             }
@@ -373,7 +373,8 @@ private actor ManualSleeper {
 
 /// Polls `condition` for up to 5 s.
 private func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+    while ContinuousClock.now < deadline {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }

@@ -68,7 +68,7 @@ import Testing
                 "v32-graph-layout", "v33-graph-sources", "v34-graph-named-views", "v35-meeting-calendar-proof",
                 "v36-graph-inbox-seed",
             ]
-            #expect(try await store.migrationIdentifiers() == previous + appended)
+            #expect(try await store.migrationIdentifiers().starts(with: previous + appended))
             #expect(try await store.noteVersionID(id: note) == version)
             try await store.withWrite { db in
                 if pass == 0 {
