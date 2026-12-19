@@ -394,14 +394,17 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         }
         runDueChecks()
         for await (readiness, error, waited, pressure) in Observations({
-            (self.askReadiness(id), self.awaitedErrors[id], self.questionWaits[question], self.pressureHeld)
+            (
+                self.askReadiness(id), self.awaitedErrors[id], self.questionWaits[question],
+                self.pressureHeld && self.runningCheck != .quick(id)
+            )
         }) {
             try Task.checkCancellation()
             if let error { throw error }
             switch readiness {
             case .pending:
-                // The memory is named only when it is the known cause: pressure is held, or (above) the check was
-                // refused for it.
+                // The memory is named only when it is the known cause: pressure keeps the check from being sent, or
+                // (above) the check was refused for it. A check already sent goes on under pressure.
                 if waited != nil, pressure { throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) }
                 if waited == Self.questionCheckWait { throw AskRunner.Model.StillChecking() }
                 // A download may take as long as it needs; the time counts from the installed model.

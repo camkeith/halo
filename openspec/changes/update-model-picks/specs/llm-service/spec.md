@@ -36,7 +36,7 @@ With no model loaded, a quick or speed check SHALL wait at most 15 s for memory 
 - **THEN** the check passes at its next try and the summary is written
 
 ### Requirement: A question does not wait for a check without end
-A question SHALL wait at most 2 minutes for the check of an installed model and then say that Halo is still checking it. While memory pressure is held it SHALL end after 30 s with the memory error instead. A memory warning SHALL NOT pause a check that has loaded its own model.
+A question SHALL wait at most 2 minutes for the check of an installed model and then say that Halo is still checking it. While memory pressure keeps that check from being sent, it SHALL end after 30 s with the memory error instead. A memory warning SHALL NOT pause a check that has loaded its own model.
 
 #### Scenario: A slow, healthy check
 - **WHEN** the check of the model that a question waits for takes 60 s

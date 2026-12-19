@@ -606,13 +606,33 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(service.calls.filter { $0 == .quickCheck(Self.model36) }.count == 1)
     }
 
-    /// Memory pressure that begins after the 30 s ends the question at once.
-    @Test func aLateMemoryWarningEndsTheQuestion() async throws {
+    /// The check's own load can bring the warning. It goes on, and so does its question.
+    @Test func aWarningDuringTheCheckDoesNotEndItsQuestion() async throws {
         service.state.withLock { $0.held = [Self.model36] }
         let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
         coordinator.start()
         installs.install(Self.model36)
         let wait = try #require(coordinator.askModel()?.waitUntilReady)
+        let question = Task { try await wait() }
+        await pass(.seconds(20))
+        #expect(service.calls == [.quickCheck(Self.model36)])
+        pressure.continuation.yield(.warning)
+        #expect(await eventually { coordinator.pressureHeld })
+        await pass(.seconds(40))
+        service.state.withLock { $0.held = [] }
+        #expect(try await question.value)
+        #expect(coordinator.pressureHeld)
+    }
+
+    /// Memory pressure that begins after the 30 s, behind another model's check, ends the question at once.
+    @Test func aLateMemoryWarningEndsTheQuestion() async throws {
+        service.state.withLock { $0.held = [Self.model4B] }
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        coordinator.start()
+        installs.install(Self.model4B)
+        #expect(await eventually { service.calls == [.quickCheck(Self.model4B)] })
+        installs.install(Self.model36)
+        let wait = try #require(coordinator.askModel(preferred: Self.model36)?.waitUntilReady)
         let question = Task { try await wait() }
         await pass(.seconds(50))
         pressure.continuation.yield(.warning)

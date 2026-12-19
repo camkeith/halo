@@ -21,7 +21,7 @@
 - [x] 3.6 End a check that finds no memory, and run it again by itself (D5). Verify: `aCheckWithoutMemoryEndsTheQuestionAndRunsAgainByItself`, `aSummaryIsWrittenOnceTheRefusedCheckFindsMemory`, `aCheckWithoutMemoryEndsAfterItsWait`.
 - [x] 3.7 Keep Qwen3.5-9B on 32 GB and never offer a 35B build there (D1). Verify: `HardwareModelTiersTests`, `a35BBuildIsNeverOfferedOnA32GigabyteMac`.
 - [x] 3.8 Tell the two Qwen4 builds apart by name (D1). Verify: `theHallmarkNamesTheModelWithoutItsConversion`.
-- [x] 3.9 End a question's wait for a check after 2 minutes, or 30 s under memory pressure, name the true cause, and let a check with its own model finish under a memory warning (D5). Verify: `aQuestionUnderAMemoryWarningEnds`, `aSlowCheckAnswersTheSameQuestion`, `aLateMemoryWarningEndsTheQuestion`, `aQuestionBehindAHeldCheckEnds`, `aQuestionThatGaveUpOnACheckSaysWhy`, `aQuestionOutlastsACheckThatTheServiceEnded`, `CheckMemoryTests`.
+- [x] 3.9 End a question's wait for a check after 2 minutes, or 30 s while memory pressure keeps the check from being sent, name the true cause, and let a check with its own model finish under a memory warning (D5). Verify: `aQuestionUnderAMemoryWarningEnds`, `aSlowCheckAnswersTheSameQuestion`, `aWarningDuringTheCheckDoesNotEndItsQuestion`, `aLateMemoryWarningEndsTheQuestion`, `aQuestionBehindAHeldCheckEnds`, `aQuestionThatGaveUpOnACheckSaysWhy`, `aQuestionOutlastsACheckThatTheServiceEnded`, `CheckMemoryTests`.
 - [x] 3.10 Never load a model beside a check, and never load a checked model twice (D5). Verify: `anActivationDuringACheckNeverLoadsBesideIt`, `aQuestionForASecondModelEndsTheCheck`, `theMainModelComesBackWithoutACheckBesideIt`, `aWaitingCheckUsesTheModelThatLoadedMeanwhile`.
 
 ## 4. Follow-ups after 0.0.2
