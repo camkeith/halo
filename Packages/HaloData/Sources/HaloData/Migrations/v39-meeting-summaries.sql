@@ -1,0 +1,76 @@
+-- Summaries are derived from a transcript, so they share its lifetime: a redaction or a permanent deletion removes
+-- every version, every line and the journal's copies of their words in the same transaction.
+CREATE TABLE meeting_summary (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)>0),
+  meeting_id TEXT NOT NULL REFERENCES meeting(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  template TEXT NOT NULL CHECK(length(template)>0),
+  model_id TEXT NOT NULL CHECK(length(model_id)>0),
+  model_ms INTEGER NOT NULL CHECK(model_ms>=0),
+  transcript_key TEXT NOT NULL,
+  redaction_generation INTEGER NOT NULL CHECK(redaction_generation>=0),
+  dropped_lines INTEGER NOT NULL DEFAULT 0 CHECK(dropped_lines>=0),
+  is_current INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0,1))
+) STRICT;
+CREATE UNIQUE INDEX meeting_summary_current ON meeting_summary(meeting_id) WHERE is_current=1;
+CREATE INDEX meeting_summary_version ON meeting_summary(meeting_id,created_at);
+
+CREATE TABLE meeting_summary_line (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)>0),
+  summary_id TEXT NOT NULL REFERENCES meeting_summary(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('overview','decision','action','topic')),
+  heading TEXT,
+  position INTEGER NOT NULL CHECK(position>=0),
+  text TEXT NOT NULL CHECK(length(text)>0),
+  -- The model's own words, so a line the person rewrote reads as theirs and Undo gives it back.
+  machine_text TEXT NOT NULL CHECK(length(machine_text)>0),
+  owner TEXT CHECK(length(owner)>0),
+  due_phrase TEXT CHECK(length(due_phrase)>0),
+  due_day TEXT CHECK(due_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  status TEXT CHECK(status IN ('open','waiting','done')),
+  taint TEXT NOT NULL CHECK(taint IN ('first-party','mixed','third-party')),
+  touched INTEGER NOT NULL DEFAULT 0 CHECK(touched IN (0,1)),
+  removed INTEGER NOT NULL DEFAULT 0 CHECK(removed IN (0,1)),
+  CHECK((kind='action')=(status IS NOT NULL)),
+  CHECK(kind='action' OR (owner IS NULL AND due_phrase IS NULL AND due_day IS NULL)),
+  CHECK((kind='topic')=(heading IS NOT NULL))
+) STRICT;
+CREATE INDEX meeting_summary_line_order ON meeting_summary_line(summary_id,position);
+CREATE INDEX meeting_summary_action ON meeting_summary_line(status,due_day) WHERE kind='action' AND removed=0;
+
+-- The evidence is a stable transcript block. Redo keeps the block and remaps its parts; a block without parts
+-- cannot be verified any more and is shown as unavailable.
+CREATE TABLE meeting_summary_evidence (
+  line_id TEXT NOT NULL REFERENCES meeting_summary_line(id) ON DELETE CASCADE,
+  ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+  block_id TEXT NOT NULL REFERENCES transcript_block(id) ON DELETE CASCADE,
+  PRIMARY KEY(line_id,ordinal),
+  UNIQUE(line_id,block_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX meeting_summary_evidence_block ON meeting_summary_evidence(block_id);
+
+CREATE TRIGGER meeting_summary_generation BEFORE INSERT ON meeting_summary
+WHEN NOT EXISTS (
+  SELECT 1 FROM meeting WHERE id=new.meeting_id AND state='done' AND trashed_at IS NULL
+    AND redaction_generation=new.redaction_generation
+) BEGIN
+  SELECT RAISE(ABORT,'meeting changed');
+END;
+
+CREATE TRIGGER meeting_summary_redacted AFTER UPDATE OF redaction_generation ON meeting
+WHEN new.redaction_generation IS NOT old.redaction_generation BEGIN
+  DELETE FROM meeting_summary WHERE meeting_id=new.id;
+END;
+
+CREATE TRIGGER meeting_summary_line_journal AFTER DELETE ON meeting_summary_line BEGIN
+  UPDATE change_set SET undo_state='tombstone',pin_until=NULL WHERE id IN (
+    SELECT change_set_id FROM change_field WHERE object_kind='summaryLine' AND object_id=old.id);
+  UPDATE change_field SET before_value=NULL,after_value=NULL
+  WHERE object_kind='summaryLine' AND object_id=old.id;
+END;
+
+CREATE TRIGGER meeting_summary_version_journal AFTER DELETE ON meeting_summary BEGIN
+  UPDATE change_set SET undo_state='tombstone',pin_until=NULL WHERE id IN (
+    SELECT change_set_id FROM change_field WHERE object_kind='meetingSummary' AND object_id=old.meeting_id
+      AND (before_value=old.id OR after_value=old.id));
+END;

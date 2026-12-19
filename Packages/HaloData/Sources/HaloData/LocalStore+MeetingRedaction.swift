@@ -22,9 +22,9 @@ private struct RedactionReplacement: Sendable {
 }
 
 extension LocalStore {
-    /// Internal until derived data and playback honor redaction. The selected segment supplies the
+    /// Erases one transcript segment for good. The selected segment supplies the
     /// time interval to clear on both tracks. This also clears audio that bled into the other channel.
-    func redactMeetingSegment(meetingID: String, segmentID: String) async throws {
+    public func redactMeetingSegment(meetingID: String, segmentID: String) async throws {
         try await exclusiveWithGraphWithdrawal {
             guard let audioKey else { throw StoreError.notOpen }
             let (span, recordings) = try await read { db in

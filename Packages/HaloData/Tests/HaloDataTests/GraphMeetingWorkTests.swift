@@ -30,7 +30,7 @@ import Testing
         let store = fixture.store()
         for _ in 0..<2 {
             try await store.open()
-            #expect(try await store.migrationIdentifiers().last == "v36-graph-inbox-seed")
+            #expect(try await store.migrationIdentifiers().last == "v39-meeting-summaries")
             #expect(try await roots(store) == ["meeting:\(done)"])
             await store.close()
         }

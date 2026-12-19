@@ -1,0 +1,246 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+@Suite struct MeetingSummaryStoreTests {
+    private let now = Date(timeIntervalSince1970: 1_766_000_000)
+
+    private func withStore(_ body: (LocalStore, StoreFixture) async throws -> Void) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await body(store, fixture)
+        await store.close()
+    }
+
+    /// Two captions, one on each track.
+    private func meeting(_ store: LocalStore, title: String? = nil) async throws -> String {
+        let id = try await finishedMeeting(store, at: now, seconds: 2, title: title)
+        try await redo(store, id, me: "I will send the budget on Friday", others: "We agreed to launch in March")
+        return id
+    }
+
+    private func redo(_ store: LocalStore, _ id: String, me: String, others: String) async throws {
+        let generation = try #require(try await store.meeting(id: id)).redactionGeneration
+        try await store.replaceSegments(
+            meetingID: id, track: .me, with: [.init(startMs: 100, endMs: 600, text: me)], engine: "ultra", ms: 1,
+            redactionGeneration: generation)
+        try await store.replaceSegments(
+            meetingID: id, track: .others, with: [.init(startMs: 700, endMs: 1_200, text: others)], engine: "ultra",
+            ms: 1, redactionGeneration: generation)
+    }
+
+    private func draft(_ input: MeetingSummaryInput, action: String = "Send the budget") throws -> MeetingSummaryDraft {
+        let mine = try #require(input.segments.first { $0.track == .me })
+        let theirs = try #require(input.segments.first { $0.track == .others })
+        return MeetingSummaryDraft(
+            template: "general", modelID: "test-model", milliseconds: 12, droppedLines: 1,
+            lines: [
+                .init(kind: .overview, text: "Budget and launch", segmentIDs: [mine.id, theirs.id]),
+                .init(kind: .decision, text: "Launch in March", segmentIDs: [theirs.id]),
+                .init(
+                    kind: .action, text: action, owner: "Me", duePhrase: "on Friday", dueDay: "2025-12-19",
+                    segmentIDs: [mine.id]),
+            ])
+    }
+
+    @discardableResult
+    private func summarize(_ store: LocalStore, _ id: String, action: String = "Send the budget") async throws
+        -> String?
+    {
+        let input = try #require(try await store.meetingSummaryInput(id: id))
+        return try await store.saveMeetingSummary(try draft(input, action: action), for: input, at: now)
+    }
+
+    @Test func aSummaryKeepsItsLinesCitationsAndTrust() async throws {
+        try await withStore { store, fixture in
+            let id = try await meeting(store, title: "Planning")
+            #expect(try await store.meetingSummary(meetingID: id) == nil)
+            #expect(try await summarize(store, id) == nil)
+            let summary = try #require(try await store.meetingSummary(meetingID: id))
+            #expect(summary.lines.map(\.kind) == [.overview, .decision, .action])
+            #expect(summary.lines.map(\.taint) == [.mixed, .mixed, .firstParty])
+            #expect(summary.droppedLines == 1 && !summary.isStale && !summary.isTouched)
+            let action = try #require(summary.lines.last)
+            #expect(action.status == .open && action.owner == "Me" && action.dueDay == "2025-12-19")
+            #expect(action.citations.map(\.quote) == ["I will send the budget on Friday"])
+            #expect(action.citations.map(\.startMs) == [100])
+            let item = try #require(try await store.actionItems().first)
+            #expect(item.meetingID == id && item.meetingTitle == "Planning" && item.line == action)
+            await store.close()
+            let reopened = fixture.store()
+            try await reopened.open()
+            #expect(try await reopened.meetingSummary(meetingID: id) == summary)
+            await reopened.close()
+        }
+    }
+
+    @Test func aLineWithoutEvidenceOrWithForeignEvidenceIsRefused() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            let other = try await meeting(store)
+            let input = try #require(try await store.meetingSummaryInput(id: id))
+            let foreign = try #require(try await store.meetingSegments(id: other).first)
+            for segments in [[], [foreign.id]] {
+                let bad = MeetingSummaryDraft(
+                    template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                    lines: [.init(kind: .decision, text: "Made up", segmentIDs: segments)])
+                await #expect(throws: StoreError.invalidJournal) {
+                    try await store.saveMeetingSummary(bad, for: input, at: now)
+                }
+            }
+            #expect(try await store.meetingSummary(meetingID: id) == nil)
+        }
+    }
+
+    @Test func editsUndoAndRedo() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            try await summarize(store, id)
+            let original = try #require(try await store.meetingSummary(meetingID: id))
+            let action = try #require(original.lines.last)
+            let edits: [MeetingSummaryEdit] = [
+                .text("  Email the budget "), .owner("Jon"), .owner(nil), .dueDay("2026-01-05"), .status(.done),
+                .remove,
+            ]
+            var sets: [String] = []
+            for edit in edits {
+                sets.append(try #require(try await store.editMeetingSummaryLine(id: action.id, edit, at: now)))
+            }
+            #expect(try await store.editMeetingSummaryLine(id: action.id, .status(.done), at: now) == nil)
+            #expect(try await store.actionItems().isEmpty)
+            var redo: [String] = []
+            for set in sets.reversed() {
+                let result = try await store.undoChangeSet(id: set, at: now)
+                #expect(result.state == .undone && result.keptFields.isEmpty)
+                redo.append(try #require(result.recordedChangeSetID))
+            }
+            let restored = try #require(try await store.meetingSummary(meetingID: id)?.lines.last)
+            #expect(restored.text == action.text && restored.owner == "Me" && restored.duePhrase == "on Friday")
+            #expect(restored.status == .open)
+            for set in redo.reversed() { _ = try await store.undoChangeSet(id: set, at: now) }
+            #expect(try await store.actionItems().isEmpty)
+            await #expect(throws: StoreError.invalidText) {
+                try await store.editMeetingSummaryLine(id: action.id, .text("  "), at: now)
+            }
+        }
+    }
+
+    @Test func summarizingAgainKeepsTouchedActionsAndUndoBringsTheOldVersionBack() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            try await summarize(store, id)
+            let first = try #require(try await store.meetingSummary(meetingID: id))
+            let action = try #require(first.lines.last)
+            try await store.editMeetingSummaryLine(id: action.id, .status(.done), at: now)
+            let set = try #require(try await summarize(store, id, action: "Send Jon the budget"))
+            let second = try #require(try await store.meetingSummary(meetingID: id))
+            #expect(second.id != first.id)
+            // The finished item stays, and the new wording of the same commitment does not come back open.
+            #expect(second.lines.filter { $0.kind == .action }.map(\.id) == [action.id])
+            #expect(try await store.actionItems().map(\.line.status) == [.done])
+            let redo = try #require(try await store.undoChangeSet(id: set, at: now).recordedChangeSetID)
+            let back = try #require(try await store.meetingSummary(meetingID: id))
+            #expect(back.id == first.id && back.lines.last?.status == .done)
+            _ = try await store.undoChangeSet(id: redo, at: now)
+            #expect(try await store.meetingSummary(meetingID: id) == second)
+        }
+    }
+
+    @Test func aTranscriptThatChangedRefusesALateSummary() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            let input = try #require(try await store.meetingSummaryInput(id: id))
+            try await redo(store, id, me: "Something else entirely", others: "We agreed to launch in March")
+            await #expect(throws: StoreError.conflict) {
+                try await store.saveMeetingSummary(try draft(input), for: input, at: now)
+            }
+            try await summarize(store, id)
+            #expect(try await store.meetingSummary(meetingID: id)?.isStale == false)
+        }
+    }
+
+    @Test func aRedoMarksLostEvidenceUnavailableAndKeepsTheRest() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            try await summarize(store, id)
+            try await redo(store, id, me: "I shall mail the numbers", others: "We agreed to launch in March")
+            let summary = try #require(try await store.meetingSummary(meetingID: id))
+            #expect(summary.isStale)
+            let action = try #require(summary.lines.last?.citations.first)
+            #expect(!action.isAvailable && action.quote == nil)
+            let decision = try #require(summary.lines.first { $0.kind == .decision }?.citations.first)
+            #expect(decision.isAvailable && decision.quote == "We agreed to launch in March")
+            #expect(decision.startMs == 700)
+        }
+    }
+
+    /// Words of the summary, its edits and its Undo leave the pages and the WAL with the redaction or the deletion.
+    @Test(arguments: [true, false]) func redactionAndDeletionEraseEveryCopy(redacts: Bool) async throws {
+        try await withStore { store, fixture in
+            let id = try await meeting(store)
+            let kept = try await meeting(store)
+            try await summarize(store, kept)
+            let words = ["orchidbudget", "orchidedit", "orchidowner"]
+            try await summarize(store, id, action: words[0])
+            let line = try #require(try await store.meetingSummary(meetingID: id)?.lines.last)
+            let first = try #require(try await store.editMeetingSummaryLine(id: line.id, .text(words[1]), at: now))
+            let second = try #require(try await store.editMeetingSummaryLine(id: line.id, .owner(words[2]), at: now))
+            let undone = try #require(try await store.undoChangeSet(id: second, at: now).recordedChangeSetID)
+            let again = try #require(try await summarize(store, id, action: words[0]))
+            let input = try #require(try await store.meetingSummaryInput(id: id))
+            if redacts {
+                let segment = try #require(input.segments.first { $0.track == .others })
+                try await store.redactMeetingSegment(meetingID: id, segmentID: segment.id)
+            } else {
+                try await store.trashMeeting(id: id, at: now)
+                #expect(try await store.meetingSummary(meetingID: id) == nil)
+                #expect(try await store.actionItems().map(\.meetingID) == [kept])
+                try await store.deleteMeetingNow(id: id)
+            }
+            #expect(try await store.meetingSummary(meetingID: id) == nil)
+            #expect(try await store.actionItems().map(\.meetingID) == [kept])
+            for set in [first, undone, again] {
+                #expect(try await store.undoChangeSet(id: set, at: now).state == .tombstone)
+            }
+            let pages = try await decryptedPages(store)
+            for word in words { #expect(!contains(Data(word.utf8), in: pages)) }
+            #expect(try Data(contentsOf: fixture.root.appending(path: "halo.db-wal")).isEmpty)
+            // A summary that was being written from the old transcript cannot put the words back.
+            await #expect(throws: StoreError.conflict) {
+                try await store.saveMeetingSummary(try draft(input), for: input, at: now)
+            }
+        }
+    }
+
+    @Test func aMeetingInTrashKeepsItsSummaryForRestore() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            try await summarize(store, id)
+            let line = try #require(try await store.meetingSummary(meetingID: id)?.lines.last)
+            try await store.trashMeeting(id: id, at: now)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.editMeetingSummaryLine(id: line.id, .status(.done), at: now)
+            }
+            try await store.restoreMeeting(id: id, at: now)
+            let summary = try #require(try await store.meetingSummary(meetingID: id))
+            #expect(!summary.isStale && summary.lines.count == 3)
+        }
+    }
+
+    @Test func oldVersionsAreDeleted() async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            for index in 0..<5 { try await summarize(store, id, action: "orchidversion\(index)") }
+            let count = try await store.withDatabase { db in
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM meeting_summary")
+            }
+            #expect(count == LocalStore.keptSummaryVersions)
+            #expect(try await store.meetingSummary(meetingID: id)?.lines.last?.text == "orchidversion4")
+        }
+    }
+}
