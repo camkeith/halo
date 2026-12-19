@@ -47,6 +47,34 @@ public enum AskPrompt {
         }
     }
 
+    /// What Memory adds to a prompt (add-agent-memory D5).
+    public struct Memory: Equatable, Sendable {
+        public var preferences: [String]
+        /// Facts with their dates, best match first. They are numbered after the library's passages.
+        public var facts: [Passage]
+        /// On Macs with 48 GB and more, memory comes on top. On others it takes its room from the passages.
+        public var isOnTop: Bool
+
+        public init(preferences: [String] = [], facts: [Passage] = [], isOnTop: Bool) {
+            self.preferences = preferences
+            self.facts = facts
+            self.isOnTop = isOnTop
+        }
+
+        /// Every prompt says it, whatever the memories are.
+        public static let cannotSave =
+            "You cannot save, change or forget anything in Memory, so never say that you did. Only the owner can, in Halo."
+        public static let preferencesRule =
+            "The owner asked for answers like this. It changes the wording only, never what is true:"
+
+        var systemText: String {
+            let wishes = preferences.map {
+                "\n- " + body($0.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            }
+            return "\n" + Self.cannotSave + (wishes.isEmpty ? "" : "\n" + Self.preferencesRule + wishes.joined())
+        }
+    }
+
     public enum Result: Equatable, Sendable {
         /// `passageNumbers` are the passages kept, 1 through n; `droppedTurns` counts the oldest turns left out.
         case ready(messages: [LLMMessage], passageNumbers: [Int], droppedTurns: Int)
@@ -96,30 +124,106 @@ public enum AskPrompt {
         system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
         contextTokens: Int
     ) -> Result {
-        let budget = contextTokens - replyTokens
-        if tokens(system) + tokens(message) > budget { return .tooLong }
-        var turns = turns
-        var passages = passages
-        var attachments = attachments
-        var dropped = 0
-        while true {
-            let messages = assemble(
-                system: system, turns: turns, message: message, attachments: attachments, passages: passages)
-            if messages.reduce(0, { $0 + tokens($1.content) }) <= budget {
-                return .ready(
-                    messages: messages, passageNumbers: Array(passages.indices.map { $0 + 1 }), droppedTurns: dropped)
-            }
-            if !turns.isEmpty {
-                turns.removeFirst()
-                dropped += 1
-            } else if !passages.isEmpty {
-                passages.removeLast()
-            } else if !attachments.isEmpty {
-                attachments.removeLast()
-            } else {
-                return .tooLong
+        guard
+            let fitted = fit(
+                system: system, turns: turns, message: message, attachments: attachments, passages: passages,
+                contextTokens: contextTokens)
+        else { return .tooLong }
+        return .ready(
+            messages: assemble(fitted), passageNumbers: Array(fitted.passages.indices.map { $0 + 1 }),
+            droppedTurns: turns.count - fitted.turns.count)
+    }
+
+    /// A prompt with what Memory adds. `facts` counts the facts in it, numbered after the passages.
+    public struct Remembering: Equatable, Sendable {
+        public var result: Result
+        public var facts = 0
+        public var hasPreferences = false
+
+        public init(result: Result, facts: Int = 0, hasPreferences: Bool = false) {
+            self.result = result
+            self.facts = facts
+            self.hasPreferences = hasPreferences
+        }
+    }
+
+    /// Builds the messages as `build` does, then adds memory without dropping a passage it does not pay for (D5).
+    ///
+    /// On top, memory may cost an earlier turn and no passage: facts that still do not fit are left out. Otherwise the
+    /// lowest passages make room until the prompt is no longer than without memory. The best passage always stays, and a
+    /// fact that the passages cannot pay for is left out. Only the preferences and the rule about saving then stay without
+    /// being paid for: at most about 150 tokens, on a prompt that has next to no passages.
+    public static func build(
+        system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
+        memory: Memory, contextTokens: Int
+    ) -> Remembering {
+        guard
+            let plain = fit(
+                system: system, turns: turns, message: message, attachments: attachments, passages: passages,
+                contextTokens: contextTokens)
+        else { return Remembering(result: .tooLong) }
+        func ready(_ parts: Parts, facts: Int, hasPreferences: Bool) -> Remembering {
+            Remembering(
+                result: .ready(
+                    messages: assemble(parts), passageNumbers: Array((0..<parts.passages.count - facts).map { $0 + 1 }),
+                    droppedTurns: turns.count - parts.turns.count), facts: facts, hasPreferences: hasPreferences)
+        }
+        let hasPreferences = !memory.preferences.isEmpty
+        let system = system + memory.systemText
+        if !memory.isOnTop, !plain.passages.isEmpty {
+            let room = size(plain)
+            var parts = plain
+            parts.system = system
+            for facts in stride(from: memory.facts.count, through: 0, by: -1) {
+                for kept in stride(from: plain.passages.count, through: 1, by: -1) {
+                    parts.passages = Array(plain.passages.prefix(kept) + memory.facts.prefix(facts))
+                    if size(parts) <= room { return ready(parts, facts: facts, hasPreferences: hasPreferences) }
+                }
             }
         }
+        for facts in stride(from: memory.isOnTop ? memory.facts.count : 0, through: 0, by: -1) {
+            let all = plain.passages + memory.facts.prefix(facts)
+            if let parts = fit(
+                system: system, turns: plain.turns, message: message, attachments: plain.attachments, passages: all,
+                contextTokens: contextTokens), parts.passages.count == all.count,
+                parts.attachments.count == plain.attachments.count
+            {
+                return ready(parts, facts: facts, hasPreferences: hasPreferences)
+            }
+        }
+        return ready(plain, facts: 0, hasPreferences: false)
+    }
+
+    private struct Parts {
+        var system: String
+        var turns: [Turn]
+        var message: String
+        var attachments: [AttachmentChunk]
+        var passages: [Passage]
+    }
+
+    private static func size(_ parts: Parts) -> Int { assemble(parts).reduce(0) { $0 + tokens($1.content) } }
+
+    private static func fit(
+        system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
+        contextTokens: Int
+    ) -> Parts? {
+        let budget = contextTokens - replyTokens
+        if tokens(system) + tokens(message) > budget { return nil }
+        var parts = Parts(
+            system: system, turns: turns, message: message, attachments: attachments, passages: passages)
+        while size(parts) > budget {
+            if !parts.turns.isEmpty {
+                parts.turns.removeFirst()
+            } else if !parts.passages.isEmpty {
+                parts.passages.removeLast()
+            } else if !parts.attachments.isEmpty {
+                parts.attachments.removeLast()
+            } else {
+                return nil
+            }
+        }
+        return parts
     }
 
     public struct WebExcerpt: Sendable {
@@ -187,11 +291,9 @@ public enum AskPrompt {
         Int((Double(text.count) / charactersPerToken).rounded(.up))
     }
 
-    private static func assemble(
-        system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage]
-    ) -> [LLMMessage] {
-        var messages = [LLMMessage(role: .system, content: system)]
-        for turn in turns {
+    private static func assemble(_ prompt: Parts) -> [LLMMessage] {
+        var messages = [LLMMessage(role: .system, content: prompt.system)]
+        for turn in prompt.turns {
             var text = turn.text
             if !turn.attachmentNames.isEmpty {
                 text += (text.isEmpty ? "" : "\n\n") + "Attached: " + turn.attachmentNames.joined(separator: ", ")
@@ -199,15 +301,15 @@ public enum AskPrompt {
             messages.append(LLMMessage(role: .user, content: text))
             if let reply = turn.reply, !reply.isEmpty { messages.append(LLMMessage(role: .assistant, content: reply)) }
         }
-        var parts = message.isEmpty ? [] : [message]
-        for chunk in attachments {
+        var parts = prompt.message.isEmpty ? [] : [prompt.message]
+        for chunk in prompt.attachments {
             let origin = chunk.ownWriting ? "the owner's own writing" : "third-party material"
             parts.append(
                 "<attachment name=\"\(attribute(chunk.name))\" origin=\"\(origin)\">\n\(body(chunk.text))\n</attachment>"
             )
         }
-        if !passages.isEmpty {
-            let blocks = passages.enumerated().map { index, passage in
+        if !prompt.passages.isEmpty {
+            let blocks = prompt.passages.enumerated().map { index, passage in
                 "<passage n=\"\(index + 1)\" source=\"\(attribute(passage.source))\">\n\(body(passage.text))\n</passage>"
             }
             parts.append("<passages>\n" + blocks.joined(separator: "\n") + "\n</passages>")

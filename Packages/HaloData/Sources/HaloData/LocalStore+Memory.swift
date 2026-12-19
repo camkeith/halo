@@ -72,6 +72,31 @@ extension LocalStore {
         }
     }
 
+    /// The sent messages that memories came from, with their copies, and the dictations that spoke them: each id with its
+    /// words. A memory that ended counts, and a forgotten or corrected one does not.
+    public func memoryMessages() async throws -> [String: String] {
+        try await exclusive {
+            try await self.read { db in
+                let rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        WITH asked AS (
+                          SELECT version_id, COALESCE(copied_from, ask_version.id) AS root FROM memory_source
+                          JOIN memory ON memory.id = version_id JOIN ask_version ON ask_version.id = source_id
+                          WHERE memory_source.kind = 'ask' AND expired_at IS NULL
+                        )
+                        SELECT id, text AS words FROM ask_version
+                        WHERE id IN (SELECT root FROM asked) OR copied_from IN (SELECT root FROM asked)
+                        UNION
+                        SELECT dictation.id, \(LibrarySearch.copyTextSQL("dictation")) FROM dictation
+                        JOIN memory_source ON memory_source.kind = 'dictation' AND source_id = dictation.id
+                        WHERE version_id IN (SELECT version_id FROM asked)
+                        """)
+                return Dictionary(rows.map { ($0["id"], $0["words"] ?? "") }, uniquingKeysWith: { first, _ in first })
+            }
+        }
+    }
+
     /// Those of these dictations that Dictations still holds, also one that is not moved out of its journal yet.
     public func heldDictations(_ ids: [String]) async throws -> [String] {
         try await exclusive {

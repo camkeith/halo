@@ -250,13 +250,17 @@ enum AskViewInputs {
             let sources = shown.enumerated().map { index, record in
                 source(record, number: citations.cited.isEmpty ? record.number : index + 1, format: format, now: now)
             }
-            let evidence =
+            var evidence =
                 live?.evidenceLine
                 ?? details?.evidence.map {
                     AskPassages.evidenceLine(
                         kinds: $0.kinds.compactMap(AskScope.Kind.init(rawValue:)), passages: $0.passages,
                         items: $0.items, dates: $0.dates, calendar: format.calendar, locale: format.locale)
                 }
+            if let count = details?.preferences, count > 0 {
+                evidence =
+                    (evidence.map { $0 + " · " } ?? "") + "Used \(count) \(count == 1 ? "preference" : "preferences")"
+            }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
             let smallerName: String? = session.smallerModel(than: reply?.modelID)?.name

@@ -1,0 +1,66 @@
+import Foundation
+
+/// Decides whether a memory clearly matches a question, from words alone (add-agent-memory D5): it holds every main word
+/// of the question, or at least two of them and every name in it. The development questions may make this stricter,
+/// never looser.
+public struct MemoryQuestion: Sendable {
+    private var terms: [AskQuery.Term]
+    private let names: Set<String>
+    /// About another day, or about a change. Only such a question reads memories that ended.
+    public let isAboutPast: Bool
+
+    public init(_ question: String, query: AskQuery) {
+        // A time, and a word that only asks for a change, are not what a memory is about.
+        terms = query.terms.filter { $0.isPhrase || !Self.isTime($0.text) && !Self.changeWords.contains($0.text) }
+        var names: Set<String> = []
+        // A capital at the start of a sentence says nothing.
+        for match in question.matches(of: /\b\p{Lu}[\p{L}\p{N}'\u{2019}]*/) {
+            let before = question[..<match.range.lowerBound].last { !$0.isWhitespace }
+            guard let before, !".?!:\"\u{201C}".contains(before), let name = AskQueryTerms.tokens(String(match.0)).first
+            else { continue }
+            if terms.contains(where: { $0.text == name }) {
+                names.insert(name)
+            } else if name.count == 2, name.allSatisfy(\.isLetter), !AskQueryTerms.stopWords.contains(name) {
+                // Too short to search for, and still a name that the memory must hold: "Jo", "UK".
+                names.insert(name)
+                terms.append(AskQuery.Term(text: name))
+            }
+        }
+        self.names = names
+        isAboutPast =
+            query.includesEarlierVersions || query.range != nil || query.searchesEveryDate
+            || question.contains(
+                /(?i)\b(was|were|used\s+to|before|previous\w*|former\w*|earlier|originally|old|history|chang\w+|change|switch\w*|since\s+when)\b/
+            )
+    }
+
+    /// How many main words the memory holds, or nil when it does not clearly match.
+    public func matches(_ words: String) -> Int? {
+        let held = AskQueryTerms.tokens(words).map(Self.folded)
+        let found = terms.filter { term in
+            if term.isPhrase {
+                return (" " + held.joined(separator: " ") + " ").contains(
+                    " " + AskQueryTerms.tokens(term.text).map(Self.folded).joined(separator: " ") + " ")
+            }
+            let (text, prefix) = (Self.folded(term.text), term.prefix.map(Self.folded))
+            return held.contains { $0 == text || prefix.map($0.hasPrefix) == true }
+        }
+        guard !found.isEmpty, names.isSubset(of: found.map(\.text)) else { return nil }
+        return found.count == terms.count || found.count >= 2 ? found.count : nil
+    }
+
+    private static let changeWords: Set<String> = ["change", "changed", "changes", "switch", "switched", "old", "new"]
+    private static let months: Set<String> = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US_POSIX")
+        return Set((calendar.monthSymbols + calendar.shortMonthSymbols).map { $0.lowercased() })
+    }()
+
+    private static func isTime(_ word: String) -> Bool {
+        months.contains(word) || AskQueryTerms.dateWords.contains(word) || word.wholeMatch(of: /(19|20)\d\d/) != nil
+    }
+
+    private static func folded(_ word: String) -> String {
+        word.folding(options: .diacriticInsensitive, locale: nil)
+    }
+}

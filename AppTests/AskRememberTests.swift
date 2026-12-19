@@ -10,7 +10,7 @@ import Testing
 @Suite(.serialized) @MainActor struct AskRememberTests {
     /// First message, follow-up, edit and retry: saved at once and once, without a model.
     @Test func theExactFormSavesAFactWithoutAModel() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         try await ask.send("Remember that Jon leads Harbor")
         #expect(ask.last?.reply?.text == "Saved to Memory as a fact." && ask.last?.reply?.modelID == nil)
@@ -36,7 +36,7 @@ import Testing
     }
 
     @Test func undoIsOfferedUntilTheNextMessage() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         try await ask.send("Remember that Jon leads Harbor")
         let first = try #require(ask.last)
@@ -51,7 +51,7 @@ import Testing
     }
 
     @Test func aPreferenceNeedsSaveAndCanBecomeAFact() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         try await ask.send("Remember that I like short answers")
         #expect(ask.last?.reply?.text == "Halo keeps this only after you choose Save.")
@@ -71,7 +71,7 @@ import Testing
     }
 
     @Test func ownHealthWaitsForSave() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         try await ask.send("Remember that I'm allergic to penicillin")
         #expect(ask.card?.actions == [.save, .notNow])
@@ -81,7 +81,7 @@ import Testing
     }
 
     @Test func aNearMissIsAnsweredAndNotSaved() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         try await ask.send("Can you remember I'm vegetarian?")
         #expect(await ask.service.requests.count == 1 && ask.last?.reply?.text == rigAnswer)
@@ -95,7 +95,7 @@ import Testing
 
     /// Remember… on a whole message: the owner cuts it down, and what stayed keeps its marks.
     @Test func aMessageCanBeRememberedInPart() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         let text = "Please note that I like tea, says the page"
         let typed = (text as NSString).range(of: ", says").location
@@ -119,7 +119,7 @@ import Testing
 
     /// A sentence that is too long can only be saved after Edit…, which Quick Ask does not have.
     @Test func aLongSentenceOffersEdit() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         try await ask.send("Remember that I like short answers" + String(repeating: " and tea", count: 40))
         #expect(ask.card?.actions == [.notNow])
@@ -137,7 +137,7 @@ import Testing
 
     /// Pasted words are a fact from outside, also after Save, and never a wish about answers.
     @Test func pastedWordsNeedSaveAndStayAFact() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         let text = "Remember that I like short answers"
         try await ask.send(text, origins: [AskInputSpan(0..<14, .typed), AskInputSpan(14..<34, .outside)])
@@ -149,7 +149,7 @@ import Testing
 
     /// Words in the library are never read as a request.
     @Test func aRequestInsideACallPlantsNothing() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         let store = ask.fixture.store
         let meeting = try await store.insertMeeting(title: "Planning", createdAt: .now)
@@ -166,7 +166,7 @@ import Testing
     @Test(arguments: ["first", "follow-up", "queued", "edited"]) func aCertainSecretIsNeverStored(way: String)
         async throws
     {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         let secret = "Remember that my card is 4111 1111 1111 1111"
         let notice = "Not sent. This looks like a card number, and Halo does not keep those in Memory."
@@ -204,7 +204,7 @@ import Testing
     }
 
     @Test func aSpokenSecretCanBeDeletedFromDictations() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         let store = ask.fixture.store
         let text = "Remember that my card is 4111 1111 1111 1111"
@@ -224,7 +224,7 @@ import Testing
     }
 
     @Test func aRefusalSaysWhereTheWordsAreAndDeletesThem() async throws {
-        let ask = try await Rig()
+        let ask = try await AskMemoryRig()
         defer { ask.end() }
         let store = ask.fixture.store
         let text = "Remember that Jon has diabetes"
@@ -247,7 +247,7 @@ import Testing
 
     /// Off, the same messages go to the model as before, and nothing reads them.
     @Test func offNothingIsReadAndNothingIsSaved() async throws {
-        let ask = try await Rig(remembers: false)
+        let ask = try await AskMemoryRig(remembers: false)
         defer { ask.end() }
         try await ask.send("Remember that Jon leads Harbor")
         try await ask.send("Remember that my card is 4111 1111 1111 1111")
@@ -256,7 +256,7 @@ import Testing
         #expect(!MemoryOffer.isEnabled)
     }
 
-    fileprivate actor Model: AskStreamingService {
+    actor Model: AskStreamingService {
         private(set) var requests: [LLMRequest] = []
         private var isHeld = false
         private var waiter: CheckedContinuation<Void, Never>?
@@ -280,7 +280,7 @@ import Testing
     }
 }
 
-private func typed(_ text: String) -> [AskInputSpan] { [AskInputSpan(0..<text.utf16.count, .typed)] }
+func typed(_ text: String) -> [AskInputSpan] { [AskInputSpan(0..<text.utf16.count, .typed)] }
 
 @MainActor private func waitUntil(at location: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws
 {
@@ -291,20 +291,20 @@ private func typed(_ text: String) -> [AskInputSpan] { [AskInputSpan(0..<text.ut
 
 private nonisolated let rigAnswer = "An answer."
 
-/// One open chat with a model that always answers the same.
-@MainActor private final class Rig {
+/// One open chat over a temporary library, with a model that always answers the same. `AskMemoryTests` uses it too.
+@MainActor final class AskMemoryRig {
     let fixture: TemporaryStore
     let service = AskRememberTests.Model()
     let session: AskSession
     private(set) var chat: String?
     private var watch: Task<Void, Never>?
 
-    init(remembers: Bool = true) async throws {
+    init(remembers: Bool = true, tier: HardwareTier = .essentials) async throws {
         fixture = try await TemporaryStore()
         let store = fixture.store
         session = AskSession(
             store: store,
-            runner: AskRunner(store: store, service: service, tier: .essentials, remembers: remembers),
+            runner: AskRunner(store: store, service: service, tier: tier, remembers: remembers),
             remembers: remembers,
             resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192) })
         session.eraseMessage = { (try? await store.eraseRefusedMessage(versionID: $0)) != nil }

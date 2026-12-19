@@ -217,6 +217,8 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let memoryRefusal: AskMemoryRefusal?
     public let evidence: AskEvidenceRecord?
     public let sources: [AskSourceRecord]
+    /// How many wishes about answers were in its prompt, or in an earlier reply's that it read.
+    public let preferences: Int
 }
 
 public struct AskConversationSnapshot: Equatable, Sendable {

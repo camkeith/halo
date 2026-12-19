@@ -205,7 +205,7 @@ actor AskRunner: AskQuitWork {
         self.store = store
         self.service = service
         self.webSearch = webSearch
-        retriever = AskRetriever(store: store, tier: tier, embedder: embedder)
+        retriever = AskRetriever(store: store, tier: tier, embedder: embedder, remembers: remembers)
         admission = AskAdmission(tier: tier)
         self.now = now
         self.beforeSavingReply = beforeSavingReply
@@ -970,6 +970,15 @@ actor AskRunner: AskQuitWork {
                         system: system, turns: turns, message: version.text, attachments: result.attachments,
                         passages: passages, contextTokens: model.contextTokens)
                 }
+                func remembering(
+                    _ passages: [AskPrompt.Passage], _ facts: [AskPrompt.Passage], _ memory: AskPrompt.Memory?
+                ) -> AskPrompt.Remembering {
+                    guard var memory else { return .init(result: prompt(passages)) }
+                    memory.facts = facts
+                    return AskPrompt.build(
+                        system: system, turns: turns, message: version.text, attachments: result.attachments,
+                        passages: passages, memory: memory, contextTokens: model.contextTokens)
+                }
                 if model.waitUntilReady != nil, case .tooLong = prompt(result.passages) {
                     failure = .tooLong
                 } else {
@@ -997,10 +1006,24 @@ actor AskRunner: AskQuitWork {
                         sourceWatch?.cancel()
                         try await store.updateReplyText(id: replyID, text: "")
                         // Take a new store snapshot, not the potentially lagging preview from before readiness.
-                        let observation = try await store.observeAskSources(result.sources)
+                        // Memory is read here, so the prompt holds what it holds now and not what it held before the wait.
+                        let recalled =
+                            remembers
+                            ? try await AskMemory.recall(
+                                for: version.text, asked: version.sentAt, store: store, tier: retriever.tier,
+                                calendar: calendar) : nil
+                        let recalledSources = (recalled?.sources ?? []).map { source in
+                            var source = source
+                            source.number += result.sources.count
+                            return source
+                        }
+                        let observation = try await store.observeAskSources(result.sources + recalledSources)
                         var updates = observation.makeAsyncIterator()
-                        guard let sources = try await updates.next() else { throw CancellationError() }
+                        guard let found = try await updates.next() else { throw CancellationError() }
                         try Task.checkCancellation()
+                        let sources = Array(found.prefix(result.sources.count))
+                        let facts = zip(found.dropFirst(result.sources.count), recalled?.memory.facts ?? [])
+                            .filter { !$0.0.excerptRemoved }
                         let surviving = sources.filter { !$0.excerptRemoved }
                         let passages = zip(sources, result.passages).compactMap { source, passage in
                             source.excerptRemoved ? nil : passage
@@ -1018,12 +1041,16 @@ actor AskRunner: AskQuitWork {
                         if result.snapshot != nil && passages.isEmpty {
                             state = .searchOnly
                             finalText = noSnapshotPassages
-                        } else if case .ready(let messages, let passageNumbers, let droppedTurns) = prompt(passages),
+                        } else if case let built = remembering(passages, facts.map(\.1), recalled?.memory),
+                            case .ready(let messages, let passageNumbers, let droppedTurns) = built.result,
                             result.snapshot == nil || !passageNumbers.isEmpty
                         {
+                            let usedFacts = facts.prefix(built.facts).map(\.0)
                             let numbers = Dictionary(
-                                uniqueKeysWithValues: zip(surviving.map(\.number), passageNumbers))
-                            allowedSources = Self.renumberedSources(sources, using: numbers)
+                                uniqueKeysWithValues: zip(
+                                    surviving.map(\.number).prefix(passageNumbers.count) + usedFacts.map(\.number),
+                                    1...))
+                            allowedSources = Self.renumberedSources(found, using: numbers)
                             let previousReplies = earlier.dropFirst(droppedTurns).compactMap { prior -> AskReply? in
                                 guard let reply = prior.reply, reply.state.isFinal, !reply.text.isEmpty else {
                                     return nil
@@ -1031,7 +1058,9 @@ actor AskRunner: AskQuitWork {
                                 return reply
                             }
                             try await store.registerAskMeetingInputs(
-                                replyID: replyID, sources: allowedSources, previousReplies: previousReplies)
+                                replyID: replyID, sources: allowedSources, previousReplies: previousReplies,
+                                memories: (built.hasPreferences ? recalled?.preferences ?? [] : [])
+                                    + usedFacts.map(\.itemID))
                             runs[chatID]?.preview.sources = allowedSources
                             publishPreview(in: chatID)
                             sourceWatch = watchSources(updates, in: chatID, numbers: numbers)

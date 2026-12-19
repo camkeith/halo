@@ -46,6 +46,115 @@ nonisolated enum AskMemory {
         (version.text as NSString).substring(with: NSRange(range))
     }
 
+    // MARK: Reading
+
+    /// What an answer reads from Memory. `memory.facts` and `sources` have the same order.
+    struct Recalled: Sendable {
+        var memory: AskPrompt.Memory
+        var preferences: [String] = []
+        var sources: [AskSourceRecord] = []
+    }
+
+    static let factLimit = 5
+
+    /// Every wish about answers, and the facts that clearly match the question (D5). No model is called. Only a question
+    /// about the past reads ended versions, and it gets the earlier ones of each memory that matches.
+    static func recall(
+        for question: String, asked: Date, store: LocalStore, tier: HardwareTier, calendar: Calendar,
+        locale: Locale = .autoupdatingCurrent
+    ) async throws -> Recalled {
+        let query = AskQueryTerms.parse(question, now: asked, calendar: calendar)
+        let question = MemoryQuestion(question, query: query)
+        let all = try await store.memories(includingPast: question.isAboutPast).filter(\.isUsable)
+        let wishes = all.filter { $0.kind == .preference && $0.isOpen }
+        var recalled = Recalled(
+            memory: .init(preferences: wishes.map(\.words), isOnTop: tier == .gigabytes48),
+            preferences: wishes.map(\.id))
+        // "As of" asks for what the library held then, and the answer may use nothing else.
+        guard query.snapshot == nil else { return recalled }
+
+        let memories = Dictionary(grouping: all.filter { $0.kind == .fact }, by: \.memoryID).values.compactMap {
+            versions in
+            versions.compactMap { question.matches($0.words) }.max().map { (count: $0, versions: versions) }
+        }
+        guard !memories.isEmpty else { return recalled }
+        // Every day the question names. Swift decides which versions may have been true then, and the model is told (D3).
+        let days = query.range.map { range in
+            Array(
+                sequence(first: range.start) { calendar.date(byAdding: .day, value: 1, to: $0) }
+                    .prefix { $0 < range.end }.map { MemoryDate.day(of: $0, in: calendar.timeZone) })
+        }
+        let matched = memories.compactMap { count, versions -> (count: Int, versions: [MemoryVersion])? in
+            let then = versions.filter { version in
+                guard let first = days?.first, let last = days?.last else { return true }
+                return version.touches(first...last)
+            }
+            guard !then.isEmpty else { return nil }
+            return (count, then.sorted { ($0.isOpen ? 1 : 0, $0.from.day) > ($1.isOpen ? 1 : 0, $1.from.day) })
+        }.sorted {
+            ($0.count, $0.versions[0].recordedAt, $0.versions[0].id)
+                > ($1.count, $1.versions[0].recordedAt, $1.versions[0].id)
+        }
+        var room = recalled.memory.isOnTop ? 300 : 100
+        for version in matched.flatMap(\.versions) where recalled.sources.count < factLimit {
+            let origin = origin(of: version, locale: locale)
+            var dates = dates(of: version, locale: locale)
+            if let days, !days.contains(where: { version.standing(on: $0) == .certain }) {
+                dates += ", unknown for the time asked about"
+            }
+            let taint = version.taint == .firstParty ? "" : " · \(version.taint.rawValue) evidence"
+            let fact = AskPrompt.Passage(source: "Memory · \(dates) · \(origin)\(taint)", text: version.words)
+            let cost = AskPrompt.tokens(fact.source) + AskPrompt.tokens(fact.text)
+            guard cost <= room else { continue }
+            room -= cost
+            recalled.memory.facts.append(fact)
+            recalled.sources.append(
+                AskSourceRecord(
+                    number: recalled.sources.count + 1, kind: "memory", itemID: version.id, excerpt: version.words,
+                    title: "\(origin)\(taint)"))
+        }
+        return recalled
+    }
+
+    /// "You told Halo on November 12, 2026".
+    private static func origin(of version: MemoryVersion, locale: Locale) -> String {
+        let source = version.sources.first
+        let day = MemoryDate(source?.observedAt ?? version.recordedAt)
+        let date = said(day, locale)
+        return switch (version.made, source?.kind) {
+        case (.told, _): "You told Halo on \(date)"
+        case (.typed, _): "You wrote it on \(date)"
+        case (.taken, .note): "From a note on \(date)"
+        case (.taken, .meeting): "From a meeting on \(date)"
+        case (.taken, .dictation): "From a dictation on \(date)"
+        case (.taken, _): "Saved on \(date)"
+        }
+    }
+
+    /// "true since March 2024", or "true from March 2024, no longer true from November 12, 2026". "By" a day means that
+    /// nobody said when, and it was so on that day.
+    private static func dates(of version: MemoryVersion, locale: Locale) -> String {
+        let start = said(version.from, locale)
+        guard let until = version.until else {
+            return version.from.precision == .by ? "true by \(start)" : "true since \(start)"
+        }
+        return "true \(version.from.precision == .by ? "by" : "from") \(start), "
+            + "no longer true \(until.precision == .by ? "by" : "from") \(said(until, locale))"
+    }
+
+    private static func said(_ date: MemoryDate, _ locale: Locale) -> String {
+        let parts = date.day.split(separator: "-").compactMap { Int($0) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        guard parts.count == 3,
+            let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        else { return date.day }
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: .gmt).year()
+        if date.precision != .year { style = style.month(.wide) }
+        if date.precision == .day || date.precision == .by { style = style.day() }
+        return day.formatted(style)
+    }
+
     // MARK: Words
 
     static let refused = "Not remembered. It is still in this chat."

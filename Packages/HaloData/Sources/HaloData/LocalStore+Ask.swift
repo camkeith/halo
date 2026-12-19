@@ -1522,7 +1522,9 @@ enum AskStore {
             db,
             sql: """
                 SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
-                  evidence_items, evidence_dates
+                  evidence_items, evidence_dates, (
+                    SELECT count(DISTINCT memory_id) FROM ask_reply_memory JOIN memory ON memory.id = ask_reply_memory.version_id
+                    WHERE reply_id = ask_reply.id AND kind = 'preference') AS preferences
                 FROM ask_reply
                 JOIN ask_version ON ask_version.id = ask_reply.version_id
                 JOIN ask_turn ON ask_turn.id = ask_version.turn_id
@@ -1545,7 +1547,8 @@ enum AskStore {
             details[versionID] = AskReplyDetails(
                 replyID: replyID, versionID: versionID, durationMilliseconds: row["duration_ms"],
                 failure: memoryRefusal == nil ? storedFailure : AskLogLine.FailureReason.notEnoughMemory.rawValue,
-                memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [])
+                memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [],
+                preferences: row["preferences"])
         }
         return details
     }
