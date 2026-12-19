@@ -319,6 +319,7 @@ enum MemoryStore {
             else { throw StoreError.conflict }
             source.kind = .note
             source.revision = note["current_version_id"]
+            if let revision = item.revision, revision != source.revision { source.range = nil }
             let imported =
                 try Bool.fetchOne(
                     db, sql: "SELECT EXISTS (SELECT 1 FROM source_item WHERE note_id = ?)", arguments: [item.id])
@@ -330,7 +331,7 @@ enum MemoryStore {
                 ? .thirdParty
                 : TaintRuns.maximum(
                     try TaintRuns.title(db, noteID: item.id),
-                    try TaintRuns.maximum(in: item.range ?? 0..<count, count: count, runs: runs))
+                    try TaintRuns.maximum(in: source.range ?? 0..<count, count: count, runs: runs))
         case .meeting:
             guard
                 let meeting = try Row.fetchOne(

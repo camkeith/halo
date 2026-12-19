@@ -190,6 +190,7 @@ enum AskViewInputs {
                     canAddFiles: canChangeVersion && addEditFiles != nil
                         && (draft.map { $0.attachmentCount < AskAttachmentLimits.perMessage } ?? false),
                     canEdit: canChangeVersion && edit == nil,
+                    canRemember: session.remember != nil && !version.text.allSatisfy(\.isWhitespace),
                     appearance: appearance,
                     cards: AskCardActions(
                         remove: { card in
@@ -222,6 +223,7 @@ enum AskViewInputs {
                         case .send: if let draft { Task { await session.sendEdit(draft.id) } }
                         case .previous: Task { await session.stepVersion(version.id, by: -1) }
                         case .next: Task { await session.stepVersion(version.id, by: 1) }
+                        case .remember: session.remember?(MemoryRequest(version))
                         default: break
                         }
                     })

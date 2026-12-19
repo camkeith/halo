@@ -509,7 +509,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
             openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
         askSession?.notices = notices
-        if let askSession { connectMemory(askSession, store: store) }
+        if let askSession {
+            connectMemory(askSession, store: store)
+            if MemoryOffer.isEnabled { askSession.remember = { [weak self] in self?.remember($0) } }
+        }
         VoiceInventory.shared.prepare()
         if let quickAskRegistration {
             let state = QuickAskChordState(defaults: defaults)
@@ -956,6 +959,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Delete on something that Ask refused to remember drops the app's copies too (add-agent-memory D4).
+    /// Remember… and Edit… open over the main window.
+    private func remember(_ request: MemoryRequest) {
+        guard let store = localStore else { return }
+        mainWindowController?.presentMemoryEditor(request) { [weak self] input in
+            do {
+                let saved = try await request.save(input, in: store)
+                self?.postSavedMemory(saved, kind: request.kind, store: store)
+                return nil
+            } catch {
+                return AskMemory.reason(error)
+            }
+        }
+    }
+
+    private func postSavedMemory(_ saved: MemorySaveResult, kind: MemoryKind, store: LocalStore) {
+        let key = "memory.saved"
+        guard case .saved(_, let changeSetID) = saved else {
+            notices?.postToast(.init(key: key, title: AskMemory.alreadySaved))
+            return
+        }
+        notices?.postToast(
+            .init(
+                key: key, title: AskMemory.savedLine(kind),
+                primary: .init("Undo", hint: "Takes it out of Memory.") { [weak self] in
+                    Task {
+                        let result = try? await store.undoChangeSet(id: changeSetID, at: .now)
+                        self?.notices?.postToast(
+                            .init(
+                                key: key, title: result?.state == .undone ? "Not in Memory." : "Not undone. Try again.")
+                        )
+                    }
+                    return true
+                }))
+    }
+
     private func connectMemory(_ session: AskSession, store: LocalStore) {
         session.eraseMessage = { [weak self] id in
             guard let dictations = self?.dictations else { return false }
@@ -1613,6 +1651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showMainWindow()
                 mainWindowController?.askHalo(text)
             },
+            remember: { [weak self] in self?.remember($0) },
             chatRemoved: { [weak self] id in self?.quickAsk?.chatRemoved(id) },
             allChatsTrashed: { [weak self] count, undo in
                 self?.notices?.postToast(

@@ -193,12 +193,15 @@ public struct MemoryItem: Hashable, Sendable {
     public var id: String
     public var blockID: String?
     public var range: Range<Int>?
+    /// The note version that `range` is in. After a newer one the range means nothing, and the whole note counts.
+    public var revision: String?
 
-    public init(_ kind: Kind, id: String, blockID: String? = nil, range: Range<Int>? = nil) {
+    public init(_ kind: Kind, id: String, blockID: String? = nil, range: Range<Int>? = nil, revision: String? = nil) {
         self.kind = kind
         self.id = id
         self.blockID = blockID
         self.range = range
+        self.revision = revision
     }
 }
 

@@ -12,6 +12,8 @@ public struct MeetingViewActions: Sendable {
     /// The new call audio label; empty goes back to "Others".
     public var renameCallAudio: @MainActor @Sendable (String) -> Void
     public var delete: @MainActor @Sendable () -> Void
+    /// A line's id and words, for Memory (add-agent-memory D4). Nil hides Remember….
+    public var remember: (@MainActor @Sendable (String, String) -> Void)?
     /// Called as the lazy stack builds a row (the long-meeting test counts them).
     public var rowAppeared: (@MainActor @Sendable (String) -> Void)?
 
@@ -194,9 +196,12 @@ public struct MeetingView: View {
                 ForEach(state.items) { item in
                     switch item {
                     case .row(let row):
-                        MeetingRowView(row: row, collapsed: collapsed)
-                            .id(item.id)
-                            .onAppear { actions.rowAppeared?(row.id) }
+                        MeetingRowView(
+                            row: row, collapsed: collapsed,
+                            remember: actions.remember.map { remember in { remember(row.id, row.text) } }
+                        )
+                        .id(item.id)
+                        .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
                         MeetingGapView(gap: gap, collapsed: collapsed)
                     }
@@ -360,6 +365,9 @@ private struct MeetingNotes: View {
 private struct MeetingRowView: View {
     let row: MeetingRow
     let collapsed: Bool
+    let remember: (() -> Void)?
+    @State private var isHovered = false
+    @FocusState private var isButtonFocused: Bool
 
     private static let speakerStyle = TypeStyle(
         face: .sfPro, size: 11, lineHeight: 14, weight: .semibold, wght: nil, wdth: nil, tracking: nil, textStyle: nil)
@@ -392,6 +400,14 @@ private struct MeetingRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
         .accessibilityHint(row.speakerHint ?? "")
+        .accessibilityActions { rememberButton }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .contextMenu { rememberButton }
+    }
+
+    @ViewBuilder private var rememberButton: some View {
+        if let remember { Button("Remember…", action: remember) }
     }
 
     private var time: some View {
@@ -416,6 +432,17 @@ private struct MeetingRowView: View {
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Selectable text shows the system's own menu, so the context menu alone would hide this over the words.
+            .padding(.trailing, remember == nil ? 0 : HaloTokens.Spacing.xl)
+            .overlay(alignment: .topTrailing) {
+                if let remember {
+                    Button("Remember…", systemImage: "bookmark", action: remember)
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .help("Remember…").focused($isButtonFocused)
+                        .opacity(isHovered || isButtonFocused ? 1 : 0)
+                }
+            }
     }
 }
 

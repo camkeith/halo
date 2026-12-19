@@ -120,6 +120,8 @@ import Observation
     @ObservationIgnored var eraseDictation: ((String) async -> Bool)?
     /// Opens a memory in the Memory section, which 1.10 adds.
     @ObservationIgnored var openMemory: ((String) -> Void)?
+    /// Remember… on a message and Edit… on a card; nil in Quick Ask, which has no window for the sheet.
+    @ObservationIgnored var remember: ((MemoryRequest) -> Void)?
     private(set) var recent: [AskConversationRow] = []
     private(set) var activity: [String: AskRunner.Activity] = [:]
     var notices: AskNotices?
@@ -1278,7 +1280,7 @@ extension AskSession {
             for: version, plan: plan, saved: transcript.memories[version.id],
             isInDictations: transcript.inDictations.contains(version.id), choice: memoryChoices[version.id] ?? .init(),
             isLast: transcript.thread.selectedPath().last?.id == version.id && preview == nil,
-            canOpen: openMemory != nil)
+            canOpen: openMemory != nil, canEdit: remember != nil)
     }
 
     func chooseMemoryKind(_ kind: AskMemoryCard.Kind, for version: AskVersion) {
@@ -1290,6 +1292,10 @@ extension AskSession {
         let saved = transcript?.memories[version.id]
         switch action {
         case .notNow: memoryChoices[version.id, default: .init()].isDismissed = true
+        case .edit:
+            guard case .card(let card) = plan else { return }
+            let kind = AskMemory.kind(of: card, memoryChoices[version.id] ?? .init())
+            remember?(MemoryRequest(version, card.words, kind: kind))
         case .open: if let saved { openMemory?(saved.memoryID) }
         case .save:
             let words: Range<Int>

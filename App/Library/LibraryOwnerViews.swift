@@ -231,6 +231,11 @@ enum LibraryOwnerViews {
     /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
+        if MemoryOffer.isEnabled {
+            actions.remember = { [weak library] id, words in
+                library?.host.remember(MemoryRequest(words, in: MemoryItem(.dictation, id: id)))
+            }
+        }
         actions.open = { [weak library] id in
             guard let library, library.state.path.isEmpty else { return }
             library.state.open(.item(.dictation, id))
@@ -321,12 +326,22 @@ private struct MeetingItemRoot: View {
         _model = State(initialValue: MeetingPageModel(id: id, context: context))
     }
 
+    /// Remember… on a line once the transcript is final, so the line it names stays.
+    private var actions: MeetingViewActions {
+        var actions = model.actions
+        guard MemoryOffer.isEnabled, model.input?.phase == .done else { return actions }
+        actions.remember = { [library, id = model.id] segment, words in
+            library.host.remember(MemoryRequest(words, in: MemoryItem(.meeting, id: id, blockID: segment)))
+        }
+        return actions
+    }
+
     var body: some View {
         Group {
             if let state = model.state {
                 let panel = model.input?.phase == .done ? graphInspector?() : nil
                 MeetingItemColumn(
-                    state: state, actions: model.actions, playback: model.playback, citedSegmentID: citedSegmentID
+                    state: state, actions: actions, playback: model.playback, citedSegmentID: citedSegmentID
                 )
                 .toolbar {
                     if panel != nil {

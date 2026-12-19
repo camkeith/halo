@@ -93,7 +93,7 @@ nonisolated enum AskMemory {
 
     static func card(
         for version: AskVersion, plan: MemoryPlan, saved: AskSavedMemory?, isInDictations: Bool, choice: Choice,
-        isLast: Bool, canOpen: Bool
+        isLast: Bool, canOpen: Bool, canEdit: Bool = false
     ) -> AskMemoryCard? {
         switch plan {
         case .refuse(_, let isWholeMessage):
@@ -132,7 +132,7 @@ nonisolated enum AskMemory {
                         : card.isOwn
                             ? nil
                             : "Save keeps it as a fact. Only words you typed or dictated can change how Halo answers."),
-                actions: isTooLong ? [.notNow] : [.save, .notNow], isBusy: choice.isBusy)
+                actions: (isTooLong ? [] : [.save]) + (canEdit ? [.edit] : []) + [.notNow], isBusy: choice.isBusy)
         case .save, .card:
             guard let saved else { return nil }
             let actions: [AskMemoryCard.Action] =

@@ -10,6 +10,7 @@ public struct AskMemoryCard: Equatable {
 
     public enum Action: String, Sendable {
         case save = "Save"
+        case edit = "Edit…"
         case notNow = "Not Now"
         case undo = "Undo"
         case open = "Open in Memory"

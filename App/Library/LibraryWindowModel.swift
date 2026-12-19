@@ -42,6 +42,8 @@ final class LibraryWindowModel {
         var quickAsk: @MainActor () -> Void = {}
         var stopAllAskReplies: @MainActor () -> Void = {}
         var askHalo: @MainActor (String) -> Void = { _ in }
+        /// Remember… on chosen words (add-agent-memory D4).
+        var remember: @MainActor (MemoryRequest) -> Void = { _ in }
         /// A chat (every chat for nil) went to Trash or was erased, so Quick Ask lets go of it.
         var chatRemoved: @MainActor (String?) -> Void = { _ in }
         /// Delete All Chats… moved this many chats to Trash; the toast offers their Undo.

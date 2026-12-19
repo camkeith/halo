@@ -472,6 +472,39 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return range
     }
 
+    /// The selected words of a note and, in the source view, where they are in its body.
+    static func memorySelection(in note: NoteEditorHost) -> (words: String, range: Range<Int>?)? {
+        guard note.diff == nil, note.asOf == nil else { return nil }
+        let view = note.editor.activeTextView
+        guard let range = Range(view.selectedRange()), !range.isEmpty else { return nil }
+        let words = (view.string as NSString).substring(with: NSRange(range))
+        return words.allSatisfy(\.isWhitespace) ? nil : (words, note.mode == .source ? range : nil)
+    }
+
+    /// The note's context menu › Remember… (add-agent-memory D4): its pending text is saved first, so the words are in a
+    /// version that Memory can name.
+    @objc func rememberSelection(_ sender: Any?) {
+        guard let note = activeNote, let (words, range) = Self.memorySelection(in: note) else { return }
+        let id = note.noteID
+        Task {
+            await note.coordinator.session(noteID: id)?.flush()
+            let saved = try? await note.context.store.noteRecord(id: id)
+            model.host.remember(
+                MemoryRequest(words, in: MemoryItem(.note, id: id, range: range, revision: saved?.versionID)))
+        }
+    }
+
+    func presentMemoryEditor(_ request: MemoryRequest, save: @escaping @MainActor (AskInput) async -> String?) {
+        guard let content = window.contentViewController, window.attachedSheet == nil else { return }
+        let sheet = NSHostingController(rootView: AnyView(EmptyView()))
+        sheet.rootView = AnyView(
+            MemoryEditorSheet(
+                input: request.input, caption: request.caption, save: save,
+                close: { [weak content, weak sheet] in sheet.map { content?.dismiss($0) } }))
+        content.presentAsSheet(sheet)
+        sheet.view.window?.isRestorable = false
+    }
+
     /// The Templates sheet over this window (D16): File › Templates (`.manage`), or a chooser that calls `choose`.
     func presentTemplates(_ mode: TemplatesSheetMode, choose: @escaping @MainActor (String) -> Void = { _ in }) {
         guard let context = notes(), let content = window.contentViewController else { return }
@@ -577,6 +610,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):
             return activeNote.flatMap(Self.foreignSelection(in:)) != nil
+        case #selector(rememberSelection(_:)):
+            return activeNote.flatMap(Self.memorySelection(in:)) != nil
         case #selector(openNoteAsOf(_:)), #selector(moveNoteToTrash(_:)):
             guard let note = activeNote else { return false }
             return note.diff == nil && note.asOf == nil

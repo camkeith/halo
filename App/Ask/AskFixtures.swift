@@ -274,6 +274,11 @@
                 ("ask-memory-saved", { memory("Remember that Jon leads the Harbor project", saved: true) }),
                 ("ask-memory-undone", { memory("Remember that Jon leads the Harbor project") }),
                 ("ask-memory-refused", { memory("Remember that Jon has diabetes", spoken: true) }),
+                ("ask-memory-editor", { memoryEditor(nil) }),
+                (
+                    "ask-memory-editor-problem",
+                    { memoryEditor(AskMemory.reason(StoreError.invalidText)) }
+                ),
                 ("ask-memory-delete", { memory("Remember that Jon has diabetes", spoken: true, deleting: true) }),
                 (
                     "ask-memory-not-sent",
@@ -502,7 +507,8 @@
                 memory: AskMemory.card(
                     for: version, plan: plan,
                     saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
-                    isInDictations: spoken, choice: .init(isDeleting: deleting), isLast: true, canOpen: true))
+                    isInDictations: spoken, choice: .init(isDeleting: deleting), isLast: true, canOpen: true,
+                    canEdit: true))
         }
 
         /// The Ask section with one turn (or the landing composer alone when `reply` is nil), the composer docked.
@@ -631,6 +637,19 @@
             window.contentView = NSHostingView(
                 rootView: AskCitationPopover(input: input, play: {}, openInHalo: {}, dismiss: {})
                     .background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+            return window
+        }
+
+        private static func memoryEditor(_ problem: String?) -> NSWindow {
+            let request = MemoryRequest("Jon leads the Harbor project", in: MemoryItem(.note, id: "fixture"))
+            let sheet = NSHostingView(
+                rootView: MemoryEditorSheet(
+                    input: request.input, caption: request.caption, problem: problem, save: { _ in nil }, close: {}))
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: sheet.fittingSize), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.title = "Remember"
+            window.contentView = sheet
             return window
         }
 

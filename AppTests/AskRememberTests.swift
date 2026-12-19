@@ -93,6 +93,48 @@ import Testing
         #expect(await ask.service.requests.count == 2 && ask.card == nil)
     }
 
+    /// Remember… on a whole message: the owner cuts it down, and what stayed keeps its marks.
+    @Test func aMessageCanBeRememberedInPart() async throws {
+        let ask = try await Rig()
+        defer { ask.end() }
+        let text = "Please note that I like tea, says the page"
+        let typed = (text as NSString).range(of: ", says").location
+        try await ask.send(
+            text, origins: [AskInputSpan(0..<typed, .typed), AskInputSpan(typed..<text.utf16.count, .outside)])
+        let sent = try #require(ask.last)
+        let request = MemoryRequest(sent)
+        #expect(request.input == AskInput(text, origins: sent.origins) && request.kind == .fact)
+        let range = try #require(Range((text as NSString).range(of: " I like tea")))
+        _ = try await request.save(AskInput(" I like tea", origins: sent.origins.part(range)), in: ask.fixture.store)
+        let memory = try #require(try await ask.fixture.store.memories().first)
+        #expect(memory.words == "I like tea" && memory.kind == .fact && memory.made == .told)
+        #expect(memory.taint == .firstParty)
+        // With the page's words, or with a new one over them, it is from outside.
+        _ = try await request.save(request.input, in: ask.fixture.store)
+        _ = try await request.save(
+            AskInput("I like coffee", origins: [AskInputSpan(0..<13, .typed)]), in: ask.fixture.store)
+        let outside = try await ask.fixture.store.memories().filter { $0.words != "I like tea" }
+        #expect(outside.count == 2 && outside.allSatisfy { $0.taint == .thirdParty && $0.made == .taken })
+    }
+
+    /// A sentence that is too long can only be saved after Edit…, which Quick Ask does not have.
+    @Test func aLongSentenceOffersEdit() async throws {
+        let ask = try await Rig()
+        defer { ask.end() }
+        try await ask.send("Remember that I like short answers" + String(repeating: " and tea", count: 40))
+        #expect(ask.card?.actions == [.notNow])
+        var requests: [MemoryRequest] = []
+        ask.session.remember = { requests.append($0) }
+        #expect(ask.card?.actions == [.edit, .notNow])
+        await ask.session.performMemory(.edit, for: try #require(ask.last))
+        let request = try #require(requests.first)
+        #expect(request.kind == .preference && request.input.text.hasPrefix("I like short answers and tea"))
+        let short = "I like short answers"
+        _ = try await request.save(
+            AskInput(short, origins: request.input.origins.part(0..<short.utf16.count)), in: ask.fixture.store)
+        try await waitUntil { ask.card?.title == "Saved to Memory as how Halo answers." }
+    }
+
     /// Pasted words are a fact from outside, also after Save, and never a wish about answers.
     @Test func pastedWordsNeedSaveAndStayAFact() async throws {
         let ask = try await Rig()

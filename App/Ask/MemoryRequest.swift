@@ -1,0 +1,67 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloUI
+
+/// Remember… on words that the owner chose, or Edit… on a card (add-agent-memory D4). The sheet opens with them.
+struct MemoryRequest {
+    enum Source {
+        case message(AskVersion, Range<Int>)
+        case item(MemoryItem)
+    }
+
+    let input: AskInput
+    let source: Source
+    let kind: MemoryKind
+
+    /// Words from a note, a dictation or a transcript line. They can only become a fact.
+    init(_ words: String, in item: MemoryItem) {
+        // A picture in a note's reading view is one such character.
+        input = AskInput(words.replacing("\u{FFFC}", with: ""))
+        source = .item(item)
+        kind = .fact
+    }
+
+    init(_ version: AskVersion, _ range: Range<Int>? = nil, kind: MemoryKind = .fact) {
+        let range = range ?? 0..<version.text.utf16.count
+        input = AskInput(
+            AskMemory.words(range, in: version),
+            origins: version.origins.part(range))
+        source = .message(version, range)
+        self.kind = kind
+    }
+
+    var caption: String {
+        switch (source, kind) {
+        case (.item, _): "Halo keeps this as a fact, and forgets it when you delete where it came from."
+        case (.message, .fact): "Halo keeps this as a fact."
+        case (.message, .preference): "Halo keeps this as how it answers."
+        }
+    }
+
+    func save(_ edited: AskInput, in store: LocalStore) async throws -> MemorySaveResult {
+        let trimmed = edited.trimmed
+        let origin: MemoryOrigin
+        switch source {
+        case .item(let item): origin = .taken(item)
+        case .message(let version, let range):
+            // A part of the message is that part, with its own marks. Anything else was changed in the sheet.
+            let part = Range((input.text as NSString).range(of: trimmed.text, options: .literal))
+            origin = .asked(
+                versionID: version.id,
+                range: part.map { range.lowerBound + $0.lowerBound..<range.lowerBound + $0.upperBound } ?? range,
+                edited: part == nil ? trimmed.origins : nil)
+        }
+        return try await store.saveMemory(trimmed.text, kind: kind, from: origin, confirmed: true, at: .now)
+    }
+}
+
+extension AskInput {
+    /// Without the space around the words, and with the marks of what is left.
+    fileprivate var trimmed: AskInput {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let start = (text as NSString).range(of: words).location
+        guard !words.isEmpty, start != NSNotFound else { return AskInput("") }
+        return AskInput(words, origins: origins.part(start..<start + words.utf16.count))
+    }
+}
