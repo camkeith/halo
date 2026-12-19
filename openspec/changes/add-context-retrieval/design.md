@@ -58,6 +58,22 @@ Decisions 6 to 11 record what was built for search by meaning in December 2026. 
 
    Two costs show. Find@5 on the held-out set is 0.886, under the 0.90 that G3 asks of the owner's own questions, so G3 stays open. For the 5 held-out questions the library cannot answer, Ask receives 36 passages instead of 4, so its answer depends more on the language model saying that it does not know. Raising the floor enough to stop that loses real answers: unanswerable questions reach 0.635 and real answers start at 0.410.
 
+   Speed on the M4 Max development Mac, with other builds running, so these are not certification numbers:
+
+   | Measurement | Result |
+   |---|---|
+   | Search over 50,000 passages, two runs | p50 14.6 and 24.3 ms, p95 25.8 and 25.2 ms, first search 40 and 53 ms |
+   | The same with a date range | p50 42 and 91 ms, p95 92 and 93 ms |
+   | Vectors for 50,000 passages | 30.5 MB, beside 67.6 MB of text and word index |
+   | Embedding one passage | 9.7 and 17.8 ms, so about 8 to 15 minutes for 50,000 (an estimate) |
+   | Library work per indexed passage | 0.33 ms |
+   | Embedding one question | p50 28 and 50 ms, p95 30 and 104 ms |
+   | First question with the model load and a full SHA-256 | 689 ms |
+   | Memory | 335 MB loaded, 875 MB peak |
+   | Wait for the GPU when dictation starts during indexing, 2 runs of 100 | p50 19 ms, p95 40 and 43 ms, longest 56 ms |
+
+   The 20 ms p95 search budget is missed. The wait for the GPU is under the 300 ms drain limit, but it is not G0: dictation latency during indexing has not been measured and needs an idle Mac.
+
 11. **Interface.** Library search shows word results at once. For a query that is only words, "Similar in meaning" follows under them with up to 8 items, one passage each, in the same kinds, folder and dates, without the items already listed. Quotes, minus, OR and filters ask for exact matches and get word search only. The Links tab lists up to 5 Related notes from stored vectors, so it needs no model to be loaded, leaves out notes already linked and is absent in As Of. Its floor is 0.55, chosen by reading the closest development notes; there is no measured accuracy for it. Settings › Models shows how much of the library is indexed and why it is paused.
 
 ## Acceptance

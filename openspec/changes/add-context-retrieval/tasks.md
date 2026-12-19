@@ -57,8 +57,10 @@
 ## 5. Acceptance
 
 - [ ] 5.1 Schedule synthetic nightly runs on a qualified host. Verify the workflow guard, then complete the first production-path Corpus S run. Report G1 paired bounds and per-stratum deltas and G2 stale rates and time-window lift against plain hybrid separately for each tier. Hold defaults lacking passing evidence.
+  - Not run. The held-out set in `Evals/retrieval` compares word search with hybrid through the app's retriever; it does not replace G1 and G2 on Corpus S.
 - [ ] 5.2 Run G3 through the local-only target against encrypted Corpus R on the owner’s Mac. Verify Find@5 and MRR against the design thresholds, encrypted per-question storage and aggregate-only output. Record missing real evidence as pending.
 - [ ] 5.3 Measure cold-cache retrieval at 50,000 chunks against the 20 ms p95 overhead budget. Run `make g0` for all four real conditions on M4 Max before merge and base hardware before release. Verify the paired counts, both fixtures, loaded work, bootstrap ratio, absolute latency, step, drain and lock-wait thresholds from the design.
+  - On a busy M4 Max, search over 50,000 passages had a p95 of about 26 ms against the 20 ms budget, and dictation waited at most 56 ms for an embedding step in 200 tries (design D10). G0 and the idle-Mac repeat remain open.
 - [ ] 5.4 Run integrated build, lint, smoke, package and hosted tests with nonempty required suites, `make brain-check`, `make g0-check`, strict OpenSpec validation and diff checks. Record independent review and per-gate receipts, including unresolved hardware or producer dependencies.
 
 ## Workflow follow-up
