@@ -24,20 +24,17 @@ extension LocalStore {
 
     /// Creates a chat with its first message and returns the chat id. The title comes from the message (D14) unless
     /// one is passed. New attachment content is written to `Attachments/` first, then every row in one transaction
-    /// (D3 rule 3); `attachments` are the draft's cards, and only those `firstVersion` lists are stored. `origins` says
-    /// where the message's words came from (add-agent-memory D4).
+    /// (D3 rule 3); `attachments` are the draft's cards, and only those `firstVersion` lists are stored.
     @discardableResult
     public func createConversation(
         id: String? = nil, title: String? = nil, firstVersion: AskVersion, attachments: [AskDraftAttachment],
-        at time: Date, startsReply: Bool = false, origins: [AskInputSpan] = []
+        at time: Date, startsReply: Bool = false
     ) async throws -> String {
         let chatID = id ?? Self.newID()
         let chatTitle = title ?? AskThread.title(from: firstVersion.text, attachments: firstVersion.attachments)
         let stamp = StoreTime.string(from: time)
         try await exclusive {
-            try await self.writeVersion(
-                firstVersion, drafts: attachments, startsReply: startsReply, origins: origins
-            ) { db in
+            try await self.writeVersion(firstVersion, drafts: attachments, startsReply: startsReply) { db in
                 try db.execute(
                     sql: """
                         INSERT INTO ask_conversation (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)
@@ -55,11 +52,10 @@ extension LocalStore {
     /// Sends a message after `parentVersionID` (nil only for a chat's first turn) as a new turn, selected.
     public func appendTurn(
         conversationID: String, parentVersionID: String?, version: AskVersion, attachments: [AskDraftAttachment],
-        startsReply: Bool = false, origins: [AskInputSpan] = []
+        startsReply: Bool = false
     ) async throws {
         try await exclusive {
-            try await self.writeVersion(version, drafts: attachments, startsReply: startsReply, origins: origins) {
-                db in
+            try await self.writeVersion(version, drafts: attachments, startsReply: startsReply) { db in
                 let turns =
                     try Int.fetchOne(
                         db,
@@ -87,13 +83,12 @@ extension LocalStore {
     /// Adds an edit or retry of `turnID` (rules 1 and 2). Its ordinal is the turn's next one; with `select` it becomes
     /// the turn's shown version. Turns that followed another version stay attached to it.
     public func addVersion(
-        turnID: String, version: AskVersion, attachments: [AskDraftAttachment], select: Bool, startsReply: Bool = false,
-        origins: [AskInputSpan] = []
+        turnID: String, version: AskVersion, attachments: [AskDraftAttachment], select: Bool, startsReply: Bool = false
     ) async throws {
         guard version.turnID == turnID else { throw StoreError.invalidChat }
         try await exclusive {
             try await self.writeVersion(
-                version, drafts: attachments, selected: select, startsReply: startsReply, origins: origins
+                version, drafts: attachments, selected: select, startsReply: startsReply
             ) { db in
                 guard
                     let chat = try String.fetchOne(
@@ -550,7 +545,7 @@ extension LocalStore {
                 db,
                 sql: """
                     WITH messages AS (
-                        SELECT version.text, version.sent_at, chat.id AS chat_id, version.rowid AS position,
+                        SELECT version.id, version.text, version.sent_at, chat.id AS chat_id, version.rowid AS position,
                             CASE WHEN chat.id = ? THEN 0 ELSE 1 END AS priority
                         FROM ask_version version
                         JOIN ask_turn turn ON turn.id = version.turn_id
@@ -561,14 +556,16 @@ extension LocalStore {
                             PARTITION BY text ORDER BY priority, sent_at DESC, position DESC
                         ) AS occurrence FROM messages
                     )
-                    SELECT text, sent_at, chat_id FROM ranked WHERE occurrence = 1
+                    SELECT id, text, sent_at, chat_id FROM ranked WHERE occurrence = 1
                     ORDER BY priority, sent_at DESC, position DESC LIMIT ?
                     """,
                 arguments: [chatID, AskHistory.limit])
             return try rows.map { row in
                 let stamp: String = row["sent_at"]
                 guard let sentAt = StoreTime.date(from: stamp) else { throw StoreError.invalidChat }
-                return AskHistory.Entry(text: row["text"], chatID: row["chat_id"], sentAt: sentAt)
+                return AskHistory.Entry(
+                    text: row["text"], origins: try AskInputSpans.load(db, versionID: row["id"]),
+                    chatID: row["chat_id"], sentAt: sentAt)
             }
         }
     }
@@ -917,9 +914,9 @@ extension LocalStore {
     /// rolled-back transaction are removed. A sweep resolves an uncertain commit against current blob rows.
     private func writeVersion(
         _ version: AskVersion, drafts: [AskDraftAttachment], selected: Bool = true, startsReply: Bool,
-        origins: [AskInputSpan], rows: @escaping @Sendable (Database) throws -> Int
+        rows: @escaping @Sendable (Database) throws -> Int
     ) async throws {
-        try AskInputSpans.check(origins, text: version.text)
+        try AskInputSpans.check(version.origins, text: version.text)
         let (pending, lease) = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
         defer { lease.map(AskAttachmentCleanup.release) }
         let created = StoreTime.string(from: version.sentAt)
@@ -932,7 +929,7 @@ extension LocalStore {
                 try AskStore.fillBlobText(db, refs: version.attachments, drafts: drafts)
                 try AskStore.insertVersion(db, version, ordinal: ordinal, selected: selected)
                 try AskStore.insertLinks(db, versionID: version.id, refs: version.attachments)
-                try AskInputSpans.insert(db, versionID: version.id, origins)
+                try AskInputSpans.insert(db, versionID: version.id, version.origins)
                 if let replyID {
                     try db.execute(
                         sql: "INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)",
@@ -1420,6 +1417,7 @@ enum AskStore {
             links[row["version_id"], default: []].append(
                 AskAttachmentRef(blobHash: row["blob_hash"], name: row["name"], ownWriting: own == 1))
         }
+        let origins = try AskInputSpans.load(db, conversationID: id)
         var versions: [String: [AskVersion]] = [:]
         var selected: [String: String] = [:]
         let decoder = JSONDecoder()
@@ -1457,8 +1455,9 @@ enum AskStore {
             }
             versions[turnID, default: []].append(
                 AskVersion(
-                    id: versionID, turnID: turnID, ordinal: row["ordinal"], text: row["text"], sentAt: sentAt,
-                    lookIn: scope, attachments: links[versionID] ?? [], reply: reply))
+                    id: versionID, turnID: turnID, ordinal: row["ordinal"], text: row["text"],
+                    origins: origins[versionID] ?? [], sentAt: sentAt, lookIn: scope,
+                    attachments: links[versionID] ?? [], reply: reply))
             let isSelected: Int = row["selected"]
             if isSelected == 1 { selected[turnID] = versionID }
         }

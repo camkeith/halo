@@ -402,6 +402,8 @@ actor AskRunner: AskQuitWork {
         var message = queuedMessages[chatID] ?? first
         guard message.parentRequestID == run.requestID else { throw StoreError.invalidChat }
         if queuedMessages[chatID] != nil {
+            let start = message.version.text.isEmpty ? 0 : message.version.text.utf16.count + 2
+            message.version.origins += version.origins.shifted(by: start)
             message.version.text = [message.version.text, version.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
             message.version.attachments += version.attachments
             message.attachments += attachments

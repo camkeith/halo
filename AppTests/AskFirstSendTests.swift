@@ -534,7 +534,7 @@ import Testing
         focus.window = quickAsk ? main.window : panel.panel
         let otherTarget = try #require(dictation.inProcessTarget?())
         #expect(otherTarget.id != target.id)
-        #expect(!target.insert("stale"))
+        #expect(!target.insert("stale", []))
         focus.window = nil
         #expect(dictation.inProcessTarget?() == nil)
     }

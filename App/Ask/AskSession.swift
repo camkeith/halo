@@ -66,8 +66,18 @@ import Observation
     var webOffline: Bool { liveWebConfiguration?.isOffline ?? recordingWebOffline }
     var webConfigurationRevision: UUID? { liveWebConfiguration?.revision }
 
-    var draft = "" {
-        didSet { if hasWebSearch, oldValue != draft { webDraftRevision = UUID() } }
+    /// The unsent message with where its parts came from (add-agent-memory D4).
+    private var input = AskInput("") {
+        didSet { if hasWebSearch, oldValue.text != input.text { webDraftRevision = UUID() } }
+    }
+    /// Text set without marks is of unknown origin.
+    var draft: String {
+        get { input.text }
+        set { input = AskInput(newValue) }
+    }
+    var draftOrigins: [AskInputSpan] {
+        get { input.origins }
+        set { input.origins = newValue }
     }
     struct DraftFile: Identifiable {
         let id = UUID().uuidString
@@ -76,6 +86,7 @@ import Observation
 
     struct Draft {
         let text: String
+        let origins: [AskInputSpan]
         let files: [DraftFile]
         let scope: AskScope
     }
@@ -130,7 +141,11 @@ import Observation
     struct MessageEdit {
         let id = UUID()
         let versionID: String
-        var text: String
+        /// The editor reports the whole text, so only the parts that stay keep their marks.
+        var text: String {
+            didSet { origins = origins.carried(from: oldValue, to: text) }
+        }
+        private(set) var origins: [AskInputSpan]
         var lookIn: AskScope
         var cards: [Int]
         var addedFiles: [DraftFile] = []
@@ -475,7 +490,7 @@ import Observation
     }
 
     private func replaceHistory(_ entries: [AskHistory.Entry], in chatID: String?) {
-        if let saved = history.escape() { draft = saved }
+        if let saved = history.escape() { input = saved }
         history = AskHistory(
             chatID: chatID, session: entries.filter { $0.chatID == chatID },
             library: entries.filter { $0.chatID != chatID })
@@ -484,30 +499,30 @@ import Observation
     var historyHint: String? { history.hint }
 
     func updateDraft(_ text: String) {
-        guard draft != text else { return }
+        guard !draft.utf8.elementsEqual(text.utf8) else { return }
         _ = history.escape()
         draft = text
     }
 
-    func recallHistory(older: Bool, in chatID: String?) -> String? {
+    func recallHistory(older: Bool, in chatID: String?) -> AskInput? {
         guard history.chatID == chatID, !isSending, !isAttaching, edit == nil else { return nil }
-        let text = older ? history.up(from: draft) : history.down(from: draft)
-        if let text { draft = text }
-        return text
+        let recalled = older ? history.up(from: input) : history.down(from: input)
+        if let recalled { input = recalled }
+        return recalled
     }
 
-    func restoreHistoryDraft() -> String? {
-        guard !isSending, let text = history.escape() else { return nil }
-        draft = text
-        return text
+    func restoreHistoryDraft() -> AskInput? {
+        guard !isSending, let saved = history.escape() else { return nil }
+        input = saved
+        return saved
     }
 
-    var draftForHandoff: Draft { Draft(text: draft, files: draftFiles, scope: scope) }
+    var draftForHandoff: Draft { Draft(text: draft, origins: draftOrigins, files: draftFiles, scope: scope) }
 
     /// Do not replace an independent draft already in the receiving window.
     func adoptDraft(_ incoming: Draft) -> Bool {
         guard canMoveDraft, draft.isEmpty, draftFiles.isEmpty else { return false }
-        draft = incoming.text
+        input = AskInput(incoming.text, origins: incoming.origins)
         draftFiles = incoming.files
         scope = incoming.scope
         return true
@@ -689,7 +704,7 @@ import Observation
         }
         let message = refused.message
         _ = history.escape()
-        draft = message.version.text
+        input = AskInput(message.version.text, origins: message.version.origins)
         draftFiles = zip(message.version.attachments, message.attachments).map { ref, file in
             DraftFile(
                 file: .init(reference: ref, draft: file, unreadableMessage: nil, extractedTextWasTruncated: false))
@@ -907,8 +922,8 @@ import Observation
             visibleVersion(version.id) != nil
         else { return }
         edit = MessageEdit(
-            versionID: version.id, text: version.text, lookIn: version.lookIn, cards: Array(version.attachments.indices)
-        )
+            versionID: version.id, text: version.text, origins: version.origins, lookIn: version.lookIn,
+            cards: Array(version.attachments.indices))
     }
 
     func changeEdit(_ id: UUID, _ change: (inout MessageEdit) -> Void) {
@@ -959,7 +974,8 @@ import Observation
         let refs = edit.cards.map { original.attachments[$0] } + files.map(\.reference)
         guard
             let fork = thread.edit(
-                versionID: original.id, text: edit.text, attachments: refs, lookIn: edit.lookIn, at: .now)
+                versionID: original.id, text: edit.text, origins: edit.origins, attachments: refs, lookIn: edit.lookIn,
+                at: .now)
         else {
             cancelEdit(id)
             return
@@ -1063,7 +1079,7 @@ import Observation
         let files = draftFiles.map(\.file)
         let draftFileIDs = draftFiles.map(\.id)
         let version = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
+            turnID: UUID().uuidString, ordinal: 1, text: text, origins: draftOrigins, sentAt: .now, lookIn: scope,
             attachments: files.map(\.reference))
         let model = modelForNextReply()
         let approval = authorizeWeb(webReview, chatID: chatID, versionID: version.id)
@@ -1117,7 +1133,7 @@ import Observation
         let files = draftFiles.map(\.file)
         let draftFileIDs = draftFiles.map(\.id)
         let version = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
+            turnID: UUID().uuidString, ordinal: 1, text: text, origins: draftOrigins, sentAt: .now, lookIn: scope,
             attachments: files.map(\.reference))
         let model = modelForNextReply()
         notice = nil
@@ -1148,7 +1164,8 @@ import Observation
         let now = Date.now
         let files = draftFiles.map(\.file)
         let draftFileIDs = draftFiles.map(\.id)
-        let thread = AskThread.start(text: text, attachments: files.map(\.reference), lookIn: scope, at: now)
+        let thread = AskThread.start(
+            text: text, origins: draftOrigins, attachments: files.map(\.reference), lookIn: scope, at: now)
         guard let version = thread.selectedPath().first else { return }
         let approval = authorizeWeb(webReview, chatID: thread.id, versionID: version.id)
         notice = nil

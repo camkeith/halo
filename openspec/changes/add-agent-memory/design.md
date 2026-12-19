@@ -245,11 +245,19 @@ The phrase is read in English first. In other languages nothing is recognized, t
 | curly quotes, dashes and spelling fixes by the system's own text checking | the lowest mark of the text they replace |
 | Up arrow, edit, retry, a restored message, Quick Ask to the window, a branched chat | the marks of the original, or unknown when it has none |
 
-It was not tested whether the field can tell the system's spelling fix from other changes. Task 1.4 finds out first. If it cannot, only a change that swaps a straight quote or dash for its curly or long form keeps its mark, and the rest is unknown.
+**Can the field tell the system's fixes from other changes? Yes** (tried on macOS 27.3 with real key events, December 19). After a word, `NSTextView` passes its own quote, dash, spelling and text replacement results to `handleTextCheckingResults`, each with its type, and changes the text inside that call. So quotes, dashes, spelling and corrections keep the lowest mark of what they replace, and every other type, such as a text replacement, has none. Automatic spelling correction did not act in the test window, so only its result type was seen. Besides that, a change that swaps only straight and curly quotes, dashes or an accent keeps the mark whatever made it, because the words are the same.
+
+How the field decides:
+
+- Every change of the text passes one place (`NSTextStorageDelegate`). What nothing explains has no mark.
+- `typed` needs a key press without Command or Control that puts in one character, or an input method that commits what keys composed. Longer text from one key is a macro or a prediction, so it is unknown.
+- Undo and Redo look the whole text up among the states this draft had. A text that had two sets of marks gets the lower one, and a text that was never seen gets none for the part that changed.
+- A program that presses keys one by one for the owner looks like the owner. The field cannot tell.
+- The editor of a sent message reports only whole texts. The start and the end that stayed keep their marks, and what is new is unknown.
 
 The editor in Memory uses the same field and the same marks.
 
-Every place that now sets the draft as plain text (`history.up`, `recallHistory`, `draftForHandoff`, `adoptDraft`, the refused message, edit and retry) passes text with its marks instead. Typing inside marked text splits the mark, and each part keeps its own. A request saves at once only when `typed` or `dictated` marks cover all of it. Otherwise the Save card appears, the words can only be a fact, and an `outside` or unknown part gives it the third-party label.
+A message version carries its marks (`AskVersion.origins`), so recall, the refused and the queued message, edit, retry and Quick Ask pass them on with the text. A draft set as plain text has none. Typing inside marked text splits the mark, and each part keeps its own. A request saves at once only when `typed` or `dictated` marks cover all of it. Otherwise the Save card appears, the words can only be a fact, and an `outside` or unknown part gives it the third-party label.
 
 **Secrets are checked before anything is stored.** A message that asks to remember is checked before `createConversation` or the follow-up is written.
 

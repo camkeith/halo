@@ -42,6 +42,19 @@ import Testing
         #expect(result.ctcHits == 0)
     }
 
+    @Test func whatASnippetTakesFromTheClipboardIsNotDictated() async {
+        let snippets = SnippetSet([Snippet(trigger: "paste it", expansion: "see {clipboard}")])
+        let result = await DictationPersonalization.run(
+            transcript: Self.transcript("now paste it please"), glossary: .empty, commonWords: CommonWords(),
+            snippets: snippets, variables: Self.variables, clipboard: { "a link" })
+        #expect(result.text == "now see a link please")
+        #expect(
+            result.origins(dictationID: "d") == [
+                AskInputSpan(0..<8, .dictated, dictationID: "d"), AskInputSpan(8..<14, .outside),
+                AskInputSpan(14..<21, .dictated, dictationID: "d"),
+            ])
+    }
+
     @Test func snapThenSnippetLogBothWithTheirOccurrences() async {
         let snippets = SnippetSet([Snippet(trigger: "my sig", expansion: "Best, Siobhan")])
         let result = await DictationPersonalization.run(

@@ -14,28 +14,34 @@ import Testing
 
     @Test(arguments: [false, true]) func everyWayToSendKeepsItsMarks(startsReply: Bool) async throws {
         try await withAskStore { store, _ in
-            let first = message(text)
+            let first = message(text, spans)
             let chat = try await store.createConversation(
-                firstVersion: first, attachments: [], at: askEpoch, startsReply: startsReply, origins: spans)
-            #expect(try await store.askInputSpans(versionID: first.id) == spans)
-            let edit = AskVersion(turnID: first.turnID, ordinal: 2, text: text, sentAt: askEpoch, lookIn: askScope())
+                firstVersion: first, attachments: [], at: askEpoch, startsReply: startsReply)
+            func kept(_ id: String) async throws -> [AskInputSpan]? {
+                try await store.conversation(id: chat)?.version(id: id)?.origins
+            }
+            #expect(try await kept(first.id) == spans)
+            let edit = AskVersion(
+                turnID: first.turnID, ordinal: 2, text: text, origins: [spans[0]], sentAt: askEpoch, lookIn: askScope())
             try await store.addVersion(
-                turnID: first.turnID, version: edit, attachments: [], select: true, startsReply: startsReply,
-                origins: [spans[0]])
-            #expect(try await store.askInputSpans(versionID: edit.id) == [spans[0]])
-            let next = message(text)
+                turnID: first.turnID, version: edit, attachments: [], select: true, startsReply: startsReply)
+            #expect(try await kept(edit.id) == [spans[0]])
+            let next = message(text, [spans[2]])
             try await store.appendTurn(
                 conversationID: chat, parentVersionID: edit.id, version: next, attachments: [],
-                startsReply: startsReply, origins: [spans[2]])
-            #expect(try await store.askInputSpans(versionID: next.id) == [spans[2]])
+                startsReply: startsReply)
+            #expect(try await kept(next.id) == [spans[2]])
+            var history = try await store.observeAskHistory(chatID: chat).makeAsyncIterator()
+            let newest = try #require(try await history.next()?.first)
+            #expect(newest.text == text && newest.origins == [spans[2]], "Up brings them back")
         }
     }
 
     @Test func aMessageWithoutMarksIsUnknown() async throws {
         try await withAskStore { store, _ in
             let version = message(text)
-            try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
-            #expect(try await store.askInputSpans(versionID: version.id).isEmpty)
+            let chat = try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+            #expect(try await store.conversation(id: chat)?.version(id: version.id)?.origins == [])
         }
     }
 
@@ -48,7 +54,7 @@ import Testing
             ] {
                 await #expect(throws: StoreError.invalidText) {
                     try await store.createConversation(
-                        firstVersion: message(text), attachments: [], at: askEpoch, origins: bad)
+                        firstVersion: message(text, bad), attachments: [], at: askEpoch)
                 }
             }
             let chats = try await askCount(store, "ask_conversation")
@@ -58,14 +64,15 @@ import Testing
 
     @Test func aBranchOfABranchKeepsMarksAndNamesTheFirstMessage() async throws {
         try await withAskStore { store, _ in
-            let first = message(text)
+            let first = message(text, spans)
             try await store.createConversation(
-                firstVersion: first, attachments: [], at: askEpoch, startsReply: true, origins: spans)
+                firstVersion: first, attachments: [], at: askEpoch, startsReply: true)
             var last = first.id
             for _ in 0..<2 {
                 let chat = try await store.branchConversation(throughVersionID: last, at: askEpoch)
-                last = try #require(try await store.conversation(id: chat)?.selectedPath().first).id
-                #expect(try await store.askInputSpans(versionID: last) == spans)
+                let copy = try #require(try await store.conversation(id: chat)?.selectedPath().first)
+                #expect(copy.origins == spans)
+                last = copy.id
                 let copied = last
                 let root = try await store.withDatabase { db in
                     try String.fetchOne(
@@ -76,7 +83,8 @@ import Testing
         }
     }
 
-    private func message(_ text: String) -> AskVersion {
-        AskVersion(turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: askEpoch, lookIn: askScope())
+    private func message(_ text: String, _ origins: [AskInputSpan] = []) -> AskVersion {
+        AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, origins: origins, sentAt: askEpoch, lookIn: askScope())
     }
 }

@@ -652,9 +652,9 @@ import Testing
         try await withAskStore { store, _ in
             func chat(_ text: String, called name: String? = nil) async throws -> (id: String, version: AskVersion) {
                 let version = AskVersion(
-                    turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: askEpoch, lookIn: askScope())
-                try await store.createConversation(
-                    firstVersion: version, attachments: [], at: askEpoch, origins: typed(text))
+                    turnID: UUID().uuidString, ordinal: 1, text: text, origins: typed(text), sentAt: askEpoch,
+                    lookIn: askScope())
+                try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
                 let id = try await store.chat(of: version)
                 if let name { _ = try await store.renameConversation(id: id, title: name, at: askEpoch) }
                 return (id, version)

@@ -449,6 +449,7 @@ struct AskSessionComposer: View {
         let notice = composerNotice()
         return AskComposerView(
             text: Binding(get: { session.draft }, set: { session.updateDraft($0) }),
+            origins: Binding(get: { session.draftOrigins }, set: { session.draftOrigins = $0 }),
             webQuery: Binding(
                 get: { webQuery },
                 set: { text in
@@ -504,17 +505,17 @@ struct AskSessionComposer: View {
                     micCheck?.cancel()
                     if let (controller, id) = activeDictation {
                         controller.cancelFromComposer(fieldID: id)
-                    } else if host == .main, let text = session.restoreHistoryDraft() {
-                        field.replace(with: text, caretAtStart: false)
+                    } else if host == .main, let saved = session.restoreHistoryDraft() {
+                        field.replace(with: saved, caretAtStart: false)
                     } else {
                         escape()
                     }
                 },
                 history: { direction in
                     guard host == .main,
-                        let text = session.recallHistory(older: direction == .up, in: chatID)
+                        let recalled = session.recallHistory(older: direction == .up, in: chatID)
                     else { return false }
-                    field.replace(with: text, caretAtStart: direction == .up)
+                    field.replace(with: recalled, caretAtStart: direction == .up)
                     return true
                 },
                 longPaste: { text in

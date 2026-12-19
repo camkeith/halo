@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 public enum MemoryKind: String, Sendable {
     case fact

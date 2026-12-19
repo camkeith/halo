@@ -23,11 +23,11 @@ extension LocalStore {
         at time: Date = askEpoch
     ) async throws -> (version: AskVersion, words: Range<Int>) {
         let text = "Remember that \(words)"
-        let version = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: time, lookIn: askScope())
         let count = text.utf16.count
         let marks = origin.map { [AskInputSpan(0..<count, $0, dictationID: dictation)] } ?? []
-        try await createConversation(firstVersion: version, attachments: [], at: time, origins: marks)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, origins: marks, sentAt: time, lookIn: askScope())
+        try await createConversation(firstVersion: version, attachments: [], at: time)
         return (version, "Remember that ".utf16.count..<count)
     }
 
