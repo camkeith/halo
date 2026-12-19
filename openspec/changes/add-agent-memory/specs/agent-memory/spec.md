@@ -105,11 +105,7 @@ No model SHALL save, change, merge, close or rewrite a memory. A fact that a mod
 - **THEN** no memory exists, and no later answer cites that reply
 
 ### Requirement: Changes keep the past
-A change SHALL add a version and end the old one on the day given. The end day SHALL NOT count as a day on which the old words were true. A correction SHALL replace the old words for the same period and keep them in history as corrected. A saved version SHALL NOT be edited in place, and a memory SHALL have at most one open version. An edit, an end and Forget SHALL apply only to the version that the window showed. When another one is current, they SHALL write nothing, and Halo SHALL say that the memory changed.
-
-#### Scenario: Two windows
-- **WHEN** two windows show "Jon leads Harbor", one corrects it, and the other then corrects, ends or forgets it
-- **THEN** the second writes nothing and says "This memory changed. Check it again."
+A change SHALL add a version and end the old one on the day given. The end day SHALL NOT count as a day on which the old words were true. A correction SHALL replace the old words for the same period and keep them in history as corrected. A saved version SHALL NOT be edited in place, and a memory SHALL have at most one open version.
 
 #### Scenario: What was true in October
 - **WHEN** "Cameron leads Harbor" is true since August 1, was changed on November 2 to "Jon leads Harbor", and the owner asks who led it in October
@@ -131,6 +127,13 @@ A change SHALL add a version and end the old one on the day given. The end day S
 - **WHEN** a new memory is close to an open one
 - **THEN** Halo offers Replace and Keep Both, and both stay open until the owner chooses
 
+### Requirement: Only what was shown changes
+An edit, an end and Forget SHALL apply only to the version that the window showed. When another one is current, or when Forget would erase anything that its question did not show, they SHALL write nothing. Halo SHALL then say that the memory changed, or ask again.
+
+#### Scenario: Two windows
+- **WHEN** two windows show "Jon leads Harbor", one corrects it, and the other then corrects, ends or forgets it
+- **THEN** the second writes nothing and says "This memory changed. Check it again."
+
 ### Requirement: Memories are used in a bounded, cited way
 Ask SHALL read at most 100 tokens of preferences, and facts only on a clear match. Below 48 GB, facts SHALL take at most 100 tokens and the whole prompt SHALL NOT be longer than without memory. On 48 GB and up, memory SHALL take at most 400 tokens and SHALL NOT remove a passage. A fact SHALL be given as quoted material with its dates and SHALL be cited like a passage. Reading memories SHALL NOT call a model, and saving or reading them SHALL NOT run on the dictation path.
 
@@ -143,15 +146,18 @@ Ask SHALL read at most 100 tokens of preferences, and facts only on a clear matc
 - **THEN** Halo shows the sentence, when and how it was learned, and a way to its source
 
 ### Requirement: Forget says what it will do
-Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the whole message is erased, how many answers will be cleared, which of the owner's items still say it, that an answer in other words can be missed, and that restoring an older backup brings it back. When the request was spoken, it SHALL offer to erase that whole dictation and its audio, with that choice selected, and SHALL count the other facts, answers and learned words that go with it. When any of this changed while the question was open, Forget SHALL write nothing and ask again. Afterwards Halo SHALL say "Forgotten" and SHALL NOT claim that nothing is left anywhere.
-
-#### Scenario: A dictation that said more
-- **WHEN** the owner forgets a fact with its dictation, and another fact and a learned word came only from that dictation
-- **THEN** the question counted both and the answers that used that fact, and they go too. With the box not ticked they stay
+Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the whole message is erased, how many answers will be cleared, which of the owner's items still say it, that an answer in other words can be missed, and that restoring an older backup brings it back. Afterwards Halo SHALL say "Forgotten" and SHALL NOT claim that nothing is left anywhere.
 
 #### Scenario: Ask again after Forget
 - **WHEN** the owner forgets a fact with its dictation, and one of the owner's notes also says it
 - **THEN** the question named that note, and the next answer uses the fact only with a citation of that note
+
+### Requirement: Forget covers the spoken request
+When the request was spoken, Forget SHALL offer to erase that whole dictation and its audio, with that choice selected. The question SHALL count the other facts, answers and learned words that go with the dictation.
+
+#### Scenario: A dictation that said more
+- **WHEN** the owner forgets a fact with its dictation, and another fact and a learned word came only from that dictation
+- **THEN** the question counted both and the answers that used that fact, and they go too. With the box not ticked they stay
 
 ### Requirement: Forget erases the memory and what Halo made from it
 Forget SHALL erase every version and source row, the request message in every copy, and a chat title made from it, also where Rename kept it. For a fact it SHALL clear every reply that read it, or that had the request or such a reply as history. The fact rule SHALL hold when any version was ever a fact. Otherwise it SHALL clear only replies that repeat the words. It SHALL leave no words or hash behind.
