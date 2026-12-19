@@ -489,10 +489,11 @@ enum ChangeJournal {
     /// Fields are grouped by object. `title` and `body` merge against the note's versions. Every other field is
     /// reverted only while its current value is the value the change wrote; otherwise it is kept and reported.
     /// The recorded `undone` set covers the same objects, so undoing it is Redo. A note that ends outside Trash keeps
-    /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update.
+    /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update. `again` also
+    /// reverts an undone graph edit whose result stands once more, because undoing a later edit restored it.
     static func undo(
         _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false,
-        graphCreatedAt: String? = nil
+        graphCreatedAt: String? = nil, again: Bool = false
     ) throws
         -> UndoResult
     {
@@ -506,7 +507,7 @@ enum ChangeJournal {
         let isChatSet = objects?.contains { $0.kind == AskJournal.objectKind } == true
         if isChatSet && !includesAsk { throw StoreError.invalidChat }
         guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
-        guard state == .available else {
+        guard state == .available || (again && state == .undone) else {
             if state == .undone, objects?.contains(where: { $0.kind == GraphBundleJournal.objectKind }) == true,
                 let merge = try GraphBundleJournal.standing(db, for: changeSetID)
             {

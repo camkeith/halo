@@ -189,10 +189,11 @@ enum GraphBundleJournal {
             let set = try String.fetchOne(
                 db,
                 sql: """
-                    SELECT c.id FROM change_set c JOIN change_field f ON f.change_set_id=c.id
-                    WHERE f.object_kind='graphBundle' AND f.object_id=? AND c.undo_state='available'
-                      AND c.message_key='graph.merge' ORDER BY c.seq DESC LIMIT 1
-                    """, arguments: [String(id.dropFirst("entity:".count))]),
+                    SELECT c.id FROM change_set c JOIN graph_identity_revision r ON r.change_id=c.id
+                    JOIN entity e ON e.id=r.entity_id JOIN entity s ON s.id=r.other_id
+                    WHERE r.operation='merge' AND e.node_key=? AND s.node_key=? AND c.undo_state='available'
+                    ORDER BY c.seq DESC LIMIT 1
+                    """, arguments: [id, survivor.id]),
             let inverse = try undo(db, set: set, createdAt: createdAt, graphCreatedAt: stamp).recordedChangeSetID
         else { throw StoreError.conflict }
         return inverse
@@ -213,6 +214,23 @@ enum GraphBundleJournal {
                 """, arguments: [set])
     }
 
+    /// The edits of earlier merges of the same two records, newest first. A Separate cannot take back what the owner
+    /// had removed by hand by then. When Undo of that removal restores it, no later merge holds it, so it is looked
+    /// for here when the merge ends. An edit is only taken back while exactly its own result stands.
+    private static func earlierEdits(_ db: Database, before set: String) throws -> [String] {
+        try String.fetchAll(
+            db,
+            sql: """
+                SELECT f.after_value FROM graph_identity_revision r
+                JOIN graph_identity_revision old ON old.operation='merge' AND old.change_id<>r.change_id
+                  AND old.entity_id=r.entity_id AND old.other_id=r.other_id
+                JOIN change_set c ON c.id=old.change_id AND c.undo_state='undone'
+                JOIN change_field f ON f.change_set_id=c.id AND f.object_kind=? AND f.field_name='changes'
+                WHERE r.change_id=? AND r.operation='merge' ORDER BY c.seq DESC
+                """, arguments: [objectKind, set]
+        ).flatMap { try JSONDecoder().decode([String].self, from: Data($0.utf8)).reversed() }
+    }
+
     /// Takes the edits back newest first. A merge undone and redone stays one merge.
     static func undo(_ db: Database, set: String, createdAt: String, graphCreatedAt: String?) throws -> UndoResult {
         guard
@@ -228,7 +246,10 @@ enum GraphBundleJournal {
         let states = try String.fetchAll(
             db, sql: "SELECT undo_state FROM change_set WHERE id IN (SELECT value FROM json_each(?))",
             arguments: [encoded])
-        guard states.count == sets.count, !states.contains(UndoState.tombstone.rawValue) else {
+        let message: String = row["message_key"]
+        let erased = states.count { $0 == UndoState.tombstone.rawValue }
+        // A merge can end without a workplace whose company was erased. Merging again needs every name it brought.
+        guard states.count == sets.count, erased == 0 || (message == "graph.merge" && erased < sets.count) else {
             try db.execute(sql: "UPDATE change_set SET undo_state='tombstone' WHERE id=?", arguments: [set])
             return UndoResult(changeSetID: set, state: .tombstone, keptFields: [], recordedChangeSetID: nil)
         }
@@ -240,6 +261,11 @@ enum GraphBundleJournal {
             kept += result.keptFields
             if let inverse = result.recordedChangeSetID { inverses.append(inverse) }
         }
+        for id in try earlierEdits(db, before: set) {
+            let result = try ChangeJournal.undo(
+                db, changeSetID: id, createdAt: createdAt, graphCreatedAt: graphCreatedAt, again: true)
+            if let inverse = result.recordedChangeSetID { inverses.append(inverse) }
+        }
         try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])
         guard !inverses.isEmpty else {
             return UndoResult(changeSetID: set, state: .undone, keptFields: kept, recordedChangeSetID: nil)
@@ -247,7 +273,6 @@ enum GraphBundleJournal {
         let opposite = [
             "graph.merge": "graph.separate", "graph.separate": "graph.merge",
         ]
-        let message: String = row["message_key"]
         guard let stamp = graphCreatedAt ?? StoreTime.date(from: createdAt).map({ StoreTime.retrievalStamp(from: $0) })
         else { throw StoreError.invalidJournal }
         let survivor = try String.fetchOne(

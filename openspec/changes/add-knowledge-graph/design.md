@@ -154,6 +154,8 @@ The owner asked for sensible choices without questions. These are the choices ma
 | S18 | Erasing a person also erases, on every other record, a switched-off other name with one of their names (an undone "this is Jon", or one the owner removed), and an undone rename to their name. An undone merge into the erased record goes too, which clears its internal id. Undone edits are removed only as a run that ends in exactly the state it began with, so the other record does not change. Their Undo and Redo go with them. |
 | S19 | A found name answered with "this is Jon" and then undone is offered again. One the owner added and later removed by hand counts as answered and is not. |
 | S20 | Undoing a Separate merges the two records again under a new change, while the window's older Undo still names the first merge. Undo of a merge that was already undone therefore ends the newest merge of the same two records that still holds. Without this, that Undo did nothing and the ones after it ran out of order. |
+| S21 | When a merge ends, by Undo or Separate, it also takes back what earlier merges of the same two records brought, where exactly that result stands again. Otherwise a name or workplace removed by hand before a Separate, and then restored by Undo, belonged to no merge and stayed on the other person, and a later Forget linked the note to them. A name the owner gave by hand is a different edit and stays. |
+| S22 | Separate ends the merge of exactly the two records shown, not the newest open merge of that person. A merge can also end after a company it carried was erased; only that workplace is missing. Merging again by Redo still needs every name it brought. |
 
 ## Dependency pins
 
