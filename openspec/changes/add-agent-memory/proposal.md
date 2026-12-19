@@ -8,15 +8,16 @@ The owner approved a memory that can be seen, corrected and forgotten, that keep
 
 ## What Changes
 
-1. **Memories.** A memory is one sentence of at most 280 characters with a kind (fact, preference or instruction), its source and its dates. The notes, calls and dictations stay as they are.
-2. **Told, not guessed.** In the first version a memory exists only because the owner said "remember that", typed it, or chose Remember on a passage. Facts a model suggests come later and wait for the owner's OK.
-3. **Versions.** A change adds a version and closes the old one. "What was true in October" reads the versions.
-4. **Forget.** It erases every version and everything made from it, with no Undo.
-5. **Ask.** Today's Ask reads memories beside its passages and cites them. The assistant gets two memory tools beside its search, people, timeline and graph tools.
-6. **A Memory section** in the sidebar, and one switch that turns memory off.
-7. **A measured gate.** Nothing is shown and no answer changes until memory beats word and meaning search on a held-out set.
+1. **Memories.** A memory is one sentence of at most 280 characters, a fact or a preference, with its source and its dates. It lives in one place. The notes, calls and dictations stay as they are.
+2. **Told, not guessed.** A memory exists only because the owner said "remember that", typed it, or chose Remember on a passage. When a request is not clear, Halo shows a Save card and never claims that it saved.
+3. **Whose words.** Halo stores where each part of an Ask message came from. Only words the owner typed or dictated can change how Halo answers.
+4. **Versions.** A change adds a version and closes the old one. "What was true in October" reads the versions.
+5. **Forget.** It erases every version and what Halo made from it, after saying how many answers will be cleared. It offers to erase the dictation that spoke it, and names the owner's items that still say it.
+6. **Ask** reads memories beside its passages, in a prompt no longer than today's, and cites them.
+7. **A Memory section** in the sidebar, and one switch that turns memory off.
+8. **A measured gate.** Nothing is shown and no answer changes until memory beats word and meaning search on 380 held-out questions written by a different agent.
 
-Nothing ships from this commit. It holds the design only.
+Nothing ships from this commit. It holds the design and the simulation behind the gate.
 
 ## Capabilities
 
@@ -26,17 +27,19 @@ Nothing ships from this commit. It holds the design only.
 
 ### Modified Capabilities
 
-None. The joins with Ask, the graph and the assistant are stated in the new capability.
+None. The joins with Ask are stated in the new capability.
 
 ## Impact
 
-- `HaloData`: migration `v44-agent-memory` (four tables), a memory journal and Forget. `HaloCore`: the "remember that" reader, the refusal check, date rules and the prompt block. `App` and `HaloUI`: the Memory section, Ask's cards and one settings switch.
-- `Evals/memory/`: a development set, a held-out set and a scorer.
-- The Privacy Policy gains a paragraph when the first part ships. No new dependency, no network use, no new model.
+- `HaloData`: migration `v44-agent-memory` (four tables, two columns, four triggers), a memory journal and Forget. One table, `agent_input_span`, is shared with `add-agent`.
+- `HaloCore`: the "remember that" reader, the refusal check, date rules and the prompt block. `App` and `HaloUI`: message origins in the composer, the Memory section, Ask's cards and one settings switch.
+- `Evals/memory/`: a development set, a held-out set, a scorer and the gate simulation.
+- The Privacy Policy gains a paragraph when it ships. No new dependency, no network use, no new model, no background work.
 
 ## Out of Scope
 
-- Turning the library into memories in bulk, learning from answers Halo wrote, and any memory no owner approved.
-- Memory of secrets or health, and standing permission for the assistant to act.
-- A new graph, changes to the `edge` table, typed relations found by a model (`add-graph-suggestions`), and sync between devices.
-- Exporting memories. No plaintext copy is written anywhere.
+- Facts a model suggests, and the assistant's memory tools. Each is a later change (design D10).
+- Memory vectors, filing memories under people, graph edges made from memories, and "Still true?" reminders.
+- Turning the library into memories in bulk, or learning from answers Halo wrote.
+- Memory of secrets or of other people's health, and standing permission for the assistant to act.
+- Sync between devices, and exporting memories. No plaintext copy is written anywhere.
