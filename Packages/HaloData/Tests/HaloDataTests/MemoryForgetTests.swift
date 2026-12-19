@@ -249,6 +249,49 @@ import Testing
         await last.close()
     }
 
+    /// Every statement of the erase fails in turn, and each time every row of every table is as it was.
+    @Test func anyFailedStatementChangesNothing() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.openJournalFixture()
+        func rows() async throws -> [String: [String]] {
+            try await store.withDatabase { db in
+                let tables = try String.fetchAll(
+                    db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'")
+                return try tables.reduce(into: [:]) {
+                    $0[$1] = try Row.fetchAll(db, sql: "SELECT * FROM \"\($1)\"").map(\.description).sorted()
+                }
+            }
+        }
+        let words = "Jon leads Harbor"
+        let dictation = try await store.journaledDictation("Remember that \(words)")
+        let id = try await store.tell(words, dictation: dictation)
+        _ = try await store.memoryForgetQuestion(id: id)
+        try await store.save("The crane is broken", from: .taken(MemoryItem(.dictation, id: dictation)))
+        try await store.answer("Jon.", reading: [try await store.openVersion(id)], cites: words)
+        let question = try await store.memoryForgetQuestion(id: id)
+        let before = try await rows()
+        for (event, table) in [
+            ("UPDATE", "ask_reply"), ("UPDATE", "ask_source"), ("UPDATE", "ask_conversation"),
+            ("UPDATE", "ask_version"), ("DELETE", "agent_input_span"), ("UPDATE", "change_set"), ("DELETE", "memory"),
+            ("DELETE", "memory_source"), ("INSERT", "meeting_purge_pending"), ("DELETE", "dictation"),
+            ("DELETE", "recording"),
+        ] {
+            try await store.write {
+                try $0.execute(
+                    sql: "CREATE TRIGGER stuck BEFORE \(event) ON \(table) BEGIN SELECT RAISE(ABORT, 'stuck'); END")
+            }
+            await #expect(throws: DatabaseError.self, "\(event) \(table)") {
+                try await store.forgetMemory(question, eraseDictation: true)
+            }
+            try await store.write { try $0.execute(sql: "DROP TRIGGER stuck") }
+            #expect(try await rows() == before, "\(event) \(table)")
+        }
+        #expect(try await store.forgetMemory(question, eraseDictation: true))
+        await store.close()
+    }
+
     /// A recent dictation whose audio file is gone, the memory's own or any other, stops neither the question nor the
     /// Forget, now and at the next open (second look s02, s13).
     @Test(arguments: [true, false]) func aMissingAudioFileStopsNoForget(isItsOwn: Bool) async throws {
@@ -346,6 +389,27 @@ import Testing
         try await reopened.open()
         #expect(try await askCount(reopened, "memory") == 0)
         await reopened.close()
+    }
+
+    /// An answer that repeats a wish is finished while the question is open: asked once more, and then it goes.
+    @Test func anAnswerThatEndsMeanwhileIsCounted() async throws {
+        try await withAskStore { store, _ in
+            let words = "Answer in short words"
+            let id = try await store.save(words, kind: .preference, from: .typed(typed(words)))
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Why?", sentAt: askEpoch, lookIn: askScope())
+            try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+            let question = try await store.memoryForgetQuestion(id: id)
+            try await store.finishReply(
+                id: reply, state: .done, text: "You said: answer in short words.", modelID: nil, durationMs: 1,
+                sources: [], at: askEpoch)
+            await #expect(throws: MemoryError.changed) {
+                try await store.forgetMemory(question, eraseDictation: true)
+            }
+            #expect(try await store.forget(id))
+            #expect(try await store.replyText(reply) == "")
+        }
     }
 
     /// Two memories from one message: the other one stays, and can still be changed and undone.
@@ -564,6 +628,21 @@ import Testing
             var history = try await store.observeAskHistory(chatID: chat).makeAsyncIterator()
             let recalled = try await history.next()
             #expect(recalled?.isEmpty == true)
+        }
+    }
+
+    /// A linked copy is erased in Trash too.
+    @Test func theRequestGoesFromACopyInTrash() async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let sent = try await store.ask(toRemember: words)
+            try await askAnswer(store, versionID: sent.version.id, text: "Noted.")
+            let copy = try await store.branchConversation(throughVersionID: sent.version.id, at: askEpoch)
+            let id = try await store.save(words, from: .asked(versionID: sent.version.id, range: sent.words))
+            _ = try await store.trashConversation(id: copy, at: askEpoch)
+            try await store.forget(id)
+            #expect(try await remains(of: token, store, fixture) == [])
         }
     }
 
