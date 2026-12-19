@@ -51,6 +51,7 @@ Record from the signed release build, on a clean macOS user account whose librar
 
 - Display at 2x. Halo's window at 1280 x 800 points. Dark and light are both taken, because the README shows each reader their own.
 - Focus on, so no notification can appear. Menu bar hidden except Halo's icon. A plain desktop picture, an empty Dock, no other windows.
+- “Jon” added in Settings › Dictionary first: speech recognition can write “John”. Cleanup is on, in its Standard style.
 - The clock reads 2:02 PM. Use a Monday, so the dates in the samples agree.
 
 ### 1. Demo, about 10 seconds
