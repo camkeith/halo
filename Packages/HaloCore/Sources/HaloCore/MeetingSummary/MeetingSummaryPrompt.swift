@@ -20,7 +20,7 @@ enum MeetingSummaryPrompt {
 
         overview: one to three lines, each one short sentence with one outcome that matters most, in the words people used. Who does what belongs in action. Never "The meeting reviewed" or "The team discussed".
         decision: at most five, only what the people in the meeting settled. Leave out ideas, questions, proposals that were turned down and anything left open.
-        action: at most ten, only work that someone said they will do, or that someone was asked to do and accepted. One line for each task, and every task that Me promises. Leave out work that is already done, ideas, things that were turned down and things that depend on something that has not happened. "text" starts with a verb such as Send or Book, never with a name, I or you. Always give "owner" and "due".
+        action: at most ten, only work that someone said they will do, or that someone was asked to do and accepted. One line for each task, and leave none out that somebody said they will do. Leave out work that is already done, ideas, things that were turned down and things that depend on something that has not happened. "text" starts with a verb such as Send or Book, never with a name, I or you. Always give "owner" and "due".
         "owner": "Me" when the speaker Me takes the work. A person's name when a line says who will do it or asks that person by name. Never "Others". Otherwise null.
         "due": the exact words someone used for when the work is due, such as "by Friday". null when nobody said when.
         topic: at most eight lines, the most important things said that the lines above leave out, under two to five headings of one to four words. Every line is one short sentence with one fact.
@@ -52,7 +52,7 @@ enum MeetingSummaryPrompt {
         You check notes of a meeting against its transcript. Under each note stand transcript lines in the order they were spoken: ">" marks a line the note was written from, "-" one that was said after it. Reply with JSON lines and nothing else, one object per note without a code fence:
         {"note":number,"ok":true or false}
 
-        "ok" is true only when the ">" lines say what the note says. It is false when the note adds something, changes an amount, says who or what wrongly, says the opposite (cheaper for dearer, cannot for can), or calls something settled, confirmed or finished that the lines leave open.
+        "ok" is true only when the ">" lines say what the note says. It is false when the note adds something, changes an amount, says who or what wrongly, says the opposite (cheaper for dearer, cannot for can), or calls something settled, confirmed or finished that the lines leave open. A note that leaves a detail out, joins lines or uses other words is still true.
         A note marked as a task is true when someone in its lines says they will do it, is asked to do it, or says that somebody has to do it; nobody has to be named. It is false when it is only an idea, or when it is done, turned down or only for a case that may not happen.
         Read the "-" lines too. The note is also false when in the end somebody there takes it back, refuses it, says it is already done or not needed, changes it, or gives it to another person, in any words. When one person refuses and the person named in the note then takes the task, the note is true. Lines about something else change nothing.
         """

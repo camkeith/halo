@@ -182,6 +182,7 @@ struct MeetingSummaryCheck {
             refs.isEmpty
             ? Array(turns.indices)
             : Set(refs.flatMap { max(0, $0 - Self.reach)...min(turns.count - 1, $0 + Self.reach) }).sorted()
+        let named = Set(MeetingSummaryWords.names(line.text).compactMap(MeetingSummaryWords.stem))
         var missing = words
         var chosen: [Int] = []
         while chosen.count < Self.maximumCitations, !missing.isEmpty {
@@ -191,11 +192,12 @@ struct MeetingSummaryCheck {
                 if a != b { return a < b }
                 return !refs.contains(left) && refs.contains(right)
             }
-            // A line that shares one stray word is no proof, unless it holds a number the others do not.
+            // A line that shares one stray word is no proof, unless it holds a number or a name the others do not.
             guard let best else { break }
             let added = content[best].intersection(missing)
             guard
                 added.count >= (chosen.isEmpty ? 1 : 2) || added.contains(where: { $0.allSatisfy(\.isNumber) })
+                    || !added.isDisjoint(with: named)
                     || (!added.isEmpty && refs.contains(best))
             else { break }
             chosen.append(best)

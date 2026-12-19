@@ -342,7 +342,7 @@ struct MeetingCommitments: Sendable {
         var isFar = false
     }
 
-    private static let pronouns: Set<String> = ["it", "that", "this", "those", "these", "them", "both", "one"]
+    private static let pronouns: Set<String> = ["it", "that", "this", "those", "these", "them", "him", "both", "one"]
     /// Words between "I'll" and the verb that change nothing.
     private static let fillers: Set<String> = [
         "also", "just", "then", "now", "still", "actually", "definitely", "quickly", "personally", "gladly", "really",
@@ -439,7 +439,11 @@ struct MeetingCommitments: Sendable {
             let missing = work.things.subtracting(said)
             let turn = MeetingSummaryWords.content(talk[index][..<place].map(\.text).joined(separator: " "))
             let before = (max(0, index - 5)..<index).reduce(into: turn) { $0.formUnion(content[$1]) }
-            if missing.isSubset(of: turn) || (share == 0.5 && !missing.isDisjoint(with: before)) {
+            // "I'll order the seeds." "Stay under two hundred dollars, please."
+            let around = (index + 1..<min(index + 3, turns.count)).reduce(into: before) { $0.formUnion(content[$1]) }
+            if missing.isSubset(of: turn) || (share == 0.5 && !missing.isDisjoint(with: before))
+                || (share >= 0.3 && missing.isSubset(of: around))
+            {
                 return Match(namesVerb: true, share: share, leans: false, said: said)
             }
         }

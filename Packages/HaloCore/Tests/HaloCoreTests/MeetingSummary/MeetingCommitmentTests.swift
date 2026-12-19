@@ -501,6 +501,26 @@ import Testing
         #expect(try await write(talk, line("topic", text, [1, 3, 4])).isEmpty != isKept)
     }
 
+    /// The name stands in one line, the yes in another, and a detail in the answer.
+    @Test func aTaskMayBeSaidAcrossLines() async throws {
+        let plots: Talk = [
+            (.others, "The Hoffmanns are first, then the Ortegas."), (.me, "Ines, will you call both families?"),
+            (.others, "Sure. I'll call them on Wednesday."),
+        ]
+        #expect(try await write(plots, action("Call the Hoffmanns", [2, 3])).first?.owner == "Ines")
+        let seeds: Talk = [
+            (.me, "Seeds for the spring."), (.others, "I can order the seeds in January."),
+            (.me, "Great. Stay under two hundred dollars, please."),
+        ]
+        #expect(try await write(seeds, action("Order seeds for under two hundred dollars", [2])).count == 1)
+        let pipes: Talk = [
+            (.others, "My husband can fix pipes."), (.me, "Would he look at them?"),
+            (.others, "I'm sure he will. I'll ask him tonight."),
+        ]
+        #expect(try await write(pipes, action("Ask the husband to look at the pipes", [3])).first?.owner == nil)
+        #expect(try await write(pipes, action("Ask the husband to look at the pipes", [3])).count == 1)
+    }
+
     /// An offer is a task once somebody says "please do". Until then it is an idea.
     @Test(arguments: [
         ("Yes, please do that.", true), ("Good to know.", false), ("How long would that take?", false),

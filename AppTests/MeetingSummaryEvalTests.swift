@@ -98,6 +98,7 @@ import Testing
 
     nonisolated static let sets = [
         "short", "medium", "long", "vendor", "accounts", "kitchen", "school", "clinic", "podcast", "hiring", "garden",
+        "theater", "bakery",
     ]
     nonisolated static let models =
         (ProcessInfo.processInfo.environment["HALO_SUMMARY_EVAL"] ?? "").split(separator: ",").map(String.init)

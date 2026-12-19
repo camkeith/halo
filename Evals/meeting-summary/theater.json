@@ -1,0 +1,115 @@
+{
+  "title": "Theater rehearsal plan",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Good evening. So, opening night is February sixth. How are the costumes coming along?",
+    "Mira: Slowly. The coats are finished, the hats aren't.",
+    "Cameron: What's missing for the hats?",
+    "Mira: Felt. The shop sent me the wrong color twice.",
+    "Paul: My aunt sells fabric in Portland. Want her number?",
+    "Mira: Yes, please.",
+    "Paul: I'll text it to you after the call.",
+    "Cameron: Nice. The lights?",
+    "Paul: Two of the old lamps are dead, and the dimmer makes a noise.",
+    "Cameron: Can you repair the dimmer?",
+    "Paul: No. I opened it and it's burnt. We have to rent one.",
+    "Cameron: All right. Paul, please get a price for the rental by Friday.",
+    "Paul: Will do.",
+    "Mira: We also promised the school forty free tickets.",
+    "Cameron: I sent them last week.",
+    "Mira: Oh, perfect.",
+    "Cameron: Now the second act. I think it's too long.",
+    "Mira: Agreed. The letter scene drags.",
+    "Paul: Honestly, I love the letter scene.",
+    "Cameron: Let's cut half of it. I'll mark the cuts in the script and share it tomorrow.",
+    "Paul: You're breaking my heart.",
+    "Mira: Who's doing the program booklet?",
+    "Cameron: Tessa will design it, she told me so yesterday.",
+    "Mira: Good, she's fast.",
+    "Cameron: And we need somebody at the door on opening night.",
+    "Mira: I'd ask the students, two of them offered.",
+    "Cameron: Good idea, do that.",
+    "Paul: What about the party afterwards?",
+    "Cameron: The cafe next door wanted six hundred dollars. I told them no.",
+    "Mira: So no party?",
+    "Cameron: No party, or everybody brings a bottle.",
+    "Paul: A bottle it is.",
+    "Cameron: Great. Next rehearsal is Monday at seven. Don't be late, Paul.",
+    "Paul: Me? Never."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Paul",
+      "match": [
+        "number",
+        "aunt"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Paul",
+      "due": "2026-12-18",
+      "match": [
+        "rental",
+        "price",
+        "dimmer"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Cameron",
+      "due": "2026-12-16",
+      "match": [
+        "cuts",
+        "script"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Tessa",
+      "match": [
+        "booklet",
+        "program"
+      ]
+    },
+    {
+      "id": "A5",
+      "owner": "Mira",
+      "match": [
+        "students",
+        "door"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "free tickets"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "cafe"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "repair"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "letter scene",
+        "half"
+      ]
+    }
+  ]
+}
