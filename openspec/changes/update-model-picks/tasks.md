@@ -21,12 +21,12 @@
 - [x] 3.6 End a check that finds no memory, and run it again by itself (D5). Verify: `aCheckWithoutMemoryEndsTheQuestionAndRunsAgainByItself`, `aSummaryIsWrittenOnceTheRefusedCheckFindsMemory`, `aCheckWithoutMemoryEndsAfterItsWait`.
 - [x] 3.7 Keep Qwen3.5-9B on 32 GB and never offer a 35B build there (D1). Verify: `HardwareModelTiersTests`, `a35BBuildIsNeverOfferedOnA32GigabyteMac`.
 - [x] 3.8 Tell the two Qwen4 builds apart by name (D1). Verify: `theHallmarkNamesTheModelWithoutItsConversion`.
-- [x] 3.9 End a question's wait for a check after 30 s, or 2 minutes for a check the service works on, name the true cause, and let a check with its own model finish under a memory warning (D5). Verify: `aQuestionUnderAMemoryWarningEnds`, `aSlowHealthyCheckAnswersTheSameQuestion`, `aQuestionGivesUpOnACheckThatHangs`, `aQuestionBehindAHeldCheckEnds`, `aQuestionThatGaveUpOnACheckSaysWhy`, `aQuestionWhoseCheckTheServiceEndsAlsoEnds`, `CheckMemoryTests`.
+- [x] 3.9 End a question's wait for a check after 2 minutes, or 30 s under memory pressure, name the true cause, and let a check with its own model finish under a memory warning (D5). Verify: `aQuestionUnderAMemoryWarningEnds`, `aSlowCheckAnswersTheSameQuestion`, `aLateMemoryWarningEndsTheQuestion`, `aQuestionBehindAHeldCheckEnds`, `aQuestionThatGaveUpOnACheckSaysWhy`, `aQuestionOutlastsACheckThatTheServiceEnded`, `CheckMemoryTests`.
 - [x] 3.10 Never load a model beside a check, and never load a checked model twice (D5). Verify: `anActivationDuringACheckNeverLoadsBesideIt`, `aQuestionForASecondModelEndsTheCheck`, `theMainModelComesBackWithoutACheckBesideIt`, `aWaitingCheckUsesTheModelThatLoadedMeanwhile`.
 
 ## 4. Follow-ups after 0.0.2
 
-- [ ] 4.1 While another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and the other checks wait behind it (D5). A question ends after 30 s (3.9) and hears the same at every try until that check is done. Shorten that wait.
+- [ ] 4.1 While another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and the other checks wait behind it (D5). A question ends after 2 minutes (3.9) and hears the same at every try until that check is done. Shorten that wait.
 - [ ] 4.2 Count MLX's buffer cache (1 GiB limit) in the memory prediction.
 - [ ] 4.3 Refuse a lookup table without `biases` before loading. Upstream's `try!` ends the service today. No pinned model has such a table.
 - [ ] 4.4 Check the type of a lookup table's `scales` and `biases`. Integer scales load without an error today.
