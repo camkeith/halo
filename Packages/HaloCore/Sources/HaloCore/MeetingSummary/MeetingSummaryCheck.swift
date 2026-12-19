@@ -176,8 +176,12 @@ struct MeetingSummaryCheck {
     func citations(for line: MeetingSummaryReply.Line) -> [Int]? {
         let words = MeetingSummaryWords.content(line.text)
         let refs = Set(line.refs.map { $0 - 1 }.filter(turns.indices.contains)).sorted()
-        guard !words.isEmpty, !refs.isEmpty else { return nil }
-        let near = Set(refs.flatMap { max(0, $0 - Self.reach)...min(turns.count - 1, $0 + Self.reach) }).sorted()
+        // A model may forget the numbers of a task. Somebody has to have taken it on anyway, so any line can show it.
+        guard !words.isEmpty, !refs.isEmpty || (line.kind == .action && isEnglish) else { return nil }
+        let near =
+            refs.isEmpty
+            ? Array(turns.indices)
+            : Set(refs.flatMap { max(0, $0 - Self.reach)...min(turns.count - 1, $0 + Self.reach) }).sorted()
         var missing = words
         var chosen: [Int] = []
         while chosen.count < Self.maximumCitations, !missing.isEmpty {
@@ -351,6 +355,7 @@ struct MeetingSummaryCheck {
         ] {
             if text.hasPrefix(lead) { text = String(text.dropFirst(lead.count)) }
         }
+        if ["tonight", "this morning", "this afternoon", "this evening"].contains(text) { text = "today" }
         for tail in [" at the latest", " end of day", " eod", " morning", " afternoon", " evening"] {
             if text.hasSuffix(tail) { text = String(text.dropLast(tail.count)) }
         }

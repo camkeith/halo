@@ -439,6 +439,15 @@ import Testing
         #expect(kept.map(\.text) == tasks && kept.allSatisfy { $0.owner == "Me" })
     }
 
+    /// A model may forget the line numbers of a task. Who took it on shows where it was said; nothing else is looked up.
+    @Test func aTaskWithoutLineNumbersIsLookedUp() async throws {
+        let talk: Talk = [(.others, "The budget is late."), (.me, "I'll send the budget to finance.")]
+        let kept = try await write(talk, action("Send the budget to finance", owner: "Jon", []))
+        #expect(kept.map(\.segmentIDs) == [["s2"]] && kept.first?.owner == "Me")
+        #expect(try await write(talk, action("Cancel the budget", [])).isEmpty)
+        #expect(try await write(talk, line("topic", "The budget is late.", [])).isEmpty)
+    }
+
     // MARK: Due
 
     @Test func aDueDateBelongsToTheTask() async throws {
@@ -467,6 +476,7 @@ import Testing
             #expect(try await due([(.me, "I'll send the budget \(phrase).")], phrase) == (phrase, nil), "\(phrase)")
         }
         #expect(try await due([(.me, "I'll send the budget today.")], "today") == ("today", "2026-12-16"))
+        #expect(try await due([(.me, "I'll send the budget tonight.")], "tonight") == ("tonight", "2026-12-16"))
     }
 
     // MARK: Headings, replies, characters

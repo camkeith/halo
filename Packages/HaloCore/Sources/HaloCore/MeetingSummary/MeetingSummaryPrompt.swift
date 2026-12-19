@@ -18,9 +18,9 @@ enum MeetingSummaryPrompt {
 
         Write nothing that no line says. Keep names, numbers and dates exactly as spoken. Never guess.
 
-        overview: one to three lines, each one short sentence with one outcome that matters most, in the words people used. Never "The meeting reviewed" or "The team discussed".
+        overview: one to three lines, each one short sentence with one outcome that matters most, in the words people used. Who does what belongs in action. Never "The meeting reviewed" or "The team discussed".
         decision: at most five, only what the people in the meeting settled. Leave out ideas, questions, proposals that were turned down and anything left open.
-        action: at most ten, only work that someone said they will do, or that someone was asked to do and accepted. Leave out work that is already done, ideas, things that were turned down and things that depend on something that has not happened. "text" starts with a verb such as Send or Book, never with a name, I or you. Always give "owner" and "due".
+        action: at most ten, only work that someone said they will do, or that someone was asked to do and accepted. One line for each task, and every task that Me promises. Leave out work that is already done, ideas, things that were turned down and things that depend on something that has not happened. "text" starts with a verb such as Send or Book, never with a name, I or you. Always give "owner" and "due".
         "owner": "Me" when the speaker Me takes the work. A person's name when a line says who will do it or asks that person by name. Never "Others". Otherwise null.
         "due": the exact words someone used for when the work is due, such as "by Friday". null when nobody said when.
         topic: at most eight lines, the most important things said that the lines above leave out, under two to five headings of one to four words. Every line is one short sentence with one fact.
