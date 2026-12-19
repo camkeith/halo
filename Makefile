@@ -70,6 +70,30 @@ clean:
 build test test-tsan:
 	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
 
+# macOS 26 tests what Xcode 27 builds (xcode-27-canary.yml): no Xcode that compiles the pinned MLX packages is on
+# GitHub's macOS 26 image. The first target builds every test of the Halo scheme; the second runs them, building
+# nothing, on another Mac with the same checkout path, build/DerivedData/Build/Products and $(TESTING_RUNTIME).
+# Test bundles for the Mac take Swift Testing from the Xcode that runs them, and an older one lacks symbols that newer
+# macros call, so the builder's copy (it supports macOS 14) goes beside the tests, where dyld looks first.
+TESTING_RUNTIME := build/testing-runtime
+.PHONY: build-for-testing test-without-building
+build-for-testing:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ Debug "$(DERIVED)" -project Halo.xcodeproj -scheme Halo \
+		-configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
+		-packageAuthorizationProvider netrc CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
+		$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO)
+	mkdir -p $(TESTING_RUNTIME)
+	platform="$$(xcrun --sdk macosx --show-sdk-platform-path)/Developer" && cp -R \
+		"$$platform"/Library/Frameworks/Testing.framework "$$platform"/Library/Frameworks/_Testing_*.framework \
+		"$$platform"/usr/lib/lib_TestingInterop.dylib $(TESTING_RUNTIME)/
+
+# ONLY="<bundle>[/<suite>] ..." runs a selection.
+test-without-building:
+	cp -R $(TESTING_RUNTIME)/ "$(DERIVED)/Build/Products/Debug/"
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )xcodebuild $@ \
+		-xctestrun "$$(ls $(DERIVED)/Build/Products/Halo_*.xctestrun)" -destination 'platform=macOS,arch=arm64' \
+		-resultBundlePath build/Test.xcresult $(addprefix -only-testing:,$(ONLY))
+
 # Synthetic data only. Never part of test or CI. Leave the Mac on AC and idle during packing.
 .PHONY: vault-acceptance
 vault-acceptance:
