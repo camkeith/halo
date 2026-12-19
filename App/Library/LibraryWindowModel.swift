@@ -1287,16 +1287,28 @@ final class LibraryWindowModel {
         state.open(.item(kind, parts[1]))
     }
 
-    /// Erases a person or company after its confirmation. This is not undoable.
-    func forgetGraphIdentity(_ identity: GraphOwnerIdentity) {
+    /// Erases a person or company after its confirmation. This is not undoable. Its page closes only once the record
+    /// is gone, and a failure is always said.
+    func forgetGraphIdentity(_ identity: GraphOwnerIdentity) async {
         let route = LibraryRoute.graphIdentity(identity.id)
-        guard state.registry.shipped.contains(.people), state.path.last == route else { return }
-        state.path.removeLast()
-        write(nil) { store, now in
+        guard let store, state.registry.shipped.contains(.people), state.path.last == route else { return }
+        var erased = true
+        do {
             try await store.forgetGraphIdentity(
-                id: identity.id, expectedRevision: identity.revision, at: now)
-            return []
+                id: identity.id, expectedRevision: identity.revision, at: Date())
+        } catch {
+            HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            let outcome = Self.forgetFailure(error)
+            erased = outcome == .forgetIncomplete
+            host.postOutcome(outcome)
         }
+        if erased { state.path.removeAll { $0 == route } }
+        await reload()
+    }
+
+    /// The store cleans its files after the erasure is committed, so only that failure leaves the record gone.
+    static func forgetFailure(_ error: any Error) -> NoticeCatalog.LibraryOutcome {
+        error as? StoreError == .checkpointIncomplete ? .forgetIncomplete : .forgetRefused
     }
 
     func registerGraphIdentityUndo(changeSetID: String, name: String) {

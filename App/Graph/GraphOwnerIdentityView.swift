@@ -69,6 +69,7 @@ struct GraphOwnerIdentityView: View {
     @State private var merging: GraphOwnerIdentity?
     @State private var splitting: GraphOwnerIdentity?
     @State private var forgetting: GraphOwnerIdentity?
+    @State private var erasing = false
 
     #if DEBUG
         enum FixtureAction { case merge, split, forget }
@@ -84,6 +85,8 @@ struct GraphOwnerIdentityView: View {
     var body: some View {
         Group {
             switch record {
+            case _ where erasing:
+                ProgressView("Forgetting…").frame(maxWidth: .infinity, maxHeight: .infinity)
             case .available(let identity):
                 ScrollView {
                     VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -190,7 +193,13 @@ struct GraphOwnerIdentityView: View {
                 confirmTitle: "Forget", cancel: { forgetting = nil },
                 confirm: {
                     forgetting = nil
-                    present { library.forgetGraphIdentity(owner) }
+                    present {
+                        erasing = true
+                        Task {
+                            await library.forgetGraphIdentity(owner)
+                            erasing = false
+                        }
+                    }
                 }
             )
             .background(GraphProtectedTransient())
