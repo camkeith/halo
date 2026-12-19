@@ -71,6 +71,23 @@ No model ran for this. The 136 recorded replies went through the checks before a
 - **Most decisions are missed.** Of the refused lines in this run, 51 (4B) and 47 (9B) had no words that settle something. Many of those are facts or tasks, but not all ("We keep the studio for recording"). Four more phrases showed 16 and 26 decisions and 5 and 7 of the 14 expected ones, all true here. But 17 of 18 sentences of the reviewer that decide nothing passed too, so the phrases are out again.
 - "We switch the episode length to thirty minutes" is true and stays out because nobody says "switch": the citation check refuses it, not the decision rule.
 
+### Lines without transcript line numbers (Qwen4)
+
+Both Qwen4 builds wrote every topic of `short` without "refs", and the checks dropped them all. Halo now asks once for the missing numbers (design D32). One real run per set and build on the M4 Max, optimized build:
+
+| Set | Build | Topics without numbers | Came back word for word with numbers | Shown before, now | Extra request | Expected tasks |
+|---|---|---|---|---|---|---|
+| `short` | 4-bit | 5 of 5 | 5 | 0, 4 | 9.2 s of 47 s | 3 of 3 |
+| `short` | 3-bit | 6 of 6 | 6 | 0, 6 | 9.4 s of 50 s | 3 of 3 |
+| `vendor` | 4-bit | 0 of 4 | not asked | 3 | none | 3 of 4 |
+| `vendor` | 3-bit | 0 of 3 | not asked | 3 | none | 4 of 4 |
+
+- "Before" comes from the same replies: without an answer to the extra request none of their topics is left. The agent that wrote the feature read the 10 lines now shown against their quotes, and the quotes say each of them.
+- The topic that stays out says that seven of nine people could not say what the bigger plan was for. Seven of nine asked which plan to choose.
+- In `vendor` the 4-bit build wrote the missing task ("Send the slides to Tom") into a topic, where tasks are refused. It had an action line of its own in an earlier run.
+- The 136 recorded Qwen3.5 replies give the same lines as before. Two of them (`move`, 4B) have six tasks each without numbers, so the request would be sent for those; no real run of that case was made.
+- `recorded/short-qwen4-4bit.txt` and `recorded/short-qwen4-4bit-refs.txt` hold the 4-bit run, for `MeetingSummaryTranscriptTests.topicsWithoutLineNumbersAreShown`.
+
 ## Results, 19 December 2026
 
 Tasks became suggestions that a person adds or dismisses, and the rules that cost real tasks were removed (design D23, D24). Expected tasks found, one run per set and model, before and after that change:
