@@ -33,6 +33,31 @@ import Testing
             ])
     }
 
+    /// Only a prompt that starts with all the kept tokens continues from them, and always at a full step.
+    @Test func aPromptContinuesFromTheLastFullStepOfTheOneItExtends() async throws {
+        let prefix = PromptPrefix()
+        let parameters = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512)
+        func run(_ prompt: [Int]) async throws -> GenerationOutput {
+            try await Generator(gate: gate).run(
+                runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt,
+                parameters: parameters, prefix: prefix)
+        }
+        let first = try await run(prompt(1_200))
+        #expect(first.reusedTokens == 0)
+        let second = try await run(prompt(1_300))
+        #expect(second.reusedTokens == 1_024)
+        #expect(second.prefillSteps == [275])
+        #expect(second.promptTokens == 1_300)
+        let third = try await run(prompt(1_600))
+        #expect(third.prefillSteps == [512, 63])
+        // Kept at 1,536 now. The last prompt token is never reused, and a shorter prompt starts over.
+        #expect(try await run(prompt(1_537)).prefillSteps == [])
+        #expect(try await run(prompt(1_536)).prefillSteps == [512, 512, 511])
+        var changed = prompt(1_300)
+        changed[700] += 1
+        #expect(try await run(changed).prefillSteps == [512, 512, 275])
+    }
+
     @Test func maxTokensEndsWithLength() async throws {
         let runner = FakeRunner(log: log, reply: Array(repeating: 120, count: 50))
         let output = try await Generator(gate: gate).run(
@@ -256,6 +281,41 @@ import Testing
                 .phase(.prefill), .phase(.pausedForDictation), .phase(.prefill), .phase(.prefill), .phase(.writing),
                 .text("O"), .text("K"),
             ])
+    }
+
+    /// Both layer kinds of the Qwen models, linear and full attention: a prompt that continues from the one before gives
+    /// the tokens of a fresh run, twice, so the kept copy does not change when it is used.
+    @Test(.enabled(if: MLXCPUCompile.available, "MLX cannot compile a CPU kernel on this machine"))
+    func continuingFromTheLastPromptGivesTheTokensOfAFreshRun() async throws {
+        let config = Data(
+            #"""
+            {"model_type": "qwen3_5_text", "hidden_size": 64, "intermediate_size": 64, "num_hidden_layers": 4,
+            "num_attention_heads": 2, "num_key_value_heads": 1, "head_dim": 32, "vocab_size": 128,
+            "full_attention_interval": 2, "linear_num_value_heads": 2, "linear_num_key_heads": 2,
+            "linear_key_head_dim": 32, "linear_value_head_dim": 32, "linear_conv_kernel_dim": 4, "rms_norm_eps": 1e-6,
+            "tie_word_embeddings": true, "max_position_embeddings": 4096}
+            """#.utf8)
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                MLXRandom.seed(7)
+                let model = try await LLMTypeRegistry.shared.createModel(
+                    configuration: config, modelType: "qwen3_5_text")
+                eval(model.parameters().flattened().map(\.1))
+                let prefix = PromptPrefix()
+                let parameters = GenerationParameters(maxTokens: 8, stopTokens: [], role: .agent, stepTokens: 16)
+                func run(_ count: Int, _ prefix: PromptPrefix?) async throws -> GenerationOutput {
+                    try await Generator(gate: gate).run(
+                        runner: MLXStepRunner(model: model, temperature: 0), prompt: prompt(count),
+                        parameters: parameters, prefix: prefix)
+                }
+                _ = try await run(40, prefix)
+                for count in [45, 48, 70] {
+                    let resumed = try await run(count, prefix)
+                    #expect(resumed.reusedTokens == 32)
+                    #expect(try await run(count, nil).tokens == resumed.tokens)
+                }
+            }
+        }
     }
 
     /// The production runner drives a tiny random `qwen3` model on MLX's CPU device to the same greedy tokens as

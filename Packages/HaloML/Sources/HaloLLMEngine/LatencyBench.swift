@@ -37,6 +37,8 @@
             var scenario: String
             var promptTokens: Int
             var generatedTokens: Int
+            /// Prompt tokens the request took from the one before it.
+            var reusedTokens: Int?
             /// From the request to the first token, rendering and any load included.
             var ttftMs: Double?
             /// From the request to the reply.
@@ -149,7 +151,7 @@
                 }
                 var line = Line(
                     model: spec.id, repeat: index, scenario: scenario, promptTokens: output.promptTokens,
-                    generatedTokens: output.tokens.count,
+                    generatedTokens: output.tokens.count, reusedTokens: output.reusedTokens,
                     ttftMs: output.firstTokenAt.map { ($0 - start).seconds * 1_000 }, wallMs: wall.seconds * 1_000,
                     peakBytes: result.stats.peakBytes, longestStepMs: output.longestStepSeconds * 1_000,
                     digest: digest(output.tokens))

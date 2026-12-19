@@ -132,6 +132,11 @@ final class FakeRunner: StepRunner {
         defer { decoded += 1 }
         return decoded < reply.count ? reply[decoded] : FixtureTokenizer.imEnd
     }
+
+    private final class Checkpoint: RunnerCheckpoint {}
+
+    func checkpoint() -> (any RunnerCheckpoint)? { Checkpoint() }
+    func restore(_ checkpoint: any RunnerCheckpoint) {}
 }
 
 final class FakeResidentModel: ResidentModel {

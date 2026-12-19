@@ -11,10 +11,16 @@ public protocol StepRunner: AnyObject {
     func prefill(_ tokens: ArraySlice<Int>) throws
     /// Feeds one token and returns the next one (one decode step).
     func decode(after token: Int) throws -> Int
+    /// A copy of the cache as it is now; nil when the runner keeps none.
+    func checkpoint() throws -> (any RunnerCheckpoint)?
+    /// Continues from a checkpoint of the same model, which stays as it is.
+    func restore(_ checkpoint: any RunnerCheckpoint) throws
 }
 
 extension StepRunner {
     public func prepare(_ tokens: ArraySlice<Int>) throws -> Bool { false }
+    public func checkpoint() throws -> (any RunnerCheckpoint)? { nil }
+    public func restore(_ checkpoint: any RunnerCheckpoint) throws {}
 }
 
 /// What a generation needs besides its runner and prompt.
@@ -46,6 +52,8 @@ public struct GenerationOutput: Sendable {
     public var tokens: [Int] = []
     public var finish: LLMFinish = .stop
     public var promptTokens = 0
+    /// Prompt tokens taken from an earlier prompt's cache instead of prefilled.
+    public var reusedTokens = 0
     public var prefillSteps: [Int] = []
     public var prefillSeconds = 0.0
     public var decodeSeconds = 0.0
@@ -60,7 +68,7 @@ public struct GenerationOutput: Sendable {
     public var progress = GenerationProgress()
 
     public var prefillTokensPerSecond: Double {
-        prefillSeconds > 0 ? Double(promptTokens) / prefillSeconds : 0
+        prefillSeconds > 0 ? Double(promptTokens - reusedTokens) / prefillSeconds : 0
     }
 
     public var decodeTokensPerSecond: Double {
@@ -124,10 +132,11 @@ public struct Generator: Sendable {
 
     /// Runs the prompt and decodes. Cancellation ends with finish `.cancelled` and the tokens so far; runner
     /// errors are thrown. With a `stream`, phase changes and text go out as events, and the last text is flushed
-    /// before this returns, cancelled or not.
-    public func run(
+    /// before this returns, cancelled or not. With a `prefix`, the prompt starts after the part it shares with the
+    /// last one; only fixed prefill steps can.
+    func run(
         runner: any StepRunner, prompt: [Int], parameters: GenerationParameters, stream: GenerationStream? = nil,
-        privateDiagnostics: Bool = false, isolation: isolated (any Actor)? = #isolation
+        prefix: PromptPrefix? = nil, privateDiagnostics: Bool = false, isolation: isolated (any Actor)? = #isolation
     ) async throws -> GenerationOutput {
         var output = GenerationOutput()
         output.promptTokens = prompt.count
@@ -154,6 +163,13 @@ public struct Generator: Sendable {
         // Prefill every token but the last; the first decode step feeds the last and yields the first new token.
         var position = 0
         let body = prompt.dropLast()
+        let lastFullStep = parameters.stepTokens.map { body.count / $0 * $0 } ?? 0
+        if let (count, checkpoint) = prefix?.match(prompt) {
+            try runner.restore(checkpoint)
+            position = count
+            output.reusedTokens = count
+            output.progress.prefilledTokens = count
+        }
         if !body.isEmpty { send?(.phase(.prefill)) }
         while position < body.count {
             guard await boundary(&output, phase: .prefill, send: send) else { return output }
@@ -173,6 +189,9 @@ public struct Generator: Sendable {
             output.progress.prefillSteps += 1
             output.progress.prefilledTokens += count
             position += count
+            if position == lastFullStep, let prefix, let checkpoint = try runner.checkpoint() {
+                prefix.keep(prompt[..<position], checkpoint)
+            }
             let current = thermalState()
             sizer.record(tokens: count, milliseconds: seconds * 1_000, thermalRose: current.rawValue > thermal.rawValue)
             thermal = current

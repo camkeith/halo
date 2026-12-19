@@ -125,6 +125,7 @@ public actor ModelManager {
         let loadMilliseconds: Int
         /// Parameter bytes per second of the load, paused time excluded.
         let loadBytesPerSecond: Double
+        let prefix = PromptPrefix()
         var spec: ModelSpec { model.spec }
     }
 
@@ -417,10 +418,22 @@ public actor ModelManager {
         let maxTokens = min(max(request.maxTokens, 0), Self.maxReplyTokens)
         let context = prompt.count + maxTokens
         let kv = target.model.kvBytesPerToken
+        var peak =
+            kv * Int64(context) + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv)
+        var prefix: PromptPrefix?
+        if interactive, prompt.count > step {
+            // The kept copy is a convenience: when it would not fit too, it goes before the request waits for memory.
+            let free = env.memory.freeBytes() - outstandingReservations(excluding: request.id)
+            let withCopy = peak + kv * Int64(prompt.count) + PromptPrefix.fixedBytes
+            if Admission.admits(freeBytes: free, peakBytes: withCopy, memoryBytes: env.memory.memoryBytes) {
+                peak = withCopy
+                prefix = target.prefix
+            } else {
+                clearPrefixes()
+            }
+        }
         try await admit(
-            peak: kv * Int64(context)
-                + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv),
-            interactive: interactive, id: request.id, reservingKVBytesPerToken: kv)
+            peak: peak, interactive: interactive, id: request.id, reservingKVBytesPerToken: kv)
         guard isResident(target.epoch) else { throw CancellationError() }
 
         let parameters = GenerationParameters(
@@ -434,7 +447,7 @@ public actor ModelManager {
         }
         let output = try await generator(jobID: request.id, background: !interactive).run(
             runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
-            stream: stream, privateDiagnostics: privateDiagnostics)
+            stream: stream, prefix: prefix, privateDiagnostics: privateDiagnostics)
         #if DEBUG
             env.generationObserver?(output)
         #endif
@@ -458,6 +471,14 @@ public actor ModelManager {
         if output.finish == .cancelled { throw CancellationError() }
         let text = target.model.tokenizer.decode(tokenIds: output.tokens, skipSpecialTokens: false)
         return LLMResult(text: text, finish: output.finish, stats: stats)
+    }
+
+    /// Drops the kept prompt caches and gives their memory back.
+    private func clearPrefixes() {
+        let kept = [main, second].compactMap(\.self).filter { !$0.prefix.isEmpty }
+        guard !kept.isEmpty else { return }
+        for loaded in kept { loaded.prefix.clear() }
+        env.mlx.clearCache()
     }
 
     private func generator(jobID: UUID, background: Bool) -> Generator {
@@ -997,6 +1018,7 @@ public actor ModelManager {
         HaloLog.llm.notice("llm pressure level=\(level.rawValue, privacy: .public)")
         switch level {
         case .warning:
+            clearPrefixes()
             env.mlx.clearCache()
             backgroundPaused = true
             normalTimer?.cancel()

@@ -276,6 +276,41 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(h.cacheClears.all.count == before + 1)
     }
 
+    /// An Ask step that extends the last prompt prefills only what is new. The kept copy goes at a memory warning, when
+    /// memory is short and with its model.
+    @Test func anAskStepContinuesFromTheLastPrompt() async throws {
+        let h = try await Harness()
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        func prefilled(_ characters: Int, role: ModelRole = .agent) async throws -> Int {
+            let before = h.log.all.count
+            let text = userMessage(String(repeating: "a", count: characters))
+            let result = try await h.manager.generate(LLMRequest(role: role, messages: text, maxTokens: 4))
+            #expect(result.text == "OK")
+            return h.log.all.dropFirst(before).reduce(0) {
+                if case .prefill(_, let tokens) = $1 { $0 + tokens } else { $0 }
+            }
+        }
+        let first = try await prefilled(1_200)
+        let whole = first + 100
+        #expect(first > 1_200)
+        #expect(try await prefilled(1_300) == whole - 1_024)
+        #expect(try await prefilled(1_300, role: .notes) == whole)
+
+        await h.manager.handlePressure(.warning)
+        #expect(try await prefilled(1_300) == whole)
+        #expect(try await prefilled(1_300) == whole - 1_024)
+
+        // Room for the request and the margin, but not for a copy too.
+        h.memory.free.withLock { $0 = (1 << 30) + 250_000_000 }
+        #expect(try await prefilled(1_300) == whole)
+        #expect(try await prefilled(1_300) == whole)
+        h.memory.free.withLock { $0 = 1 << 40 }
+        #expect(try await prefilled(1_300) == whole)
+
+        _ = await h.manager.activate(ActivateRequest(spec: spec9B, loadNow: true))
+        #expect(try await prefilled(1_300) == whole)
+    }
+
     /// Review finding: a check that unloaded the idle main model gives way to an interactive request, which loads
     /// the main model again instead of waiting 30 s for memory the check holds.
     @Test func anInteractiveRequestDuringACheckThatUnloadedMainLoadsMainAgain() async throws {
