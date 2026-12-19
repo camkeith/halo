@@ -171,9 +171,12 @@ extension LocalStore {
         }
         guard !orphans.isEmpty else { return }
         try await requireFullTruncate()
+        // One stuck file does not keep the rest.
+        var failure: (any Error)?
         for orphan in orphans {
-            try fileManager.removeItem(at: orphan)
+            do { try fileManager.removeItem(at: orphan) } catch { failure = error }
         }
+        if let failure { throw failure }
     }
 
     var attachmentsURL: URL { root.appending(path: "Attachments", directoryHint: .isDirectory) }
