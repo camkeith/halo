@@ -78,13 +78,6 @@
       "match": [
         "plumber"
       ]
-    },
-    {
-      "id": "A6",
-      "owner": "Jon",
-      "match": [
-        "driveway"
-      ]
     }
   ],
   "decoys": [
