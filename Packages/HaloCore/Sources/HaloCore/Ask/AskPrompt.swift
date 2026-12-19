@@ -154,11 +154,12 @@ public enum AskPrompt {
         }
     }
 
-    /// Builds the messages as `build` does, then adds memory without dropping a passage it does not pay for (D5).
+    /// Builds the messages as `build` does, then adds memory (D5).
     ///
-    /// On top, memory may cost an earlier turn and no passage: facts that still do not fit are left out. Otherwise the
-    /// lowest passages make room until the prompt is no longer than without memory, and the best passage always stays.
-    /// When the passages cannot pay, they all stay and the prompt grows, by at most `Memory.growthTokens`.
+    /// On top, memory may cost an earlier turn, and facts that still do not fit are left out. Otherwise the lowest
+    /// passages make room until the prompt is no longer than without memory. When they cannot pay, they all stay and the
+    /// prompt grows, by at most `Memory.growthTokens`. In a full context the lowest passages go before the preferences
+    /// and the rule about saving. The best passage always stays; `hasPreferences` says when the preferences did not fit.
     public static func build(
         system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
         memory: Memory, contextTokens: Int
@@ -196,6 +197,15 @@ public enum AskPrompt {
                 memory.isOnTop || size(parts) - size(plain) <= Memory.growthTokens
             {
                 return ready(parts, facts: facts, hasPreferences: hasPreferences)
+            }
+        }
+        for kept in stride(from: plain.passages.count - 1, through: 1, by: -1) {
+            if let parts = fit(
+                system: system, turns: [], message: message, attachments: plain.attachments,
+                passages: Array(plain.passages.prefix(kept)), contextTokens: contextTokens),
+                parts.passages.count == kept, parts.attachments.count == plain.attachments.count
+            {
+                return ready(parts, facts: 0, hasPreferences: hasPreferences)
             }
         }
         return ready(plain, facts: 0, hasPreferences: false)

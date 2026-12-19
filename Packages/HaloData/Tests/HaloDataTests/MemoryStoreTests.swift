@@ -566,6 +566,42 @@ import Testing
         }
     }
 
+    /// A set saved under an older, larger limit: each edit that makes it shorter is taken, and nothing else is.
+    @Test func aSetOverTheLimitMayGetShorter() async throws {
+        try await withAskStore { store, _ in
+            @Sendable func wish(_ letter: String, _ count: Int) -> String {
+                "Answer " + String(repeating: letter, count: count)
+            }
+            let first = try await store.save(wish("a", 160), kind: .preference, from: .typed(typed(wish("a", 160))))
+            try await store.write { db in
+                for letter in ["b", "c"] {
+                    try db.execute(
+                        sql: """
+                            INSERT INTO memory VALUES (?1, ?1, 'preference', ?2, 'typed', 'first-party', '2026-01-01',
+                              'day', 'UTC', NULL, NULL, NULL, '2026-01-01T00:00:00.000Z', NULL)
+                            """, arguments: [letter, wish(letter, 160)])
+                }
+            }
+            for same in [wish("d", 160), wish("a", 170)] {
+                await #expect(throws: MemoryError.tooManyPreferences) {
+                    try await store.correctMemory(id: first, to: same, marks: typed(same), at: askEpoch)
+                }
+            }
+            let shorter = wish("a", 159)
+            try await store.correctMemory(id: first, to: shorter, marks: typed(shorter), at: askEpoch)
+            let shortest = wish("a", 20)
+            try await store.changeMemory(id: first, to: shortest, marks: typed(shortest), on: nil, at: askEpoch)
+            #expect(try await store.memories().contains { $0.words == shortest })
+            await #expect(throws: MemoryError.tooManyPreferences) {
+                try await store.save("Be brief", kind: .preference, from: .typed(typed("Be brief")))
+            }
+            let fact = try await store.tell("Be kind")
+            await #expect(throws: MemoryError.tooManyPreferences) {
+                try await store.setMemoryKind(id: fact, .preference, at: askEpoch)
+            }
+        }
+    }
+
     @Test func theJournalHoldsNoWords() async throws {
         try await withAskStore { store, _ in
             let id = try await store.tell("Jon leads zebrawood")

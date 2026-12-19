@@ -100,6 +100,9 @@ public struct AskConversationRow: Equatable, Sendable, Identifiable {
 
 /// What a reply looked at (D8): the kinds searched, the passages shown and the items they came from.
 public struct AskEvidenceRecord: Equatable, Sendable {
+    /// Stored among the kinds when the owner's preferences did not fit into the prompt. It is no kind of item.
+    public static let preferencesLeftOut = "preferences-left-out"
+
     public var kinds: [String]
     public var passages: Int
     public var items: Int

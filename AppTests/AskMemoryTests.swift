@@ -226,6 +226,27 @@ import Testing
         #expect(recalled.memory.facts.map(\.text) == [words])
     }
 
+    /// Nothing is left out silently: a message that fills the context says that the preferences did not fit, and the next
+    /// answer uses them again.
+    @Test(arguments: [HardwareTier.gigabytes16, .gigabytes48])
+    func anAnswerWithoutRoomForThePreferencesSaysSo(_ tier: HardwareTier) async throws {
+        let ask = try await AskMemoryRig(tier: tier)
+        defer { ask.end() }
+        _ = try await save("Keep answers short", .preference, in: ask.fixture.store)
+        let system = AskPrompt.systemText(now: .now, locale: .current, timeZone: Calendar.current.timeZone)
+        let room = 8_192 - AskPrompt.replyTokens - AskPrompt.tokens(system) - 20
+        let long = String(repeating: "wood ", count: Int(Double(room) * 3.5) / 5).trimmingCharacters(in: .whitespaces)
+        for (message, line) in [(long, "No room for your preferences"), ("Who paints?", "Used 1 preference")] {
+            try await ask.send(message)
+            let request = try #require(await ask.service.requests.last)
+            #expect(request.messages[0].content.contains("Keep answers short") == (message != long))
+            let version = try #require(ask.last)
+            #expect(version.reply?.state == .done)
+            let details = ask.session.transcript?.replies[version.id]
+            #expect(AskViewInputs.preferences(in: details) == line)
+        }
+    }
+
     /// The memory is the one record: its request is not evidence beside it, and a message that says more still is.
     @Test func aRequestIsNotAlsoAPassage() async throws {
         let ask = try await AskMemoryRig(tier: .gigabytes48)

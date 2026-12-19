@@ -257,10 +257,7 @@ enum AskViewInputs {
                         kinds: $0.kinds.compactMap(AskScope.Kind.init(rawValue:)), passages: $0.passages,
                         items: $0.items, dates: $0.dates, calendar: format.calendar, locale: format.locale)
                 }
-            if let count = details?.preferences, count > 0 {
-                evidence =
-                    (evidence.map { $0 + " · " } ?? "") + "Used \(count) \(count == 1 ? "preference" : "preferences")"
-            }
+            evidence = preferences(in: details).map { (evidence.map { $0 + " · " } ?? "") + $0 } ?? evidence
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
             let smallerName: String? = session.smallerModel(than: reply?.modelID)?.name
@@ -399,6 +396,16 @@ enum AskViewInputs {
             }
             return [owner, answer]
         }
+    }
+
+    /// What the line under an answer says about how the owner wants answers written.
+    static func preferences(in details: AskReplyDetails?) -> String? {
+        guard let details else { return nil }
+        if details.evidence?.kinds.contains(AskEvidenceRecord.preferencesLeftOut) == true {
+            return "No room for your preferences"
+        }
+        let count = details.preferences
+        return count > 0 ? "Used \(count) \(count == 1 ? "preference" : "preferences")" : nil
     }
 
     static func replyResult(

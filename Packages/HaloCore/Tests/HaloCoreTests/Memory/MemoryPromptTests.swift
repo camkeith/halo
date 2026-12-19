@@ -90,16 +90,50 @@ import Testing
         let (_, kept, _) = try read(build(memory, passages: passages).result)
         #expect(kept == 8 && build(memory, passages: passages).facts == 2)
 
-        // The context is full: an earlier turn may go, a passage never does.
+        // The context is full: earlier turns go first, then facts, and then the lowest passages.
         let turns = (1...6).map { AskPrompt.Turn(text: "Turn \($0)", reply: String(repeating: "reply ", count: 60)) }
         for context in stride(from: 1_400, through: 3_000, by: 40) {
             guard let before = try? read(plain(passages, turns: turns, context: context)) else { continue }
             let after = build(memory, passages: passages, turns: turns, context: context)
             let (messages, kept, dropped) = try read(after.result)
-            #expect(kept == before.passages && dropped >= before.dropped)
+            #expect(kept <= before.passages && dropped >= before.dropped && after.hasPreferences)
+            #expect(kept == before.passages || dropped == turns.count && after.facts == 0)
             #expect(tokens(messages) <= context - AskPrompt.replyTokens)
             #expect(dropped == turns.count || after.facts == 2)
         }
+    }
+
+    /// A long message with many passages fills the context. The preferences and the rule about saving stay while more than
+    /// one passage is left to give up, and no more passages go than they need.
+    @Test(arguments: [false, true]) func preferencesOutlastTheLowestPassages(_ isOnTop: Bool) throws {
+        let memory = AskPrompt.Memory(preferences: ["Keep answers short"], facts: facts, isOnTop: isOnTop)
+        var gaveUp = 0
+        for length in stride(from: 100, through: 8_000, by: 25) {
+            func build(_ memory: AskPrompt.Memory?) -> AskPrompt.Remembering {
+                let message = String(repeating: "word ", count: length * 4 / 5)
+                guard let memory else {
+                    return .init(
+                        result: AskPrompt.build(
+                            system: system, turns: [], message: message, attachments: [], passages: passages,
+                            contextTokens: 8_192))
+                }
+                return AskPrompt.build(
+                    system: system, turns: [], message: message, attachments: [], passages: passages, memory: memory,
+                    contextTokens: 8_192)
+            }
+            guard let before = try? read(build(nil).result) else { continue }
+            let after = build(memory)
+            let (messages, kept, _) = try read(after.result)
+            #expect(tokens(messages) <= 8_192 - AskPrompt.replyTokens)
+            #expect(after.hasPreferences == messages[0].content.contains(AskPrompt.Memory.cannotSave))
+            if before.passages > 1 {
+                #expect(after.hasPreferences && kept >= max(1, before.passages - 2), "at \(length)")
+                if kept < before.passages { gaveUp += 1 }
+            } else {
+                #expect(kept == before.passages)
+            }
+        }
+        #expect(gaveUp > 0)
     }
 
     @Test func memoryIsMaterialAndWishesStayOneLineEach() throws {

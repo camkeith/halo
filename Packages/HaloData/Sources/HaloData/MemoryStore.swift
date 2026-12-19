@@ -147,7 +147,8 @@ enum MemoryStore {
         return key
     }
 
-    /// Refuses what would pass a limit. `replacing` is the memory whose open version the new one takes over.
+    /// Refuses what would pass a limit. `replacing` is the memory whose open version the new one takes over. A set of
+    /// preferences that is already over its limit may still get shorter.
     static func requireRoom(_ db: Database, for draft: Draft, replacing: String? = nil) throws {
         try requireRoom(db, draft.kind, draft.words, replacing: replacing)
     }
@@ -157,13 +158,18 @@ enum MemoryStore {
         let current = try Row.fetchAll(
             db,
             sql: """
-                SELECT kind, words FROM memory
-                WHERE expired_at IS NULL AND valid_to IS NULL AND memory_id IS NOT ?
+                SELECT kind, words, memory_id IS ? AS replaced FROM memory
+                WHERE expired_at IS NULL AND valid_to IS NULL
                 """, arguments: [replacing])
-        guard current.count < MemoryLimits.open else { throw MemoryError.tooManyMemories }
+        let others = current.filter { !$0["replaced"] }
+        guard others.count < MemoryLimits.open else { throw MemoryError.tooManyMemories }
         guard kind == .preference else { return }
-        let preferences = current.filter { $0["kind"] == MemoryKind.preference.rawValue }.map { $0["words"] as String }
-        guard AskPrompt.tokens(AskPrompt.Memory.list(preferences + [words])) <= MemoryLimits.preferenceTokens else {
+        func list(_ rows: [Row], adding words: [String] = []) -> String {
+            AskPrompt.Memory.list(
+                rows.filter { $0["kind"] == MemoryKind.preference.rawValue }.map { $0["words"] as String } + words)
+        }
+        let next = list(others, adding: [words])
+        guard AskPrompt.tokens(next) <= MemoryLimits.preferenceTokens || next.count < list(current).count else {
             throw MemoryError.tooManyPreferences
         }
     }

@@ -143,7 +143,7 @@ An edit, an end and Forget SHALL apply only to the version that the window showe
 - **THEN** the second writes nothing and says "This memory changed. Check it again."
 
 ### Requirement: Memories are used in a bounded, cited way
-Ask SHALL read at most 100 tokens of preferences, and facts only on a clear match: at most 100 tokens below 48 GB, 300 from 48 GB. Below 48 GB, memory SHALL take its room from the lowest passages, never the best, or lengthen a prompt by at most 250 tokens. From 48 GB it SHALL NOT remove a passage. A fact SHALL be quoted material with its dates and SHALL be cited like a passage. Reading memories SHALL NOT call a model, and saving or reading them SHALL NOT run on the dictation path.
+Ask SHALL read at most 100 tokens of preferences, and facts only on a clear match: at most 100 tokens below 48 GB, 300 from 48 GB. Below 48 GB, memory SHALL take its room from the lowest passages, never the best, or lengthen a prompt by at most 250 tokens. From 48 GB it SHALL remove them only for preferences in a full context. A fact SHALL be quoted material with its dates and SHALL be cited like a passage. Reading memories SHALL NOT call a model, and memory SHALL NOT run on the dictation path.
 
 #### Scenario: The passages make room
 - **WHEN** a Mac below 48 GB answers with passages and a matching fact
@@ -152,6 +152,10 @@ Ask SHALL read at most 100 tokens of preferences, and facts only on a clear matc
 #### Scenario: No passage can make room
 - **WHEN** the owner sent "Remember that I live in Boston" on a Mac below 48 GB with an empty library, and asks "Where do I live?"
 - **THEN** the prompt holds the fact and the preferences, and is longer by at most 250 tokens
+
+#### Scenario: A very long message
+- **WHEN** a message fills the context, and even without all passages but the best one the preferences do not fit
+- **THEN** they are left out and the line under the answer says that there was no room for them
 
 #### Scenario: The request after a correction
 - **WHEN** the owner corrects a fact that came from "Remember that …" and asks about it
@@ -252,7 +256,7 @@ A Memory section SHALL list every current memory with its source and date, searc
 - **THEN** the answer does not use it, and the memory is still listed
 
 ### Requirement: Memory has limits
-Halo SHALL keep at most 1,000 open memories and 100 tokens of preferences, the same on every Mac. At a limit it SHALL say so and save nothing. It SHALL NOT drop a memory to make room or let one expire by age.
+Halo SHALL keep at most 1,000 open memories and 100 tokens of preferences, the same on every Mac. At a limit it SHALL say so and save nothing. A set of preferences over its limit SHALL still take an edit that makes it shorter. It SHALL NOT drop a memory to make room or let one expire by age.
 
 #### Scenario: No room for another preference
 - **WHEN** a new preference would pass the 100-token limit

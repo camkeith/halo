@@ -1045,6 +1045,10 @@ actor AskRunner: AskQuitWork {
                             case .ready(let messages, let passageNumbers, let droppedTurns) = built.result,
                             result.snapshot == nil || !passageNumbers.isEmpty
                         {
+                            if !built.hasPreferences, recalled?.preferences.isEmpty == false {
+                                evidence.kinds.append(AskEvidenceRecord.preferencesLeftOut)
+                                refreshedEvidence = evidence
+                            }
                             let usedFacts = facts.prefix(built.facts).map(\.0)
                             let numbers = Dictionary(
                                 uniqueKeysWithValues: zip(
