@@ -159,12 +159,16 @@ private struct GroupHeaderRow: View {
                 .haloTextStyle(HaloTokens.Typography.headline)
                 .foregroundStyle(HaloTokens.Color.ink.color)
             Spacer(minLength: HaloTokens.Spacing.sm)
-            Text([note, capped].compactMap(\.self).joined(separator: " \u{00B7} "))
-                .haloTextStyle(HaloTokens.Typography.monoMeta)
-                .monospacedDigit()
-                .foregroundStyle(HaloTokens.Color.ink3.color)
-                .lineLimit(1)
-                .padding(.trailing, TimelineRowView.trailingInset)
+            let trailing = [note, capped].compactMap(\.self).joined(separator: " \u{00B7} ")
+            // An empty text still takes a line below the title's baseline, which made the heading taller.
+            if !trailing.isEmpty {
+                Text(trailing)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+                    .lineLimit(1)
+                    .padding(.trailing, TimelineRowView.trailingInset)
+            }
         }
         .padding(.top, HaloTokens.Spacing.lg)
         .padding(.bottom, HaloTokens.Spacing.xs)
