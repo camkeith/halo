@@ -32,6 +32,10 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** a name is spoken next to work that this person neither promised, accepted nor was asked for
 - **THEN** the action item has no owner, and no sentence says that this person does it
 
+#### Scenario: A task that nobody clearly took on
+- **WHEN** the cited words name work that nobody promised, accepted or refused
+- **THEN** the second request decides whether the summary suggests it, and the suggestion has no owner
+
 #### Scenario: A task Halo found
 - **WHEN** a summary holds a task that the person neither added nor changed
 - **THEN** the meeting page lists it under Suggested action items with its cited words, Add and Dismiss, and Action items and exports leave it out
