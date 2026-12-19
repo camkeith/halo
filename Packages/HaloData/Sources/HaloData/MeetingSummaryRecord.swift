@@ -12,7 +12,7 @@ public enum ActionItemStatus: String, Sendable, Equatable, CaseIterable {
 public struct MeetingSummaryInput: Equatable, Sendable {
     public let record: MeetingRecord
     public let segments: [MeetingSegment]
-    /// Names this exact set of segments; a redo that changes the transcript replaces their ids.
+    /// A hash of every segment's id, words and label.
     public let transcriptKey: String
 }
 

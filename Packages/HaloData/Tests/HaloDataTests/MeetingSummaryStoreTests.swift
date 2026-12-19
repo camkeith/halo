@@ -164,6 +164,34 @@ import Testing
         }
     }
 
+    /// The first and last ids and the count stay the same, so only the words, the label or the id in the middle differ.
+    @Test(arguments: [
+        "UPDATE transcript_segment SET text='We agreed to cancel it' WHERE id=?",
+        "UPDATE transcript_segment SET taint=CASE taint WHEN 'mixed' THEN 'first-party' ELSE 'mixed' END WHERE id=?",
+        "UPDATE transcript_segment SET id=id||'0' WHERE id=?",
+    ]) func aChangeInTheMiddleIsSeen(change: String) async throws {
+        try await withStore { store, _ in
+            let id = try await meeting(store)
+            try await store.replaceSegments(
+                meetingID: id, track: .me,
+                with: (0..<3).map { .init(startMs: $0 * 100, endMs: $0 * 100 + 50, text: "I will send part \($0)") },
+                engine: "ultra", ms: 1, redactionGeneration: 0)
+            try await summarize(store, id)
+            let input = try #require(try await store.meetingSummaryInput(id: id))
+            #expect(try await store.meetingSummary(meetingID: id)?.isStale == false)
+            let middle = input.segments.map(\.id).sorted()[1]
+            try await store.withWrite { db in
+                // A block follows its segment's id in production; here only the key matters.
+                try db.execute(sql: "DELETE FROM transcript_block_part WHERE segment_id=?", arguments: [middle])
+                try db.execute(sql: change, arguments: [middle])
+            }
+            #expect(try await store.meetingSummary(meetingID: id)?.isStale == true)
+            await #expect(throws: StoreError.conflict) {
+                try await store.saveMeetingSummary(try draft(input), for: input, at: now)
+            }
+        }
+    }
+
     @Test func aRedoMarksLostEvidenceUnavailableAndKeepsTheRest() async throws {
         try await withStore { store, _ in
             let id = try await meeting(store)

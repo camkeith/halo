@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import HaloCore
@@ -19,13 +20,20 @@ extension LocalStore {
         }
     }
 
+    /// SHA-256 over the id, the words and the label of every segment. `retrieval_revision` would not do: live captions
+    /// do not raise it, and Trash does without changing a word.
     private static func transcriptKey(_ db: Database, id: String) throws -> String {
-        try String.fetchOne(
-            db,
-            sql: """
-                SELECT COUNT(*)||':'||COALESCE(MIN(id),'')||':'||COALESCE(MAX(id),'') FROM transcript_segment
-                WHERE meeting_id=?
-                """, arguments: [id]) ?? ""
+        var hash = SHA256()
+        let rows = try Row.fetchCursor(
+            db, sql: "SELECT id,text,taint FROM transcript_segment WHERE meeting_id=? ORDER BY id", arguments: [id])
+        while let row = try rows.next() {
+            for column in ["id", "text", "taint"] {
+                let bytes = Data((row[column] as String).utf8)
+                hash.update(data: Data("\(bytes.count):".utf8))
+                hash.update(data: bytes)
+            }
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// Writes a new version and makes it current. Refused (`conflict`) when the transcript changed since `input` was
