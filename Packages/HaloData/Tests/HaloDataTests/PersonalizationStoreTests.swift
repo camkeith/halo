@@ -45,7 +45,8 @@ import Testing
     @Test func learnCreatesALearnedEntryAndAliasInOneSet() async throws {
         try await withPersonalStore { store in
             let set = try #require(
-                try await store.learn(pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction))
+                try await store.learn(
+                    pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept))
             let entry = try #require(try await store.dictionaryEntries().first)
             #expect(entry.term == "Siobhan")
             #expect(entry.source == .learned)
@@ -57,7 +58,8 @@ import Testing
             #expect(try await fieldCount(store, set: set) == 2)
             #expect(try await setCount(store) == 1)
 
-            _ = try await store.learn(pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction)
+            _ = try await store.learn(
+                pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept)
             #expect(try await store.aliases(entryID: entry.id).first?.count == 2)
             #expect(try await store.dictionaryEntries().count == 1)
         }
@@ -65,7 +67,8 @@ import Testing
 
     @Test func anAccentFixLearnsOnlyTheEntry() async throws {
         try await withPersonalStore { store in
-            _ = try await store.learn(pairs: [LearnedPair(wrong: "Joaquin", right: "Joaquín")], via: .correction)
+            _ = try await store.learn(
+                pairs: [LearnedPair(wrong: "Joaquin", right: "Joaquín")], via: .correction, from: .notKept)
             #expect(try await store.dictionaryEntries().map(\.term) == ["Joaquín"])
             #expect(try await store.aliases().isEmpty)
         }
@@ -73,19 +76,19 @@ import Testing
 
     @Test func recordCandidateCountsSightings() async throws {
         try await withPersonalStore { store in
-            #expect(try await store.recordCandidate(wrong: "Owen", right: "Eoin") == 1)
-            #expect(try await store.recordCandidate(wrong: "owen", right: "Eoin") == 2)
+            #expect(try await store.recordCandidate(wrong: "Owen", right: "Eoin", from: .notKept) == 1)
+            #expect(try await store.recordCandidate(wrong: "owen", right: "Eoin", from: .notKept) == 2)
             let candidate = try #require(try await store.learnCandidates().first)
             #expect(candidate.count == 2)
             try await store.dismissCandidate(id: candidate.id)
-            #expect(try await store.recordCandidate(wrong: "Owen", right: "Eoin") == 0)
+            #expect(try await store.recordCandidate(wrong: "Owen", right: "Eoin", from: .notKept) == 0)
             #expect(try await setCount(store) == 0)
         }
     }
 
     @Test func addingACandidateLearnsItFromTheField() async throws {
         try await withPersonalStore { store in
-            _ = try await store.recordCandidate(wrong: "Owen", right: "Eoin")
+            _ = try await store.recordCandidate(wrong: "Owen", right: "Eoin", from: .notKept)
             let candidate = try #require(try await store.learnCandidates().first)
             let set = try await store.addCandidateAsWord(id: candidate.id)
             #expect(try await store.learnCandidates().isEmpty)
@@ -420,9 +423,9 @@ private func withPersonalStore(_ body: (LocalStore) async throws -> Void) async 
 /// A manual entry with a manual alias and a learned alias, a learned entry with its alias, a candidate and a tombstone.
 private func seedMixed(_ store: LocalStore) async throws {
     _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
-    _ = try await store.learn(pairs: [LearnedPair(wrong: "Chevonne", right: "Siobhan")], via: .field)
-    _ = try await store.learn(pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction)
-    _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
+    _ = try await store.learn(pairs: [LearnedPair(wrong: "Chevonne", right: "Siobhan")], via: .field, from: .notKept)
+    _ = try await store.learn(pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction, from: .notKept)
+    _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
     try await addTombstone(store, span: "Neve whether", term: "Bellwether")
 }
 

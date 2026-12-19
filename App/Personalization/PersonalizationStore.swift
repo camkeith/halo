@@ -133,18 +133,11 @@ actor PersonalizationStore {
 
     /// Pairs found in the same field at the next dictation (D12): each is one sighting of a candidate; a candidate
     /// seen twice becomes a learned word and alias in one change set, which the bar then offers to undo.
-    /// `dictationID` is the dictation whose words were changed: deleting it forgets what only it taught.
-    func learnedInField(_ pairs: [LearnedPair], from dictationID: String? = nil, at time: Date = Date()) async {
-        var promoted: [LearnedPair] = []
+    /// `origin` is the dictation whose words were changed: deleting it forgets what only it taught, and one already
+    /// deleted teaches nothing.
+    func learnedInField(_ pairs: [LearnedPair], from origin: LearnedOrigin, at time: Date = Date()) async {
         do {
-            for pair in pairs {
-                let count = try await backend.recordCandidate(
-                    wrong: pair.wrong, right: pair.right, from: dictationID, at: time)
-                if count >= 2 { promoted.append(pair) }
-            }
-            guard !promoted.isEmpty,
-                let id = try await backend.learn(
-                    pairs: promoted, via: .field, from: dictationID, author: .owner, turnID: nil, at: time)
+            guard let (id, promoted) = try await backend.learnInField(pairs: pairs, from: origin, at: time)
             else { return }
             hooks.log(PersonalizationLogLine.learned(pairs: promoted.count))
             await rebuild()
@@ -165,9 +158,9 @@ actor PersonalizationStore {
     }
 
     /// Pairs a correction in Dictations taught Halo (D11): applied at once as one change set, or nil when every pair
-    /// was already there.
+    /// was already there or the dictation was deleted meanwhile.
     func learnCorrection(_ pairs: [LearnedPair], from dictationID: String) async throws -> String? {
-        let id = try await edit { try await $0.learn(pairs: pairs, via: .correction, from: dictationID) }
+        let id = try await edit { try await $0.learn(pairs: pairs, via: .correction, from: .dictation(dictationID)) }
         if id != nil { hooks.log(PersonalizationLogLine.learned(pairs: pairs.count)) }
         return id
     }

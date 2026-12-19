@@ -22,6 +22,13 @@ A word, spelling or suggestion Halo learned SHALL go to Trash when every dictati
 - **WHEN** the owner stars the learned word before deleting the dictation
 - **THEN** the word stays and the misspelling is forgotten
 
+### Requirement: A deleted dictation teaches nothing
+A dictation in Trash or deleted before Halo learns from it SHALL teach nothing and SHALL NOT count as a sighting. A dictation still waiting in the journal SHALL be a source like any other. A row learned from a dictation made with history off SHALL stay.
+
+#### Scenario: Deleted before Halo reads the field again
+- **WHEN** the owner fixes a name in a field, deletes that dictation, and then dictates into the same field
+- **THEN** Halo learns nothing from the deleted dictation and lists no suggestion
+
 ### Requirement: Insert from a note
 A note's toolbar SHALL have a plus button that opens a picker of notes, meetings, dictations and files. Choosing a row SHALL insert it at the caret as one Undo. A `halo://` link SHALL open in Halo without a question.
 

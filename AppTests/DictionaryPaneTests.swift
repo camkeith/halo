@@ -285,8 +285,8 @@ import Testing
     @Test func aSuggestionIsAddedOrDismissed() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        _ = try await rig.library.store.recordCandidate(wrong: "Shivon", right: "Siobhan")
-        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh")
+        _ = try await rig.library.store.recordCandidate(wrong: "Shivon", right: "Siobhan", from: .notKept)
+        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh", from: .notKept)
         await rig.model.reload()
         rig.model.filter = .learned
         #expect(rig.model.state.visibleSuggestions.count == 2)
@@ -309,7 +309,7 @@ import Testing
         let candidates = try await rig.library.store.learnCandidates()
         #expect(candidates.map(\.dismissed) == [true])
         // A dismissed pair is never counted again.
-        #expect(try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh") == 0)
+        #expect(try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh", from: .notKept) == 0)
     }
 
     @Test func aDuplicateSelectsTheEntryAndWritesNothing() async throws {
@@ -343,8 +343,9 @@ import Testing
         defer { rig.library.remove() }
         #expect(await rig.model.add("pgvector", aliases: []))
         _ = try await rig.library.store.learn(
-            pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, author: .owner, turnID: nil)
-        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh")
+            pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept, author: .owner,
+            turnID: nil)
+        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh", from: .notKept)
         await rig.model.reload()
 
         await rig.model.clearLearned()

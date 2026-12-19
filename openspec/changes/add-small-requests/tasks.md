@@ -10,6 +10,7 @@
 - [x] 2.2 Pass the dictation's id from corrections and from the next dictation's field read.
 - [x] 2.3 Rebuild the glossary after a removal (`PersonalizationStoreModelTests`).
 - [x] 2.4 Describe the rule in the Privacy Policy.
+- [x] 2.5 Decide the source inside the learning write: nothing from a deleted dictation, a pending one is a source, history off is explicit, and a deleted sighting does not count (`LearnedSourcesTests`, `PersonalizationStoreModelTests`).
 
 ## 3. Insert picker (D3)
 

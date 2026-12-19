@@ -203,19 +203,62 @@ extension LocalStore {
     /// Applies learned pairs (auto-learn A, B; D11, D12): the right side becomes (or stays) an entry, with source
     /// `learned` when new, and the wrong side a learned alias with `learned_via`, or one more sighting of it. A pair
     /// whose sides share a key (a casing or accent fix) needs only the entry. Matching candidates are removed.
-    /// `dictationID` is the dictation that taught them: deleting it forgets what only it taught (`LearnedSources`).
+    /// `origin` is the dictation that taught them: deleting it forgets what only it taught (`LearnedSources`). Nil,
+    /// with nothing learned, when it was already deleted or is in Trash.
     public func learn(
-        pairs: [LearnedPair], via: LearnedVia, from dictationID: String? = nil, author: ChangeAuthor = .owner,
+        pairs: [LearnedPair], via: LearnedVia, from origin: LearnedOrigin, author: ChangeAuthor = .owner,
         turnID: String? = nil,
         at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
+        return try await learning(from: origin) { db, source in
             var journal = PersonalizationJournal()
             for pair in pairs {
-                try Self.applyLearned(db, &journal, pair: pair, via: via, from: dictationID, stamp: stamp)
+                try Self.applyLearned(db, &journal, pair: pair, via: via, from: source, stamp: stamp)
             }
             return try Self.commitIfChanged(db, journal, "learned-words", author, turnID, stamp)
+        }
+    }
+
+    /// Pairs read in the same field (auto-learn B, D12): one sighting each, and a pair now seen in two dictations
+    /// still kept becomes a learned word and spelling, in the same transaction. Returns the change set and the pairs
+    /// it learned, or nil when none was.
+    public func learnInField(
+        pairs: [LearnedPair], from origin: LearnedOrigin, at time: Date = Date()
+    ) async throws -> (changeSetID: String, pairs: [LearnedPair])? {
+        let stamp = StoreTime.string(from: time)
+        return try await learning(from: origin) { db, source in
+            var journal = PersonalizationJournal()
+            var promoted: [LearnedPair] = []
+            for pair in pairs where try Self.sight(db, pair, from: source, stamp: stamp) >= 2 {
+                try Self.applyLearned(db, &journal, pair: pair, via: .field, from: source, stamp: stamp)
+                promoted.append(pair)
+            }
+            return try Self.commitIfChanged(db, journal, "learned-words", .owner, nil, stamp).map { ($0, promoted) }
+        }
+    }
+
+    /// Runs one learning write, or returns nil without it when the origin's dictation was deleted or is in Trash. The
+    /// dictation's finished journal is published first, under the same gate, so what the write sees is what a later
+    /// delete will find.
+    private func learning<T: Sendable>(
+        from origin: LearnedOrigin, _ body: @Sendable (Database, LearnedSources.Source) throws -> T?
+    ) async throws -> T? {
+        try await exclusive {
+            let pending: Bool
+            if case .dictation(let id) = origin {
+                try await self.reconcileDictationJournals(ids: [id])
+                pending = try await self.isJournaled(id)
+            } else {
+                pending = false
+            }
+            let expired = self.expiredDictations
+            return try await self.write { db in
+                guard let source = try LearnedSources.source(db, of: origin, pending: pending, expired: expired) else {
+                    return nil
+                }
+                return try body(db, source)
+            }
         }
     }
 
@@ -345,9 +388,7 @@ extension LocalStore {
             let pair = LearnedPair(wrong: row["wrong_text"], right: row["right_text"])
             // The owner's Add confirms the word and its spelling.
             try LearnedSources.confirm(db, .learnCandidate, id: id)
-            let learned = try Self.applyLearned(db, &journal, pair: pair, via: .field, from: nil, stamp: stamp)
-            try LearnedSources.confirm(db, .dictionaryEntry, id: learned.entryID)
-            if let aliasID = learned.aliasID { try LearnedSources.confirm(db, .dictionaryAlias, id: aliasID) }
+            try Self.applyLearned(db, &journal, pair: pair, via: .field, from: .permanent, stamp: stamp)
             try journal.delete(db, .learnCandidate, id: id)
             return try journal.commit(
                 db, messageKey: "learned-words", author: author, turnID: turnID, createdAt: stamp)
@@ -502,42 +543,42 @@ extension LocalStore {
         }
     }
 
-    /// One sighting of a pair in the same field (D12). Returns the candidate's count after this sighting, or 0 for a
-    /// dismissed pair, which is never counted or promoted. `dictationID` is the dictation whose words were changed.
+    /// One sighting of a pair in the same field (D12), without promoting it. Returns the candidate's count after this
+    /// sighting, or 0 for a dismissed pair or a dictation that was deleted, neither of which is counted.
     public func recordCandidate(
-        wrong: String, right: String, from dictationID: String? = nil, at time: Date = Date()
+        wrong: String, right: String, from origin: LearnedOrigin, at time: Date = Date()
     ) async throws -> Int {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
-            let key = try Self.termKey(wrong)
-            if let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT id, count, dismissed FROM learn_candidate
-                    WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
-                    """,
-                arguments: [key, right])
-            {
-                let dismissed: Int = row["dismissed"]
-                if dismissed != 0 { return 0 }
-                let count: Int = row["count"]
-                let id: String = row["id"]
-                try LearnedSources.record(db, .learnCandidate, id: id, isNew: false, dictationID: dictationID)
-                try db.execute(
-                    sql: "UPDATE learn_candidate SET count = ?, last_seen_at = ? WHERE id = ?",
-                    arguments: [count + 1, stamp, id])
-                return count + 1
-            }
-            let id = Self.newID()
-            try db.execute(
-                sql: """
-                    INSERT INTO learn_candidate (id, wrong_folded, wrong_text, right_text, first_seen_at, last_seen_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [id, key, wrong, right, stamp, stamp])
-            try LearnedSources.record(db, .learnCandidate, id: id, isNew: true, dictationID: dictationID)
-            return 1
+        return try await learning(from: origin) { db, source in
+            try Self.sight(db, LearnedPair(wrong: wrong, right: right), from: source, stamp: stamp)
+        } ?? 0
+    }
+
+    private static func sight(
+        _ db: Database, _ pair: LearnedPair, from source: LearnedSources.Source, stamp: String
+    ) throws -> Int {
+        let key = try termKey(pair.wrong)
+        if let row = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT id, dismissed FROM learn_candidate
+                WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
+                """,
+            arguments: [key, pair.right])
+        {
+            let dismissed: Int = row["dismissed"]
+            if dismissed != 0 { return 0 }
+            return try LearnedSources.sight(db, candidateID: row["id"], from: source, at: stamp)
         }
+        let id = newID()
+        try db.execute(
+            sql: """
+                INSERT INTO learn_candidate (id, wrong_folded, wrong_text, right_text, first_seen_at, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [id, key, pair.wrong, pair.right, stamp, stamp])
+        try LearnedSources.record(db, .learnCandidate, id: id, isNew: true, from: source)
+        return 1
     }
 
     public func dismissCandidate(id: String) async throws {
@@ -631,13 +672,12 @@ extension LocalStore {
         return id
     }
 
-    /// Applies one pair and returns its word and, when the sides differ, its spelling. A matching suggestion is
-    /// removed, and the word and spelling take over its dictations.
-    @discardableResult
+    /// Applies one pair. A matching suggestion is removed, and the word and spelling take over its dictations; with a
+    /// suggestion no dictation can take away, they stay too.
     private static func applyLearned(
         _ db: Database, _ journal: inout PersonalizationJournal, pair: LearnedPair, via: LearnedVia,
-        from dictationID: String?, stamp: String
-    ) throws -> (entryID: String, aliasID: String?) {
+        from source: LearnedSources.Source, stamp: String
+    ) throws {
         let rightKey = try termKey(pair.right)
         let wrongKey = try termKey(pair.wrong)
         let candidates = try String.fetchAll(
@@ -647,8 +687,12 @@ extension LocalStore {
                 WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
                 """,
             arguments: [wrongKey, pair.right])
-        var dictations = dictationID.map { [$0] } ?? []
-        for id in candidates { dictations += try LearnedSources.dictations(db, .learnCandidate, id: id) }
+        var sources = [source]
+        for id in candidates {
+            let dictations = try LearnedSources.dictations(db, .learnCandidate, id: id)
+            if dictations.isEmpty { sources = [.permanent] } else { sources += dictations.map { .dictation($0) } }
+        }
+        if case .permanent = source { sources = [.permanent] }
 
         let knownEntry = try entryID(db, key: rightKey)
         let entryID =
@@ -667,14 +711,13 @@ extension LocalStore {
             (PersonalizationKind.dictionaryEntry, entryID, knownEntry == nil),
             (.dictionaryAlias, aliasID ?? "", aliasID != nil && knownAlias == nil),
         ] where !id.isEmpty {
-            for dictation in dictations {
-                try LearnedSources.record(db, kind, id: id, isNew: isNew, dictationID: dictation)
+            for source in sources {
+                try LearnedSources.record(db, kind, id: id, isNew: isNew, from: source)
             }
         }
         for id in candidates {
             try journal.delete(db, .learnCandidate, id: id)
         }
-        return (entryID, aliasID)
     }
 
     /// The owner edited or starred a word: it, and with `spellings` its spellings, no longer depend on a dictation.

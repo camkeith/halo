@@ -242,6 +242,10 @@ public actor LocalStore {
     var audioKey: Data?
     /// Open dictation journals by lowercased dictation id. Key bytes are wiped when one ends.
     var openJournals: [String: OpenJournal] = [:]
+    /// Dictations that reached their own window since the library opened. Their rows are gone like deleted ones, and
+    /// learning from them still needs the difference; it happens within minutes, so memory is enough
+    /// (add-small-requests D2).
+    var expiredDictations: Set<String> = []
     /// Writes one sealed journal frame to its file. Tests inject a full disk's partial write and `ENOSPC`.
     var journalFrameWriter: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     /// The last journal file failure, `diskFull` or `fileSystem`; tests read it.
@@ -2020,7 +2024,8 @@ public actor LocalStore {
         let expiredMeetings = "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?"
         try await invalidateMeetingPlayback(
             sql: "\(expiredMeetings) UNION SELECT subject_id \(meetingAudio)", arguments: [trashCutoff, stamp, stamp])
-        let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
+        let (paths, askPaths, deleted, shredded, expired) = try await write {
+            db -> ([String], [String], Int, Int, Set<String>) in
             _ = try GraphIdentityJournal.purgeTrash(db, expired: expiredIdentities)
             // Own window, or 30 days in Trash (add-trash-everywhere D4). A live journal stays; a stale `recording`
             // row still expires with its window (#176).
@@ -2035,6 +2040,9 @@ public actor LocalStore {
                       )
                     """,
                 arguments: StatementArguments(live) + [stamp, trashCutoff])
+            let expired = try String.fetchSet(
+                db, sql: "SELECT id FROM dictation WHERE \(notLive) AND expires_at <= ? AND trashed_at IS NULL",
+                arguments: StatementArguments(live) + [stamp])
             var paths: [String] = []
             if !dictationIDs.isEmpty {
                 paths += try Self.deleteDictationRows(db, ids: dictationIDs)
@@ -2082,8 +2090,9 @@ public actor LocalStore {
             }
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
             _ = try PersonalizationTrash.purgeAll(db, cutoff: trashCutoff)
-            return (paths, askPaths, dictationIDs.count, dictationAudio.count)
+            return (paths, askPaths, dictationIDs.count, dictationAudio.count, expired)
         }
+        expiredDictations.formUnion(expired)
         try await requireFullTruncate()
         try await finishMeetingPurgesAfterTruncate()
         for path in paths {

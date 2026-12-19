@@ -312,6 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return selfTests.preferredEngine(pin: pin)
                 })
             dictation = wiring
+            wiring.vocabulary.history = history
             // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
             // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
             let selfTests = ModelSelfTests(

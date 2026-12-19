@@ -1,5 +1,15 @@
 import GRDB
 
+/// Where a learned pair came from (add-small-requests D2).
+public enum LearnedOrigin: Sendable, Equatable {
+    /// A dictation history keeps, by its library id. Deleting it forgets what only it taught; one already deleted
+    /// teaches nothing.
+    case dictation(String)
+    /// A dictation that ran while history was off. It cannot be deleted later, so what it teaches stays. Callers say
+    /// so; a missing row never means this.
+    case notKept
+}
+
 /// Forgets learned spellings with the dictations they came from (add-small-requests D2). Each newly learned row keeps
 /// the ids of its dictations. Confirming a row by hand, or a dictation expiring on its own window, drops them, and the
 /// row stays for good. Runs inside the caller's transaction and writes no change set of its own: the dictation's Undo
@@ -10,18 +20,69 @@ enum LearnedSources {
         var id: String
     }
 
-    /// Adds a source to a row that was just learned, or to one that still has sources. Any other row is permanent.
-    /// A dictation that history did not keep cannot be deleted later, so it is not a source.
+    /// What a learned row depends on.
+    enum Source {
+        case dictation(String)
+        /// No dictation can take the row away.
+        case permanent
+    }
+
+    /// The origin's source as of this transaction, or nil when its dictation was deleted or is in Trash: then nothing
+    /// is learned. `pending` dictations are still in the journal, without a row here; `expired` ones ended on their
+    /// own window in this process.
+    static func source(
+        _ db: Database, of origin: LearnedOrigin, pending: Bool, expired: Set<String>
+    ) throws -> Source? {
+        guard case .dictation(let id) = origin else { return .permanent }
+        if let kept = try Bool.fetchOne(
+            db, sql: "SELECT trashed_at IS NULL FROM dictation WHERE id = ?", arguments: [id])
+        {
+            return kept ? .dictation(id) : nil
+        }
+        if pending { return .dictation(id) }
+        return expired.contains(id) ? .permanent : nil
+    }
+
+    /// Adds a source to a row that was just learned, or to one that still has sources. Any other row is permanent,
+    /// and a permanent source makes it so.
     static func record(
-        _ db: Database, _ kind: PersonalizationKind, id: String, isNew: Bool, dictationID: String?
+        _ db: Database, _ kind: PersonalizationKind, id: String, isNew: Bool, from source: Source
     ) throws {
-        guard let dictationID, try isReady(db), try isNew || hasSource(db, kind, id: id) else { return }
+        switch source {
+        case .permanent: try confirm(db, kind, id: id)
+        case .dictation(let dictation):
+            guard try isReady(db), try isNew || hasSource(db, kind, id: id) else { return }
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO learned_source (object_kind, object_id, dictation_id) VALUES (?, ?, ?)",
+                arguments: [kind.rawValue, id, dictation])
+        }
+    }
+
+    /// Counts one sighting of a suggestion and returns its count. A dictation is one sighting, and one that was
+    /// deleted or is in Trash is none, so a suggestion with sources counts those still kept.
+    static func sight(_ db: Database, candidateID id: String, from source: Source, at stamp: String) throws -> Int {
+        try countKept(db, candidateID: id)
+        let sourced = try hasSource(db, .learnCandidate, id: id)
+        try record(db, .learnCandidate, id: id, isNew: false, from: source)
+        try db.execute(
+            sql: "UPDATE learn_candidate SET count = count + ?, last_seen_at = ? WHERE id = ?",
+            arguments: [try sourced && hasSource(db, .learnCandidate, id: id) ? 0 : 1, stamp, id])
+        try countKept(db, candidateID: id)
+        return try Int.fetchOne(db, sql: "SELECT count FROM learn_candidate WHERE id = ?", arguments: [id]) ?? 0
+    }
+
+    /// Sets a suggestion's count to its kept dictations. One without sources keeps the count it has.
+    private static func countKept(_ db: Database, candidateID id: String) throws {
+        guard try hasSource(db, .learnCandidate, id: id) else { return }
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO learned_source (object_kind, object_id, dictation_id)
-                SELECT ?, ?, id FROM dictation WHERE id = ? AND trashed_at IS NULL
+                UPDATE learn_candidate SET count = (
+                  SELECT count(*) FROM learned_source LEFT JOIN dictation ON dictation.id = learned_source.dictation_id
+                  WHERE object_kind = 'learn_candidate' AND object_id = learn_candidate.id
+                    AND dictation.trashed_at IS NULL
+                ) WHERE id = ?
                 """,
-            arguments: [kind.rawValue, id, dictationID])
+            arguments: [id])
     }
 
     /// A promoted suggestion's dictations, which its word and spelling take over.
@@ -57,6 +118,9 @@ enum LearnedSources {
                 sql: "UPDATE learned_source SET forgotten_at = ? WHERE object_kind = ? AND object_id = ?",
                 arguments: [stamp, object.kind.rawValue, object.id])
         }
+        for object in objects where object.kind == .learnCandidate {
+            if try hasLiveDictation(db, object) { try countKept(db, candidateID: object.id) }
+        }
         for object in objects {
             guard try hasLiveDictation(db, object),
                 let forgotten = try String.fetchOne(
@@ -91,7 +155,10 @@ enum LearnedSources {
             if erasing || trashed == true {
                 erased.append(id)
             } else {
-                for object in try objects(db, dictationIDs: [id]) { try confirm(db, object.kind, id: object.id) }
+                for object in try objects(db, dictationIDs: [id]) {
+                    if object.kind == .learnCandidate { try countKept(db, candidateID: object.id) }
+                    try confirm(db, object.kind, id: object.id)
+                }
             }
         }
         let touched = try objects(db, dictationIDs: erased)
@@ -133,12 +200,14 @@ enum LearnedSources {
         try !dictations(db, kind, id: id).isEmpty
     }
 
+    /// A source without a row here is a dictation still in the journal: it was neither deleted nor expired, which
+    /// would have removed the source.
     private static func hasLiveDictation(_ db: Database, _ object: Object) throws -> Bool {
         try Bool.fetchOne(
             db,
             sql: """
                 SELECT EXISTS (
-                  SELECT 1 FROM learned_source JOIN dictation ON dictation.id = learned_source.dictation_id
+                  SELECT 1 FROM learned_source LEFT JOIN dictation ON dictation.id = learned_source.dictation_id
                   WHERE object_kind = ? AND object_id = ? AND dictation.trashed_at IS NULL
                 )
                 """,
