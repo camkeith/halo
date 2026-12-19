@@ -97,8 +97,18 @@ struct MeetingSummaryReply: Equatable {
 
     /// Nil without one readable line. Code fences, stray words and broken lines are skipped.
     init?(_ text: String) {
-        lines = text.split(whereSeparator: \.isNewline).compactMap { Self.line($0) }
+        lines = Self.objects(in: text).compactMap { Self.line($0) }
         if lines.isEmpty { return nil }
+    }
+
+    /// One piece of the reply for each object. Now and then a model writes several on one line. Inside a text a quote
+    /// is always escaped, so `{"key":` can only begin an object.
+    static func objects(in text: String) -> [Substring] {
+        text.split(whereSeparator: \.isNewline).flatMap { raw in
+            let starts = raw.ranges(of: /\{\s*"\w+"\s*:/).map(\.lowerBound)
+            guard starts.count > 1, object(raw) == nil else { return [raw] }
+            return zip(starts, starts.dropFirst() + [raw.endIndex]).map { raw[$0..<$1] }
+        }
     }
 
     /// What a review said of each note, by its 1-based number. Two answers about one note count as wrong.

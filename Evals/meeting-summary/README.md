@@ -89,6 +89,14 @@ Both Qwen4 builds wrote every topic of `short` without "refs", and the checks dr
 - The 136 recorded Qwen3.5 replies give the same lines as before, and none of them leads to the extra request. Two (`move`, 4B) have six tasks each without numbers, and English tasks are not asked about.
 - `recorded/short-qwen4-4bit.txt` and `recorded/short-qwen4-4bit-refs.txt` hold the 4-bit run, for `MeetingSummaryTranscriptTests.topicsWithoutLineNumbersAreShown`.
 
+### Several objects on one line
+
+Replayed through the code before and after design D34, no model ran. Of the 157 recorded replies 3 change.
+
+- `long`, Qwen4 4-bit: 11 topics on two lines are read now, and they came without line numbers. The recording has no answer to the request for them, so the summary shown is the same. With one or two fitting line numbers at least 9 of the 11 pass the checks. What the app shows needs a real run.
+- `medium`, Qwen3.5-4B, third run: the opening written for the whole meeting is read and replaces one borrowed from a part. The new line is true. No model has reviewed it.
+- `long`, Qwen3.5-4B, first run: the same, with two true lines instead of five borrowed ones. It names only the hardware half of the meeting. One of the five said that the venue changes were confirmed and cited only a question. A topic that repeated a borrowed line is shown again.
+
 ### Openings cut into their sentences
 
 No model ran for this (design D33). Recorded replies went through the old and the new code with their recorded reviews. For all 17 Qwen4 runs of `build/eval/*-q` the old code gave exactly the summary that the app had stored.

@@ -53,6 +53,27 @@ import Testing
         }
     }
 
+    @Test func aLineCanHoldSeveralObjects() throws {
+        let one = #"{"kind":"overview","text":"Use {name} or }, {\"kind\": here","refs":[1]}"#
+        let two = #"{"kind":"topic","heading":"Plan","text":"Ends in {","refs":[2]}"#
+        let three = #"{ "text" : "Send }", "kind" : "action", "refs" : [3] }"#
+        let all = try reply([one, two, three].joined(separator: "\n"))
+        #expect(all.lines.map(\.text) == [#"Use {name} or }, {"kind": here"#, "Ends in {", "Send }"])
+        for joined in [
+            "\(one),\(two),\(three)", "\(one) \(two)\(three)", "[\(one), \(two) , \(three)]",
+            "Notes: \(one),\(two),\n\(three),",
+        ] {
+            #expect(try reply(joined) == all, "\(joined)")
+        }
+        // A broken one costs only itself.
+        let broken = #"{"kind":"decision","text":"Cut "off","refs":[1]}"#
+        #expect(try reply("\(one),\(broken),\(two),\(three)") == all)
+        #expect(try reply(#"\#(one),\#(two),\#(three),{"kind":"decision","text":"Cut off"#) == all)
+        // An object inside another one is no line.
+        let nested = #"{"kind":"overview","text":"A","refs":[1],"more":{"kind":"decision","text":"B","refs":[1]}}"#
+        #expect(try reply(nested).lines.map(\.text) == ["A"])
+    }
+
     /// Speech recognition can repeat one word for minutes, and a model can write any number.
     @Test(arguments: [5, 20, 10_000]) func aRepeatedScaleWordStaysText(count: Int) {
         func run(_ word: String) -> [String] { Array(repeating: word, count: count) }
@@ -468,6 +489,13 @@ import Testing
         // It is not asked a second time, and no answer leaves the summary as it was.
         #expect(poor.prompts.count == 2)
         #expect(try await write([first, "Sorry."]).lines == poor.lines)
+
+        // Several on one line, in the reply and in the answer.
+        let joined = try await write([
+            whole + "\n" + [7, 9, 11].map { topic($0) }.joined(separator: ","),
+            "[" + [7, 9, 11].map { topic($0, refs: #","refs":[\#($0 + 1)]"#) }.joined(separator: ",") + "]",
+        ])
+        #expect(joined.lines == asked.lines && joined.dropped == 0)
 
         let full = try await write([whole + "\n" + topic(7, refs: #","refs":[8,99]"#)])
         #expect(full.lines.count == 2 && full.prompts.count == 1)
