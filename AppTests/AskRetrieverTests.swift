@@ -359,6 +359,8 @@ import Testing
             "budget through last month", "budget by last month", "budget not last month", "budget except last month",
             "budget older than last month", "budget earlier than last month", "budget prior to last month",
             "budget since yesterday", "budget before yesterday", "budget since last week",
+            "what have we decided about the budget since the meeting on March 8, 2026",
+            "what is the budget after the call on March 8, 2026", "how has the budget moved since we met on Monday",
         ] {
             let result = try await retriever.retrieve(
                 question, scope: dictations, now: try at(12, 18), calendar: calendar)
@@ -395,6 +397,13 @@ import Testing
             ("what did I do until Tuesday", until, nil, "2026-12-15"),
             ("everything before March 8, 2026", ["Seventh."], nil, "2026-03-07"),
             ("what did I say from Monday to Friday", week, "2026-12-14", "2026-12-18"),
+            (
+                "what did I say on Wednesday and Monday", ["Wednesday.", "Tuesday.", "Monday."], "2026-12-14",
+                "2026-12-16"
+            ),
+            ("what did I say since December 14", week, "2026-12-14", "2026-12-18"),
+            ("what did I say from March 7 to March 8", ["Eighth.", "Seventh."], "2026-03-07", "2026-03-08"),
+            ("what was I up to yesterday", ["Yesterday."], "2026-12-17", "2026-12-17"),
             ("what did I say except yesterday", week + until.dropFirst(2), nil, nil),
         ] as [(String, [String], String?, String?)] {
             let result = try await retriever.retrieve(
@@ -434,6 +443,31 @@ import Testing
         let missing = try await ask("zeppelin on March 8, 2026")
         #expect(missing.passages.isEmpty && missing.datesNote.isEmpty)
         #expect(missing.evidenceLine == "Nothing in your dictations matched, from March 8, 2026 or at any other date.")
+    }
+
+    /// A busy time holds more than a prompt does. The line says so, and notes keep their places.
+    @Test func aBusyTimeSaysThatOnlyTheNewestWasRead() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        for number in 0..<12 {
+            try await fixture.store.insertDictation(
+                rawText: "Remark \(number).", cleanedText: nil, bundleID: nil,
+                createdAt: try at(12, 17).addingTimeInterval(Double(number)))
+        }
+        _ = try await fixture.store.createNote(title: "Plan", body: "Paint the fence.", at: try at(12, 16))
+        let retriever = AskRetriever(store: fixture.store)
+        func ask(_ question: String, _ scope: AskScope) async throws -> AskRetriever.Result {
+            try await retriever.retrieve(
+                question, scope: scope, now: try at(12, 18), calendar: calendar, locale: Locale(identifier: "en_US"))
+        }
+        let all = try await ask("what did I say since yesterday", dictations)
+        #expect(all.passages.count == 12 && all.evidence.dates?.newestOnly == false && all.datesNote.isEmpty)
+        let cut = try await ask("what did I say since Monday", AskScope(shipped: [.notes, .dictations]))
+        #expect(cut.passages.count == 12 && cut.evidence.dates?.newestOnly == true)
+        #expect(cut.passages.contains { $0.text.contains("Paint the fence.") })
+        #expect(cut.passages.contains { $0.text == "Remark 11." } && !cut.passages.contains { $0.text == "Remark 0." })
+        #expect(cut.evidenceLine.hasSuffix(" · the newest 12 passages in 12 items, not everything"))
+        #expect(cut.datesNote == AskPrompt.newestOnlyText)
     }
 
     /// Something always lies a little near in meaning. It must not pass for the answer when another day has it.

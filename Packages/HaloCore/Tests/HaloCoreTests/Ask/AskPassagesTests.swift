@@ -115,6 +115,16 @@ import Testing
         #expect(line(0, other) == "Nothing in your dictations matched, from March 8, 2026 or at any other date.")
         let before = AskSearchedDates(first: nil, last: "2026-03-07")
         #expect(line(1, before) == "Looked in your dictations up to March 7, 2026 · 1 passage in 1 dictation")
+        let newest = AskSearchedDates(first: "2026-03-08", last: "2026-03-08", newestOnly: true)
+        #expect(
+            line(1, newest)
+                == "Looked in your dictations from March 8, 2026 · the newest 1 passage in 1 dictation, not everything")
+        #expect(AskSearchedDates(stored: newest.stored) == newest)
+        var japanese = Calendar(identifier: .japanese)
+        japanese.timeZone = .gmt
+        let march = AskQueryTerms.parse(
+            "budget on 2026-03-08", now: Date(timeIntervalSince1970: 1_781_000_000), calendar: japanese)
+        #expect(AskSearchedDates(march, calendar: japanese)?.stored == "2026-03-08/2026-03-08")
         let every = AskSearchedDates(first: nil, last: nil)
         #expect(line(1, every) == "Looked in your dictations at every date · 1 passage in 1 dictation")
         #expect(AskSearchedDates(stored: before.stored) == before && AskSearchedDates(stored: every.stored) == every)

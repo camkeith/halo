@@ -193,6 +193,10 @@ import Testing
         "cobalt prior to last month", "cobalt between last month and now", "cobalt this month and last month",
         "cobalt since yesterday", "cobalt before yesterday", "cobalt until today", "cobalt since Monday",
         "cobalt from Monday to Friday", "cobalt since last week", "cobalt, yesterday or later",
+        "how has cobalt moved since the meeting on March 8, 2026", "cobalt after the call on March 8, 2026",
+        "cobalt since we met on Monday", "cobalt starting from March 8, 2026", "cobalt on March 8, 2026 & March 11",
+        "cobalt from March 8, 2026 all the way to March 12", "cobalt from March 8, 2026 going forward",
+        "cobalt in the last week of November",
     ])
     func anOpenOrLongerTimeNamesNoSingleDayOrMonth(question: String) {
         let query = parse(question)
@@ -229,6 +233,27 @@ import Testing
             ("what did I say between March 8, 2026 and March 12, 2026", "2026-03-08", "2026-03-13"),
             ("what did I say from March 8, 2026 to last month", "2026-03-08", "2026-12-01"),
             ("what did I say yesterday and today", "2026-12-06", "2026-12-08"),
+            ("what did I say Monday to Wednesday", "2026-11-30", "2026-12-03"),
+            ("what did I say Monday \u{2013} Wednesday", "2026-11-30", "2026-12-03"),
+            ("what did I say from Wednesday to Wednesday", "2026-11-25", "2026-12-03"),
+            ("what did I say on Friday and Thursday", "2026-12-03", "2026-12-05"),
+            ("what did I say last week and on Monday", "2026-11-29", "2026-12-06"),
+            ("what did I say after March 8, 2026 and before March 12, 2026", "2026-03-08", "2026-03-12"),
+            ("what did I say since December 1", "2026-12-01", "2026-12-08"),
+            ("what did I write since Monday", "2026-11-30", "2026-12-08"),
+            ("what did I say since March", "2026-03-01", "2026-12-08"),
+            ("what did I say since March 2025", "2025-03-01", "2026-12-08"),
+            ("everything before 2026", nil, "2026-01-01"), ("what did I say in December", "2026-12-01", "2026-12-08"),
+            ("what did I say on December 20", "2025-12-20", "2025-12-21"),
+            ("what did I say from March 8 to March 12", "2026-03-08", "2026-03-13"),
+            ("what did I say between March 8 and March 12", "2026-03-08", "2026-03-13"),
+            ("what did I say from November 20 to January 5", "2025-11-20", "2026-01-06"),
+            ("what did I say from March 8, 2026 all the way to March 12", "2026-03-08", "2026-03-13"),
+            ("what did I say starting from March 8, 2026", "2026-03-08", "2026-12-08"),
+            ("what did I say from March 8, 2026 going forward", "2026-03-08", "2026-12-08"),
+            ("show my March 8, 2026 dictations", "2026-03-08", "2026-03-09"),
+            ("what was I up to yesterday", "2026-12-06", "2026-12-07"),
+            ("what did I say from yesterday to Wednesday", "2026-12-02", "2026-12-07"),
         ] as [(String, String?, String)])
     func anOpenTimeAloneIsReadWhole(question: String, afterDay: String?, beforeDay: String) {
         let query = parse(question)
@@ -246,12 +271,14 @@ import Testing
     }
 
     @Test func aTimeThatCannotBeReadSearchesEveryDate() {
-        let alone = parse("what did I say except yesterday")
-        #expect(alone.dateOnly && alone.searchesEveryDate)
-        #expect(alone.afterDay == nil && alone.beforeDay == nil)
+        for question in ["what did I say except yesterday", "what did I say except Monday and Tuesday"] {
+            let query = parse(question)
+            #expect(query.dateOnly && query.searchesEveryDate)
+            #expect(query.afterDay == nil && query.beforeDay == nil)
+        }
         for question in [
             "cobalt since Monday", "cobalt from March 8, 2026 until now", "cobalt before March 8, 2026",
-            "what did I say between March 8 and March 12", "cobalt since March",
+            "cobalt between March 8 and March 12", "cobalt since March",
         ] {
             let query = parse(question)
             #expect(query.range == nil && query.searchesEveryDate, "\(question)")
@@ -266,6 +293,17 @@ import Testing
         #expect(parse("what did I say yesterday to him").beforeDay == "2026-12-07")
         #expect(parse("show my dictations from yesterday").beforeDay == "2026-12-07")
         #expect(parse("show my dictations from March 8, 2026").beforeDay == "2026-03-09")
+    }
+
+    /// "To" or "up" that belongs to the verb does not make the day longer.
+    @Test(arguments: [
+        "who did I talk to about cobalt yesterday", "who did I talk to yesterday about cobalt",
+        "what did I agree to yesterday on cobalt", "what came up yesterday on cobalt",
+        "what did I say about cobalt yesterday to Jon", "cobalt yesterday after lunch",
+    ])
+    func aVerbsOwnWordDoesNotOpenTheDay(question: String) {
+        #expect(parse(question).afterDay == "2026-12-06")
+        #expect(parse(question).beforeDay == "2026-12-07")
     }
 
     @Test func aWeekdayBesideADateIsPartOfIt() {

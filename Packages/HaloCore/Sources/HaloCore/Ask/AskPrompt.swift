@@ -79,6 +79,10 @@ public enum AskPrompt {
             + "as \(dates)."
     }
 
+    /// Added to the system text when a question about a time found more there than the prompt holds.
+    public static let newestOnlyText =
+        "\nThe passages are only the newest from that time, and there is more. Say so first."
+
     /// Builds the messages within `contextTokens`: the oldest turns go first, then passages from the end, then
     /// attachment chunks from the end.
     public static func build(

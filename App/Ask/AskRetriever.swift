@@ -14,6 +14,8 @@ nonisolated struct AskRetriever: Sendable {
         var snapshot: AskQuery.Snapshot?
         /// Added to the system text when the passages are not from the question's dates.
         var datesNote = ""
+        /// Notes, meetings or messages that matched had no place left.
+        fileprivate var leftOut = false
     }
 
     let store: LocalStore
@@ -71,19 +73,31 @@ nonisolated struct AskRetriever: Sendable {
         var items: Set<Item> = []
         result.evidence.dates = AskSearchedDates(query, calendar: calendar)
         while true {
-            if query.dateOnly, let range = query.range, kinds.contains(.dictations) {
-                var cursor: DictationSummary?
-                while result.passages.count < passageLimit {
+            // The newest dictations of a time, up to `limit` passages. Nil once there are no more.
+            func appendDictations(
+                after cursor: DictationSummary?, range: DateInterval, limit: Int
+            ) async throws -> DictationSummary? {
+                var cursor = cursor
+                while result.passages.count < limit {
                     try Task.checkCancellation()
-                    let page = try await store.dictationSummaries(before: cursor, limit: Self.searchLimit, range: range)
+                    let size = limit - result.passages.count
+                    let page = try await store.dictationSummaries(before: cursor, limit: size, range: range)
                     let hits = page.map {
                         SearchHit(
                             id: $0.id, kind: .dictation, title: "Dictation", createdAt: $0.createdAt, excerpt: nil)
                     }
                     try await append(hits, terms: [], time: time, now: now, to: &result, items: &items)
-                    guard page.count == Self.searchLimit else { break }
+                    guard page.count == size else { return nil }
                     cursor = page.last
                 }
+                return try await store.dictationSummaries(before: cursor, limit: 1, range: range).isEmpty ? nil : cursor
+            }
+            let dictationRange = query.dateOnly && kinds.contains(.dictations) ? query.range : nil
+            var moreDictations: DictationSummary?
+            if let dictationRange {
+                // Half the places stay free for the other kinds, and go to dictations when those do not fill them.
+                moreDictations = try await appendDictations(
+                    after: nil, range: dictationRange, limit: kinds.count > 1 ? passageLimit / 2 : passageLimit)
             }
             let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
             items.formUnion(indexed)
@@ -98,6 +112,13 @@ nonisolated struct AskRetriever: Sendable {
                     }
                 }
                 try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
+            }
+            if let dictationRange, let cursor = moreDictations {
+                moreDictations = try await appendDictations(after: cursor, range: dictationRange, limit: passageLimit)
+            }
+            if query.dateOnly {
+                let more = result.leftOut || moreDictations != nil
+                result.evidence.dates?.newestOnly = more
             }
             if let vector = await vector, let space = embedder?.space {
                 func near(_ query: AskQuery, limit: Int) async throws -> [SemanticHit] {
@@ -127,6 +148,7 @@ nonisolated struct AskRetriever: Sendable {
         if let dates = result.evidence.dates, dates.widened, !result.passages.isEmpty {
             result.datesNote = AskPrompt.otherDatesText(dates.label(calendar: calendar, locale: locale))
         }
+        if result.evidence.dates?.newestOnly == true { result.datesNote = AskPrompt.newestOnlyText }
         result.evidence.passages = result.passages.count
         result.evidence.items = items.count
         result.evidenceLine = AskPassages.evidenceLine(
@@ -313,7 +335,11 @@ nonisolated struct AskRetriever: Sendable {
         var tokens = indexedTokens
         for _ in 0..<2 {
             let page = try await store.retrievalLexicalPage(request, after: cursor, limit: Self.searchLimit)
-            for passage in page.passages where result.passages.count < passageLimit {
+            for passage in page.passages {
+                guard result.passages.count < passageLimit else {
+                    result.leftOut = true
+                    break
+                }
                 let item = Item(kind: passage.kind, id: passage.sourceID)
                 guard count[item, default: 0] < 2 else { continue }
                 let matches = AskPassages.matches(in: passage.text, terms: query.terms)
@@ -322,7 +348,10 @@ nonisolated struct AskRetriever: Sendable {
                 let (prompt, source) = indexedEvidence(
                     excerpt, time: time, now: now, number: result.passages.count + 1)
                 let cost = Self.cost(prompt)
-                guard cost <= tokens else { continue }
+                guard cost <= tokens else {
+                    result.leftOut = true
+                    continue
+                }
                 tokens -= cost
                 count[item, default: 0] += 1
                 result.passages.append(prompt)
@@ -338,10 +367,14 @@ nonisolated struct AskRetriever: Sendable {
         _ hits: [SearchHit], terms: [AskQuery.Term], time: AskTimeFormat, now: Date,
         to result: inout Result, items: inout Set<Item>
     ) async throws {
-        guard !hits.isEmpty, result.passages.count < passageLimit else { return }
+        guard !hits.isEmpty else { return }
         let dictationIDs = hits.filter { $0.kind == .dictation }.map(\.id)
         let dictations = dictationIDs.isEmpty ? [:] : try await store.dictationTexts(ids: dictationIDs)
-        for hit in hits where result.passages.count < passageLimit {
+        for hit in hits {
+            guard result.passages.count < passageLimit else {
+                result.leftOut = true
+                break
+            }
             try Task.checkCancellation()
             let text: String?
             let label: String

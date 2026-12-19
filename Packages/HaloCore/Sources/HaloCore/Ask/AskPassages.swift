@@ -35,11 +35,14 @@ public struct AskSearchedDates: Equatable, Sendable {
     public var last: String?
     /// Nothing from those days matched, so the search ran again without them.
     public var widened: Bool
+    /// The time holds more than the passages that were read, the newest ones.
+    public var newestOnly: Bool
 
-    public init(first: String?, last: String?, widened: Bool = false) {
+    public init(first: String?, last: String?, widened: Bool = false, newestOnly: Bool = false) {
         self.first = first
         self.last = last
         self.widened = widened
+        self.newestOnly = newestOnly
     }
 
     public init?(_ query: AskQuery, calendar: Calendar) {
@@ -48,22 +51,23 @@ public struct AskSearchedDates: Equatable, Sendable {
             return
         }
         let calendar = Calendar.gregorian(matching: calendar)
-        guard let end = query.beforeDay.flatMap({ Self.date($0, calendar) }),
-            let last = calendar.date(byAdding: .day, value: -1, to: end)
-        else { return nil }
-        self.init(first: query.afterDay, last: AskQueryTerms.day(last, calendar))
+        guard let range = query.range else { return nil }
+        self.init(
+            first: query.afterDay == nil ? nil : AskQueryTerms.day(range.start, calendar),
+            last: AskQueryTerms.day(range.end.addingTimeInterval(-1), calendar))
     }
 
-    /// "2026-03-08/2026-03-08", with nothing for an open end, then "/other" after the second search.
+    /// "2026-03-08/2026-03-08", with nothing for an open end, then "/other" after the second search
+    /// or "/newest" when there was more.
     public init?(stored: String) {
         let parts = stored.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2 || (parts.count == 3 && parts[2] == "other") else { return nil }
+        guard parts.count == 2 || (parts.count == 3 && ["other", "newest"].contains(parts[2])) else { return nil }
         self.init(
             first: parts[0].isEmpty ? nil : parts[0], last: parts[1].isEmpty ? nil : parts[1],
-            widened: parts.count == 3)
+            widened: parts.last == "other", newestOnly: parts.last == "newest")
     }
 
-    public var stored: String { "\(first ?? "")/\(last ?? "")" + (widened ? "/other" : "") }
+    public var stored: String { "\(first ?? "")/\(last ?? "")" + (widened ? "/other" : newestOnly ? "/newest" : "") }
 
     /// "from March 8, 2026", with the first and last day of a longer time, "up to March 8, 2026" or "at every date".
     public func label(calendar: Calendar, locale: Locale) -> String {
@@ -222,7 +226,8 @@ public enum AskPassages {
         let looked =
             dates?.widened == true
             ? "Nothing in \(dated) matched. Looked at other dates" : "Looked in \(dated)"
-        return "\(looked) · \(passages) \(passages == 1 ? "passage" : "passages") in \(items) \(noun)"
+        let found = "\(passages) \(passages == 1 ? "passage" : "passages") in \(items) \(noun)"
+        return dates?.newestOnly == true ? "\(looked) · the newest \(found), not everything" : "\(looked) · \(found)"
     }
 
     // MARK: - Cutting
