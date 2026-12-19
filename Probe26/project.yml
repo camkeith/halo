@@ -1,0 +1,19 @@
+name: Probe
+options: {deploymentTarget: {macOS: "26.0"}}
+settings: {base: {SWIFT_VERSION: "6.0", CODE_SIGN_IDENTITY: "-", CODE_SIGN_STYLE: Manual, ARCHS: arm64}}
+targets:
+  Probe:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings: {base: {GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: test.probe, ENABLE_HARDENED_RUNTIME: YES}}
+  ProbeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [AppTests]
+    dependencies: [{target: Probe}]
+    settings: {base: {GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: test.probe.tests}}
+schemes:
+  Probe:
+    build: {targets: {Probe: all}}
+    test: {targets: [ProbeTests]}
