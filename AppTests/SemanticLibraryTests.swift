@@ -15,6 +15,24 @@ import Testing
         try await store.withDatabase { try String.fetchOne($0, sql: "SELECT identity FROM semantic_space") }
     }
 
+    /// A coordinator whose one small model is installed and checked.
+    private static func installedModel(at root: URL) async throws -> (ResourceCoordinator, ModelSpec) {
+        let data = Data("Fixture weights".utf8)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let spec = ModelSpec(
+            id: "fixture-search", repo: "test/search", revision: String(repeating: "a", count: 40),
+            files: [ModelFile(path: "weights.bin", size: Int64(data.count), sha256: hash)], license: "test",
+            attribution: "test")
+        let resources = ResourceCoordinator(
+            store: ModelStore(root: root, source: NoModelSource(), egress: ModelEgressPolicy(isOffline: true)),
+            models: [spec])
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: directory.appending(path: "weights.bin"))
+        await resources.verify(spec.id)
+        return (resources, spec)
+    }
+
     @Test func theIndexStartsWithTheModelAndGoesWhenItIsRemoved() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -65,6 +83,33 @@ import Testing
         await resources.remove(spec.id)
         try await waitUntil(timeout: .seconds(30)) { try await Self.space(fixture.store) == nil }
         #expect(library.status == nil)
+    }
+
+    /// A disk that is full right after the download, for example.
+    @Test func aFailedFirstWriteIsTriedAgainBeforeAnythingIsIndexed() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let root = FileManager.default.temporaryDirectory.appending(path: "SemanticLibraryTests-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (resources, spec) = try await Self.installedModel(at: root)
+        try await fixture.store.withWrite {
+            try $0.execute(
+                sql: """
+                    CREATE TRIGGER full BEFORE INSERT ON semantic_space BEGIN SELECT RAISE(ABORT, 'full'); END
+                    """)
+        }
+        let library = SemanticLibrary(
+            client: LLMServiceClient.embedded(), resources: resources, isRecording: { false }, wasRemoved: { false },
+            modelID: spec.id)
+        defer { library.close() }
+        library.open(fixture.store)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(library.status == nil)
+        try await fixture.store.withWrite { try $0.execute(sql: "DROP TRIGGER full") }
+        try await waitUntil(timeout: .seconds(30)) {
+            try await Self.space(fixture.store) == SemanticSearch.space.identity
+        }
+        try await waitUntil(timeout: .seconds(30)) { library.status != nil }
     }
 
     @Test func aResultLineIsProse() {

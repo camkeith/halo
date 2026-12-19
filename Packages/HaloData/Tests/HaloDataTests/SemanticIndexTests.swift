@@ -211,6 +211,34 @@ private func meeting(_ store: LocalStore, title: String? = nil, text: String, at
         }
     }
 
+    /// A library that does not keep this model's vectors can store nothing, so nothing may be embedded for it.
+    @Test func aMissingOrOtherSpaceIsAnErrorAndCostsNoModelRun() async throws {
+        try await withIndexedStore { store, _ in
+            _ = try await store.insertDictation(
+                rawText: "The boiler is old.", cleanedText: nil, bundleID: nil, createdAt: first)
+            let calls = Mutex(0)
+            var counted = embedder
+            counted.willEmbed = { calls.withLock { $0 += 1 } }
+            let queue = SemanticIndexQueue(store: store, embedder: counted)
+            await #expect(throws: StoreError.conflict) { try await queue.advance(mayProceed: { true }) }
+            let other = EmbeddingSpace(modelID: "fake", revision: "2", dimensions: 64, scheme: 1, floor: 0.3)
+            try await store.useSemanticSpace(other)
+            await #expect(throws: StoreError.conflict) { try await queue.advance(mayProceed: { true }) }
+            #expect(calls.withLock { $0 } == 0)
+
+            // The space changes while the text is being embedded.
+            try await store.useSemanticSpace(embedder.space)
+            counted.willEmbed = { try await store.useSemanticSpace(other) }
+            let racing = SemanticIndexQueue(store: store, embedder: counted)
+            await #expect(throws: StoreError.conflict) { try await racing.advance(mayProceed: { true }) }
+            #expect(try await passages(store) == 0)
+
+            try await store.useSemanticSpace(embedder.space)
+            #expect(try await queue.advance(mayProceed: { true }) == .projected)
+            #expect(try await passages(store) == 1)
+        }
+    }
+
     @Test func neighborsComeFromStoredVectorsAndLeaveTheItemOut() async throws {
         try await withIndexedStore { store, _ in
             let note = try await store.createNote(title: "Roof", body: "The gutter has a leak.", at: first)

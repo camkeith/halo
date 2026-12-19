@@ -132,13 +132,20 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
             })
         self.runner = runner
         task = Task(priority: .background) { [weak self] in
-            do {
-                try await store.useSemanticSpace(SemanticSearch.space)
-            } catch is CancellationError {
-                return
-            } catch {
-                let reason = DictationHistory.reason(error)
-                HaloLog.store.notice("semantic index failed reason=\(reason, privacy: .public)")
+            // Without its row in the library nothing could be stored, so no text is embedded until it is there.
+            var delay = Duration.seconds(5)
+            while true {
+                do {
+                    try await store.useSemanticSpace(SemanticSearch.space)
+                    break
+                } catch is CancellationError {
+                    return
+                } catch {
+                    let reason = DictationHistory.reason(error)
+                    HaloLog.store.notice("semantic index failed reason=\(reason, privacy: .public)")
+                }
+                do { try await Task.sleep(for: delay) } catch { return }
+                delay = min(delay * 2, .seconds(600))
             }
             await self?.refresh()
             await runner.run()

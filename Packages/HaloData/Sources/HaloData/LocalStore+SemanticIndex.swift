@@ -157,6 +157,17 @@ extension LocalStore {
         try await read { db in try SemanticUnit.read(db, owner) }
     }
 
+    /// Throws `StoreError.conflict` unless this library keeps `space`'s vectors. Nothing can be stored otherwise.
+    func requireSemanticSpace(_ space: EmbeddingSpace) async throws {
+        try await read { db in try Self.requireSemanticSpace(space, in: db) }
+    }
+
+    private static func requireSemanticSpace(_ space: EmbeddingSpace, in db: Database) throws {
+        guard try String.fetchOne(db, sql: "SELECT identity FROM semantic_space") == space.identity else {
+            throw StoreError.conflict
+        }
+    }
+
     /// Stores a unit's vectors only if its source still reads the same. Returns false when it changed meanwhile.
     func publishSemanticUnit(_ unit: SemanticUnit, vectors: [[Float]], space: EmbeddingSpace) async throws -> Bool {
         guard vectors.count == unit.windows.count, vectors.allSatisfy({ $0.count == space.dimensions }) else {
@@ -169,8 +180,8 @@ extension LocalStore {
             : zip(unit.windows, vectors.map(SemanticVector.encode)).map { ($0, $1) }
         return try await exclusive {
             try await self.write { db in
-                guard try String.fetchOne(db, sql: "SELECT identity FROM semantic_space") == space.identity,
-                    let current = try SemanticUnit.read(db, unit.owner),
+                try Self.requireSemanticSpace(space, in: db)
+                guard let current = try SemanticUnit.read(db, unit.owner),
                     current.text == unit.text, current.title == unit.title
                 else { return false }
                 let statement = try db.cachedStatement(
@@ -360,6 +371,7 @@ actor SemanticIndexQueue {
         guard mayProceed() else { return .parked }
         if pending.isEmpty { pending = try await store.pendingSemanticOwners(limit: 256).reversed() }
         guard !pending.isEmpty else { return .idle }
+        try await store.requireSemanticSpace(embedder.space)
         var units: [SemanticUnit] = []
         var taken: [SemanticUnit.Owner] = []
         var count = 0
