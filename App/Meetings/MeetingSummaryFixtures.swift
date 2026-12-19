@@ -7,7 +7,8 @@
     /// conversation as `MeetingFixtures`.
     @MainActor enum MeetingSummaryFixtures {
         enum Summary {
-            case written, suggested, partlyAdded, noTasks, changed, writing, paused, memory, missing, missingSmall,
+            case written, suggested, partlyAdded, noTasks, empty, changed, writing, paused, memory, missing,
+                missingSmall,
                 short, unsupported
         }
 
@@ -77,6 +78,12 @@
                 let added = summary == .partlyAdded ? 1 : 0
                 state.content?.actions = Array(found.prefix(added))
                 state.content?.suggestions = summary == .noTasks ? [] : Array(found.dropFirst(added))
+                if summary == .noTasks { state.content?.decisions = [] }
+                return state
+            case .empty:
+                var state = self.state(.noTasks)
+                state.content?.overview = []
+                state.content?.topics = []
                 return state
             case .changed:
                 var state = self.state(.written)

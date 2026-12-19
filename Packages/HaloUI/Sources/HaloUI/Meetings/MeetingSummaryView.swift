@@ -74,24 +74,26 @@ struct MeetingSummaryView: View {
                 ForEach(content.overview) { line($0) }
             }
         }
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            heading("Decisions")
-            if content.decisions.isEmpty { nothing(MeetingSummaryViewState.noDecisions) }
-            ForEach(content.decisions) { decision in
-                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                    Image(systemName: "diamond")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .frame(width: 16)
-                        .accessibilityHidden(true)
-                    line(decision)
+        // An empty section stays out. The checks may have refused what the model found, so "no decisions" could be false.
+        if content.isEmpty { nothing(MeetingSummaryViewState.nothing) }
+        if !content.decisions.isEmpty {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                heading("Decisions")
+                ForEach(content.decisions) { decision in
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                        Image(systemName: "diamond")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                            .frame(width: 16)
+                            .accessibilityHidden(true)
+                        line(decision)
+                    }
                 }
             }
         }
-        if !content.actions.isEmpty || content.suggestions.isEmpty {
+        if !content.actions.isEmpty {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                 heading("Action items")
-                if content.actions.isEmpty { nothing(MeetingSummaryViewState.noActions) }
                 ForEach(content.actions) { MeetingActionRow(action: $0, perform: perform, cite: cite) }
             }
         }

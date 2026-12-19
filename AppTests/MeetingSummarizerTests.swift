@@ -361,6 +361,10 @@ import Testing
         #expect(!MeetingExport.markdown(state, summary: suggested).contains("- [ ]"))
         let early = try #require(MeetingExport.pdf(state, summary: suggested))
         #expect(try #require(PDFDocument(data: early)?.string).contains("Action items") == false)
+        #expect(!MeetingExport.markdown(state, summary: suggested).contains(MeetingSummaryViewState.nothing))
+        let empty = MeetingSummaryViewState.Content(
+            overview: [], decisions: [], actions: [], topics: [], hallmark: "")
+        #expect(MeetingExport.markdown(state, summary: empty).contains(MeetingSummaryViewState.nothing))
         _ = try await rig.temporary.store.editMeetingSummaryLine(
             id: suggested.suggestions[0].id, .status(.open), at: Self.date)
         let content = try await written()

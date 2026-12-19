@@ -781,6 +781,7 @@
             ("meeting-summary-suggestions", { MeetingSummaryFixtures.window(.suggested) }),
             ("meeting-summary-suggestions-added", { MeetingSummaryFixtures.window(.partlyAdded) }),
             ("meeting-summary-suggestions-none", { MeetingSummaryFixtures.window(.noTasks) }),
+            ("meeting-summary-empty", { MeetingSummaryFixtures.window(.empty) }),
             ("meeting-summary-cited", { MeetingSummaryFixtures.cited() }),
             ("meeting-summary-transcript-changed", { MeetingSummaryFixtures.window(.changed) }),
             ("meeting-summary-writing", { MeetingSummaryFixtures.window(.writing) }),
