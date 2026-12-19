@@ -59,3 +59,4 @@
 ## 8. Review round 2
 
 - [x] 8.1 Undo of Add on a suggestion brings back its dictations (`LearnedSourcesTests`).
+- [x] 8.2 Undo of Clear Learned Words confirms a word learned again meanwhile and leaves the old copies in Trash (`LearnedSourcesTests`).

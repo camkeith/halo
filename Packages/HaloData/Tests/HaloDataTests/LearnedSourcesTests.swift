@@ -242,6 +242,60 @@ import Testing
         }
     }
 
+    /// The word was learned again while the cleared one was in Trash. Undo asks for the word, so the live one stays for
+    /// good, and the cleared copies stay in Trash until their dictation is erased.
+    @Test(arguments: ["Shivon", "Shavon"])
+    func undoOfClearConfirmsTheWordLearnedAgain(_ heardNext: String) async throws {
+        try await withStore { store in
+            let first = try await dictation(store)
+            let second = try await dictation(store)
+            _ = try await store.learn(pairs: [pair], via: .correction, from: .dictation(first))
+            let cleared = try #require(try await store.clearLearned())
+            _ = try await store.learn(
+                pairs: [LearnedPair(wrong: heardNext, right: "Siobhan")], via: .correction, from: .dictation(second))
+            _ = try await store.undoChangeSet(cleared)
+            #expect(try await words(store) == ["Siobhan"])
+            #expect(try await spellings(store) == [heardNext])
+            try await store.deleteDictation(id: second)
+            #expect(try await words(store) == ["Siobhan"])
+            // The spelling Undo asked for stays. Another one still goes with its dictation.
+            #expect(try await spellings(store) == (heardNext == "Shivon" ? ["Shivon"] : []))
+            try await store.deleteDictation(id: first)
+            #expect(try await words(store) == ["Siobhan"])
+            let trashed = try await store.read { db in
+                try Int.fetchOne(
+                    db,
+                    sql: """
+                        SELECT (SELECT count(*) FROM dictionary_entry WHERE trashed_at IS NOT NULL)
+                          + (SELECT count(*) FROM dictionary_alias WHERE trashed_at IS NOT NULL)
+                        """)
+            }
+            #expect(trashed == 0)
+        }
+    }
+
+    /// The same for one spelling of a word the owner added, cleared or removed, then learned again.
+    @Test(arguments: ["clear", "remove"])
+    func undoConfirmsASpellingLearnedAgain(_ way: String) async throws {
+        try await withStore { store in
+            let first = try await dictation(store)
+            let second = try await dictation(store)
+            _ = try await store.addWord(term: "Siobhan")
+            _ = try await store.learn(pairs: [pair], via: .correction, from: .dictation(first))
+            let gone: String?
+            if way == "clear" {
+                gone = try await store.clearLearned()
+            } else {
+                let entry = try #require(try await store.dictionaryEntries().first)
+                gone = try await store.editWord(id: entry.id, term: "Siobhan", aliases: [])
+            }
+            _ = try await store.learn(pairs: [pair], via: .correction, from: .dictation(second))
+            _ = try await store.undoChangeSet(try #require(gone))
+            try await store.deleteDictation(id: second)
+            #expect(try await spellings(store) == ["Shivon"])
+        }
+    }
+
     /// What a dismissal keeps is the pair it blocks: no dictation, no count and no time it was heard.
     @Test func aDismissalKeepsOnlyThePairItBlocks() async throws {
         try await withStore { store in

@@ -187,6 +187,7 @@ struct PersonalizationJournal {
                 if change.kind == .learnCandidate {
                     _ = try mergedIntoExisting(db, change.kind, values: old)
                 }
+                try confirmLive(db, change.kind, values: old)
                 keep("trashed_at")
                 restore.removeAll { $0 == "trashed_at" }
             }
@@ -205,7 +206,10 @@ struct PersonalizationJournal {
             guard let before = change.before else { continue }
             let values = try decode(before)
             try requireFreeKey(db, change.kind, values: values, id: change.id)
-            guard try !mergedIntoExisting(db, change.kind, values: values) else { continue }
+            guard try !mergedIntoExisting(db, change.kind, values: values) else {
+                try confirmLive(db, change.kind, values: values)
+                continue
+            }
             let columns = values.keys.sorted()
             let names = columns.map(quote).joined(separator: ", ")
             let marks = Array(repeating: "?", count: columns.count).joined(separator: ", ")
@@ -280,7 +284,36 @@ struct PersonalizationJournal {
         }
     }
 
-    /// True when putting this row back would collide with a live key. A trashed row does not count.
+    /// Undo asked for a word or spelling that is already back, learned again meanwhile: the live one stays for good
+    /// (add-small-requests D2).
+    private static func confirmLive(
+        _ db: Database, _ kind: PersonalizationKind, values: [String: StoredValue]
+    ) throws {
+        guard case .text(let folded) = values["folded"] else { return }
+        let live: String?
+        switch kind {
+        case .dictionaryEntry:
+            live = try String.fetchOne(
+                db, sql: "SELECT id FROM dictionary_entry WHERE folded = ? AND trashed_at IS NULL", arguments: [folded])
+        case .dictionaryAlias:
+            guard case .text(let entry) = values["entry_id"] else { return }
+            live = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT dictionary_alias.id FROM dictionary_alias
+                    JOIN dictionary_entry ON dictionary_entry.id = entry_id
+                    WHERE dictionary_alias.folded = ? AND dictionary_alias.trashed_at IS NULL
+                      AND dictionary_entry.trashed_at IS NULL
+                      AND dictionary_entry.folded = (SELECT folded FROM dictionary_entry WHERE id = ?)
+                    """,
+                arguments: [folded, entry])
+        case .snippet, .vocabularyTombstone, .learnCandidate: return
+        }
+        if let live { try LearnedSources.confirm(db, kind, id: live) }
+    }
+
+    /// True when putting this row back would collide with a live key, or put a spelling under a trashed word whose key
+    /// another word holds. A trashed row does not count.
     private static func liveKeyTaken(
         _ db: Database, _ kind: PersonalizationKind, values: [String: StoredValue], id: String
     ) throws -> Bool {
@@ -302,9 +335,12 @@ struct PersonalizationJournal {
                     SELECT EXISTS (
                       SELECT 1 FROM dictionary_alias
                       WHERE entry_id = ? AND folded = ? AND id != ? AND trashed_at IS NULL
+                    ) OR EXISTS (
+                      SELECT 1 FROM dictionary_entry old JOIN dictionary_entry live ON live.folded = old.folded
+                      WHERE old.id = ? AND old.trashed_at IS NOT NULL AND live.trashed_at IS NULL
                     )
                     """,
-                arguments: [entry, folded, id]) ?? false
+                arguments: [entry, folded, id, entry]) ?? false
         case .vocabularyTombstone:
             guard let span = text("span_folded"), let term = text("term_folded") else { return false }
             return try Bool.fetchOne(
