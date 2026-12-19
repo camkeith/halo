@@ -47,7 +47,8 @@ Checked against the code on `feature/ship-graph`. A box is ticked only when ever
 
 ### Known limits
 
-- **Undoing merges out of order.** Merge A into B and B into C, then undo the first merge; or merge A into B, move B to Trash, then undo. A comes back, and B or C keeps A's name, so the note becomes an Inbox question. No wrong link is made and nothing is lost. The window's Undo goes newest first, so a person is not expected to reach it.
+- **Undoing merges out of order.** Merge A into B and B into C, then undo the first merge; or merge A into B, move B to Trash, then undo. A comes back, and B or C keeps A's name, so the note becomes an Inbox question. No wrong link is made and nothing is lost. One window undoes newest first, also after a Separate (S20), so this needs edits from two windows, each with its own Undo. B or C shows the name on its page, where it can be removed. Until then it stays there, even when A is forgotten.
+- **Removing a merged name by hand, then Separate, then undoing it all.** Merge A into B, remove A's name from B, Separate, then Undo three times. A comes back, but B keeps A's name as another name. It can be removed on B's page. Until then it stays there, even when A is forgotten.
 - **"As of" around a merge.** For a date before the merge, the note is linked to neither record. The Graph shows too little, never something false.
 - **A name another record really had.** If Jon was called Pat Ortiz and was renamed, without Undo, forgetting a different Pat Ortiz keeps the earlier name in Jon's history. It goes when Jon is erased.
 - **Undoing an Add after merging someone into it.** Add Pat, merge Jon into Pat, then undo the Add before the merge. Both are hidden, and the hidden Pat is not erased by the 30 days or by forgetting another Pat, because that would erase Jon. Redo, then undoing the merge, brings both back. The window's Undo goes newest first, so a person is not expected to reach it.

@@ -198,6 +198,21 @@ enum GraphBundleJournal {
         return inverse
     }
 
+    /// The merge of the same two records that holds now, for a merge that was already undone. Undoing a Separate merges
+    /// again under a new change, while the window's older Undo still names the first one.
+    static func standing(_ db: Database, for set: String) throws -> String? {
+        try String.fetchOne(
+            db,
+            sql: """
+                SELECT later.id FROM change_set c
+                JOIN graph_identity_revision r ON r.change_id=c.id AND r.operation='merge'
+                JOIN graph_identity_revision again ON again.operation='merge'
+                  AND again.entity_id=r.entity_id AND again.other_id=r.other_id
+                JOIN change_set later ON later.id=again.change_id AND later.undo_state='available'
+                WHERE c.id=? ORDER BY later.seq DESC LIMIT 1
+                """, arguments: [set])
+    }
+
     /// Takes the edits back newest first. A merge undone and redone stays one merge.
     static func undo(_ db: Database, set: String, createdAt: String, graphCreatedAt: String?) throws -> UndoResult {
         guard

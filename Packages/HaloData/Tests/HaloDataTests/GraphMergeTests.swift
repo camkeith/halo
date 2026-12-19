@@ -175,6 +175,57 @@ import Testing
         #expect(try await f.leftover("Ask Zebrawood.") != nil, "\(note)")
     }
 
+    /// Undoing a Separate merges again, under a new change. The older Undo of that merge has to end it all the same,
+    /// so each Undo and Redo, newest first as the window does it, takes exactly one step.
+    @Test func undoAndRedoStepThroughASeparateInOrder() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        func person(_ name: String) async throws -> GraphOwnerIdentity {
+            try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+        }
+        let pat = try await person("Pat Quillfeather")
+        let bea = try await person("Bea Park")
+        let cat = try await person("Cat Rivera")
+        func state() async throws -> [String] {
+            var rows: [String] = []
+            for person in [pat, bea, cat] {
+                guard try await f.store.ownerGraphIdentity(id: person.id) != nil else { continue }
+                let names = try await f.store.graphAliases(for: [person.id], scope: f.scope, time: .during(nil))
+                rows.append("\(person.displayName): \(names.map(\.spelling).sorted())")
+            }
+            return rows
+        }
+        let apart = ["Pat Quillfeather: []", "Bea Park: []", "Cat Rivera: []"]
+        let first = ["Bea Park: [\"Pat Quillfeather\"]", "Cat Rivera: []"]
+        let both = ["Cat Rivera: [\"Bea Park\", \"Pat Quillfeather\"]"]
+
+        var undos = [try await f.store.mergeGraphIdentity(pat, into: bea, at: f.start)]
+        undos.append(try await f.store.mergeGraphIdentity(bea, into: cat, at: f.start))
+        #expect(try await state() == both)
+        undos.append(try await f.store.separateGraphIdentity(bea.id, from: cat, at: f.start))
+        #expect(try await state() == first)
+
+        for _ in 0..<2 {
+            var redos: [String] = []
+            for expected in [both, first, apart] {
+                let set = undos.removeLast()
+                let result = try await f.store.undoChangeSet(id: set, at: f.start)
+                redos.append(try #require(result.recordedChangeSetID))
+                #expect(try await state() == expected)
+            }
+            for expected in [first, both, first] {
+                let set = redos.removeLast()
+                let result = try await f.store.undoChangeSet(id: set, at: f.start)
+                undos.append(try #require(result.recordedChangeSetID))
+                #expect(try await state() == expected)
+            }
+        }
+        for set in undos.reversed() { _ = try await f.store.undoChangeSet(id: set, at: f.start) }
+        let now = try #require(try await f.store.ownerGraphIdentity(id: pat.id))
+        try await f.store.forgetGraphIdentity(id: pat.id, expectedRevision: now.revision, at: f.start)
+        #expect(try await f.leftover("Quillfeather") == nil)
+    }
+
     /// The name went on to a third record through a second merge. It is followed there too.
     @Test func erasingAPersonFollowsTheirNameThroughASecondMerge() async throws {
         let f = try await GraphNameFixture()

@@ -507,6 +507,12 @@ enum ChangeJournal {
         if isChatSet && !includesAsk { throw StoreError.invalidChat }
         guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
         guard state == .available else {
+            if state == .undone, objects?.contains(where: { $0.kind == GraphBundleJournal.objectKind }) == true,
+                let merge = try GraphBundleJournal.standing(db, for: changeSetID)
+            {
+                return try GraphBundleJournal.undo(
+                    db, set: merge, createdAt: createdAt, graphCreatedAt: graphCreatedAt)
+            }
             // Chat sets and their inverse sets retain typed refs after the purge clears their field values.
             return UndoResult(
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
