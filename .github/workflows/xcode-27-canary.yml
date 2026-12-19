@@ -10,12 +10,17 @@ on:
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Check the disk image of this published release instead (for example v0.0.2)
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.tag }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -98,3 +103,27 @@ jobs:
           path: build/Test.xcresult
           retention-days: 5
           if-no-files-found: ignore
+      # Last, because it is the real app: it leaves a library and settings behind.
+      - run: Scripts/launch-check.sh build/plain/Halo.app
+        if: success() || failure()
+
+  # The finished app: signature, notarization and one start on macOS 26. A draft release is not visible to this token.
+  release:
+    if: ${{ inputs.tag }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download "$TAG" --pattern "Halo-${TAG#v}.dmg"
+      - name: Check the disk image
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          shasum -a 256 "Halo-${TAG#v}.dmg"
+          Scripts/launch-check.sh "Halo-${TAG#v}.dmg"

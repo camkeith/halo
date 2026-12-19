@@ -54,9 +54,10 @@ The `macos-26` image has only Xcode 26.0.1 to 26.6. The `xcode-27` image (202612
 - Test bundles for the Mac contain no test framework; they load the one of the Xcode that runs them. 26.6's Testing lacks `Testing.__SourceBounds`, which 27.3's macros call, so no bundle loaded. 27.3's Testing framework (minimum macOS 14) now lies beside the tests, where dyld looks first. XCTest is still 26.6's.
 - The framework goes to the second job through the Actions cache, not an artifact: anyone signed in can download the artifacts of a public repository.
 - The smoke check runs on a plain `make build` app. Building the tests puts their bundle, with its own fonts, into `Halo.app`, and check 8 rejects that.
+- `Scripts/launch-check.sh` starts the app as a user would and reads its log: both services answer the ping and the library opens, with no permission granted. Every run does this with the Debug app, last, because it leaves a library behind. Started with a `tag`, the workflow does it with the DMG of that published release, after `stapler`, `codesign` and Gatekeeper's assessment. A draft is invisible to a read-only token.
 - Not used: patching mlx-swift-lm for this workflow (`mlx_sources.py` refuses changed sources, and the tests would cover other code than the release), and a compiler setting (26.6 lists none that turns off only this check).
 
 ## Risks
 
-- The macOS 26 run tests Debug products, not the signed release.
+- The test run uses Debug products. The signed release gets only the launch check, and only once it is published.
 - The `xcode-27` image runs macOS 27.0.1, not 27.3.
