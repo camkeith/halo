@@ -69,6 +69,7 @@ public struct MeetingSummaryWriter: Sendable {
         guard !Self.isTooShort(turns) else { throw MeetingSummaryFailure.tooShort }
         let parts = Self.parts(turns)
         var lines: [MeetingSummaryLineDraft] = []
+        var openings: [MeetingSummaryLineDraft] = []
         var dropped = 0
         for (index, part) in parts.enumerated() {
             try Task.checkCancellation()
@@ -77,6 +78,7 @@ public struct MeetingSummaryWriter: Sendable {
                 part, source: source, template: template, position: parts.count > 1 ? (index, parts.count) : nil,
                 mayRetry: true)
             lines += result.lines
+            openings += result.lines.first { $0.kind == .overview }.map { [$0] } ?? []
             dropped += result.droppedLines
         }
         if parts.count > 1 {
@@ -84,6 +86,8 @@ public struct MeetingSummaryWriter: Sendable {
             if let overview = try await overview(of: body, title: source.title) {
                 lines = overview.lines + body
                 dropped += overview.droppedLines
+            } else {
+                lines = openings + body
             }
         }
         lines = Self.merged(lines, order: Dictionary(uniqueKeysWithValues: turns.enumerated().map { ($1.id, $0) }))
@@ -146,7 +150,7 @@ public struct MeetingSummaryWriter: Sendable {
     }
 
     /// The opening of a long meeting, written from its checked lines and held to them in turn. A poor reply leaves the
-    /// parts' own openings in place.
+    /// first opening of each part in place.
     private func overview(of lines: [MeetingSummaryLineDraft], title: String?) async throws -> Output? {
         guard !lines.isEmpty else { return nil }
         try Task.checkCancellation()

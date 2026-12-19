@@ -114,6 +114,7 @@ import Testing
             (.others, "I'm buried this week."),
             (.me, "Fair enough. I'll take the battery spec myself, then."),
             (.others, "I've changed the routing, I should have caught that."),
+            (.others, "The venue has power strips we can borrow, so next year we'll have better data on power."),
         ])
         func task(_ text: String, _ refs: String, owner: String = "null") throws -> MeetingSummaryLineDraft? {
             check.lines(
@@ -122,6 +123,7 @@ import Testing
         }
         #expect(try task("Check the speaker mesh and the grille", "1") == nil)
         #expect(try task("Change the routing", "5") == nil)
+        #expect(try task("Borrow the power strips of the venue", "6") == nil)
         #expect(try task("Draft the battery spec", "2") != nil)
         // The review cannot turn down a plain request, only one that hangs on a condition.
         #expect(check.isPlainlyAgreed(try #require(try task("Draft the battery spec", "2"))))
@@ -149,6 +151,19 @@ import Testing
         #expect(wrong.text == "Updates the pricing page" && wrong.owner == nil)
         #expect(try task("Me to update the pricing page", 2).owner == "Me")
         #expect(try task("Update the pricing page by Friday", 2).text == "Update the pricing page by Friday")
+    }
+
+    @Test func aDecisionHasToBeSettled() throws {
+        let check = check([
+            (.others, "They suggested making the vegan option the default for the second dish."),
+            (.me, "Then let's have two coffee stations."),
+            (.others, "The caterer offered a second coffee station for 400 extra."),
+        ])
+        func decision(_ text: String, _ ref: Int) throws -> Int {
+            check.lines(try reply("{\"kind\":\"decision\",\"text\":\"\(text)\",\"refs\":[\(ref)]}")).kept.count
+        }
+        #expect(try decision("Make the vegan option the default", 1) == 0)
+        #expect(try decision("Have two coffee stations", 2) == 1)
     }
 
     @Test func aDuePhraseIsKeptAsSaidAndResolvedOnlyToOneDay() throws {
@@ -217,11 +232,11 @@ import Testing
     }
 
     @Test func anUnreadableReplyIsAskedAgainInHalvesThenFails() async throws {
-        let good = "{\"kind\":\"decision\",\"text\":\"Shipping crates to harbor station\",\"refs\":[1]}"
+        let good = "{\"kind\":\"overview\",\"text\":\"Shipping crates to harbor station\",\"refs\":[1]}"
         let replies = Replies(["not json", good, good])
         let output = try await MeetingSummaryWriter { messages, _ in await replies.next(messages) }
             .write(source(long(20)), template: .general)
-        #expect(output.lines.map(\.kind) == [.decision])
+        #expect(output.lines.map(\.kind) == [.overview])
         #expect(await replies.prompts.count == 3)
         let bad = Replies(["not json", "still not"])
         await #expect(throws: MeetingSummaryFailure.unreadableReply) {
@@ -237,7 +252,7 @@ import Testing
 
     @Test func aLineTheReviewCallsWrongIsDropped() async throws {
         let written = """
-            {"kind":"decision","text":"Shipping crates to harbor station","refs":[1]}
+            {"kind":"overview","text":"Shipping crates to harbor station","refs":[1]}
             {"kind":"topic","heading":"Crates","text":"Crates to station 7 without delay","refs":[8]}
             """
         func output(_ verdict: String) async throws -> MeetingSummaryWriter.Output {
@@ -246,7 +261,7 @@ import Testing
                 .write(source(long(20)), template: .general)
         }
         let checked = try await output("{\"note\":1,\"ok\":true}\n{\"note\":2,\"ok\":false}")
-        #expect(checked.lines.map(\.kind) == [.decision] && checked.droppedLines == 1)
+        #expect(checked.lines.map(\.kind) == [.overview] && checked.droppedLines == 1)
         // A verdict nobody can read drops nothing.
         #expect(try await output("All good.").lines.count == 2)
     }

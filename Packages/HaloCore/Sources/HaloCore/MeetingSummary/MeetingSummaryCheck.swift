@@ -34,6 +34,10 @@ struct MeetingSummaryCheck {
         spoken = turns.map { Set(MeetingSummaryWords.tokens($0.text)) }
         people = turns.reduce(into: Set(MeetingSummaryWords.tokens(othersName ?? "") + ["me"])) {
             $0.formUnion(MeetingSummaryWords.names($1.text))
+            // "Raj, can you send it?" starts with the name.
+            for word in $1.text.split(separator: " ") where word.last == "," && word.first?.isUppercase == true {
+                $0.formUnion(MeetingSummaryWords.tokens(String(word)))
+            }
         }
     }
 
@@ -58,6 +62,7 @@ struct MeetingSummaryCheck {
             addOwnPromise(line, to: &cited)
             guard !isEnglish || cited.contains(where: { asksOrPromises(turns[$0].text) }) else { return nil }
         }
+        if line.kind == .decision, isEnglish, !cited.contains(where: { settles(turns[$0].text) }) { return nil }
         let due = line.due.flatMap { duePhrase($0, cited: &cited) }
         let owner = line.owner.flatMap { owner($0, cited: &cited) }
         return MeetingSummaryLineDraft(
@@ -147,7 +152,7 @@ struct MeetingSummaryCheck {
     /// stiffer" is not "Check the mesh". Other languages rely on the model's own review.
     private func asksOrPromises(_ text: String) -> Bool {
         text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().contains(
-            /\b(will|shall|must|please|i'll|we'll|he'll|she'll|they'll|i can|we can|i could|i'd|let me|let's|going to|gonna|(can|could|would) (you|we|someone|somebody)|(need|needs|have|has|got) to|should(?! have)|make sure|remember to|don't forget)\b/
+            /\b(will(?! (be|have|need)\b)|shall|must|please|i'll|(we|he|she|they)'ll(?! (be|have|need|see)\b)|i can|i could|i'd|let me|let's|going to|gonna|(can|could|would) (you|someone|somebody)|(need|needs|have|has|got) to|should(?! have)|make sure|remember to|don't forget)\b/
         )
     }
 
@@ -165,6 +170,13 @@ struct MeetingSummaryCheck {
                         ) && !$0.contains(/\b(if|unless|maybe|might)\b/)
                     }
         }
+    }
+
+    /// A suggestion, an offer or a fact is not a decision. In English one cited line has to settle it.
+    private func settles(_ text: String) -> Bool {
+        text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased().contains(
+            /\b(let's|decided|decision|agreed?|settled?|settles|locked|(is|are) fixed|approved|rejected|we go with|go(ing)? with|we're not|we are not|we won't|we'll|we will|stays?|keep it|then that's|is the plan|no [a-z ]{1,20} then)\b/
+        )
     }
 
     private func promises(_ text: String) -> Bool {
