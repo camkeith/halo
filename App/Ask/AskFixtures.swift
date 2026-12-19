@@ -52,6 +52,9 @@
                             sendSlot: .stop)
                     }
                 ),
+                ("ask-thread-dates-other", { thread(reply(answer, result: generated, line: dateLine("other"))) }),
+                ("ask-thread-dates-newest", { thread(reply(answer, result: generated, line: dateLine("newest"))) }),
+                ("ask-thread-dates-weak", { thread(reply(answer, result: generated, line: dateLine("weak"))) }),
                 (
                     "ask-thread-loading",
                     { thread(reply([], result: .working, line: "Loading Qwen3.5-9B-4bit…"), sendSlot: .stop) }
@@ -385,6 +388,15 @@
                 spokenValue: line, last: true, readAloudAvailable: result != .working, ordinal: ordinal, count: count,
                 retryAvailable: result.notice == nil && result != .working, copyAvailable: !completed.isEmpty,
                 branchAvailable: true, canCancelWait: canCancelWait, webSources: web)
+        }
+
+        /// The longest line Ask writes for `outcome`, the way a stored reply spells it: every kind, and days it names.
+        private static func dateLine(_ outcome: String) -> String {
+            AskPassages.evidenceLine(
+                kinds: AskScope.Kind.allCases, passages: 12, items: 12,
+                dates: AskSearchedDates(
+                    stored: (outcome == "newest" ? "/" : "2026-03-08/2026-03-12") + "/" + outcome),
+                calendar: Calendar(identifier: .gregorian), locale: Locale(identifier: "en_US"))
         }
 
         private static func older(_ reply: AskReplyInput) -> AskReplyInput {

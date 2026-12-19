@@ -892,7 +892,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"), or while a query is
-    /// active how many matches it found ("2 results"). Nothing while the library loads, cannot be read, or the query
+    /// active how many matches it found ("2 results", "2 results, 3 similar", "No exact matches, 3 similar"). Nothing while the library loads, cannot be read, or the query
     /// waits for its first answer, when there is no count to give, and nothing over an empty collection, whose
     /// heading already says so. An owner's root counts the rows the owner reports, inside the Lens range.
     public var subtitle: String {
@@ -904,8 +904,12 @@ public struct LibraryWindowState: Equatable, Sendable {
         guard load == .ready else { return "" }
         if isSearching {
             guard let search else { return "" }
-            let count = search.total.formatted(.number.locale(calendar.locale ?? .current))
-            return search.total == 1 ? "1 result" : "\(count) results"
+            let locale = calendar.locale ?? .current
+            let count = search.total.formatted(.number.locale(locale))
+            let results = search.total == 1 ? "1 result" : "\(count) results"
+            guard !search.similar.isEmpty else { return results }
+            let similar = "\(search.similar.count.formatted(.number.locale(locale))) similar"
+            return search.total == 0 ? "No exact matches, \(similar)" : "\(results), \(similar)"
         }
         let kinds = currentKinds
         let count: Int

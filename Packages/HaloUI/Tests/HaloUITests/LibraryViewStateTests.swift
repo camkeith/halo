@@ -281,6 +281,10 @@ import Testing
         #expect(
             home.noResult
                 == SearchNoResult(sentence: "No matches for 'pricing tiers' in notes or dictations.", action: nil))
+        let three = SearchResultsState(
+            query: "x", groups: [], problems: [], section: .home, registry: LibraryTestSupport.fixtureRegistry,
+            kinds: [.note, .meeting, .dictation], range: nil, calendar: enUS, now: now)
+        #expect(three.noResult?.sentence == "No matches for 'x' in notes, meetings, or dictations.")
     }
 
     @Test func resultGroupsExcerptsAndCaps() {
