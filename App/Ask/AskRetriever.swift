@@ -63,8 +63,8 @@ nonisolated struct AskRetriever: Sendable {
         guard !query.isEmpty, query.snapshot != .needsDate else { return result }
 
         let time = AskTimeFormat(locale: locale, calendar: calendar)
-        // An As of question reads past versions, which have no vectors.
-        let byMeaning = query.snapshot == nil && !query.terms.isEmpty
+        // Only current text has vectors, so a question about past versions uses word search alone.
+        let byMeaning = query.snapshot == nil && !query.includesEarlierVersions && !query.terms.isEmpty
         async let vector = byMeaning ? embedder?.queryVector(question, within: Self.meaningDeadline) : nil
         var items: Set<Item> = []
         if query.dateOnly, let range = query.range, kinds.contains(.dictations) {

@@ -203,6 +203,29 @@ import Testing
         #expect(past.passages.isEmpty)
     }
 
+    /// Only current text has vectors, so adding them would push the earlier version out (add-context-retrieval D6).
+    @Test(arguments: ["original wording boiler", "earlier versions boiler quote"])
+    func aQuestionAboutEarlierVersionsUsesWordSearchAlone(question: String) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let note = try await store.createNote(
+            title: "House", body: "# Heat\nThe boiler quote was 300.\n", at: now.addingTimeInterval(-200 * 86_400))
+        try await store.commitNote(
+            id: note, title: "House",
+            body: "# Heat\nThe furnace quote is 500.\n\n# Later\nThe furnace is fitted in May.\n", author: .owner,
+            at: now.addingTimeInterval(-60))
+        let embedder = ConceptEmbedder(concepts: [["boiler", "furnace"], ["milk"]])
+        try await embedder.index(store)
+        let scope = AskScope(shipped: [.notes, .dictations])
+        let words = try await AskRetriever(store: store).retrieve(
+            question, scope: scope, now: now, calendar: calendar)
+        let both = try await AskRetriever(store: store, embedder: embedder).retrieve(
+            question, scope: scope, now: now, calendar: calendar)
+        #expect(both.passages == words.passages)
+        #expect(both.sources.contains { $0.earlierVersionDate != nil && $0.excerpt?.contains("300") == true })
+    }
+
     @Test func aSlowOrFailingModelLeavesWordSearchAsItWas() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
