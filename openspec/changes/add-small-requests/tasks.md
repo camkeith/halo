@@ -55,3 +55,7 @@
 - [x] 7.8 Say the row the arrow keys choose in the insert picker (`InsertPickerKeyTests`).
 - [x] 7.9 Keep Join as the main button until the event ends, then Open Meeting (`EventPopoverContentTests`, `CalendarPopoverActionTests`; `calendar-popover-recorded` and `-recording-now` in light and dark).
 - [x] 7.10 Say when a `halo:` link can't be opened (`NoteInsertTests`, `RemotePolicyTests`).
+
+## 8. Review round 2
+
+- [x] 8.1 Undo of Add on a suggestion brings back its dictations (`LearnedSourcesTests`).

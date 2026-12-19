@@ -206,6 +206,42 @@ import Testing
         }
     }
 
+    /// Add makes the word the owner's. Its Undo gives back the guess, with the dictation it came from.
+    @Test(arguments: ["after undo", "before undo", "in trash"])
+    func anAddedSuggestionBroughtBackByUndoFollowsItsDictation(_ deletedWhen: String) async throws {
+        try await withStore { store in
+            let first = try await dictation(store)
+            _ = try await store.recordCandidate(wrong: "Shivon", right: "Siobhan", from: .dictation(first))
+            let id = try #require(try await store.learnCandidates().first).id
+            let added = try await store.addCandidateAsWord(id: id)
+            switch deletedWhen {
+            case "before undo":
+                try await store.deleteDictation(id: first)
+                #expect(try await words(store) == ["Siobhan"])
+                #expect(try await spellings(store) == ["Shivon"])
+                _ = try await store.undoChangeSet(added)
+            case "in trash":
+                _ = try await store.trashDictations(ids: [first], at: Date())
+                #expect(try await words(store) == ["Siobhan"])
+                _ = try await store.undoChangeSet(added)
+                #expect(try await store.learnCandidates().isEmpty)
+                _ = try await store.restoreDictations(ids: [first], at: Date())
+                #expect(try await store.learnCandidates().map(\.count) == [1])
+                try await store.deleteDictation(id: first)
+            default:
+                _ = try await store.undoChangeSet(added)
+                #expect(try await store.learnCandidates().map(\.count) == [1])
+                try await store.deleteDictation(id: first)
+            }
+            #expect(try await words(store).isEmpty)
+            #expect(try await store.learnCandidates().isEmpty)
+            let left = try await store.read { db in
+                try Int.fetchOne(db, sql: "SELECT count(*) FROM learn_candidate")
+            }
+            #expect(left == 0)
+        }
+    }
+
     /// What a dismissal keeps is the pair it blocks: no dictation, no count and no time it was heard.
     @Test func aDismissalKeepsOnlyThePairItBlocks() async throws {
         try await withStore { store in

@@ -514,8 +514,8 @@ extension LocalStore {
             else { throw StoreError.invalidJournal }
             var journal = PersonalizationJournal()
             let pair = LearnedPair(wrong: row["wrong_text"], right: row["right_text"])
-            // The owner's Add confirms the word and its spelling.
-            try LearnedSources.confirm(db, .learnCandidate, id: id)
+            // The owner's Add confirms the word and its spelling. The suggestion's dictations stay recorded under its id:
+            // Undo brings it back, and deleting them first erases its copy in the journal.
             try Self.applyLearned(db, &journal, pair: pair, via: .field, from: .permanent, stamp: stamp)
             try journal.delete(db, .learnCandidate, id: id)
             return try journal.commit(
