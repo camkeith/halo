@@ -136,6 +136,10 @@ The Benchmarks section SHALL lead with the word accuracy and say right below tha
 ### Requirement: Measurement sheet
 In the Benchmarks section a button SHALL open a `dialog` with the table, the Mac, the date, what the numbers mean and a link to How Halo is measured. Escape, the close button and a press outside SHALL close it and return the focus to the button, and the page behind SHALL NOT scroll or shift. Without JavaScript the button SHALL be a link to How Halo is measured. No limit and no privacy fact SHALL be only in the sheet.
 
+#### Scenario: Close from outside
+- **WHEN** the visitor opens the sheet and presses beside it
+- **THEN** it closes, the button has the focus, and the page is where it was
+
 ### Requirement: Hero stage
 The hero SHALL be a full-width Lydite stage with Halo's thick hourglass at large scale and a key the visitor holds. While it is held the mark SHALL fill with gold from the bottom with the scripted voice's loudness. On release the state SHALL read Writing while one gold streak traces the figure eight; then the sentence and the hallmark "on this Mac · Parakeet" SHALL land in one piece as the mark settles on its lower lobe.
 
