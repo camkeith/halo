@@ -86,8 +86,24 @@ Both Qwen4 builds wrote every topic of `short` without "refs", and the checks dr
 - The topic that stays out says that seven of nine people could not say what the bigger plan was for. Seven of nine asked which plan to choose.
 - After these runs one rule was added: a number from the extra request must share two meaningful words with the line. All 17 numbers of these two runs do, so the result is the same. In another run the 4-bit build wrote that a fix was shipped "on Sunday", which is false (`aDayFromAnotherSubjectIsNoProof`).
 - In `vendor` the 4-bit build wrote the missing task ("Send the slides to Tom") into a topic, where tasks are refused. It had an action line of its own in an earlier run.
-- The 136 recorded Qwen3.5 replies give the same lines as before. Two of them (`move`, 4B) have six tasks each without numbers, so the request would be sent for those; no real run of that case was made.
+- The 136 recorded Qwen3.5 replies give the same lines as before, and none of them leads to the extra request. Two (`move`, 4B) have six tasks each without numbers, and English tasks are not asked about.
 - `recorded/short-qwen4-4bit.txt` and `recorded/short-qwen4-4bit-refs.txt` hold the 4-bit run, for `MeetingSummaryTranscriptTests.topicsWithoutLineNumbersAreShown`.
+
+### Openings cut into their sentences
+
+No model ran for this (design D33). Recorded replies went through the old and the new code with their recorded reviews. For all 17 Qwen4 runs of `build/eval/*-q` the old code gave exactly the summary that the app had stored.
+
+| Model | Summaries | With an opening before | Now | Sentences newly shown | True |
+|---|---|---|---|---|---|
+| Qwen4 4-bit | 15 | 7 | 13 | 11 | 11 |
+| Qwen4 3-bit | 2 | 2 | 2 | 0 | |
+| Qwen3.5-4B | 65 | 44 | 46 | 6 (the same three in two runs) | 6 |
+| Qwen3.5-9B | 71 | 25 | 25 | 0 | |
+
+- The agent that wrote the feature read each new sentence beside its transcript lines. No model has reviewed them alone, because the recorded reviews judged whole lines. Two of those whole lines were refused (`theater` and `vendor` with Qwen4), so the real app may show fewer.
+- `bakery` and `trip` still have no opening. In `trip`, "three adults" and "closed that day" are kept out on purpose.
+- 32 of the 136 Qwen3.5 recordings come from older prompts and their reviews do not fit; they count as approved. None of their openings changed.
+- Besides the openings one line changed: a topic of `theater` that repeats the new opening is gone.
 
 ## Results, 19 December 2026
 

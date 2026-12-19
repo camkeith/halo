@@ -12,6 +12,9 @@ struct MeetingSummaryCheck {
     private static let reach = 4
     /// Per part of the transcript.
     static let maximumOverviews = 3
+    private static let timeUnits = Set(
+        ["minute", "hour", "day", "night", "week", "weekend", "month", "quarter", "year"].compactMap(
+            MeetingSummaryWords.stem))
     static let maximumDecisions = 5
     static let maximumTopics = 8
     static let maximumActions = 10
@@ -103,9 +106,11 @@ struct MeetingSummaryCheck {
             guard commitments.holds(line.text, cited: &shown) else { return nil }
             cited = shown.filter { $0 < turns.count }
         }
-        return MeetingSummaryLineDraft(
+        var draft = MeetingSummaryLineDraft(
             kind: line.kind, heading: line.heading, text: line.text, owner: owner, duePhrase: due?.phrase,
             dueDay: due?.day, segmentIDs: cited.map { turns[$0].id })
+        draft.part = line.part
+        return draft
     }
 
     /// Not doing something is no work.
@@ -227,6 +232,8 @@ struct MeetingSummaryCheck {
         let support = Double(words.count - missing.count) / Double(words.count)
         guard support >= Self.minimumSupport,
             MeetingSummaryWords.digits(line.text).isDisjoint(with: missing),
+            // One sentence has fewer words to go by. "Every other month" is as exact as a number.
+            line.part == nil || Self.timeUnits.isDisjoint(with: missing),
             MeetingSummaryWords.names(line.text).allSatisfy({ name in
                 chosen.contains { spoken[$0].contains(name) } || isSpeakerName(name, cited: chosen)
             })

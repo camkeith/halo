@@ -11,6 +11,60 @@ struct MeetingSummaryReply: Equatable {
         var heading: String? = nil
         var owner: String? = nil
         var due: String? = nil
+        /// Set when an opening was cut into its sentences.
+        var part: MeetingSummaryPart? = nil
+
+        private static let pointers: Set<String> = [
+            "it", "its", "they", "their", "them", "this", "that", "these", "those", "he", "his", "she", "her", "both",
+            "and", "but", "so", "also", "then", "however", "otherwise", "instead",
+        ]
+        private static let abbreviations: Set<String> = ["prof", "corp", "sept", "dept", "approx", "vs", "bzw"]
+
+        /// The sentences of an opening, each with all of its line numbers: one weak sentence costs only itself. A
+        /// doubtful sentence end ("Dr.", "a.m.", "Jan.", "16. April") is none. Which words point back is known for
+        /// English only, so elsewhere every sentence points back. A line that cites more than three lines for each
+        /// sentence shows nothing for any of them and stays whole.
+        func sentences(isEnglish: Bool) -> [Line] {
+            guard kind == .overview else { return [self] }
+            var texts: [String] = []
+            var isOpen = false
+            text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { part, _, _, _ in
+                guard let part = part?.trimmingCharacters(in: .whitespaces), !part.isEmpty else { return }
+                if isOpen { texts[texts.count - 1] += " " + part } else { texts.append(part) }
+                let last = part.split(separator: " ").last?.trimmingCharacters(in: .punctuationCharacters) ?? ""
+                isOpen =
+                    last.contains { $0 == "." && !last.contains(where: \.isNumber) }
+                    || (last.count <= 3 && last.first?.isUppercase == true)
+                    || Self.abbreviations.contains(last.lowercased())
+                    || (!isEnglish && last.allSatisfy(\.isNumber))
+            }
+            guard texts.count > 1, refs.count <= 3 * texts.count else { return [self] }
+            let things = texts.map { text in
+                MeetingSummaryWords.content(text).subtracting(
+                    MeetingSummaryWords.names(text).compactMap(MeetingSummaryWords.stem)
+                ).filter { !$0.allSatisfy(\.isNumber) }
+            }
+            return texts.indices.map { index in
+                var line = self
+                line.text = texts[index]
+                line.part = MeetingSummaryPart()
+                let text = texts[index].lowercased()
+                // "The cafe is closed that day."
+                if index > 0,
+                    !isEnglish || Self.pointers.contains(String(text.prefix { $0.isLetter }))
+                        || text.contains(/\b(that|same) (day|night|week|weekend|month|quarter|year|time)\b/)
+                {
+                    line.part?.after = texts[index - 1]
+                }
+                // "Three adults are coming. Dana joins as the fourth adult."
+                if index + 1 < min(texts.count, MeetingSummaryCheck.maximumOverviews),
+                    !things[index].isDisjoint(with: things[index + 1])
+                {
+                    line.part?.before = texts[index + 1]
+                }
+                return line
+            }
+        }
     }
 
     var lines: [Line]
