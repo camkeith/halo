@@ -133,15 +133,18 @@ actor PersonalizationStore {
 
     /// Pairs found in the same field at the next dictation (D12): each is one sighting of a candidate; a candidate
     /// seen twice becomes a learned word and alias in one change set, which the bar then offers to undo.
-    func learnedInField(_ pairs: [LearnedPair], at time: Date = Date()) async {
+    /// `dictationID` is the dictation whose words were changed: deleting it forgets what only it taught.
+    func learnedInField(_ pairs: [LearnedPair], from dictationID: String? = nil, at time: Date = Date()) async {
         var promoted: [LearnedPair] = []
         do {
             for pair in pairs {
-                let count = try await backend.recordCandidate(wrong: pair.wrong, right: pair.right, at: time)
+                let count = try await backend.recordCandidate(
+                    wrong: pair.wrong, right: pair.right, from: dictationID, at: time)
                 if count >= 2 { promoted.append(pair) }
             }
             guard !promoted.isEmpty,
-                let id = try await backend.learn(pairs: promoted, via: .field, author: .owner, turnID: nil, at: time)
+                let id = try await backend.learn(
+                    pairs: promoted, via: .field, from: dictationID, author: .owner, turnID: nil, at: time)
             else { return }
             hooks.log(PersonalizationLogLine.learned(pairs: promoted.count))
             await rebuild()
@@ -163,10 +166,21 @@ actor PersonalizationStore {
 
     /// Pairs a correction in Dictations taught Halo (D11): applied at once as one change set, or nil when every pair
     /// was already there.
-    func learnCorrection(_ pairs: [LearnedPair]) async throws -> String? {
-        let id = try await edit { try await $0.learn(pairs: pairs, via: .correction) }
+    func learnCorrection(_ pairs: [LearnedPair], from dictationID: String) async throws -> String? {
+        let id = try await edit { try await $0.learn(pairs: pairs, via: .correction, from: dictationID) }
         if id != nil { hooks.log(PersonalizationLogLine.learned(pairs: pairs.count)) }
         return id
+    }
+
+    /// Follows dictation history: a dictation deleted or put back may have taken or returned the words it taught
+    /// (add-small-requests D2). Ends with the stream.
+    func follow(_ changes: AsyncStream<DictationHistoryChange>) async {
+        for await change in changes {
+            switch change {
+            case .removed, .deletedAll, .reloaded: await rebuild()
+            case .changed, .transcribing, .recoveredNotice, .notSaved: break
+            }
+        }
     }
 
     /// One journaled edit of the dictionary or snippets (Settings, D16): the write runs, and a committed change set

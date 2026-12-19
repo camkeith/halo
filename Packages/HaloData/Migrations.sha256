@@ -36,3 +36,4 @@ a99b362283dcbd5e1839d4378c53700cb9575a7be25eabe292bf823fbd124436  Packages/HaloD
 9ba7630f8f44c7c6f1dd15eb2f7c8281aa20fd0cb018bbce0e24764de7e7c63b  Packages/HaloData/Sources/HaloData/Migrations/v34-graph-named-views.sql
 3071a6ac77df7ebd950ed937250f2ff97f072ee55467d31f8c1c458cf3b2399f  Packages/HaloData/Sources/HaloData/Migrations/v35-meeting-calendar-proof.sql
 bde853acdfe6a9ed090c2fe8e80ff08f497a52c623b3eff36efe8b0537165411  Packages/HaloData/Sources/HaloData/Migrations/v36-graph-inbox-seed.sql
+a0882788c63d96a58f9ef74f3bfda75db6d0f4da093c945df0be1556f6662aa2  Packages/HaloData/Sources/HaloData/Migrations/v43-learned-sources.sql

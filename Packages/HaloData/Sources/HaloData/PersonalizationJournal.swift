@@ -499,25 +499,32 @@ enum PersonalizationTrash {
 
     /// Deletes one trashed row. A word's spellings go with it. A live or missing row deletes nothing.
     static func purgeOne(_ db: Database, id: String, kind: TrashKind) throws -> Bool {
-        let table: String
+        let table: PersonalizationKind
         switch kind {
-        case .word: table = "dictionary_entry"
-        case .spelling: table = "dictionary_alias"
-        case .suggestion: table = "learn_candidate"
-        case .snippet: table = "snippet"
+        case .word: table = .dictionaryEntry
+        case .spelling: table = .dictionaryAlias
+        case .suggestion: table = .learnCandidate
+        case .snippet: table = .snippet
         case .note, .meeting, .chat, .dictation: return false
         }
         guard
             try String.fetchOne(
-                db, sql: "SELECT id FROM \(table) WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id]) != nil
+                db, sql: "SELECT id FROM \(table.table) WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
+                != nil
         else { return false }
-        if kind == .word {
+        return try erase(db, table, id: id)
+    }
+
+    /// Deletes one row, live or not, and clears its journal copies. A word's spellings go with it.
+    @discardableResult
+    static func erase(_ db: Database, _ kind: PersonalizationKind, id: String) throws -> Bool {
+        if kind == .dictionaryEntry {
             let aliases = try String.fetchAll(
                 db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ?", arguments: [id])
             try scrubJournal(db, kind: "dictionary_alias", ids: aliases)
         }
-        try scrubJournal(db, kind: table, ids: [id])
-        try db.execute(sql: "DELETE FROM \(table) WHERE id = ?", arguments: [id])
+        try scrubJournal(db, kind: kind.table, ids: [id])
+        try db.execute(sql: "DELETE FROM \(kind.table) WHERE id = ?", arguments: [id])
         return db.changesCount > 0
     }
 

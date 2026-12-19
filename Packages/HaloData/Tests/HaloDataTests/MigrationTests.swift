@@ -36,6 +36,7 @@ import Testing
         "v34-graph-named-views",
         "v35-meeting-calendar-proof",
         "v36-graph-inbox-seed",
+        "v43-learned-sources",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",

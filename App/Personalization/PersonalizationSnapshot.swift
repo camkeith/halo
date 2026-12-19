@@ -40,9 +40,9 @@ import HaloPlatform
     }
 
     /// The controller's `learned` dependency (D12).
-    func learned(_ pairs: [LearnedPair]) {
+    func learned(_ pairs: [LearnedPair], from dictationID: String) {
         guard let store else { return }
-        Task { await store.learnedInField(pairs) }
+        Task { await store.learnedInField(pairs, from: dictationID) }
     }
 
     /// Wraps dictation history's sink so a settled dictation's replacements are counted as uses (D3), whether or

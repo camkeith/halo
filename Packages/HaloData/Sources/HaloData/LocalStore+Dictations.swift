@@ -774,6 +774,11 @@ extension LocalStore {
                 try db.execute(
                     sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND \(recordings)",
                     arguments: StatementArguments(live))
+                try LearnedSources.willDelete(
+                    db,
+                    dictationIDs: try String.fetchAll(
+                        db, sql: "SELECT id FROM dictation WHERE \(dictations)", arguments: StatementArguments(live)),
+                    erasing: true, at: StoreTime.string(from: Date()))
                 let ids = try String.fetchAll(
                     db, sql: "DELETE FROM dictation WHERE \(dictations) RETURNING id",
                     arguments: StatementArguments(live))

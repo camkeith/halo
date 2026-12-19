@@ -1256,6 +1256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await personal.rebuild()
             observeBoostingModel()
         }
+        if let history { Task { await personal.follow(history.changes()) } }
     }
 
     /// Tells the store when the boosting model's readiness changes, so a download starts boosting at once (D6).

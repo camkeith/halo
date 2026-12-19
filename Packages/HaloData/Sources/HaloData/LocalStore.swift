@@ -1575,6 +1575,8 @@ public actor LocalStore {
                     """,
                 arguments: [id, includingRecording, id]
             )
+            try LearnedSources.willDelete(
+                db, dictationIDs: [id], erasing: true, at: StoreTime.string(from: Date()))
             let ids = try String.fetchAll(
                 db, sql: "DELETE FROM dictation WHERE id = ? AND (? OR state != 'recording') RETURNING id",
                 arguments: [id, includingRecording])
@@ -1604,8 +1606,9 @@ public actor LocalStore {
 
     /// Deletes the dictations and their recording rows (the wrapped keys) inside the caller's transaction and returns
     /// the audio files to unlink after the full truncate. The replacement log cascades; the delete trigger tombstones
-    /// their change sets.
+    /// their change sets. What a dictation taught goes with it only when it was in Trash (`LearnedSources`).
     static func deleteDictationRows(_ db: Database, ids: [String]) throws -> [String] {
+        try LearnedSources.willDelete(db, dictationIDs: ids, erasing: false, at: StoreTime.string(from: Date()))
         var paths: [String] = []
         var start = 0
         while start < ids.count {
@@ -2344,6 +2347,7 @@ public actor LocalStore {
         let graphSources = try migrationSQL(name: "v33-graph-sources")
         let meetingCalendarProof = try migrationSQL(name: "v35-meeting-calendar-proof")
         let graphInboxSeed = try migrationSQL(name: "v36-graph-inbox-seed")
+        let learnedSources = try migrationSQL(name: "v43-learned-sources")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
@@ -2596,6 +2600,9 @@ public actor LocalStore {
             }
             migrator.registerMigration("v36-graph-inbox-seed") { db in
                 try db.execute(sql: graphInboxSeed)
+            }
+            migrator.registerMigration("v43-learned-sources") { db in
+                try db.execute(sql: learnedSources)
             }
         }
         return migrator

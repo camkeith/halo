@@ -115,6 +115,34 @@ import Testing
         #expect(quiet.boosting == [false])
     }
 
+    /// add-small-requests D2: deleting the dictation in Dictations reaches the published glossary.
+    @Test func deletingTheDictationThatTaughtAWordRepublishesWithoutIt() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        let id = UUID()
+        try await library.store.beginDictationJournal(
+            id: id, createdAt: Date(), language: "en", mode: nil, appName: nil, bundleID: nil, expiresAt: nil,
+            audioExpiresAt: nil)
+        try await library.store.finishDictationJournal(
+            id: id,
+            text: DictationTextFields(
+                rawText: "ask Shivon", engine: "parakeetUltra", language: "en", audioMilliseconds: nil,
+                decodeMilliseconds: nil))
+        let key = DictationHistory.key(id)
+        _ = try await store.learnCorrection([LearnedPair(wrong: "Shivon", right: "Siobhan")], from: key)
+        #expect(record.published.last?.glossary.entries.map(\.canonical) == ["Siobhan"])
+        let (changes, continuation) = AsyncStream.makeStream(of: DictationHistoryChange.self)
+        let moved = try #require(try await library.store.trashDictations(ids: [key], at: Date()))
+        continuation.yield(.removed(id: key))
+        _ = try await library.store.undoChangeSet(id: moved.changeSetID, at: Date())
+        _ = try await library.store.trashDictations(ids: [key], at: Date())
+        continuation.finish()
+        await store.follow(changes)
+        #expect(record.published.last?.glossary.entries.isEmpty == true)
+    }
+
     @Test func aCandidateSeenTwiceIsLearnedWithOneNotice() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
