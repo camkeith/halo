@@ -631,12 +631,12 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         await h.gate.setGuard(held: false, sequence: 2)
         #expect(try await early.value.text.isEmpty)
         #expect(h.loader.loads.withLock { $0 } == [spec4B.id])
-        // The load's own warm-up is the last thing that ran.
-        let steps = h.log.all.count
-        #expect(h.log.steps(of: h.log.runnerCount).isEmpty)
 
+        // With the model there, nothing happens at all.
+        let runners = h.log.runnerCount
+        let steps = h.log.all.count
         _ = try await manager.generate(Self.load(spec4B))
-        #expect(h.log.all.count == steps)
+        #expect(h.log.runnerCount == runners && h.log.all.count == steps)
         let reply = try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
         #expect(reply.text == "OK" && reply.stats.loadMilliseconds == 0)
         #expect(await h.residency() == [spec4B.id: .main])
@@ -663,6 +663,44 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         h.memory.free.withLock { $0 = 1 << 40 }
         clock.advance(by: .seconds(1))
         #expect(try await question.value.text == "OK")
+    }
+
+    /// The question may unload the search model for its own; typing may not.
+    @Test func aRequestForNoTokensLeavesTheSearchModelAlone() async throws {
+        let h = try await Harness()
+        #expect(await h.manager.activate(ActivateRequest(spec: spec4B)) == .selected)
+        let search = fakeSpec("search", bytes: 1_000_000_000)
+        _ = try await h.manager.embed(
+            EmbeddingRequest(spec: search, texts: ["q"], purpose: .query, dimensions: 4))
+        // Enough only with the search model's memory.
+        h.memory.free.withLock { $0 = 3_500_000_000 }
+        await #expect(throws: LLMServiceError.notEnoughMemory(neededBytes: 3_000_000_000, freeBytes: 3_500_000_000)) {
+            try await h.manager.generate(Self.load(spec4B))
+        }
+        #expect(h.loader.loads.withLock { $0 } == [search.id])
+        #expect(h.cacheClears.all.isEmpty)
+    }
+
+    /// On 16 GB the model of this one reply replaces the main model while it is used. That waits for the question.
+    @Test func aRequestForNoTokensNeverReplacesTheMainModel() async throws {
+        let main = ModelRegistry.qwen35_4B
+        let other = ModelRegistry.qwen35_9B
+        let small = try await Harness(gibibytes: 16)
+        _ = await small.manager.activate(ActivateRequest(spec: main, loadNow: true))
+        await #expect(throws: LLMServiceError.self) { try await small.manager.generate(Self.load(other)) }
+        #expect(await small.residency() == [main.id: .main])
+
+        let large = try await Harness()
+        _ = await large.manager.activate(ActivateRequest(spec: main, loadNow: true))
+        _ = try await large.manager.generate(Self.load(other))
+        #expect(await large.residency() == [main.id: .main, other.id: .second])
+
+        // Another second model would push that one out.
+        let third = try #require(ModelRegistry.languageModels.first { $0.id != main.id && $0.id != other.id })
+        await #expect(throws: LLMServiceError.loadFailed("model busy")) {
+            try await large.manager.generate(Self.load(third))
+        }
+        #expect(await large.residency() == [main.id: .main, other.id: .second])
     }
 
     // MARK: Tools (add-agent-tools D2)

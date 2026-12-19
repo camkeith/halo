@@ -406,19 +406,20 @@ public actor ModelManager {
             reservations[request.id] = nil
             release(request.id)
         }
+        if request.role == .agent, request.maxTokens == 0, let id = request.expectedModelID {
+            try await loadEarly(id)
+            return LLMResult(text: "", finish: .length, stats: LLMStats(modelID: id))
+        }
         let loadStart = env.now()
-        // A request for no tokens only loads the model while the owner types. Waiting for memory would hold the turn of
-        // the question that follows (speed-up-answers D2).
-        let wait: Duration = request.maxTokens > 0 ? Self.interactiveMemoryWait : .zero
         let willLoad: () -> Void = { events?(.phase(.loading(fraction: 0))) }
         let (target, loaded): (Loaded, Bool)
         if request.role == .agent, let expected = request.expectedModelID {
-            (target, loaded) = try await askModel(id: expected, memoryWait: wait, willLoad: willLoad)
+            (target, loaded) = try await askModel(id: expected, willLoad: willLoad)
         } else {
             if let expected = request.expectedModelID, expected != (main?.spec.id ?? selection?.id) {
                 throw LLMServiceError.loadFailed("model changed")
             }
-            (target, loaded) = try await model(for: request.role, memoryWait: wait, willLoad: willLoad)
+            (target, loaded) = try await model(for: request.role, willLoad: willLoad)
         }
         if let expected = request.expectedModelID, target.spec.id != expected {
             throw LLMServiceError.loadFailed("model changed")
@@ -436,7 +437,7 @@ public actor ModelManager {
         try await admit(
             peak: kv * Int64(context)
                 + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv),
-            interactive: interactive, id: request.id, wait: wait, reservingKVBytesPerToken: kv)
+            interactive: interactive, id: request.id, reservingKVBytesPerToken: kv)
         guard isResident(target.epoch) else { throw CancellationError() }
 
         let parameters = GenerationParameters(
@@ -495,11 +496,37 @@ public actor ModelManager {
         return generator
     }
 
+    /// An Ask request for no tokens loads its model while the owner types (speed-up-answers D2). It must stay harmless:
+    /// it waits for dictation, and it throws rather than wait for memory or unload anything, the search model included.
+    /// The question itself may do both. Holds the token.
+    private func loadEarly(_ id: ModelSpec.ID) async throws {
+        if main?.spec.id == id || second?.spec.id == id { return }
+        await env.gate.waitUntilOpen()
+        try Task.checkCancellation()
+        guard second == nil, checking == nil else { throw LLMServiceError.loadFailed("model busy") }
+        let chosen = main?.spec ?? selection
+        guard let spec = chosen?.id == id ? chosen : ModelRegistry.languageModels.first(where: { $0.id == id }) else {
+            throw LLMServiceError.loadFailed("model changed")
+        }
+        let memoryBytes = env.memory.memoryBytes
+        let free = env.memory.freeBytes() - outstandingReservations(excluding: nil)
+        let needed = predictedBytes(spec, context: 0)
+        let beside =
+            chosen == nil || chosen == spec
+            || ResidencyPlanner.plan(
+                memoryBytes: memoryBytes,
+                budgetBytes: LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes),
+                mainBytes: main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0,
+                secondBytes: predictedBytes(spec, context: FitEstimator.agentContext), freeBytes: free) == .beside
+        guard beside, Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: memoryBytes) else {
+            throw LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: free)
+        }
+        _ = try await askModel(id: id, willLoad: {})
+    }
+
     /// Resolve and bind a qualified Ask request while holding the scheduler token, not in a separate RPC.
-    private func askModel(
-        id: ModelSpec.ID, memoryWait: Duration, willLoad: () -> Void
-    ) async throws -> (Loaded, Bool) {
-        if second?.spec.id == id { return try await model(for: .agent, memoryWait: memoryWait, willLoad: willLoad) }
+    private func askModel(id: ModelSpec.ID, willLoad: () -> Void) async throws -> (Loaded, Bool) {
+        if second?.spec.id == id { return try await model(for: .agent, willLoad: willLoad) }
         if main == nil, selection == nil,
             let spec = ModelRegistry.languageModels.first(where: { $0.id == id })
         {
@@ -509,7 +536,7 @@ public actor ModelManager {
             if borrowing, let epoch = second?.epoch, jobs.values.contains(where: { $0.epoch == epoch }) {
                 throw LLMServiceError.loadFailed("model busy")
             }
-            return try await model(for: .agent, preferSecond: false, memoryWait: memoryWait, willLoad: willLoad)
+            return try await model(for: .agent, preferSecond: false, willLoad: willLoad)
         }
         guard let spec = ModelRegistry.languageModels.first(where: { $0.id == id }) else {
             throw LLMServiceError.loadFailed("model changed")
@@ -541,7 +568,7 @@ public actor ModelManager {
     /// ending a borrow and loading the selection when needed. Holds the token. True when it loaded; `willLoad` runs
     /// before a load of the selection starts.
     private func model(
-        for role: ModelRole, preferSecond: Bool = true, memoryWait: Duration, willLoad: () -> Void
+        for role: ModelRole, preferSecond: Bool = true, willLoad: () -> Void = {}
     ) async throws -> (Loaded, Bool) {
         if role == .agent, preferSecond, let second {
             lastSecondRequest = env.now()
@@ -558,7 +585,7 @@ public actor ModelManager {
             endCheck(checking.epoch)
         }
         willLoad()
-        try await admit(peak: predictedBytes(selection, context: 0), interactive: true, id: nil, wait: memoryWait)
+        try await admit(peak: predictedBytes(selection, context: 0), interactive: true, id: nil)
         await env.gate.waitUntilOpen()
         try Task.checkCancellation()
         let loaded = try await load(selection, slot: .main, initiator: .owner)
