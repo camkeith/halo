@@ -28,6 +28,18 @@ Halo SHALL use local templates, incremental prefill on eligible tiers and journa
 - **WHEN** model JSON fails validation or a quote lacks evidence
 - **THEN** Halo preserves the previous version and offers retry
 
+#### Scenario: Words from someone else
+- **WHEN** any transcript line the model read is not first party, or becomes so later
+- **THEN** no line of that summary is first party in any version, and Undo does not lower its label
+
+#### Scenario: The transcript changes while a summary is written
+- **WHEN** a segment's words, label or identity change anywhere in the transcript
+- **THEN** Halo refuses the late summary and marks an earlier one as out of date
+
+#### Scenario: A summary ended the app
+- **WHEN** Halo closes unexpectedly while it writes a summary
+- **THEN** the next launch does not start that summary by itself and the page offers Try Again
+
 ### Requirement: Meeting workspace
 Halo SHALL provide Notes, Summary and Transcript tabs, split viewing, the shared Notes editor, transcript embeds and Markdown and PDF export.
 
