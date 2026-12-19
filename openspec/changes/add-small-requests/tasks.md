@@ -47,3 +47,4 @@
 
 - [x] 7.1 Keep a word and its given spellings when the owner adds, renames to, imports or calibrates one Halo had only learned (`DictionaryPaneTests`, `WordCalibrationSessionTests`, `VocabularyImportTests`).
 - [x] 7.2 Return in the insert picker waits for the typed search's rows, and leaves composing to the input method (`InsertPickerKeyTests`, `InsertPickerTests`).
+- [x] 7.3 Keep a dismissal after its dictation is deleted, with only the pair it blocks, and say so in the Privacy Policy (`DictionaryPaneTests`, `LearnedSourcesTests`).

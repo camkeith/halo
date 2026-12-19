@@ -147,6 +147,30 @@ import Testing
         }
     }
 
+    /// What a dismissal keeps is the pair it blocks: no dictation, no count and no time it was heard.
+    @Test func aDismissalKeepsOnlyThePairItBlocks() async throws {
+        try await withStore { store in
+            let heard = Date(timeIntervalSince1970: 1_000)
+            let dismissed = Date(timeIntervalSince1970: 2_000)
+            let first = try await dictation(store)
+            _ = try await store.recordCandidate(wrong: "Shívon", right: "Siobhan", from: .dictation(first), at: heard)
+            let id = try #require(try await store.learnCandidates().first).id
+            try await store.dismissCandidate(id: id, at: dismissed)
+            try await store.deleteDictation(id: first)
+            let kept = try #require(try await store.learnCandidates().first)
+            #expect(kept.dismissed && kept.rightText == "Siobhan" && kept.wrongText == TermFold.key("Shívon"))
+            #expect(kept.count == 0)
+            #expect(kept.firstSeenAt == dismissed && kept.lastSeenAt == dismissed)
+
+            // A correction is the owner's own, and its word still goes with its dictation.
+            let second = try await dictation(store)
+            _ = try await store.learn(pairs: [pair], via: .correction, from: .dictation(second))
+            #expect(try await words(store) == ["Siobhan"])
+            try await store.deleteDictation(id: second)
+            #expect(try await words(store).isEmpty)
+        }
+    }
+
     @Test func aWordTheOwnerAddedLosesOnlyItsLearnedSpelling() async throws {
         try await withStore { store in
             _ = try await store.addWord(term: "Siobhan", aliases: ["Shavon"])

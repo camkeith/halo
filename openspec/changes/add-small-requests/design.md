@@ -23,7 +23,7 @@ Migration v43 adds `learned_source`: which dictations taught a learned word, spe
 - A dictation that reaches its own retention window confirms the row. The owner chose a window for dictations, not for vocabulary. A dictation already in Trash counts as deleted.
 - A word the owner added keeps its place and loses only the spelling a deleted dictation taught it.
 
-A dictation is one sighting of a suggestion, and one in Trash or deleted is none. The sighting and the promotion are one transaction, and the remaining sources move to the word when it is promoted. A suggestion that no dictation can take away makes a word that stays too. The glossary is rebuilt when dictation history reports a removal, so the next dictation no longer uses a forgotten spelling.
+A dictation is one sighting of a suggestion, and one in Trash or deleted is none. The sighting and the promotion are one transaction, and the remaining sources move to the word when it is promoted. A suggestion that no dictation can take away makes a word that stays too. Dismissing a suggestion is an answer about the pair, not about the dictation, so it outlives the dictation. It keeps the folded heard words, the word they would become and the moment it was dismissed, which is the least that still blocks the pair. The link to the dictation, the count, the exact heard spelling and the times it was heard go. A later correction by hand still teaches the pair. The glossary is rebuilt when dictation history reports a removal, so the next dictation no longer uses a forgotten spelling.
 
 ## D3. The insert picker
 

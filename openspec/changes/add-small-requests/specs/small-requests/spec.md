@@ -26,6 +26,13 @@ A word, spelling or suggestion Halo learned SHALL go to Trash when every dictati
 - **WHEN** the owner stars the learned word before deleting the dictation
 - **THEN** the word stays and the misspelling is forgotten
 
+### Requirement: A dismissed suggestion stays dismissed
+Deleting a dictation SHALL NOT bring back a suggestion the owner dismissed. What is kept SHALL be only the pair it blocks and when it was dismissed, with no link to the dictation.
+
+#### Scenario: Dismiss, then delete
+- **WHEN** the owner dismisses a suggestion, deletes its dictation, and makes the same fix in two later dictations
+- **THEN** Halo lists no suggestion for the pair and learns nothing from those fixes
+
 ### Requirement: A deleted dictation teaches nothing
 A dictation in Trash or deleted before Halo learns from it SHALL teach nothing and SHALL NOT count as a sighting. A dictation still waiting in the journal SHALL be a source like any other. A row learned from a dictation made with history off SHALL stay.
 

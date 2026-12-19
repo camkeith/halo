@@ -250,6 +250,34 @@ import Testing
         #expect(spellings == (["add the word only", "cancelled import"].contains(path) ? [] : ["Shivon"]))
     }
 
+    /// Dismiss holds after the dictation behind the suggestion is deleted (add-small-requests D2).
+    @Test(arguments: [false, true]) func aDismissedSuggestionStaysDismissed(_ erased: Bool) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        func dictation(_ words: String) async throws -> String {
+            try await rig.library.store.insertDictation(
+                rawText: words, cleanedText: nil, bundleID: nil, createdAt: Date())
+        }
+        let pair = LearnedPair(wrong: "Shivon", right: "Siobhan")
+        let first = try await dictation("ask Shivon")
+        await rig.store.learnedInField([pair], from: .dictation(first))
+        await rig.model.reload()
+        let suggestion = try #require(rig.model.state.suggestions.first)
+        await rig.model.dismissSuggestion(suggestion.id)
+        #expect(rig.model.state.suggestions.isEmpty)
+        if erased {
+            try await rig.library.store.deleteDictation(id: first)
+        } else {
+            _ = try await rig.library.store.trashDictations(ids: [first], at: Date())
+        }
+        for words in ["tell Shivon", "call Shivon"] {
+            await rig.store.learnedInField([pair], from: .dictation(try await dictation(words)))
+        }
+        await rig.model.reload()
+        #expect(rig.model.state.suggestions.isEmpty)
+        #expect(try await rig.entries().isEmpty)
+    }
+
     @Test func reimportOfAnExistingAliasHasNoPreviewOrUndo() async throws {
         var notices: [HaloNotice] = []
         let rig = try await rig(post: { notices.append($0.notice) })

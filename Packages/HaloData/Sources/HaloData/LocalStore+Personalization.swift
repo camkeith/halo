@@ -709,9 +709,21 @@ extension LocalStore {
         return 1
     }
 
-    public func dismissCandidate(id: String) async throws {
+    /// The owner doesn't want this pair, whatever happens to the dictations it was heard in, so it stops depending on
+    /// them. Only what blocks the pair stays: the folded heard words, the word they would become, and this moment in
+    /// place of the times it was heard.
+    public func dismissCandidate(id: String, at time: Date = Date()) async throws {
+        let stamp = StoreTime.string(from: time)
         try await withWrite { db in
-            try db.execute(sql: "UPDATE learn_candidate SET dismissed = 1 WHERE id = ?", arguments: [id])
+            try db.execute(
+                sql: """
+                    UPDATE learn_candidate SET dismissed = 1, wrong_text = wrong_folded, count = 0,
+                      first_seen_at = ?, last_seen_at = ?
+                    WHERE id = ? AND trashed_at IS NULL
+                    """,
+                arguments: [stamp, stamp, id])
+            guard db.changesCount > 0 else { return }
+            try LearnedSources.confirm(db, .learnCandidate, id: id)
         }
     }
 
@@ -801,22 +813,23 @@ extension LocalStore {
     }
 
     /// Applies one pair. A matching suggestion is removed, and the word and spelling take over its dictations; with a
-    /// suggestion no dictation can take away, they stay too.
+    /// suggestion no dictation can take away, they stay too. A dismissed one says nothing about where they came from.
     private static func applyLearned(
         _ db: Database, _ journal: inout PersonalizationJournal, pair: LearnedPair, via: LearnedVia,
         from source: LearnedSources.Source, stamp: String
     ) throws {
         let rightKey = try termKey(pair.right)
         let wrongKey = try termKey(pair.wrong)
-        let candidates = try String.fetchAll(
+        let candidates = try Row.fetchAll(
             db,
             sql: """
-                SELECT id FROM learn_candidate
+                SELECT id, dismissed FROM learn_candidate
                 WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
                 """,
-            arguments: [wrongKey, pair.right])
+            arguments: [wrongKey, pair.right]
+        ).map { (id: $0["id"] as String, isDismissed: $0["dismissed"] as Int != 0) }
         var sources = [source]
-        for id in candidates {
+        for (id, isDismissed) in candidates where !isDismissed {
             let dictations = try LearnedSources.dictations(db, .learnCandidate, id: id)
             if dictations.isEmpty { sources = [.permanent] } else { sources += dictations.map { .dictation($0) } }
         }
@@ -843,7 +856,7 @@ extension LocalStore {
                 try LearnedSources.record(db, kind, id: id, isNew: isNew, from: source)
             }
         }
-        for id in candidates {
+        for (id, _) in candidates {
             try journal.delete(db, .learnCandidate, id: id)
         }
     }
