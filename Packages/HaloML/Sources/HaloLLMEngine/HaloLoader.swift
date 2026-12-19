@@ -111,22 +111,28 @@ public struct HaloLoader: Sendable {
         } catch { throw LLMServiceError.loadFailed("config.json") }
 
         // Steps 2 and 4: validated headers, placeholders, sanitize; a computed tensor needs a conversion.
-        let jobs = try plan(model: model, spec: spec, directory: directory)
+        let plan = try plan(model: model, base: base, config: configData, spec: spec, directory: directory)
 
-        // Step 3: read the surviving tensors.
-        var weights = try await read(jobs).arrays
+        // Step 3: read the surviving tensors. Lookup tables stay in their file.
+        var weights = try await read(plan.jobs).arrays
 
-        // Step 5: quantization, verified update, evaluation per layer group.
+        // Step 5: quantization, verified update, the model's own preparation, evaluation per layer group. On the
+        // CPU: `prepare` joins projections, and a load submits no GPU work that a key press would wait for.
         try withError {
-            if let perLayer = base.perLayerQuantization {
-                quantize(model: model) { path, _ in
-                    weights["\(path).scales"] != nil ? perLayer.quantization(layer: path)?.asTuple : nil
+            try Device.withDefaultDevice(.cpu) {
+                for (path, table) in plan.tables { weights["\(path).weight"] = table.weight }
+                try Self.replace(plan.tables, in: model)
+                if let perLayer = plan.quantization {
+                    quantize(model: model) { path, _ in
+                        weights["\(path).scales"] != nil ? perLayer.quantization(layer: path)?.asTuple : nil
+                    }
                 }
+                try model.update(parameters: ModuleParameters.unflattened(weights), verify: [.all])
+                weights = [:]
+                try model.prepare()
+                let groups = Dictionary(grouping: model.parameters().flattened()) { Self.layerGroup($0.0) }
+                for group in groups.values { eval(group.map(\.1)) }
             }
-            try model.update(parameters: ModuleParameters.unflattened(weights), verify: [.all])
-            weights = [:]
-            let groups = Dictionary(grouping: model.parameters().flattened()) { Self.layerGroup($0.0) }
-            for group in groups.values { eval(group.map(\.1)) }
         }
 
         // Step 6: EOS ids, stop strings and the tool-call format, as `LLMModelFactory._load` builds them.
@@ -144,7 +150,7 @@ public struct HaloLoader: Sendable {
         }
         let configuration = ModelConfiguration(
             directory: directory, stopStrings: stopStrings, eosTokenIds: eosTokenIds,
-            toolCallFormat: ToolCallFormat.infer(from: base.modelType, configData: configData))
+            toolCallFormat: model.toolCallFormat)
         return LoadedModel(model: model, configuration: configuration)
     }
 
@@ -163,9 +169,21 @@ public struct HaloLoader: Sendable {
         }
     }
 
-    /// Validates every listed safetensors header, runs `sanitize` over unevaluated placeholders of the declared
-    /// shapes and dtypes, and maps each surviving key to the span it passes through unchanged.
-    func plan(model: any LanguageModel, spec: ModelSpec, directory: URL) throws -> [ReadJob] {
+    /// What a load does with the checkpoint: the tensors to read, the lookup tables to map (by module path) and the
+    /// quantization settings `prepareCheckpoint` returned.
+    struct Plan {
+        var jobs: [ReadJob]
+        var tables: [String: FileBackedEmbedding]
+        var quantization: BaseConfiguration.PerLayerQuantization?
+    }
+
+    /// Validates every listed safetensors header, runs `prepareCheckpoint` (and so `sanitize`) over unevaluated
+    /// placeholders of the declared shapes and dtypes, and maps each surviving key to the span it passes through
+    /// unchanged.
+    func plan(
+        model: any LanguageModel, base: BaseConfiguration, config: Data, spec: ModelSpec, directory: URL
+    ) throws -> Plan {
+        let excluded = model.excludedCheckpointNamespaces.map { $0 + "." }
         var placeholders: [String: MLXArray] = [:]
         var sources: [ObjectIdentifier: ReadJob] = [:]
         var metadata: [String: String] = [:]
@@ -175,21 +193,59 @@ public struct HaloLoader: Sendable {
             let url = directory.appending(path: file.path)
             let header = try SafetensorsHeader.read(url, label: file.path)
             if metadata.isEmpty { metadata = header.metadata }
-            for (name, tensor) in header.tensors {
+            for (name, tensor) in header.tensors where !excluded.contains(where: name.hasPrefix) {
                 let placeholder = try withError { MLXArray.zeros(tensor.shape, dtype: tensor.dtype.mlx) }
                 keepAlive.append(placeholder)
                 placeholders[name] = placeholder
                 sources[ObjectIdentifier(placeholder)] = ReadJob(key: name, url: url, label: file.path, tensor: tensor)
             }
         }
-        let sanitized = try withError { model.sanitize(weights: placeholders, metadata: metadata) }
-        let jobs = try sanitized.map { key, value in
+        let checkpoint = try withError {
+            try model.prepareCheckpoint(
+                ModelCheckpoint(
+                    weights: placeholders, metadata: metadata, perLayerQuantization: base.perLayerQuantization))
+        }
+        var jobs: [String: ReadJob] = [:]
+        for (key, value) in checkpoint.weights {
             guard var job = sources[ObjectIdentifier(value)] else { throw LLMServiceError.needsConversion }
             job.key = key
-            return job
+            jobs[key] = job
         }
         withExtendedLifetime(keepAlive) {}
-        return jobs
+
+        var tables: [String: FileBackedEmbedding] = [:]
+        let vocabularySize = LookupTable.vocabularySize(config)
+        if jobs.values.contains(where: { LookupTable.contains($0.tensor, vocabularySize: vocabularySize) }) {
+            for (path, module) in model.namedModules() {
+                let parts = LookupTable.parts.compactMap { jobs["\(path).\($0)"] }
+                guard let module = module as? Embedding, parts.count == LookupTable.parts.count,
+                    parts.allSatisfy({ LookupTable.contains($0.tensor, vocabularySize: vocabularySize) }),
+                    let quantization = checkpoint.perLayerQuantization?.quantization(layer: path)
+                else { continue }
+                tables[path] = try withError {
+                    try FileBackedEmbedding(replacing: module, tensors: parts, quantization: quantization)
+                }
+                for part in LookupTable.parts { jobs["\(path).\(part)"] = nil }
+            }
+        }
+        return Plan(jobs: Array(jobs.values), tables: tables, quantization: checkpoint.perLayerQuantization)
+    }
+
+    /// Replaces the modules at `tables`' paths, each through its closest parent module: an update of the whole model
+    /// refuses an array whose first elements do not change.
+    static func replace(_ tables: [String: FileBackedEmbedding], in model: Module) throws {
+        let modules = Dictionary(model.namedModules(), uniquingKeysWith: { first, _ in first })
+        var updates: [String: [(String, Module)]] = [:]
+        for (path, table) in tables {
+            var parent = path.split(separator: ".")
+            repeat { parent.removeLast() } while !parent.isEmpty && modules[parent.joined(separator: ".")] == nil
+            let name = path.split(separator: ".").dropFirst(parent.count).joined(separator: ".")
+            updates[parent.joined(separator: "."), default: []].append((name, table))
+        }
+        for (path, update) in updates {
+            try (path.isEmpty ? model : modules[path])?.update(
+                modules: ModuleChildren.unflattened(update), verify: .none)
+        }
     }
 
     /// `model.layers.3.mlp.up_proj.weight` evaluates with `model.layers.3`; keys without an index by their first part.

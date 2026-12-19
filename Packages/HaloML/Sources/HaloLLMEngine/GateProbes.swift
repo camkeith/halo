@@ -215,6 +215,15 @@
         }
     }
 
+    extension ToolCallFormat {
+        /// The dialect a model's chat template teaches it. The probes parse what the template prompts, so a parser
+        /// that accepts more than one dialect does not raise a score.
+        static func prompted(in directory: URL) -> ToolCallFormat? {
+            (try? String(contentsOf: directory.appending(path: "chat_template.jinja"), encoding: .utf8))
+                .flatMap(inferred(fromChatTemplate:))
+        }
+    }
+
     /// The Ask probe: up to 4 model steps per task, native tool calls parsed by mlx-swift-lm's parser for the model's
     /// dialect, strict schema validation, the mock world answering valid calls and an error answering invalid ones.
     struct AskProbe: Sendable {

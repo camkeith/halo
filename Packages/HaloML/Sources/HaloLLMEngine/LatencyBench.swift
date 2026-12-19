@@ -78,20 +78,21 @@
             func value(_ flag: String) -> String? {
                 arguments.firstIndex(of: flag).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
             }
-            guard let id = value(flag), let spec = ModelRegistry.languageModels.first(where: { $0.id == id }),
-                let memory = tierMemory[id], let repeats = value("-HaloGateRepeats").flatMap(Int.init), repeats > 0,
+            guard let id = value(flag), let spec = GateRunner.specs(arguments)?.first(where: { $0.id == id }),
+                let repeats = value("-HaloGateRepeats").flatMap(Int.init), repeats > 0,
                 let fixtures = value("-HaloGateFixtures"), fixtures.hasPrefix("/")
             else {
                 note(
                     "usage: \(flag) <model id> -HaloGateRepeats <n> -HaloGateFixtures <absolute path> "
-                        + "[-HaloGateModels <root>]; models: \(ModelRegistry.languageModels.map(\.id))")
+                        + "[-HaloGateModels <root>] [-HaloGateSpec <file>]; "
+                        + "models: \(ModelRegistry.languageModels.map(\.id))")
                 return 2
             }
             guard GateRunner.optimized else {
                 note("refused: this binary was built without optimization")
                 return 2
             }
-            MemoryPolicy.apply(memoryBytes: memory * HardwareModelTiers.gibibyte)
+            MemoryPolicy.apply(memoryBytes: (tierMemory[id] ?? 48) * HardwareModelTiers.gibibyte)
             let root =
                 value("-HaloGateModels").map { URL(fileURLWithPath: $0, isDirectory: true) }
                 ?? ModelStoreLocation.defaultRoot()
@@ -120,11 +121,9 @@
             let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
             let tokenizer = try await TokenizerBridge.load(from: directory)
             let chats = try prompts.map { try chat(tokens: $0.tokens, fixtures.notesDevice.transcript, tokenizer) }
-            let config = try Data(contentsOf: directory.appending(path: "config.json"))
-            let modelType = try JSONDecoder.json5().decode(BaseConfiguration.self, from: config).modelType
             let probe = AskProbe(
                 toolbox: fixtures.toolbox, world: fixtures.world,
-                format: ToolCallFormat.infer(from: modelType, configData: config) ?? .json)
+                format: ToolCallFormat.prompted(in: directory) ?? .json)
             guard let task = fixtures.askDevice.tasks.first(where: { $0.id == askTask }) else {
                 throw GateFixtureError.unreadable("ask-device.json")
             }

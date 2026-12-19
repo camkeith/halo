@@ -102,11 +102,18 @@ else:
             objects.mkdir(parents=True, exist_ok=True)
             for stem in ["allocator", "scheduler"]:
                 sources = [str(p).replace(" ", "\\ ") for p in (core / "mlx").rglob(stem + ".*") if p.is_file()]
+                # Like Xcode 27, hash the object names of sources that share a base name.
+                name = stem + "-" + "a" * 32 if target == "Cmlx-t.build" and stem == "allocator" else stem
                 if not Path("warm").exists():
-                    (objects / (stem + ".d")).write_text("dependencies: " + " ".join(sources))
-                    (objects / (stem + ".o")).write_bytes(stem.encode())
-            if Path("reset-in-build").exists():
-                subprocess.run(["git", "-C", core, "restore", "."], check=True)
+                    (objects / (name + ".d")).write_text("dependencies: " + " ".join(sources))
+                    (objects / (name + ".o")).write_bytes(stem.encode())
+                    if name != stem:
+                        (objects / (stem + "-" + "b" * 32 + ".d")).write_text("dependencies: /other/allocator.h")
+                        (objects / (stem + "-" + "b" * 32 + ".o")).write_bytes(b"other")
+            if Path("fail-in-build").exists():
+                sys.exit(65)
+            if Path("edit-in-build").exists():
+                (core / "mlx/scheduler.h").write_text("edited\n")
         finally:
             Path("active").unlink()
 '''
@@ -148,7 +155,7 @@ class GuardedBuild(unittest.TestCase):
         scripts = self.root / "Scripts"
         scripts.mkdir()
         shutil.copy(ROOT / "Scripts/prepare-mlx-build.py", scripts)
-        shutil.copy(ROOT / "Scripts/mlx_backport.py", scripts)
+        shutil.copy(ROOT / "Scripts/mlx_sources.py", scripts)
         signer = scripts / "dev-signing.sh"
         write_file(signer, '#!/bin/sh\necho "${FIXTURE_SIGNER-fixture-signer}"\n')
         signer.chmod(0o755)
@@ -161,16 +168,9 @@ class GuardedBuild(unittest.TestCase):
         core = self.root / "upstream/core"
         repository(core)
         for name in FILES:
-            write_file(core / name, "before\n")
+            write_file(core / name, "pinned\n")
         core_head = commit(core)
-        before = {name: sha(core / name) for name in FILES}
-        for name in FILES:
-            (core / name).write_text("after\n")
-        after = {name: sha(core / name) for name in FILES}
-        folder = scripts / "patches/mlx-0.31.4"
-        patch = folder / "paired.patch"
-        write_file(patch, git(core, "diff") + "\n")
-        git(core, "restore", ".")
+        files = {name: sha(core / name) for name in FILES}
         pins = {}
         for name in ["mlx-swift", "mlx-swift-lm", "fluidaudio"]:
             repo = self.root / "upstream" / name
@@ -180,12 +180,12 @@ class GuardedBuild(unittest.TestCase):
                 git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(core), "Source/Cmlx/mlx")
             pins[name] = commit(repo)
         write_file(self.lock, json.dumps({"pins": [{"identity": k, "state": {"revision": v}} for k, v in pins.items()]}))
-        write_file(folder / "provenance.json", json.dumps(
-            {"pins": pins, "core": core_head, "patch": sha(patch), "before": before, "after": after}))
+        self.manifest = scripts / "mlx-sources.json"
+        write_file(self.manifest, json.dumps({"pins": pins, "core": core_head, "files": files}))
         git(self.root, "init", "-q")
         git(self.root, "config", "user.email", "test@example.invalid")
         git(self.root, "config", "user.name", "Fixture")
-        git(self.root, "add", "Scripts/prepare-mlx-build.py", "Scripts/mlx_backport.py", "Scripts/patches")
+        git(self.root, "add", "Scripts/prepare-mlx-build.py", "Scripts/mlx_sources.py", "Scripts/mlx-sources.json")
         git(self.root, "commit", "-qm", "pin build inputs")
         self.original_lock = sha(self.lock)
 
@@ -193,6 +193,7 @@ class GuardedBuild(unittest.TestCase):
         result = subprocess.run(["make", *args], cwd=self.root, env=env or self.env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(result.returncode == 0, success, result.stdout)
+        self.assertNotIn("Traceback", result.stdout)
         self.assertEqual(sha(self.lock), self.original_lock)
         self.assertEqual(self.ordinary.read_text(), "ordinary cache")
         return result.stdout
@@ -206,7 +207,7 @@ class GuardedBuild(unittest.TestCase):
         info = json.loads((derived / "mlx-Debug-build.json").read_text())
         stage = Path(info["source"])
         core = stage / "checkouts/mlx-swift/Source/Cmlx/mlx"
-        self.assertEqual((core / FILES[0]).read_text(), "after\n")
+        self.assertEqual((core / FILES[0]).read_text(), "pinned\n")
         self.assertEqual((derived / "signer-Debug").read_text(), "fixture-signer\n")
         services = derived / "Build/Products/Debug/Halo.app/Contents/XPCServices"
         plugin = derived / "Build/Products/Debug/Halo.app/Contents/PlugIns/HaloAppTests.xctest"
@@ -231,16 +232,19 @@ class GuardedBuild(unittest.TestCase):
         (self.root / "warm").touch()
         self.command("test-tsan")
         self.assertTrue((self.root / "build/TestTSan.xcresult").exists())
-        (core / FILES[0]).write_text("before\n")
+        (core / FILES[0]).write_text("edited\n")
         self.command("build", success=False)
-        (core / FILES[0]).write_text("after\n")
+        (core / FILES[0]).write_text("pinned\n")
         (core / "extra-file").touch()
         self.command("build", success=False)
         (core / "extra-file").unlink()
         self.command("build", "BUILD_SETTINGS=-clonedSourcePackagesDirPath .spm", success=False)
         self.command("build", "XCODEBUILD_FLAGS=-clonedSourcePackagesDirPath .spm", success=False)
         self.command("build", "BUILD_SETTINGS=-skipPackageUpdates=NO", success=False)
-        (self.root / "reset-in-build").touch()
+        (self.root / "fail-in-build").touch()
+        self.assertIn("exit status 65", self.command("build", success=False))
+        (self.root / "fail-in-build").unlink()
+        (self.root / "edit-in-build").touch()
         self.command("build", success=False)
 
     def build_with_bench_artifact(self):
@@ -375,16 +379,13 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
         self.assertEqual(len(log.read_text().splitlines()), 1)
         git(wrapper, "reset", "--hard", "HEAD~1")
         target = core / FILES[0]
-        target.write_text("after\n")
+        target.write_text("edited\n")
         self.command("build", success=False)
         self.assertEqual(len(log.read_text().splitlines()), 1)
-        target.write_text("before\n")
+        target.write_text("pinned\n")
         self.command("build")
         self.assertEqual(len(log.read_text().splitlines()), 2)
         shutil.rmtree(packages / "checkouts/mlx-swift-lm")
-        self.command("build", success=False)
-        # Simulate interruption after git apply but before publishing the verification marker.
-        (packages.parent / "prepared").rename(packages.parent / "patching")
         self.command("build", success=False)
         self.assertEqual(len(log.read_text().splitlines()), 2)
 
@@ -541,12 +542,7 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
         (self.root / "warm").touch()
         self.assertIn("unexpected checkout", self.command(*archive, success=False))
         self.assertFalse(receipt.exists())
-        patch = self.root / "Scripts/patches/mlx-0.31.4/paired.patch"
-        patch.write_bytes(patch.read_bytes() + b"\n")
-        manifest = patch.with_name("provenance.json")
-        data = json.loads(manifest.read_bytes())
-        data["patch"] = sha(patch)
-        manifest.write_text(json.dumps(data))
+        self.manifest.write_bytes(self.manifest.read_bytes() + b"\n")
         self.assertIn("MLX build input differs from the requested commit", self.command(*archive, success=False))
 
     def test_hosted_build_for_testing_keeps_manual_ad_hoc_signing(self):
@@ -605,7 +601,7 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
                 self.command(*command, env=xcode27)
                 self.assertEqual(json.loads(receipt.read_text()), updated)
 
-                (objects / "Cmlx-t.build/Objects-normal/arm64/allocator.d").unlink()
+                (objects / "Cmlx-t.build/Objects-normal/arm64" / ("allocator-" + "a" * 32 + ".d")).unlink()
                 self.assertTrue((objects / "Cmlx.build/Objects-normal/arm64/allocator.d").is_file())
                 message = self.command(*command, env=xcode27, success=False)
                 self.assertIn("missing Cmlx compiler evidence for allocator", message)

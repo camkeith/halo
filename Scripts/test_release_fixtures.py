@@ -1187,17 +1187,16 @@ class OfflinePreflightTests(unittest.TestCase):
         for module in ("preflight", "inputs", "lanes", "appcast", "plan"):
             name = f"release_{module}.py"
             shutil.copyfile(ROOT / "Scripts" / name, scripts / name)
-        for name in ("mlx_backport.py", "prepare-mlx-build.py"):
+        for name in ("mlx_sources.py", "mlx-sources.json", "prepare-mlx-build.py"):
             shutil.copyfile(ROOT / "Scripts" / name, scripts / name)
-        shutil.copytree(ROOT / "Scripts/patches/mlx-0.31.4", scripts / "patches/mlx-0.31.4")
         lock = checkout / LOCK
         lock.parent.mkdir(parents=True)
         reviewed = b'{"pins": []}\n'
         lock.write_bytes(reviewed)
         git = ["/usr/bin/git", "-c", "core.hooksPath=/dev/null"]
         subprocess.run([*git, "init", "--quiet"], cwd=checkout, check=True)
-        subprocess.run([*git, "add", "--", LOCK, "Scripts/mlx_backport.py", "Scripts/prepare-mlx-build.py",
-                        "Scripts/patches"], cwd=checkout, check=True)
+        subprocess.run([*git, "add", "--", LOCK, "Scripts/mlx_sources.py", "Scripts/mlx-sources.json",
+                        "Scripts/prepare-mlx-build.py"], cwd=checkout, check=True)
         subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                         "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "pin"], cwd=checkout, check=True)
         commit = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
@@ -2578,8 +2577,8 @@ class ReleaseInputTests(unittest.TestCase):
                 patch.object(offline, "compiler_inputs", return_value=lock), \
                 patch.object(offline, "stage_cache"), patch.object(offline, "verify_cache"), \
                 patch.object(offline, "toolchain", return_value={"xcode": "fixture", "metal": "fixture"}), \
-                patch("mlx_backport.check_sources", return_value=False), patch("mlx_backport.apply_backport"), \
-                patch("mlx_backport.build_receipt", return_value={"verified": True}), \
+                patch("mlx_sources.check_sources"), \
+                patch("mlx_sources.build_receipt", return_value={"verified": True}), \
                 patch.object(offline, "stage_source", side_effect=stage_source), \
                 patch.object(offline, "output", side_effect=show_settings), \
                 patch.object(offline, "inspect_lane", return_value=(metadata, {}, {})), \

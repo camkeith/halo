@@ -1,0 +1,17 @@
+{
+  "upstream": "https://github.com/ml-explore/mlx",
+  "requiredFixes": [
+    "a3a610bb890ef3ebabbce8dd019328517ec5bc98",
+    "1fd565f699df298424892001a14b069ae15b11c3"
+  ],
+  "pins": {
+    "mlx-swift": "4838dd67987ffb10bfa75005cdf5f8766171d3e8",
+    "mlx-swift-lm": "3e0795833ee882be42b8291e979a27e868f7ab9a"
+  },
+  "core": "cfc675e9e59cb6ee29a647cf8fe87ef844eff879",
+  "files": {
+    "mlx/scheduler.h": "e6577a7ce2abd93a3c2690c850b9593e2a412dc70c12b5bb66987f83dc65ecea",
+    "mlx/backend/metal/allocator.h": "65b3621e6fa7c14f4652c46f23287955f17097a00c39c4713c97aa4bac1539ef",
+    "mlx/backend/metal/allocator.cpp": "a4311f65b4568d2a5fee40fd4943c47900cc988091e54f76a9188e72a05767da"
+  }
+}

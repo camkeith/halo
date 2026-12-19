@@ -14,7 +14,8 @@ public struct EngineVersion: Codable, Hashable, Sendable {
         self.swiftJinja = swiftJinja
     }
 
-    /// The exact pins in `Packages/HaloML/Package.swift`.
+    /// The exact pins in `Packages/HaloML/Package.swift`: a release, or the commit of a revision pin.
     public static let current = EngineVersion(
-        mlxSwift: "0.31.4", mlxSwiftLM: "3.31.4", swiftTransformers: "1.4.0", swiftJinja: "3.2.1")
+        mlxSwift: "0.33.1", mlxSwiftLM: "3e0795833ee882be42b8291e979a27e868f7ab9a",
+        swiftTransformers: "1.4.0", swiftJinja: "3.3.0")
 }

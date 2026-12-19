@@ -30,7 +30,7 @@ public struct LLMMessage: Codable, Hashable, Sendable {
     }
 }
 
-/// A generation request. It has no schema field: constrained decoding is not in mlx-swift-lm 3.31.4, so a caller
+/// A generation request. It has no schema field: Halo does not use mlx-swift-lm's constrained decoding, so a caller
 /// that needs JSON validates the text after generation (D3). Thinking is always off for Qwen renders.
 public struct LLMRequest: Codable, Hashable, Sendable {
     public var id: UUID

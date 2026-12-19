@@ -54,10 +54,10 @@ extension MachineInfo {
 }
 
 extension MLXMemoryHooks {
-    /// MLX's allocator.
+    /// MLX's allocator. Mapped lookup tables count as MLX memory but not as Halo's.
     public static let mlx = MLXMemoryHooks(
         clearCache: { Memory.clearCache() }, resetPeak: { Memory.peakMemory = 0 },
-        peakBytes: { Int64(Memory.peakMemory) })
+        peakBytes: { Int64(Memory.peakMemory - MappedRows.mappedBytes.load(ordering: .relaxed)) })
 }
 
 extension ModelManager {

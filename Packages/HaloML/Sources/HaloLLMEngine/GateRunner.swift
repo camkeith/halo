@@ -9,13 +9,15 @@
     /// path> -HaloGateOut <file> -HaloGateBuild <build settings>` (the store root defaults to Halo's store). For every installed tier default it computes the
     /// geometry, loads the model with the production loader, runs the quick check, the speed check (optimized builds
     /// only) and the Ask and notes probes, and writes the catalog after each model. Entries of tier defaults that are
-    /// not installed are kept from the existing file.
+    /// not installed are kept from the existing file. `-HaloGateSpec <file>` runs the one model whose `ModelSpec` the
+    /// JSON file holds instead, to try a model before the registry pins it; never write the app's catalog that way.
     public enum GateRunner {
         struct Arguments {
             var models: URL
             var fixtures: URL
             var output: URL
             var build: String
+            var specs: [ModelSpec]
 
             init?(_ arguments: [String]) {
                 func value(_ flag: String) -> String? {
@@ -30,6 +32,8 @@
                 self.fixtures = URL(fileURLWithPath: fixtures, isDirectory: true)
                 self.output = URL(fileURLWithPath: output)
                 self.build = build
+                guard let specs = GateRunner.specs(arguments) else { return nil }
+                self.specs = specs
             }
         }
 
@@ -67,6 +71,15 @@
             ModelRegistry.qwen36_35BA3B.id: "Qwen3.6-35B-A3B",
         ]
 
+        /// The tier defaults, or the one model of `-HaloGateSpec`; nil when that file does not hold a `ModelSpec`.
+        static func specs(_ arguments: [String]) -> [ModelSpec]? {
+            guard let index = arguments.firstIndex(of: "-HaloGateSpec") else { return ModelRegistry.languageModels }
+            guard index + 1 < arguments.count, let data = FileManager.default.contents(atPath: arguments[index + 1]),
+                let spec = try? JSONDecoder().decode(ModelSpec.self, from: data)
+            else { return nil }
+            return [spec]
+        }
+
         /// Whether this binary was built with Swift optimization; a build string claiming `-O` must match it.
         static var optimized: Bool { !_isDebugAssertConfiguration() }
 
@@ -84,7 +97,7 @@
             if arguments.contains(LatencyBench.flag) { return await LatencyBench.run(arguments) }
             guard let arguments = Arguments(arguments) else {
                 print(
-                    "gate usage: -HaloGateCatalog [-HaloGateModels <root>] -HaloGateFixtures <absolute path> "
+                    "gate usage: -HaloGateCatalog [-HaloGateModels <root>] [-HaloGateSpec <file>] -HaloGateFixtures <absolute path> "
                         + "-HaloGateOut <file> -HaloGateBuild <settings>")
                 return 2
             }
@@ -102,7 +115,7 @@
                 catalog.promptVersion = ModelCatalog.currentPromptVersion
                 catalog.gateVersion = ModelCatalog.currentGateVersion
                 catalog.selectionRule = ModelCatalog.selectionRuleText
-                let installed = ModelRegistry.languageModels.filter { spec in
+                let installed = arguments.specs.filter { spec in
                     FileManager.default.fileExists(
                         atPath: ModelStoreLocation.installDirectory(for: spec, root: arguments.models)
                             .appending(path: "config.json").path(percentEncoded: false))
@@ -121,8 +134,7 @@
                 print("gate wrote geometry")
                 for entry in fresh {
                     let spec = entry.spec
-                    let results = try await gate(
-                        spec, fixtures: fixtures, arguments: arguments, modelType: entry.modelType)
+                    let results = try await gate(spec, fixtures: fixtures, arguments: arguments)
                     upsert(entry.with(results: results), into: &catalog)
                     try catalog.encoded().write(to: arguments.output, options: .atomic)
                     print("gate wrote model=\(spec.id)")
@@ -174,10 +186,9 @@
 
         /// Gates one model: load, quick check, speed check (optimized builds) and the probes, as its lab results.
         static func gate(
-            _ spec: ModelSpec, fixtures: Fixtures, arguments: Arguments, modelType: String
+            _ spec: ModelSpec, fixtures: Fixtures, arguments: Arguments
         ) async throws -> [LabResult] {
             let directory = ModelStoreLocation.installDirectory(for: spec, root: arguments.models)
-            let configData = try Data(contentsOf: directory.appending(path: "config.json"))
             let suite = "io.github.camkeith.halo.gate.\(UUID().uuidString)"
             defer { UserDefaults().removePersistentDomain(forName: suite) }
             let manager = ModelManager.production(
@@ -198,7 +209,7 @@
                 )
             }
 
-            let format = ToolCallFormat.infer(from: modelType, configData: configData) ?? .json
+            let format = ToolCallFormat.prompted(in: directory) ?? .json
             let probe = AskProbe(toolbox: fixtures.toolbox, world: fixtures.world, format: format)
             let ask = turn(manager, role: .agent)
             let askDevice = try await probe.run(fixtures.askDevice.tasks, turn: ask)
@@ -318,13 +329,14 @@
             let base = try JSONDecoder.json5().decode(BaseConfiguration.self, from: configData)
             let model = try await LLMTypeRegistry.shared.createModel(
                 configuration: configData, modelType: base.modelType)
-            let jobs = try HaloLoader(options: .background).plan(model: model, spec: spec, directory: directory)
+            let plan = try HaloLoader(options: .background).plan(
+                model: model, base: base, config: configData, spec: spec, directory: directory)
             let decoder = JSONDecoder.json5()
             let text =
                 try (try? decoder.decode(Config.self, from: configData))?.textConfig
                 ?? decoder.decode(Text.self, from: configData)
             return geometry(
-                text: text, tensors: jobs.map { ($0.key, $0.tensor.byteCount) },
+                text: text, tensors: plan.jobs.map { ($0.key, $0.tensor.byteCount) },
                 checkpointBytes: spec.files.filter { $0.path.hasSuffix(".safetensors") }.reduce(0) { $0 + $1.size },
                 kvBytesPerToken: KVGeometry.bytesPerToken(configData))
         }
