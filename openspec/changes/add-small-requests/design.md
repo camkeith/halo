@@ -29,7 +29,7 @@ A dictation is one sighting of a suggestion, and one in Trash or deleted is none
 
 The plus button sits first in the note's toolbar and Insert… is in the Edit menu. Both open one popover with a search field, a kind filter, the rows and Choose Image or PDF….
 
-Before anything is typed, it lists up to five items that share words with the note's title, then recent ones. Typing searches the library's full text. Up, Down, Return and Escape work from the field.
+Before anything is typed, it lists up to five items that share words with the note's title, then recent ones. Typing searches the library's full text. Up, Down, Return and Escape work from the field. New rows select the first one, the best match, unless the arrow keys chose another since that search was typed. A Return pressed before the rows arrive waits for them and inserts that row; more typing takes it back, so no row of an earlier search is ever inserted. While an input method is composing, the keys belong to it.
 
 A note inserts `[[Title]]` when that reads back as one link to exactly that title. Titles are unrestricted, and an imported note keeps its file's name, so a title with brackets, `|`, `#` or a `.md` ending, an empty one, or one another note also holds inserts `[Title](halo://note/<id>)` with the title escaped. That link opens the right note and survives a rename, and it is not listed as a backlink. A meeting inserts `[Title](halo://meeting/<id>)`. A dictation inserts its words. A file becomes the same encrypted attachment a paste makes. Each insert is one Undo. A meeting's title can come from an invitation, so it keeps the mark for text from outside Halo.
 

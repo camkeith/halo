@@ -1,3 +1,4 @@
+import AppKit
 import HaloCore
 import HaloNotes
 import Observation
@@ -100,13 +101,25 @@ public enum InsertFilter: String, CaseIterable, Sendable {
     }
 }
 
-/// The picker's state: what was typed, the rows and the row the arrow keys chose. The App reads the library.
+/// The picker's state: what was typed, the rows and the row the arrow keys chose. The App reads the library. The rows
+/// can still answer an earlier search, so Return goes through `choose`.
 @MainActor @Observable public final class InsertPickerModel {
-    public var query = ""
-    public var filter: InsertFilter = .all
+    /// What the rows answer.
+    struct Read: Equatable {
+        var query: String
+        var filter: InsertFilter
+    }
+
+    public var query = "" { didSet { if query != oldValue { searchChanged() } } }
+    public var filter: InsertFilter = .all { didSet { if filter != oldValue { searchChanged() } } }
     public private(set) var sections: [InsertSection] = []
     public private(set) var selectedID: String?
     public private(set) var hasLoaded = false
+    @ObservationIgnored private var shown: Read?
+    /// The arrow keys moved since this search was typed.
+    @ObservationIgnored private var moved = false
+    /// A Return that came before its search's rows.
+    @ObservationIgnored private var waiting: (@MainActor (InsertItem) -> Void)?
     @ObservationIgnored private let load: @MainActor (_ query: String, Set<InsertItem.Kind>) async -> [InsertSection]
 
     public init(load: @escaping @MainActor (_ query: String, Set<InsertItem.Kind>) async -> [InsertSection]) {
@@ -115,19 +128,43 @@ public enum InsertFilter: String, CaseIterable, Sendable {
 
     public var rows: [InsertItem] { sections.flatMap(\.items) }
     public var selected: InsertItem? { rows.first { $0.id == selectedID } }
+    var read: Read { Read(query: query.trimmingCharacters(in: .whitespacesAndNewlines), filter: filter) }
 
-    /// Reads the rows for the query and filter; a newer read cancels this one.
+    /// Reads the rows for the query and filter; a newer read cancels this one. The first row is selected, unless the
+    /// arrow keys chose one that is still there since this search was typed.
     public func reload() async {
-        let found = await load(query.trimmingCharacters(in: .whitespacesAndNewlines), filter.kinds)
-        guard !Task.isCancelled else { return }
+        let read = self.read
+        let found = await load(read.query, read.filter.kinds)
+        guard !Task.isCancelled, read == self.read else { return }
         sections = found.filter { !$0.items.isEmpty }
-        if selected == nil { selectedID = rows.first?.id }
+        shown = read
         hasLoaded = true
+        let insert = waiting
+        waiting = nil
+        // A Return that meant a chosen row inserts no other one.
+        let isGone = moved && selected == nil
+        if !moved || isGone { selectedID = rows.first?.id }
+        if !isGone, let selected { insert?(selected) }
+    }
+
+    private func searchChanged() {
+        moved = false
+        waiting = nil
+    }
+
+    /// Return: inserts the selected row, once the rows answer what is typed. More typing takes the Return back.
+    func choose(_ insert: @escaping @MainActor (InsertItem) -> Void) {
+        guard shown == read else {
+            waiting = insert
+            return
+        }
+        if let selected { insert(selected) }
     }
 
     public func moveSelection(by delta: Int) {
         let rows = self.rows
         guard !rows.isEmpty else { return }
+        moved = true
         let index = rows.firstIndex { $0.id == selectedID } ?? (delta > 0 ? -1 : rows.count)
         selectedID = rows[min(max(index + delta, 0), rows.count - 1)].id
     }
@@ -177,12 +214,9 @@ public struct InsertPicker: View {
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .focused($fieldFocused)
                 .accessibilityLabel(Self.prompt)
-                .onKeyPress(.upArrow) { move(-1) }
-                .onKeyPress(.downArrow) { move(1) }
-                .onKeyPress(.return) {
-                    if let item = model.selected { insert(item) }
-                    return .handled
-                }
+                .onKeyPress(.upArrow) { act { model.moveSelection(by: -1) } }
+                .onKeyPress(.downArrow) { act { model.moveSelection(by: 1) } }
+                .onKeyPress(.return) { act { model.choose(insert) } }
             }
             .padding(HaloTokens.Spacing.md)
             Picker("Kind", selection: $model.filter) {
@@ -202,18 +236,13 @@ public struct InsertPicker: View {
         .frame(width: Self.width)
         .background(HaloTokens.Color.surface.color)
         .onAppear { fieldFocused = true }
-        .task(id: Read(query: model.query, filter: model.filter)) {
+        .task(id: model.read) {
             if model.hasLoaded { try? await Task.sleep(for: .milliseconds(120)) }
             guard !Task.isCancelled else { return }
             await model.reload()
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Self.title)
-    }
-
-    private struct Read: Equatable {
-        var query: String
-        var filter: InsertFilter
     }
 
     @ViewBuilder private var list: some View {
@@ -249,8 +278,10 @@ public struct InsertPicker: View {
         }
     }
 
-    private func move(_ delta: Int) -> KeyPress.Result {
-        model.moveSelection(by: delta)
+    /// Runs a key's action, except while an input method is composing: then the key belongs to it.
+    private func act(_ action: () -> Void) -> KeyPress.Result {
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.hasMarkedText() { return .ignored }
+        action()
         return .handled
     }
 }

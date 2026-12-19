@@ -48,4 +48,48 @@ import Testing
         #expect(asked.last?.1 == [.meeting])
         #expect(model.selected?.itemID == "new")
     }
+
+    /// A row of the last search that also answers this one is not selected for that: the first row is the best match.
+    @Test func aNewSearchSelectsItsBestRowUnlessThePersonMoved() async {
+        let model = InsertPickerModel { query, _ in
+            let rows = (query.isEmpty ? [] : ["budget"]) + ["recent", "older"]
+            return [InsertSection(title: "Results", items: rows.map { Self.item($0) })]
+        }
+        await model.reload()
+        #expect(model.selected?.itemID == "recent")
+        model.query = "bud"
+        await model.reload()
+        #expect(model.selected?.itemID == "budget")
+        // Moved while this search's rows were loading, and once more before they were read again.
+        model.query = "budg"
+        model.moveSelection(by: 1)
+        await model.reload()
+        #expect(model.selected?.itemID == "recent")
+        model.query = "budge"
+        await model.reload()
+        #expect(model.selected?.itemID == "budget")
+    }
+
+    @Test func aReturnIsDroppedWithMoreTypingOrWhenItsRowIsGone() async {
+        let model = InsertPickerModel { query, _ in
+            [InsertSection(title: "Results", items: (query.isEmpty ? ["a", "b"] : ["c"]).map { Self.item($0) })]
+        }
+        var inserted: [String] = []
+        await model.reload()
+        model.query = "c"
+        model.choose { inserted.append($0.itemID) }
+        model.query = ""
+        model.query = "c"
+        await model.reload()
+        #expect(inserted.isEmpty)
+
+        model.query = ""
+        await model.reload()
+        model.query = "c"
+        model.moveSelection(by: 1)
+        model.choose { inserted.append($0.itemID) }
+        await model.reload()
+        #expect(inserted.isEmpty)
+        #expect(model.selected?.itemID == "c")
+    }
 }

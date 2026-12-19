@@ -40,6 +40,13 @@ A note's toolbar SHALL have a plus button that opens a picker of notes, meetings
 - **WHEN** the owner presses the plus button, types part of a meeting's title and presses Return
 - **THEN** the note holds a link with the meeting's title, and following it opens the meeting
 
+### Requirement: Return inserts a row for what is typed
+In the insert picker, Return SHALL insert only a row that answers the typed words and the chosen kind. Before those rows arrive it SHALL wait for them, and more typing SHALL cancel it. It SHALL do nothing while an input method is composing.
+
+#### Scenario: A fast Return
+- **WHEN** the owner types a title and presses Return before the new results are in
+- **THEN** nothing from the earlier rows is inserted, and the best match for the title is inserted when it arrives
+
 ### Requirement: An inserted note link is safe
 A link inserted for a note SHALL open that note, whatever characters its title holds, and SHALL NOT end early. It SHALL carry the mark for text from outside Halo when the note was imported, holds such text, or cannot be read.
 

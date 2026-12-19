@@ -46,3 +46,4 @@
 ## 7. Review round 1
 
 - [x] 7.1 Keep a word and its given spellings when the owner adds, renames to, imports or calibrates one Halo had only learned (`DictionaryPaneTests`, `WordCalibrationSessionTests`, `VocabularyImportTests`).
+- [x] 7.2 Return in the insert picker waits for the typed search's rows, and leaves composing to the input method (`InsertPickerKeyTests`, `InsertPickerTests`).
