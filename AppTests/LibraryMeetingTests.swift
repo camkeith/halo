@@ -705,9 +705,9 @@ import Testing
         }
     }
 
-    /// The tallest scroll view in the window: the page's, not the sidebar's.
+    /// The widest scroll view in the window: the page's, not the sidebar's, which can be the taller one.
     private static func meetingScrollView(in view: NSView?) -> NSScrollView? {
-        scrollViews(in: view).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+        scrollViews(in: view).max { ($0.documentView?.frame.width ?? 0) < ($1.documentView?.frame.width ?? 0) }
     }
 
     private static func scrollViews(in view: NSView?) -> [NSScrollView] {
