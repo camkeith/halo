@@ -48,7 +48,8 @@ import Testing
             self.recording = recording
             summarizer = MeetingSummarizer(
                 .init(
-                    store: temporary.store, service: service, model: { [unowned self] in model },
+                    // A summary that still waits when its test ends finds no model and stops.
+                    store: temporary.store, service: service, model: { [weak self] in self?.model ?? .missing },
                     isRecording: { recording.on }, settings: settings, now: { MeetingSummarizerTests.date },
                     sleep: { [weak self] duration in
                         await self?.paused(duration)

@@ -457,7 +457,11 @@ private final class FakeLanguageModelService: LanguageModelService {
         facts.memoryBytes = 48 * HardwareModelTiers.gibibyte
         facts.budgetBytes = coordinator.budgetBytes
         facts.catalog = catalog
-        facts.pick = coordinator.pick
+        // `coordinator.pick` counts with the chip of the Mac that runs the test, and a slow one gets a smaller model.
+        facts.pick = CatalogRanking.mainModel(
+            catalog: catalog, memoryBytes: 48 * HardwareModelTiers.gibibyte, budgetBytes: coordinator.budgetBytes,
+            chip: LanguageModelCoordinator.chipProfile("Apple M4 Max"), quickChecks: coordinator.quickChecks,
+            speeds: coordinator.speeds)
         facts.tierDefaultID = coordinator.tierDefaultID
         let state = LanguageModelsViewState.make(facts.input)
         let current = try #require(state.rows.first { $0.id == Self.model36 })
