@@ -247,13 +247,10 @@ import Testing
             ("what did I say on December 20", "2025-12-20", "2025-12-21"),
             ("what did I say from March 8 to March 12", "2026-03-08", "2026-03-13"),
             ("what did I say between March 8 and March 12", "2026-03-08", "2026-03-13"),
-            ("what did I say from November 20 to January 5", "2025-11-20", "2026-01-06"),
-            ("what did I say from March 8, 2026 all the way to March 12", "2026-03-08", "2026-03-13"),
             ("what did I say starting from March 8, 2026", "2026-03-08", "2026-12-08"),
             ("what did I say from March 8, 2026 going forward", "2026-03-08", "2026-12-08"),
             ("show my March 8, 2026 dictations", "2026-03-08", "2026-03-09"),
             ("what was I up to yesterday", "2026-12-06", "2026-12-07"),
-            ("what did I say from yesterday to Wednesday", "2026-12-02", "2026-12-07"),
         ] as [(String, String?, String)])
     func anOpenTimeAloneIsReadWhole(question: String, afterDay: String?, beforeDay: String) {
         let query = parse(question)
@@ -283,9 +280,196 @@ import Testing
             let query = parse(question)
             #expect(query.range == nil && query.searchesEveryDate, "\(question)")
         }
-        for question in ["cobalt", "cobalt on March 8, 2026", "cobalt on March 8", "the 2026-03-08 cobalt invoice"] {
+        // Halo does not narrow to these dates, so it says that it looked at every date.
+        for question in ["cobalt on March 8", "cobalt in March", "the 2026-03-08 cobalt invoice", "cobalt last night"] {
+            let query = parse(question)
+            #expect(query.range == nil && query.searchesEveryDate, "\(question)")
+        }
+        for question in ["cobalt", "cobalt on March 8, 2026", "what did May say about cobalt"] {
             #expect(!parse(question).searchesEveryDate, "\(question)")
         }
+    }
+
+    /// Words beside a date change the time in more ways than Halo can list. It then looks at every date and says so,
+    /// instead of reading only the part it knows. Now is Friday, December 18.
+    @Test(arguments: [
+        // a neighbour without its own date
+        "yesterday and the day before", "last week and the week before", "this and last week", "last and this week",
+        "yesterday and two days ago", "last Monday and the Monday before",
+        // the last week, not the calendar week before this one
+        "in the last week", "over the last week", "in the last week or two", "in the last week or so",
+        "in the last week and a half", "in the last month or two", "in the last week of November",
+        // excluding, and turned round
+        "apart from yesterday", "aside from yesterday", "excluding yesterday", "without yesterday", "besides yesterday",
+        "everything but yesterday", "except for yesterday", "ignoring yesterday",
+        "no later than Monday", "not after Monday", "no earlier than Monday", "not before Monday",
+        "on or before Monday", "before or on Monday", "before and after Monday", "up to but not including Monday",
+        // a shared month, a number and a shared year
+        "on March 8 and 9", "on March 8-10", "between 8 and 12 March 2026", "between the 10th and yesterday",
+        "between 12/1 and yesterday", "in the last 7 days", "since 12/1",
+        "from March 8 to March 12, 2024", "in March and May 2025", "from December 10 to December 20",
+        "between November and January", "from yesterday to Monday",
+        // more said about a weekday
+        "on Monday the 7th", "on Monday two weeks ago", "a week ago yesterday", "the Monday before last",
+        "every Monday", "on the first Monday in December", "on Monday last week",
+        "the Friday before March 8, 2026", "the Monday before yesterday",
+        "from last Monday to last Friday", "this Friday", "on Monday (December 7)",
+        // an open time in other words
+        "from Monday to date", "from Monday to the present", "from Monday up to the present",
+        "yesterday and then on Friday",
+        "on March 8, 2026 and then yesterday", "back to Monday", "as far back as Monday",
+        "beginning Monday", "beginning on Monday", "Monday and beyond", "the week of March 8, 2026",
+        "the week ending Friday", "for the week from March 8, 2026",
+        "since the day before March 8", "everything to yesterday", "to May",  // a part that Halo has no date for
+        "last night and this morning", "over the weekend and yesterday", "Mon to Wednesday", "on Tues and Wednesday",
+        "this week last year", "a year ago today", "a month ago today", "last night", "over the weekend",
+        "two days ago", "before Monday evening",  // limits that do not meet, and three dates
+        "since Wednesday or before Monday", "since Monday or before December 1", "on Wednesday and by Monday",
+    ])
+    func wordsThatChangeTheTimeSearchEveryDate(time: String) {
+        for question in ["what did I say \(time)", "what did Ana say about the offer \(time)"] {
+            let query = parse(question, now: date(2026, 12, 18, 15))
+            #expect(query.searchesEveryDate, "\(question)")
+            #expect(query.afterDay == nil && query.beforeDay == nil, "\(question)")
+        }
+    }
+
+    /// "This Monday" is past on a Friday. "This Friday" is today, and not the Friday a week ago.
+    @Test func thisWeekdayIsReadOnceItIsOver() {
+        let friday = date(2026, 12, 18, 15)
+        for question in ["what did I say this Monday", "what did I work on this Monday"] {
+            let query = parse(question, now: friday)
+            #expect(query.afterDay == "2026-12-14" && query.beforeDay == "2026-12-15", "\(question)")
+        }
+        for question in ["what did I say this Friday", "what did I work on this Saturday"] {
+            #expect(parse(question, now: friday).searchesEveryDate, "\(question)")
+        }
+    }
+
+    @Test func aYearlessSpanAcrossTheNewYear() {
+        #expect(parse("what did I say from December 28 to January 3", now: date(2027, 1, 2)).searchesEveryDate)
+        let query = parse("what did I say from December 20 to January 5", now: date(2027, 1, 10))
+        #expect(query.afterDay == "2026-12-20" && query.beforeDay == "2027-01-06")
+    }
+
+    @Test(
+        arguments: [
+            "depuis le", "avant le", "apr\u{E8}s le", "d\u{E8}s le", "sauf le", "entre le 5 et le",
+        ])
+    func frenchWordsThatChangeTheTime(lead: String) {
+        var french = calendar
+        french.locale = Locale(identifier: "fr_FR")
+        let query = AskQueryTerms.parse("cobalt \(lead) 8 mars 2026", now: monday, calendar: french)
+        #expect(query.range == nil && query.searchesEveryDate)
+    }
+
+    /// Halo reads the whole day and does not search for the word.
+    @Test(
+        arguments: [
+            ("yesterday evening", "2026-12-06", "2026-12-07"), ("early yesterday", "2026-12-06", "2026-12-07"),
+            ("yesterday at noon", "2026-12-06", "2026-12-07"), ("at noon yesterday", "2026-12-06", "2026-12-07"),
+            ("yesterday at 3 pm", "2026-12-06", "2026-12-07"),
+            ("on Friday morning", "2026-12-04", "2026-12-05"), ("late on Friday night", "2026-12-04", "2026-12-05"),
+            ("on the evening of March 8, 2026", "2026-03-08", "2026-03-09"),
+            ("on March 8, 2026 in the afternoon", "2026-03-08", "2026-03-09"),
+            ("late last week", "2026-11-29", "2026-12-06"),
+            ("yesterday afternoon and this morning", "2026-12-06", "2026-12-08"),
+        ])
+    func aTimeOfDayReadsTheWholeDay(time: String, afterDay: String, beforeDay: String) {
+        let query = parse("what did I say \(time)")
+        #expect(query.dateOnly)
+        #expect(query.afterDay == afterDay && query.beforeDay == beforeDay)
+        if !time.contains("this") {
+            let offer = parse("what did Ana say \(time) about the offer")
+            #expect(offer.terms.map(\.text) == ["ana", "offer"])
+            #expect(offer.afterDay == afterDay && offer.beforeDay == beforeDay)
+        }
+    }
+
+    /// Words of the topic, also ones that can name a time, do not touch the date.
+    @Test(arguments: [
+        "what did I say about the launch date yesterday",
+        "what did Ana say yesterday about next week",
+        "what did Ana say yesterday about the weekend",
+        "what did we say about the 2 offers yesterday",
+        "what was the last thing I said yesterday",
+        "what did I not finish yesterday",
+        "the next steps from yesterday",
+        "my notes and dictations from yesterday",
+        "what did I say and do yesterday",
+        "and yesterday?",
+        "summarize yesterday and list the action items",
+        "who did I talk to yesterday",
+        "who did I get back to yesterday",
+        "who did I send it to yesterday",
+        "what was I up to yesterday",
+        "what did I say about this yesterday",
+        "what came up in yesterday's call",
+        "what did May say yesterday",
+        "what did Ana say about leaving the flat yesterday",
+        "how was my day yesterday", "what did I plan yesterday for the weekend",
+        "what did Jon promise yesterday for the next two weeks",
+        "what did I do all day yesterday",
+        "what did I do first yesterday",
+        "why did Jon say no yesterday",
+        "did I book the two day trip yesterday",
+        "what did Ana say yesterday about the March 8 invoice",
+        "what did Ana say about the March 8 invoice yesterday",
+        "what did Jon say about the Christmas party yesterday",
+        "what did we pay for the 3 tickets yesterday",
+        "did I skip lunch yesterday",
+        "which night shift did Jon take yesterday",
+        "what happened yesterday after the call",
+        "what did Ana ask for yesterday before lunch",
+        "what is the date of the launch Ana named yesterday",
+        "what did I say about the month end report yesterday",
+        "what did we discuss yesterday for two hours",
+        "did Ana mention the year end bonus yesterday",
+        "what else did I say besides the offer yesterday",
+        "what did I order without a receipt yesterday",
+        "what did I note down around noon yesterday",
+        "how many days off did I ask for yesterday",
+    ])
+    func everydayQuestionsKeepTheirDay(question: String) {
+        let query = parse(question)
+        #expect(query.afterDay == "2026-12-06" && query.beforeDay == "2026-12-07")
+        #expect(!query.searchesEveryDate)
+    }
+
+    @Test(arguments: [
+        ("what did Ana say at lunch on Friday", "2026-12-04", "2026-12-05"),
+        ("what are the open points from Friday's meeting", "2026-12-04", "2026-12-05"),
+        ("what did I say about my day on Friday", "2026-12-04", "2026-12-05"),
+        ("what did I not say on Friday", "2026-12-04", "2026-12-05"),
+        ("what did we say about Easter last week", "2026-11-29", "2026-12-06"),
+        ("how was my week last week", "2026-11-29", "2026-12-06"),
+        ("did I mention the dentist last week", "2026-11-29", "2026-12-06"),
+        ("which two books did Jon recommend last month", "2026-11-01", "2026-12-01"),
+        ("what did I promise Jon last month", "2026-11-01", "2026-12-01"),
+        ("what have I said so far this week", "2026-12-06", "2026-12-08"),
+        ("what is left to do from today", "2026-12-07", "2026-12-08"),
+        ("what did Ana say on March 8, 2026 about the next two weeks", "2026-03-08", "2026-03-09"),
+    ])
+    func everydayQuestionsKeepTheirTime(question: String, afterDay: String, beforeDay: String) {
+        let query = parse(question)
+        #expect(query.afterDay == afterDay && query.beforeDay == beforeDay)
+        #expect(!query.searchesEveryDate)
+    }
+
+    @Test func aTopicThatNamesATimeIsStillSearched() {
+        #expect(parse("what should I not do?").isEmpty)
+        #expect(parse("what have I said so far this week").dateOnly)
+        #expect(parse("what did I say about the weekend").terms.map(\.text) == ["weekend"])
+        #expect(parse("what did I say yesterday about the weekend").terms.map(\.text) == ["weekend"])
+    }
+
+    /// A week before a midnight that the clocks skip is a midnight that they do not.
+    @Test func aWeekdaySpanStartsAtMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        let now = try #require(ISO8601DateFormatter().date(from: "2018-11-07T15:00:00Z"))
+        let range = AskQueryTerms.parse("what did I say from Sunday to Saturday", now: now, calendar: calendar).range
+        #expect(range?.start == ISO8601DateFormatter().date(from: "2018-10-28T03:00:00Z"))
     }
 
     @Test func aWordAfterAPlainDateDoesNotOpenIt() {

@@ -361,13 +361,12 @@ import Testing
             "budget since yesterday", "budget before yesterday", "budget since last week",
             "what have we decided about the budget since the meeting on March 8, 2026",
             "what is the budget after the call on March 8, 2026", "how has the budget moved since we met on Monday",
+            "what is the budget in March", "what is the budget apart from yesterday",
         ] {
             let result = try await retriever.retrieve(
                 question, scope: dictations, now: try at(12, 18), calendar: calendar)
             #expect(!result.passages.isEmpty, "\(question)")
-            // Only "our last month" names no time at all.
-            let every = question.hasPrefix("our") ? nil : AskSearchedDates(first: nil, last: nil)
-            #expect(result.evidence.dates == every, "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: nil, last: nil), "\(question)")
         }
         let recent = try await retriever.retrieve(
             "what did I say about the budget in the last month", scope: dictations, now: try at(12, 18),
@@ -393,6 +392,7 @@ import Testing
         let until = ["Tuesday.", "Monday.", "Sunday.", "Eighth.", "Seventh."]
         for (question, texts, first, last) in [
             ("what did I say since yesterday", ["Today.", "Yesterday."], "2026-12-17", "2026-12-18"),
+            ("what did I say yesterday evening", ["Yesterday."], "2026-12-17", "2026-12-17"),
             ("what did I say since Monday", week, "2026-12-14", "2026-12-18"),
             ("what did I do until Tuesday", until, nil, "2026-12-15"),
             ("everything before March 8, 2026", ["Seventh."], nil, "2026-03-07"),

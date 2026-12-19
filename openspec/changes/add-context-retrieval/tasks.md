@@ -40,6 +40,7 @@
   - [ ] Follow-up: read real ranges, such as "since Monday" as Monday until today and "from March 8 to March 12".
   - [ ] Follow-up: a wrong date that holds a matching word keeps Ask on that date.
   - [ ] Follow-up: say how many there are when only the newest fit, as in "the newest 12 of 1,140".
+  - [ ] Follow-up: give passages full dates. The 4B model read "Thu 10:00 AM" as the wrong Thursday. This changes every prompt.
   - [ ] Follow-up: the idle check also counts someone who watches a video or is on a call in another app.
   - [ ] Follow-up: the word index still writes at background priority, so it may hold up saves.
 - [ ] 3.4 Implement scoped BM25 and Accelerate ranking, rescoring, fusion, recency and diversity. Compare deterministic fixtures with a scalar reference, including out-of-scope competition, stable ties, absent vectors, closed-text eligibility, date-only requests and recency disabled inside windows.
