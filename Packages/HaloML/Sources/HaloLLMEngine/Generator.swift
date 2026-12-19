@@ -208,6 +208,8 @@ public struct Generator: Sendable {
                 }
             } catch { break }
             if Task.isCancelled { break }
+            // The scheduler callback can suspend even when it reports no preemption.
+            if gate.flag.isHeld { continue }
             return true
         }
         output.finish = .cancelled
