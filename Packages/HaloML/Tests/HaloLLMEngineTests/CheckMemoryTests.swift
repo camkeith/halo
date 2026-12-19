@@ -99,6 +99,59 @@ import Testing
         #expect(await manager.waitingJobs == 0)
     }
 
+    /// A question for a second model ends a check that runs beside the main one, and is answered.
+    @Test func aQuestionForASecondModelEndsTheCheck() async throws {
+        let h = try await Harness()
+        let manager = h.manager
+        let wanted = ModelRegistry.qwen35_4B
+        _ = await manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        let question = Mutex<Task<LLMResult, any Error>?>(nil)
+        h.loader.willLoad.withLock {
+            $0 = { id in
+                guard id == spec9B.id else { return }
+                question.withLock {
+                    $0 = Task {
+                        var request = LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4)
+                        request.expectedModelID = wanted.id
+                        return try await manager.generate(request)
+                    }
+                }
+                await eventually { await manager.waitingJobs == 1 }
+            }
+        }
+        let check = Task { try await manager.quickCheck(spec9B) }
+        await #expect(throws: LLMServiceError.cancelled) { try await check.value }
+        let result = try await question.withLock { $0 }?.value
+        #expect(result?.stats.modelID == wanted.id)
+        #expect(await h.residency() == [spec4B.id: .main, wanted.id: .second])
+        #expect(h.loader.inMemory.most == 2)
+    }
+
+    /// The main model comes back after a second one borrowed its place: a check beside that one ends first.
+    @Test func theMainModelComesBackWithoutACheckBesideIt() async throws {
+        let clock = ManualClock()
+        let h = try await Harness(clock: clock)
+        let manager = h.manager
+        let main = fakeSpec("20gb", bytes: 20_000_000_000)
+        let second = fakeSpec("18gb", bytes: 18_000_000_000)
+        _ = await manager.activate(ActivateRequest(spec: main, loadNow: true))
+        _ = await manager.activate(ActivateRequest(spec: second, slot: .second, loadNow: true))
+        #expect(await h.residency() == [second.id: .second])
+        await eventually { clock.sleeperCount >= 1 }
+        h.loader.willLoad.withLock {
+            $0 = { id in
+                guard id == spec4B.id else { return }
+                clock.advance(by: .seconds(300))
+                await eventually { await manager.waitingJobs == 1 }
+            }
+        }
+        let check = Task { try await manager.quickCheck(spec4B) }
+        await #expect(throws: LLMServiceError.cancelled) { try await check.value }
+        await eventually { await h.residency() == [main.id: .main] }
+        #expect(h.loader.loads.withLock { $0 } == [main.id, second.id, spec4B.id, main.id])
+        #expect(h.loader.inMemory.most == 2)
+    }
+
     /// A switch whose memory went while it waited for its turn leaves the main model as it is.
     @Test func aSwitchThatNoLongerFitsKeepsTheMainModel() async throws {
         let h = try await Harness(gibibytes: 16)

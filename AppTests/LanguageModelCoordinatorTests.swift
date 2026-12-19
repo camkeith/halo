@@ -30,6 +30,8 @@ private final class FakeLanguageModelService: LanguageModelService {
         var tooLarge: Set<String> = []
         /// Models whose quick check the service holds until the test lets it go.
         var held: Set<String> = []
+        /// Models whose quick check the service ends for another model's load.
+        var ended: Set<String> = []
     }
 
     static let refusal = LLMServiceError.notEnoughMemory(neededBytes: 22_000_000_000, freeBytes: 9_000_000_000)
@@ -59,6 +61,7 @@ private final class FakeLanguageModelService: LanguageModelService {
     func quickCheck(_ spec: ModelSpec) async throws -> QuickCheckResult {
         record(.quickCheck(spec.id))
         while state.withLock({ $0.held.contains(spec.id) }) { try await Task.sleep(for: .milliseconds(1)) }
+        if state.withLock({ $0.ended.contains(spec.id) }) { throw LLMServiceError.cancelled }
         if state.withLock({ $0.tooLarge.contains(spec.id) }) { throw Self.refusal }
         return state.withLock { $0.quickCheck }
     }
@@ -614,6 +617,23 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(service.calls == [.quickCheck(held)])
 
         service.state.withLock { $0.held = [] }
+        #expect(await eventually { coordinator.quickChecks[Self.model36]?.passed == true })
+    }
+
+    /// The service ends the check with `cancelled`, which says nothing to the question: its deadline does. The check
+    /// is due again, not failed.
+    @Test func aQuestionWhoseCheckTheServiceEndsAlsoEnds() async throws {
+        service.state.withLock { $0.ended = [Self.model36] }
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        coordinator.start()
+        installs.install(Self.model36)
+        let wait = try #require(coordinator.askModel()?.waitUntilReady)
+        await expectTheQuestionEndsInTime(wait)
+        #expect(coordinator.quickChecks[Self.model36] == nil)
+
+        service.state.withLock { $0.ended = [] }
+        #expect(await eventually { clock.sleepers == 1 && coordinator.runningCheck == nil })
+        clock.advance(by: LanguageModelCoordinator.conditionRetry)
         #expect(await eventually { coordinator.quickChecks[Self.model36]?.passed == true })
     }
 
