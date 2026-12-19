@@ -457,13 +457,13 @@
         private static var personalized: DictationDetailInput {
             var input = item(
                 "fixture-personal", day: 3, hour: 15, minute: 12, app: "Mail", seconds: 14,
-                text: "um so Shivon Gallagher wants the pgvector numbers before Friday. Okonquo agreed. "
+                text: "um so John Miller wants the pgvector numbers before Friday. Okonquo agreed. "
                     + "calendar link",
-                cleaned: "Siobhan Gallagher wants the pgvector numbers before Friday. Okonkwo agreed. "
+                cleaned: "Jon Miller wants the pgvector numbers before Friday. Okonkwo agreed. "
                     + "https://calendly.com/halo-demo/30-minutes")
             input.replacements = [
                 DictationReplacementInput(
-                    ordinal: 0, original: "Shivon Gallagher", replacement: "Siobhan Gallagher", kind: .alias,
+                    ordinal: 0, original: "John Miller", replacement: "Jon Miller", kind: .alias,
                     source: .dictionary),
                 DictationReplacementInput(
                     ordinal: 1, original: "Okonquo", replacement: "Okonkwo", kind: .fuzzy, source: .screen,
@@ -494,15 +494,15 @@
         private static var learnedItem: DictationDetailInput {
             var input = item(
                 "fixture-learned", day: 3, hour: 15, minute: 25, app: "Notes", seconds: 7,
-                text: "Shivon Gallagher and Nev will review the pgvector numbers on Friday.",
-                cleaned: "Siobhan Gallagher and Nev will review the pgvector numbers on Friday.")
-            input.correctedText = "Siobhan Gallagher and Niamh will review the pgvector numbers on Friday."
+                text: "John Miller and Neal will review the pgvector numbers on Friday.",
+                cleaned: "Jon Miller and Neal will review the pgvector numbers on Friday.")
+            input.correctedText = "Jon Miller and Neil will review the pgvector numbers on Friday."
             input.replacements = [
                 DictationReplacementInput(
-                    ordinal: 0, original: "Shivon Gallagher", replacement: "Siobhan Gallagher", kind: .alias,
+                    ordinal: 0, original: "John Miller", replacement: "Jon Miller", kind: .alias,
                     source: .dictionary)
             ]
-            input.learned = [DictationLearnedPair(wrong: "Nev", right: "Niamh")]
+            input.learned = [DictationLearnedPair(wrong: "Neal", right: "Neil")]
             return input
         }
 
@@ -510,7 +510,7 @@
         private static var correctedItem: DictationDetailInput {
             var input = personalized
             input.correctedText =
-                "Siobhan Gallagher wants the pgvector numbers before Friday; Okonkwo agreed. "
+                "Jon Miller wants the pgvector numbers before Friday; Okonkwo agreed. "
                 + "https://calendly.com/halo-demo/30-minutes"
             return input
         }

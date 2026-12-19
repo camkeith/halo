@@ -209,8 +209,10 @@ import Testing
         var pointer: CGPoint
 
         init() throws {
-            let usable = try #require(NSScreen.main?.visibleFrame)
-            let halves = usable.divided(atDistance: (usable.width / 2).rounded(.down), from: .minXEdge)
+            var usable = try #require(NSScreen.main?.visibleFrame)
+            // Even halves on any attached display: the panel sits on whole points, so a half's center must too.
+            usable.size.width = (usable.width / 4).rounded(.down) * 4
+            let halves = usable.divided(atDistance: usable.width / 2, from: .minXEdge)
             first = .init(id: 1, frame: halves.slice, usableFrame: halves.slice)
             second = .init(id: 2, frame: halves.remainder, usableFrame: halves.remainder)
             screens = [first, second]

@@ -117,4 +117,4 @@ Build HaloML only through Xcode: `make build` (then `make smoke` on that product
 - (planned) Offline diarization of the Others track (community-1), which needs FluidAudio's `Diarizer` trait and so the Xcode 27 toolchain (`add-meeting-capture` task 13.1, after `upgrade-toolchain-xcode-27`).
 - (planned) Warm-child Core ML compile and cache watching (add-speech-service design.md open question 3).
 - (planned) Streaming, tool calls in the contract and the Command Mode exemption (their consumers); embeddings (`add-context-retrieval`); owner-added models and stages A to D for them (`add-model-browser`); constrained decoding with mlx-swift-lm 3.33 (`upgrade-toolchain-xcode-27`).
-- (planned) Toolchain upgrade to Xcode 27.2 with mlx-swift 0.33.x and FluidAudio traits declared in a local manifest (`upgrade-toolchain-xcode-27`).
+- (planned) Dependency upgrade on the Xcode 27 toolchain: mlx-swift 0.33.x and FluidAudio traits declared in a local manifest (`upgrade-toolchain-xcode-27`).

@@ -55,6 +55,12 @@
             fixture.expectRest()
         }
 
+        /// Both areas exist before the pointer arrives: macOS 27.3 defers `updateTrackingAreas()` until then.
+        @Test func pointerViewsHaveTheirTrackingAreaFromTheStart() {
+            #expect(NotchSensorView().trackingAreas.count == 1)
+            #expect(NotchApproachView().trackingAreas.count == 1)
+        }
+
         @Test func animatedDialCountsTheHullLinkUntilItReturnsToRest() async throws {
             let fixture = Fixture(reduceMotion: false)
             defer { fixture.stop() }
