@@ -206,7 +206,7 @@ A live channel SHALL have its address: a `.dmg` under this repository's releases
 - **THEN** `make site-build` fails, and `make site-check` names the empty constant
 
 ### Requirement: Hero says what it is
-The stage SHALL say it is a scripted demo and never uses the microphone. A short press SHALL play the scripted hold. A typed sentence SHALL be announced to assistive technology only after the visitor's own input. Without a 2D canvas the mark's stills SHALL stand in its place.
+The stage SHALL say how to hold the key and that the page never uses the microphone; the dictation section SHALL say why the demo uses right Option and not Fn. A short press SHALL play the scripted hold. A typed sentence SHALL be announced to assistive technology only after the visitor's own input. Without a 2D canvas the mark's stills SHALL stand in its place.
 
 #### Scenario: Click from assistive technology
 - **WHEN** a screen reader activates the key without holding it
@@ -251,6 +251,13 @@ Printed pages SHALL use the light values whatever the screen's color scheme, wit
 - **WHEN** the features page is printed with `prefers-color-scheme: dark`
 - **THEN** the text is dark on light, the hero shows the mark, the typed line and its hallmark, and the open dial of the notch can be read
 
+### Requirement: What to do after following
+While the channel is `soon`, how to watch the repository SHALL open under the release button once it is pressed, and SHALL also be in the first question. Without JavaScript it SHALL show from the start.
+
+#### Scenario: Back from GitHub
+- **WHEN** the visitor presses the hero's button and returns from the new tab
+- **THEN** the steps stand under the button
+
 ## MODIFIED Requirements
 
 ### Requirement: One features page
@@ -269,15 +276,15 @@ The features page (`/`) SHALL contain, in this order: nav; hero stage; In any ap
 - **THEN** its scroll height is at most 10,500 px at 1440 by 900 and at most 14,500 px at 390 by 844
 
 ### Requirement: Availability and the only action
-The page's only call to action SHALL be the release channel's button, in graphite, in the nav, the hero, the closing band and the footer. The availability line SHALL show the channel's `availability` text as real text. The site SHALL show an App Store badge only in the `appstore` channel: Apple's unmodified artwork, 40 px or taller, with Apple's credit line in the footer. It SHALL NOT show another Apple asset or a third-party asset.
+The page's only call to action SHALL be the release channel's button, in the nav, the hero, the closing band and the footer. On the hero and the closing band it SHALL be light on Lydite and the strongest control in view, and the features page's nav SHALL show it as an outline. The availability line SHALL show the channel's `availability` text as real text. The site SHALL show an App Store badge only in the `appstore` channel: Apple's unmodified artwork, 40 px or taller, with Apple's credit line in the footer. It SHALL NOT show another Apple asset or a third-party asset.
 
 #### Scenario: Changing availability
 - **WHEN** the owner sets a live channel and its address in `website/src/site.ts` and runs `make site-check`
 - **THEN** every button, availability line and page description follows it and `make site-check` passes
 
 #### Scenario: One primary button
-- **WHEN** the page's links with a graphite background are listed
-- **THEN** they are exactly the release buttons, all with the same label and address
+- **WHEN** the hero is in view
+- **THEN** one control has a light fill, the release button, and every release button on the page has the same label and address
 
 ### Requirement: New tab or same tab
 Every link to another site SHALL open in a new tab with `target="_blank"` and `rel="noopener noreferrer"`, show a small arrow glyph after its text (never gold, hidden from assistive technology) and carry a visually hidden " (opens in a new tab)". Links to this site's pages, in-page anchors and files the site serves (the font licenses) SHALL open in the same tab without a `target`. One `isExternal(href)` helper SHALL decide this for the Astro `Link` component and for the legal Markdown.

@@ -203,7 +203,15 @@ Three timings from `tokens.json`, one curve: 140 ms for hover and press, 220 ms 
 - **Links within the page.** `scroll-behavior: smooth` was measured first. Chromium took 0.3 s for a short way and 1.5 s for a long one, stopped early once, and missed the heading twice when a demonstration loaded on the way. WebKit crossed 12,000 px in 0.2 s, which reads as a jump. So the page script moves the page itself in 0.4 to 0.6 s, aims at where the target is in every frame, and holds it there for 1.5 s while the page settles. A wheel, a finger, a press or a key ends it. CSS still does it when the script does not run.
 - **What was removed.** Dictation's sticky scene changed its height after loading, so links below it landed wrong. It plays as one chain now.
 
-Rules changed for this, each still enforced: `requestAnimationFrame` is allowed in one more file, and the name of the wheel event in that file only, once, for a passive listener.
+Rules changed for D27, each still enforced: `requestAnimationFrame` is allowed in one more file, and the name of the wheel event in that file only, once, for a passive listener.
+
+### D28. One main action on the stage
+
+Graphite on Lydite is mid grey on near black, and the main button looked switched off. On the hero and the closing band it is now the stage's ink with ground-colored text, the strongest neutral contrast the tokens have. The bar's copy is an outline at every width. Gold stays for listening and provenance.
+
+Under the button stands one line: when, and which Macs. The GitHub Watch steps are of use only after the press, so they open under the button that was pressed, in 280 ms, and are there when the visitor comes back from the new tab. The first question holds them for good, and without JavaScript they always show. In the live channels the line under the button stays visible, because a download's size matters before the press. "See it work" went: the next section starts just below.
+
+The hint under the key has two sentences. Why the page uses right Option and not Fn is said in "Hold Fn. Speak. Let go.", where Fn is introduced.
 
 ## Risks
 

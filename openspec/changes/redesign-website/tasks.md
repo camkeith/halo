@@ -41,6 +41,7 @@
 - [x] 6.6 The measurement sheet (D26). Verify: focus, Escape, outside press, wheel behind it, Reduce Motion and no JavaScript in three engines.
 - [x] 6.7 Smooth questions, menu, hover and press, and links within the page (D27). Verify: every link at 390 and 1440 px in three engines, with and without Reduce Motion; frame times with the CPU slowed four times.
 - [x] 6.8 `site-check` rules for promises, limits, the sheet and the page script.
+- [x] 6.9 One main action on the stage, one line under it, the Watch steps after the press, and a shorter hint (D28). Verify: press it in three engines, with Reduce Motion and without JavaScript.
 
 ## 4. Release (owner and lead)
 
