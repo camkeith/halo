@@ -154,6 +154,8 @@ final class MLXStepRunner: StepRunner {
     let readsTables: Bool
     /// `prepare` built the next step; only its evaluation is left.
     private var isPrepared = false
+    /// The next decode step, built on the last one's token and not submitted yet.
+    private var nextToken: MLXArray?
 
     init(model: any LanguageModel, temperature: Float) throws {
         self.model = model
@@ -209,16 +211,24 @@ final class MLXStepRunner: StepRunner {
         state = checkpoint.state
     }
 
+    /// Builds the step after this one while the GPU runs this one, which the CPU would otherwise only wait for. The
+    /// GPU gets that step in the next call, after the caller looked at the guard, so a key press never waits for more
+    /// than one step. `token` must be the last call's result.
     func decode(after token: Int) throws -> Int {
         try withError {
-            let input = LMInput.Text(tokens: MLXArray([Int32(token)])[.newAxis])
-            let output = model(input, cache: cache.isEmpty ? nil : cache, state: state)
-            state = output.state
-            let logits = output.logits[0..., -1, 0...]
-            let next =
-                temperature > 0
-                ? MLXRandom.categorical(logits * (1 / temperature)) : argMax(logits, axis: -1)
-            return next.item(Int.self)
+            let current = nextToken ?? buildDecode(MLXArray([Int32(token)]))
+            asyncEval(current)
+            nextToken = buildDecode(current.asType(.int32))
+            return current.item(Int.self)
         }
+    }
+
+    private func buildDecode(_ token: MLXArray) -> MLXArray {
+        let input = LMInput.Text(tokens: token[.newAxis])
+        let output = model(input, cache: cache.isEmpty ? nil : cache, state: state)
+        state = output.state
+        let logits = output.logits[0..., -1, 0...]
+        return temperature > 0
+            ? MLXRandom.categorical(logits * (1 / temperature)) : argMax(logits, axis: -1)
     }
 }
