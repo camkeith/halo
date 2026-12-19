@@ -171,6 +171,27 @@ import Testing
         }
     }
 
+    /// A kept word (a weekday, a month, a German noun) gives way to an exact spelling or an alias, never to a likeness.
+    @Test func keptWordsAreNotFuzzyMatched() {
+        func apply(_ text: String, _ entry: GlossaryEntry, kept: Set<String> = ["monday"]) -> String {
+            let words = CommonWords(notCommon: ["monday", "mundey", "ross"], kept: kept)
+            return SnapPass.apply(text, glossary: Glossary(entries: [entry]), commonWords: words).text
+        }
+        let mundey = GlossaryEntry(canonical: "Mundey")
+        #expect(apply("on Monday", mundey, kept: []) == "on Mundey")
+        #expect(apply("on Monday", mundey) == "on Monday")
+        #expect(apply("on MONDAY", mundey) == "on MONDAY")
+        #expect(apply("ask Monday Ross", GlossaryEntry(canonical: "Mundey Ross")) == "ask Monday Ross")
+        for source in [VocabularySource.manual, .learned] {
+            let entry = GlossaryEntry(canonical: "Mundey", aliases: [GlossaryAlias(text: "Monday", source: source)])
+            #expect(apply("on Monday", entry) == "on Mundey")
+        }
+        #expect(apply("on Monday", GlossaryEntry(canonical: "MONDAY")) == "on MONDAY")
+        let both = CommonWords(notCommon: ["may"], kept: ["may"]).merging(
+            CommonWords(notCommon: ["juni"], kept: ["juni"]))
+        #expect(both.kept == ["may", "juni"])
+    }
+
     @Test func emptyGlossaryReturnsTheInput() {
         let result = SnapPass.apply("anything at all", glossary: .empty, commonWords: CommonWords())
         #expect(result == SnapResult(text: "anything at all", replacements: []))

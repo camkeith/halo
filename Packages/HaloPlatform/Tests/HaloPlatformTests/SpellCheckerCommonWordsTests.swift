@@ -39,25 +39,26 @@ import Testing
         let speller = FakeSpeller()
         let words = SpellCheckerCommonWords(lookup: speller.lookup)
         let first = words.answers(for: ["the", "Siobhan"], language: .en)
-        #expect(speller.lookups.count == 2)
+        #expect(speller.lookups.map(\.word).sorted() == ["Siobhan", "siobhan", "the"])
         let second = words.answers(for: ["siobhan", "THE"], language: .en)
-        #expect(speller.lookups.count == 2)
+        #expect(speller.lookups.count == 3)
         #expect(first == second)
         #expect(!second.isCommon("Siobhan"))
         #expect(second.isCommon("the"))
     }
 
-    @Test func eachCallMakesAtMost64Lookups() {
+    @Test func eachCallLooksUpAtMost64NewWords() {
         let speller = FakeSpeller()
         let words = SpellCheckerCommonWords(lookup: speller.lookup)
         let unknown = (0..<100).map { "zq\($0)x" }
         let answers = words.answers(for: unknown, language: .en)
-        #expect(speller.lookups.count == 64)
+        // Each in lowercase, then with a capital.
+        #expect(speller.lookups.count == 128)
         #expect(answers.notCommon.count == 64)
         #expect(unknown.filter(answers.isCommon).count == 36)
         // The next call looks up the rest.
         _ = words.answers(for: unknown, language: .en)
-        #expect(speller.lookups.count == 100)
+        #expect(speller.lookups.count == 200)
     }
 
     @Test func aLanguageWithoutASpellCheckerUsesEnglish() {
@@ -65,7 +66,24 @@ import Testing
         let words = SpellCheckerCommonWords(lookup: speller.lookup)
         _ = words.answers(for: ["gate"], language: .bg)
         _ = words.answers(for: ["tor"], language: .de)
-        #expect(speller.lookups.map(\.language) == ["en_US", "de"])
+        // "tor" is not known in lowercase, so it is asked again with a capital.
+        #expect(speller.lookups.map(\.language) == ["en_US", "de", "de"])
+    }
+
+    @Test func aWordKnownWithACapitalIsEverydayButNotCommon() {
+        let speller = FakeSpeller(known: ["Monday", "iPhone", "gate"])
+        let words = SpellCheckerCommonWords(lookup: speller.lookup)
+        let answers = words.answers(for: ["monday", "iPhone", "Gate", "Pria"], language: .en)
+        #expect(["monday", "MONDAY", "iphone", "gate"].allSatisfy(answers.isEveryday))
+        #expect(!answers.isCommon("Monday"))
+        #expect(!answers.isEveryday("Pria"))
+    }
+
+    @Test func onlyALanguageWithItsOwnCheckerHasOne() {
+        let words = SpellCheckerCommonWords(lookup: FakeSpeller(languages: ["en_US", "de"]).lookup)
+        #expect(words.hasChecker(for: .en))
+        #expect(words.hasChecker(for: .de))
+        #expect(!words.hasChecker(for: .sk))
     }
 
     @Test func memoIsPerLanguage() {

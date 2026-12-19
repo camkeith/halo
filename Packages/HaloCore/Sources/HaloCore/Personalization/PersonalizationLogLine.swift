@@ -42,6 +42,20 @@ public enum PersonalizationLogLine {
         "personalization import added=\(added) skipped=\(skipped)"
     }
 
+    /// How one take of "Teach Halo your words" ended (add-word-calibration D12).
+    public enum CalibrationTake: String, Sendable, CaseIterable {
+        case heard, silent, clipped, failed, interrupted, cancelled, checkedRight, checkedWrong
+    }
+
+    public static func calibrationTake(_ take: CalibrationTake, words: Int) -> String {
+        "calibration take result=\(take.rawValue) words=\(words)"
+    }
+
+    /// A save: words asked for, spellings chosen, and how many of those are common words.
+    public static func calibrationSaved(words: Int, spellings: Int, common: Int) -> String {
+        "calibration saved words=\(words) spellings=\(spellings) common=\(common)"
+    }
+
     /// `reason` is a code (a `StoreError` case name or `other`), never a message that could carry text.
     public static func failed(_ operation: Operation, reason: String) -> String {
         "personalization \(operation.rawValue) failed reason=\(reason)"

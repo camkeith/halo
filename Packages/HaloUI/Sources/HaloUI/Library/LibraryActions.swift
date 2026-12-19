@@ -13,6 +13,9 @@ public struct LibraryActions {
     public var openDictationSettings: @MainActor () -> Void
     /// The Meetings empty state's Record Now: starts a meeting (add-meeting-capture D16).
     public var recordMeeting: @MainActor () -> Void
+    /// Home's offer to teach Halo the person's words, and its close button (add-word-calibration D15).
+    public var teachWords: @MainActor () -> Void
+    public var dismissTeachWords: @MainActor () -> Void
     /// A palette command only the App can carry out.
     public var command: @MainActor (LibraryAppCommand) -> Void
     /// New Note: "Untitled" in the folder, opened with its title selected (add-notes-editor D18).
@@ -45,6 +48,8 @@ public struct LibraryActions {
         openModelSettings: @escaping @MainActor () -> Void = {},
         openDictationSettings: @escaping @MainActor () -> Void = {},
         recordMeeting: @escaping @MainActor () -> Void = {},
+        teachWords: @escaping @MainActor () -> Void = {},
+        dismissTeachWords: @escaping @MainActor () -> Void = {},
         command: @escaping @MainActor (LibraryAppCommand) -> Void = { _ in },
         newNote: @escaping @MainActor (String?) -> Void = { _ in },
         moveToTrash: @escaping @MainActor ([String]) -> Void = { _ in },
@@ -68,6 +73,8 @@ public struct LibraryActions {
         self.openModelSettings = openModelSettings
         self.openDictationSettings = openDictationSettings
         self.recordMeeting = recordMeeting
+        self.teachWords = teachWords
+        self.dismissTeachWords = dismissTeachWords
         self.command = command
         self.newNote = newNote
         self.moveToTrash = moveToTrash

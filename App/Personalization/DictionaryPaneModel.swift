@@ -31,6 +31,8 @@ import Observation
         var retireTrashNotice: @MainActor (String) -> Void = { _ in }
         /// Trash in the main window reads the library again.
         var reloadLibrary: @MainActor () -> Void = {}
+        /// Teach Halo Your Words, or Say It with that word (add-word-calibration D2).
+        var teachWords: @MainActor (String?) -> Void = { _ in }
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -95,7 +97,12 @@ import Observation
             dismissSuggestion: { [weak self] id in Task { await self?.dismissSuggestion(id) } },
             downloadBoosting: { [weak self] in self?.environment.downloadBoosting() },
             cancelBoosting: { [weak self] in self?.environment.cancelBoosting() },
-            dismissFailure: { [weak self] in self?.failure = nil })
+            dismissFailure: { [weak self] in self?.failure = nil },
+            teachWords: { [weak self] in self?.environment.teachWords(nil) },
+            sayIt: { [weak self] id in
+                guard let self, let entry = records.entries.first(where: { $0.id == id }) else { return }
+                environment.teachWords(entry.term)
+            })
     }
 
     // MARK: Reading
