@@ -24,10 +24,13 @@ public enum CalibrationAligner {
     static let maximumLengthFactor = 3
     private static let fillers: Set<String> = ["um", "uh", "er", "erm", "hmm", "ahm", "ah", "euh", "eh", "ehm"]
 
-    /// Words a speaker or the model puts before or after a name ("my Shevonne").
-    private static let neighbors: Set<String> = [
-        "a", "an", "the", "my", "your", "our", "his", "her", "their", "this", "that", "and", "or", "so", "to", "of",
-        "in", "on", "at", "for", "with", "is", "then",
+    /// Small words a speaker or the model puts around a name ("this is Graphana"). Saved as part of a spelling, they
+    /// would be deleted from later dictations.
+    private static let functionWords: Set<String> = [
+        "a", "about", "after", "also", "am", "an", "and", "are", "as", "at", "be", "but", "by", "can", "for", "from",
+        "has", "have", "he", "her", "his", "i", "if", "im", "in", "is", "it", "its", "me", "my", "no", "not", "now",
+        "of", "oh", "ok", "okay", "on", "or", "our", "please", "she", "so", "that", "thats", "the", "their", "then",
+        "there", "they", "this", "to", "was", "we", "well", "were", "will", "with", "yes", "you", "your",
     ]
 
     private struct Token {
@@ -64,7 +67,7 @@ public enum CalibrationAligner {
         let (fixed, slots) = parts(prompt)
         guard !fixed.isEmpty else {
             guard slots.count == 1 else { return slots.map { _ in .unclear } }
-            return [read(heard[...], word: slots[0].word)]
+            return [read(heard[...], word: slots[0].word, sentence: [])]
         }
         let places = anchors(fixed, heard.map(\.key))
         guard places.compactMap(\.self).count * 2 >= fixed.count else { return slots.map { _ in .unclear } }
@@ -72,7 +75,7 @@ public enum CalibrationAligner {
             guard slot.index > 0, slot.index < fixed.count, let before = places[slot.index - 1],
                 let after = places[slot.index], before < after
             else { return .unclear }
-            return read(heard[(before + 1)..<after], word: slot.word)
+            return read(heard[(before + 1)..<after], word: slot.word, sentence: Set(fixed))
         }
     }
 
@@ -108,7 +111,7 @@ public enum CalibrationAligner {
 
     // MARK: One slot
 
-    private static func read(_ slot: ArraySlice<Token>, word: String) -> HeardWord {
+    private static func read(_ slot: ArraySlice<Token>, word: String, sentence: Set<String>) -> HeardWord {
         var said = Array(slot)
         guard !said.isEmpty else { return .missing }
         let term = TermFold.key(word)
@@ -131,12 +134,13 @@ public enum CalibrationAligner {
             for end in start..<said.count where isWord(Array(said[start...end]), term) { return .unclear }
         }
         guard !fillers.contains(said[0].key), !fillers.contains(said[said.count - 1].key) else { return .unclear }
+        guard let form = trimmed(said, term, sentence: sentence) else { return .unclear }
+        said = form
         let key = said.map(\.baseKey).joined()
         guard !key.isEmpty, key.count <= term.count * maximumLengthFactor, term.count <= key.count * maximumLengthFactor
         else { return .unclear }
-        guard !takesInNeighbor(said, term) else { return .unclear }
-        let form = (said.dropLast().map(\.text) + [said[said.count - 1].base]).joined(separator: " ")
-        return wordCount(said) <= maximumFormWords ? .form(form) : .tooLong(form)
+        let text = (said.dropLast().map(\.text) + [said[said.count - 1].base]).joined(separator: " ")
+        return wordCount(said) <= maximumFormWords ? .form(text) : .tooLong(text)
     }
 
     /// Right when the symbols are there too.
@@ -145,16 +149,28 @@ public enum CalibrationAligner {
             ? .right : .symbols(said.map(\.marked).joined(separator: " "))
     }
 
-    /// Whether the form starts or ends with a word of the sentence around it: a small word without which the rest is
-    /// at least as close to the term ("my Shevonne"), unlike one that carries some of its sound ("the ranos").
-    private static func takesInNeighbor(_ said: [Token], _ term: String) -> Bool {
-        guard said.count > 1 else { return false }
-        func closeness(_ tokens: some Collection<Token>) -> Double {
-            StringSimilarity.levenshteinRatio(tokens.map(\.baseKey).joined(), term)
+    /// The form without the function words and sentence words around it ("this is Graphana", "Graphana and"). A word
+    /// that brings the form closer to the term is part of what was heard: it stays when the term has it there too ("the
+    /// ranis" for Theranos), and otherwise nothing is clear (nil).
+    private static func trimmed(_ said: [Token], _ term: String, sentence: Set<String>) -> [Token]? {
+        func isSmall(_ token: Token) -> Bool { functionWords.contains(token.key) || sentence.contains(token.key) }
+        var form = said[...]
+        for leading in [true, false] {
+            let small = (leading ? Array(form) : form.reversed()).prefix(while: isSmall).count
+            let rests = (0...min(small, form.count - 1)).map { leading ? form.dropFirst($0) : form.dropLast($0) }
+            // The closest rest; of equal ones the shortest.
+            form = rests.reversed().max { closeness($0, term) < closeness($1, term) } ?? form
+            guard form.count > 1, let edge = leading ? form.first : form.last, isSmall(edge) else { continue }
+            guard leading ? term.hasPrefix(edge.key) : term.hasSuffix(edge.key) else { return nil }
         }
-        let whole = closeness(said)
-        return neighbors.contains(said[0].key) && closeness(said.dropFirst()) >= whole
-            || neighbors.contains(said[said.count - 1].key) && closeness(said.dropLast()) >= whole
+        return form.count == 1 && said.count > 1 && isSmall(form[form.startIndex]) ? nil : Array(form)
+    }
+
+    /// How alike the two are in spelling and in sound.
+    private static func closeness(_ said: ArraySlice<Token>, _ term: String) -> Double {
+        let key = said.map(\.baseKey).joined()
+        return StringSimilarity.levenshteinRatio(key, term)
+            + StringSimilarity.jaroWinkler(StringSimilarity.metaphone(key), StringSimilarity.metaphone(term))
     }
 
     private static func isWord(_ said: [Token], _ term: String) -> Bool {

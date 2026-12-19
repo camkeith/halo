@@ -89,16 +89,50 @@ import Testing
         #expect(heard("Kubernetes", "cube burn eaties") == .form("cube burn eaties"))
     }
 
-    /// Saved, "my Shevonne" would delete "my" from later dictations.
-    @Test func aNeighborIsNotPartOfAForm() {
-        for said in ["my Shevonne", "a Shevonne", "the Shevonne", "Shevonne is", "to my Shevonne"] {
-            #expect(heard("Siobhan", said) == .unclear, "\(said)")
+    /// Saved whole, "this is Graphana" would delete "this is" from later dictations.
+    @Test(arguments: [
+        "my @", "a @", "the @", "@ is", "to my @", "@ and", "this is @", "and @ then", "@ by the", "please @",
+        "so this is @ and",
+    ])
+    func smallWordsAroundAFormAreTrimmed(_ said: String) {
+        for (word, form) in [("Grafana", "Graphana"), ("Siobhan", "Shevonne"), ("kubectl", "cube cuttle")] {
+            #expect(heard(word, said.replacing("@", with: form)) == .form(form))
         }
-        // Small words that carry the term's sound stay.
+    }
+
+    /// The rest alone would be a wrong spelling, so it is not guessed at.
+    @Test func aSmallWordThatCarriesSoundIsUnclearUnlessTheTermHasIt() {
+        #expect(heard("Anthropic", "and tropic") == .unclear)
+        #expect(heard("Priya", "so is it") == .unclear)
         #expect(heard("Theranos", "the ranis") == .form("the ranis"))
-        #expect(heard("Anthropic", "and tropic") == .form("and tropic"))
-        #expect(heard("nginx", "engine ex") == .form("engine ex"))
         #expect(heard("Asana", "a sauna") == .form("a sauna"))
+        #expect(heard("The Home Depot", "the home depo") == .form("the home depo"))
+        #expect(heard("The Home Depot", "of the home depo") == .form("the home depo"))
+        #expect(heard("Intuit", "in to it") == .form("in to it"))
+        #expect(heard("Bank of America", "bank of amerika") == .form("bank of amerika"))
+        #expect(heard("Bank of America", "the bank of amerika") == .form("bank of amerika"))
+        #expect(heard("nginx", "engine ex") == .form("engine ex"))
+        // One small word alone is an everyday word, which the person decides about.
+        #expect(heard("Theo", "the") == .form("the"))
+    }
+
+    /// Any word of the sentence said again next to the name is not part of the form either.
+    @Test func aRepeatedSentenceWordIsNeverOffered() {
+        for used in 0..<4 {
+            let prompt = CalibrationPrompts.check(["Grafana"], language: .en, used: used)
+            let fixed = prompt.pieces.flatMap { piece -> [String] in
+                guard case .text(let text) = piece else { return [] }
+                return text.split { !$0.isLetter }.map(String.init)
+            }
+            #expect(fixed.count > 4)
+            for extra in fixed {
+                for said in ["\(extra) Graphana", "Graphana \(extra)"] {
+                    let transcript = prompt.text.replacing("Grafana", with: said)
+                    let answer = CalibrationAligner.heard(prompt, transcript: transcript)
+                    #expect(answer == [.form("Graphana")] || answer == [.unclear], "\(transcript)")
+                }
+            }
+        }
     }
 
     @Test func symbolsMakeADifferentWord() {
@@ -164,7 +198,7 @@ import Testing
         #expect(CalibrationAligner.heard(alone, transcript: "") == [.missing])
         #expect(
             CalibrationAligner.heard(alone, transcript: "I would like to say it")
-                == [.tooLong("I would like to say it")])
+                == [.tooLong("would like to say")])
     }
 
     @Test func otherScripts() {

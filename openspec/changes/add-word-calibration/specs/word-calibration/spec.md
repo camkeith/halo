@@ -54,8 +54,12 @@ Halo SHALL find the heard form by aligning the known sentence with the transcrip
 - **THEN** it counts as heard correctly
 
 #### Scenario: A neighboring word
-- **WHEN** "my" is heard before the misheard word, where the sentence has no "my"
-- **THEN** the word is reported as unclear, so saving can never delete "my" from a dictation
+- **WHEN** "this is Graphana" or "Graphana and" is heard where the sentence has only Grafana
+- **THEN** only "Graphana" is offered, so saving can never delete the other words from a dictation
+
+#### Scenario: A small word that is part of the name
+- **WHEN** "the ranis" is heard for Theranos
+- **THEN** "the ranis" is offered whole
 
 #### Scenario: Too many words
 - **WHEN** a word is heard as four or more words
