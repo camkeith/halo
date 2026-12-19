@@ -112,6 +112,29 @@ import Testing
         try await waitUntil(timeout: .seconds(30)) { library.status != nil }
     }
 
+    @Test func indexingWaitsForPowerAndAnIdleMac() {
+        func pause(recording: Bool = false, onPower: Bool = true, lowPower: Bool = false, idle: Bool = true)
+            -> SearchIndexStatus.Pause?
+        { SemanticLibrary.pause(recording: recording, onPower: onPower, lowPower: lowPower, idle: idle) }
+        #expect(pause() == nil)
+        #expect(pause(lowPower: true) == .lowPower)
+        #expect(pause(onPower: false, lowPower: true) == .battery)
+        #expect(pause(idle: false) == .inUse)
+        #expect(pause(recording: true, onPower: false) == .meeting)
+    }
+
+    @Test func aFailedRelatedSearchLeavesTheRestOfTheLinks() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = NotesRig.day(5, 9, 0)
+        let open = try await rig.store.createNote(title: "Roof", body: "The gutter is cracked.", at: at)
+        let linked = try await rig.store.createNote(title: "Linked", body: "See [[Roof]] for the gutter.", at: at)
+        try await rig.store.withWrite { try $0.execute(sql: "ALTER TABLE semantic_passage RENAME TO moved") }
+        let host = try await rig.open(open)
+        #expect(host.inspector.links.backlinks.map(\.id) == [linked])
+        #expect(host.inspector.links.related.isEmpty)
+    }
+
     @Test func aResultLineIsProse() {
         #expect(SemanticSearch.firstLine("# Plan\n\n- [x] Book the van\nlater") == "Book the van")
         #expect(SemanticSearch.firstLine("> 1. Quoted") == "Quoted")

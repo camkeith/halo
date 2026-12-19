@@ -93,13 +93,27 @@ enum SemanticVector {
 }
 
 extension LocalStore {
+    /// Vectors removed in one transaction, so that a dictation being saved waits for a few thousand rows at most.
+    static let semanticDeleteBatch = 2_000
+
     /// Chooses the model whose vectors this library keeps. Another model's vectors are removed, and nil removes all.
     public func useSemanticSpace(_ space: EmbeddingSpace?) async throws {
-        try await exclusive {
-            let stored = try await self.read { db in
-                try String.fetchOne(db, sql: "SELECT identity FROM semantic_space")
+        let stored = try await read { db in try String.fetchOne(db, sql: "SELECT identity FROM semantic_space") }
+        guard stored != space?.identity else { return }
+        // Until the last transaction the library still names the old model, so stopping here loses nothing.
+        var removed = Self.semanticDeleteBatch
+        while removed == Self.semanticDeleteBatch {
+            try Task.checkCancellation()
+            removed = try await exclusive {
+                try await self.write { db in
+                    try db.execute(
+                        sql: "DELETE FROM semantic_passage WHERE id IN (SELECT id FROM semantic_passage LIMIT ?)",
+                        arguments: [Self.semanticDeleteBatch])
+                    return db.changesCount
+                }
             }
-            guard stored != space?.identity else { return }
+        }
+        try await exclusive {
             try await self.write { db in
                 try db.execute(sql: "DELETE FROM semantic_space")
                 if let space {
@@ -235,22 +249,24 @@ extension LocalStore {
         let request = SemanticRequest(query: query, dictations: dictations, floor: floor, session: session)
         let hits = try await read { db -> [SemanticHit] in
             guard let dimensions = try Int.fetchOne(db, sql: "SELECT dimensions FROM semantic_space") else { return [] }
-            let blobs = try Data.fetchAll(
+            let own = try Row.fetchAll(
                 db,
                 sql: kind == .dictation
-                    ? "SELECT embedding FROM semantic_passage WHERE dictation_id = ?"
+                    ? "SELECT embedding, chunk_id FROM semantic_passage WHERE dictation_id = ?"
                     : """
-                    SELECT embedding FROM semantic_passage WHERE chunk_id IN (
+                    SELECT embedding, chunk_id FROM semantic_passage WHERE chunk_id IN (
                       SELECT id FROM retrieval_chunk WHERE kind = '\(kind.rawValue)' AND source_id = ?)
                     """, arguments: [id])
             var sum = [Float](repeating: 0, count: dimensions)
             var values = sum
-            for blob in blobs where blob.count == dimensions {
+            for blob in own.map({ $0["embedding"] as Data }) where blob.count == dimensions {
                 blob.withUnsafeBytes { SemanticVector.decode($0, into: &values) }
                 if let direction = SemanticVector.unit(values) { sum = vDSP.add(sum, direction) }
             }
             guard let mean = SemanticVector.unit(sum) else { return [] }
-            return try request.hits(in: db, near: mean, limit: limit, perItem: 1, excluding: (kind, id))
+            let owners: Set<SemanticUnit.Owner> =
+                kind == .dictation ? [.dictation(id)] : Set(own.map { .chunk($0["chunk_id"]) })
+            return try request.hits(in: db, near: mean, limit: limit, perItem: 1, excluding: owners)
         }
         try Task.checkCancellation()
         return session == vaultExportSession ? hits : []
@@ -275,7 +291,7 @@ private struct SemanticRequest: Sendable {
     let session: UUID
 
     func hits(
-        in db: Database, near vector: [Float], limit: Int, perItem: Int, excluding: (SearchScope, String)? = nil
+        in db: Database, near vector: [Float], limit: Int, perItem: Int, excluding: Set<SemanticUnit.Owner> = []
     ) throws -> [SemanticHit] {
         guard let plan = try RetrievalLexicalPlan(query) else { return [] }
         // Reading every vector and checking the best few is quicker than resolving the scope first, unless the
@@ -284,11 +300,11 @@ private struct SemanticRequest: Sendable {
         let eligible = narrow ? try plan.eligibleChunks(in: db) : nil
         var found: [SemanticHit] = []
         var perItemCount: [Item: Int] = [:]
-        for candidate in try scan(db, near: vector, eligible: eligible) where found.count < limit {
+        for candidate in try scan(db, near: vector, eligible: eligible)
+        where found.count < limit && !excluding.contains(candidate.owner) {
             try Task.checkCancellation()
             guard let hit = try hydrate(candidate, plan: plan, in: db) else { continue }
             let item = Item(kind: hit.kind, id: hit.id)
-            if let excluding, item == Item(kind: excluding.0, id: excluding.1) { continue }
             guard perItemCount[item, default: 0] < perItem else { continue }
             perItemCount[item, default: 0] += 1
             found.append(hit)

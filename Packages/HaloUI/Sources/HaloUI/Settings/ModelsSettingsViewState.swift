@@ -257,7 +257,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
 
 /// How much of the library search by meaning covers, and why it is not adding more now.
 public struct SearchIndexStatus: Sendable, Equatable {
-    public enum Pause: Sendable, Equatable { case battery, meeting, inUse }
+    public enum Pause: Sendable, Equatable { case battery, lowPower, meeting, inUse }
 
     public var indexed: Int
     public var total: Int
@@ -276,6 +276,7 @@ public struct SearchIndexStatus: Sendable, Equatable {
             switch pause {
             case nil: "Reading your library on this Mac."
             case .battery: "Paused on battery."
+            case .lowPower: "Paused in Low Power Mode."
             case .meeting: "Paused while a meeting records."
             case .inUse: "Continues when you're not using this Mac."
             }

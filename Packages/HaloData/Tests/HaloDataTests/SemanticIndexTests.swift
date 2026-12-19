@@ -239,6 +239,34 @@ private func meeting(_ store: LocalStore, title: String? = nil, text: String, at
         }
     }
 
+    @Test func removingALargeIndexLeavesNothing() async throws {
+        try await withIndexedStore { store, _ in
+            let note = try await store.createNote(title: "Big", body: "The gutter", at: first)
+            let version = try #require(try await store.noteVersionID(id: note))
+            try await store.useSemanticSpace(embedder.space)
+            let rows = LocalStore.semanticDeleteBatch * 2 + 1
+            try await store.withWrite { db in
+                for ordinal in 1...rows {
+                    try db.execute(
+                        sql: """
+                            INSERT INTO retrieval_chunk (kind, source_id, revision, generation, ordinal, note_id, body,
+                              taint, observed_at, valid_from)
+                            VALUES ('note', ?, ?, 1, ?, ?, 'x', 'first-party', '2020', '2020')
+                            """, arguments: [note, version, ordinal, note])
+                    try db.execute(
+                        sql: """
+                            INSERT INTO semantic_passage (chunk_id, start_offset, utf16_length, embedding)
+                            VALUES (?, 0, 1, randomblob(64))
+                            """, arguments: [db.lastInsertedRowID])
+                }
+            }
+            try await store.useSemanticSpace(nil)
+            #expect(try await passages(store) == 0)
+            #expect(
+                try await store.withDatabase { try Int.fetchOne($0, sql: "SELECT count(*) FROM semantic_space") } == 0)
+        }
+    }
+
     @Test func neighborsComeFromStoredVectorsAndLeaveTheItemOut() async throws {
         try await withIndexedStore { store, _ in
             let note = try await store.createNote(title: "Roof", body: "The gutter has a leak.", at: first)

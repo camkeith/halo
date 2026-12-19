@@ -49,6 +49,7 @@ import Testing
         #expect(state(.ready, nil).searchLine.isEmpty)
         let lines: [(SearchIndexStatus.Pause?, String)] = [
             (nil, "Reading your library on this Mac. 62% done."), (.battery, "Paused on battery. 62% done."),
+            (.lowPower, "Paused in Low Power Mode. 62% done."),
             (.meeting, "Paused while a meeting records. 62% done."),
             (.inUse, "Continues when you're not using this Mac. 62% done."),
         ]

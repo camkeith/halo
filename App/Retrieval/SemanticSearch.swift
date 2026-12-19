@@ -54,6 +54,8 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
     @ObservationIgnored private var store: LocalStore?
     @ObservationIgnored private var runner: RetrievalBackfillRunner?
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Clears the index after the model was removed. A new start waits for it.
+    @ObservationIgnored private var removal: Task<Void, Never>?
     /// Whether the owner removed the model in Settings, also before the last launch. A model that only reads as
     /// missing, as each one does until its launch check, keeps its vectors.
     @ObservationIgnored private let wasRemoved: @MainActor () -> Bool
@@ -102,9 +104,16 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
     }
 
     private var pause: SearchIndexStatus.Pause? {
-        if isRecording() { return .meeting }
-        if !VaultExchange.isOnACPower() { return .battery }
-        return VaultExchange.isIdle() ? nil : .inUse
+        Self.pause(
+            recording: isRecording(), onPower: VaultExchange.isOnACPower(),
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, idle: VaultExchange.isIdle())
+    }
+
+    static func pause(recording: Bool, onPower: Bool, lowPower: Bool, idle: Bool) -> SearchIndexStatus.Pause? {
+        if recording { return .meeting }
+        if !onPower { return .battery }
+        if lowPower { return .lowPower }
+        return idle ? nil : .inUse
     }
 
     private func follow() {
@@ -123,7 +132,7 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
         guard !isReady else { return start(store) }
         stop()
         if resources.readiness[modelID] == .missing, wasRemoved() {
-            Task { try? await store.useSemanticSpace(nil) }
+            removal = Task { try? await store.useSemanticSpace(nil) }
         }
     }
 
@@ -137,7 +146,8 @@ nonisolated struct ServiceEmbedder: PassageEmbedder {
                 HaloLog.store.notice("semantic index failed reason=\(reason, privacy: .public)")
             })
         self.runner = runner
-        task = Task(priority: .background) { [weak self] in
+        task = Task(priority: .background) { [weak self, removal] in
+            await removal?.value
             // Without its row in the library nothing could be stored, so no text is embedded until it is there.
             var delay = Duration.seconds(5)
             while true {
