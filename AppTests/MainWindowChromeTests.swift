@@ -129,9 +129,33 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         defer { window.close() }
         window.appearance = NSAppearance(named: name)
         window.center()
-        window.orderFront(nil)
-        try await Task.sleep(for: .seconds(1.5))
-        guard let image = try await captureForCheck(window) else { return }
+        let image: CGImage
+        if #available(macOS 27, *) {
+            // macOS 27 draws its own toolbar band and hairline in every window that is not key, a plain SwiftUI one
+            // included, and only a window-level override hides it (support-macos-27-3 D2). The key window has none, but
+            // the band outlasts the moment it becomes key, so a capture counts only if the window stayed key from
+            // before the wait until after the capture; a mismatch then always fails.
+            var resigned = false
+            let observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: nil
+            ) { _ in MainActor.assumeIsolated { resigned = true } }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            var keyed: CGImage?
+            for _ in 0..<3 where keyed == nil {
+                window.makeKeyAndOrderFront(nil)
+                try #require(await eventually { window.isKeyWindow }, "the window is not key")
+                resigned = false
+                try await Task.sleep(for: .seconds(1.5))
+                guard let captured = try await captureForCheck(window) else { return }
+                if window.isKeyWindow && !resigned { keyed = captured }
+            }
+            image = try #require(keyed, "the window kept losing the keyboard\n\(TestHostFocus.focusTrace)")
+        } else {
+            window.orderFront(nil)
+            try await Task.sleep(for: .seconds(1.5))
+            guard let captured = try await captureForCheck(window) else { return }
+            image = captured
+        }
         let bitmap = NSBitmapImageRep(cgImage: image)
         let label = "\(chrome.rawValue), \(appearance)"
 
