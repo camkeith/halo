@@ -195,7 +195,7 @@ struct GraphSectionRoot: View {
                 Divider()
                 content(phase, time: time)
                     .frame(maxHeight: .infinity)
-                if case .ready(let result) = phase {
+                if case .ready(let result) = phase, !isStart(result) {
                     let state = library.state
                     GraphTimeStripView(
                         filter: time,
@@ -301,6 +301,14 @@ struct GraphSectionRoot: View {
         return local.isCurrent(in: library.state.path)
     }
 
+    /// Nothing is connected at any date, so there is no time to move through. A filter that hides everything keeps
+    /// its controls.
+    private func isStart(_ result: GraphSectionModel.Content) -> Bool {
+        result.nodes.isEmpty && local == nil
+            && request
+                == GraphSectionModel.Request(reviewing: library.state).with(calendarAccess: request.calendarAccess)
+    }
+
     private func isCurrent(_ id: UUID) -> Bool {
         guard access?.isCurrent != false, library.state.load == .ready, ownsCurrentRoute,
             case .ready(let current) = model.phase(for: request)
@@ -323,11 +331,7 @@ struct GraphSectionRoot: View {
                 title: "Couldn’t load Graph", sentence: "Try reading the connections again.", actionTitle: "Try Again",
                 action: { retry += 1 })
         case .ready(let result):
-            if result.nodes.isEmpty, local == nil,
-                request
-                    == GraphSectionModel.Request(reviewing: library.state)
-                    .with(calendarAccess: request.calendarAccess)
-            {
+            if isStart(result) {
                 GraphStartView(store: store, library: library, admission: admission)
             } else if result.nodes.isEmpty {
                 EmptyStateView(

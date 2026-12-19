@@ -72,7 +72,7 @@ struct GraphInboxView: View {
                         GraphReviewHeader(
                             title: "Who is this?",
                             sentence:
-                                "More than one person or company has this name. Your answer covers the one note or meeting."
+                                "More than one person or company has this name. Your answer covers this name in that one note or meeting."
                         )
                         ForEach(model.shared) { item in
                             GraphSharedNameRow(item: item, hints: model.hints, choose: { answer(item, with: $0) }) {

@@ -3,7 +3,7 @@ import HaloData
 import HaloNotes
 import NaturalLanguage
 
-/// Matches text on the existing background worker, outside the source write transaction.
+/// Matches text on the existing background worker, off the store, and stops soon after a dictation starts.
 struct GraphMentionAdapter: GraphNoteMentionIndexing, GraphMeetingMentionIndexing {
     /// Finds names nobody added yet. Tests pass their own, so they do not depend on the system's language data.
     var detect: @Sendable (String) -> [GraphDetectedName] = Self.systemNames
@@ -35,7 +35,7 @@ struct GraphMentionAdapter: GraphNoteMentionIndexing, GraphMeetingMentionIndexin
         guard mayProceed() else { throw CancellationError() }
         let document = HaloMarkdown.parse(snapshot.body)
         let skipped = Self.metadata(document) + MentionFinder.excludedRanges(document)
-        return detect(snapshot.body).filter { name in
+        return try detect(inPiecesOf: snapshot.body, mayProceed: mayProceed).filter { name in
             !skipped.contains { NSIntersectionRange($0, NSRange(name.range)).length > 0 }
         }
     }
@@ -43,8 +43,27 @@ struct GraphMentionAdapter: GraphNoteMentionIndexing, GraphMeetingMentionIndexin
     func detectedNames(in snapshot: GraphMeetingMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
         -> [GraphDetectedName]
     {
-        guard mayProceed() else { throw CancellationError() }
-        return detect(snapshot.text)
+        try detect(inPiecesOf: snapshot.text, mayProceed: mayProceed)
+    }
+
+    /// Whole lines, about 16,000 characters at a time, asking before each piece. No name crosses a line.
+    private func detect(inPiecesOf text: String, mayProceed: @Sendable () -> Bool) throws -> [GraphDetectedName] {
+        var names: [GraphDetectedName] = []
+        var start = text.startIndex
+        var offset = 0
+        while start < text.endIndex {
+            guard mayProceed() else { throw CancellationError() }
+            let target = text.utf16.index(start, offsetBy: 16_000, limitedBy: text.endIndex) ?? text.endIndex
+            let end = text[target...].firstIndex(where: \.isNewline).map(text.index(after:)) ?? text.endIndex
+            let piece = String(text[start..<end])
+            for name in detect(piece) {
+                names.append(
+                    .init(kind: name.kind, range: name.range.lowerBound + offset..<name.range.upperBound + offset))
+            }
+            offset += piece.utf16.count
+            start = end
+        }
+        return names
     }
 
     private static func metadata(_ document: NoteDocument) -> [NSRange] {

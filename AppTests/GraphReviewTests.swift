@@ -2,6 +2,7 @@ import Foundation
 import HaloCore
 import HaloModels
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -40,6 +41,31 @@ import Testing
         try await readNames(store)
         let found = try await store.graphNameSuggestions(scope: GraphOwnerTimelineModel.scope)
         #expect(found.map(\.name) == ["Cameron Ortiz"])
+    }
+
+    /// A long note is read in pieces. Names keep their places, and reading stops when a dictation starts.
+    @Test func aLongNoteIsReadInPiecesAndStopsBetweenThem() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let line = "Café notes for the week, and Jon Rivera called about the plan.\r\n"
+        let body = String(repeating: line, count: 1_000)
+        let id = try await store.createNote(title: "Plan", body: body, at: now)
+        let note = try #require(try await store.snapshotGraphNoteMentions(id: id))
+        let pieces = Mutex(0)
+        let indexer = GraphMentionAdapter { text in
+            pieces.withLock { $0 += 1 }
+            return GraphFixtures.detect([("Jon Rivera", .person)], in: text)
+        }
+        let found = try indexer.detectedNames(in: note, mayProceed: { true })
+        let read = pieces.withLock { $0 }
+        #expect(read > 3)
+        #expect(found.count == 1_000)
+        #expect(Set(found.map { (note.body as NSString).substring(with: NSRange($0.range)) }) == ["Jon Rivera"])
+        #expect(throws: CancellationError.self) {
+            try indexer.detectedNames(in: note, mayProceed: { pieces.withLock { $0 } < read + 2 })
+        }
+        #expect(pieces.withLock { $0 } == read + 2)
     }
 
     // MARK: A new library
@@ -136,13 +162,35 @@ import Testing
         let person = try await store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: now).identity
         let (library, undo) = try await library(store)
         library.state.open(.graphIdentity(person.id))
-        library.forgetGraphIdentity(person)
+        await library.forgetGraphIdentity(person)
         #expect(library.state.path.isEmpty)
-        try await waitUntil {
-            do { return try await store.ownerGraphIdentity(id: person.id) == nil } catch { return false }
-        }
+        #expect(try await store.ownerGraphIdentity(id: person.id) == nil)
         #expect(try await store.trashedGraphIdentities().isEmpty)
         #expect(!undo.canUndo)
+    }
+
+    @Test func aFailedForgetKeepsThePageAndSaysSo() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: now).identity
+        let (library, _) = try await library(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        library.host.postOutcome = { outcomes.append($0) }
+        library.state.open(.graphIdentity(person.id))
+        // Renamed elsewhere while the question was open, so the store refuses the record it was asked about.
+        _ = try await store.renameGraphIdentity(
+            id: person.id, expectedRevision: person.revision, to: "Jon Park", at: now)
+        await library.forgetGraphIdentity(person)
+        #expect(library.state.path == [.graphIdentity(person.id)])
+        #expect(outcomes == [.forgetRefused])
+        #expect(try await store.ownerGraphIdentity(id: person.id)?.displayName == "Jon Park")
+
+        // Only the file cleanup comes after the erasure, so that failure alone means the record is gone.
+        #expect(LibraryWindowModel.forgetFailure(StoreError.checkpointIncomplete) == .forgetIncomplete)
+        for error in [StoreError.conflict, .notOpen] {
+            #expect(LibraryWindowModel.forgetFailure(error) == .forgetRefused)
+        }
     }
 
     // MARK: Dictation first
