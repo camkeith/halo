@@ -43,7 +43,7 @@
       "id": "A1",
       "owner": "Elena",
       "match": [
-        "updated quote",
+        "send the updated quote",
         "send the quote",
         "new quote"
       ]
@@ -70,6 +70,7 @@
       "due": "2026-12-22",
       "match": [
         "inspector",
+        "inspection",
         "at the house",
         "be at"
       ]
