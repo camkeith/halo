@@ -51,3 +51,6 @@ END;
 CREATE TRIGGER semantic_meeting_titled AFTER UPDATE OF title ON meeting WHEN old.title IS NOT new.title BEGIN
   DELETE FROM semantic_passage WHERE chunk_id IN (SELECT id FROM retrieval_chunk WHERE meeting_id = new.id);
 END;
+
+-- The days Ask read from a question ("2026-03-08/2026-03-08"), with "/other" when it had to look at other dates.
+ALTER TABLE ask_reply ADD COLUMN evidence_dates TEXT;

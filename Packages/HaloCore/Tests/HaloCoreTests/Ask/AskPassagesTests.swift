@@ -99,6 +99,24 @@ import Testing
         #expect(
             AskPassages.evidenceLine(kinds: [.dictations], passages: 0, items: 0)
                 == "Nothing in your dictations matched.")
+        func line(_ passages: Int, _ dates: AskSearchedDates) -> String {
+            AskPassages.evidenceLine(
+                kinds: [.dictations], passages: passages, items: passages, dates: dates,
+                calendar: Calendar(identifier: .gregorian), locale: Locale(identifier: "en_US"))
+        }
+        let day = AskSearchedDates(first: "2026-03-08", last: "2026-03-08")
+        let other = AskSearchedDates(first: "2026-03-08", last: "2026-03-08", widened: true)
+        #expect(line(1, day) == "Looked in your dictations from March 8, 2026 · 1 passage in 1 dictation")
+        #expect(line(0, day) == "Nothing in your dictations from March 8, 2026 matched.")
+        #expect(
+            line(1, other)
+                == "Nothing in your dictations from March 8, 2026 matched. Looked at other dates · "
+                + "1 passage in 1 dictation")
+        #expect(line(0, other) == "Nothing in your dictations matched, from March 8, 2026 or any other date.")
+        let month = line(0, AskSearchedDates(first: "2026-11-01", last: "2026-11-30"))
+        #expect(month.contains("November 1") && month.contains("30, 2026"))
+        #expect(AskSearchedDates(stored: day.stored) == day && AskSearchedDates(stored: other.stored) == other)
+        #expect(AskSearchedDates(stored: "2026-03-08") == nil)
         #expect(AskPassages.noWordsLine == "No words to search for in that question.")
     }
 }

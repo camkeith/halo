@@ -12,6 +12,8 @@ nonisolated struct AskRetriever: Sendable {
         var evidence: AskEvidenceRecord
         var evidenceLine: String
         var snapshot: AskQuery.Snapshot?
+        /// Added to the system text when the passages are not from the question's dates.
+        var datesNote = ""
     }
 
     let store: LocalStore
@@ -40,7 +42,7 @@ nonisolated struct AskRetriever: Sendable {
         var grounded: [String] = []
         for question in AskStarters.starters(candidates) {
             let result = try await retrieve(question, scope: scope, now: now, calendar: calendar)
-            if !result.passages.isEmpty { grounded.append(question) }
+            if !result.passages.isEmpty, result.evidence.dates?.widened != true { grounded.append(question) }
         }
         return grounded
     }
@@ -50,7 +52,7 @@ nonisolated struct AskRetriever: Sendable {
         attachments: [AskPrompt.AttachmentChunk] = [], attachmentBudget: Int = 0,
         now: Date, calendar: Calendar, locale: Locale = .autoupdatingCurrent
     ) async throws -> Result {
-        let query = AskQueryTerms.parse(question, now: now, calendar: calendar)
+        var query = AskQueryTerms.parse(question, now: now, calendar: calendar)
         var kinds = Set(scope.orderedKinds)
         if scope.shipped.contains(.notes), !scope.items.isEmpty { kinds.insert(.notes) }
         if query.snapshot != nil { kinds.formIntersection([.notes, .meetings]) }
@@ -67,47 +69,64 @@ nonisolated struct AskRetriever: Sendable {
         let byMeaning = query.snapshot == nil && !query.includesEarlierVersions && !query.terms.isEmpty
         async let vector = byMeaning ? embedder?.queryVector(question, within: Self.meaningDeadline) : nil
         var items: Set<Item> = []
-        if query.dateOnly, let range = query.range, kinds.contains(.dictations) {
-            var cursor: DictationSummary?
-            while result.passages.count < passageLimit {
-                try Task.checkCancellation()
-                let page = try await store.dictationSummaries(before: cursor, limit: Self.searchLimit, range: range)
-                let hits = page.map {
-                    SearchHit(id: $0.id, kind: .dictation, title: "Dictation", createdAt: $0.createdAt, excerpt: nil)
-                }
-                try await append(hits, terms: [], time: time, now: now, to: &result, items: &items)
-                guard page.count == Self.searchLimit else { break }
-                cursor = page.last
-            }
-        }
-        let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
-        items.formUnion(indexed)
-        if query.snapshot == nil {
-            var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
-                .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
-            if query.range != nil {
-                for kind: SearchScope in [.note, .meeting] {
-                    let covered = try await store.completeRetrievalSources(
-                        kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
-                    hits.removeAll { $0.kind == kind && covered.contains($0.id) }
+        result.evidence.dates = AskSearchedDates(query, calendar: calendar)
+        while true {
+            if query.dateOnly, let range = query.range, kinds.contains(.dictations) {
+                var cursor: DictationSummary?
+                while result.passages.count < passageLimit {
+                    try Task.checkCancellation()
+                    let page = try await store.dictationSummaries(before: cursor, limit: Self.searchLimit, range: range)
+                    let hits = page.map {
+                        SearchHit(
+                            id: $0.id, kind: .dictation, title: "Dictation", createdAt: $0.createdAt, excerpt: nil)
+                    }
+                    try await append(hits, terms: [], time: time, now: now, to: &result, items: &items)
+                    guard page.count == Self.searchLimit else { break }
+                    cursor = page.last
                 }
             }
-            try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
+            let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
+            items.formUnion(indexed)
+            if query.snapshot == nil {
+                var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
+                    .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
+                if query.range != nil {
+                    for kind: SearchScope in [.note, .meeting] {
+                        let covered = try await store.completeRetrievalSources(
+                            kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
+                        hits.removeAll { $0.kind == kind && covered.contains($0.id) }
+                    }
+                }
+                try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
+            }
+            if let vector = await vector, let space = embedder?.space {
+                let request =
+                    indexedQuery(query, scope: scope)
+                    ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
+                let found = try await store.semanticPassages(
+                    near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
+                    limit: Self.searchLimit)
+                let close = found.filter { $0.score >= found[0].score - SemanticSearch.askMargin }
+                if !close.isEmpty { fuse(close, query: query, time: time, now: now, into: &result) }
+                items = Set(result.sources.compactMap { Item(source: $0) })
+            }
+            // Halo may have misread the dates, and a wrong date must not hide the answer: look once more without them.
+            guard result.passages.isEmpty, result.evidence.dates?.widened == false, query.snapshot == nil,
+                !query.terms.isEmpty
+            else { break }
+            query.range = nil
+            query.afterDay = nil
+            query.beforeDay = nil
+            result.evidence.dates?.widened = true
         }
-        if let vector = await vector, let space = embedder?.space {
-            let request =
-                indexedQuery(query, scope: scope) ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
-            let found = try await store.semanticPassages(
-                near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
-                limit: Self.searchLimit)
-            let close = found.filter { $0.score >= found[0].score - SemanticSearch.askMargin }
-            if !close.isEmpty { fuse(close, query: query, time: time, now: now, into: &result) }
-            items = Set(result.sources.compactMap { Item(source: $0) })
+        if let dates = result.evidence.dates, dates.widened, !result.passages.isEmpty {
+            result.datesNote = AskPrompt.otherDatesText(dates.label(calendar: calendar, locale: locale))
         }
         result.evidence.passages = result.passages.count
         result.evidence.items = items.count
         result.evidenceLine = AskPassages.evidenceLine(
-            kinds: ordered, passages: result.evidence.passages, items: result.evidence.items)
+            kinds: ordered, passages: result.evidence.passages, items: result.evidence.items,
+            dates: result.evidence.dates, calendar: calendar, locale: locale)
         return result
     }
 

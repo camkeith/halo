@@ -27,6 +27,58 @@ public struct AskChunk: Equatable, Sendable {
     }
 }
 
+/// The days Halo read from a question, for the evidence line.
+public struct AskSearchedDates: Equatable, Sendable {
+    /// The first and last day, both `YYYY-MM-DD` and both included.
+    public var first: String
+    public var last: String
+    /// Nothing from those days matched, so the search ran again without them.
+    public var widened: Bool
+
+    public init(first: String, last: String, widened: Bool = false) {
+        self.first = first
+        self.last = last
+        self.widened = widened
+    }
+
+    public init?(_ query: AskQuery, calendar: Calendar) {
+        let calendar = Calendar.gregorian(matching: calendar)
+        guard let first = query.afterDay, let end = query.beforeDay.flatMap({ Self.date($0, calendar) }),
+            let last = calendar.date(byAdding: .day, value: -1, to: end)
+        else { return nil }
+        self.init(first: first, last: AskQueryTerms.day(last, calendar))
+    }
+
+    /// "2026-03-08/2026-03-08", then "/other" after the second search.
+    public init?(stored: String) {
+        let parts = stored.split(separator: "/").map(String.init)
+        guard parts.count == 2 || (parts.count == 3 && parts[2] == "other") else { return nil }
+        self.init(first: parts[0], last: parts[1], widened: parts.count == 3)
+    }
+
+    public var stored: String { "\(first)/\(last)" + (widened ? "/other" : "") }
+
+    /// "March 8, 2026", or the first and last day of a longer time.
+    public func label(calendar: Calendar, locale: Locale) -> String {
+        let calendar = Calendar.gregorian(matching: calendar)
+        guard let start = Self.date(first, calendar), let end = Self.date(last, calendar) else { return first }
+        if first == last {
+            var style = Date.FormatStyle(date: .long, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+            style.locale = locale
+            return start.formatted(style)
+        }
+        let style = Date.IntervalFormatStyle(
+            date: .long, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        return (start..<end).formatted(style)
+    }
+
+    private static func date(_ day: String, _ calendar: Calendar) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+}
+
 /// Passages for the prompt (add-ask D8): windows around matches in library items, ranked chunks of attachments and
 /// the evidence line.
 public enum AskPassages {
@@ -138,18 +190,32 @@ public enum AskPassages {
         return chosen.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
-    /// "Looked in your dictations · 14 passages in 6 dictations", or "Nothing in your dictations matched.".
-    public static func evidenceLine(kinds: [AskScope.Kind], passages: Int, items: Int) -> String {
+    /// "Looked in your dictations · 14 passages in 6 dictations", or "Nothing in your dictations matched.". Both name
+    /// the days Halo read from the question, and whether it had to look at other dates.
+    public static func evidenceLine(
+        kinds: [AskScope.Kind], passages: Int, items: Int, dates: AskSearchedDates? = nil,
+        calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent
+    ) -> String {
         let ordered = AskScope.Kind.displayOrder.filter(kinds.contains)
         let place = AskScope.phrase(kinds: ordered)
-        guard passages > 0 else { return "Nothing in \(place) matched." }
+        let label = dates?.label(calendar: calendar, locale: locale)
+        let dated = label.map { "\(place) from \($0)" } ?? place
+        guard passages > 0 else {
+            if let label, dates?.widened == true {
+                return "Nothing in \(place) matched, from \(label) or any other date."
+            }
+            return "Nothing in \(dated) matched."
+        }
         let noun: String
         if ordered.count == 1 {
             noun = items == 1 ? String(ordered[0].noun.dropLast()) : ordered[0].noun
         } else {
             noun = items == 1 ? "item" : "items"
         }
-        return "Looked in \(place) · \(passages) \(passages == 1 ? "passage" : "passages") in \(items) \(noun)"
+        let looked =
+            dates?.widened == true
+            ? "Nothing in \(dated) matched. Looked at other dates" : "Looked in \(dated)"
+        return "\(looked) · \(passages) \(passages == 1 ? "passage" : "passages") in \(items) \(noun)"
     }
 
     // MARK: - Cutting

@@ -78,7 +78,8 @@ struct AskAnswerEvalTests {
                     question.prompt, scope: scope, now: RetrievalCorpus.now, calendar: RetrievalCorpus.calendar,
                     locale: locale)
                 let prompt = AskPrompt.build(
-                    system: AskPrompt.systemText(now: RetrievalCorpus.now, locale: locale, timeZone: .gmt), turns: [],
+                    system: AskPrompt.systemText(now: RetrievalCorpus.now, locale: locale, timeZone: .gmt)
+                        + result.datesNote, turns: [],
                     message: question.prompt, attachments: [], passages: result.passages,
                     contextTokens: FitEstimator.agentContext)
                 guard case .ready(let messages, let numbers, _) = prompt else {

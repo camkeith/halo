@@ -230,11 +230,13 @@ extension LocalStore {
                 try AskStore.requireMeetingInputs(id, db)
                 try db.execute(
                     sql: """
-                        UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?
+                        UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?,
+                          evidence_dates = ?
                         WHERE id = ?
                         """,
                     arguments: [
-                        evidence.kinds.joined(separator: ","), evidence.passages, evidence.items, id,
+                        evidence.kinds.joined(separator: ","), evidence.passages, evidence.items,
+                        evidence.dates?.stored, id,
                     ])
             }
         }
@@ -342,12 +344,13 @@ extension LocalStore {
                         UPDATE ask_reply
                         SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?,
                             evidence_kinds = COALESCE(?, evidence_kinds), evidence_passages = COALESCE(?, evidence_passages),
-                            evidence_items = COALESCE(?, evidence_items)
+                            evidence_items = COALESCE(?, evidence_items), evidence_dates = COALESCE(?, evidence_dates)
                         WHERE id = ? AND state IN ('waiting', 'writing')
                         """,
                     arguments: [
                         text, state.rawValue, stamp, modelID, durationMs, storedFailure,
-                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items, id,
+                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items,
+                        evidence?.dates?.stored, id,
                     ]
                 )
                 guard db.changesCount == 1 else { throw StoreError.invalidChat }
@@ -1266,11 +1269,11 @@ enum AskStore {
             sql: """
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, failure, meeting_inputs_erased)
+                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased)
                 SELECT ?, ?, text,
                   CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
                   started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
-                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items,
+                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items, evidence_dates,
                   CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END,
                   meeting_inputs_erased
                 FROM ask_reply WHERE id = ?
@@ -1472,7 +1475,7 @@ enum AskStore {
             db,
             sql: """
                 SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
-                  evidence_items
+                  evidence_items, evidence_dates
                 FROM ask_reply
                 JOIN ask_version ON ask_version.id = ask_reply.version_id
                 JOIN ask_turn ON ask_turn.id = ask_version.turn_id
@@ -1487,7 +1490,8 @@ enum AskStore {
             let items: Int? = row["evidence_items"]
             let evidence = kinds.map { text in
                 AskEvidenceRecord(
-                    kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0)
+                    kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0,
+                    dates: (row["evidence_dates"] as String?).flatMap(AskSearchedDates.init(stored:)))
             }
             let storedFailure: String? = row["failure"]
             let memoryRefusal = AskMemoryRefusal(storedFailure: storedFailure)

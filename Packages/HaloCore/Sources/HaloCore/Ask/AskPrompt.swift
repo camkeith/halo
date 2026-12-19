@@ -73,6 +73,12 @@ public enum AskPrompt {
             """
     }
 
+    /// Added to the system text when nothing from the question's dates matched and the passages are from other dates.
+    public static func otherDatesText(_ dates: String) -> String {
+        "\nNothing from \(dates) matched, so the passages are from other dates. Say so first, and never present them "
+            + "as from \(dates)."
+    }
+
     /// Builds the messages within `contextTokens`: the oldest turns go first, then passages from the end, then
     /// attachment chunks from the end.
     public static func build(

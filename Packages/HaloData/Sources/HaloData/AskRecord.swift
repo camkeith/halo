@@ -103,11 +103,14 @@ public struct AskEvidenceRecord: Equatable, Sendable {
     public var kinds: [String]
     public var passages: Int
     public var items: Int
+    /// The days Halo read from the question; nil when it read none.
+    public var dates: AskSearchedDates?
 
-    public init(kinds: [String], passages: Int, items: Int) {
+    public init(kinds: [String], passages: Int, items: Int, dates: AskSearchedDates? = nil) {
         self.kinds = kinds
         self.passages = passages
         self.items = items
+        self.dates = dates
     }
 }
 

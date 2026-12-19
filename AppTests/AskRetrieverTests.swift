@@ -321,6 +321,95 @@ import Testing
         }
     }
 
+    /// Everything here was said on another day than the one the question names, or over a longer time.
+    private func datedStore() async throws -> TemporaryStore {
+        let fixture = try await TemporaryStore()
+        for (month, day, text) in [
+            (2, 10, "We decided to move the launch to March 8, 2026."), (3, 11, "The budget is now 900."),
+            (5, 4, "Our cat hated the flat, so we moved out."), (12, 15, "The budget rose to 950 this week."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        return fixture
+    }
+
+    private func at(_ month: Int, _ day: Int) throws -> Date {
+        try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 10)))
+    }
+
+    private let datedConcepts = ConceptEmbedder(concepts: [["launch"], ["budget"], ["flat"]])
+
+    @Test(arguments: [false, true]) func aDateNeverHidesTheAnswer(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        for question in [
+            "budget from March 8, 2026, until now", "budget from March 8, 2026 up to now",
+            "budget on March 8, 2026 or later", "budget from March 8, 2026 until today",
+            "budget from last month until now", "budget since the beginning of last month", "budget up to last month",
+            "our last month in the flat", "budget since Monday", "budget from Monday to Friday",
+        ] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(!result.passages.isEmpty, "\(question)")
+            #expect(result.evidence.dates == nil, "\(question)")
+        }
+    }
+
+    @Test(arguments: [false, true]) func aDatedSearchThatFindsNothingLooksAtOtherDates(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        func ask(_ question: String) async throws -> AskRetriever.Result {
+            try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
+        }
+        let launch = try await ask("what did we decide about the launch on March 8, 2026")
+        #expect(launch.passages.map(\.text) == ["We decided to move the launch to March 8, 2026."])
+        #expect(
+            launch.evidenceLine
+                == "Nothing in your dictations from March 8, 2026 matched. Looked at other dates · "
+                + "1 passage in 1 dictation")
+        #expect(launch.datesNote.contains("Nothing from March 8, 2026 matched"))
+
+        let month = try await ask("budget last month")
+        #expect(month.passages.count == 2 && month.evidence.dates?.widened == true)
+        let silent = try await ask("what did I dictate on March 8, 2026")
+        #expect(silent.passages.isEmpty && silent.datesNote.isEmpty)
+        #expect(silent.evidenceLine == "Nothing in your dictations from March 8, 2026 matched.")
+        let missing = try await ask("zeppelin on March 8, 2026")
+        #expect(missing.passages.isEmpty && missing.datesNote.isEmpty)
+        #expect(missing.evidenceLine == "Nothing in your dictations matched, from March 8, 2026 or any other date.")
+    }
+
+    @Test(arguments: [false, true]) func aPlainDateStaysNarrow(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        for (month, day, text) in [
+            (3, 8, "Budget on the eighth."), (12, 17, "Budget a day ago."), (12, 8, "Budget a week ago."),
+        ] {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+        }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        for (question, text) in [
+            ("budget on March 8, 2026", "Budget on the eighth."),
+            ("budget on Sunday, March 8, 2026", "Budget on the eighth."),
+            ("budget yesterday", "Budget a day ago."), ("budget last week", "Budget a week ago."),
+        ] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(result.passages.map(\.text) == [text], "\(question)")
+            #expect(result.evidence.dates?.widened == false, "\(question)")
+            #expect(result.datesNote.isEmpty)
+        }
+    }
+
     @Test func aSlowOrFailingModelLeavesWordSearchAsItWas() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

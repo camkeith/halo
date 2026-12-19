@@ -2403,7 +2403,7 @@ public actor LocalStore {
         let vaultDigest = SHA256.hash(data: Data(vault.utf8)).map { String(format: "%02x", $0) }.joined()
         let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
-            semanticIndexDigest == "bf8b4870ad1a61e372f33030c7f43573bcfd4ba8f49950bc82d5c405fadf80f5",
+            semanticIndexDigest == "f1f8e7cf1ec60937471520889949e2e05b76256bd7c4a246e90f9a3a8ac82963",
             publicationDigest == "bd22eaa25fb442fabfa37be9d3ee4dba81bb0f71135b429c2c154efa3bd94ead",
             calendarGraphGrantDigest == "6866f0d335d6d80de8461b9869aac2b74fdd46f1aba6621340fb13e35475c332",
             aliasHistoryDigest == "9e8e84d97cae11dd3424044bf6ccdb8e8d5582ce0bbe4aa87a1ca9fe043a63f8",

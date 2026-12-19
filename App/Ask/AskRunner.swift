@@ -949,6 +949,7 @@ actor AskRunner: AskQuitWork {
                 if result.snapshot != nil {
                     system += "\nThe passages are from the requested instant. Use only those passages as evidence."
                 }
+                system += result.datesNote
                 let earlier =
                     result.snapshot == nil
                     ? Array(thread.selectedPath().prefix { $0.id != version.id }) : []
@@ -1001,7 +1002,7 @@ actor AskRunner: AskQuitWork {
                             refreshedEvidence = evidence
                             runs[chatID]?.preview.evidenceLine = AskPassages.evidenceLine(
                                 kinds: evidence.kinds.compactMap(AskScope.Kind.init(rawValue:)),
-                                passages: evidence.passages, items: evidence.items)
+                                passages: evidence.passages, items: evidence.items, dates: evidence.dates)
                         }
                         if result.snapshot != nil && passages.isEmpty {
                             state = .searchOnly
