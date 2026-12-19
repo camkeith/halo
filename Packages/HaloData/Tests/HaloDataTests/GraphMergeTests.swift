@@ -442,4 +442,72 @@ import Testing
         #expect(try await f.linked(to: b.id) == ["note:\(note)"])
         #expect(try await f.linked(to: a.id).isEmpty)
     }
+
+    /// An answer given by hand stays when the merge ends, although an earlier merge had brought the same one.
+    @Test(arguments: [false, true]) func anAnswerGivenByHandOutlivesTheMerge(bySeparate: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let (people, note) = try await undoneAnswerAndMerge(f, ["Alex Kim", "Alex Jones"])
+        let (kim, jones) = (people[0], people[1])
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: jones, scope: f.scope, at: f.start)
+
+        let merge = try await f.store.mergeGraphIdentity(kim, into: jones, at: f.start)
+        if bySeparate {
+            _ = try await f.store.separateGraphIdentity(kim.id, from: jones, at: f.start)
+        } else {
+            _ = try await f.store.undoChangeSet(id: merge, at: f.start)
+        }
+        try await f.index()
+        #expect(try await f.linked(to: jones.id) == ["note:\(note)"])
+        #expect(try await f.linked(to: kim.id).isEmpty)
+    }
+
+    /// So does an answer that came with someone who is still merged.
+    @Test(arguments: [false, true]) func anAnswerAnotherMergeBroughtStays(bySeparate: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let (people, note) = try await undoneAnswerAndMerge(f, ["Alex Kim", "Alex Jones", "Alex Lane"])
+        let (kim, jones, lane) = (people[0], people[1], people[2])
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        _ = try await f.store.answerGraphInboxItem(item, with: lane, scope: f.scope, at: f.start)
+        let standing = try await f.store.mergeGraphIdentity(lane, into: jones, at: f.start)
+
+        let merge = try await f.store.mergeGraphIdentity(kim, into: jones, at: f.start)
+        if bySeparate {
+            _ = try await f.store.separateGraphIdentity(kim.id, from: jones, at: f.start)
+        } else {
+            _ = try await f.store.undoChangeSet(id: merge, at: f.start)
+        }
+        try await f.index()
+        #expect(try await f.linked(to: jones.id) == ["note:\(note)"])
+
+        // The answer still goes back with the merge that brought it.
+        _ = try await f.store.undoChangeSet(id: standing, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: lane.id) == ["note:\(note)"])
+        #expect(try await f.linked(to: jones.id).isEmpty)
+    }
+
+    /// People who share the name Alex, and a note that says it. The first was the answer and was merged into the second;
+    /// both were undone, so the note is a question again.
+    private func undoneAnswerAndMerge(_ f: GraphNameFixture, _ names: [String]) async throws
+        -> (people: [GraphOwnerIdentity], note: String)
+    {
+        var people: [GraphOwnerIdentity] = []
+        for name in names {
+            let person = try await f.store.createGraphIdentity(kind: .person, displayName: name, at: f.start).identity
+            _ = try await f.store.confirmGraphAlias("Alex", for: person, at: f.start)
+            people.append(person)
+        }
+        let note = try await f.store.createNote(title: "Plan", body: "Alex sent it.", at: f.start)
+        try await f.index()
+        let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+        let answer = try await f.store.answerGraphInboxItem(item, with: people[0], scope: f.scope, at: f.start)
+        let merge = try await f.store.mergeGraphIdentity(people[0], into: people[1], at: f.start)
+        _ = try await f.store.undoChangeSet(id: merge, at: f.start)
+        _ = try await f.store.undoChangeSet(id: answer, at: f.start)
+        try await f.index()
+        return (people, note)
+    }
 }

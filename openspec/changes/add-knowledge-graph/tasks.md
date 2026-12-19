@@ -37,7 +37,7 @@ Checked against the code on `feature/ship-graph`. A box is ticked only when ever
 | 3.1 | Built | `GraphResolver`; `GraphResolverTests` (14 tests). |
 | 3.2 | Partly | `VaultGraphSources`, `VaultGraphContacts`, `CalendarService.graphSourcePage`; `GraphSourcesTests`, `VaultGraphSourcesTests`. The named suites do not exist and the real macOS prompts were never answered. |
 | 3.3 | Partly | Background seeding, aliases and companies, `NLTagger` names as suggestions; `GraphMentionTests`, `GraphNoteWorkTests`, `GraphMeetingWorkTests`, `GraphNameReviewTests`. Nothing writes co-occurrence, activity days or layer C. |
-| 3.4 | Partly | Names, aliases, workplaces, merge, separate, split, Trash, Forget, Undo and Redo: `GraphIdentityJournalTests`, `GraphAliasJournalTests`, `GraphRelationshipJournalTests`, `GraphMergeTests`. `bindIdentity(label, person)` does not exist. |
+| 3.4 | Partly | Names, aliases, workplaces, merge, separate, split, Trash, Forget, Undo and Redo: `GraphIdentityJournalTests`, `GraphAliasJournalTests`, `GraphRelationshipJournalTests`, `GraphMergeTests`, `GraphMergeHistoryTests`. `bindIdentity(label, person)` does not exist. |
 | 4.1 | Partly | Exact name reader and local rank: `GraphReadToolTests`, `GraphLocalRankTests`. No state cards and no event-relative lookup. |
 | 4.2 | Partly | People, Companies, record pages, Inbox and Sources ship: `GraphReviewTests`, `GraphOwnerViewTests`, `GraphLibraryRouteTests`, `ShortcutCollisionTests`. Unlinked mentions and `@` completion do not offer people. |
 | 4.3 | Missing | Exports carry notes and their links, not people, workplaces or mentions. |
@@ -48,6 +48,7 @@ Checked against the code on `feature/ship-graph`. A box is ticked only when ever
 ### Known limits
 
 - **Undoing merges out of order.** Merge A into B and B into C, then undo the first merge; or merge A into B, move B to Trash, then undo. A comes back, and B or C keeps A's name, so the note becomes an Inbox question. If A is then forgotten, the note links to B or C, which is wrong. One window undoes newest first, also after a Separate (S20), so this needs edits from two windows, each with its own Undo. B or C shows the name on its page, where it can be removed.
+- **Two people with the same name merged into a third.** Merge two people called Pat Ortiz into Jon, then separate one. The notes link to that one without a question, although the other Pat is still part of Jon. The name leaves Jon with the first one, because the second merge had no name to bring.
 - **"As of" around a merge.** For a date before the merge, the note is linked to neither record. The Graph shows too little, never something false.
 - **A name another record really had.** If Jon was called Pat Ortiz and was renamed, without Undo, forgetting a different Pat Ortiz keeps the earlier name in Jon's history. It goes when Jon is erased.
 - **Undoing an Add after merging someone into it.** Add Pat, merge Jon into Pat, then undo the Add before the merge. Both are hidden, and the hidden Pat is not erased by the 30 days or by forgetting another Pat, because that would erase Jon. Redo, then undoing the merge, brings both back. The window's Undo goes newest first, so a person is not expected to reach it.

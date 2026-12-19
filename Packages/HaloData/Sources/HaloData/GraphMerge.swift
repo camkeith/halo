@@ -262,6 +262,12 @@ enum GraphBundleJournal {
             if let inverse = result.recordedChangeSetID { inverses.append(inverse) }
         }
         for id in try earlierEdits(db, before: set) {
+            // An answer has no revision, so one the owner gave by hand looks the same as one a merge brought.
+            guard
+                try String.fetchOne(
+                    db, sql: "SELECT 1 FROM change_field WHERE change_set_id=? AND object_kind=?",
+                    arguments: [id, GraphInboxJournal.objectKind]) == nil
+            else { continue }
             let result = try ChangeJournal.undo(
                 db, changeSetID: id, createdAt: createdAt, graphCreatedAt: graphCreatedAt, again: true)
             if let inverse = result.recordedChangeSetID { inverses.append(inverse) }
