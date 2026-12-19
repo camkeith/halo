@@ -7,8 +7,11 @@ public struct LinkOpener {
     public var openInBrowser: @MainActor (URL) -> Void
     /// Opens a `mailto:` URL in Mail.
     public var openInMail: @MainActor (URL) -> Void
-    /// Opens one of Halo's own `halo:` links, a meeting or a note (add-small-requests D3).
-    public var openInHalo: @MainActor (URL) -> Void
+    /// Opens one of Halo's own `halo:` links, a meeting or a note (add-small-requests D3). False when it leads to
+    /// neither.
+    public var openInHalo: @MainActor (URL) -> Bool
+    /// Tells the owner something with nothing to choose.
+    public var say: @MainActor (_ message: String) async -> Void
     /// Opens any other URL (a file, an app, another scheme) after the owner agreed.
     public var openOutside: @MainActor (URL) -> Void
     /// Asks the owner; returns true when they chose `confirmTitle`.
@@ -25,7 +28,8 @@ public struct LinkOpener {
         confirm: @escaping @MainActor (_ message: String, _ confirmTitle: String) async -> Bool,
         loadImage: @escaping @MainActor (URL) async -> Data?,
         isOffline: @escaping @MainActor () -> Bool = { false },
-        openInHalo: @escaping @MainActor (URL) -> Void = { _ in }
+        openInHalo: @escaping @MainActor (URL) -> Bool = { _ in false },
+        say: @escaping @MainActor (_ message: String) async -> Void = { _ in }
     ) {
         self.openInBrowser = openInBrowser
         self.openInMail = openInMail
@@ -34,6 +38,7 @@ public struct LinkOpener {
         self.loadImage = loadImage
         self.isOffline = isOffline
         self.openInHalo = openInHalo
+        self.say = say
     }
 
     /// Does nothing and refuses every question: for previews and fixtures.
@@ -45,8 +50,8 @@ public struct LinkOpener {
 }
 
 /// What a click on a link that leaves Halo does (design D12, the owner rule for off-Mac links):
-/// `http` and `https` open the browser, `mailto:` opens Mail, Halo's own `halo:` links stay in Halo, everything else
-/// asks first.
+/// `http` and `https` open the browser, `mailto:` opens Mail, Halo's own `halo:` links stay in Halo or say that
+/// they can't be opened, everything else asks first.
 @MainActor public struct LinkPolicy {
     public enum Action: Equatable, Sendable {
         case browser
@@ -78,6 +83,10 @@ public struct LinkOpener {
         }
     }
 
+    nonisolated static func unknownLink(_ url: URL) -> String {
+        "Halo can't open \(url.absoluteString). It doesn't lead to a note or a meeting."
+    }
+
     /// The help tag and accessibility hint of a link to `url`.
     public nonisolated static func hint(for url: URL) -> String {
         switch action(for: url) {
@@ -89,7 +98,7 @@ public struct LinkOpener {
     }
 
     /// Opens `url` by its scheme. Browser and Mail open at once; anything else opens only after
-    /// the owner agrees, and the returned task finishes when they answered.
+    /// the owner agrees, and the returned task finishes when they answered or read that it can't be opened.
     @discardableResult
     public func open(_ url: URL) -> Task<Void, Never>? {
         switch Self.action(for: url) {
@@ -100,8 +109,9 @@ public struct LinkOpener {
             opener.openInMail(url)
             return nil
         case .inHalo:
-            opener.openInHalo(url)
-            return nil
+            if opener.openInHalo(url) { return nil }
+            let opener = opener
+            return Task { @MainActor in await opener.say(Self.unknownLink(url)) }
         case .ask(let message):
             let opener = opener
             return Task { @MainActor in

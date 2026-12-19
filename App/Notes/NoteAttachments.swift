@@ -498,6 +498,11 @@ extension LinkOpener {
                 }
                 return alert.runModal() == .alertFirstButtonReturn
             },
-            loadImage: { await loader.load($0) }, isOffline: isOffline)
+            loadImage: { await loader.load($0) }, isOffline: isOffline,
+            say: { message in
+                let alert = NSAlert()
+                alert.messageText = message
+                if let window = window() { await alert.beginSheetModal(for: window) } else { alert.runModal() }
+            })
     }
 }

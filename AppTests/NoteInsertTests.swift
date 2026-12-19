@@ -88,7 +88,10 @@ import Testing
         let host = try await rig.open(into)
         var opened: [String] = []
         rig.context.openNote = { opened.append($0) }
-        rig.context.links.openInHalo = { opened.append($0.lastPathComponent) }
+        rig.context.links.openInHalo = {
+            opened.append($0.lastPathComponent)
+            return true
+        }
         rig.context.links.openInBrowser = { opened.append($0.absoluteString) }
         let view = host.editor.sourceView
         view.setSelectedRange(NSRange(location: 6, length: 0))
@@ -170,11 +173,41 @@ import Testing
         #expect(found.flatMap(\.items).map(\.itemID) == [recent])
     }
 
+    /// A `halo:` link that names no note or meeting says so. One that names one opens it and says nothing.
+    @Test(arguments: ["halo://settings", "halo://meeting/not-an-id", "halo:note", "HALO://people/1", "meeting", "note"])
+    func aHaloLinkOpensOrSaysItCannot(_ link: String) async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        var said: [String] = []
+        rig.context.links.openInHalo = { rig.model.openHaloLink($0) }
+        rig.context.links.say = { said.append($0) }
+        let item = UUID().uuidString.lowercased()
+        let target =
+            switch link {
+            case "meeting": LocalStore.meetingLink(item)
+            case "note": LocalStore.noteLink(item)
+            default: link
+            }
+        let id = try await rig.store.createNote(title: "Plan", body: "[Open](\(target))", at: rig.notes.instant)
+        let host = try await rig.open(id)
+        await host.follow(try #require(HaloMarkdown.parse(host.editor.sourceView.string).links.first))?.value
+        if link == target {
+            #expect(said == ["Halo can't open \(link). It doesn't lead to a note or a meeting."])
+            #expect(rig.model.state.path == [.item(.note, id)])
+        } else {
+            #expect(said.isEmpty)
+            #expect(rig.model.state.path.last == .item(link == "meeting" ? .meeting : .note, item))
+        }
+    }
+
     @Test func aMeetingLinkOpensInHaloWithoutAQuestion() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }
         var opened: [URL] = []
-        rig.context.links.openInHalo = { opened.append($0) }
+        rig.context.links.openInHalo = {
+            opened.append($0)
+            return true
+        }
         let link = LocalStore.meetingLink(UUID().uuidString)
         let id = try await rig.store.createNote(title: "Plan", body: "[Budget](\(link))", at: rig.notes.instant)
         let host = try await rig.open(id)

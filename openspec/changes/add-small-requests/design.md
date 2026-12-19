@@ -35,7 +35,7 @@ A note inserts `[[Title]]` when that reads back as one link to exactly that titl
 
 A note's link carries the note's label, read when it is inserted: from outside Halo when the note was imported, when its current version holds text from outside, or when the label cannot be read. Dictated words carry no mark, as when Halo dictates into a note or the owner pastes Copy Last Transcript (add-notes-editor D8). Cleanup and recovery do not change that: the words are the owner's speech.
 
-A `halo://` link opens inside Halo without a question. Imported notes keep their rule that links do not act.
+A `halo://` link opens inside Halo without a question. One that names no note or meeting says that Halo can't open it; asking to open it outside would end in silence, because no other app takes the scheme. Imported notes keep their rule that links do not act.
 
 ## D4. One note as a file
 

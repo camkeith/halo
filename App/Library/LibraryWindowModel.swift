@@ -477,6 +477,18 @@ final class LibraryWindowModel {
         state.open(.item(.meeting, id))
     }
 
+    /// Opens the meeting or note a `halo:` link names (add-small-requests D3). False for any other link.
+    func openHaloLink(_ url: URL) -> Bool {
+        if let id = LocalStore.meetingID(link: url) {
+            showMeeting(id)
+        } else if let id = LocalStore.noteID(link: url) {
+            state.open(.item(.note, id))
+        } else {
+            return false
+        }
+        return true
+    }
+
     /// Shows Notes with note `id` open: a calendar popover's note link (add-small-requests D1).
     func showNote(_ id: String) {
         state.select(.section(.notes))

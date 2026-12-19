@@ -45,7 +45,7 @@ A dictation in Trash or deleted before Halo learns from it SHALL teach nothing a
 - **THEN** Halo learns nothing from the deleted dictation and lists no suggestion
 
 ### Requirement: Insert from a note
-A note's toolbar SHALL have a plus button that opens a picker of notes, meetings, dictations and files. Choosing a row SHALL insert it at the caret as one Undo. A `halo://` link SHALL open in Halo without a question.
+A note's toolbar SHALL have a plus button that opens a picker of notes, meetings, dictations and files. Choosing a row SHALL insert it at the caret as one Undo. A `halo://` link to a note or meeting SHALL open in Halo without a question, and any other SHALL say that Halo can't open it.
 
 #### Scenario: Link a meeting
 - **WHEN** the owner presses the plus button, types part of a meeting's title and presses Return

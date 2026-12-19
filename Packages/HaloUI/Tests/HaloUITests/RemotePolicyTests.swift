@@ -190,5 +190,15 @@ import Testing
                 "browser https://example.com", "mail mailto:sam@example.com",
                 "confirm Open: Open zoommtg://join? It opens outside Halo.", "outside zoommtg://join",
             ])
+
+        // A `halo:` link the App does not know is never silent.
+        var links = opener(recorder)
+        links.openInHalo = { $0.host() == "meeting" }
+        links.say = { recorder.events.append("say \($0)") }
+        recorder.events = []
+        await LinkPolicy(opener: links).open(URL(string: "halo://meeting/m1")!)?.value
+        #expect(recorder.events.isEmpty)
+        await LinkPolicy(opener: links).open(URL(string: "halo://settings")!)?.value
+        #expect(recorder.events == ["say Halo can't open halo://settings. It doesn't lead to a note or a meeting."])
     }
 }
