@@ -160,7 +160,7 @@ import Testing
         #expect(Failure(MeetingRedactionFailure.unknown) == .unknown)
         #expect(Failure(StoreError.conflict) == .transcriptChanged)
         #expect(Failure(StoreError.fileSystem) == .nothingErased && Failure(CancellationError()) == .nothingErased)
-        for failure in [Failure.nothingErased, .transcriptChanged, .unknown] {
+        for failure in [Failure.nothingErased, .transcriptChanged, .inTrash, .unknown] {
             #expect(!failure.title.contains("erased"))
         }
     }
@@ -231,6 +231,12 @@ import Testing
         await page.redact("nowhere")
         #expect(page.redactFailure == .transcriptChanged)
         #expect(try await store.meeting(id: id)?.redactionGeneration == 0)
+        page.redactFailure = nil
+        _ = try await store.trashMeeting(id: id, at: Date())
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .inTrash)
+        _ = try await store.restoreMeeting(id: id, at: Date())
+        #expect(try await store.meetingSegments(id: id).map(\.id) == [segment.id])
         page.redactFailure = nil
         await store.close()
         await page.redact(segment.id)

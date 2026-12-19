@@ -21,13 +21,15 @@ private struct RedactionReplacement: Sendable {
     var filename: String { "\(id).haloaudio" }
 }
 
-/// What a redaction that threw left behind. After any other error nothing was erased; `StoreError.conflict` then means
+/// Why a redaction threw and what it left behind. After any other error nothing was erased; `StoreError.conflict` then means
 /// that the transcript no longer holds the segment as it was shown.
 public enum MeetingRedactionFailure: Error, Equatable, Sendable {
     /// The write committed: the words are gone. An encrypted copy of the old audio waits for the next open.
     case cleanupLeft
     /// The write reported an error and the store could not be read afterwards.
     case unknown
+    /// Nothing was erased: the meeting is in Trash.
+    case inTrash
 }
 
 extension LocalStore {
@@ -110,7 +112,12 @@ extension LocalStore {
                     JOIN meeting m ON m.id = s.meeting_id
                     WHERE m.id = ? AND s.id = ? AND m.trashed_at IS NULL AND m.state NOT IN ('recording', 'paused')
                     """, arguments: [meeting, segment])
-        else { throw StoreError.conflict }
+        else {
+            let isInTrash = try Bool.fetchOne(
+                db, sql: "SELECT trashed_at IS NOT NULL FROM meeting WHERE id = ?", arguments: [meeting])
+            if isInTrash == true { throw MeetingRedactionFailure.inTrash }
+            throw StoreError.conflict
+        }
         let start: Int = row["start_ms"]
         let endMs: Int = row["end_ms"]
         let limit = Int.max / (SpeechAudioFormat.sampleRate / 1_000)

@@ -109,6 +109,10 @@ Halo SHALL purge redacted content and its derived copies from managed storage in
 - **WHEN** a new final transcript replaced the line before the redaction was written
 - **THEN** nothing is erased, Halo says that the transcript changed, and an open Redact question about that line closes
 
+#### Scenario: A redaction of a meeting in Trash
+- **WHEN** the meeting was moved to Trash before the redaction
+- **THEN** nothing is erased and Halo says that the meeting is in Trash and has to be restored first
+
 #### Scenario: A redaction with an unknown end
 - **WHEN** the write reports an error and the store cannot be read afterwards
 - **THEN** Halo does not say that the words are erased
