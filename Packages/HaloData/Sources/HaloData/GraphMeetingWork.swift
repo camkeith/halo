@@ -39,13 +39,18 @@ extension LocalStore {
                 return .projected
             }
             guard String(snapshot.revision) == work.revision else { return .stale }
-            let matches = try indexer.matches(in: snapshot, mayProceed: mayProceed)
-                .filter { snapshot.blockID != work.block || $0.range.lowerBound >= work.offset }
+            let matches = try await readingNames {
+                try indexer.matches(in: snapshot, mayProceed: mayProceed)
+                    .filter { snapshot.blockID != work.block || $0.range.lowerBound >= work.offset }
+            }
             let page = Array(matches.prefix(64))
             try await publishGraphMeetingMentions(snapshot, matches: page, mayProceed: mayProceed)
             let nextOffset = matches.count > page.count ? page.last?.range.upperBound ?? 0 : 0
             if nextOffset == 0, try await needsGraphNameScan(source: source, revision: work.revision) {
-                let names = try indexer.detectedNames(in: snapshot, mayProceed: mayProceed)
+                let names = try await readingNames {
+                    GraphSuggestionJournal.group(
+                        try indexer.detectedNames(in: snapshot, mayProceed: mayProceed), in: snapshot.text)
+                }
                 try await publishGraphNames(
                     names,
                     in: .meeting(

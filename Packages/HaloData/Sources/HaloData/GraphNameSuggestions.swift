@@ -51,6 +51,7 @@ extension LocalStore {
                 } else {
                     try db.execute(sql: "DELETE FROM graph_name_candidate")
                     try db.execute(sql: "DELETE FROM graph_name_scan")
+                    try db.execute(sql: "DELETE FROM graph_name_dismissal")
                 }
             }
         }
@@ -156,10 +157,9 @@ extension LocalStore {
 
     /// Replaces the names found in one note or one meeting block while that exact text is still current.
     func publishGraphNames(
-        _ names: [GraphDetectedName], in source: GraphEvidenceLocation.Source, text: String,
+        _ found: [GraphSuggestionJournal.Found], in source: GraphEvidenceLocation.Source, text: String,
         mayProceed: @escaping @Sendable () -> Bool
     ) async throws {
-        let found = GraphSuggestionJournal.group(names, in: text)
         try Task.checkCancellation()
         try await exclusive {
             guard self.findsGraphNames else { return }
@@ -183,11 +183,19 @@ extension LocalStore {
                 try db.execute(
                     sql: """
                         INSERT INTO graph_name_scan(source_key,revision) SELECT ?1,?2
-                        WHERE EXISTS (SELECT 1 FROM note WHERE 'note:'||id=?1 AND current_version_id=?2)
-                           OR EXISTS (SELECT 1 FROM meeting WHERE 'meeting:'||id=?1
-                                      AND CAST(retrieval_revision AS TEXT)=?2)
+                        WHERE EXISTS (SELECT 1 FROM note WHERE ?1 GLOB 'note:*' AND id=substr(?1,6)
+                                      AND current_version_id=?2 AND trashed_at IS NULL AND is_template=0)
+                           OR EXISTS (SELECT 1 FROM meeting WHERE ?1 GLOB 'meeting:*' AND id=substr(?1,9)
+                                      AND CAST(retrieval_revision AS TEXT)=?2 AND trashed_at IS NULL)
                         ON CONFLICT(source_key) DO UPDATE SET revision=excluded.revision
                         """, arguments: [source, revision])
+                guard db.changesCount == 1 else { return }
+                // Read to the end without these: a name that is gone needs no dismissal here.
+                try db.execute(
+                    sql: """
+                        DELETE FROM graph_name_dismissal_source WHERE source_key=?1
+                          AND name_hash NOT IN (SELECT name_hash FROM graph_name_candidate WHERE source_key=?1)
+                        """, arguments: [source])
             }
         }
     }
@@ -197,7 +205,7 @@ enum GraphSuggestionJournal {
     static let objectKind = "graphNameSuggestion"
     private static let blockLimit = 64
 
-    struct Found {
+    struct Found: Sendable {
         let hash: String
         let kind: GraphOwnerIdentity.Kind
         let isFullName: Bool
@@ -256,7 +264,6 @@ enum GraphSuggestionJournal {
                     name.range.lowerBound, name.range.upperBound,
                 ])
         }
-        // New rows go in first, so a name that stays keeps its dismissal.
         let kept = String(decoding: try JSONEncoder().encode(found.map(\.hash)), as: UTF8.self)
         try db.execute(
             sql: """

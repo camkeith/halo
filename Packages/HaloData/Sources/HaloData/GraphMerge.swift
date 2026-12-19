@@ -130,6 +130,60 @@ enum GraphBundleJournal {
             db, sets: sets, subject: other.id, survivor: survivor.id, message: "graph.merge", stamp: stamp)
     }
 
+    /// What merges that ended left switched off on other records.
+    struct Copies {
+        var aliases: [String] = []
+        var workplaces: [String] = []
+        /// Answers as "source|name hash|entity".
+        var answers: [String] = []
+    }
+
+    /// The copies that carry this record's names, workplaces and answers. A name can have travelled on through a
+    /// second merge, so names are followed by spelling. Copies in use stay: the owner gave that record the name too,
+    /// or another merge still needs it to come apart.
+    static func endedCopies(_ db: Database, of id: String) throws -> Copies {
+        guard try db.tableExists("graph_alias_revision"), try db.tableExists("graph_name_choice") else {
+            return .init()
+        }
+        let moved = """
+            WITH moved AS MATERIALIZED (
+                SELECT f.object_id AS subject,j.value AS change_id,
+                       c.message_key='graph.merge' AND c.undo_state='available' AS in_effect
+                FROM change_field f JOIN change_set c ON c.id=f.change_set_id, json_each(f.after_value) j
+                WHERE f.object_kind='graphBundle' AND f.field_name='changes'
+                  AND c.message_key IN ('graph.merge','graph.separate')
+            )
+            """
+        return Copies(
+            aliases: try String.fetchAll(
+                db,
+                sql: """
+                    \(moved), names AS (
+                        SELECT lookup_key FROM graph_alias_revision WHERE entity_id=?1
+                        UNION SELECT a.lookup_key FROM graph_alias_revision a JOIN moved m ON m.change_id=a.change_id
+                        WHERE m.subject=?1
+                    )
+                    SELECT a.alias_id FROM graph_alias_revision a JOIN moved m ON m.change_id=a.change_id
+                    WHERE a.entity_id<>?1 AND a.lookup_key IN (SELECT lookup_key FROM names)
+                      AND NOT EXISTS (SELECT 1 FROM entity_alias used WHERE used.id=a.alias_id)
+                    GROUP BY a.alias_id HAVING max(m.in_effect)=0
+                    """, arguments: [id]),
+            workplaces: try String.fetchAll(
+                db,
+                sql: """
+                    \(moved) SELECT DISTINCT e.id FROM moved m JOIN change_field f ON f.change_set_id=m.change_id
+                    JOIN edge e ON e.id=f.object_id AND e.layer='E' AND e.expired_at IS NOT NULL
+                    WHERE m.subject=?1 AND f.object_kind='\(GraphRelationshipJournal.objectKind)'
+                    """, arguments: [id]),
+            answers: try String.fetchAll(
+                db,
+                sql: """
+                    \(moved) SELECT DISTINCT f.object_id FROM moved m JOIN change_field f ON f.change_set_id=m.change_id
+                    JOIN graph_name_choice c ON c.source_key||'|'||c.name_hash||'|'||c.entity_id=f.object_id
+                    WHERE m.subject=?1 AND f.object_kind='\(GraphInboxJournal.objectKind)' AND c.decision=3
+                    """, arguments: [id]))
+    }
+
     static func separate(
         _ db: Database, _ id: String, from survivor: GraphOwnerIdentity, createdAt: String, stamp: String
     ) throws -> String {

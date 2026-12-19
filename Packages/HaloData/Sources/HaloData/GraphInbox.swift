@@ -6,7 +6,7 @@ import HaloCore
 /// One name in one note or meeting that several people or companies share. The owner says who it is.
 public struct GraphInboxItem: Identifiable, Equatable, Sendable {
     public let id: String
-    /// Where the name first appears in this source. An answer covers the whole note or meeting.
+    /// Where the name first appears in this source. An answer covers this name in the whole note or meeting.
     public let source: GraphEvidenceLocation.Source
     public let sourceTitle: String?
     /// The words as they are written there.
@@ -83,7 +83,7 @@ public struct GraphInboxItem: Identifiable, Equatable, Sendable {
 }
 
 extension LocalStore {
-    /// Names waiting for an answer, newest source first, once per source. Only All time and ranges have an Inbox.
+    /// Names waiting for an answer, newest source first, each once per source. Only All time and ranges have an Inbox.
     public func graphInbox(scope: GraphEvidenceScope, time: GraphTimeFilter = .during(nil), limit: Int = 20)
         async throws -> [GraphInboxItem]
     {
@@ -96,7 +96,7 @@ extension LocalStore {
         return items
     }
 
-    /// Records the owner's answer for this note or meeting only. Nil leaves the name unlinked there.
+    /// Records the owner's answer for this name in this note or meeting only. Nil leaves the name unlinked there.
     public func answerGraphInboxItem(
         _ item: GraphInboxItem, with choice: GraphOwnerIdentity?, scope: GraphEvidenceScope,
         generation: VaultExportGeneration? = nil, at time: Date
@@ -125,7 +125,7 @@ enum GraphInboxJournal {
         key: String? = nil
     ) throws -> [GraphInboxItem] {
         let roster = try GraphMentionRoster.load(db) { !Task.isCancelled }
-        let decisions = try GraphNameDecision.all(db)
+        let answers = try GraphNameAnswers.all(db)
         let rows = try Row.fetchCursor(
             db,
             sql: """
@@ -171,13 +171,13 @@ enum GraphInboxJournal {
             }
             guard let loaded, let indices = Range(NSRange(range), in: loaded.text) else { continue }
             let name = String(loaded.text[indices])
-            let answers = decisions[source.nodeKey ?? ""] ?? [:]
-            guard case .tie(let group) = roster.resolve(name, decisions: answers), group.count <= 20 else { continue }
+            let known = answers[source.nodeKey ?? ""] ?? GraphNameAnswers()
+            guard case .tie(let group) = roster.resolve(name, answers: known), group.count <= 20 else { continue }
             let item = try GraphInboxItem(
                 source: source, name: name, candidates: group, stamp: stamp, sourceTitle: loaded.title,
-                context: excerpt(loaded.text, around: indices), decisions: answers)
+                context: excerpt(loaded.text, around: indices), decisions: known.about(name))
             guard item.id == row["dedup_key"] as String,
-                seen.insert([item.nodeKey] + item.candidates.map(\.id)).inserted
+                seen.insert([item.nodeKey, GraphResolver.nameKey(name)]).inserted
             else { continue }
             result.append(item)
             if result.count == min(20, limit) { break }
@@ -216,13 +216,14 @@ enum GraphInboxJournal {
     fileprivate static func answer(_ db: Database, item: GraphInboxItem, choice: String?, stamp: String) throws
         -> String
     {
-        try record(
+        let name = GraphSuggestionJournal.hash(item.name)
+        return try record(
             db,
             changes: item.candidates.map { candidate in
                 let next: GraphNameDecision =
                     choice == nil ? .unlinked : choice == candidate.id ? .chosen : .notThis
                 return Change(
-                    source: item.nodeKey, entity: String(candidate.id.dropFirst("entity:".count)),
+                    source: item.nodeKey, name: name, entity: String(candidate.id.dropFirst("entity:".count)),
                     before: item.decisions[candidate.id]?.rawValue, after: next.rawValue)
             }, message: choice == nil ? "graph.inbox.ignore" : "graph.inbox.confirm", stamp: stamp)
     }
@@ -232,8 +233,9 @@ enum GraphInboxJournal {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT c.source_key,n.decision FROM graph_name_choice c
-                LEFT JOIN graph_name_choice n ON n.source_key=c.source_key AND n.entity_id=?2
+                SELECT c.source_key,c.name_hash,n.decision FROM graph_name_choice c
+                LEFT JOIN graph_name_choice n
+                  ON n.source_key=c.source_key AND n.name_hash=c.name_hash AND n.entity_id=?2
                 WHERE c.entity_id=?1 AND c.decision=1 AND n.decision IS NOT 1
                 """, arguments: [old, new])
         guard !rows.isEmpty else { return nil }
@@ -241,7 +243,7 @@ enum GraphInboxJournal {
             db,
             changes: rows.map {
                 Change(
-                    source: $0["source_key"], entity: new,
+                    source: $0["source_key"], name: $0["name_hash"], entity: new,
                     before: ($0["decision"] as Int?).flatMap { GraphNameDecision(rawValue: $0)?.rawValue },
                     after: GraphNameDecision.chosen.rawValue)
             }, message: "graph.inbox.confirm", stamp: stamp)
@@ -249,10 +251,12 @@ enum GraphInboxJournal {
 
     private struct Change {
         let source: String
+        /// The hash of the name the answer is about.
+        let name: String
         let entity: String
         let before: Int?
         let after: Int?
-        var objectID: String { "\(source)|\(entity)" }
+        var objectID: String { "\(source)|\(name)|\(entity)" }
     }
 
     private static func record(_ db: Database, changes: [Change], message: String, stamp: String) throws -> String {
@@ -260,14 +264,14 @@ enum GraphInboxJournal {
             if let after = change.after {
                 try db.execute(
                     sql: """
-                        INSERT INTO graph_name_choice(source_key,entity_id,decision) VALUES (?,?,?)
-                        ON CONFLICT(source_key,entity_id) DO UPDATE SET decision=excluded.decision
-                        """, arguments: [change.source, change.entity, after])
+                        INSERT INTO graph_name_choice(source_key,name_hash,entity_id,decision) VALUES (?,?,?,?)
+                        ON CONFLICT(source_key,name_hash,entity_id) DO UPDATE SET decision=excluded.decision
+                        """, arguments: [change.source, change.name, change.entity, after])
             } else {
                 // Keep a neutral row: deleting one is how a purge withdraws its history.
                 try db.execute(
-                    sql: "UPDATE graph_name_choice SET decision=3 WHERE source_key=? AND entity_id=?",
-                    arguments: [change.source, change.entity])
+                    sql: "UPDATE graph_name_choice SET decision=3 WHERE source_key=? AND name_hash=? AND entity_id=?",
+                    arguments: [change.source, change.name, change.entity])
             }
         }
         let refs = changes.map { change in
@@ -295,15 +299,18 @@ enum GraphInboxJournal {
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         var intact = true
         let changes = try fields.map { field -> Change in
-            let parts = (field["object_id"] as String).split(separator: "|", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { throw StoreError.invalidJournal }
+            let parts = (field["object_id"] as String).split(separator: "|").map(String.init)
+            guard parts.count == 3 else { throw StoreError.invalidJournal }
             let before = (field["before_value"] as String?).flatMap(Int.init)
             let after = (field["after_value"] as String?).flatMap(Int.init)
             let current = try Int.fetchOne(
-                db, sql: "SELECT decision FROM graph_name_choice WHERE source_key=? AND entity_id=? AND decision<3",
-                arguments: [parts[0], parts[1]])
+                db,
+                sql: """
+                    SELECT decision FROM graph_name_choice
+                    WHERE source_key=? AND name_hash=? AND entity_id=? AND decision<3
+                    """, arguments: [parts[0], parts[1], parts[2]])
             if current != after { intact = false }
-            return Change(source: parts[0], entity: parts[1], before: after, after: before)
+            return Change(source: parts[0], name: parts[1], entity: parts[2], before: after, after: before)
         }
         let inverse = intact ? try record(db, changes: changes, message: "graph.inbox.undo", stamp: stamp) : nil
         try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])

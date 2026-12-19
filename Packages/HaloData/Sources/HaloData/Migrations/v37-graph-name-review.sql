@@ -1,10 +1,12 @@
--- The owner's answer to a name shared by several people or companies, per source. Rows hold identifiers only.
+-- The owner's answer to one name shared by several people or companies, per source. Rows hold identifiers and a hash
+-- of the name, so an answer about a first name never decides a full name in the same source.
 -- 0: not this one, 1: this one, 2: leave this name unlinked, 3: an answer the owner undid.
 CREATE TABLE graph_name_choice (
   source_key TEXT NOT NULL CHECK(source_key GLOB 'note:?*' OR source_key GLOB 'meeting:?*'),
+  name_hash TEXT NOT NULL,
   entity_id TEXT NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
   decision INTEGER NOT NULL CHECK(decision IN (0,1,2,3)),
-  PRIMARY KEY(source_key,entity_id)
+  PRIMARY KEY(source_key,name_hash,entity_id)
 ) STRICT;
 CREATE INDEX graph_name_choice_entity ON graph_name_choice(entity_id);
 
@@ -30,22 +32,41 @@ CREATE TABLE graph_name_dismissal (
   name_hash TEXT PRIMARY KEY NOT NULL,
   dismissed INTEGER NOT NULL CHECK(dismissed IN (0,1))
 ) STRICT;
+-- Where a dismissed name was found. Trash and a new transcript drop the candidates above before the next scan, and
+-- the dismissal has to outlast that.
+CREATE TABLE graph_name_dismissal_source (
+  name_hash TEXT NOT NULL REFERENCES graph_name_dismissal(name_hash) ON DELETE CASCADE,
+  source_key TEXT NOT NULL,
+  PRIMARY KEY(name_hash,source_key)
+) STRICT;
+CREATE INDEX graph_name_dismissal_place ON graph_name_dismissal_source(source_key);
 
 CREATE INDEX graph_choice_fields ON change_field(object_id) WHERE object_kind='graphInbox';
 CREATE INDEX graph_suggestion_fields ON change_field(object_id) WHERE object_kind='graphNameSuggestion';
 CREATE INDEX graph_bundle_fields ON change_field(object_id) WHERE object_kind='graphBundle';
 
--- A choice or a dismissal goes with its source, its person, or the last place the name was found.
+-- A choice goes with its source or its person.
 CREATE TRIGGER graph_name_choice_retire AFTER DELETE ON graph_name_choice BEGIN
   UPDATE change_set SET undo_state='tombstone',message_refs='[]',pin_until=NULL
   WHERE id IN (SELECT change_set_id FROM change_field
-    WHERE object_kind='graphInbox' AND object_id=old.source_key||'|'||old.entity_id);
+    WHERE object_kind='graphInbox' AND object_id=old.source_key||'|'||old.name_hash||'|'||old.entity_id);
   DELETE FROM change_field WHERE object_kind='graphInbox' AND change_set_id IN (
     SELECT change_set_id FROM change_field
-    WHERE object_kind='graphInbox' AND object_id=old.source_key||'|'||old.entity_id);
+    WHERE object_kind='graphInbox' AND object_id=old.source_key||'|'||old.name_hash||'|'||old.entity_id);
 END;
-CREATE TRIGGER graph_name_candidate_retire AFTER DELETE ON graph_name_candidate
-WHEN NOT EXISTS (SELECT 1 FROM graph_name_candidate WHERE name_hash=old.name_hash) BEGIN
+-- A dismissal goes when every source that held the name is erased, or was read again to the end without finding it.
+CREATE TRIGGER graph_name_dismissal_places AFTER INSERT ON graph_name_dismissal BEGIN
+  INSERT INTO graph_name_dismissal_source(name_hash,source_key)
+  SELECT DISTINCT name_hash,source_key FROM graph_name_candidate WHERE name_hash=new.name_hash;
+END;
+CREATE TRIGGER graph_name_candidate_place AFTER INSERT ON graph_name_candidate
+WHEN EXISTS (SELECT 1 FROM graph_name_dismissal WHERE name_hash=new.name_hash)
+  AND NOT EXISTS (SELECT 1 FROM graph_name_dismissal_source
+    WHERE name_hash=new.name_hash AND source_key=new.source_key) BEGIN
+  INSERT INTO graph_name_dismissal_source(name_hash,source_key) VALUES (new.name_hash,new.source_key);
+END;
+CREATE TRIGGER graph_name_dismissal_source_retire AFTER DELETE ON graph_name_dismissal_source
+WHEN NOT EXISTS (SELECT 1 FROM graph_name_dismissal_source WHERE name_hash=old.name_hash) BEGIN
   DELETE FROM graph_name_dismissal WHERE name_hash=old.name_hash;
 END;
 CREATE TRIGGER graph_name_dismissal_retire AFTER DELETE ON graph_name_dismissal BEGIN
@@ -59,6 +80,7 @@ CREATE TRIGGER graph_name_note_delete AFTER DELETE ON note BEGIN
   DELETE FROM graph_name_candidate WHERE source_key='note:'||old.id;
   DELETE FROM graph_name_scan WHERE source_key='note:'||old.id;
   DELETE FROM graph_name_choice WHERE source_key='note:'||old.id;
+  DELETE FROM graph_name_dismissal_source WHERE source_key='note:'||old.id;
 END;
 CREATE TRIGGER graph_name_note_trash AFTER UPDATE OF trashed_at,is_template ON note
 WHEN new.trashed_at IS NOT NULL OR new.is_template<>0 BEGIN
@@ -72,6 +94,7 @@ CREATE TRIGGER graph_name_meeting_delete AFTER DELETE ON meeting BEGIN
   DELETE FROM graph_name_candidate WHERE source_key='meeting:'||old.id;
   DELETE FROM graph_name_scan WHERE source_key='meeting:'||old.id;
   DELETE FROM graph_name_choice WHERE source_key='meeting:'||old.id;
+  DELETE FROM graph_name_dismissal_source WHERE source_key='meeting:'||old.id;
 END;
 -- Redaction, a new transcript, Trash and Restore all move this revision. Each one scans the meeting again.
 CREATE TRIGGER graph_name_meeting_change AFTER UPDATE OF retrieval_revision ON meeting

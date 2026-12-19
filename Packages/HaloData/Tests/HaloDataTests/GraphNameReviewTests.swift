@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import HaloCore
+import Synchronization
 import Testing
 
 @testable import HaloData
@@ -53,6 +54,39 @@ struct GraphWordIndexer: GraphNoteMentionIndexing, GraphMeetingMentionIndexing {
             start = found.upperBound
         }
         return result
+    }
+}
+
+/// Holds one reading step until it is released, or for three seconds.
+private final class SlowIndexer: GraphNoteMentionIndexing, GraphMeetingMentionIndexing {
+    enum Step { case matches, names }
+    let step: Step
+    let started = Mutex(false)
+    let release = Mutex(false)
+    let finished = Mutex(false)
+
+    init(step: Step) { self.step = step }
+
+    func matches(in snapshot: GraphNoteMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphNoteMentionMatch]
+    { hold(.matches) }
+    func matches(in snapshot: GraphMeetingMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphNoteMentionMatch]
+    { hold(.matches) }
+    func detectedNames(in snapshot: GraphNoteMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphDetectedName]
+    { hold(.names) }
+    func detectedNames(in snapshot: GraphMeetingMentionSnapshot, mayProceed: @Sendable () -> Bool) throws
+        -> [GraphDetectedName]
+    { hold(.names) }
+
+    private func hold<T>(_ current: Step) -> [T] {
+        guard current == step else { return [] }
+        started.withLock { $0 = true }
+        let end = ContinuousClock.now + .seconds(3)
+        while !release.withLock({ $0 }), ContinuousClock.now < end { usleep(1_000) }
+        finished.withLock { $0 = true }
+        return []
     }
 }
 
@@ -124,6 +158,69 @@ struct GraphNameFixture {
         _ = try await f.store.undoChangeSet(id: set, at: f.start)
         #expect(try await f.linked(to: first.id).isEmpty)
         #expect(try await f.store.graphInbox(scope: f.scope).count == 2)
+    }
+
+    /// The answer to "Alex" says nothing about "Alex Kim" in the same note.
+    @Test(arguments: [false, true]) func anAnswerCoversOnlyTheNameItWasAskedAbout(leaveUnlinked: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let kim = try await f.store.createGraphIdentity(kind: .person, displayName: "Alex Kim", at: f.start).identity
+        let jones = try await f.store.createGraphIdentity(kind: .person, displayName: "Alex Jones", at: f.start)
+            .identity
+        for person in [kim, jones] { _ = try await f.store.confirmGraphAlias("Alex", for: person, at: f.start) }
+        let note = try await f.store.createNote(
+            title: "Plan", body: "Alex Kim wrote the plan. Alex Jones reviewed it. Then Alex sent it.", at: f.start)
+        let meeting = try await f.meeting("Alex Kim asked Alex Jones. Alex agreed.")
+        try await f.index()
+        let sources: Set<String> = ["note:\(note)", "meeting:\(meeting)"]
+        #expect(try await f.linked(to: kim.id) == sources)
+        #expect(try await f.linked(to: jones.id) == sources)
+
+        for _ in sources {
+            let item = try #require(try await f.store.graphInbox(scope: f.scope).first)
+            #expect(item.name == "Alex")
+            _ = try await f.store.answerGraphInboxItem(
+                item, with: leaveUnlinked ? nil : jones, scope: f.scope, at: f.start)
+        }
+        try await f.index()
+        #expect(try await f.store.graphInbox(scope: f.scope).isEmpty)
+        #expect(try await f.linked(to: kim.id) == sources)
+        #expect(try await f.linked(to: jones.id) == sources)
+        let mentions = try await f.store.read { db in
+            try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM mention t JOIN entity e ON e.id=t.entity_id WHERE e.node_key=?",
+                arguments: [jones.id])
+        }
+        #expect(mentions == (leaveUnlinked ? 2 : 4))
+    }
+
+    /// Two names shared by the same two people are two questions, and taking one answer back keeps the other.
+    @Test func eachSharedNameInANoteIsItsOwnQuestion() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let kim = try await f.store.createGraphIdentity(kind: .person, displayName: "Alex Kim", at: f.start).identity
+        let jones = try await f.store.createGraphIdentity(kind: .person, displayName: "Alex Jones", at: f.start)
+            .identity
+        for person in [kim, jones] {
+            for name in ["Alex", "Coach"] { _ = try await f.store.confirmGraphAlias(name, for: person, at: f.start) }
+        }
+        let note = try await f.store.createNote(title: "Plan", body: "Alex met Coach. Alex left.", at: f.start)
+        try await f.index()
+        let items = try await f.store.graphInbox(scope: f.scope)
+        #expect(Set(items.map(\.name)) == ["Alex", "Coach"] && items.count == 2)
+        let alex = try #require(items.first { $0.name == "Alex" })
+        let coach = try #require(items.first { $0.name == "Coach" })
+        let set = try await f.store.answerGraphInboxItem(alex, with: kim, scope: f.scope, at: f.start)
+        _ = try await f.store.answerGraphInboxItem(
+            try #require(try await f.store.graphInbox(scope: f.scope).first { $0.id == coach.id }), with: jones,
+            scope: f.scope, at: f.start)
+        try await f.index()
+        #expect(try await f.linked(to: kim.id) == ["note:\(note)"])
+        #expect(try await f.linked(to: jones.id) == ["note:\(note)"])
+        _ = try await f.store.undoChangeSet(id: set, at: f.start)
+        #expect(try await f.store.graphInbox(scope: f.scope).map(\.name) == ["Alex"])
+        #expect(try await f.linked(to: kim.id).isEmpty)
+        #expect(try await f.linked(to: jones.id) == ["note:\(note)"])
     }
 
     @Test func anAnswerDoesNotMoveToThePersonItRuledOut() async throws {
@@ -262,6 +359,107 @@ struct GraphNameFixture {
         #expect(try await f.leftover(found.id) == nil)
         #expect(try await f.leftover("Rivera") == nil)
         #expect(try await f.store.undoChangeSet(id: dismissal, at: f.start).state == .tombstone)
+    }
+
+    enum Pause: CaseIterable { case meetingTrash, newTranscript, noteTrash, noteEdit }
+
+    @Test(arguments: Pause.allCases) func aDismissedNameStaysDismissed(through pause: Pause) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let detector = GraphWordIndexer(detects: [("Jon Rivera", .person)])
+        let inNote = [.noteTrash, .noteEdit].contains(pause)
+        let id =
+            inNote
+            ? try await f.store.createNote(title: "Plan", body: "Jon Rivera called.", at: f.start)
+            : try await f.meeting("Jon Rivera spoke.")
+        try await f.index(detector)
+        let found = try #require(try await f.store.graphNameSuggestions(scope: f.scope).first)
+        let dismissal = try await f.store.dismissGraphNameSuggestion(found, at: f.start)
+        switch pause {
+        case .meetingTrash:
+            _ = try await f.store.trashMeeting(id: id, at: f.start)
+            try await f.index(detector)
+            _ = try await f.store.restoreMeeting(id: id, at: f.start)
+        case .newTranscript:
+            try await f.store.replaceSegments(
+                meetingID: id, track: .others,
+                with: [.init(startMs: 0, endMs: 1000, text: "Jon Rivera spoke again.")], engine: "fixture", ms: 5)
+        case .noteTrash:
+            _ = try await f.store.trashNote(id: id, at: f.start)
+            try await f.index(detector)
+            _ = try await f.store.restoreNote(id: id, at: f.start)
+        case .noteEdit:
+            _ = try await f.store.commitNote(
+                id: id, title: "Plan", body: "Later, Jon Rivera called.", author: .owner, at: f.start)
+        }
+        try await f.index(detector)
+        #expect(try await f.store.graphNameSuggestions(scope: f.scope).isEmpty)
+        // It was the dismissal that held it back, and it can still be taken back.
+        _ = try await f.store.undoChangeSet(id: dismissal, at: f.start)
+        #expect(try await f.store.graphNameSuggestions(scope: f.scope).map(\.name) == ["Jon Rivera"])
+    }
+
+    @Test func aDismissalGoesWithItsLastSourceOrWhenAFinishedScanNoLongerFindsTheName() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let detector = GraphWordIndexer(detects: [("Jon Rivera", .person)])
+        let note = try await f.store.createNote(title: "Plan", body: "Jon Rivera called.", at: f.start)
+        let meeting = try await f.meeting("Jon Rivera spoke.")
+        try await f.index(detector)
+        let found = try #require(try await f.store.graphNameSuggestions(scope: f.scope).first)
+        let dismissal = try await f.store.dismissGraphNameSuggestion(found, at: f.start)
+
+        // Another source still holds the name.
+        _ = try await f.store.trashMeeting(id: meeting, at: f.start)
+        _ = try await f.store.commitNote(id: note, title: "Plan", body: "Nobody called.", author: .owner, at: f.start)
+        try await f.index(detector)
+        #expect(try await f.rows() == [0, 1, 1])
+        // Erased while in Trash, long after its names left the table.
+        try await f.store.deleteMeetingNow(id: meeting)
+        #expect(try await f.rows() == [0, 1, 0])
+        #expect(try await f.leftover(found.id) == nil)
+        #expect(try await f.store.undoChangeSet(id: dismissal, at: f.start).state == .tombstone)
+    }
+
+    /// Reading a long note takes seconds. A dictation's first save must not wait for it.
+    @Test(arguments: [false, true]) func aDictationSavesWhileNamesAreBeingRead(inMeeting: Bool) async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        _ = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Rivera", at: f.start)
+        if inMeeting {
+            _ = try await f.meeting("Jon Rivera spoke.")
+        } else {
+            _ = try await f.store.createNote(title: "Plan", body: "Jon Rivera called.", at: f.start)
+        }
+        for step in [SlowIndexer.Step.matches, .names] {
+            try await f.store.write { db in
+                try db.execute(sql: "DELETE FROM graph_name_scan")
+                for table in ["graph_note_seed", "graph_meeting_seed"] {
+                    try db.execute(
+                        sql: "INSERT INTO \(table)(id) VALUES (1) ON CONFLICT(id) DO UPDATE SET after_id=''")
+                }
+            }
+            while try await f.store.seedGraphNoteWork(mayProceed: { true }) {}
+            while try await f.store.seedGraphMeetingWork(mayProceed: { true }) {}
+            let slow = SlowIndexer(step: step)
+            let store = f.store
+            let reading = Task.detached {
+                if inMeeting {
+                    _ = try await store.advanceGraphMeetingWork(indexer: slow, mayProceed: { true })
+                } else {
+                    _ = try await store.advanceGraphNoteWork(indexer: slow, mayProceed: { true })
+                }
+            }
+            while !slow.started.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
+            let id = UUID()
+            try await store.beginDictationJournal(
+                id: id, createdAt: f.start, language: "en", mode: nil, appName: nil, bundleID: nil, expiresAt: nil,
+                audioExpiresAt: nil)
+            #expect(!slow.finished.withLock { $0 }, "the first save waited for the \(step) step")
+            slow.release.withLock { $0 = true }
+            try await reading.value
+            try await store.discardDictation(id: id)
+        }
     }
 
     @Test func aLibraryFromBeforeTheSectionsIsReadOnce() async throws {

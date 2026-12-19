@@ -100,10 +100,10 @@ extension LocalStore {
                         row["start_ms"] as Int == snapshot.start, row["end_ms"] as Int == snapshot.end,
                         (row["text"] as String).utf8.elementsEqual(snapshot.text.utf8)
                     else { throw StoreError.conflict }
-                    let decisions = try GraphNameDecision.load(db, source: "meeting:\(snapshot.meetingID)")
+                    let answers = try GraphNameAnswers.load(db, source: "meeting:\(snapshot.meetingID)")
                     for (match, text) in zip(matches, texts) {
                         try check()
-                        switch snapshot.roster.resolve(text, decisions: decisions) {
+                        switch snapshot.roster.resolve(text, answers: answers) {
                         case .none:
                             continue
                         case .tie(let group):

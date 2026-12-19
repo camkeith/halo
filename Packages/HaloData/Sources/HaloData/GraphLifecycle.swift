@@ -78,16 +78,24 @@ enum GraphLifecycle {
     }
 
     static func removeOwner(_ db: Database, id: String, member: String) throws {
+        let copies = try GraphBundleJournal.endedCopies(db, of: id)
+        if !copies.answers.isEmpty {
+            try db.execute(
+                sql: """
+                    DELETE FROM graph_name_choice
+                    WHERE source_key||'|'||name_hash||'|'||entity_id IN (SELECT value FROM json_each(?))
+                    """, arguments: [try json(copies.answers)])
+        }
         guard
             try retire(
                 db, members: "SELECT id FROM graph_membership WHERE kind='owner' AND source_id=?",
-                arguments: [id], owner: (id, member))
+                arguments: [id], owner: (id, member), copies: copies)
         else { throw StoreError.conflict }
     }
 
     private static func retire(
         _ db: Database, members query: String, arguments: StatementArguments, endpoint: String? = nil,
-        owner: (id: String, member: String)? = nil
+        owner: (id: String, member: String)? = nil, copies: GraphBundleJournal.Copies = .init()
     ) throws -> Bool {
         let members = try String.fetchAll(db, sql: query, arguments: arguments)
         guard !members.isEmpty || endpoint != nil else { return false }
@@ -180,8 +188,9 @@ enum GraphLifecycle {
                 db,
                 sql: """
                     DELETE FROM graph_alias_revision WHERE lineage_id IN (SELECT value FROM json_each(?))
-                        OR entity_id IN (SELECT value FROM json_each(?)) RETURNING lineage_id,change_id
-                    """, arguments: [lineageIDs, entityIDs])
+                        OR entity_id IN (SELECT value FROM json_each(?))
+                        OR alias_id IN (SELECT value FROM json_each(?)) RETURNING lineage_id,change_id
+                    """, arguments: [lineageIDs, entityIDs, try json(copies.aliases)])
             lineages.formUnion(aliases.map { $0["lineage_id"] as String })
             changeIDs.formUnion(aliases.map { $0["change_id"] as String })
         }
@@ -192,8 +201,9 @@ enum GraphLifecycle {
                 sql: """
                     SELECT id FROM edge WHERE src_key IN (SELECT value FROM json_each(?1))
                         OR dst_key IN (SELECT value FROM json_each(?1))
+                        OR id IN (SELECT value FROM json_each(?3))
                         OR (?2 IS NOT NULL AND (src_key=?2 OR dst_key=?2) AND NOT (\(NoteGraph.authoredLink)))
-                    """, arguments: [entityNodes, endpoint]))
+                    """, arguments: [entityNodes, endpoint, try json(copies.workplaces)]))
         let removedEvidence = try Row.fetchAll(
             db,
             sql: """

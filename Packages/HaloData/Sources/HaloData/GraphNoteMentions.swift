@@ -81,13 +81,13 @@ extension LocalStore {
                         row["current_version_id"] as String? == snapshot.versionID
                     else { throw StoreError.conflict }
                     let runs = try TaintRuns.load(db, versionID: snapshot.versionID)
-                    let decisions = try GraphNameDecision.load(db, source: NoteGraph.noteKey(snapshot.noteID))
+                    let answers = try GraphNameAnswers.load(db, source: NoteGraph.noteKey(snapshot.noteID))
                     for (match, text) in zip(matches, texts) {
                         try check()
                         let taint = try TaintRuns.maximum(in: match.range, count: count, runs: runs)
                         // The indexer may return any one of the tied IDs for an overlapping span.
                         // The complete roster and the owner's answer for this note decide whether it links.
-                        switch snapshot.roster.resolve(text, decisions: decisions) {
+                        switch snapshot.roster.resolve(text, answers: answers) {
                         case .none:
                             continue
                         case .tie(let group):

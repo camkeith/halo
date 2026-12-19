@@ -51,6 +51,13 @@ extension GraphNoteMentionIndexing {
     { [] }
 }
 
+/// Reading a long text for names takes seconds. It runs here, off the store, so a dictation can save meanwhile.
+/// What it finds is checked against the live text again before anything is written.
+@concurrent func readingNames<T: Sendable>(_ body: @Sendable () throws -> T) async throws -> T {
+    try Task.checkCancellation()
+    return try body()
+}
+
 extension LocalStore {
     func advanceGraphNoteWork(
         indexer: any GraphNoteMentionIndexing, mayProceed: @escaping @Sendable () -> Bool
@@ -71,14 +78,18 @@ extension LocalStore {
                 return .projected
             }
             guard snapshot.versionID == work.version else { return .stale }
-            let matches = try indexer.matches(in: snapshot, mayProceed: mayProceed)
-                .filter { $0.range.lowerBound >= work.offset }
+            let matches = try await readingNames {
+                try indexer.matches(in: snapshot, mayProceed: mayProceed).filter { $0.range.lowerBound >= work.offset }
+            }
             let page = Array(matches.prefix(64))
             try await publishGraphNoteMentions(snapshot, matches: page, mayProceed: mayProceed)
             let next = matches.count > page.count ? page.last?.range.upperBound : nil
             let source = NoteGraph.noteKey(work.id)
             if next == nil, try await needsGraphNameScan(source: source, revision: work.version) {
-                let names = try indexer.detectedNames(in: snapshot, mayProceed: mayProceed)
+                let names = try await readingNames {
+                    GraphSuggestionJournal.group(
+                        try indexer.detectedNames(in: snapshot, mayProceed: mayProceed), in: snapshot.body)
+                }
                 try await publishGraphNames(
                     names, in: .note(id: work.id, version: work.version, range: 0..<0), text: snapshot.body,
                     mayProceed: mayProceed)

@@ -52,8 +52,10 @@ struct GraphMentionRoster: Sendable {
         return ids.compactMap { owners[$0] }.sorted { $0.id < $1.id }
     }
 
-    func resolve(_ text: String, decisions: [String: GraphNameDecision]) -> Resolution {
+    /// `answers` are the owner's answers in the text's own note or meeting. Only the ones about this name count.
+    func resolve(_ text: String, answers: GraphNameAnswers) -> Resolution {
         let candidates = candidates(for: text)
+        let decisions = answers.about(text)
         let chosen = candidates.filter { decisions[$0.id] == .chosen }
         if chosen.count == 1 { return .owner(chosen[0].id) }
         // An answer stands when the person it named is gone: the words do not move to someone the owner ruled out.
@@ -120,23 +122,34 @@ enum GraphNameDecision: Int, Sendable {
     case chosen = 1
     case unlinked = 2
 
-    /// Decisions by node key for one source, such as "note:ID".
-    static func load(_ db: Database, source: String) throws -> [String: Self] {
-        try all(db, source: source)[source] ?? [:]
+}
+
+/// The owner's answers in one note or meeting, by the hash of the name they were about.
+struct GraphNameAnswers: Sendable {
+    private var decisions: [String: [String: GraphNameDecision]] = [:]
+
+    /// Decisions about this name by node key.
+    func about(_ name: String) -> [String: GraphNameDecision] {
+        decisions.isEmpty ? [:] : decisions[GraphSuggestionJournal.hash(name)] ?? [:]
     }
 
-    static func all(_ db: Database, source: String? = nil) throws -> [String: [String: Self]] {
+    /// Answers for one source, such as "note:ID".
+    static func load(_ db: Database, source: String) throws -> Self {
+        try all(db, source: source)[source] ?? Self()
+    }
+
+    static func all(_ db: Database, source: String? = nil) throws -> [String: Self] {
         guard try db.tableExists("graph_name_choice") else { return [:] }
         let rows = try Row.fetchCursor(
             db,
             sql: """
-                SELECT c.source_key,e.node_key,c.decision FROM graph_name_choice c JOIN entity e ON e.id=c.entity_id
+                SELECT c.source_key,c.name_hash,e.node_key,c.decision FROM graph_name_choice c JOIN entity e ON e.id=c.entity_id
                 WHERE ?1 IS NULL OR c.source_key=?1
                 """, arguments: [source])
-        var result: [String: [String: Self]] = [:]
+        var result: [String: Self] = [:]
         while let row = try rows.next() {
-            let source: String = row["source_key"]
-            result[source, default: [:]][row["node_key"]] = Self(rawValue: row["decision"])
+            result[row["source_key"], default: Self()].decisions[row["name_hash"], default: [:]][row["node_key"]] =
+                GraphNameDecision(rawValue: row["decision"])
         }
         return result
     }
@@ -146,7 +159,7 @@ enum GraphMentionValidation {
     /// Reuse the roster and the owner's answers for every proof in one read at the same committed time.
     final class ReadNames {
         private var roster: GraphMentionRoster?
-        private var decisions: [String: [String: GraphNameDecision]] = [:]
+        private var answers: [String: GraphNameAnswers] = [:]
 
         func matches(
             _ db: Database, name: String, source: String, destination: String, time: GraphTimeFilter
@@ -157,10 +170,10 @@ enum GraphMentionValidation {
             } else {
                 let instant: Date? = if case .asOf(let date) = time { date } else { nil }
                 current = try GraphMentionRoster.load(db, asOf: instant) { !Task.isCancelled }
-                decisions = try GraphNameDecision.all(db)
+                answers = try GraphNameAnswers.all(db)
                 roster = current
             }
-            return current.resolve(name, decisions: decisions[source] ?? [:]) == .owner(destination)
+            return current.resolve(name, answers: answers[source] ?? GraphNameAnswers()) == .owner(destination)
         }
     }
 }
