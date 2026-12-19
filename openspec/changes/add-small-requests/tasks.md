@@ -16,3 +16,10 @@
 - [x] 3.1 Offer related, recent and searched notes, meetings and dictations, and insert the chosen one as one Undo (`InsertPickerTests`, `NoteInsertTests`).
 - [x] 3.2 Open `halo://` links inside Halo without a question (`RemotePolicyTests`, `CalendarLinksTests`).
 - [x] 3.3 Review `notes-insert-picker`, `-search` and `-empty` in light and dark.
+
+## 4. Export one note (D4)
+
+- [x] 4.1 Export the note as Markdown, or as a new folder with its attachments, then select it in Finder (`NoteExportTests`).
+- [x] 4.2 Say in the save panel that the copy is not encrypted.
+- [x] 4.3 Offer it in the note's More menu, its context menu and the File menu (`NoteMenuTests`, `ShortcutCollisionTests`).
+- [x] 4.4 Review `notes-more-menu` in light and dark.

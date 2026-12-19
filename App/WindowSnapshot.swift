@@ -909,6 +909,7 @@
             ("notes-insert-picker", { N.window(.insert) }),
             ("notes-insert-picker-search", { N.window(.insertSearch) }),
             ("notes-insert-picker-empty", { N.window(.insertEmpty) }),
+            ("notes-more-menu", { N.window(.moreMenu) }),
             ("notes-today", { N.window(.today) }),
             ("notes-dictate-rest", { N.window(.dictateRest) }),
             ("notes-dictate-listening", { N.window(.dictateListening) }),

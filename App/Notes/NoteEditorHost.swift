@@ -265,6 +265,9 @@ import Observation
         }
         items.append(
             NSMenuItem(
+                title: NoteExport.title, action: #selector(MainWindowController.exportNote(_:)), keyEquivalent: ""))
+        items.append(
+            NSMenuItem(
                 title: NoteInspectorCopy.openAsOf, action: #selector(MainWindowController.openNoteAsOf(_:)),
                 keyEquivalent: ""))
         items.append(.separator())

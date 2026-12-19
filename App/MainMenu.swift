@@ -224,6 +224,7 @@ enum MainMenu {
                 chordItem(
                     "Save Version\u{2026}", #selector(MainWindowController.saveNoteVersion(_:)),
                     NoteShortcuts.saveVersion),
+                item(NoteExport.title, #selector(MainWindowController.exportNote(_:))),
                 .separator(),
             ]
         }

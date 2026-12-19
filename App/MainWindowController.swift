@@ -395,6 +395,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         activeNote?.inspectorShown.toggle()
     }
 
+    /// File › Export and Show in Finder… and the note's More and context menus (add-small-requests D4).
+    @objc func exportNote(_ sender: Any?) {
+        guard let note = activeNote else { return }
+        Task { await note.exportAndShow() }
+    }
+
     /// File › Save Version… (⌥⌘S).
     @objc func saveNoteVersion(_ sender: Any?) {
         activeNote?.savingVersion = true
@@ -565,6 +571,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return menuItem.action != #selector(insertNoteTemplate(_:)) || note.mode == .source
         case #selector(insertInNote(_:)):
             return activeNote?.canInsert == true
+        case #selector(exportNote(_:)):
+            return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):
             return activeNote.flatMap(Self.foreignSelection(in:)) != nil
         case #selector(openNoteAsOf(_:)), #selector(moveNoteToTrash(_:)):
