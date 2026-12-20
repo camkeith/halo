@@ -111,10 +111,10 @@ public struct CommandPanelState: Equatable {
     }
 
     /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied;
-    /// a result that looks like the model declined puts Copy first, and Replace or Insert after it.
+    /// a result that looks like the model declined or followed the note puts Copy first, then Replace or Insert.
     public var buttons: [Button] {
         if refusal == .textChanged { return shownButtons.filter { $0 != .accept } }
-        if warnings.contains(.declined), Array(shownButtons.prefix(2)) == [.accept, .copy] {
+        if isDoubtful, Array(shownButtons.prefix(2)) == [.accept, .copy] {
             return [.copy, .accept] + shownButtons.dropFirst(2)
         }
         return shownButtons
@@ -158,10 +158,14 @@ public struct CommandPanelState: Equatable {
     /// Return accepts a finished result and nothing else.
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
 
-    /// Return copies a result that can no longer be accepted because its text changed, or that looks declined.
+    /// Return copies a result that can no longer be accepted because its text changed, or that looks declined or
+    /// led by the note.
     public var returnCopies: Bool {
-        buttons.first == .copy && (refusal == .textChanged || warnings.contains(.declined))
+        buttons.first == .copy && (refusal == .textChanged || isDoubtful)
     }
+
+    /// The result may not be what the person asked for at all.
+    private var isDoubtful: Bool { warnings.contains(.declined) || warnings.contains(.followsNote) }
 
     /// The button drawn filled: Return's, or the one way on.
     public func isPrimary(_ button: Button) -> Bool {
@@ -209,6 +213,9 @@ public struct CommandPanelState: Equatable {
         case .repeatsSource: "This repeats your note. To change text, select it first."
         case .declined:
             "This looks like the model declined. Check it before you \(kind == .change ? "replace" : "insert")."
+        case .followsNote:
+            "This may follow an instruction written in your note. "
+                + "Check it before you \(kind == .change ? "replace" : "insert")."
         case .languageChanged: "The language changed."
         case .longer: "This is much longer than your text."
         case .shorter: "This is much shorter than your text."

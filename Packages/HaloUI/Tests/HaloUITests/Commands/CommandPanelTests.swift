@@ -94,6 +94,20 @@ import Testing
         #expect(declined.buttons.first == .accept && !declined.returnCopies && declined.isPrimary(.accept))
     }
 
+    /// Text that may follow an instruction in the note is copied on Return, like a decline (build note 55).
+    @Test func aResultThatFollowsTheNotePutsCopyFirst() {
+        let led = state(.result(text), warnings: [.followsNote])
+        #expect(led.buttons == [.copy, .accept, .retry, .discard] && led.returnCopies && led.isPrimary(.copy))
+        #expect(led.help(.copy) == "Copy (Return)" && led.help(.accept) == "Insert")
+        #expect(
+            CommandPanelState.lines(led.warnings)
+                == ["This may follow an instruction written in your note. Check it before you insert."])
+        #expect(
+            led.announcement(after: nil)
+                == "Command result ready. This may follow an instruction written in your note. Check it before you insert."
+        )
+    }
+
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
         let empty = CommandPanelState.Body.blocks([])
         let loading = state(.working(.loading, empty))
