@@ -39,6 +39,8 @@
             /// or `next1` and `next2` (the first step of another question).
             var scenario: String
             var promptTokens: Int
+            /// Prompt tokens an earlier request's state already held.
+            var reusedTokens = 0
             var generatedTokens: Int
             /// From the request to the first token, rendering and any load included.
             var ttftMs: Double?
@@ -143,9 +145,12 @@
             @Sendable func request(
                 _ scenario: String, _ index: Int, _ messages: [[String: any Sendable]], tools: [Value]?, maxTokens: Int
             ) async throws -> (Line, LLMResult, [Int]) {
+                var request = LLMRequest(
+                    role: scenario == "load" ? .rewrite : .agent, messages: [], maxTokens: maxTokens)
+                request.removals = 0
                 let start = ContinuousClock.now
                 let result = try await manager.generate(
-                    LLMRequest(role: scenario == "load" ? .rewrite : .agent, messages: [], maxTokens: maxTokens),
+                    request,
                     render: { try $0.render(messages, tools: tools) }, events: { _ in })
                 let wall = ContinuousClock.now - start
                 guard let (output, end) = observer.take(), result.finish != .cancelled else {
@@ -153,7 +158,7 @@
                 }
                 var line = Line(
                     model: spec.id, repeat: index, scenario: scenario, promptTokens: output.promptTokens,
-                    generatedTokens: output.tokens.count,
+                    reusedTokens: output.reusedTokens, generatedTokens: output.tokens.count,
                     ttftMs: output.firstTokenAt.map { ($0 - start).seconds * 1_000 }, wallMs: wall.seconds * 1_000,
                     peakBytes: result.stats.peakBytes, longestStepMs: output.longestStepSeconds * 1_000,
                     digest: digest(output.tokens))

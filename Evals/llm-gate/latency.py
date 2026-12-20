@@ -67,7 +67,9 @@ def report(lines):
     for scenario, rows in groups(lines).items():
         tokens = sorted({(row["promptTokens"], row["generatedTokens"]) for row in rows})
         passed = {row["passed"] for row in rows if "passed" in row}
-        print(f"{scenario}  prompt/generated={tokens}" + (f" passed={sorted(passed)}" if passed else ""))
+        reused = sorted({(row["build"], row.get("reusedTokens", 0)) for row in rows})
+        print(f"{scenario}  prompt/generated={tokens}" + (f" passed={sorted(passed)}" if passed else "")
+              + (f" reused={reused}" if any(count for _, count in reused) else ""))
         for metric in METRICS:
             if not any(metric in row for row in rows):
                 continue
