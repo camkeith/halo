@@ -1,0 +1,89 @@
+# Meeting speakers
+
+## Purpose
+
+Show who said what in a meeting, on the Mac, and let the owner correct it.
+
+## ADDED Requirements
+
+### Requirement: Separate speakers in the final transcript
+When the speaker model is installed, for a meeting that started with Tell speakers apart on or for which the owner chose Tell Speakers Apart, Halo SHALL label the lines of the call track, or of the microphone track in an in-person meeting, by speaker when it writes the final transcript. It SHALL run on the CPU and Neural Engine only and without any network request.
+
+#### Scenario: Three people on a call
+- **WHEN** the final transcript of a call with three other people is written
+- **THEN** their lines read Speaker 1, Speaker 2 and Speaker 3 in the order they first spoke, and the owner's lines read Me
+
+#### Scenario: One other person
+- **WHEN** only one speaker is found
+- **THEN** the lines read "Others" until that speaker is named
+
+#### Scenario: A word nobody can place
+- **WHEN** a line has no speaker within 500 ms
+- **THEN** it reads "Others", or "In the room" in an in-person meeting, and no speaker is guessed
+
+#### Scenario: No model, a failure or a very long meeting
+- **WHEN** the model is missing, separation fails, or the track is longer than 4 hours
+- **THEN** the transcript is written as before, without speakers
+
+#### Scenario: An older meeting
+- **WHEN** the owner downloads the model and redoes the transcript of a meeting recorded before that
+- **THEN** no voices are compared until the owner presses Tell Speakers Apart for that meeting
+
+### Requirement: Dictation first
+Separation SHALL not start while a dictation or live meeting is open, and SHALL pause when one opens and go on after it. Cancelling the pass SHALL end it, also while it is paused.
+
+#### Scenario: Dictation during separation
+- **WHEN** the owner holds the dictation key while speakers are being separated
+- **THEN** separation pauses, the dictation finishes in its usual time, and separation goes on one second after it
+
+### Requirement: Name and correct speakers
+Halo SHALL let the owner name a speaker, link a person from People, mark a speaker as Me, join two speakers, and move a line or a whole turn to another or a new speaker. Each change SHALL have Undo and Redo.
+
+#### Scenario: Join two speakers
+- **WHEN** the owner sets Speaker 3 as the same person as Jon
+- **THEN** every line of Speaker 3 reads Jon, and Undo brings Speaker 3 back
+
+#### Scenario: Move one line
+- **WHEN** the owner moves a line from Speaker 2 to Jon
+- **THEN** only that line changes
+
+#### Scenario: Two people heard as one
+- **WHEN** the owner moves a turn of Speaker 1 to New Speaker
+- **THEN** that turn reads Speaker 2, can be named, and one Undo brings it back
+
+#### Scenario: Redo Final Transcript
+- **WHEN** the transcript is written again
+- **THEN** names, links, joined speakers and moved lines are still there
+
+#### Scenario: A person is forgotten
+- **WHEN** the owner forgets a person who is linked to a speaker
+- **THEN** the lines read "Speaker N", and neither the speaker nor the record of its changes holds the name. Summaries already written keep their words, as notes do
+
+### Requirement: Names in summaries, tasks and Ask
+Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it is known. An unnamed speaker SHALL never own a task.
+
+#### Scenario: A named person takes a task
+- **WHEN** Jon says "I'll send the plan" and the speaker is named Jon
+- **THEN** the suggested task has the owner Jon and its citation starts with "Jon:"
+
+#### Scenario: Someone else in the room takes a task
+- **WHEN** Jon says "I'll send the plan" in an in-person meeting where speakers were told apart
+- **THEN** the suggested task belongs to Jon and never to Me
+
+#### Scenario: An unnamed speaker takes a task
+- **WHEN** Speaker 2 says "I'll send the plan"
+- **THEN** the suggested task has no owner
+
+### Requirement: People are told
+When separation is on, the reminder at the start of a recording, the first-use page and the copied message SHALL say that Halo tells speakers apart by their voices.
+
+#### Scenario: Start of a recording
+- **WHEN** a recording starts with separation on and reminders on
+- **THEN** the reminder says that Halo tells speakers apart by their voices
+
+### Requirement: Nothing about a voice is kept
+Halo SHALL drop the voice summaries it compares when the transcript is written. They SHALL not cross a process boundary, be stored or be logged.
+
+#### Scenario: After the pass
+- **WHEN** the final transcript has been written
+- **THEN** the library, the service's replies and the logs hold no voice summary

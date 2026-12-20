@@ -1,0 +1,164 @@
+# Design
+
+Code read at commit `3b5e97e42`. Measurements come from `halo-notes/diarization/{options,probe,verdict}.md` (2026-12-07, M4 Max, Xcode 26.0.1). Nothing in this plan was built or run on Xcode 27.3.
+
+## What exists
+
+- `MeetingPostPass` sends each kept track to a `meetingRepass` session; `MeetingRepass` removes echo, decodes blocks of at most 30 s, and returns segments; `LocalStore.commitFinalTranscript` writes all tracks in one transaction. There is no speaker in any of these types. `MeetingTrack` (`me`, `others`) is the only label, plus one text label for the whole call (`meeting.speaker_others`).
+- FluidAudio 0.18.5 is already linked into `HaloSpeech.xpc` with `traits: []`. Its offline pipeline (segmentation, fbank, embedding, clustering) sits behind `#if Diarizer`.
+- People are `entity` rows (`kind = 'person'`), reached through `ownerGraphDirectory` and `ownerGraphIdentity`.
+
+## Decisions
+
+### D1. Use FluidAudio's offline pipeline, through its `Diarizer` trait
+
+The package is already shipped and verified; the probe measured it. macOS has no public speaker separation API. Set `traits: ["Diarizer"]`.
+
+Unverified: on Xcode 26.0.1 any trait list fell back to all traits and pulled in text-to-speech code. Task 1.1 checks this on Xcode 27.3 before anything else. **Fallback if it still happens:** vendor FluidAudio 0.18.5 as a local package in `Packages/HaloML/Vendor/FluidAudio/` with `swiftSettings: [.define("Diarizer")]`, through `Scripts/vendor-fluidaudio.sh`, modelled on `Scripts/vendor-llama.sh`. That manifest built under Xcode 26.0.1 in the probe (`halo-notes/diarization/probe/vendor/FluidAudio/Package.swift`).
+
+### D2. Halo loads the models itself
+
+`OfflineDiarizerModels.load(from:)` silently downloads when it does not find its files. Halo uses the public memberwise initializer instead: four `MLModel(contentsOf:)` from the verified install, and `pldaPsi` decoded from `plda-parameters.json` (`tensors.psi.data_base64`, little-endian Float32, to `[Double]`). No FluidAudio download code runs. Same pattern as `loadedVoiceDetector` in `SpeechEngine`: nil when not installed.
+
+### D3. Never on the GPU, and it gives way to dictation
+
+- Segmentation, fbank and PLDA load with `.cpuOnly`; the embedding model with `.cpuAndNeuralEngine`. Never `.all`. Accuracy was identical on every compute unit.
+- Measured speed: about 18 to 34 s for a 60 minute track, on a fast Mac that was also doing other work. No budget is promised until task 1.9 measures it.
+- The run does **not** hold the `AneScheduler` slot: one long job would hold up a dictation for half a minute. It **pauses** instead. FluidAudio reads all audio through a source that Halo owns, in both the segmentation and the embedding loop. While a dictation or live meeting is open in the service, and for one second after the last one closed, `copySamples` waits. So a run stops within one batch, goes on where it was, and no work is lost. The extra second keeps the CPU free for dictation cleanup, which runs on the CPU with a 250 ms limit right after the speech session closes.
+- `copySamples` is a synchronous call, so waiting in it blocks a thread. The run therefore has its own threads: `withTaskExecutorPreference` (macOS 15) with a small `TaskExecutor` over a concurrent `DispatchQueue` at `.utility`. Child tasks and default actors inherit it, so no thread of Swift's shared pool waits.
+- Clustering at the end cannot pause. Task 1.9 measures how long it takes.
+- Segmentation batch size 8 (the default 32 uses about 400 MB, 8 about 100 MB, same output).
+
+Rejected: one scheduler job (blocks dictation); CPU only (75 to 110 s per hour and competes with dictation cleanup); stop, start over, and run through after the third stop (wastes up to half a minute each time, and the last run would slow the dictations of exactly the people who dictate most).
+
+### D4. Separation happens inside the final pass, on the audio the decoder saw
+
+`MeetingRepass` already has the echo-free, gated audio. When separation is on it also keeps that audio as `Int16` (about 115 MB per hour) in memory and releases it at the end. Nothing is written to disk. Over 4 hours it drops the buffer and skips separation.
+
+Placing speakers at the end means words are kept until `finish()`, then cut into segments once:
+
+- `exclusiveSegments = true`, so one speaker owns each moment. On the two AMI meetings checked, 2 to 5 % of speech carried the wrong name in this mode.
+- A word belongs to the speaker turn it overlaps most; if none, the nearest turn within 500 ms; if none, no speaker. A line without a speaker reads "Others", as now.
+- `MeetingSegmenter` breaks a segment when the speaker changes. A single word inside a sentence that disagrees with both neighbours takes theirs; a one-word sentence ("Yes.") keeps its own speaker.
+- Apple's recognizer (Japanese, Chinese) returns a 30 s block without word times. When separation is on, the pass uses the existing `makeTimedSession`, and falls back to today's behavior if that throws.
+
+A line without a speaker in an in-person meeting reads "In the room", as now.
+
+Any failure, or a missing model, returns the transcript without speakers. It never fails the pass.
+
+**Cancelling.** Today `finishMeetingSession` takes the session out of the responder's table first, so a later `cancelSession` finds nothing. That was harmless while `finish()` took one block. With separation it can wait as long as a live meeting runs, holding the audio. So the responder keeps a finishing meeting reachable, as it does for timing passes, and `MeetingPostPass` sends `cancelSession` when its task is cancelled (Resume, Trash, delete).
+
+### D5. Which track
+
+Others in a call; Me in an in-person meeting (its label is "In the room"). Never Me in a call: that is the owner's microphone.
+
+### D6. Defaults: no setting of the number of speakers, no tuning
+
+FluidAudio's defaults, except D3's batch size and `exclusiveSegments`. A forced wrong count made results worse, so Halo does not ask how many people spoke. If one speaker is found, the transcript keeps "Others" until that speaker is named.
+
+### D7. Data
+
+```
+meeting_speaker(id, meeting_id, track, ordinal, name, person_id, is_owner, named_by, merged_into)
+meeting + compares_voices
+transcript_segment + speaker_id, speaker_moved
+voiceprint(id, person_id, is_owner, file_key, relative_path, model_revision, made_at,
+           last_recognized_at, consent_at, consent_how, notice_version)      (slice 4)
+voiceprint_purge_pending(relative_path)                                     (slice 4)
+```
+
+- A speaker shows, in this order: Me (`is_owner`), the linked person's current name, the typed name, "Speaker N" (`ordinal`). `name` and `person_id` are never both set.
+- "Same person as" sets `merged_into`; lines keep their own speaker, so Undo is one field.
+- `person_id` is `entity.id`. People's public id is `entity:<id>` (`GraphOwnerIdentity.id`); the store converts.
+- `person_id` is `ON DELETE SET NULL`: forgetting a person leaves "Speaker N". A name typed before the link is still in the change journal, so a trigger on the deletion of an `entity` row also clears the journal of every speaker that is or was linked to it. A typed name without a link, and a summary already written, keep their words, as notes do (Privacy Policy, "People and companies").
+- `meeting.compares_voices`: see D11.
+- Every column ships in slice 1's migration, though slice 2 is the first to write `person_id`, `is_owner`, `merged_into` and `speaker_moved`. One migration is cheaper than two on the same table, and the next slice follows directly.
+
+### D8. Corrections survive Redo
+
+Redo deletes and rewrites a track's segments. Before that, the store maps new speakers to old ones: greatest total time overlap first, one to one. A matched speaker keeps its row, name, person and merge. A line the owner moved (`speaker_moved`) is applied again to each new segment that it covers by at least half. If the new pass has no speakers (model removed, failure), each new segment takes the old speaker it overlaps most, when that is at least half of it. Then speakers without lines are deleted, except one that others are joined into: deleting it would take the name off their lines. Redact does the same cleanup, so a name typed for a redacted line goes too.
+
+### D9. One sheet for names
+
+**Speakers…** in the meeting menu, or a click on a speaker's name, opens one sheet: a row per speaker with a Play button, time spoken, a name field, a People button and a "Same person as" menu. A context menu, **Spoken By**, moves one line, or the whole turn when opened on the speaker's name. It lists every speaker and **New Speaker**. Without New Speaker, two people heard as one could never be told apart by hand, and that is the most likely error (1 of the 4 AMI meetings found 2 of 4 people). No new shortcut: the sheet is used once per meeting. "Rename Call Audio…" stays only for meetings that have no separated speakers.
+
+### D10. Undo
+
+Name, person, Me, merge and move go through a new `MeetingSpeakerJournal`, shaped like `MeetingSummaryJournal`. Voiceprints never enter the journal: making one has no Undo, its Delete is one click.
+
+### D11. Notice before recording
+
+The Terms say the owner's notice must cover the comparison of voices. New meetings are separated only when the model is installed and `Tell speakers apart` is on (default on). The start of the recording stores that in `meeting.compares_voices`, and the final pass separates only meetings that have it. So a call recorded before the download is never compared silently by a later pass or Redo, because nobody was told. The model is downloaded by hand, next to a sentence that says what it does. When separation is on, the start reminder, the first-use page and the message the Copy button gives all mention it. No second consent page for existing users: without the download nothing changes for them.
+
+For an older meeting the Speakers sheet has the button **Tell Speakers Apart**, next to the sentence "Tell the people in this meeting first." It sets `compares_voices` and runs the pass. The same holds for recordings that another change imports.
+
+### D12. In-meeting voice summaries are never kept
+
+FluidAudio's `speakerDatabase` and embeddings stay inside `SpeakerSeparator` and are dropped when it returns. They never cross XPC, reach a log or make a voiceprint (the policy forbids it). Slice 4 makes a voiceprint by reading that person's kept audio again, after consent.
+
+### D13. Voiceprint
+
+- One per person: the mean of `embedSpans` over the person's longest lines (2 s or more each, 20 s needed, 60 s used), normalized, 256 Float32.
+- File `Voices/<id>.halovoice`: one AES-256-GCM box like `sealAttachment`, with the id as authenticated data; random key in the row; mode 0600; Class A when available; folder and file excluded from Time Machine.
+- `voiceprint.person_id` cascades on delete. A trigger records the file of every deleted row in `voiceprint_purge_pending`, so no path can forget the file. The store truncates the WAL and unlinks after the commit, and retries at open. Files in `Voices/` without a row are deleted at open. `ShippingRelocationSource` (the move to the store edition, not used by the app yet) refuses a library with a folder it does not know, as it does for `Attachments` today. The change that turns it on must carry both.
+- Hiding a person in any way (Trash, Forget, merge into another person, Undo of adding them) deletes the voiceprint in the same transaction. Restore does not bring it back. A merge does not move it: the owner can make a new one, and a wrong merge must not join two voices.
+- Time limit: 365 days after the later of `made_at` and `last_recognized_at`. Checked at open and daily. Every read also filters on it, so an expired one is never used even if the sweep failed.
+
+### D14. Matching
+
+The app sends the live voiceprints with the repass request. The service compares each with the speakers of that meeting (cosine) and returns only which id matched which speaker. A match needs: enough similarity, a clear lead over the next best person, and 10 s of speech. One voiceprint names at most one speaker. Otherwise the line stays "Speaker N".
+
+The numbers are **not** chosen here: nothing has measured same-person similarity across meetings. Task 4.2 sets them from recordings and has a gate: at most 1 wrong match in 100 comparisons of two different people, and no wrong name at all when a speaker without a voiceprint is compared with everyone else's. The second part matters because the chance of a wrong name grows with every voiceprint kept. If the gate fails, slice 4 does not ship, and slices 1 to 3 stand alone.
+
+A recognized name is used like a typed one everywhere. It is marked "Recognized by voice" in the sheet and the tooltip, and "Not Jon" removes it with Undo. After that the speaker counts as decided by the owner, so Redo does not bring the wrong name back. Rejected: asking to confirm each match, because it would make recognition slower than typing the name.
+
+### D15. Your own voice
+
+Made only when the owner turns it on for themselves, from the Me track of calls with headphones (label `first-party`: not in person and not on speakers). In an in-person meeting the matching speaker becomes Me. Not used in calls, where the track already says Me.
+
+### D16. The old branch
+
+`feature/add-voice-labels` (7 files, +759) was written for always-on episodes, and its own design excludes meetings. It has no model call, no store and no UI. **Dropped.** Its types (episodes, revisions, taint on labels) would have to be removed again. Two ideas are kept and written fresh: a match needs a lead over the runner-up, and short or unclear speech stays unnamed. The branch stays for the `always-on` plan to judge.
+
+`feature/upgrade-toolchain-xcode-27` only proposed `traits: ["Diarizer", "NemoTextProcessing"]`; the second trait is not needed.
+
+## Risks
+
+- The trait may still fall back to all traits (D1 has a fallback that built on Xcode 26.0.1).
+- The number of speakers was wrong in 1 of 4 AMI meetings (TS3003a: 2 found of 4). The 2 to 5 % above comes from two of the meetings where it was right.
+- Call audio after compression was never measured; AMI is room audio. Real calls may separate worse.
+- Similar voices can merge into one speaker, and turns under a second can be lost. Halo cannot split one speaker into two by itself; the owner moves turns to a New Speaker.
+- FluidAudio starts its inner tasks at `userInitiated` priority. Task 1.9 measures dictation while it runs.
+- Biometric law: the wording needs the owner's approval, and where needed a lawyer's, before slices 1 and 4 are released.
+
+## Build order (2026-12-19)
+
+`../BUILD-ORDER.md` joins the 15 plans. Where it changed this one:
+
+- **Place.** slice 1: wave 3, branch `feature/speaker-labels`, migration `v46-meeting-speakers`; slices 2, 3: wave 7, branch `feature/speaker-names`; slices 4, 5: wave 11, branch `feature/voiceprints`, migration `v54-voiceprint`.
+- **The segmenter also ends a line at `。`, `？` and `！`** (1.5). Only new transcripts change.
+- **The transcript row is `replay`'s text view** (`ReadingTextView`), already merged. Spoken By goes through its `extraItems`, the name button stays beside the text.
+- **Labels of imports.** `import-filing` adds `MeetingRecord.othersName` ("Speaker" for an import). From then on `MeetingSpeakerNames` takes its label for an unplaced line from it. An import has `compares_voices` 0 until Tell Speakers Apart is used.
+- **Conversations from `always-on`** never set `compares_voices` and have no speakers.
+- **The voice model is pinned here once** (1.2). `always-on` uses this entry.
+- **A person's test does not hold a release** (owner, 2026-12-14). 6.3 may follow the release, against point 8 of the review, because slice 1 does nothing until its model is downloaded and every label can be corrected. Voiceprints are different: a wrong name is a claim about a person, so slices 4 and 5 stay switched off until 4.2 has run on real calls.
+- **`always-on` slice 3 widens the owner's consent** (its 9.7) from recognizing to filtering, with `notice_version` 2.
+
+## Review
+
+An independent review on 2026-12-19 against commit `3b5e97e42`, the FluidAudio 0.18.5 source in the probe, and the Privacy Policy and Terms. Nothing was built. Checked and correct: the named files, types and tests; the model sizes and hashes (recomputed from the probe's copy, 21,599,417 bytes); the public initializer of `OfflineDiarizerModels`; raw `file_key` in a row, as `attachment` has.
+
+Changed:
+
+1. **Dictation.** The fourth run ignored dictations, which broke this plan's own spec, and every stop threw work away. The run now pauses and goes on (D3, 1.4). It also waits one second after a dictation, because the old plan restarted CPU work exactly while cleanup runs.
+2. **Cancel.** A pass that is separating could not be cancelled: the service forgets the session when it finishes (D4, 1.6).
+3. **Consent.** Redo Final Transcript would have compared voices in old recordings whose people were never told. The Terms ask for the notice before recording. A column on `meeting` now decides, and old meetings need a button press (D11, 1.7, 1.8, 1.11).
+4. **Erasure.** Forgetting a person left a name typed before the link in the change journal. A trigger clears it; `PurgeScanTests` and `GraphErasureTests` are now named (D7, 1.7). The spec no longer says that no text holds the name: summaries already written keep their words, as the policy says of notes and meetings.
+5. **Joined speakers.** Deleting speakers without lines would have deleted the target of a join and with it the name (D8).
+6. **Correction.** Two people heard as one could not be separated by hand. Added New Speaker and moving a whole turn (D9, 2.1, 2.3).
+7. **Tasks in a room.** Summaries treat every line of the Me track as "Me", so in an in-person meeting Jon's promise would become the owner's task even after naming. One `party` on the turn now replaces all places that read the track; the plan had listed four of at least eight (3.2).
+8. **Gates.** 1.9 measured only the two AMI meetings that went well; it now runs all four and reports the number of speakers found. 4.2 adds the test without the person's own voiceprint. Slice 1 may merge on the AMI numbers, but is not released before 6.3 on real calls.
+9. **A test that could not fail.** Offline mode with the files present passes even if Halo called the downloading loader. A source guard replaces it (1.4).
+10. **Wording.** "Not in backups" promised too much: the policy only says that Time Machine leaves voiceprints out (4.4). "Others" for an unplaced line was wrong in a room.
+
+Still open: whether the trait builds on Xcode 27.3 (1.1), whether the task executor behaves as documented (1.4 tests it), accuracy on real calls, same-person matching, and the owner's approval of the legal text.
