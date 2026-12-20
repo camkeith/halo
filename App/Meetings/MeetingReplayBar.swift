@@ -53,7 +53,10 @@ struct MeetingReplayBar: View {
                             .padding(HaloTokens.Spacing.lg)
                             .frame(width: 230)
                         }
+                        JumpToPlayingButton(replay: playback.reader)
                     }
+                    // The button's height, so the page stays where it is when the button comes.
+                    .frame(height: 22)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .disabled(!playback.ready)

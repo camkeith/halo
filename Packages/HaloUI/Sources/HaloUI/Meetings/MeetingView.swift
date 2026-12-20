@@ -83,6 +83,8 @@ public struct MeetingView: View {
     @State private var tab: MeetingTab
     /// The citation the person followed from the Summary tab.
     @State private var followed: MeetingSummaryAnchor?
+    /// The cited row the page went to, once: the Transcript tab opens where it was left after that.
+    @State private var shownCitation: String?
     @State private var dialog: MeetingViewDialog?
     @State private var atEnd = true
     @State private var width: CGFloat = 0
@@ -118,9 +120,9 @@ public struct MeetingView: View {
 
     private func follow(_ anchor: MeetingSummaryAnchor) {
         followed = anchor
+        shownCitation = nil
         tab = .transcript
         transcriptFocused = true
-        replay?.holdTarget()
         actions.summary(.play(anchor))
     }
 
@@ -128,14 +130,18 @@ public struct MeetingView: View {
         ScrollViewReader { proxy in
             page
                 .task(id: citedRowID) {
-                    guard let citedRowID else { return }
+                    guard let citedRowID, citedRowID != shownCitation else { return }
                     await Task.yield()
                     guard !Task.isCancelled else { return }
+                    shownCitation = citedRowID
+                    replay?.holdTarget()
                     proxy.scrollTo(citedRowID, anchor: .center)
                 }
                 .background {
                     if let replay {
-                        FollowPlayback(replay: replay, showsTranscript: !showsSummary, proxy: proxy)
+                        FollowPlayback(
+                            replay: replay, showsTranscript: !showsSummary, proxy: proxy,
+                            takeFocus: { transcriptFocused = true })
                     }
                 }
         }
@@ -172,22 +178,10 @@ public struct MeetingView: View {
             } action: {
                 width = $0
             }
+            .background { PageKeys(replay: replay).focused($transcriptFocused) }
         }
         .scrollPosition($position)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($transcriptFocused)
         .defaultFocus($transcriptFocused, true)
-        .onKeyPress(keys: [.space], phases: .down) { press in
-            guard let replay, replay.isAvailable, press.modifiers.isEmpty, !keysAreTaken else { return .ignored }
-            replay.toggle()
-            return .handled
-        }
-        // A key scrolls the page without a live scroll of its scroll view.
-        .onKeyPress(keys: [.pageUp, .pageDown, .home, .end, .upArrow, .downArrow]) { _ in
-            if !keysAreTaken { replay?.userScrolled() }
-            return .ignored
-        }
         // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
         .defaultScrollAnchor(state.isLive ? .bottom : .top, for: .sizeChanges)
         .defaultScrollAnchor(.top, for: .alignment)
@@ -212,9 +206,6 @@ public struct MeetingView: View {
                     .buttonStyle(.glass)
                     .padding(.bottom, HaloTokens.Spacing.lg)
             }
-        }
-        .overlay(alignment: .bottom) {
-            if let replay, !showsSummary { JumpToPlaying(replay: replay) }
         }
         .accessibilityAction(named: S.readLatestCaption) {
             guard let latest = state.latestCaption else { return }
@@ -291,12 +282,6 @@ public struct MeetingView: View {
             Button("Markdown\u{2026}") { actions.summary(.exportMarkdown) }
             Button("PDF\u{2026}") { actions.summary(.exportPDF) }
         }
-    }
-
-    /// The title, the summary's lines and the header's controls are on this page too, and their keys are theirs.
-    private var keysAreTaken: Bool {
-        let responder = NSApp.keyWindow?.firstResponder
-        return responder is NSControl || (responder as? NSTextView)?.isEditable == true
     }
 
     private var redactedLineIsGone: Bool {
@@ -558,20 +543,14 @@ private struct MeetingRowView: View {
 
     @ViewBuilder private var time: some View {
         if let play {
-            Button(action: play) { timeText }
-                .buttonStyle(TimeButtonStyle())
+            Button(row.time, action: play)
+                .buttonStyle(TimeButtonStyle(cited: cited))
                 .focusable(false)
                 .help(MeetingViewState.playFrom(row.time))
         } else {
-            timeText
+            Text(row.time)
+                .modifier(TimeText(token: cited ? HaloTokens.Color.ink : HaloTokens.Color.ink3))
         }
-    }
-
-    private var timeText: some View {
-        Text(row.time)
-            .haloTextStyle(HaloTokens.Typography.monoMeta)
-            .foregroundStyle(cited ? HaloTokens.Color.ink.color : HaloTokens.Color.ink3.color)
-            .monospacedDigit()
     }
 
     private var speaker: some View {
@@ -605,15 +584,38 @@ private struct MeetingRowView: View {
 /// A line's time while it can be played: the same words in the same place, with the soft fill of Halo's other bare
 /// controls under the pointer.
 private struct TimeButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { TimeButtonBody(configuration: configuration) }
+    let cited: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        TimeButtonBody(configuration: configuration, cited: cited)
+    }
+}
+
+private struct TimeText: ViewModifier {
+    let token: ColorToken
+
+    func body(content: Content) -> some View {
+        content
+            .haloTextStyle(HaloTokens.Typography.monoMeta)
+            .foregroundStyle(token.color)
+            .monospacedDigit()
+    }
 }
 
 private struct TimeButtonBody: View {
     let configuration: ButtonStyle.Configuration
+    let cited: Bool
     @State private var hovering = false
+
+    /// `ink-3` is too faint on the fill.
+    private var token: ColorToken {
+        if cited { return HaloTokens.Color.ink }
+        return hovering || configuration.isPressed ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3
+    }
 
     var body: some View {
         configuration.label
+            .modifier(TimeText(token: token))
             .background {
                 RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
                     .fill(
@@ -635,36 +637,88 @@ private struct FollowPlayback: View {
     let replay: MeetingReplayReader
     let showsTranscript: Bool
     let proxy: ScrollViewProxy
+    let takeFocus: () -> Void
 
     var body: some View {
         Color.clear
             .accessibilityHidden(true)
             .onChange(of: showsTranscript, initial: true) { _, shows in replay.showsTranscript = shows }
             .onChange(of: replay.target) { _, target in
-                guard let target, showsTranscript else { return }
-                withAnimation(PlayerMotion.reduceMotion ? nil : .easeInOut(duration: HaloTokens.Motion.snap)) {
-                    proxy.scrollTo(
-                        "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
-                }
+                guard let target, showsTranscript, replay.isFollowing, !replay.scroll(to: target) else { return }
+                // Not animated: SwiftUI goes back to where its animation went when anything else moves the page.
+                proxy.scrollTo(
+                    "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
             }
+            .onChange(of: replay.focusRequests) { takeFocus() }
     }
 }
 
-/// Shown where Jump to live sits, once the person scrolled away from what plays.
-private struct JumpToPlaying: View {
-    let replay: MeetingReplayReader
+/// Holds the page's keyboard focus, behind its content: a focus on the whole page goes to the title once the page is
+/// scrolled, and would hear the keys of the buttons on it. Space plays, and the arrow and page keys scroll.
+private struct PageKeys: View {
+    let replay: MeetingReplayReader?
+    @State private var anchor = NSView()
+    private static let arrowStep: CGFloat = 40
 
     var body: some View {
-        if replay.isPlaying, !replay.isFollowing {
-            Button {
-                replay.jumpToPlaying()
-            } label: {
-                Label("Jump to Playing", systemImage: PlayerSymbols.jumpToPlaying)
+        ScrollAnchor(view: anchor)
+            .focusable()
+            .focusEffectDisabled()
+            .accessibilityHidden(true)
+            .onKeyPress(keys: [.space], phases: .down) { press in
+                guard let replay, replay.isAvailable, press.modifiers.isEmpty else { return .ignored }
+                replay.toggle()
+                return .handled
             }
-            .buttonStyle(.glass)
-            .help("Scroll back to the words being played.")
-            .padding(.bottom, HaloTokens.Spacing.lg)
+            .onKeyPress(keys: [.pageUp, .pageDown, .upArrow, .downArrow, .home, .end]) { press in
+                guard let scroll = anchor.enclosingScrollView else { return .ignored }
+                move(scroll, press.key)
+                return .handled
+            }
+    }
+
+    private func move(_ scroll: NSScrollView, _ key: KeyEquivalent) {
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        switch key {
+        case .pageUp: return scroll.pageUp(nil)
+        case .pageDown: return scroll.pageDown(nil)
+        case .upArrow: bounds.origin.y -= Self.arrowStep
+        case .downArrow: bounds.origin.y += Self.arrowStep
+        case .home: bounds.origin.y = -scroll.contentInsets.top
+        default: bounds.origin.y = scroll.documentView?.frame.height ?? 0
         }
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+}
+
+private struct ScrollAnchor: NSViewRepresentable {
+    let view: NSView
+
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+/// Goes back to the words being played, once the person moved the page. It stands in the player, so it covers no line.
+public struct JumpToPlayingButton: View {
+    private let replay: MeetingReplayReader
+
+    public init(replay: MeetingReplayReader) { self.replay = replay }
+
+    public var body: some View {
+        if replay.canJump {
+            ViewThatFits(in: .horizontal) {
+                button.labelStyle(.titleAndIcon)
+                button.labelStyle(.iconOnly)
+            }
+        }
+    }
+
+    private var button: some View {
+        Button("Jump to Playing", systemImage: PlayerSymbols.jumpToPlaying) { replay.jumpToPlaying() }
+            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            .help("Scroll back to the words being played.")
     }
 }
 

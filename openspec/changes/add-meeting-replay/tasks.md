@@ -90,7 +90,11 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
   Verify: `make docs-check`; `openspec validate add-meeting-replay --strict`.
   Done 2026-12-20: the README points to `docs/features.md` now, so the feature line is there. `make docs-check` passes, and both changes validate with `--strict`.
 
-- [ ] 1.12 Real app (a person, about 10 minutes). Record a 5 minute call with another person or a video playing, then replay it. Check: lines darken in step at 1x and 3x; following stops for a trackpad scroll, a wheel mouse, a scroller drag and Page Down; Tab from the header reaches the player without stopping at each line; typing a space in the title does not play; Jump to Playing returns; clicking a time plays there; Space works after clicking a line; right-click on words still offers Copy and Redact…; with VoiceOver, a line offers Play from Here.
+- [x] 1.13 Findings of the first audit (design.md, After the first audit): moves that are no live scroll, focus and views of lines that left, one selection, one scroll for a citation, the time's ink, a cue with Increase Contrast, Jump to Playing in the player.
+  Verify: `MeetingReplayPageTests` (in the suite `MeetingReplayReaderTests`): a move by VoiceOver, a drag and Page Down; a resize, longer lines and a shorter page; the mouse held down; Reduce Motion; a seek over 2,750 lines and at most 150 views after 300 lines; a citation; focus after a line left; a space in the title and in a summary line; a line past the audio. `MeetingReplayTests`: a click on a time, the player's height with the button, the menu with a dictation shown.
+  Done 2026-12-20: 32 tests pass in HaloUI, and each fix broken on purpose fails one. The app tests are compiled, not yet run. Space on a focused button with Keyboard navigation on could not be tried offscreen.
+
+- [ ] 1.12 Real app (a person, about 10 minutes). Record a 5 minute call with another person or a video playing, then replay it. Check: lines darken in step at 1x and 3x; following stops for a trackpad scroll, a wheel mouse, a scroller drag and Page Down; Tab from the header reaches the player without stopping at each line; typing a space in the title does not play; Jump to Playing returns; with Keyboard navigation on, Space on a focused button presses it; a click beside the words ends an edit of the title; clicking a time plays there; Space works after clicking a line; right-click on words still offers Copy and Redact…; with VoiceOver, a line offers Play from Here.
 
 ## 2. Words follow the audio
 

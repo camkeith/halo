@@ -248,7 +248,11 @@ import Testing
         try #require(NSApp.keyWindow === window)
         #expect(!(window.firstResponder is NSText))
         #expect(playback.reader.isFollowing)
+        let scroll = try #require(
+            Self.all(ReadingTextView.self, in: window.contentView).first?.enclosingScrollView)
+        let before = scroll.contentView.bounds.minY
         try Self.press(121, String(try #require(UnicodeScalar(NSPageDownFunctionKey))), in: window)
+        #expect(await eventually { scroll.contentView.bounds.minY > before + 100 })
         #expect(await eventually { !playback.reader.isFollowing })
         // The fixture has no audio, so Space can only pause it.
         try Self.press(49, " ", in: window)
@@ -266,6 +270,60 @@ import Testing
         try Self.press(49, " ", in: second)
         #expect(await eventually { title.currentEditor()?.string == "Weekly  sync" })
         #expect(edited.isPlaying)
+    }
+
+    @Test func aClickOnATimePlaysFromItsLine() async throws {
+        let input = Self.input(6)
+        let playback = MeetingPlaybackController.fixture(input)
+        let window = Self.window(input, playback)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        func line() -> ReadingTextView? {
+            Self.all(ReadingTextView.self, in: window.contentView).first { $0.string.hasPrefix("Segment 2 ") }
+        }
+        #expect(await eventually { line() != nil })
+        try await Task.sleep(for: .milliseconds(300))
+        // The time stands left of the speaker and the words.
+        let gutters = HaloTokens.Layout.transcriptTimestampGutter + HaloTokens.Layout.transcriptSpeakerGutter
+        let point = try #require(line()).convert(NSPoint(x: 10 - gutters, y: 10), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(
+                try #require(
+                    NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+        }
+        #expect(await eventually { playback.playbackPosition == 4 })
+    }
+
+    /// Jump to Playing stands in the player's row: the player keeps its height, so the page does not move.
+    @Test(arguments: [700.0, 420]) func jumpToPlayingDoesNotChangeThePlayersHeight(_ width: CGFloat) async throws {
+        let input = Self.input(200)
+        let playback = MeetingPlaybackController.fixture(input, at: 5)
+        let host = NSHostingView(rootView: MeetingReplayBar(playback: playback).frame(width: width))
+        host.layoutSubtreeIfNeeded()
+        let before = host.fittingSize
+        playback.reader.showsTranscript = true
+        playback.reader.userScrolled()
+        try #require(playback.reader.canJump)
+        try await Task.sleep(for: .milliseconds(100))
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize == before)
+    }
+
+    /// Controls, Jump to Playing, with a dictation shown: its detail takes the command before the window can.
+    @Test func jumpToPlayingInTheMenuReachesAShownDictation() async throws {
+        let window = DictationsFixtures.window(.playerLong)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        #expect(await eventually { !Self.all(DictationDetailScrollView.self, in: window.contentView).isEmpty })
+        let detail = try #require(Self.all(DictationDetailScrollView.self, in: window.contentView).first)
+        try #require(await eventually { NSApp.keyWindow === window })
+        #expect(window.makeFirstResponder(detail.textView))
+        let target = NSApp.target(forAction: #selector(MainWindowController.jumpToPlaying(_:)), to: nil, from: nil)
+        #expect(target as? NSView === detail)
     }
 
     /// Controls, Jump to Playing: for a meeting it is the window's, on at the same moments as the page's own button.
@@ -291,7 +349,8 @@ import Testing
         let reader = call.playback.reader
         #expect(!controller.validateMenuItem(item))
         call.playback.play()
-        reader.showsTranscript = true
+        // The page says so itself: without a summary it shows the transcript.
+        #expect(await eventually { reader.showsTranscript })
         #expect(!controller.validateMenuItem(item))
         reader.userScrolled()
         #expect(controller.validateMenuItem(item))

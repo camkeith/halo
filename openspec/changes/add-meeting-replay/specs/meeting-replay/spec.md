@@ -18,7 +18,7 @@ While a finished meeting plays, or is paused after it started, Halo SHALL show l
 - **THEN** every line returns to its resting ink
 
 ### Requirement: The page scrolls with playback until the person scrolls
-Halo SHALL keep the line being spoken in view while the Transcript tab shows. A scroll by the person, with a pointer or with the keyboard, SHALL stop following and show Jump to Playing. Halo's own scrolling SHALL NOT stop following. Jump to Playing, in the page or in the Controls menu, and any seek SHALL start following again. Under Reduce Motion the page SHALL move without animation.
+Halo SHALL keep the line being spoken in view while the Transcript tab shows. Any scroll by the person SHALL stop following and show Jump to Playing in the player; Halo's own scrolling and a new layout SHALL NOT. Nothing SHALL scroll while the mouse button is down. Jump to Playing, in the player or in the Controls menu, and any seek SHALL start following again. Under Reduce Motion the page SHALL move without animation.
 
 #### Scenario: Reading ahead
 - **WHEN** a person scrolls the transcript while the meeting plays
@@ -27,6 +27,14 @@ Halo SHALL keep the line being spoken in view while the Transcript tab shows. A 
 #### Scenario: Page Down
 - **WHEN** the page has the keyboard focus, the meeting plays and the person presses Page Down
 - **THEN** the page moves one page, following stops and Jump to Playing appears
+
+#### Scenario: VoiceOver reads ahead
+- **WHEN** the meeting plays and the VoiceOver cursor moves to a line out of view
+- **THEN** the page stays at that line and following stops
+
+#### Scenario: Window resized
+- **WHEN** the window is resized while the page follows
+- **THEN** following goes on and the line being spoken is in view
 
 #### Scenario: Jump from the menu
 - **WHEN** following is off and the person chooses Controls, Jump to Playing
@@ -37,7 +45,7 @@ Halo SHALL keep the line being spoken in view while the Transcript tab shows. A 
 - **THEN** the page does not scroll
 
 ### Requirement: Play from a line
-In a meeting with playable audio, a line's time SHALL play the meeting from that line. VoiceOver SHALL offer Play from Here on each line, and Space SHALL play or pause while the transcript has focus and no text is being edited.
+In a meeting with playable audio, a line's time SHALL play the meeting from that line. VoiceOver SHALL offer Play from Here on each line, and Space SHALL play or pause while the page or one of its lines has the focus, also after that line scrolled away. A focused control and edited text SHALL keep their own Space.
 
 #### Scenario: Click a time
 - **WHEN** a person clicks the time of a line

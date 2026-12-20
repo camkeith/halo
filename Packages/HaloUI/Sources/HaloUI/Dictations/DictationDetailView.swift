@@ -564,9 +564,11 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     var playedColor: NSColor?
     /// Items the owner adds under the text's own menu, made new each time it opens (a menu item fits one menu).
     var extraItems: () -> [NSMenuItem] = { [] }
-    /// False keeps the text out of the Tab order, where a page holds one text view for each line; a click still
-    /// selects in it.
-    var isKeyView = true
+    /// The text is one line of a page that holds a view for each: out of the Tab order (a click still selects in it),
+    /// its selection goes when another line takes the focus, and its height is the page's business.
+    var isLine = false
+    /// The view had the keyboard focus and left the page with its row.
+    var leftWithFocus: () -> Void = {}
     /// The end of the played prefix the rendering attributes describe; -1 when the text is plain.
     private(set) var appliedBound = -1
     private(set) var currentRange: NSRange?
@@ -574,6 +576,8 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     private(set) var currentRect: NSRect?
     let currentFill = CALayer()
     let contrastUnderline = CALayer()
+    /// Beside a page's spoken lines under Increase Contrast, where ink against `ink-2` is the only other sign.
+    let spokenMark = CALayer()
 
     // MARK: Following playback (add-transcript-player D12)
 
@@ -587,6 +591,7 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
         currentRect = nil
         currentFill.isHidden = true
         contrastUnderline.isHidden = true
+        spokenMark.isHidden = true
     }
 
     /// Played words (through the current one) in ink, the rest in ink-2, through TextKit 2 rendering attributes on the
@@ -613,9 +618,24 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
             manager.setRenderingAttributes([.foregroundColor: unplayed], for: range)
         }
         appliedBound = bound
+        placeSpokenMark()
         // A timeline aligned to the text before an edit can point past the end until the new one arrives.
         let current = highlight.current.flatMap { NSMaxRange($0) <= length ? $0 : nil }
         moveFill(to: current, milliseconds: highlight.currentMilliseconds, rate: rate)
+    }
+
+    private func placeSpokenMark() {
+        guard isLine, let layer else { return }
+        if spokenMark.superlayer == nil {
+            layer.addSublayer(spokenMark)
+            applyFillColors()
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // In the space before the text, as high as its letters.
+        spokenMark.frame = CGRect(x: -HaloTokens.Spacing.sm, y: 0, width: 2, height: max(bounds.height - 3, 0))
+        spokenMark.isHidden = appliedBound <= 0 || !PlayerMotion.increaseContrast
+        CATransaction.commit()
     }
 
     private func showPlayed(_ range: NSRange, in manager: NSTextLayoutManager) {
@@ -678,6 +698,7 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
         effectiveAppearance.performAsCurrentDrawingAppearance {
             currentFill.backgroundColor = HaloTokens.Color.sunken.nsColor.cgColor
             contrastUnderline.backgroundColor = HaloTokens.Color.ink.nsColor.cgColor
+            spokenMark.backgroundColor = HaloTokens.Color.ink.nsColor.cgColor
         }
     }
 
@@ -721,7 +742,20 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
         super.keyDown(with: event)
     }
 
-    override var canBecomeKeyView: Bool { isKeyView && super.canBecomeKeyView }
+    override var canBecomeKeyView: Bool { !isLine && super.canBecomeKeyView }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        if isLine { setSelectedRange(NSRange(location: 0, length: 0)) }
+        // SwiftUI hides a row that scrolled away before it drops it, and AppKit then takes the focus.
+        if window == nil || isHiddenOrHasHiddenAncestor { leftWithFocus() }
+        return true
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, let window, window.firstResponder === self { leftWithFocus() }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     private static let scrollCommands: Set<Selector> = [
         #selector(scrollPageUp(_:)), #selector(scrollPageDown(_:)), #selector(pageUp(_:)), #selector(pageDown(_:)),
@@ -843,13 +877,15 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
+        guard !isLine else { return }
         if widthChanged || newSize.height != intrinsicContentSize.height { invalidateIntrinsicContentSize() }
     }
 
     override func layout() {
         super.layout()
-        if abs(frame.height - intrinsicContentSize.height) > 0.5 { invalidateIntrinsicContentSize() }
+        if !isLine, abs(frame.height - intrinsicContentSize.height) > 0.5 { invalidateIntrinsicContentSize() }
         placeFillAfterReflow()
+        if appliedBound > 0 { placeSpokenMark() }
     }
 
     /// A reflow (a window resize, the sidebar) moves the current word, so its fill and underline move with it at once.

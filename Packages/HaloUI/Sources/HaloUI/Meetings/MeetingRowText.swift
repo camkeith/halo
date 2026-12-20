@@ -40,7 +40,7 @@ struct MeetingRowText: NSViewRepresentable {
         // SwiftUI sets the frame from `sizeThatFits`.
         view.isVerticallyResizable = false
         view.isHorizontallyResizable = false
-        view.isKeyView = false
+        view.isLine = true
         view.playedColor = HaloTokens.Color.ink.nsColor
         return view
     }
@@ -60,7 +60,6 @@ struct MeetingRowText: NSViewRepresentable {
         }
         view.extraItems = menuItems
         view.togglePlay = { [weak reader] in reader?.toggle() }
-        view.scrolledByKey = { [weak reader] in reader?.userScrolled() }
         coordinator.reader = reader
         reader.register(view, lineID: row.id)
     }

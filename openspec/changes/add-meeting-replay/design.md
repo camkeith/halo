@@ -52,9 +52,9 @@ Part B had a different rule for the other side: ink-2 when spoken and ink-3 when
 
 ### D5. Following
 
-The line being spoken scrolls to about a third from the top when it is out of view, over `snap` (instant under Reduce Motion), at most twice a second. A line taller than the page counts as in view when its top is. Scrolling by hand, by scroller or by page key stops it and shows the glass button "Jump to Playing". Any seek starts it again. When both sides talk at once, the line that started last is the one followed; both lines darken. Nothing scrolls while the Summary tab shows.
+The line being spoken scrolls to about a third from the top when it is out of view, over `snap` (instant under Reduce Motion), at most twice a second. A line taller than the page counts as in view when its top is. Any move of the page that Halo did not ask for (a wheel, a scroller, a key, VoiceOver, a selection dragged past the edge) stops it and shows "Jump to Playing" in the player's bottom row. A new layout is not a move by the person, and nothing scrolls while the mouse button is down. Any seek starts it again. When both sides talk at once, the line that started last is the one followed; both lines darken. Nothing scrolls while the Summary tab shows.
 
-A SwiftUI `ScrollView` on macOS is an `NSScrollView`, so the reader listens for `willStartLiveScrollNotification` and `didLiveScrollNotification` from the scroll view that holds its rows, as Dictations does. The page itself has the keyboard focus when it opens, and a keyboard scroll posts neither, so the page reports its scroll keys. The builder confirms this with a trackpad, a wheel mouse and a scroller drag (task 1.12).
+A SwiftUI `ScrollView` on macOS is an `NSScrollView`, so the reader listens for `willStartLiveScrollNotification` and `didLiveScrollNotification` from the scroll view that holds its rows, as Dictations does. Keys, VoiceOver and a dragged selection post neither, so it also looks at every change of the clip view's bounds (As built, after the first audit). The builder confirms this with a trackpad, a wheel mouse and a scroller drag (task 1.12).
 
 ### D6. Chapters come from the summary's topics
 
@@ -147,9 +147,20 @@ Where the code differs from the plan, and why:
 - **`extraItems` is a closure** that makes new menu items each time the menu opens. An `NSMenuItem` fits one menu, and Redact… can be off. `MenuAction.item(_:isEnabled:run:)` makes one from a closure. Later changes add their items there.
 - **Lines that start after the audio that is left has ended are not given to the reader.** Their time stays plain text, because Play there would start the meeting from 0:00.
 - **The letters sit where SwiftUI puts them.** AppKit places a fixed line height's extra space above the letters, and SwiftUI below. The row uses a 17 pt line with 3 pt between lines, a height of whole 20 pt lines, and states its first baseline. The page with and without its audio is the same pixel for pixel at 760 and 420 pt (`thePageLooksTheSameWhenItsAudioIsReady`).
-- **The page's keys are left to a focused control** (the language menu, the In person switch) as well as to edited text.
 - **Scrolling the summary does not stop following**, because nothing follows there.
 - **Following a citation** holds the reader's own scroll for half a second, so the page moves once.
+
+After the first audit (2026-12-20):
+
+- **Who moved the page.** The reader hears every bounds change of the rows' clip view. A move is the person's unless it lies between where the reader's own scroll was and where it goes, follows a jump to an unbuilt line or to a citation within half a second, comes within 100 ms of a new width or height, or takes a page that got shorter up to its new end.
+- **The reader scrolls the clip view itself** to a line that has a view. After an animated `ScrollViewProxy.scrollTo`, SwiftUI took the page back to its target on the next move from outside, even a second later. A line without a view is reached with `scrollTo`, not animated.
+- **A line can have two views.** SwiftUI keeps the views of some lines that left, hidden, and can show either again without an update. The reader writes to both and measures the one that shows. After a window resize it had measured none, and following stood still or scrolled three times for nothing.
+- **The page's focus sits on a view behind its content**, not on the `ScrollView`. With the focus on the whole page, a page that is scrolled gave it to the title, and the page heard Space for the buttons on it. The view handles Space, and the arrow and page keys itself: offscreen, SwiftUI did not scroll for them.
+- **A focused line that leaves the page gives the focus back to it.** SwiftUI hides the row first and AppKit moves the focus to the title, so the view reports the loss when it resigns while hidden.
+- **A selection stays in one line**: a line drops its own when it loses the focus.
+- **A cited line is shown once.** Opening the Transcript tab again leaves the page where it was.
+- **Jump to Playing stands in the player's bottom row**, beside Volume, at a fixed row height, so it covers no line and the page does not move. Where the title does not fit it is the symbol alone.
+- **Increase Contrast** adds a 2 pt ink rule beside the lines already spoken. A line's time is `ink-2` on its fill.
 
 Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel event, its `contentInsets` include the player below it, and VoiceOver reads a row as one element with Play from Here and does not see the text view in it. All three are tests. A trackpad and a scroller drag are for task 1.12.
 

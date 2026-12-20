@@ -34,12 +34,12 @@
             case ready
             case playing
             /// The person scrolled back to the top while a later line plays.
-            case jump
+            case jump, jumpNarrow
             case narrow
         }
 
         static func replay(_ replay: Replay) -> NSWindow {
-            let long = replay == .jump
+            let long = replay == .jump || replay == .jumpNarrow
             let input = make(
                 phase: .done, duration: long ? 360_000 : 90_000,
                 segments: segments(final: true, repeats: long ? 4 : 1), gaps: [dictation])
@@ -47,14 +47,14 @@
                 switch replay {
                 case .ready: .fixture(input)
                 case .playing, .narrow: .fixture(input, at: 47)
-                case .jump: .fixture(input, at: 317, isScrolledAway: true)
+                case .jump, .jumpNarrow: .fixture(input, at: 317, isScrolledAway: true)
                 }
             var state = LibraryFixtures.shipped(.section(.meetings))
             state.path = [.item(.meeting, input.id)]
             let owners = LibraryOwnerViews.fixed(
                 DictationsFixtures.state(.list), meeting: MeetingViewState.make(input), playback: playback)
             let window = LibraryFixtures.window(state, ownerView: owners)
-            if replay == .narrow {
+            if replay == .narrow || replay == .jumpNarrow {
                 window.setContentSize(
                     NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
             }

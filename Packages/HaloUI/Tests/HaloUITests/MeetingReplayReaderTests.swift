@@ -6,9 +6,9 @@ import Testing
 
 /// The transcript following a meeting's playback (add-meeting-replay D1, D2, D4, D5). No window is ordered front.
 @Suite(.serialized) @MainActor struct MeetingReplayReaderTests {
-    @MainActor private final class Clock { var now = 0.0 }
+    @MainActor final class Clock { var now = 0.0 }
 
-    private static func line(_ id: String, _ start: Int, _ end: Int) -> MeetingReplayReader.Line {
+    static func line(_ id: String, _ start: Int, _ end: Int) -> MeetingReplayReader.Line {
         .init(id: id, startMilliseconds: start, endMilliseconds: end)
     }
 
@@ -19,10 +19,10 @@ import Testing
     }
 
     /// A reader over `lines` with a view for each, playing.
-    private static func playing(
+    static func playing(
         _ lines: [MeetingReplayReader.Line], clock: Clock = Clock()
     ) -> (MeetingReplayReader, [ReadingTextView]) {
-        let reader = MeetingReplayReader(now: { clock.now })
+        let reader = MeetingReplayReader(now: { clock.now }, mouseIsDown: { false })
         reader.setLines(lines)
         reader.showsTranscript = true
         reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 0)
@@ -32,7 +32,7 @@ import Testing
     }
 
     /// Observed changes a frame asks for arrive in the next turn.
-    private static func nextTurn() async { for _ in 0..<5 { await Task.yield() } }
+    static func nextTurn() async { for _ in 0..<5 { await Task.yield() } }
 
     private static let length = ("We ship on Monday" as NSString).length
 
@@ -315,7 +315,7 @@ import Testing
 
     private static let zone = TimeZone(secondsFromGMT: 0)!
 
-    private static func segments(_ texts: [String]) -> [MeetingSegmentInput] {
+    static func segments(_ texts: [String]) -> [MeetingSegmentInput] {
         texts.enumerated().map { index, text in
             MeetingSegmentInput(
                 id: "s\(index)", speaker: index % 3 == 2 ? .me : .others, startMilliseconds: index * 4_000,
@@ -323,7 +323,7 @@ import Testing
         }
     }
 
-    private static func state(_ segments: [MeetingSegmentInput]) -> MeetingViewState {
+    static func state(_ segments: [MeetingSegmentInput]) -> MeetingViewState {
         MeetingViewState.make(
             MeetingViewInput(
                 id: "m", title: "Weekly sync", startedAt: Date(timeIntervalSince1970: 1_796_652_120),
@@ -331,15 +331,17 @@ import Testing
                 segments: segments, timeZone: zone, locale: Locale(identifier: "en_US")))
     }
 
-    private static func reader(_ segments: [MeetingSegmentInput]) -> MeetingReplayReader {
-        let reader = MeetingReplayReader()
+    static func reader(
+        _ segments: [MeetingSegmentInput], mouseIsDown: @escaping () -> Bool = { false }
+    ) -> MeetingReplayReader {
+        let reader = MeetingReplayReader(now: { ProcessInfo.processInfo.systemUptime }, mouseIsDown: mouseIsDown)
         reader.setLines(
             segments.map { line($0.id, $0.startMilliseconds, $0.endMilliseconds) })
         reader.update(isAvailable: true, isEngaged: false, isPlaying: false, rate: 1, seeks: 0)
         return reader
     }
 
-    private static func host(_ view: some View, width: CGFloat = 800, height: CGFloat = 600) -> (NSWindow, NSView) {
+    static func host(_ view: some View, width: CGFloat = 800, height: CGFloat = 600) -> (NSWindow, NSView) {
         let host = NSHostingView(rootView: view)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered,
@@ -351,11 +353,11 @@ import Testing
         return (window, host)
     }
 
-    private static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+    static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
     }
 
-    private static func settle(_ view: NSView, until done: () -> Bool) async throws -> Bool {
+    static func settle(_ view: NSView, until done: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             view.layoutSubtreeIfNeeded()
@@ -461,8 +463,7 @@ import Testing
         #expect(reader.target == target)
     }
 
-    /// A line takes a click but neither the first focus nor a Tab, and Space in it plays. The page's own keys need a key
-    /// window, so `MeetingReplayTests` checks them in the app.
+    /// A line takes a click but neither the first focus nor a Tab, and Space in it plays.
     @Test func aLineIsNotATabStopAndSpaceInItPlays() throws {
         let segments = Self.segments(["One", "Two"])
         let reader = Self.reader(segments)
@@ -547,6 +548,6 @@ import Testing
     }
 }
 
-private final class FlippedView: NSView {
+final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
