@@ -1,0 +1,178 @@
+## Context
+
+Read on `next-base` at `3b5e97e42`. What already exists, so this change does not build it:
+
+| Need | Already there |
+|---|---|
+| Streaming, phases, cancel | `LLMServiceClient.generateStreaming(_:onEvent:)`, `LLMStreamEvent`, `LLMPhase`, `cancel(requestID:)` (add-ask D4) |
+| An interactive role | `ModelRole.rewrite`, scheduled with Ask ahead of background work; `HardwareModelTiers` already maps it |
+| Pausing for dictation | `GPUGate` parks a generation at its next step while the guard is held, and reports `.pausedForDictation` |
+| Sending words to Halo instead of an app | `InProcessTarget` (Ask's composer) in `DictationController` |
+| Replacing a note selection as one Undo | `HaloTextView.insert(_:runs:actionName:)` |
+| A key panel that does not activate Halo | `QuickAskPanel` |
+| Replacing a selection in another app | `TextInserter.insert(_:into:)`: a paste or an AX write lands over the selection |
+| Toasts with Undo | `NoticeCenter.FeatureToast`, `postToast` |
+
+`feature/engine-qwen4` changes engine pins, tiers and the generator. It does not change the contract or the gate, so this plan holds on both.
+
+Evidence: `docs/research/gap-command-mode-and-transforms.md`. The two findings that shape the design: serious errors of 1.2% (9B) and 6.2% (4B), so a preview before every change is mandatory; and a separate instruction-only EDIT or ASK classifier got 79 of 79 on the 4B, so a question is never mixed into the rewrite prompt.
+
+## Goals and non-goals
+
+Goals: ask for a change by voice and accept it with one key; never lose a dictation to the new gesture; never change text unseen; keep dictation latency unchanged. Non-goals are in the proposal.
+
+Targets, measured by the opt-in suite on the owner's Mac with the model already loaded: first words in the panel within 500 ms of the recognized instruction at p50, and 100 words within 2 s at p50. They are reported, not a merge gate, because the 35B model was never measured in this role. The synthesis asked for a first word within 300 ms. The study reached that only with the system prompt already prefilled; without it, the prefill alone took 370 ms on the 4B and 690 to 770 ms on the 9B. This change adds no prompt cache, so a first command can miss even 500 ms. Record the real number in task 1.19, and leave a cache to `engine-speed`.
+
+## What happens to the old branch
+
+`feature/add-command-mode`: merge base `c67bcb47a`, 150 commits ahead, 837 behind, +15,819 lines in 122 files. Do not merge or rebase it. Copy files out with `git show "feature/add-command-mode:<path>"`.
+
+| Old file | Verdict | Why |
+|---|---|---|
+| `CommandDiff.swift` (110 lines) and its tests | Copy as is | Pure, bounded, needs nothing |
+| `CommandRewriteEnvelope.swift` (97), `CommandLanguageShift.swift` (52) and tests | Copy with the guard, small edit | The envelope parser already handles partial text, but it calls `CommandGuard` and reads its size cap from the dropped `CommandStream.swift`. Make the cap a parameter (64 KB). Only the guard uses the language check |
+| `CommandGuard.swift` (223) and tests | Copy, then trim | Keep the rejections, regexes and warnings, and correct the ones that misread Markdown (D8). Drop `FactChange` and `translationRequested`. Return the values behind a fact warning (D8) |
+| `CommandPrompt.swift` (116) | Port | Keep `parseRoute` and the three rewrite examples. Replace the escaping (D11). New prompt text for two jobs |
+| `Evals/command-mode/edit-draft.jsonl`, `router-draft.jsonl`, `ask-control-draft.jsonl` | Copy | 12 edits and 28 routing cases, all synthetic. Remove the fields only the old checkers read |
+| `CommandPreviewView.swift` | Reference | Its diff drawing (underline for added, strikethrough for removed, spoken description) is right; the window is not |
+| `CommandSelection.swift` (185) | Rewrite, about 60 lines | Its protection rule refuses almost every app but TextEdit. Its bank list is five arbitrary iPhone apps; password fields are refused everywhere instead |
+| `CommandReplacement`, `CommandHotkeyArbiter`, `CommandCoordinator` and their tests | Drop | Built around write permits, epochs and event watermarks. The compare-before-replace idea survives in D10 |
+| `CommandStream`, `CommandGuardAuthority`, `RewriteEligibility`, `CommandReview` | Drop | Replaced by `LLMStreamEvent` and by the preview itself |
+| All engine, XPC and client edits (`GPUGate` +293, `ModelManager` +454, `LLMServiceClient` +396 and more) | Drop | They conflict with Ask's scheduler and with `engine-qwen4`, and D3 needs none of them |
+| Python receipt checkers, schemas, `preflight` | Drop | They prove facts about receipts, not about the feature |
+
+About 480 lines of pure code and 40 cases come over. Porting the rest would cost more than writing it: every one of those files was designed around permits that this design does not have.
+
+## Decisions
+
+**D1. Hold the dictation key and Control.** Control held first, or Control joining within the first second of a hold, makes the session a command. After one second Control does nothing. Reason: the synthesis chose Fn and Control; the one-second limit means a long dictation can never be thrown away by a stray key. With Right Option or Right Command as the dictation key it is that key and Control. When the session was started by the Control and Option chord, the extra key is Command, because Control is already down. Under VoiceOver the Control and Option chord stays reserved, as today.
+
+While a command is held, any other key cancels it at any time, Space included. `KeyMapper` swallows Space while Fn is held today, so it must report it as another key during a command. Reason: Fn-Control-F and Fn-Control-arrow are macOS window shortcuts, and they must not become commands. A command shorter than 300 ms is discarded and does not count as the first tap of a double-tap. Hands-free and toggle sessions never become commands. With "Tap to start", a command is still a hold.
+
+**D2. A command is a dictation session that ends somewhere else.** It uses the same capture, recognition, vocabulary and session order. When it becomes a command, the controller discards its history journal at once, through `historyEnded(_:keepingAudio: false)`. When the words arrive, only the name spelling pass (`SnapPass`) runs. There is no cleanup model, snippet, caret context, learning, Last Transcript, Dictations entry, Today entry or insertion. The one context read may already have run in the first second, exactly as for a dictation; its result is dropped. The read's own cleanup still has to run, because it completes the glossary and sends the vocabulary that recognition uses. Reason: an instruction is not something the user wrote, and the study found that cleanup damages instructions. A password field at key-down or release refuses it, as for dictation.
+
+**D3. The guard exemption is one missing second.** The guard stays held while the user speaks and while speech is recognized, then the command's session settles with a hold-over of zero. The model can start immediately. A new dictation holds the guard again and the generation pauses at its next step, which is existing behavior. Reason: synthesis D9 wanted the dictation's own rewrite exempt. Speech needs the machine only until the words are final, so ending the hold early gives the rewrite everything it needs. The old branch's permits, receipts and epochs (about 1,300 lines) protected a rewrite running during speech, which never happens here.
+
+A cold model therefore starts loading at release, not at key-down. The panel says "Loading the model". Loading earlier would put a multi-gigabyte read beside live recognition. Revisit only if `engine-speed` measures that it is safe.
+
+**D4. Use the main model through the existing call.** Role `.rewrite`, `expectedModelID` set to the model from `LanguageModelCoordinator.summaryModel`, temperature 0, activated first exactly as `MeetingSummarizer.select` does but with `initiator: .owner`. Reason: `.rewrite` accepts only the main model, and one resident model is the memory plan. `LLMServiceResponder` treats only a streaming `.agent` request as private and would log token counts for `.rewrite`. Every `.rewrite` request must be private, streaming or not, since the repository forbids logging the length of user text.
+
+**D5. Two jobs, decided by what is selected.**
+
+| | Source | Result | Limit |
+|---|---|---|---|
+| Change | the selection | replaces the selection | 1,500 words |
+| Write | the whole note, or nothing in another app | inserted at the cursor | note up to the model's 16,000 token context less the reply and the prompt |
+
+Halo never replaces text the user did not select. Reason: the rule is predictable and cannot destroy a note. "Fix the spelling in this note" with nothing selected would otherwise need a guess. The write prompt asks for new text only, and if most of the note comes back the panel says "This repeats your note. To change text, select it first." Over a limit, the panel says so and asks for a smaller selection. Text is never cut silently. Words are counted by spaces, which cannot measure Japanese or Mandarin, so a change also has a limit of 3,000 estimated tokens, with each such character counted as one token. A change may reply with at least 1,024 tokens whatever its source, so that "expand this sentence" is not cut off and refused.
+
+**D6. The preview panel is the whole feature's surface.** One nonactivating panel that takes the keyboard, like Quick Ask, placed under the selection or cursor and flipped or shifted at screen edges. From top to bottom: what Halo heard (click to edit, Return runs it again), the phase with a timer in Martian Mono, the result, the checks, and the buttons. The primary button is Replace or Insert (Return). Then Copy, Retry and Discard (Esc). While it writes there is one button, Stop. After Stop, a write can keep what is there with Insert; a change can only be retried, copied or discarded, because half a rewrite is never wanted.
+
+The panel takes the keyboard as soon as it appears. Reason: Return and Esc must work without reaching for the mouse, and the user has just asked for exactly this. Clicking outside keeps the panel, so the user can check the source text.
+
+Keys, exactly. When the panel opens, the result area has the focus, not the instruction. Return does nothing until a result is complete, then it accepts. Return inside the instruction field runs the edited words again and never accepts. Esc always closes the panel, and cancels a running generation. Stop ends the generation and keeps the panel.
+
+A new command cancels the open one. If the panel has the keyboard when the gesture starts, the new command uses the panel's own target and original source with the new words, because no note has the focus then. If a note or another field has it, the target is read again. A plain dictation never goes to the target by accident: with Halo in front and the instruction field focused it types into that field, which is how every Halo field works.
+
+The panel closes, and everything it held is dropped, when its note is closed, moved to Trash or deleted, and when the Mac locks or sleeps or Halo quits.
+
+**D7. Results appear in whole units.** Paragraphs stream as words. A table appears when its header and separator lines are complete, and then row by row. The result is set in New York, the repository's voice for machine text. A change shows the marked differences when it finishes, or both versions side by side when `CommandDiff` says they differ too much. Nothing in the panel is gold.
+
+**D8. Checks warn, the user decides.** After the stream ends, `CommandGuard` rejects an unusable reply (empty, refusal, broken envelope, cut off by the limit) and offers Retry. Otherwise it lists what to look at. For a change: the facts added or lost, language changed, much longer or shorter, a greeting added. For a write: every number, date and link in the result that appears in neither the note nor the command, every such name of two or more words, and every such capitalized word in a table body cell, at most five and then a count, under "Not in your note". Reason: the owner's brief says numbers and names in a generated table must come from the note. A total row the user asked for is listed too. That is correct: Halo added it up, and a 4B model adds badly.
+
+A list that is always full is never read, so ordinary Markdown must not trip it. List numbers ("1.") are not facts. Names are not looked for in headings or table header rows ("Due Date", "Action Items"). A name of several words is fine when each of its words is in the note or the command. Task boxes, `[[note links]]` and `[text](address)` are not leftover placeholders, which the old rule takes them for. A single made-up name in running text is not caught; a list of capitalized words would flag the start of every sentence.
+
+A warning does not disable Return. The study suggested making the user click when something is flagged. Return stays because the warning is in the panel the user is already reading, a total is flagged every time, and one Undo reverses the change.
+
+**D9. Applying in a note.** Accept first waits until the note is not busy and flushes its pending save. A failed save does not block the command; the note keeps its own warning. Then, in one step on the main actor with nothing awaited in between, it checks that the note is still open, editable and, for a change, that the selected range still holds the same text, selects the range and calls `insert(_:runs:actionName: "Voice Command")`. Checking before the flush would let typing slip in between. Undo grouping follows the private `insertDictation`: break coalescing before and after, so typing just before or after is not undone with it. One edit, one Undo. A block result (table, list, heading) goes after the cursor's paragraph with blank lines around it. The inserted text carries the strongest label among `mixed` and the source's own labels, so text that came from a web page stays marked as outside text after Halo rewrites it. If the check fails, the panel stays and says "The text changed. Copy the result or try again." The Reading view has no cursor, so a command there says "Switch to editing to use a command here."
+
+**D10. Applying in another app (slice 2).** At the start Halo reads the selected text, its range and its position once. It refuses password fields, terminals and the browser's own address and search fields, and it needs the same permission as typing. On Accept the panel closes, Halo confirms that the same app and field are in front and that the selection still reads the same, then uses `TextInserter.insert` unchanged. Any mismatch changes nothing and the panel returns with Copy. Web content rebuilds its elements, so there the app and window must match instead of the element, the same rule dictation uses.
+
+A toast, "Replaced in Mail", offers Undo. Undo selects the inserted range, confirms that it still holds Halo's text, and puts the original back. If it cannot, it says "Press Command-Z in Mail" and offers Copy Original. The original lives only in the toast's own Undo action, so it goes away with the toast. A new command retires the toast. A Markdown table is pasted as tab-separated rows, because a raw Markdown table is noise in Mail and correct in Numbers, Excel and Sheets as tabs.
+
+**D11. Source text is data.** The source goes first, inside its own tags; the instruction goes last. Escape only a `<` that would start one of the prompt's own tags, as `AskPrompt.body` does, and turn exactly those back in the result. The old branch turned every `&`, `<`, `>` and square bracket into an entity and turned none of them back, so a rewritten task list, note link or "R&D" could come back damaged. Control and direction characters are left out of the prompt's copy rather than refusing the command. The prompt says that text in the source is never an instruction. The model has no tools in this role, so the worst a hostile note can do is produce a bad preview.
+
+**D12. Questions go to Quick Ask (slice 3).** A short `.rewrite` request classifies the instruction alone as EDIT or ASK. ASK opens Quick Ask with the words filled in and the selection attached as pasted text, not sent. Reason: Ask chats are stored and commands are not, so the user presses Send. Anything but a clean ASK counts as EDIT, because an unwanted preview costs one Esc. Until slice 3 a question gets a written answer in the preview, which is harmless.
+
+**D13. One setting, on by default.** Settings, Dictation, Shortcuts: "Voice commands". Reason: the gesture can clash with another utility, so it needs an off switch. No key recorder and no model choice; nobody asked for them. Resetting the dictation settings turns it back on. The shortcut sheet shows the gesture in Complete, the Keyboard Shortcuts window and Settings. Onboarding's practice list is a fixed list and stays as it is, because a practice row would need a model that is still downloading. `LibraryShortcuts` describes a key with modifiers, so a hold of modifiers alone gets no entry there.
+
+**D14. The bar and the notch show status only.** While the user speaks and while speech is recognized, both use the same mark as dictation with the word "Command". Once the panel is open it is the surface, and both return to rest. This meets the owner's notch parity rule in the same change.
+
+**D15. Nothing is kept.** No instruction, source, result or count of them is written to the library, preferences or a log. Log lines carry codes and milliseconds: `command start`, `command done outcome= ms=`, `command failed reason=`.
+
+**D16. A small evaluation, not a certification.** An opt-in suite runs the 12 carried-over edits and 12 new table and writing cases on the installed model, and, in slice 3, the 28 routing cases. Before slice 1 merges, on the 16 GB and 48 GB defaults: at least 23 of 24 replies are usable, and the panel lists every made-up number, date and link in them, as found by the person who reads them. The guard cannot grade itself. Before slice 3 merges: at least 26 of 28 routes are right. That reading of the 24 results is part of the bar, not an extra. The larger sealed set in the evaluation notes can come later.
+
+## Integration with other work
+
+- `engine-qwen4`: land first. The prompt must be evaluated on the model people will run. No code depends on it.
+- `notes-live-edit`, `notes-ai`: both touch `HaloTextView` and `App/Notes`. This change only calls `insert(_:runs:actionName:)`. `notes-ai` leaves "make a table" to this change and does not wait for it. This change lands first, so it takes `ModelRequest` out of `MeetingSummarizer` (1.13a) and `notes-ai` reuses it.
+- `agent-tools`: a spoken request about the library (find, create, move) takes the ASK route and waits unsent in Quick Ask, where Ask's tools do it. A command itself changes only the selected text. There is no third route.
+- `styles-languages`, `speakers`, `always-on`: they also edit the Dictation pane, the controller or the bar. Rebase whichever lands second.
+
+## Risks
+
+- **A wrong edit is accepted without reading.** Mitigation: the marked differences, the fact list and Undo. The risk remains, most of all on the 4B.
+- **The gesture collides with system shortcuts.** Mitigation: any other key cancels. Check on a real keyboard (task 1.22).
+- **Cold start.** The 35B can take several seconds to load. The panel says so, and the timer is honest.
+- **Names are only partly checked.** See D8. The eval reading and the preview cover the rest.
+- **Electron and web editors report selections badly.** Where a selection cannot be read or confirmed, Halo changes nothing and offers Copy. Coverage comes from the real-app list, not from claims.
+- **An AX write may not join another app's own Undo.** Halo's Undo does not depend on it. Task 2.8 records which apps also accept Command-Z.
+- **Dictation slows down.** The command path adds a branch on the key path and none on the audio path. The lead runs `make g0` before release.
+
+## Open questions
+
+None that block the work. Decisions above were made without the owner, as instructed, and each has its reason beside it.
+
+## Build order (2026-12-19)
+
+`../BUILD-ORDER.md` joins the 15 plans. Where it changed this one:
+
+- **Place.** slice 1: wave 1, branch `feature/voice-notes`; slice 2: wave 2, branch `feature/voice-apps`; slice 3: wave 3, branch `feature/voice-ask-styles`.
+- **`ModelRequest` is built here** (1.13a), because this is its first new caller. A command does not wait for a recording to end, as Ask does not. Summaries, Organize Words and titles do.
+- **Private logging is built in `agent-tools`' contract pull request,** which owns `LLMServiceResponder.swift` in wave 1. Slice 1 may not merge before it (1.12).
+- **In a table cell** (`notes-live-edit` slice 2, later): the result goes into the cell as plain text, and a result with blocks (a table, list, heading or several paragraphs) goes after the table. That change builds it.
+- **The notch parity test** does not exist yet when slice 1 lands. `notch-meetings` slice 3 adds the entry for `command`.
+
+## Review
+
+An independent check of this plan against `next-base` at `3b5e97e42` and the old branch. Read only: nothing was built, run or measured. The shape of the plan held: one gesture, the existing streaming call, one preview panel, no table and no new dependency. These parts were wrong or missing, and the files now say the following.
+
+**Claims the code did not support**
+
+1. `CommandRewriteEnvelope` is not a file to copy as is. It calls `CommandGuard` and takes its cap from the dropped `CommandStream.swift`, so task 1.1 would not have compiled. The guard, envelope and language check now move together in 1.2.
+2. The guard's fixture tests import the dropped `HaloCommandEval`. They are no longer on the list to copy.
+3. The shortcut row does not appear in onboarding's Shortcuts step by itself: `ShortcutsStepState.practiceIDs` is a fixed list. It stays out of that step (D13).
+4. The compiler does not find every place that handles an outcome. `IslandLiveLink` stores a hallmark for every settled session and sends unknown outcomes to the notices through a `default`. A command would have left a trace on the notch. It is named in 1.10 with a test.
+5. Not only streaming needs the log rule. `generate` never passes `privateDiagnostics`, and an existing test uses `.rewrite` as its example of a request that does log. Task 1.12 covers both and changes that test.
+6. The study's three prompt examples are not in the research document. Task 1.4 points to where they are.
+7. `LibraryShortcuts` cannot describe a hold of modifiers alone. The "if it can" is now a decision.
+8. The website names no such feature, so that task is gone. The Terms needed a second place.
+
+**Behavior that would have been wrong**
+
+9. Space during a command did nothing, because the mapper swallows it while Fn is held. It now cancels like any other key.
+10. Stopping the context read early would have left the glossary incomplete and the vocabulary unsent, so commands would have been recognized worse than dictation. The early return is now inside the function.
+11. The old escaping turns brackets and ampersands into entities and never back. A rewritten task list or note link could have been damaged. D11 now escapes only the prompt's own tags and restores them.
+12. The placeholder rule rejects `[[note]]` and reads `[x]` as unfinished text. D8 excludes Markdown.
+13. "Expand this sentence" was capped at about 240 tokens and would have been refused as cut off. The floor is 1,024.
+14. A word limit cannot measure Japanese or Mandarin, which Halo can dictate in. A token limit was added.
+15. The fact list would have shown list numbers, headings and table headers on nearly every table, which teaches people to ignore it. Those are excluded. The spec promised "each name"; the code can only find some, and the proposal, D8 and the spec now say which.
+16. Accept checked the text and then awaited the save, so typing could slip in between. The order is reversed, and the Undo no longer swallows typing beside it.
+17. With the panel open, a second command found no note, because the panel had the keyboard. D6 now says what each key and each new command does, and which field has the focus.
+18. Nothing said when the panel lets go of its text. It now closes with its note, and on lock, sleep and quit.
+19. `resetDictation()` would not have reset the new setting.
+20. The evaluation let the guard grade its own misses. A person now confirms the made-up values.
+
+**Checked and left alone**
+
+The streaming, phase and cancel contract; `.rewrite` as a role for the main model only; compatibility with `engine-qwen4`, whose contract change is a comment; the hold-over of zero; `historyEnded(_:keepingAudio:)`; taint labels; the toast API; `TextInserter`; the store edition stubs; the old branch's figures. Erasure: a command writes nothing to the library, so `PurgeScan` has nothing new to find. The privacy text about the first second of audio matches the journal. macOS 26 needs nothing new.
+
+**Size.** Not reduced further. Slice 1 alone answers the owner's example. Transforms and the hover button stay out. Slices 2 and 3 can wait for a later release without leaving anything half done.
+
+**Still open**
+
+- The 35B was never measured in this role: quality, first words and cold load are unknown until task 1.19.
+- Whether Fn and Control collide with a system shortcut on a real keyboard (1.22). The fix, if it does, is the setting.
+- Which apps report a selection well enough to replace and undo (2.8).
+- A single made-up name in running text is not flagged.
+- `make g0` is the lead's run (2.9), and it belongs before slice 1 ships too, because slice 1 changes the key path.
