@@ -91,6 +91,23 @@ import Testing
         #expect(tools?.isEmpty == false && tools?.contains { $0.name == "add_to_note" } == false)
     }
 
+    /// Let Ask change your library turned off between two tool calls of one turn: the second write is refused, and
+    /// the library keeps only the first note.
+    @Test func changesTurnedOffDuringATurnRefuseTheNextWrite() async throws {
+        let rig = try await NotesRig()
+        defer { rig.files.remove() }
+        let changes = ChangesSwitch()
+        let service = Script([.calls([try createCall("First plan")]), .calls([try createCall("Second plan")])])
+        _ = try await answer(
+            rig, service, writers: [model.id], changes: changes, afterWrite: { changes.isOn = false })
+        #expect(try await rig.store.noteID(forTitleKey: TitleKey.make("First plan")) != nil)
+        #expect(try await rig.store.noteID(forTitleKey: TitleKey.make("Second plan")) == nil)
+        let requests = await service.requests
+        #expect(requests.count == 3)
+        let results = requests[2].messages.filter { $0.role == .tool }.map(\.content)
+        #expect(results.count == 2 && results[1].contains(AgentRules.changesOffText))
+    }
+
     // MARK: Support
 
     private func createCall(_ title: String) throws -> LLMToolCall {
@@ -101,7 +118,8 @@ import Testing
 
     /// Asks one question over one dictation with tools on, and waits for the reply.
     private func answer(
-        _ rig: NotesRig, _ service: Script, writers: Set<ModelSpec.ID>, changesLibrary: Bool = true
+        _ rig: NotesRig, _ service: Script, writers: Set<ModelSpec.ID>, changesLibrary: Bool = true,
+        changes: ChangesSwitch? = nil, afterWrite: @escaping @MainActor @Sendable () -> Void = {}
     ) async throws -> (String, String) {
         let store = rig.store
         _ = try await store.insertDictation(
@@ -112,11 +130,12 @@ import Testing
         let chat = try await store.createConversation(firstVersion: version, attachments: [], at: rig.instant)
         let writer = AgentWriter(store: store, notes: rig.coordinator, now: { rig.instant })
         let agent = AskRunner.Agent(
-            changesLibrary: { changesLibrary },
+            changesLibrary: { changes?.isOn ?? changesLibrary },
             write: { tool, arguments, replyID, run in
                 await Task { @MainActor in
                     var run = run
                     let outcome = await writer.write(tool, arguments, replyID: replyID, run: &run)
+                    afterWrite()
                     return (outcome, run)
                 }.value
             }, enabled: true, writers: writers)

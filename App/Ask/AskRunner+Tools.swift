@@ -125,7 +125,9 @@ extension AskRunner {
                 }
                 steps += 1
                 if name.changes {
-                    guard let write = agent?.write else {
+                    // Let Ask change your library is read again at each write: turned off during a turn, it stops
+                    // the next change of that turn too.
+                    guard let write = agent?.write, agent?.changesLibrary() == true else {
                         log(AgentLogLine.refused(.changesOff))
                         agentRun.answer(call, .failure(AgentCallError(AgentRules.changesOffText)))
                         continue
