@@ -4,8 +4,9 @@ import HaloData
 import HaloUI
 
 /// Runs Ask's read tools, `search_library`, `open_item` and `list_items`, inside the question's Look In
-/// (add-agent-tools D5). Each new number is registered with the reply before its text joins the prompt, so Delete Now,
-/// Redact and Trash reach the answer as they reach a passage of the first search (D8).
+/// (add-agent-tools D5). Each new number is registered with the reply before its text joins the prompt, and so is each
+/// note or meeting whose title `list_items` shows, so Delete Now, Redact and Trash reach the answer as they reach a
+/// passage of the first search (D8).
 nonisolated struct AgentReader: Sendable {
     let store: LocalStore
     let retriever: AskRetriever
@@ -194,12 +195,28 @@ nonisolated struct AgentReader: Sendable {
             }
         let rows = try await store.askItemRows(
             kind: scopeKind, folderIDs: folderIDs, range: range, limit: Self.rowLimit)
-        let label = TaintLabel.highest(rows.map(\.label))
-        let lines = rows.map { row in
-            AgentResults.row(
-                number: run.number(for: .init(kind: row.kind.rawValue, id: row.id)).number, kind: row.kind.rawValue,
-                title: row.title + AskRetriever.suffix(row.label), date: row.date.map { time.time($0, now: now) })
+        // A title joins the prompt only once its item is an input of the reply, as `open_item` records it, so Delete
+        // Now, Redact and Trash of a listed note or meeting reach an answer that repeats the title (D8). An item the
+        // index has not caught up with shows its kind instead. A dictation row has no title of its own.
+        var lines: [String] = []
+        var labels: [TaintLabel] = []
+        for row in rows {
+            var title = row.title + AskRetriever.suffix(row.label)
+            if row.kind == .note || row.kind == .meeting,
+                try await !store.registerAskOpenedItem(replyID: replyID, kind: row.kind.rawValue, itemID: row.id)
+            {
+                title = row.kind == .note ? "Note" : "Meeting"
+            } else {
+                labels.append(row.label)
+            }
+            lines.append(
+                AgentResults.row(
+                    number: run.number(for: .init(kind: row.kind.rawValue, id: row.id)).number,
+                    kind: row.kind.rawValue,
+                    title: title,
+                    date: row.date.map { time.time($0, now: now) }))
         }
+        let label = TaintLabel.highest(labels)
         return Outcome(
             result: .success(lines.isEmpty ? AgentResults.nothing : lines.joined(separator: "\n")), label: label)
     }

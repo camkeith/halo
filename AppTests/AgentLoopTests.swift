@@ -1,10 +1,10 @@
 import AppKit
 import Foundation
 import HaloCore
-import HaloData
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 /// The rounds of add-agent-tools D3 through the runner: a call runs, its result goes back, the last round offers no
 /// tools, a repeated change runs once, and a model without a tool dialect answers as before.
@@ -106,6 +106,25 @@ import Testing
         #expect(requests.count == 3)
         let results = requests[2].messages.filter { $0.role == .tool }.map(\.content)
         #expect(results.count == 2 && results[1].contains(AgentRules.changesOffText))
+    }
+
+    /// `list_items` binds each title it shows to the reply (D8): Delete Now of a listed note erases an answer that
+    /// repeats its title, and a note the index has not reached yet is listed as "Note", never by its title.
+    @Test func aListedTitleIsBoundToTheAnswer() async throws {
+        let rig = try await NotesRig()
+        defer { rig.files.remove() }
+        let listed = try await rig.store.createNote(title: "Harbor wishlist", body: "Lamps", at: rig.instant)
+        while try await rig.store.advanceRetrievalBackfill(mayProceed: { true }) != .idle {}
+        _ = try await rig.store.createNote(title: "Unindexed secret", body: "Boats", at: rig.instant)
+        let list = LLMToolCall(name: "list_items", arguments: #"{"kind":"notes"}"#)
+        let service = Script([.calls([list]), .text("Harbor wishlist is there.")])
+        let (chat, version) = try await answer(rig, service, writers: [])
+        let result = try #require(await service.requests.last?.messages.last { $0.role == .tool }?.content)
+        #expect(result.contains("Harbor wishlist") && !result.contains("Unindexed secret"))
+        let reply = { try await rig.store.conversation(id: chat)?.version(id: version)?.reply }
+        #expect(try await reply()?.text == "Harbor wishlist is there.")
+        try await rig.store.deleteNoteNow(id: listed)
+        #expect(try await reply()?.text.isEmpty == true)
     }
 
     // MARK: Support
