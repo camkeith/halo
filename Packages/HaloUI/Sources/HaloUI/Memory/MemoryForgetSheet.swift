@@ -56,7 +56,7 @@ public struct MemoryForgetState: Equatable, Sendable {
     public var goes: [Line]
     public var boxes: [Box]
     public var stays: [Line]
-    /// "This can’t be undone, and earlier backups and exports can still hold it."
+    /// "This can’t be undone. Earlier backups, exports and answers in other words can still hold it."
     public var end: String
     public var confirm: String
     /// "Not forgotten. Try again."

@@ -114,7 +114,7 @@ final class MemoryForgetModel {
         return MemoryForgetState(
             title: isAll ? "Forget all memories?" : one ? "Remove “\(words)”?" : "Forget “\(words)”?",
             goes: goes(isAll), boxes: boxes(isAll), stays: stays(isAll),
-            end: "This can’t be undone, and earlier backups and exports can still hold \(it).",
+            end: "This can’t be undone. Earlier backups, exports and answers in other words can still hold \(it).",
             confirm: one ? "Remove" : "Forget", problem: problem)
     }
 
@@ -170,13 +170,15 @@ final class MemoryForgetModel {
                     detail: keepsLines ? "Your words stay. Only Undo back to Halo’s sentence goes." : nil))
         }
         if !question.files.isEmpty {
-            let files = question.files.count
+            let pasted = question.files.count(where: \.isPasted)
+            let (title, detail) = MemoryWords.files(
+                question.files.count - pasted, pasted: pasted,
+                in: isAll || question.messages.count > 1 ? "those messages" : "that message",
+                areOnlyHere: question.filesAreOnlyHere)
             boxes.append(
                 .init(
-                    .files,
-                    title: "The \(files == 1 ? "file" : "\(files.formatted()) files") in "
-                        + "\(isAll || question.messages.count > 1 ? "those messages" : "that message").",
-                    items: question.files.map { .init(id: $0.id, text: $0.name) }))
+                    .files, title: title, items: question.files.map { .init(id: $0.id, text: $0.name) },
+                    detail: detail))
         }
         return boxes
     }
@@ -274,10 +276,6 @@ final class MemoryForgetModel {
                     question.files.count == 1
                         ? "The file you don’t tick. It stays in its chat."
                         : "The files you don’t tick. They stay in their chat."))
-        }
-        if question.answers(chosen) > 0 {
-            lines.append(
-                .init("An answer that says \(isAll ? "them" : "it") in other words, if Halo did not find it."))
         }
         return lines
     }

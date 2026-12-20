@@ -288,7 +288,7 @@ After Forget, nothing that Halo derived or kept on its own SHALL hold the words:
 #### Scenario: A file in the message
 - **WHEN** the request to remember had a file attached, and the owner forgets the memory
 - **THEN** the question names the file, and with the choice ticked it goes too. The same file in another message stays
-- **AND** the choice starts ticked only when the file is in no other message
+- **AND** the choice starts unticked, and says that Halo's copy goes and the owner's own file stays, or that pasted text may exist nowhere else
 
 ### Requirement: The question says what Forget does
 Every number and group in the Forget question SHALL come from the plan that the deletion carries out: the messages with their edits and copies, all answers that will be cleared, the earlier versions of the memory, and what each box takes. Every box that is left unticked SHALL be named under what stays. A box that is new or says something else when the question is asked again SHALL start unticked.

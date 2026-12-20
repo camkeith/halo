@@ -4,7 +4,10 @@ import Foundation
 /// contact through work, meeting habits, birthday, time zone, city, languages, food, hobbies, and how to spell or say a
 /// name. No list can name everything private, so this one names what is harmless: every word must be in it, or be a name
 /// where a name belongs, and one of them must say which kind of fact it is. Any other word shows the Save card.
-enum MemoryHarmless {
+public enum MemoryHarmless {
+    /// "my", "sister", "Monday": a word that alone tells nobody which fact it is from.
+    public static func isCommon(_ word: String) -> Bool { plain.contains(word) || people.contains(word) }
+
     static func isOrdinary(_ words: String) -> Bool {
         guard !stillPrivate.matches(words) else { return false }
         let shortened = phrases.removed(from: words).replacingOccurrences(of: "…", with: " … ")

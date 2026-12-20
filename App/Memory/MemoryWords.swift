@@ -164,6 +164,24 @@ nonisolated struct MemoryWords {
             + "\(count(places.map { _ in .meeting }))."
     }
 
+    /// "Halo’s copy of the file in that message.", and "Your own file stays." Pasted text can be nowhere else.
+    static func files(_ files: Int, pasted: Int, in messages: String, areOnlyHere: Bool) -> (
+        title: String, detail: String
+    ) {
+        var (what, says): ([String], [String]) = ([], [])
+        if files > 0 {
+            what.append(
+                files == 1 ? "Halo’s copy of the file" : "Halo’s copies of the \(files.formatted()) files")
+            says.append(files == 1 ? "Your own file stays." : "Your own files stay.")
+        }
+        if pasted > 0 {
+            what.append("\(files == 0 ? "The" : "the") pasted text")
+            says.append("Halo may have the only copy of the pasted text.")
+        }
+        if !areOnlyHere { says.append("Halo keeps what is also in another message.") }
+        return ("\(what.joined(separator: " and ")) in \(messages).", says.joined(separator: " "))
+    }
+
     /// "You named it “First crew”."
     static func named(_ names: [String], of versions: Int) -> String? {
         if versions == 1, let name = names.first { return "You named it “\(name)”." }

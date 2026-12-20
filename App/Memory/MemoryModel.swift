@@ -18,11 +18,12 @@ final class MemoryModel {
         var retire: @MainActor (_ key: String) -> Void = { _ in }
         /// Forget, dropping the app's own copies when it commits. False while the disk is not clean yet.
         var forget: @MainActor (MemoryForgetQuestion, _ chosen: Set<MemoryForgetState.Choice>) async throws -> Bool
-        /// Opens a sheet over the main window. Its builder gets the way to close it.
-        var present: @MainActor (@escaping (@escaping @MainActor () -> Void) -> AnyView) -> Void = { _ in }
+        /// Opens a sheet over the main window. Its builder gets the way to close it. False when another sheet is open.
+        var present: @MainActor (@escaping (@escaping @MainActor () -> Void) -> AnyView) -> Bool = { _ in true }
     }
 
     static let toast = "memory.saved"
+    static let nothingForgotten = "Nothing was forgotten. Finish what is open, then try again."
 
     let store: LocalStore
     let library: LibraryWindowModel
@@ -151,7 +152,7 @@ final class MemoryModel {
 
     private func present(_ request: MemoryRequest, title: String, kind: AskMemoryCard.Kind?) {
         let saved = Box<(id: String, close: MemoryVersion)?>(nil)
-        host.present { [weak self, store] close in
+        _ = host.present { [weak self, store] close in
             AnyView(
                 MemoryEditorSheet(
                     title: title, input: request.input, caption: request.caption, kind: kind,
@@ -203,7 +204,7 @@ final class MemoryModel {
     func edit(_ id: String) {
         guard let old = version(id), old.isOpen else { return }
         let canChoose = old.made != .taken && old.taint == .firstParty
-        host.present { [weak self, store] close in
+        _ = host.present { [weak self, store] close in
             AnyView(
                 MemoryEditorSheet(
                     title: "Edit Memory",
@@ -247,7 +248,7 @@ final class MemoryModel {
 
     func end(_ id: String) {
         guard let old = version(id), old.isOpen else { return }
-        host.present { [weak self, store] close in
+        _ = host.present { [weak self, store] close in
             AnyView(
                 MemoryEndSheet(
                     words: old.words,
@@ -319,9 +320,13 @@ final class MemoryModel {
         Task {
             await search.waitAMoment()
             if let error = search.error { return notForgotten(error) }
-            host.present { close in
+            let isShown = host.present { close in
                 AnyView(MemoryForgetSearchRoot(search: search, failed: { self.notForgotten($0) }, close: close))
             }
+            guard !isShown else { return }
+            // Another sheet opened while Halo looked.
+            search.cancel()
+            host.post(.init(key: Self.toast, title: Self.nothingForgotten, role: .warning))
         }
     }
 

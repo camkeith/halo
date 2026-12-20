@@ -58,7 +58,8 @@
                                 blocked: MemoryForgetModel.saving(1))
                         ],
                         stays: [.init("The dictation you don’t tick. Halo may answer from it.")],
-                        end: "This can’t be undone, and earlier backups and exports can still hold it.",
+                        end:
+                            "This can’t be undone. Earlier backups, exports and answers in other words can still hold it.",
                         problem: "Not forgotten. Try again."),
                     chosen: .constant([]), open: { _ in }, cancel: {}, confirm: {}))
         }
@@ -115,7 +116,7 @@
                             library.memoryForgotten(in: $0.chatIDs)
                         }
                     },
-                    present: { [weak self] in self?.controller.presentMemorySheet($0) }))
+                    present: { [weak self] in self?.controller.presentMemorySheet($0) ?? false }))
             make = { [weak self] in self?.memories }
         }
 

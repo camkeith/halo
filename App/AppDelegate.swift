@@ -973,7 +973,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         question, chosen: chosen, in: localStore
                     ) { report in self.libraryModel.memoryForgotten(in: report.chatIDs) }
                 },
-                present: { [weak self] in self?.mainWindowController?.presentMemorySheet($0) }))
+                present: { [weak self] in self?.mainWindowController?.presentMemorySheet($0) ?? false }))
     }()
 
     private func trashAllDictations() async -> DictationsTrashOutcome {

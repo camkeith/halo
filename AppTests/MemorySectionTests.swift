@@ -142,8 +142,7 @@ import Testing
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
         #expect(question.state.title == "Forget “Jon leads the Harbor project”?")
         #expect(
-            question.chosen == [.files],
-            "the owner's own text and a dictation with more in it start unticked")
+            question.chosen.isEmpty, "the owner's own text and files and a dictation with more in it start unticked")
         #expect(
             question.state.goes.map(\.text) == [
                 "The whole message where you said it, in every copy of the chat. "
@@ -156,18 +155,19 @@ import Testing
             "1 note and 1 call say it too. Halo may answer from them, so change or delete them first if you don’t want that.",
             kept, "Earlier text of 1 note that comes close. Halo may answer from it.", "A similar memory.",
             "1 note in Trash. Putting it back brings the words back.", unticked,
-            "An answer that says it in other words, if Halo did not find it.",
+            "The file you don’t tick. It stays in its chat.",
         ]
         #expect(question.state.stays.map(\.text) == stays)
         #expect(
             question.state.boxes.map(\.title) == [
                 "The dictation where you said it, with its audio.",
-                "1 earlier version of 1 note, with everything else in it.", "The file in that message.",
+                "1 earlier version of 1 note, with everything else in it.",
+                "Halo’s copy of the file in that message.",
             ])
         #expect(
             question.state.boxes.map(\.detail) == [
                 "This also deletes everything else you said in it and 1 other fact that came only from it.",
-                "You named it “First crew”.", nil,
+                "You named it “First crew”.", "Your own file stays.",
             ])
         #expect(question.state.boxes.map { $0.items.map(\.text) }.suffix(2) == [["Note: Harbor crew"], ["Crew.txt"]])
         #expect(question.state.boxes[0].items.map(\.text).last == "Fact: The Harbor demo is on Thursday.")
@@ -177,7 +177,9 @@ import Testing
         // A fact that stands nowhere else is one sentence.
         let alone = try await MemoryForgetModel(id: fixture.ids["boston"], version: nil, memories: memories)
         #expect(alone.state.goes.isEmpty && alone.state.boxes.isEmpty && alone.state.stays.isEmpty)
-        #expect(alone.state.end == "This can’t be undone, and earlier backups and exports can still hold it.")
+        #expect(
+            alone.state.end
+                == "This can’t be undone. Earlier backups, exports and answers in other words can still hold it.")
 
         _ = try await fixture.store.createNote(title: "New", body: "Jon leads the Harbor project.", at: .now)
         let launch = try #require(fixture.ids["launch"])
@@ -280,6 +282,54 @@ import Testing
         }
         try await wait { missing.error != nil }
         #expect(missing.model == nil)
+    }
+
+    /// Another sheet that opened while Halo looked keeps the window, and Halo says that nothing was forgotten (D6).
+    @Test func aForgetBehindAnotherSheetIsNotLostSilently() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let id = try #require(fixture.ids["harbor"])
+        memories.newMemory()
+        let sheet = try #require(fixture.controller.window.attachedSheet)
+        memories.forget(id)
+        try await wait { fixture.toasts.last?.title == MemoryModel.nothingForgotten }
+        #expect(fixture.controller.window.attachedSheet === sheet)
+        #expect(try await !fixture.store.memoryHistory(id: id).isEmpty)
+    }
+
+    /// The box for files says whose copies go (D6).
+    @Test func theBoxSaysWhoseFileGoes() {
+        func box(_ files: Int, _ pasted: Int, areOnlyHere: Bool = true) -> [String] {
+            let said = MemoryWords.files(files, pasted: pasted, in: "that message", areOnlyHere: areOnlyHere)
+            return [said.title, said.detail]
+        }
+        #expect(box(1, 0) == ["Halo’s copy of the file in that message.", "Your own file stays."])
+        #expect(
+            box(0, 1) == [
+                "The pasted text in that message.", "Halo may have the only copy of the pasted text.",
+            ])
+        #expect(
+            box(2, 1, areOnlyHere: false) == [
+                "Halo’s copies of the 2 files and the pasted text in that message.",
+                "Your own files stay. Halo may have the only copy of the pasted text. "
+                    + "Halo keeps what is also in another message.",
+            ])
+    }
+
+    /// Forget Source names only what there is.
+    @Test func forgetSourceCountsWhatGoes() {
+        let end = " Your original files stay where they are."
+        #expect(
+            VaultForgetSheet.message(notes: 1, earlierVersions: 0, otherFiles: 0)
+                == "Halo will permanently remove 1 imported note with any later edits." + end)
+        #expect(
+            VaultForgetSheet.message(notes: 3, earlierVersions: 1, otherFiles: 2)
+                == "Halo will permanently remove 3 imported notes with any later edits, 1 earlier version, "
+                + "and 2 Canvas or Base files." + end)
+        #expect(
+            VaultForgetSheet.message(notes: 0, earlierVersions: 0, otherFiles: 0)
+                == "Halo will permanently remove this source." + end)
     }
 
     /// The sentences of the box that deletes the owner's own text (D6).

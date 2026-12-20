@@ -495,13 +495,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
-    /// A sheet of the Memory section. `make` gets the way to close it.
-    func presentMemorySheet(_ make: @escaping (@escaping @MainActor () -> Void) -> AnyView) {
-        guard let content = window.contentViewController, window.attachedSheet == nil else { return }
+    /// A sheet of the Memory section. `make` gets the way to close it. False when another sheet is open.
+    @discardableResult
+    func presentMemorySheet(_ make: @escaping (@escaping @MainActor () -> Void) -> AnyView) -> Bool {
+        guard let content = window.contentViewController, window.attachedSheet == nil else { return false }
         let sheet = NSHostingController(rootView: AnyView(EmptyView()))
         sheet.rootView = make { [weak content, weak sheet] in sheet.map { content?.dismiss($0) } }
         content.presentAsSheet(sheet)
         sheet.view.window?.isRestorable = false
+        return true
     }
 
     /// The Templates sheet over this window (D16): File › Templates (`.manage`), or a chooser that calls `choose`.

@@ -84,6 +84,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public struct File: Hashable, Sendable {
         public let id: String
         public let name: String
+        /// Text from the clipboard, which no file holds.
+        public let isPasted: Bool
     }
 
     /// The messages that asked to remember it, as they are before they go.
@@ -143,16 +145,14 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     /// How many answers will be cleared with these choices.
     public func answers(_ choices: Set<Choice>) -> Int { replies.cleared(choices).count }
 
-    /// What is ticked at the start. Halo never offers to delete more of the owner's own work without being asked.
+    /// What is ticked at the start. Halo never offers to delete more of the owner's own work without being asked. It does
+    /// not know whether the owner still has a file, so files are never ticked.
     public var startingChoices: Set<Choice> {
         var choices: Set<Choice> = []
         if alsoIn.contains(where: { $0.earlier?.form == .halo }) { choices.insert(.haloEarlier) }
-        if !dictationIDs.isEmpty, dictationsAreOnlyRequests, withDictations.memories.isEmpty,
-            withDictations.learnedWords.isEmpty
-        {
+        if !dictationIDs.isEmpty, dictationsAreOnlyRequests, withDictations.memories.isEmpty {
             choices.insert(.dictations)
         }
-        if !files.isEmpty, filesAreOnlyHere { choices.insert(.files) }
         return choices
     }
 }
@@ -211,7 +211,7 @@ extension LocalStore {
                 return MemoryForgetQuestion(
                     memoryID: id, version: version, answers: scope.replies.always.count, messages: scope.messages,
                     sentences: sentences, dictationIDs: scope.dictations,
-                    dictationsAreOnlyRequests: try scope.dictationsAreOnlyRequests(db),
+                    dictationsAreOnlyRequests: scope.dictationsAreOnlyRequests,
                     savingDictationIDs: journaled.sorted(),
                     withDictations: .init(
                         answers: scope.replies.cleared([.dictations]).count,
@@ -432,6 +432,8 @@ private struct ForgetScope {
     let taken: MemoryEraser.Plan
     let replies: ForgetReplies
     let messages: MemoryForgetQuestion.Messages
+    /// They say nothing but the request.
+    let dictationsAreOnlyRequests: Bool
     let learnedWords: [String]
     let files: [MemoryForgetQuestion.File]
     let filesAreOnlyHere: Bool
@@ -450,6 +452,7 @@ private struct ForgetScope {
         taken = try MemoryEraser.plan(
             db, versions: try MemorySources.lost(db, to: [.dictations(dictations)]).filter { !own.contains($0) })
         messages = try MemoryEraser.messages(db, of: plan)
+        dictationsAreOnlyRequests = try Self.areOnlyRequests(db, dictations, words: plan.words)
         learnedWords = try LearnedSources.wordsTaught(db, onlyBy: dictations)
         files = try MemoryEraser.files(db, of: plan)
         filesAreOnlyHere = try MemoryEraser.filesAreOnly(db, in: plan)
@@ -462,8 +465,8 @@ private struct ForgetScope {
 
     /// The whole dictation is "Remember that …" with words of this memory, in every text that it keeps: cleanup can have
     /// left something out, and a retry keeps what it replaced. One that is still being saved is not read.
-    func dictationsAreOnlyRequests(_ db: Database) throws -> Bool {
-        let words = Set(plan.words.map(MemoryPhrases.tokens))
+    private static func areOnlyRequests(_ db: Database, _ dictations: [String], words: [String]) throws -> Bool {
+        let words = Set(words.map(MemoryPhrases.tokens))
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -491,6 +494,8 @@ private struct ForgetScope {
             isSame(.halo), !choices.contains(.files) || files == question.files
         else { return false }
         guard choices.contains(.dictations) else { return true }
+        // A dictation that was transcribed again meanwhile can say more than the question told.
+        guard dictationsAreOnlyRequests || !question.dictationsAreOnlyRequests else { return false }
         let shown = question.withDictations
         return learnedWords == shown.learnedWords && Set(taken.versions) == Set(shown.memories.map(\.id))
     }

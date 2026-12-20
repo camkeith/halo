@@ -194,10 +194,11 @@ enum MemoryEraser {
         try Row.fetchAll(
             db,
             sql: """
-                SELECT blob_hash, min(name) AS name FROM ask_version_attachment
+                SELECT blob_hash, min(name) AS name, kind = 'pasted' AS is_pasted
+                FROM ask_version_attachment JOIN ask_blob ON ask_blob.hash = blob_hash
                 WHERE version_id IN (SELECT value FROM json_each(?)) GROUP BY blob_hash ORDER BY name, blob_hash
                 """, arguments: [try list(plan.requests)]
-        ).map { .init(id: $0["blob_hash"], name: $0["name"]) }
+        ).map { .init(id: $0["blob_hash"], name: $0["name"], isPasted: $0["is_pasted"]) }
     }
 
     /// True when those files are in no other message, so nothing else shows them.
@@ -240,15 +241,80 @@ enum MemoryEraser {
         return try Row.fetchAll(
             db,
             sql: """
-                SELECT reply_id, number, excerpt, title FROM ask_source
+                SELECT reply_id, number, kind, item_id, excerpt, title FROM ask_source
                 WHERE excerpt IS NOT NULL OR title IS NOT NULL
                 """
         ).filter { card in
             let title: String? = card["title"]
-            return phrases.isSaid(in: card["excerpt"]) || phrases.isCutOff(in: card["excerpt"])
-                || phrases.isSaid(in: title) || title?.contains("…") == true && phrases.isCutOff(in: title)
+            return try phrases.isSaid(in: card["excerpt"]) || phrases.isSaid(in: title)
+                || isCut(db, inside: phrases, card["excerpt"], kind: card["kind"], item: card["item_id"])
+                || title?.contains("…") == true && phrases.isCutOff(in: title, telling: true)
         }
         .map { ($0["reply_id"], $0["number"]) }
+    }
+
+    /// True when an excerpt starts or ends inside a sentence that says the words. The item still shows it when it, or an
+    /// earlier text of it, holds the excerpt. Otherwise nobody knows whether it was cut, and it must tell the fact.
+    private static func isCut(
+        _ db: Database, inside phrases: MemoryPhrases, _ excerpt: String?, kind: String, item: String
+    ) throws -> Bool {
+        guard let excerpt, phrases.isCutOff(in: excerpt) else { return false }
+        var isFound = false
+        let sql: String
+        switch kind {
+        case "memory": return false  // Always the whole sentence.
+        case "note":
+            for version in try String.fetchAll(
+                db, sql: "SELECT id FROM note_version WHERE note_id = ?", arguments: [item])
+            {
+                guard let isCut = isCut(excerpt, of: try SectionManifest.body(db, versionID: version), phrases) else {
+                    continue
+                }
+                if isCut { return true }
+                isFound = true
+            }
+            return !isFound && phrases.isCutOff(in: excerpt, telling: true)
+        case "dictation":
+            sql = """
+                SELECT raw_text, cleaned_text, corrected_text, previous_text, previous_cleaned_text,
+                  previous_corrected_text FROM dictation WHERE id = ?
+                """
+        case "chat":
+            sql = """
+                SELECT ask_version.text, ask_reply.text FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                LEFT JOIN ask_reply ON ask_reply.version_id = ask_version.id WHERE conversation_id = ?
+                """
+        default: return phrases.isCutOff(in: excerpt, telling: true)
+        }
+        for row in try Row.fetchAll(db, sql: sql, arguments: [item]) {
+            for text in row.databaseValues.compactMap({ String.fromDatabaseValue($0) }) {
+                guard let isCut = isCut(excerpt, of: text, phrases) else { continue }
+                if isCut { return true }
+                isFound = true
+            }
+        }
+        return !isFound && phrases.isCutOff(in: excerpt, telling: true)
+    }
+
+    /// Nil when the text does not hold the excerpt.
+    private static func isCut(_ excerpt: String, of text: String, _ phrases: MemoryPhrases) -> Bool? {
+        let text = text as NSString
+        var found = text.range(of: excerpt, options: .literal)
+        guard found.location != NSNotFound else { return nil }
+        while found.location != NSNotFound {
+            var whole = found
+            text.enumerateSubstrings(
+                in: text.paragraphRange(for: found), options: [.bySentences, .substringNotRequired]
+            ) {
+                _, sentence, _, _ in
+                if NSIntersectionRange(sentence, found).length > 0 { whole = NSUnionRange(whole, sentence) }
+            }
+            if phrases.isSaid(in: text.substring(with: whole)) { return true }
+            let next = NSMaxRange(found)
+            found = text.range(
+                of: excerpt, options: .literal, range: NSRange(location: next, length: text.length - next))
+        }
+        return false
     }
 
     /// The source cards that quote a request message, in any chat, and those of a dictation that spoke one.

@@ -335,6 +335,65 @@ import Testing
         }
     }
 
+    /// Without knowing that it was cut, a card must hold a word that tells the fact.
+    @Test func aCutCardTellsTheFact() {
+        for (words, kept, emptied) in [
+            ("My sister is Mia", "Say hello to my sister", "sister is Mi"),
+            ("I live in Boston", "We asked where I live", "in Boston"),
+            ("Jon leads Harbor", "The docks", "The list that Jon leads"),
+            ("Our gate code is 12", "our gate code", "code is 12"),
+        ] {
+            let phrases = MemoryPhrases([words])
+            #expect(phrases.isCutOff(in: emptied, telling: true), "\(emptied)")
+            #expect(!phrases.isCutOff(in: kept, telling: true), "\(kept)")
+        }
+        // Nothing in it is rarer than the rest.
+        #expect(MemoryPhrases(["My mother is early"]).isCutOff(in: "So my mother is", telling: true))
+    }
+
+    /// A card whose item still shows it is emptied only when it starts or ends inside the sentence that says the words.
+    @Test(arguments: ["note", "dictation", "chat"], [true, false])
+    func aCardIsCutOnlyInsideTheSentence(kind: String, isEdited: Bool) async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.save("Jon leads Harbor", from: .typed(typed("Jon leads Harbor")))
+            let texts = ["Here is the list that Jon leads. Harbor is far.", "We know that Jon leads Harbor well."]
+            for (number, text) in texts.enumerated() {
+                let item: String
+                switch kind {
+                case "note":
+                    item = try await store.createNote(title: "Plan \(number)", body: text, at: askEpoch)
+                    if isEdited {
+                        try await store.commitNote(
+                            id: item, title: "Plan \(number)", body: "Other", author: .owner,
+                            at: askEpoch.addingTimeInterval(60))
+                    }
+                case "dictation":
+                    item = try await store.insertDictation(
+                        rawText: text, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+                    if isEdited { try await store.retryDictation(id: item, fields: textFields("Other")) }
+                default: item = try await askChat(store, text: text, drafts: []).id
+                }
+                let version = AskVersion(
+                    turnID: UUID().uuidString, ordinal: 1, text: "Who?", sentAt: askEpoch, lookIn: askScope())
+                try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+                let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+                try await store.finishReply(
+                    id: reply, state: .done, text: "Them.", modelID: nil, durationMs: 1,
+                    sources: [
+                        AskSourceRecord(
+                            number: 1, kind: kind, itemID: item,
+                            excerpt: number == 0 ? "the list that Jon leads" : "that Jon leads",
+                            title: "Plan")
+                    ], at: askEpoch)
+            }
+            try await store.forget(id)
+            let left = try await store.withDatabase { db in
+                try String.fetchAll(db, sql: "SELECT excerpt FROM ask_source WHERE excerpt IS NOT NULL")
+            }
+            #expect(left == ["the list that Jon leads"])
+        }
+    }
+
     /// The dictation starts ticked only when it says nothing but the request, in what was heard as well as in what cleanup
     /// left, and when nothing else goes with it.
     @Test(
@@ -356,6 +415,36 @@ import Testing
                 question.dictationIDs == [dictation] && question.startingChoices.contains(.dictations) == isOnlyRequest)
             try await store.save("Harbor leads", from: .taken(MemoryItem(.dictation, id: dictation)))
             #expect(try await !store.memoryForgetQuestion(id: id).startingChoices.contains(.dictations))
+        }
+    }
+
+    /// The same with a text that the owner corrected, and with the transcript that a retry replaced (the third audit's
+    /// `theDictationBox`). One that says more since the question was asked is not erased.
+    @Test(arguments: ["corrected", "retried"]) func anOlderTextOfTheDictationCounts(how: String) async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let dictation = try await store.insertDictation(
+                rawText: "The budget is forty. Remember that \(words).", cleanedText: nil, bundleID: nil,
+                createdAt: askEpoch)
+            if how == "corrected" {
+                try await store.setCorrectedText(id: dictation, text: "Remember that \(words).")
+            } else {
+                try await store.retryDictation(id: dictation, fields: textFields("Remember that \(words)"))
+            }
+            let id = try await store.tell(words, dictation: dictation)
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.dictationIDs == [dictation] && !question.dictationsAreOnlyRequests)
+            #expect(!question.startingChoices.contains(.dictations))
+
+            let other = "The docks open"
+            let plain = try await store.insertDictation(
+                rawText: "Remember that \(other)", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let ticked = try await store.memoryForgetQuestion(id: store.tell(other, dictation: plain))
+            #expect(ticked.startingChoices == [.dictations])
+            try await store.retryDictation(id: plain, fields: textFields("Remember that \(other) at nine"))
+            await #expect(throws: MemoryError.changed) {
+                try await store.forgetMemory(ticked, choices: ticked.startingChoices)
+            }
         }
     }
 
@@ -479,7 +568,8 @@ import Testing
             _ = try await store.branchConversation(throughVersionID: request.id, at: askEpoch)
             let question = try await store.memoryForgetQuestion(id: id)
             #expect(question.files.map(\.name) == ["b.txt", "\(token).txt"])
-            #expect(question.startingChoices.contains(.files) == !isShared, "only a file of this request starts ticked")
+            #expect(question.filesAreOnlyHere == !isShared && question.files.allSatisfy { !$0.isPasted })
+            #expect(!question.startingChoices.contains(.files), "Halo cannot know whether the owner still has the file")
             #expect(try await store.forgetMemory(question, eraseDictation: true, deleteFiles: deletes))
             #expect(attachmentFiles(fixture).count == (deletes ? (isShared ? 1 : 0) : 2))
             #expect(try await askCount(store, "ask_blob") == attachmentFiles(fixture).count)
