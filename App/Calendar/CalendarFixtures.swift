@@ -407,7 +407,7 @@
                 Event(
                     fields: fields(
                         "planning", "Quarterly planning", calendar: "team", start: at(8, 14), attendees: true),
-                    organizer: "Guest 1", invitees: ["Jon", "Cameron"], reply: .pending),
+                    organizer: "Cameron", invitees: ["Jon", "Cameron"], reply: .pending),
                 Event(
                     fields: fields(
                         "alex-sync", "Sync with Cameron about the launch plan and the pricing page", start: at(8, 11))),
@@ -470,12 +470,12 @@
             Event(
                 fields: fields(
                     "board-prep", "Board prep", calendar: "team", start: at(8, 9), minutes: 60, attendees: true),
-                organizer: "Guest 1", invitees: ["Guest 1", "Jon"], reply: .accepted),
+                organizer: "Cameron", invitees: ["Guest 1", "Jon"], reply: .accepted),
             Event(
                 fields: fields(
                     "offsite-planning", "Offsite planning", calendar: "team", start: at(9, 11), minutes: 45,
                     attendees: true),
-                organizer: "Jon", invitees: ["Jon", "Cameron"], reply: .declined),
+                organizer: "Cameron", invitees: ["Jon", "Cameron"], reply: .declined),
         ]
 
         /// The rest of task 14.1's shapes: a detached occurrence of the weekly standup, a single-day all-day event,
@@ -501,7 +501,7 @@
             Event(
                 fields: fields(
                     "all-hands", "All hands", calendar: "team", start: at(11, 15), minutes: 60, attendees: true),
-                organizer: "Guest 2", invitees: manyInvitees, reply: .accepted),
+                organizer: "Cameron", invitees: manyInvitees, reply: .accepted),
             Event(
                 fields: fields(
                     "workshop", "Calendar design workshop", start: at(10, 13), minutes: 3 * 60,
