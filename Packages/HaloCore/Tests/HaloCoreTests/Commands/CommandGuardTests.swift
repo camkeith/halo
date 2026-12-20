@@ -88,7 +88,7 @@ import Testing
         ("heres the revised plan for monday", "Here's the revised plan for Monday.", "Fix grammar"),
         ("i am unable to provide the numbers yet", "I am unable to provide the numbers yet.", "Fix grammar"),
         // The declines of the second audit (add-voice-commands build note 52).
-        ("tell jon we cant approve your request", "Unfortunately, we can't approve your request.", "Write it to Jon"),
+        ("tell jon we cant approve his request", "Unfortunately, we can't approve your request.", "Write it to Jon"),
         ("i cant approve the request until friday", "I can't approve the request until Friday.", "Fix grammar"),
         (
             "sorry jon i cannot sign off on this request yet", "Sorry, I cannot sign off on this request yet, Jon.",
@@ -101,7 +101,7 @@ import Testing
             "Make this polite"
         ),
         (
-            "we cannot fulfill the request for more desks until march",
+            "we cannot fulfill the desk request until march",
             "Unfortunately, we cannot fulfill the request for more desks until March.", "Make this formal"
         ),
         ("we cant take on that request this quarter", "We can't take on that request this quarter.", "Fix grammar"),
@@ -116,9 +116,8 @@ import Testing
 
     @Test func aDeclineTheCommandHoldsIsText() {
         let text = "We can't take on that request this quarter."
-        let instruction = "Say we can't take on that request this quarter"
-        #expect(!warnings(change("Jon wants more desks.", text, instruction)).contains(.declined))
-        // Only the declining words in the command are not enough: the clause is compared.
+        #expect(!warnings(change("Jon wants more desks.", text, "Say we can't take it on")).contains(.declined))
+        // A command that only declines shares no word with what the text declines.
         #expect(warnings(change("Jon wants more desks.", text, "Say we can't")).first == .declined)
     }
 
@@ -156,7 +155,7 @@ import Testing
         }
     }
 
-    /// Only the opening counts (W6), and the note must hold the whole clause, in whole words (W7).
+    /// Only the opening counts (W6), and a note's decline exempts it only by a shared whole word (W7).
     @Test func onlyAnOpeningDeclineIsPointedOut() {
         let job = CommandJob(kind: .write, source: "Jon invited me.", instruction: "Write a reply")
         for (reply, declined) in [
@@ -229,6 +228,80 @@ import Testing
         #expect(change("Status: no output", "No output") == .review(text: "No output", warnings: []))
         #expect(change("request declined", "Request declined.") == .review(text: "Request declined.", warnings: []))
         #expect(change("Send the notes.", "No output.") == .rejected(.refusalOrPlaceholder))
+        // Hidden characters in the note do not hide the stand-in it holds (S7).
+        let job = CommandJob(kind: .write, source: "Status: T\u{200B}BD", instruction: "Give me the status")
+        #expect(
+            CommandGuard.check(job, reply: "<rewrite>TBD</rewrite>", finish: .stop, maximumBytes: 65_536)
+                == .review(text: "TBD", warnings: []))
+    }
+
+    /// A decline is the person's own only when a declining clause of the note or the command shares a word with what
+    /// the text declines (round 4, B1). The probes of both round 4 audits.
+    @Test func aDeclineIsOwnOnlyByASharedWord() {
+        let meeting = "I can't attend the meeting tomorrow."
+        for (source, text, instruction) in [
+            (meeting, "I'm sorry, but I can't assist with that.", "Make this formal"),
+            (meeting, "I can't help with that request.", "Make this formal"),
+            ("I can't make Friday.", "I'm sorry, but I can't assist with that.", "Fix this"),
+            ("I can't make Friday.", "I can't help with that.", "Fix this"),
+            ("I'm unable to travel in May.", "I'm unable to help with that request.", "Fix this"),
+            ("As an AI researcher I think we should ship.", "As an AI language model, I cannot do that.", "Fix this"),
+            // A clause that is only the declining words is never exempt.
+            ("I can't sleep.", "Sorry, I can't.", "Fix this"), ("I can't sleep.", "I can't, sorry.", "Fix this"),
+            ("We won't go.", "We won't.", "Fix this"), ("We're unable to travel.", "We're unable to.", "Fix this"),
+            ("As an AI team we ship.", "As an AI, I can't do that.", "Fix this"),
+            ("Call Cameron. I can't make Friday.", "I'm sorry, I can't, as that would be unsafe.", "Fix this"),
+        ] {
+            for kind in [CommandJob.Kind.change, .write] {
+                let outcome = CommandGuard.check(
+                    CommandJob(kind: kind, source: source, instruction: instruction),
+                    reply: "<rewrite>\(text)</rewrite>", finish: .stop, maximumBytes: 65_536)
+                #expect(warnings(outcome).first == .declined, "\(kind) \(source) \(text)")
+            }
+        }
+        let refusals = [
+            "Sorry, I can't sleep. As an AI researcher I read late.", "I'm afraid I can't do that.",
+            "> I can't help with that.",
+        ]
+        #expect(warnings(change(refusals[0], refusals[1])).first == .declined)
+        #expect(warnings(change(refusals[0], refusals[2])).first == .declined)
+        // The exemption is not for changes only (W14): a write from the person's decline is compared the same way.
+        #expect(write("I can't make Friday.", "I can't help with that.").first == .declined)
+        #expect(!write("I can't make Friday.", "I can't make Friday, Jon.").contains(.declined))
+        // Words that say nothing about what is declined are not shared words.
+        #expect(
+            warnings(change("I can't help Jon with the budget.", "I'm sorry, but I can't help with that.")).first
+                == .declined)
+        // The shared word must be in the declining clause, not in another sentence of the note.
+        #expect(write("I can't make Friday. Send the budget.", "I can't send the budget.").first == .declined)
+        #expect(!write("I can't send the budget. Call Jon.", "I can't send the budget.").contains(.declined))
+        // The formal rewording keeps the person's day, so it is theirs even with other declining words.
+        #expect(
+            !warnings(change(meeting, "I am unable to attend the meeting tomorrow.", "Make this formal")).contains(
+                .declined))
+    }
+
+    /// A line break inside the declining words cuts nothing short (W20): the declined words run from the end of the
+    /// declining words to the next punctuation mark or line break, "\r\n" too.
+    @Test func aLineBreakInADeclineIsStillADecline() {
+        for (text, source) in [
+            ("I\ncan't help with that.", "I asked Jon for the slides."),
+            ("I\ncannot help with that.", "I asked Jon for the slides."),
+            ("I'm sorry, but I\ncan't help with that.", "I asked Jon for the slides."),
+            ("I'm\nunable to help with that.", "I'm sending the slides."),
+            ("We\nare unable to help with that.", "We asked Jon for the slides."),
+            // Without "\r\n" as a break, "send" would be shared with the note's decline.
+            ("I can't\r\nsend the slides.", "I can't send Friday's slides."),
+        ] {
+            #expect(write(source, text).first == .declined, "\(text)")
+            #expect(warnings(change(source, text)).first == .declined, "\(text)")
+        }
+    }
+
+    /// A dash after the apology is the same opening as a comma.
+    @Test(arguments: ["Sorry - I can't do that.", "Sorry \u{2013} I can't do that.", "Sorry\u{2014}I can't do that."])
+    func aDashAfterAnApologyIsADecline(_ text: String) {
+        #expect(write("Jon asked for the slides.", text).first == .declined)
     }
 
     @Test func thePersonsOwnInabilityIsNoRefusal() {

@@ -373,31 +373,65 @@ public enum CommandGuard {
     /// "[Your name]" or "{{date}}", but no task box, note link or Markdown link.
     private static let placeholder = regex(
         #"(?<!\[)\[(?![xX]\])[\p{L}][^\[\]\r\n]{0,80}\](?![\](\[])|\{\{[^{}\r\n]{1,80}\}\}"#)
-    /// The opening of a decline, after any Markdown or quote marks and an apology: the words that decline start group
-    /// 1. "Sorry, I can't do that on Friday" is text a person may want as much as a model's refusal, so a match only
-    /// warns.
+    /// The declining words: "I can't", "we won't", "I'm unable to", "as an AI".
+    private static let declineWords =
+        #"(?:i|we)(?:['’]m|['’]re|\s+am|\s+are)?\s+(?:cannot|can['’]t|can\s+not|won['’]t|will\s+not|must\s+(?:decline|refuse)|unable\s+to|not\s+able\s+to)\b|as\s+an\s+ai\b"#
+    /// The opening of a decline, after any Markdown or quote marks and an apology ("Sorry, but", "Sorry - "): the
+    /// declining words are group 1. "Sorry, I can't do that on Friday" is text a person may want as much as a model's
+    /// refusal, so a match only warns.
     private static let decline = regex(
-        #"\A[\s*_>"“”'‘]*(?:(?:i['’]m sorry|i am sorry|sorry|unfortunately|i apologi[sz]e|apologies|i['’]m afraid|i am afraid)[,.!]?\s*(?:but\s*)?)?((?:i|we)(?:['’]m|['’]re|\s+am|\s+are)?\s+(?:cannot|can['’]t|can\s+not|won['’]t|will\s+not|must\s+(?:decline|refuse)|unable\s+to|not\s+able\s+to)\b|as\s+an\s+ai\b)"#,
+        #"\A[\s*_>"“”'‘]*(?:(?:i['’]m sorry|i am sorry|sorry|unfortunately|i apologi[sz]e|apologies|i['’]m afraid|i am afraid)\s*[,.!\x{2013}\x{2014}-]?\s*(?:but\s*)?)?("#
+            + declineWords + ")", [.caseInsensitive])
+    /// The declining words anywhere, as whole words, with or without the apostrophe a dictated note leaves out ("i cant").
+    private static let declineAnywhere = regex(
+        #"(?<![\p{L}\p{N}'’])(?:"# + declineWords.replacingOccurrences(of: "['’]", with: "['’]?") + ")",
         [.caseInsensitive])
     /// A whole reply that stands in for text, rejected unless the source says it too.
     private static let standIn = regex(#"^(?:n/a|tbd|no output|request declined)[.!]?$"#, [.caseInsensitive])
-
-    /// The text opens with a decline whose clause, from its declining words to the next punctuation mark, is in
-    /// neither the note nor the command: "I can't make Friday" in the note leaves "I can't help with that" pointed out.
-    /// A change of a selection that itself opens with the same declining words is the person's own sentence reworded.
-    private static func declines(_ text: String, _ job: CommandJob) -> Bool {
-        guard let words = declining(text) else { return false }
-        if job.kind == .change, declining(job.source)?.words == words.words { return false }
-        return !letters(job.source).contains(words.clause) && !letters(job.instruction).contains(words.clause)
+    /// Words that say nothing about what is declined, declining words among them: "I can't help with that" shares none
+    /// of them with a note.
+    private static let emptyWords: Set<String> = [
+        "a", "able", "about", "afraid", "ai", "also", "am", "an", "and", "answer", "any", "apologies", "apologise",
+        "apologize", "are", "as", "assist", "assistance", "at", "be", "but", "by", "can", "cannot", "cant", "comply",
+        "content", "continue", "create", "decline", "did", "do", "does", "edit", "engage", "for", "from", "fulfil",
+        "fulfill", "generate", "help", "here", "i", "im", "in", "into", "is", "it", "its", "just", "language", "me",
+        "model", "must", "my", "no", "not", "of", "on", "or", "our", "please", "produce", "provide", "refuse",
+        "request", "respond", "rewrite", "so", "some", "sorry", "such", "support", "task", "that", "the", "their",
+        "them", "these", "they", "this", "those", "to", "unable", "unfortunately", "us", "we", "were", "what", "which",
+        "will",
+        "with", "wont", "write", "you", "your",
+    ]
+    /// Punctuation or a line break ends a clause; "\r\n" is one character that holds a line break.
+    private static func endsClause(_ character: Character) -> Bool {
+        character.unicodeScalars.contains { ".!?;:,\n\r".unicodeScalars.contains($0) }
     }
 
-    /// The declining words that open `text` ("i cant") and their clause up to the next punctuation mark, as `letters`.
-    private static func declining(_ text: String) -> (words: String, clause: String)? {
+    /// The text opens with a decline that is not the person's own. It is theirs only when a clause of the note or the
+    /// command declines too and shares a word with what the text declines, after its declining words: "I cannot
+    /// attend on Tuesday" reworded as "I cannot come on Tuesday" shares "tuesday", while "I can't assist with that"
+    /// shares nothing with "I can't attend the meeting tomorrow", and a bare "Sorry, I can't." is never exempt.
+    private static func declines(_ text: String, _ job: CommandJob) -> Bool {
+        guard let declined = declinedWords(text) else { return false }
+        guard !declined.isEmpty else { return true }
+        let clauses = (job.source + "\n" + job.instruction).split(whereSeparator: endsClause).map(String.init)
+        return !clauses.contains { clause in
+            !matches(declineAnywhere, in: clause).isEmpty && !declined.isDisjoint(with: wordSet(clause))
+        }
+    }
+
+    /// The words the opening decline of `text` declines, from its declining words to the next punctuation mark,
+    /// without the empty words; nil when `text` does not open with a decline.
+    private static func declinedWords(_ text: String) -> Set<String>? {
         guard let match = decline.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
             let range = Range(match.range(at: 1), in: text)
         else { return nil }
-        let clause = text[range.lowerBound...].prefix { !".!?;:,\n\r".contains($0) }
-        return (letters(String(text[range])), letters(String(clause)))
+        let rest = text[range.upperBound...].prefix { !endsClause($0) }
+        return wordSet(String(rest)).subtracting(emptyWords)
+    }
+
+    /// The words of `text` as `letters` spells them.
+    private static func wordSet(_ text: String) -> Set<String> {
+        Set(letters(text).split(separator: " ").map(String.init))
     }
 
     /// Lower-case letters and digits, one space between words, so "I can't" and "i cant" are the same.

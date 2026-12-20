@@ -105,6 +105,13 @@ import Testing
         #expect(
             state(.result(text), warnings: [.languageChanged]).announcement(after: writing)
                 == "Command result ready. The language changed.")
+        // A declined change is heard with the button it points at (U3).
+        #expect(
+            state(.result(text), kind: .change, warnings: [.declined]).announcement(after: nil)
+                == "Command result ready. This looks like the model declined. Check it before you replace.")
+        #expect(
+            state(.result(text), warnings: [.declined]).announcement(after: nil)
+                == "Command result ready. This looks like the model declined. Check it before you insert.")
         var refused = state(.result(text))
         refused.refusal = .textChanged
         #expect(refused.announcement(after: state(.result(text))) == "The text changed. Copy the result or try again.")
