@@ -100,6 +100,14 @@ import Synchronization
         }
     }
 
+    /// A dictation's insertion owns the inserter and the clipboard only while it is being written. A hands-free
+    /// dictation that is still listening has touched neither, and can last minutes, so Accept and Undo go ahead then
+    /// (build note 58).
+    nonisolated static func dictationBusy(_ state: DictationState) -> Bool {
+        if case .finalizing = state { return true }
+        return false
+    }
+
     /// False when a dictation was still being written after `dictationWait`, or the caller no longer wants it.
     static func waitForDictation(_ access: Access, isWanted: @MainActor () -> Bool) async -> Bool {
         var waited = Duration.zero

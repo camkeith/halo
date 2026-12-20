@@ -374,6 +374,19 @@ import Testing
         #expect(rig.inserts == [Self.rewritten] && !rig.controller.isPresented)
     }
 
+    /// Only a dictation being written holds Accept and Undo back; a hands-free one still listening does not (build
+    /// note 58).
+    @Test func onlyADictationBeingWrittenCountsAsBusy() {
+        let id = UUID()
+        #expect(AppCommandTarget.dictationBusy(.finalizing(sessionID: id)))
+        for state: DictationState in [
+            .idle, .listening(.handsFree, sessionID: id), .listening(.pushToTalk, sessionID: id),
+            .paused(.handsFree, sessionID: id), .inserted(.verified, appName: nil), .failed(.nothingHeard),
+        ] {
+            #expect(!AppCommandTarget.dictationBusy(state), "\(state)")
+        }
+    }
+
     @Test func aTableGoesInAsTabs() async throws {
         let table = "| Who | When |\n|---|---|\n| Jon | Friday |"
         let rig = try Rig([Self.reply(table)])
