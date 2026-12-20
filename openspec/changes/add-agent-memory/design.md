@@ -325,17 +325,19 @@ Forget asks once and cannot be undone. The question holds everything that will h
 
 > **Forget "Jon leads the Harbor project"?**
 > **Goes now**
-> The whole message where you said it, in every copy of the chat.
-> 4 answers that used it.
+> The 2 whole messages where you said it, with every edit, in every copy of their chats. 2 chat titles made from it become dates.
+> 4 answers will be cleared.
+> 2 earlier versions of this memory. **Show**
 > **You can also delete**
 > [ ] The dictation where you said it, with its audio. **Show**
 >   This also deletes everything else you said in it, 2 other facts that came only from it, and 1 word it taught Halo.
 > [ ] 12 earlier versions of 1 note, with everything else in them and 2 pictures that only they show. **Show**
 >   You named 1 of them: "First crew". 1 note still says it now.
-> [x] 2 old lines that Halo wrote in the summary of 1 call. **Show**
-> [x] The file in that message. **Show**
+> [x] 2 old lines that Halo wrote, and its first sentence of 1 line you changed, in the summary of 1 call. **Show**
+>   Your words stay. Only Undo back to Halo's sentence goes.
+> [x] The file in those messages. **Show**
 > **Stays**
-> 1 note and 1 call say it too. Halo may answer from them, so change them first if you don't want that. **Show**
+> 1 note and 1 call say it too. Halo may answer from them, so change or delete them first if you don't want that. **Show**
 > The dictation you don't tick. Halo may answer from it.
 > Earlier text of 1 note that comes close. Halo may answer from it. **Show**
 > A similar memory. **Show**
@@ -348,6 +350,10 @@ Forget asks once and cannot be undone. The question holds everything that will h
 Three groups, in this order, and an empty one is left out. So a fact that stands nowhere else is the title, the last sentence and two buttons. The last sentence stays in view when the groups scroll. A line about a box follows it: what goes with the dictation is said at its box, and what is not ticked is listed under Stays.
 
 When a dictation that spoke it is still being saved, the question says so next to the box: "This dictation is still being saved. Try again in a moment, or keep it and forget the rest. If this stays, reopen Halo." The box is then unticked and cannot be ticked.
+
+**The question and the deletion cannot differ,** because every number comes from the plan that the store carries out (`ForgetScope`), and the plan is compared again in the transaction. `MemoryQuestionTests` fills random libraries, ticks random boxes and compares each number and group with the rows before and after. A message counts once with its edits, retries and copies. The answers are all that will be cleared, also later ones in the chat that did not use the memory. Forget All says that items "that say the same, or said it before" stay, since Ask can answer from both.
+
+A tick counts for the box as the owner read it. When the question is asked again while it is open, a box that is new or says something else starts unticked, also Halo's. A box that is left unticked, files included, is named under Stays.
 
 A count appears only when it is not zero. The number of answers follows the boxes. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere".
 
@@ -369,7 +375,7 @@ The store reports the commit before the cleanup that can still fail, as `deleteD
 - **files** attached to a request message, while their box is ticked. It starts ticked only when the files are in no other message, since they were then sent for this request alone. The same file in another message stays. A refused message that is deleted always takes its files along, and its question says so;
 - **answers elsewhere that repeat the words,** or whose cited excerpt came from a request message or from the dictation that spoke it, also when that dictation is kept. Both are found by reading the stored text. A passage that an answer read from another chat and did not cite is not recorded by Ask, so a reworded answer of that kind can be missed;
 - **chat titles.** In a chat that holds the request (the chat itself or a linked copy), a title made from that message or holding the words becomes the chat's date. The old titles kept by Rename in those chats are cleared, so those renames can no longer be undone. Any other chat keeps its title, also when it says the same, and the question names it. Every source card that points to a chat with an erased request gets the chat's present title, whatever it quotes;
-- **the dictation,** when its box is ticked. It starts ticked only when the dictation says nothing but "Remember that" and the words of this memory (`dictationsAreOnlyRequests`). Otherwise it starts unticked and says that everything else in it goes too. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words. Facts taken only from it, the answers that used them and the words only it taught Halo go too, so the question counts them;
+- **the dictation,** when its box is ticked. It starts ticked only when the dictation says nothing but "Remember that" and the words of this memory (`dictationsAreOnlyRequests`), in what was heard, in what cleanup left and in what a retry replaced, and when no other fact and no learned word goes with it. Otherwise it starts unticked and says that everything else in it goes too. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words. Facts taken only from it, the answers that used them and the words only it taught Halo go too, so the question counts them;
 - the journal's sets for this memory become tombstones. They hold ids only and can no longer be undone.
 
 `copyReply` copies named columns, so it must also copy `ask_reply_memory` and `erased_for`. A branch copies a message's marks before `copyReply` runs, because marks are refused once a reply exists.
@@ -399,8 +405,8 @@ A new view that keeps such words must listen too. A listener runs only while its
 
 | | What it is | What Forget does |
 |---|---|---|
-| The owner's | earlier versions of a note, also of the note the fact came from; what a dictation said before it was transcribed again; old titles of notes, calls and chats; every old wording of a summary line that the owner ever changed, Halo's first sentence included | The box starts **unticked**. It counts what goes, says that the rest of it goes too, names the versions that have a name, and counts the pictures and files that only those versions show |
-| Halo's | a line that only Halo wrote, in an earlier summary or removed, dismissed or replaced | The box starts **ticked** |
+| The owner's | earlier versions of a note, also of the note the fact came from; what a dictation said before it was transcribed again; old titles of notes, calls and chats; every old wording of a summary line that the owner ever changed | The box starts **unticked**. It counts what goes, says that the rest of it goes too, names the versions that have a name, and counts the pictures and files that only those versions show |
+| Halo's | a line that only Halo wrote, in an earlier summary or removed, dismissed or replaced; Halo's own first sentence of a line that still shows, since only the Undo back to it goes and none of the owner's words | The box starts **ticked** |
 | Close to it | any of these with all the main words near each other, or with the words on both sides of a heading or partly in the title | It is named, with Open, and Forget never removes it |
 
 - Only the exact words count for the first two forms, compared as in the rest of Forget: whatever their case, accents, width, marks and line breaks, and across the pieces in which a version is stored. A heading ends a statement, so words above it and in it only come close.

@@ -168,7 +168,8 @@ import Testing
     }
 
     /// The current summary keeps Halo's first words beside the owner's, every sentence in between for Undo, and the lines
-    /// that nobody sees (B1 of the audit of fc4ee1bd4). Whatever the owner ever wrote in needs their tick.
+    /// that nobody sees (B1 of the audit of fc4ee1bd4). Whatever the owner ever wrote in needs their tick, except Halo's
+    /// first sentence of a line that still shows.
     @Test(arguments: [
         "once", "twice", "own words", "back", "own between", "own removed", "removed", "dismissed", "replaced",
     ])
@@ -216,11 +217,14 @@ import Testing
             let shown = try await store.meetingSummary(meetingID: call)?.lines.map(\.text)
             let question = try await store.memoryForgetQuestion(id: id)
             let form: MemoryForgetQuestion.Earlier.Form =
-                ["removed", "dismissed", "replaced"].contains(how) ? .halo : .own
+                ["own words", "own between", "own removed"].contains(how) ? .own : .halo
+            // In "back" the owner typed Halo's sentence again, so it is the same sentence.
             #expect(question.alsoIn.map(\.earlier?.form) == [form] && question.alsoIn.map(\.id) == [call])
             #expect(question.alsoIn.first?.earlier?.lineCount == 1)
+            #expect(question.startingChoices == (form == .halo ? [.haloEarlier] : []))
             try await store.forgetMemory(question, choices: question.startingChoices)
             #expect(try await remains(of: token, store, fixture).isEmpty == (form == .halo))
+            #expect(try await store.meetingSummary(meetingID: call)?.lines.map(\.text) == shown, "the window stays")
             if form == .own {
                 let again = try await store.save(words, from: .typed(typed(words)))
                 let question = try await store.memoryForgetQuestion(id: again)
@@ -331,21 +335,27 @@ import Testing
         }
     }
 
-    /// The dictation starts ticked only when it says nothing but the request.
-    @Test(arguments: [
-        ("Remember that Jon leads Harbor.", true), ("Please remember that jon leads harbor", true),
-        ("Remember that Jon leads Harbor. The docks open at 9.", false),
-        ("The docks open at 9, remember Jon leads Harbor", false),
-        ("Remember that Jon leads Harbor and the docks", false),
-    ])
-    func aDictationWithMoreInItStartsUnticked(said: String, isOnlyRequest: Bool) async throws {
+    /// The dictation starts ticked only when it says nothing but the request, in what was heard as well as in what cleanup
+    /// left, and when nothing else goes with it.
+    @Test(
+        arguments: [
+            ("Remember that Jon leads Harbor.", nil, true), ("Please remember that jon leads harbor", nil, true),
+            ("remember that jon leads harbor", "Remember that Jon leads Harbor.", true),
+            ("Remember that Jon leads Harbor. The docks open at 9.", nil, false),
+            ("Remember that Jon leads Harbor. The docks open at 9.", "Remember that Jon leads Harbor.", false),
+            ("The docks open at 9, remember Jon leads Harbor", nil, false),
+            ("Remember that Jon leads Harbor and the docks", nil, false),
+        ] as [(String, String?, Bool)])
+    func aDictationWithMoreInItStartsUnticked(heard: String, cleaned: String?, isOnlyRequest: Bool) async throws {
         try await withAskStore { store, _ in
             let dictation = try await store.insertDictation(
-                rawText: said, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+                rawText: heard, cleanedText: cleaned, bundleID: nil, createdAt: askEpoch)
             let id = try await store.tell("Jon leads Harbor", dictation: dictation)
             let question = try await store.memoryForgetQuestion(id: id)
             #expect(
                 question.dictationIDs == [dictation] && question.startingChoices.contains(.dictations) == isOnlyRequest)
+            try await store.save("Harbor leads", from: .taken(MemoryItem(.dictation, id: dictation)))
+            #expect(try await !store.memoryForgetQuestion(id: id).startingChoices.contains(.dictations))
         }
     }
 

@@ -39,7 +39,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public enum Form: Sendable {
             /// The owner wrote or said it, so it goes only when they choose that.
             case own
-            /// A summary line that only Halo wrote and that is in no window.
+            /// A summary line that only Halo wrote and that is in no window, and Halo's own first sentence of a line that
+            /// still shows.
             case halo
             /// The main words near each other. It is named, and Forget never removes it.
             case near
@@ -68,6 +69,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
 
         /// How many lines of summaries lose something.
         public var lineCount: Int { Set(lines + originals + edits.map(\.line)).count }
+        /// Those of them that go as a whole.
+        public var removedLineCount: Int { Set(lines).count }
     }
 
     /// A picture or a file that only earlier versions of notes show.
@@ -81,6 +84,18 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public struct File: Hashable, Sendable {
         public let id: String
         public let name: String
+    }
+
+    /// The messages that asked to remember it, as they are before they go.
+    public struct Messages: Equatable, Sendable {
+        /// With its edits, its retries and its copies in other chats, a message counts once.
+        public let count: Int
+        /// An edit said something else.
+        public let haveEdits: Bool
+        /// The chats whose title says it or was made from one of them, and becomes a date.
+        public let retitledChats: Int
+        /// The chats that were renamed and lose those old titles.
+        public let chatsWithOldTitles: Int
     }
 
     public typealias Choice = MemoryForgetChoice
@@ -100,6 +115,9 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     /// The version that Remove This Version erases. Nil is Forget.
     public let version: String?
     public let answers: Int
+    public let messages: Messages
+    /// One version for each sentence that goes, the newest first.
+    public let sentences: [MemoryVersion]
     /// The dictations that spoke the request, which the owner can erase with it.
     public let dictationIDs: [String]
     /// They say nothing but the request.
@@ -127,14 +145,16 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
 
     /// What is ticked at the start. Halo never offers to delete more of the owner's own work without being asked.
     public var startingChoices: Set<Choice> {
-        var choices: Set<Choice> = [.haloEarlier]
-        if dictationsAreOnlyRequests { choices.insert(.dictations) }
-        if filesAreOnlyHere { choices.insert(.files) }
+        var choices: Set<Choice> = []
+        if alsoIn.contains(where: { $0.earlier?.form == .halo }) { choices.insert(.haloEarlier) }
+        if !dictationIDs.isEmpty, dictationsAreOnlyRequests, withDictations.memories.isEmpty,
+            withDictations.learnedWords.isEmpty
+        {
+            choices.insert(.dictations)
+        }
+        if !files.isEmpty, filesAreOnlyHere { choices.insert(.files) }
         return choices
     }
-
-    /// It was asked for in a message, which goes with every copy.
-    public var erasesMessages: Bool { !requests.isEmpty }
 }
 
 /// The answers that still say something, and which part of a Forget clears them.
@@ -183,8 +203,14 @@ extension LocalStore {
                     .filter { mentions.matches($0.words) }
                 let similar = (others.filter(\.isOpen) + others.filter { !$0.isOpen })
                     .filter { named.insert($0.memoryID).inserted }
+                var said: Set<String> = []
+                let sentences = try MemoryStore.versions(
+                    db, where: "memory.id IN (SELECT value FROM json_each(?))",
+                    [try MemoryEraser.list(scope.plan.versions)]
+                ).filter { said.insert($0.words).inserted }
                 return MemoryForgetQuestion(
-                    memoryID: id, version: version, answers: scope.replies.always.count, dictationIDs: scope.dictations,
+                    memoryID: id, version: version, answers: scope.replies.always.count, messages: scope.messages,
+                    sentences: sentences, dictationIDs: scope.dictations,
                     dictationsAreOnlyRequests: try scope.dictationsAreOnlyRequests(db),
                     savingDictationIDs: journaled.sorted(),
                     withDictations: .init(
@@ -405,6 +431,7 @@ private struct ForgetScope {
     /// The facts that came only from those dictations. Erasing the dictations erases them.
     let taken: MemoryEraser.Plan
     let replies: ForgetReplies
+    let messages: MemoryForgetQuestion.Messages
     let learnedWords: [String]
     let files: [MemoryForgetQuestion.File]
     let filesAreOnlyHere: Bool
@@ -422,6 +449,7 @@ private struct ForgetScope {
         let own = Set(plan.versions)
         taken = try MemoryEraser.plan(
             db, versions: try MemorySources.lost(db, to: [.dictations(dictations)]).filter { !own.contains($0) })
+        messages = try MemoryEraser.messages(db, of: plan)
         learnedWords = try LearnedSources.wordsTaught(db, onlyBy: dictations)
         files = try MemoryEraser.files(db, of: plan)
         filesAreOnlyHere = try MemoryEraser.filesAreOnly(db, in: plan)
@@ -432,17 +460,20 @@ private struct ForgetScope {
             withDictations: try MemoryEraser.answers(db, of: taken), withEarlier: try earlier.answers(db))
     }
 
-    /// The whole dictation is "Remember that …" with words of this memory. One that is still being saved is not read.
+    /// The whole dictation is "Remember that …" with words of this memory, in every text that it keeps: cleanup can have
+    /// left something out, and a retry keeps what it replaced. One that is still being saved is not read.
     func dictationsAreOnlyRequests(_ db: Database) throws -> Bool {
         let words = Set(plan.words.map(MemoryPhrases.tokens))
-        let texts = try String.fetchAll(
+        let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT \(LibrarySearch.copyTextSQL("dictation")) FROM dictation
+                SELECT raw_text, cleaned_text, corrected_text, previous_text, previous_cleaned_text,
+                  previous_corrected_text FROM dictation
                 WHERE id IN (SELECT value FROM json_each(?))
                 """, arguments: [try MemoryEraser.list(dictations)])
-        return texts.count == dictations.count
-            && texts.allSatisfy { text in
+        return rows.count == dictations.count
+            && rows.flatMap({ row in row.databaseValues.compactMap { String.fromDatabaseValue($0) } }).allSatisfy {
+                text in
                 guard case .exact(let range) = MemoryCommand.read(text) else { return false }
                 return words.contains(MemoryPhrases.tokens((text as NSString).substring(with: NSRange(range))))
             }
@@ -454,10 +485,10 @@ private struct ForgetScope {
             Set(earlier.places(form)) == Set(question.alsoIn.filter { $0.earlier?.form == form })
         }
         guard Set(plan.versions) == question.versions, Set(plan.requests) == question.requests,
-            Set(dictations) == Set(question.dictationIDs),
+            messages == question.messages, Set(dictations) == Set(question.dictationIDs),
             replies.cleared(choices) == question.replies.cleared(choices),
             !choices.contains(.ownEarlier) || isSame(.own) && attachments == question.attachments,
-            !choices.contains(.haloEarlier) || isSame(.halo), !choices.contains(.files) || files == question.files
+            isSame(.halo), !choices.contains(.files) || files == question.files
         else { return false }
         guard choices.contains(.dictations) else { return true }
         let shown = question.withDictations

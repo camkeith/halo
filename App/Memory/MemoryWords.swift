@@ -112,7 +112,9 @@ nonisolated struct MemoryWords {
                 "the old wording of \(lines == 1 ? "1 line" : "\(lines.formatted()) lines") you changed in the summary of \($0)"
             },
         ].compactMap(\.self)
-        let isOne = versions == 1 && parts.count == 1
+        // Old titles and several calls are more than one thing.
+        let transcripts = places.count { $0.text.hasTranscript }
+        let isOne = parts.count == 1 && versions + lines + transcripts == 1
         let shown = [(true, "picture"), (false, "file")].compactMap { isPicture, noun -> String? in
             let count = attachments.count { $0.isPicture == isPicture }
             return count == 0 ? nil : "\(count.formatted()) \(noun)\(count == 1 ? "" : "s")"
@@ -123,6 +125,43 @@ nonisolated struct MemoryWords {
         let all = parts.formatted(.list(type: .and))
         return
             "\(all.prefix(1).uppercased())\(all.dropFirst()), with everything else in \(isOne ? "it" : "them")\(pictures)."
+    }
+
+    /// "The 2 whole messages where you said it, with every edit, in every copy of their chats." Nil when none goes.
+    static func messages(_ messages: MemoryForgetQuestion.Messages, isAll: Bool) -> String? {
+        guard messages.count > 0 else { return nil }
+        let isOne = messages.count == 1
+        var said = [
+            "The \(isOne ? "whole message" : "\(messages.count.formatted()) whole messages") where you said "
+                + "\(isAll ? "these" : "it")\(messages.haveEdits ? ", with every edit" : ""), in every copy of "
+                + "\(isOne ? "the chat" : "their chats")."
+        ]
+        if messages.retitledChats > 0 {
+            said.append(
+                messages.retitledChats == 1
+                    ? "A chat title made from \(isAll ? "them" : "it") becomes a date."
+                    : "\(messages.retitledChats.formatted()) chat titles made from \(isAll ? "them" : "it") become dates."
+            )
+        }
+        if messages.chatsWithOldTitles > 0 {
+            said.append(
+                "The old titles of \(messages.chatsWithOldTitles == 1 ? "that chat" : "\(messages.chatsWithOldTitles.formatted()) chats") go too."
+            )
+        }
+        return said.joined(separator: " ")
+    }
+
+    /// "2 old lines that Halo wrote, and its first sentence of 1 line you changed, in the summary of 1 call."
+    static func haloEarlier(_ places: [MemoryForgetQuestion.Earlier]) -> String {
+        let removed = places.reduce(0) { $0 + $1.removedLineCount }
+        let changed = places.reduce(0) { $0 + $1.lineCount } - removed
+        let old = removed == 1 ? "1 old line that Halo wrote" : "\(removed.formatted()) old lines that Halo wrote"
+        let first = changed == 1 ? "first sentence of 1 line" : "first sentences of \(changed.formatted()) lines"
+        let what =
+            changed == 0
+            ? old : removed == 0 ? "Halo’s \(first) you changed" : "\(old), and its \(first) you changed,"
+        return "\(what) in the \(places.count == 1 ? "summary" : "summaries") of "
+            + "\(count(places.map { _ in .meeting }))."
     }
 
     /// "You named it “First crew”."

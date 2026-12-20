@@ -54,8 +54,14 @@ final class MemoryForgetModel {
         defer { isBusy = false }
         do {
             let isSame = question.memoryID == id
+            let before = state.boxes
             (question, words, places) = try await Self.ask(id, version, memories)
-            chosen = Self.allowed(isSame ? chosen : question.startingChoices, question)
+            // A tick counts only for the box as it was read. One that is new or says something else starts unticked.
+            let after = state.boxes
+            chosen = Self.allowed(
+                isSame
+                    ? chosen.filter { choice in after.contains { $0.choice == choice && before.contains($0) } }
+                    : question.startingChoices, question)
             self.problem = problem
         } catch {
             isGone = (error as? MemoryError) == .notFound
@@ -115,15 +121,14 @@ final class MemoryForgetModel {
     private func goes(_ isAll: Bool) -> [MemoryForgetState.Line] {
         let answers = question.answers(chosen)
         var lines: [MemoryForgetState.Line] = []
-        if question.erasesMessages {
+        if let messages = MemoryWords.messages(question.messages, isAll: isAll) { lines.append(.init(messages)) }
+        if answers > 0 { lines.append(.init("\(MemoryWords.answers(answers)) will be cleared.")) }
+        let earlier = question.sentences.filter { $0.words != words }
+        if !isAll, question.version == nil, !earlier.isEmpty {
             lines.append(
                 .init(
-                    isAll
-                        ? "The whole messages where you said these, in every copy of their chats."
-                        : "The whole message where you said it, in every copy of the chat."))
-        }
-        if answers > 0 {
-            lines.append(.init("\(MemoryWords.answers(answers)) that used \(isAll ? "them" : "it")."))
+                    "\(earlier.count == 1 ? "1 earlier version" : "\(earlier.count.formatted()) earlier versions") "
+                        + "of this memory.", items: earlier.map { .init(id: $0.id, text: $0.words) }))
         }
         return lines
     }
@@ -157,14 +162,12 @@ final class MemoryForgetModel {
                     ])))
         }
         if !halo.isEmpty {
-            let count = halo.reduce(0) { $0 + ($1.earlier?.lineCount ?? 0) }
+            let earlier = halo.compactMap(\.earlier)
+            let keepsLines = earlier.contains { $0.lineCount > $0.removedLineCount }
             boxes.append(
                 .init(
-                    .haloEarlier,
-                    title: "\(count == 1 ? "1 old line" : "\(count.formatted()) old lines") "
-                        + "that Halo wrote in the \(halo.count == 1 ? "summary" : "summaries") "
-                        + "of \(MemoryWords.count(halo.map(\.kind))).",
-                    items: halo.map(item)))
+                    .haloEarlier, title: MemoryWords.haloEarlier(earlier), items: halo.map(item),
+                    detail: keepsLines ? "Your words stay. Only Undo back to Halo’s sentence goes." : nil))
         }
         if !question.files.isEmpty {
             let files = question.files.count
@@ -172,7 +175,7 @@ final class MemoryForgetModel {
                 .init(
                     .files,
                     title: "The \(files == 1 ? "file" : "\(files.formatted()) files") in "
-                        + "\(isAll ? "those messages" : "that message").",
+                        + "\(isAll || question.messages.count > 1 ? "those messages" : "that message").",
                     items: question.files.map { .init(id: $0.id, text: $0.name) }))
         }
         return boxes
@@ -216,7 +219,9 @@ final class MemoryForgetModel {
         var lines: [MemoryForgetState.Line] = []
         if isAll {
             lines.append(
-                .init("Notes, calls, dictations and messages that say the same. Halo may answer from them."))
+                .init(
+                    "Notes, calls, dictations and messages that say the same, or said it before. "
+                        + "Halo may answer from them."))
         }
         let kept = places { !$0.isEarlier && !$0.isInTrash }
         if !kept.isEmpty {
@@ -224,7 +229,7 @@ final class MemoryForgetModel {
             lines.append(
                 .init(
                     "\(MemoryWords.count(kept.map(\.kind))) \(says) it too. Halo may answer from \(them), "
-                        + "so change \(them) first if you don’t want that.", items: kept.map(item)))
+                        + "so change or delete \(them) first if you don’t want that.", items: kept.map(item)))
         }
         if !question.dictationIDs.isEmpty, !chosen.contains(.dictations) {
             lines.append(
@@ -263,6 +268,13 @@ final class MemoryForgetModel {
                 || $0.earlier?.form == .halo && !chosen.contains(.haloEarlier)
         }
         if !unticked.isEmpty { lines.append(.init("The earlier text you don’t tick. Ask does not read it.")) }
+        if !question.files.isEmpty, !chosen.contains(.files) {
+            lines.append(
+                .init(
+                    question.files.count == 1
+                        ? "The file you don’t tick. It stays in its chat."
+                        : "The files you don’t tick. They stay in their chat."))
+        }
         if question.answers(chosen) > 0 {
             lines.append(
                 .init("An answer that says \(isAll ? "them" : "it") in other words, if Halo did not find it."))

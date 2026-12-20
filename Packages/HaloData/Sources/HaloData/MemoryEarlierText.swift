@@ -138,7 +138,8 @@ struct MemoryEarlierText {
 
     /// Every line keeps Halo's own sentence beside the owner's, and the journal keeps each sentence in between. A line of
     /// an earlier summary, and one that was removed, dismissed or replaced, is in no window and still keeps its text.
-    /// A line is the owner's as soon as they ever wrote in it, because removing it takes all its wording.
+    /// A hidden line is the owner's as soon as they ever wrote in it, because removing it takes all its wording. In a line
+    /// that still shows, Halo's own first sentence is Halo's: without it only the Undo back to it goes.
     private mutating func readSummaries(_ db: Database, _ mentions: MemoryMentions) throws {
         let edits = Dictionary(
             grouping: try Row.fetchAll(
@@ -174,12 +175,14 @@ struct MemoryEarlierText {
             }
             if text != written {
                 old.append(written)
-                if mentions.isSaid(in: written) { add(.meeting, line, form) { $0.originals.append(id) } }
+                if mentions.isSaid(in: written) {
+                    add(.meeting, line, isShown ? .halo : form) { $0.originals.append(id) }
+                }
             }
             for value in values where value.text != text {
                 old.append(value.text)
                 guard mentions.isSaid(in: value.text) else { continue }
-                add(.meeting, line, form) {
+                add(.meeting, line, isShown && value.text == written ? .halo : form) {
                     $0.edits.append(.init(id: value.edit, column: value.column, line: id))
                 }
             }

@@ -290,12 +290,24 @@ After Forget, nothing that Halo derived or kept on its own SHALL hold the words:
 - **THEN** the question names the file, and with the choice ticked it goes too. The same file in another message stays
 - **AND** the choice starts ticked only when the file is in no other message
 
+### Requirement: The question says what Forget does
+Every number and group in the Forget question SHALL come from the plan that the deletion carries out: the messages with their edits and copies, all answers that will be cleared, the earlier versions of the memory, and what each box takes. Every box that is left unticked SHALL be named under what stays. A box that is new or says something else when the question is asked again SHALL start unticked.
+
+#### Scenario: A later answer in the same chat
+- **WHEN** an answer after the request did not use the memory, and the owner forgets it
+- **THEN** that answer was counted among those that will be cleared
+
+#### Scenario: Told in two chats
+- **WHEN** the owner told Halo the same fact in two chats and edited one of the messages
+- **THEN** the question says that 2 whole messages go, with every edit, in every copy of their chats
+
 ### Requirement: Earlier text of the owner goes only when they choose it
 Forget SHALL remove earlier text that the owner wrote or said only when the owner ticks a choice that starts unticked, counts what goes, names the versions that have a name, counts the pictures and files that only those versions show, and says that everything else in them goes too. It SHALL remove only text with the exact words. Ask SHALL NOT read an earlier version that holds the exact words of a forgotten fact, also when the owner keeps it.
 
 #### Scenario: A summary line the owner changed
-- **WHEN** Halo's first sentence in a line of a summary said the fact, and the owner wrote in that line at any time
-- **THEN** its old wording goes only when the owner ticks it
+- **WHEN** an earlier wording that the owner wrote in a line of a summary said the fact
+- **THEN** it goes only when the owner ticks it
+- **AND** Halo's own first sentence of a line that still shows goes with Halo's old lines, the owner's words stay, and the question says that only Undo back to Halo's sentence goes
 
 #### Scenario: A large library
 - **WHEN** finding everything that says the fact takes longer than a moment

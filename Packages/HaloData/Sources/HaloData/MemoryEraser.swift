@@ -104,6 +104,31 @@ enum MemoryEraser {
         return plan
     }
 
+    /// What the question says about the messages to erase. One that an earlier Forget erased already counts no more, and a
+    /// message counts once with its edits, its retries and its copies.
+    static func messages(_ db: Database, of plan: Plan) throws -> MemoryForgetQuestion.Messages {
+        var found: [(keys: Set<String>, texts: Set<String>)] = []
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT turn_id, COALESCE(copied_from, id) AS root, text FROM ask_version
+                WHERE text != ? AND id IN (SELECT value FROM json_each(?))
+                """, arguments: [forgotten, try list(plan.requests)])
+        {
+            var one = (keys: Set<String>([row["turn_id"], row["root"]]), texts: Set<String>([row["text"]]))
+            for same in found where !same.keys.isDisjoint(with: one.keys) {
+                one.keys.formUnion(same.keys)
+                one.texts.formUnion(same.texts)
+            }
+            found.removeAll { !$0.keys.isDisjoint(with: one.keys) }
+            found.append(one)
+        }
+        let titles = try Titles(db, plan)
+        return .init(
+            count: found.count, haveEdits: found.contains { $0.texts.count > 1 }, retitledChats: titles.made.count,
+            chatsWithOldTitles: Set(titles.renames.filter { titles.chats.contains($0.chat) }.map(\.chat)).count)
+    }
+
     /// The replies of this plan that still say something.
     static func answers(_ db: Database, of plan: Plan) throws -> Set<String> {
         try String.fetchSet(
@@ -261,56 +286,77 @@ enum MemoryEraser {
     /// In the chats that hold a request, a title that was made from it or says the words becomes the chat's date, and the
     /// titles that Rename kept go. Any other chat is the owner's and keeps its title, also one with the same words: the
     /// question names it. A card, and what Rename kept of a chat that is gone, are only Halo's copies.
-    private static func eraseTitles(_ db: Database, _ plan: Plan) throws {
-        let requests = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT text, conversation_id FROM ask_version JOIN ask_turn ON ask_turn.id = ask_version.turn_id
-                WHERE ask_version.id IN (SELECT value FROM json_each(?))
-                """, arguments: [try list(plan.requests)])
-        let made = Set(requests.map { AskThread.title(from: $0["text"]) })
-        let chats = Set(requests.map { $0["conversation_id"] as String })
-        let phrases = MemoryPhrases(plan.words)
-        var others: Set<String> = []
-        for chat in try Row.fetchAll(db, sql: "SELECT id, title, created_at FROM ask_conversation") {
-            let id: String = chat["id"]
-            guard chats.contains(id) else {
-                others.insert(id)
-                continue
+    private struct Titles {
+        let chats: Set<String>
+        /// The chats whose title goes, with the date that takes its place.
+        var made: [(chat: String, date: String)] = []
+        /// What Rename kept and Forget clears.
+        var renames: [(id: String, set: String, chat: String)] = []
+
+        init(_ db: Database, _ plan: Plan) throws {
+            let requests = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT text, conversation_id FROM ask_version JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                    WHERE ask_version.id IN (SELECT value FROM json_each(?))
+                    """, arguments: [try list(plan.requests)])
+            let made = Set(requests.map { AskThread.title(from: $0["text"]) })
+            chats = Set(requests.map { $0["conversation_id"] as String })
+            let phrases = MemoryPhrases(plan.words)
+            var others: Set<String> = []
+            for chat in try Row.fetchAll(db, sql: "SELECT id, title, created_at FROM ask_conversation") {
+                let id: String = chat["id"]
+                guard chats.contains(id) else {
+                    others.insert(id)
+                    continue
+                }
+                guard made.contains(chat["title"]) || phrases.isSaid(in: chat["title"]) else { continue }
+                let date = StoreTime.date(from: chat["created_at"]) ?? .distantPast
+                let title = date.formatted(date: .long, time: .omitted)
+                if title != chat["title"] { self.made.append((id, title)) }
             }
-            guard made.contains(chat["title"]) || phrases.isSaid(in: chat["title"]) else { continue }
-            let date = StoreTime.date(from: chat["created_at"]) ?? .distantPast
-            let title = date.formatted(date: .long, time: .omitted)
-            try db.execute(sql: "UPDATE ask_conversation SET title = ? WHERE id = ?", arguments: [title, id])
+            for field in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, change_set_id, object_id, before_value, after_value FROM change_field
+                    WHERE object_kind = 'ask_conversation' AND field_name = 'title'
+                    """)
+            {
+                let chat: String = field["object_id"]
+                let values = [field["before_value"] as String?, field["after_value"] as String?].compactMap { $0 }
+                guard !values.isEmpty,
+                    chats.contains(chat) || !others.contains(chat) && values.contains(where: phrases.isSaid(in:))
+                else { continue }
+                renames.append((field["id"], field["change_set_id"], chat))
+            }
+        }
+    }
+
+    private static func eraseTitles(_ db: Database, _ plan: Plan) throws {
+        let titles = try Titles(db, plan)
+        let phrases = MemoryPhrases(plan.words)
+        for chat in titles.made {
+            try db.execute(
+                sql: "UPDATE ask_conversation SET title = ? WHERE id = ?", arguments: [chat.date, chat.chat])
         }
         // A card keeps the title its chat had when it was cited.
         for card in try Row.fetchAll(
             db, sql: "SELECT reply_id, number, item_id, title FROM ask_source WHERE kind = 'chat' AND title IS NOT NULL"
         )
-        where chats.contains(card["item_id"]) || phrases.isSaid(in: card["title"]) {
+        where titles.chats.contains(card["item_id"]) || phrases.isSaid(in: card["title"]) {
             try db.execute(
                 sql: """
                     UPDATE ask_source SET title = (SELECT title FROM ask_conversation WHERE id = item_id)
                     WHERE reply_id = ? AND number = ?
                     """, arguments: [card["reply_id"] as String, card["number"] as Int])
         }
-        for field in try Row.fetchAll(
-            db,
-            sql: """
-                SELECT id, change_set_id, object_id, before_value, after_value FROM change_field
-                WHERE object_kind = 'ask_conversation' AND field_name = 'title'
-                """)
-        {
-            let chat: String = field["object_id"]
-            let values = [field["before_value"] as String?, field["after_value"] as String?].compactMap { $0 }
-            guard chats.contains(chat) || !others.contains(chat) && values.contains(where: phrases.isSaid(in:))
-            else { continue }
+        for rename in titles.renames {
             try db.execute(
                 sql: "UPDATE change_field SET before_value = NULL, after_value = NULL WHERE id = ?",
-                arguments: [field["id"] as String])
+                arguments: [rename.id])
             try db.execute(
                 sql: "UPDATE change_set SET undo_state = 'tombstone' WHERE id = ?",
-                arguments: [field["change_set_id"] as String])
+                arguments: [rename.set])
         }
     }
 }

@@ -142,16 +142,18 @@ import Testing
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
         #expect(question.state.title == "Forget “Jon leads the Harbor project”?")
         #expect(
-            question.chosen == [.haloEarlier, .files],
+            question.chosen == [.files],
             "the owner's own text and a dictation with more in it start unticked")
         #expect(
             question.state.goes.map(\.text) == [
-                "The whole message where you said it, in every copy of the chat.", "1 answer that used it.",
+                "The whole message where you said it, in every copy of the chat. "
+                    + "A chat title made from it becomes a date.",
+                "1 answer will be cleared.",
             ])
         let kept = "The dictation you don’t tick. Halo may answer from it."
         let unticked = "The earlier text you don’t tick. Ask does not read it."
         let stays = [
-            "1 note and 1 call say it too. Halo may answer from them, so change them first if you don’t want that.",
+            "1 note and 1 call say it too. Halo may answer from them, so change or delete them first if you don’t want that.",
             kept, "Earlier text of 1 note that comes close. Halo may answer from it.", "A similar memory.",
             "1 note in Trash. Putting it back brings the words back.", unticked,
             "An answer that says it in other words, if Halo did not find it.",
@@ -187,6 +189,61 @@ import Testing
                 "Jon leads the Harbor project", "The Harbor demo is on Thursday.",
             ]))
         #expect(fixture.toasts.last?.title == "Forgotten." && fixture.toasts.last?.primary == nil)
+    }
+
+    /// A tick counts for the box that the owner read. One that appears or grows while the question is open starts
+    /// unticked, also Halo's, and a file they keep is named.
+    @Test func aNewBoxNeverStartsTicked() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let question = try await MemoryForgetModel(id: fixture.ids["harbor"], version: nil, memories: memories)
+        question.chosen = [.ownEarlier]
+        #expect(question.state.stays.map(\.text).contains("The file you don’t tick. It stays in its chat."))
+        #expect(await !question.askAgain() && question.chosen == [.ownEarlier], "nothing changed")
+        let note = try await fixture.store.createNote(title: "New", body: "Jon leads the Harbor project.", at: .now)
+        try await fixture.store.commitNote(
+            id: note, title: "New", body: "The docks", author: .owner, at: .now.addingTimeInterval(86_400))
+        #expect(await !question.askAgain() && question.chosen.isEmpty)
+        #expect(
+            question.state.boxes.map(\.title).contains("2 earlier versions of 2 notes, with everything else in them."))
+    }
+
+    /// Every version of a changed memory goes, and the question lists them (D6).
+    @Test func theEarlierVersionsOfAMemoryAreNamed() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let question = try await MemoryForgetModel(id: fixture.ids["floor"], version: nil, memories: memories)
+        #expect(question.state.goes.map(\.text) == ["2 earlier versions of this memory."])
+        #expect(Set(question.state.goes[0].items.map(\.text)) == ["Jon sits on floor 2", "Jon sits on floor 3"])
+    }
+
+    /// The sentence for the messages, and the box for Halo's own old lines.
+    @Test func theMessagesAreCounted() {
+        func said(_ count: Int, edits: Bool = false, titles: Int = 0, old: Int = 0, isAll: Bool = false) -> String? {
+            MemoryWords.messages(
+                .init(count: count, haveEdits: edits, retitledChats: titles, chatsWithOldTitles: old), isAll: isAll)
+        }
+        #expect(said(0) == nil)
+        #expect(said(1) == "The whole message where you said it, in every copy of the chat.")
+        #expect(
+            said(2, edits: true, titles: 2, old: 1)
+                == "The 2 whole messages where you said it, with every edit, in every copy of their chats. "
+                + "2 chat titles made from it become dates. The old titles of that chat go too.")
+        #expect(said(3, isAll: true) == "The 3 whole messages where you said these, in every copy of their chats.")
+        func halo(_ lines: [String], _ originals: [String]) -> String {
+            var earlier = MemoryForgetQuestion.Earlier(form: .halo)
+            earlier.lines = lines
+            earlier.originals = originals
+            return MemoryWords.haloEarlier([earlier])
+        }
+        #expect(halo(["a", "b"], []) == "2 old lines that Halo wrote in the summary of 1 call.")
+        #expect(halo([], ["c"]) == "Halo’s first sentence of 1 line you changed in the summary of 1 call.")
+        #expect(
+            halo(["a"], ["c"])
+                == "1 old line that Halo wrote, and its first sentence of 1 line you changed, in the summary of 1 call."
+        )
     }
 
     @Test func aChangedMemoryIsAskedAgainAndNothingIsForgotten() async throws {
@@ -265,10 +322,8 @@ import Testing
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
         let item = try #require(question.state.stays.flatMap(\.items).first { $0.text == "Before: \(words)" })
         #expect(item.action == "Remove…")
-        question.chosen.remove(.files)
-        #expect(await !question.askAgain() && question.chosen == [.dictations, .haloEarlier])
         #expect(await !question.open(item.id))
-        #expect(question.state.title == "Remove “\(words)”?" && question.chosen.contains(.files))
+        #expect(question.state.title == "Remove “\(words)”?" && question.state.goes.isEmpty)
         #expect(await question.confirm())
         let floor = try #require(fixture.ids["floor"])
         let left = try await fixture.store.memoryHistory(id: floor).map(\.words)
@@ -299,7 +354,8 @@ import Testing
         #expect(question.state.title == "Forget all memories?")
         #expect(
             question.state.stays.first?.text
-                == "Notes, calls, dictations and messages that say the same. Halo may answer from them.")
+                == "Notes, calls, dictations and messages that say the same, or said it before. "
+                + "Halo may answer from them.")
         #expect(await question.confirm())
         #expect(try await fixture.store.memories(includingPast: true).isEmpty)
         #expect(try await fixture.store.noteRecord(id: fixture.ids["launch-note"] ?? "") != nil)
