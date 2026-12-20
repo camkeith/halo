@@ -404,9 +404,12 @@ import Testing
     @Test func aCutCardTellsTheFact() {
         for (words, kept, emptied) in [
             ("My sister is Mia", "Say hello to my sister", "sister is Mi"),
-            ("I live in Boston", "We asked where I live", "in Boston"),
             ("Jon leads Harbor", "The docks", "The list that Jon leads"),
-            ("Our gate code is 12", "our gate code", "code is 12"),
+            // A name or a number does not make the rest harmless.
+            ("My brother was arrested in Lisbon", "Call my brother", "so my brother was arrested"),
+            ("I skip my tablets since June 2023", "That is my", "and I skip my tablets since"),
+            ("My boss is suing Jon", "He is my boss", "my boss is suing"),
+            ("Our gate code is 12", "That one is our", "our gate code"),
         ] {
             let phrases = MemoryPhrases([words])
             #expect(phrases.isCutOff(in: emptied, telling: true), "\(emptied)")
@@ -414,6 +417,31 @@ import Testing
         }
         // Nothing in it is rarer than the rest.
         #expect(MemoryPhrases(["My mother is early"]).isCutOff(in: "So my mother is", telling: true))
+    }
+
+    /// Nobody knows whether a card of a call was cut.
+    @Test func aCutCardOfACallLosesThePrivatePart() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.save(
+                "My brother was arrested in Lisbon", from: .typed(typed("My brother was arrested in Lisbon")))
+            let call = try await store.call("Docks")
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Who?", sentAt: askEpoch, lookIn: askScope())
+            try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+            let excerpts = ["we said that my brother was arrested", "so we will call my brother"]
+            try await store.finishReply(
+                id: reply, state: .done, text: "Them.", modelID: nil, durationMs: 1,
+                sources: excerpts.enumerated().map {
+                    AskSourceRecord(
+                        number: $0.offset + 1, kind: "meeting", itemID: call, excerpt: $0.element, title: "Plan")
+                }, at: askEpoch)
+            try await store.forget(id)
+            let left = try await store.withDatabase { db in
+                try String.fetchAll(db, sql: "SELECT excerpt FROM ask_source WHERE excerpt IS NOT NULL")
+            }
+            #expect(left == [excerpts[1]])
+        }
     }
 
     /// A card whose item still shows it is emptied only when it starts or ends inside the sentence that says the words.
@@ -658,6 +686,45 @@ import Testing
             #expect(try await store.eraseRefusedMessage(versionID: refused.id))
             #expect(attachmentFiles(fixture).isEmpty)
             #expect(try await askCount(store, "ask_version_attachment") == 0)
+        }
+    }
+
+    /// Its sentence of now only comes close, since a search leaves a short number out. The question names both, and the
+    /// earlier one can be removed alone.
+    @Test func anotherMemoryThatSaidItAndNowComesClose() async throws {
+        try await withAskStore { store, _ in
+            let (words, next) = ("Jon sits on floor 2", "Jon sits on floor 4")
+            let first = try await store.save(words, from: .typed(typed(words)))
+            try await store.correctMemory(id: first, to: next, marks: typed(next), at: askEpoch)
+            let again = try await store.save(words, from: .typed(typed(words)))
+            let similar = try await store.memoryForgetQuestion(id: again).similar
+            #expect(similar.map(\.words) == [next, words] && similar.map(\.isOpen) == [true, false])
+            #expect(Set(similar.map(\.memoryID)) == [first])
+            try await store.forget(first, version: try #require(similar.last).id)
+            #expect(try await store.memoryForgetQuestion(id: again).similar.map(\.words) == [next])
+        }
+    }
+
+    /// The question said that Halo keeps the file because another message has it. Without that message it would be gone.
+    @Test func aFileThatIsNowOnlyHereIsAskedAgain() async throws {
+        try await withAskStore { store, fixture in
+            let words = "Jon leads Harbor"
+            let text = "Remember that \(words)"
+            let draft = askDraft("Crew")
+            let request = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: text, origins: typed(text), sentAt: askEpoch,
+                lookIn: askScope(), attachments: [askRef(draft, "a.txt")])
+            try await store.createConversation(firstVersion: request, attachments: [draft], at: askEpoch)
+            let other = try await askChat(store, text: "Read", drafts: [(draft, "a.txt")])
+            let id = try await store.save(
+                words, from: .asked(versionID: request.id, range: "Remember that ".utf16.count..<text.utf16.count))
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(!question.filesAreOnlyHere)
+            try await store.deleteConversationNow(id: other.id)
+            await #expect(throws: MemoryError.changed) {
+                try await store.forgetMemory(question, eraseDictation: true, deleteFiles: true)
+            }
+            #expect(attachmentFiles(fixture).count == 1)
         }
     }
 

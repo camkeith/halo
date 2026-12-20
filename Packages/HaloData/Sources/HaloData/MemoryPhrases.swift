@@ -7,7 +7,8 @@ import HaloCore
 struct MemoryPhrases {
     /// By their first word, so one pass over a text looks for all of them.
     private var phrases: [String: [[String]]] = [:]
-    /// The words of each phrase that tell which fact it is.
+    /// The words of each phrase that tell which fact it is: every word that is not common, and all of them when each is.
+    /// A name or a number does not make the rest harmless.
     private var telling: [[String]: Set<String>] = [:]
 
     init(_ words: [String]) {
@@ -15,19 +16,9 @@ struct MemoryPhrases {
             let phrase = Self.tokens(words)
             guard let first = phrase.first else { continue }
             phrases[first, default: []].append(phrase)
-            telling[phrase] = Self.telling(words, phrase)
+            let rare = phrase.filter { !MemoryHarmless.isCommon($0) }
+            telling[phrase] = Set(rare.isEmpty ? phrase : rare)
         }
-    }
-
-    /// Its names and numbers, "Mia" in "My sister is Mia". A capital at the start says nothing, so the first word counts
-    /// only when it is not a common one. Without a name it is every word that is not common, and otherwise all of them.
-    private static func telling(_ words: String, _ phrase: [String]) -> Set<String> {
-        let rare = phrase.filter { !MemoryHarmless.isCommon($0) }
-        let names = words.split { !$0.isLetter && !$0.isNumber }.dropFirst()
-            .filter { $0.first.map { $0.isUppercase || $0.isNumber } == true }.flatMap { tokens(String($0)) }
-            .filter(rare.contains)
-        if !names.isEmpty { return Set(names + rare.filter { $0 == phrase.first }) }
-        return Set(rare.isEmpty ? phrase : rare)
     }
 
     func isSaid(in text: String?) -> Bool {

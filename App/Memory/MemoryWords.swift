@@ -184,6 +184,14 @@ nonisolated struct MemoryWords {
         return ("\(what.joined(separator: " and ")) in \(messages).", says.joined(separator: " "))
     }
 
+    /// "The file you don’t tick. It stays in its chat."
+    static func keptFiles(_ files: Int, pasted: Int) -> String {
+        let what = [files == 0 ? nil : files == 1 ? "file" : "files", pasted == 0 ? nil : "pasted text"]
+            .compactMap(\.self).joined(separator: " and ")
+        return "The \(what) you don’t tick. "
+            + (files + min(pasted, 1) == 1 ? "It stays in its chat." : "They stay in their chat.")
+    }
+
     /// "You named it “First crew”."
     static func named(_ names: [String], of versions: Int) -> String? {
         if versions == 1, let name = names.first { return "You named it “\(name)”." }

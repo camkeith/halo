@@ -250,7 +250,7 @@ final class MemoryForgetModel {
                     items: near.map(item)))
         }
         if !question.similar.isEmpty {
-            let count = question.similar.count
+            let count = Set(question.similar.map(\.memoryID)).count
             lines.append(
                 .init(
                     count == 1 ? "A similar memory." : "\(count.formatted()) similar memories.",
@@ -273,11 +273,8 @@ final class MemoryForgetModel {
         }
         if !unticked.isEmpty { lines.append(.init("The earlier text you don’t tick. Ask does not read it.")) }
         if !question.files.isEmpty, !chosen.contains(.files) {
-            lines.append(
-                .init(
-                    question.files.count == 1
-                        ? "The file you don’t tick. It stays in its chat."
-                        : "The files you don’t tick. They stay in their chat."))
+            let pasted = question.files.count(where: \.isPasted)
+            lines.append(.init(MemoryWords.keptFiles(question.files.count - pasted, pasted: pasted)))
         }
         return lines
     }

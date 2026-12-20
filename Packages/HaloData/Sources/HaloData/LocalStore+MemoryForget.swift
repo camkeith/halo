@@ -135,7 +135,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public let files: [File]
     /// The same files are in no other message.
     public let filesAreOnlyHere: Bool
-    /// Other memories that say it, each with its current version or else the last one that did. Each has its own Forget.
+    /// Other memories that say it or come close, each with its current version or else the last one that did. When the
+    /// current one only comes close, an earlier one that says it is here too. Each has its own Forget.
     public let similar: [MemoryVersion]
     /// The versions and the messages it was asked about, so Forget never takes words that were not shown.
     let versions: Set<String>
@@ -198,11 +199,13 @@ extension LocalStore {
                 let scope = try ForgetScope(db, id: id, version: version, journaled: journaled)
                 // Over every memory at once, "Also said in" would name much of the library and help nobody.
                 let mentions = MemoryMentions(id == nil ? [] : scope.plan.words)
-                var named: Set<String> = []
                 let others = try MemoryStore.versions(db, where: "memory_id != ?", [id])
                     .filter { mentions.matches($0.words) }
-                let similar = (others.filter(\.isOpen) + others.filter { !$0.isOpen })
-                    .filter { named.insert($0.memoryID).inserted }
+                let (open, past) = (others.filter(\.isOpen), others.filter { !$0.isOpen })
+                var named = Set(open.filter { mentions.isSaid(in: $0.words) }.map(\.memoryID))
+                let exact = past.filter { mentions.isSaid(in: $0.words) && named.insert($0.memoryID).inserted }
+                named.formUnion(open.map(\.memoryID))
+                let similar = open + exact + past.filter { named.insert($0.memoryID).inserted }
                 var said: Set<String> = []
                 let sentences = try MemoryStore.versions(
                     db, where: "memory.id IN (SELECT value FROM json_each(?))",
@@ -491,7 +494,9 @@ private struct ForgetScope {
             messages == question.messages, Set(dictations) == Set(question.dictationIDs),
             replies.cleared(choices) == question.replies.cleared(choices),
             !choices.contains(.ownEarlier) || isSame(.own) && attachments == question.attachments,
-            isSame(.halo), !choices.contains(.files) || files == question.files
+            isSame(.halo),
+            !choices.contains(.files)
+                || files == question.files && filesAreOnlyHere == question.filesAreOnlyHere
         else { return false }
         guard choices.contains(.dictations) else { return true }
         // A dictation that was transcribed again meanwhile can say more than the question told.

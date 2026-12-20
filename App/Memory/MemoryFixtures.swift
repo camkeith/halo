@@ -289,7 +289,7 @@
             ids["harbor"] = id
             _ = try await taken(
                 "The Harbor demo is on Thursday.", from: MemoryItem(.dictation, id: dictation), at: at(11, 12))
-            _ = try await typed("Jon leads the Harbor design review", at: at(11, 14))
+            _ = try await typed("Jon leads the Harbor project until spring", at: at(11, 14))
 
             let question = AskThread.start(
                 text: "Who leads Harbor?", attachments: [], lookIn: AskScope(shipped: []), at: at(11, 15))

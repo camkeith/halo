@@ -321,6 +321,14 @@ import Testing
             ])
     }
 
+    /// What is not ticked is named as its box names it.
+    @Test func theLineForKeptFilesNamesPastedText() {
+        #expect(MemoryWords.keptFiles(1, pasted: 0) == "The file you don’t tick. It stays in its chat.")
+        #expect(MemoryWords.keptFiles(0, pasted: 1) == "The pasted text you don’t tick. It stays in its chat.")
+        #expect(
+            MemoryWords.keptFiles(2, pasted: 1) == "The files and pasted text you don’t tick. They stay in their chat.")
+    }
+
     /// Forget Source names only what there is.
     @Test func forgetSourceCountsWhatGoes() {
         let end = " Your original files stay where they are."
@@ -376,6 +384,8 @@ import Testing
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
         let item = try #require(question.state.stays.flatMap(\.items).first { $0.text == "Before: \(words)" })
         #expect(item.action == "Remove…")
+        #expect(question.state.stays.map(\.text) == ["A similar memory."], "its sentence of now is named beside it")
+        #expect(question.state.stays[0].items.map(\.text) == ["Jon sits on floor 4", "Before: \(words)"])
         #expect(await !question.open(item.id))
         #expect(question.state.title == "Remove “\(words)”?" && question.state.goes.isEmpty)
         #expect(await question.confirm())
