@@ -354,6 +354,8 @@ import Testing
         let marked = chunks.indices.filter { chunks[$0].discontinuity }
         #expect(marked.count == 1)
         let index = try #require(marked.first)
+        // A configuration change is a device change: the marked chunk says so, and only it.
+        #expect(chunks.indices.filter { chunks[$0].deviceChanged } == [index])
         // Everything before the mark came from the first build, the marked chunk starts the second build.
         #expect(index > 0)
         #expect(chunks[..<index].allSatisfy { $0.hostTime < resumed })
@@ -629,8 +631,29 @@ import Testing
         let marked = chunks.indices.filter { chunks[$0].discontinuity }
         #expect(marked.count == 1)
         let index = try #require(marked.first)
+        #expect(chunks.indices.filter { chunks[$0].deviceChanged } == [index])
         #expect(index > 0)
         #expect(abs(milliseconds(from: resumed, to: chunks[index].hostTime)) <= Self.oneSample)
+    }
+
+    /// A `coreaudiod` restart rebuilds the same device: the next chunk is a discontinuity, not a device change, so
+    /// Always-on keeps its gate's floor.
+    @Test func aServiceRestartMarksADiscontinuityButNoDeviceChange() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let standing = rig.hub.client(role: .standing)
+        let base = mach_absolute_time() - 2 * Self.period
+        try standing.start()
+        let recording = TimedRecording(standing.beginTimedRecording())
+        await rig.step(40, hostTimes: HubRig.times(from: base))
+        rig.input.onConfigurationChange?(.serviceRestarted)
+        await rig.hub.settle()
+        #expect(rig.hub.diagnostics.rebuilds == [.serviceRestarted])
+        let resumed = base + 40 * Self.period + SyntheticInput.ticks(seconds: 0.1)
+        await rig.step(40, hostTimes: HubRig.times(from: resumed))
+        standing.stop()
+        let chunks = await recording.all()
+        #expect(chunks.filter(\.discontinuity).count == 1)
+        #expect(!chunks.contains { $0.deviceChanged })
     }
 
     @Test func aDictationReaderStillHoldsADeviceChangeBesideAStandingOne() async throws {
@@ -671,6 +694,7 @@ import Testing
     /// clients were made in.
     @Test func realReadersAreDeliveredDictationFirstAndStandingLast() async throws {
         let rig = HubRig(signal: { _ in 0.25 })
+        rig.hub.recordDeliveryOrder()
         let standing = rig.hub.client(role: .standing)
         let meter = rig.hub.client()
         let dictation = rig.hub.client(role: .dictation)

@@ -147,6 +147,8 @@ public final class CaptureHub: Sendable {
         var finish: Finish?
         /// Timed readers: the next chunk follows a rebuild, stop or overrun.
         var discontinuity = false
+        /// Timed readers: the next chunk follows a rebuild for a device change or a new selection.
+        var deviceChanged = false
     }
 
     private struct Client {
@@ -206,7 +208,8 @@ public final class CaptureHub: Sendable {
         var overrunsUnlogged = 0
         var lastOverrunLog: UInt64 = 0
         var rebuilds: [RebuildReason] = []
-        /// The clients with a reader, in the order the last pass delivered to them.
+        /// Tests only: when set, each pass records the clients it delivered to, in order, in `lastDelivered`.
+        var recordsDelivery = false
         var lastDelivered: [Int] = []
         var failureCodes: [Int] = []
         var meterUpdates = 0
@@ -545,7 +548,11 @@ public final class CaptureHub: Sendable {
     var drainWakes: Int { signal.wakes.load(ordering: .sequentiallyConsistent) }
     var drainSignal: CaptureDrainSignal { signal }
 
-    /// The roles of the readers the last drain pass delivered to, in delivery order, for tests.
+    /// Tests only: from now on each drain pass records the readers it delivered to (production never does).
+    func recordDeliveryOrder() { state.withLock { $0.recordsDelivery = true } }
+
+    /// The roles of the readers the last drain pass delivered to, in delivery order, once `recordDeliveryOrder()`
+    /// was called. Tests only.
     var lastDeliveredRoles: [CaptureRole?] {
         state.withLock { state in state.lastDelivered.map { state.clients[$0]?.role } }
     }
@@ -716,11 +723,11 @@ public final class CaptureHub: Sendable {
         let order = state.clients.keys.sorted { lhs, rhs in
             (Self.rank(state.clients[lhs]?.role), lhs) < (Self.rank(state.clients[rhs]?.role), rhs)
         }
-        state.lastDelivered.removeAll(keepingCapacity: true)
+        if state.recordsDelivery { state.lastDelivered.removeAll(keepingCapacity: true) }
         for id in order {
             guard var client = state.clients[id] else { continue }
             if var reader = client.reader {
-                state.lastDelivered.append(id)
+                if state.recordsDelivery { state.lastDelivered.append(id) }
                 let ended = advance(&reader, in: state, final: final && reader.finish != nil)
                 client.reader = ended ? nil : reader
             }
@@ -783,8 +790,12 @@ public final class CaptureHub: Sendable {
         case .timed(let continuation):
             let first = reader.nextIndex - reader.pending.count
             let hostTime = history.hostTime(at: first, timebase: timebase) ?? 0
-            continuation.yield(TimedChunk(samples: samples, hostTime: hostTime, discontinuity: reader.discontinuity))
+            continuation.yield(
+                TimedChunk(
+                    samples: samples, hostTime: hostTime, discontinuity: reader.discontinuity,
+                    deviceChanged: reader.deviceChanged))
             reader.discontinuity = false
+            reader.deviceChanged = false
         }
         reader.pending.removeFirst(count)
     }
@@ -796,12 +807,13 @@ public final class CaptureHub: Sendable {
     }
 
     /// The timeline breaks (a rebuild, a stop or dropped cycles): every timed reader yields its partial chunk
-    /// and marks its next chunk as a discontinuity.
-    private func breakTimedReaders(_ state: inout State) {
+    /// and marks its next chunk as a discontinuity, and as a device change with `deviceChanged`.
+    private func breakTimedReaders(_ state: inout State, deviceChanged: Bool = false) {
         for id in state.clients.keys {
             guard var reader = state.clients[id]?.reader, case .timed = reader.sink else { continue }
             flushTimed(&reader, history: state.history)
             reader.discontinuity = true
+            if deviceChanged { reader.deviceChanged = true }
             state.clients[id]?.reader = reader
         }
     }
@@ -1004,7 +1016,7 @@ public final class CaptureHub: Sendable {
         let wasRunning = state.running
         let oldFormat = state.live?.format
         if wasRunning { halt(&state, final: false, effects: &effects) }
-        breakTimedReaders(&state)
+        breakTimedReaders(&state, deviceChanged: reason == .deviceChanged || reason == .selection)
         discardLive(&state)
         let newFormat: CaptureFormat?
         do {
