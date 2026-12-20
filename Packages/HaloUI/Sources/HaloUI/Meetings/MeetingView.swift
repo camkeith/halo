@@ -69,6 +69,8 @@ public enum MeetingViewDialog: Sendable, Equatable {
     case redact(segmentID: String)
     /// The Speakers sheet, with the focus in one speaker's row.
     case speakers(focus: String?)
+    /// Redo Final Transcript's or Retry's question once a speaker has a name (`MeetingViewState.redoAsks`).
+    case redo(MeetingNoteAction)
 }
 
 /// What a finished meeting's page shows under its header.
@@ -171,7 +173,7 @@ public struct MeetingView: View {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xl2) {
                 MeetingHeader(state: state, actions: actions)
                 if !state.notes.isEmpty || state.redoTitle != S.redo(in: nil) && state.redoEnabled {
-                    MeetingNotes(state: state, actions: actions)
+                    MeetingNotes(state: state, actions: actions, redo: { redo($0) })
                 }
                 if summary != nil {
                     Picker("Show", selection: $tab) {
@@ -251,7 +253,7 @@ public struct MeetingView: View {
                             .disabled(!state.renameEnabled)
                             .help(S.renameHint)
                     }
-                    Button(state.redoTitle) { actions.perform(.redoFinalTranscript) }
+                    Button(state.redoTitle) { redo() }
                         .disabled(!state.redoEnabled)
                     if let summary { summaryMenu(summary) }
                     Divider()
@@ -277,6 +279,17 @@ public struct MeetingView: View {
                 dialog = nil
                 if let names, !names.isEmpty { actions.nameSpeakers(names) }
             }
+        }
+        .sheet(isPresented: redoAsking) {
+            HaloDestructiveConfirmation(
+                title: S.redoQuestion, message: S.redoMessage,
+                confirmTitle: redoAction == .retry ? MeetingNoteAction.retry.title : state.redoTitle,
+                cancel: { dialog = nil },
+                confirm: {
+                    guard let action = redoAction else { return }
+                    dialog = nil
+                    actions.perform(action)
+                })
         }
         .sheet(isPresented: presented(.delete)) {
             HaloDestructiveConfirmation(
@@ -368,6 +381,19 @@ public struct MeetingView: View {
 
     private var speakersFocus: String? {
         if case .speakers(let focus) = dialog { focus } else { nil }
+    }
+
+    /// Redo Final Transcript and Retry: straight away, or after the question when a speaker has a name.
+    private func redo(_ action: MeetingNoteAction = .redoFinalTranscript) {
+        if state.redoAsks { dialog = .redo(action) } else { actions.perform(action) }
+    }
+
+    private var redoAction: MeetingNoteAction? {
+        if case .redo(let action) = dialog { action } else { nil }
+    }
+
+    private var redoAsking: Binding<Bool> {
+        Binding(get: { redoAction != nil }, set: { if !$0, redoAction != nil { dialog = nil } })
     }
 
     private func presented(_ which: MeetingViewDialog) -> Binding<Bool> {
@@ -517,6 +543,8 @@ private struct MeetingHeader: View {
 private struct MeetingNotes: View {
     let state: MeetingViewState
     let actions: MeetingViewActions
+    /// Redo and Retry go through the page, which asks first when a speaker has a name.
+    let redo: (MeetingNoteAction) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -537,14 +565,19 @@ private struct MeetingNotes: View {
                     }
                     Spacer(minLength: HaloTokens.Spacing.sm)
                     if let action = note.action {
-                        Button(action.title) { actions.perform(action) }
-                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                        Button(action.title) {
+                            switch action {
+                            case .redoFinalTranscript, .retry: redo(action)
+                            default: actions.perform(action)
+                            }
+                        }
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                     }
                 }
                 .accessibilityElement(children: .combine)
             }
             if state.redoEnabled, state.redoTitle != MeetingViewState.redo(in: nil) {
-                Button(state.redoTitle) { actions.perform(.redoFinalTranscript) }
+                Button(state.redoTitle) { redo(.redoFinalTranscript) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
             }
         }

@@ -35,6 +35,18 @@ import Testing
         if case .speakers(let rows) = sheet.content { rows } else { [] }
     }
 
+    /// Redo keeps a name only for a speaker it finds again (D8), so it asks first once any speaker has a name.
+    @Test func redoAsksOnlyOnceASpeakerHasAName() {
+        let lines = [line("1", "a", 0, 30_000), line("2", "b", 30_000, 60_000)]
+        let unnamed = [Speaker(id: "a", track: .others, ordinal: 1), Speaker(id: "b", track: .others, ordinal: 2)]
+        var named = unnamed
+        named[1].name = "Jon"
+        #expect(!MeetingViewState.make(input(speakers: unnamed, segments: lines)).redoAsks)
+        #expect(MeetingViewState.make(input(speakers: named, segments: lines)).redoAsks)
+        #expect(!MeetingViewState.make(input(segments: lines)).redoAsks)
+        #expect(MeetingViewState.redoMessage.contains("removed"))
+    }
+
     @Test func rowsCountTimeSpokenAndFindTheLongestLine() {
         let speakers = [
             Speaker(id: "a", track: .others, ordinal: 1, name: "Jon"), Speaker(id: "b", track: .others, ordinal: 2),

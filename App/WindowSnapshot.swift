@@ -817,6 +817,7 @@
             ("meeting-speakers-in-room", { M.window(.speakersInRoom) }),
             ("meeting-speakers-sheet", { M.window(.speakers, dialog: .speakers(focus: "b")) }),
             ("meeting-speakers-sheet-no-model", { M.window(.final, dialog: .speakers(focus: nil)) }),
+            ("meeting-speakers-redo", { M.window(.speakers, dialog: .redo(.redoFinalTranscript)) }),
             ("meeting-replay-ready", { M.replay(.ready) }),
             ("meeting-replay-playing", { M.replay(.playing) }),
             ("meeting-replay-jump", { M.replay(.jump) }),

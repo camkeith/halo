@@ -312,6 +312,11 @@ public struct MeetingViewState: Equatable, Sendable {
     public var othersLabel: String
     public var redoTitle: String
     public var redoEnabled: Bool
+    /// Redo asks first once a speaker has a name: the new pass keeps a name only for a speaker it finds again (D8).
+    public var redoAsks: Bool {
+        guard case .speakers(let rows) = speakers.content else { return false }
+        return rows.contains { !$0.name.isEmpty }
+    }
     public var deleteEnabled: Bool
     /// Redact waits for the final transcript: a pass that is still writing would be refused.
     public var redactEnabled: Bool
@@ -330,6 +335,9 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let deleteMessage =
         "It stays in Trash for 30 days with its audio and transcript, and Restore puts it back."
     public static let deleteButton = "Delete Meeting"
+    public static let redoQuestion = "Write the final transcript again?"
+    public static let redoMessage =
+        "Names stay with the speakers Halo finds again. If it does not find a speaker you named, that name is removed."
     public static let redact = "Redact\u{2026}"
     public static let redactQuestion = "Redact what was said here?"
     public static let redactMessage =
