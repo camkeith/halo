@@ -15,8 +15,8 @@ public final class PromptReuse<State> {
 
     /// One prompt on its way through the model.
     public struct Run {
-        /// Where the prompt starts; nil reads it whole.
-        public let entry: Entry?
+        /// Where the prompt starts; nil reads it whole. Set it to nil once used, so a clear can free its memory.
+        public var entry: Entry?
         /// Where reading stops once, to keep the part it shares with the last prompt. 0 for nowhere.
         public let commonEnd: Int
         fileprivate let prompt: [Int]
@@ -34,8 +34,9 @@ public final class PromptReuse<State> {
     private(set) var last: Entry?
     private(set) var common: Entry?
     /// Changes with every clear, so a prompt that was already being read puts nothing back.
-    private var ticket = 0
-    private var removals = 0
+    public private(set) var clears = 0
+    /// The highest count of removals seen.
+    public private(set) var removals = 0
 
     public init() {}
 
@@ -63,12 +64,12 @@ public final class PromptReuse<State> {
             // turn often repeats that much.
             end = entry == nil ? (prompt.count - 1) / step * step : 0
         }
-        return Run(entry: entry, commonEnd: end, prompt: prompt, model: model, ticket: ticket)
+        return Run(entry: entry, commonEnd: end, prompt: prompt, model: model, ticket: clears)
     }
 
     /// Whether the state after `position` tokens of the prompt is worth a copy.
     public func wantsState(of run: Run, at position: Int) -> Bool {
-        run.ticket == ticket && position > 0 && (position == run.commonEnd || position == run.prompt.count - 1)
+        run.ticket == clears && position > 0 && (position == run.commonEnd || position == run.prompt.count - 1)
     }
 
     /// Keeps the state after `position` tokens, unless everything was cleared since the prompt started.
@@ -90,6 +91,6 @@ public final class PromptReuse<State> {
     public func clear() {
         last = nil
         common = nil
-        ticket += 1
+        clears += 1
     }
 }

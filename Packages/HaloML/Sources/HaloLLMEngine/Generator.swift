@@ -1,6 +1,9 @@
 import Foundation
 import HaloCore
 
+/// A copy of a runner's state after the tokens it has read so far. Only the kind of runner that made it can use it.
+public protocol RunnerCheckpoint: AnyObject {}
+
 /// One model's forward passes over one KV cache (add-llm-service D8). Production runs the model and evaluates the
 /// cache on the GPU; tests use a fake. It holds MLX state, so it never leaves the actor that made it.
 public protocol StepRunner: AnyObject {
@@ -11,10 +14,16 @@ public protocol StepRunner: AnyObject {
     func prefill(_ tokens: ArraySlice<Int>) throws
     /// Feeds one token and returns the next one (one decode step).
     func decode(after token: Int) throws -> Int
+    /// A copy of the state so far, or nil when the runner cannot make one.
+    func checkpoint() throws -> (any RunnerCheckpoint)?
+    /// Starts a new runner from a copy that a runner of the same model made. The copy can be used again.
+    func restore(_ checkpoint: any RunnerCheckpoint) throws
 }
 
 extension StepRunner {
     public func prepare(_ tokens: ArraySlice<Int>) throws -> Bool { false }
+    public func checkpoint() throws -> (any RunnerCheckpoint)? { nil }
+    public func restore(_ checkpoint: any RunnerCheckpoint) throws {}
 }
 
 /// What a generation needs besides its runner and prompt.
@@ -46,6 +55,8 @@ public struct GenerationOutput: Sendable {
     public var tokens: [Int] = []
     public var finish: LLMFinish = .stop
     public var promptTokens = 0
+    /// Prompt tokens that were not read again, because an earlier prompt's state held them.
+    public var reusedTokens = 0
     public var prefillSteps: [Int] = []
     public var prefillSeconds = 0.0
     public var decodeSeconds = 0.0
@@ -60,7 +71,7 @@ public struct GenerationOutput: Sendable {
     public var progress = GenerationProgress()
 
     public var prefillTokensPerSecond: Double {
-        prefillSeconds > 0 ? Double(promptTokens) / prefillSeconds : 0
+        prefillSeconds > 0 ? Double(promptTokens - reusedTokens) / prefillSeconds : 0
     }
 
     public var decodeTokensPerSecond: Double {
@@ -124,9 +135,11 @@ public struct Generator: Sendable {
 
     /// Runs the prompt and decodes. Cancellation ends with finish `.cancelled` and the tokens so far; runner
     /// errors are thrown. With a `stream`, phase changes and text go out as events, and the last text is flushed
-    /// before this returns, cancelled or not.
+    /// before this returns, cancelled or not. With `reuse`, the prompt starts from the state an earlier one left there
+    /// and leaves its own (speed-up-answers D3); without it, the prompt uses and leaves nothing.
     public func run(
         runner: any StepRunner, prompt: [Int], parameters: GenerationParameters, stream: GenerationStream? = nil,
+        reuse: (kept: PromptReuse<any RunnerCheckpoint>, model: Int, removals: Int)? = nil,
         privateDiagnostics: Bool = false, isolation: isolated (any Actor)? = #isolation
     ) async throws -> GenerationOutput {
         var output = GenerationOutput()
@@ -154,10 +167,25 @@ public struct Generator: Sendable {
         // Prefill every token but the last; the first decode step feeds the last and yields the first new token.
         var position = 0
         let body = prompt.dropLast()
+        var kept = reuse.map {
+            $0.kept.start(
+                prompt, model: $0.model, removals: $0.removals,
+                step: parameters.stepTokens ?? Self.interactiveStepTokens)
+        }
+        if let entry = kept?.entry {
+            try runner.restore(entry.state)
+            position = entry.tokens.count
+            output.reusedTokens = position
+            output.progress.prefilledTokens = position
+            // The runner has its own copy now, so memory pressure can free this one while the prompt runs.
+            kept?.entry = nil
+        }
+        let commonEnd = kept?.commonEnd ?? 0
         if !body.isEmpty { send?(.phase(.prefill)) }
         while position < body.count {
             guard await boundary(&output, phase: .prefill, send: send) else { return output }
-            let count = min(parameters.stepTokens ?? sizer.nextTokens(), body.count - position)
+            let end = position < commonEnd ? commonEnd : body.count
+            let count = min(parameters.stepTokens ?? sizer.nextTokens(), end - position)
             let chunk = body[position..<(position + count)]
             let readStart = now()
             if try runner.prepare(chunk) {
@@ -166,6 +194,12 @@ public struct Generator: Sendable {
             }
             let stepStart = now()
             try step(tokens: count) { try runner.prefill(chunk) }
+            // Part of the step, so `longestStepSeconds` has it: a key press waits for the copy too.
+            if let reuse, let kept, reuse.kept.wantsState(of: kept, at: position + count),
+                let state = try runner.checkpoint()
+            {
+                reuse.kept.keep(state, of: kept, at: position + count)
+            }
             let seconds = (now() - stepStart).seconds
             output.prefillSeconds += seconds
             output.longestStepSeconds = max(output.longestStepSeconds, seconds)
