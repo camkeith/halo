@@ -49,7 +49,8 @@ import Testing
         #expect(PauseReason.locked.words == "Paused while your Mac is locked")
         #expect(PauseReason.lidClosed.words == "Paused while the lid is closed")
         #expect(PauseReason.secureInput.words == "Paused while an app has secure typing on, as password fields do")
-        #expect(PauseReason.bluetoothMicrophone.words == "Paused: a Bluetooth microphone would lower your sound quality")
+        #expect(
+            PauseReason.bluetoothMicrophone.words == "Paused: a Bluetooth microphone would lower your sound quality")
         #expect(PauseReason.microphoneUnavailable.words == "Paused: no microphone")
         #expect(PauseReason.speechUnavailable.words == "Paused: speech recognition isn't ready")
         #expect(PauseReason.diskLow.words == "Paused: your Mac is almost out of space")

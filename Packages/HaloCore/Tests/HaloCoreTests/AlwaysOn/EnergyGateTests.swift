@@ -91,7 +91,6 @@ import Testing
         #expect(tail.isEmpty)
     }
 
-
     @Test func anExactZeroSignalNeverOpens() {
         var gate = EnergyGate()
         var events: [EnergyGate.Event] = []
