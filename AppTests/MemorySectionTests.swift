@@ -53,8 +53,12 @@ import Testing
         #expect(MemoryModel.subtitle(state) == "9 memories")
 
         let found = memories.state(query: "PROJECT harbor")
-        #expect(found.groups.flatMap(\.rows).map(\.words) == ["Jon leads the Harbor project"])
-        #expect(MemoryModel.subtitle(found) == "1 result")
+        #expect(
+            Set(found.groups.flatMap(\.rows).map(\.words)) == [
+                "Jon leads the Harbor project", "Jon leads the Harbor project until spring",
+            ])
+        #expect(MemoryModel.subtitle(found) == "2 results")
+        #expect(MemoryModel.subtitle(memories.state(query: "harbor SPRING")) == "1 result")
         #expect(MemoryModel.subtitle(memories.state(query: "greenhouse")) == "No matches")
 
         memories.showsPast = true
@@ -236,7 +240,7 @@ import Testing
         #expect(
             said(2, edits: true, titles: 2, old: 1)
                 == "The 2 whole messages where you said it, with every edit, in every copy of their chats. "
-                + "2 chat titles that say it become dates. The old titles of that chat go too.")
+                + "2 chat titles that say it become dates. The old titles of 1 chat go too.")
         #expect(said(3, isAll: true) == "The 3 whole messages where you said these, in every copy of their chats.")
         func halo(_ lines: [String], _ originals: [String]) -> String {
             var earlier = MemoryForgetQuestion.Earlier(form: .halo)

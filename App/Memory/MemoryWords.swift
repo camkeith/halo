@@ -146,8 +146,9 @@ nonisolated struct MemoryWords {
             )
         }
         if messages.chatsWithOldTitles > 0 {
+            // Never "that chat": it can be a copy, or another chat than the one with the title above.
             said.append(
-                "The old titles of \(messages.chatsWithOldTitles == 1 ? (said.isEmpty ? "1 chat" : "that chat") : "\(messages.chatsWithOldTitles.formatted()) chats") go too."
+                "The old titles of \(messages.chatsWithOldTitles == 1 ? "1 chat" : "\(messages.chatsWithOldTitles.formatted()) chats") go too."
             )
         }
         return said.isEmpty ? nil : said.joined(separator: " ")
