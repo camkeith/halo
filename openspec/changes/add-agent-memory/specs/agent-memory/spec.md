@@ -76,7 +76,7 @@ Halo SHALL store where each part of a sent Ask message came from, and SHALL keep
 - **THEN** the words still count as typed, and the card offers How Halo answers
 
 ### Requirement: Some things are never remembered
-Halo SHALL refuse what it recognizes as a clear secret (password, code, key, login, or a card, bank, passport or identity number), or as the health or a private trait of somebody else in the sentence, from any source. Facts about others that are not of a known harmless kind, unexplained digits and other doubtful words SHALL be saved only after Save, and own health only when the owner also typed or dictated it in the first person. The Memory section SHALL say that the check can miss something.
+Halo SHALL refuse what it recognizes as a clear secret (password, code, key, login, or a card, bank, passport or identity number), or as the health or a private trait of somebody else in the sentence, from any source. What can be about somebody else and is of no known harmless kind, unknown words and unexplained digits SHALL need Save, and so SHALL own health, only when the owner typed or dictated it in the first person. The Memory section SHALL say that the check can miss something.
 
 #### Scenario: A listed word in another sense
 - **WHEN** the owner writes "Remember that the backup disk has 4 TB"

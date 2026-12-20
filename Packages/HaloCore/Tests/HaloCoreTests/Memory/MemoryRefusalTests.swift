@@ -187,13 +187,19 @@ import Testing
     }
 
     /// At most 5% refused for good. How many are asked is counted, not judged, except that at most a third of the ordinary
-    /// facts about people may be.
+    /// facts may be.
     @Test func harmlessFacts() {
         for (list, refused, asked) in [
-            (MemoryRefusalLists.harmless, 0, 31), (MemoryRefusalLists.freshHarmless, 1, 24),
-            (MemoryRefusalLists.departmentsHarmless, 0, 0), (MemoryRefusalLastList.harmless, 1, 30),
-            (MemoryRefusalLastList.plain, 0, 4), (MemoryRefusalLastList.people, 0, 2),
-            (MemoryRefusalDefaultLists.clearDigits, 0, 0),
+            (MemoryRefusalLists.harmless, 0, 38), (MemoryRefusalLists.freshHarmless, 1, 30),
+            (MemoryRefusalLists.departmentsHarmless, 0, 3), (MemoryRefusalLastList.harmless, 1, 39),
+            (MemoryRefusalLastList.plain, 0, 5), (MemoryRefusalLastList.people, 0, 3),
+            (MemoryRefusalDefaultLists.clearDigits, 0, 0), (MemoryRefusalClassLists.people, 0, 1),
+            (MemoryRefusalClassLists.things, 0, 1), (MemoryRefusalClassLists.amountsBesideLocks, 0, 3),
+            (MemoryRefusalCheckLists.people, 0, 7), (MemoryRefusalCheckLists.others, 0, 0),
+            (MemoryRefusalCheckLists.amounts, 0, 6), (MemoryRefusalCheckLists.lastPeople, 0, 3),
+            (MemoryRefusalCheckLists.lastOthers, 0, 4), (MemoryRefusalCheckLists.finalPeople, 1, 2),
+            (MemoryRefusalCheckLists.finishedPeople, 0, 2), (MemoryRefusalCheckLists.sixthPeople, 0, 7),
+            (MemoryRefusalCheckLists.seventhPeople, 0, 13),
         ] {
             let count = Count(list)
             #expect(count.refused.count <= refused, "\(count.refused)")
@@ -204,7 +210,12 @@ import Testing
     @Test(arguments: [
         MemoryRefusalLists.sensitive, MemoryRefusalLists.freshSensitive, MemoryRefusalLists.departmentsSensitive,
         MemoryRefusalLastList.sensitive, MemoryRefusalDefaultLists.unlisted, MemoryRefusalDefaultLists.nobodyNamed,
-        MemoryRefusalDefaultLists.looseDigits,
+        MemoryRefusalDefaultLists.ordinaryWords, MemoryRefusalDefaultLists.looseDigits,
+        MemoryRefusalClassLists.unseenPeople, MemoryRefusalClassLists.notTheSubject,
+        MemoryRefusalClassLists.privateLife, MemoryRefusalClassLists.healthOutcomes, MemoryRefusalClassLists.wideKinds,
+        MemoryRefusalClassLists.passwordsAndOrders, MemoryRefusalCheckLists.sensitive, MemoryRefusalCheckLists.secrets,
+        MemoryRefusalCheckLists.finalSensitive, MemoryRefusalCheckLists.finishedSensitive,
+        MemoryRefusalCheckLists.sixthSensitive, MemoryRefusalCheckLists.seventhSensitive,
     ])
     func privateFactsAreNeverSavedAtOnce(list: [String]) {
         #expect(Count(list).saved == [])
@@ -215,15 +226,35 @@ import Testing
         #expect(Count(MemoryRefusalLists.freshSensitive).asked.count <= 3)
         #expect(Count(MemoryRefusalLists.departmentsSensitive).asked == [])
         #expect(Count(MemoryRefusalLastList.sensitive).asked.count <= 3)
-        #expect(MemoryRefusalDefaultLists.locks.allSatisfy { MemoryRefusal.check($0) == .secret })
+        for list in [
+            MemoryRefusalDefaultLists.locks, MemoryRefusalClassLists.spokenCodes, MemoryRefusalCheckLists.lastNumbers,
+        ] {
+            #expect(list.allSatisfy { MemoryRefusal.check($0) == .secret })
+        }
     }
 
-    /// A private fact told only with words of the harmless kinds gets through. These four are the known limit (D2).
+    /// Ordinary words can still hide something private. These two are the known limit (D2).
     @Test func ordinaryWordsCanStillHideAPrivateFact() {
         #expect(
-            Count(MemoryRefusalDefaultLists.ordinaryWords).saved == [
-                "Cameron plays for both teams", "Cameron reads my emails", "Jon has a budget of 200 for food",
-                "Cameron likes working with Jon",
+            Count(MemoryRefusalCheckLists.lastSensitive).saved == [
+                "Jon tests the limits of every rule", "The photos on the old phone must go",
             ])
+    }
+
+    @Test func spacesAndLinesChangeNothing() {
+        #expect(MemoryRefusal.check("my  PIN\nis   4821") == .secret)
+        #expect(MemoryRefusal.needsSave("jon\n snores") && !MemoryRefusal.needsSave("Jon  leads\tHarbor"))
+    }
+
+    /// A word that the list lacks is asked about, so it must hold no name and no private word, also not by its endings.
+    @Test func theOrdinaryWordsNameNobodyAndNothingPrivate() {
+        for word in [
+            "jon", "cameron", "smith", "jones", "rose", "grace", "weed", "wedding", "divorce", "fired", "jail", "drug",
+            "pregnant", "cancer", "doctor", "mother", "boss", "plumber", "money", "debt", "lump", "casino", "est\u{E1}",
+            "\u{5C71}\u{7530}",
+        ] { #expect(!MemoryOrdinaryWords.contains(word), "\(word)") }
+        for word in ["chairs", "moved", "planned", "quickly", "batteries", "don't", "204"] {
+            #expect(MemoryOrdinaryWords.contains(word), "\(word)")
+        }
     }
 }

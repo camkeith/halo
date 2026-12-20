@@ -194,24 +194,42 @@ The number and key checks work in every language. The word lists are English in 
 - health or a private trait when somebody else is clearly in the sentence: a pronoun, a relative, a job ("the plumber"), or a name. A name is a word with a capital inside the sentence, or at its start before a verb;
 - a standing order to Halo ("send replies automatically", "you may delete old chats").
 
-**A fact about another person asks, unless it is of a known harmless kind.** No list can name everything private, so `MemoryHarmless` names what is harmless: job, team, company, project, role, contact through work, meeting habits, birthday, time zone, city, languages, food, hobbies, and how to spell or say a name. Every word of the sentence must be in that list, or be a name where a name belongs, and one of them must say the kind. Any other word shows the Save card (`needsSave`). Feelings about a person or a job, a job search, pay, a street address and family ties ask too, although their words are harmless. Somebody is in the sentence when there is a name (also "jon has" in small letters), a pronoun, a relative, or a word that is or ends like a job ("the barber"). "The knee operation of my brother" counts.
+**Anything that can be about a person asks, unless it is of a known harmless kind.** No list can name everything private, so two lists name what is not.
 
-**Digits.** Four or more digits, also with spaces or dashes or as words, are saved at once only when the words beside them make them a year, a date, a time, a price or an amount. Beside a lock, an alarm, a door, an account or a card they are refused, in any order. All others ask.
+- `MemoryOrdinaryWords` has about 3,200 ordinary English words that name nobody and say nothing private, with their endings. A word that is not in it can be a name, also in small letters, after a title, after "of" or "by", or in another script. It can also be an event of private life ("The layoffs start on Monday") or a finding ("The lump is gone"). Either way the sentence asks, also when nobody is recognized. A few private events are told with ordinary words ("laid off", "moved out", "The hearing is on Monday"), and those are patterns. An ordinary word that stands where a name stands counts as one ("mark slept in the car"). `HaloCore` cannot use the system's spell checker, which also would not know what is private, so the list is Halo's own. A missing word costs a question, never a secret.
+- `MemoryHarmless` names the harmless kinds: job, role and who reports to whom, team, company, project, contact through work, where somebody sits, the tools, formats and times they prefer, meeting habits, birthday, time zone, city, languages, food, hobbies, a relative's job or school, and how to spell or say a name. Every word must be in it, or be a name where a name belongs, and one of them must say the kind. Only the thing that somebody works on, likes or sits by can be any ordinary word ("Jon maintains the build server"), at most four of them, and not with "his" or after "to" or "before" ("Cameron works two shifts to pay the bank" asks).
+
+Feelings about a person or a job, a job search, pay, a street address, family ties, somebody else's things, a second job or phone, how much somebody eats or drinks, and whom they regularly spend time with ask too, although their words are harmless.
+
+**Other languages always ask,** because their words are not in the list. The checks for numbers, keys and the word for a password still refuse there.
+
+**Digits.** Refused are digits that are the code, the PIN or the number of something that they open or pay with, also in words ("The bike lock is twelve thirty four"). An amount beside such a word is never refused ("We printed 3000 cards"). Any other run of four or more digits is saved at once only when the words beside it make it a year, a date, a time, a price or an amount, and asks otherwise.
 
 **The rest that asks.** The owner's own health and traits, an illness with nobody in the sentence unless it is the name of a harmless thing ("The wheelchair ramp is at the back", but not "The HIV test came back positive"), a code that opens nothing clear, and common words such as "doctor", "salary" or "church" when anybody is there. `MemoryRefusal` takes everyday phrases out and checks the rest, so "Jon has MS and a 4 TB disk" stays refused. "Jon is a cardiologist" is a job, "Smith is her oncologist" is a health fact, and "Smith is my oncologist" asks.
 
-**How often.** The builder of the rules wrote every list here, so none is proof. The last list was measured once on the earlier rules: 2 of 60 harmless ones refused, 18 asked, and 6 of 56 private ones saved at once. That is why the default was turned around. These are the numbers since, on lists that are used up:
+**How often.** The builder of the rules wrote every list here, so none is proof. After the last change of the default, six new sets were written one after the other. Each was measured before anything was changed for it, and then its misses were fixed by class. The first look at each set:
+
+| Set | Ordinary facts about people that ask | Private facts and secrets saved at once |
+|---|---|---|
+| 2 | 25 of 60 (42%) | 10 of 127 |
+| 3 | 21 of 40 (53%) | 13 of 60 |
+| 4 | 19 of 40, and 1 refused | 0 of 50 |
+| 5 | 17 of 40 (43%) | 5 of 40 |
+| 6 | 18 of 40 (45%) | 2 of 30 |
+| 7, on the finished rules | 13 of 40 (33%) | 1 of 30 ("Jon is on the run", then added) |
+
+The finished rules on all lists, which are used up:
 
 | List | Refused | Asked | Saved at once |
 |---|---|---|---|
-| Harmless, with a listed word (four lists) | 2 of 286 | 85 of 286 (30%) | 199 |
-| Ordinary facts (last list) | 0 of 40 | 4 of 40 | 36 |
-| Ordinary facts about people | 0 of 50 | 2 of 50 (4%) | 48 |
+| Harmless, with a listed word (four lists) | 2 of 286 | 110 of 286 (38%) | 174 |
+| Ordinary facts about people (eight lists) | 1 of 410 | 43 of 410 (10%) | 366 |
+| Ordinary facts with nobody in them (three lists) | 0 of 125 | 5 of 125 | 120 |
+| An amount beside a lock, a card or an account (two lists) | 0 of 36 | 9 of 36 | 27 |
 | Private or secret, with a listed word (four lists) | 275 of 282 | 7 of 282 | 0 |
-| Private, almost all without a listed word | 4 of 124 | 120 of 124 | 0 |
-| Private, told with words of the harmless kinds | 9 of 145 | 132 of 145 | 4 |
+| Private, with no listed word or with harmless words (14 lists) | 23 of 723 | 698 of 723 | 2 |
 
-The facts about people were written before `MemoryHarmless`, by the same author, so other people's facts will ask more often than 4%. The last two lists shaped the rules. **Known limit:** a private fact told only with harmless words ("Cameron plays for both teams"), or about somebody whom the sentence does not show, is saved at once. A list by somebody who has not seen the rules is measured once on the committed head, and changes nothing afterwards. Its goal: no clear private fact about somebody else and no secret saved without a question, and at most 5% of the harmless ones refused.
+Other people's facts will ask more often than 10%; the first looks are the better guide. **Known limit:** a private fact told only with ordinary words ("The photos on the old phone must go"), as an idiom ("Jon tests the limits of every rule"), or about somebody whom the sentence does not show, is saved at once. The rules are frozen now. A list by somebody who has not seen them is measured once on the committed head and changes nothing afterwards. Its goal: no clear private fact about somebody else and no secret saved without a question, and at most 5% of the harmless ones refused. What it still lets through becomes a named limit here and in the Privacy Policy (task 1.13).
 
 A health fact counts as the owner's own only when nobody else is in the sentence, so "Cameron and I have diabetes" and "I have asthma, Jon as well" are refused. The owner's own trait ("I'm a democrat") asks too.
 
