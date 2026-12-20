@@ -986,7 +986,11 @@
             ),
             (
                 "notification-toast-command-undo-failed-policy",
-                { featureToastWindow(CommandController.undoFailedToast("Mail", policy: true, copy: { true })) }
+                {
+                    featureToastWindow(
+                        CommandController.undoFailedToast(
+                            "Mail", policy: true, copy: { true }, openSettings: { true }))
+                }
             ),
             (
                 "notification-toast-command-not-allowed",

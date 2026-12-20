@@ -1055,7 +1055,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 apps: Self.commandApps(wiring),
                 postToast: { [weak self] in self?.notices?.postToast($0) },
                 retireToast: { [weak self] in self?.notices?.retireToast(key: $0) },
-                openTypingGuide: { [weak self] in self?.openTypingGuide() }))
+                openTypingGuide: { [weak self] in self?.openTypingGuide() },
+                openClipboardSettings: { SystemSettingsPane.openPasteFromOtherApps() }))
         #if HALO_APP_STORE
             commands.observe(workspace: NSWorkspace.shared.notificationCenter, distributed: nil)
         #else
