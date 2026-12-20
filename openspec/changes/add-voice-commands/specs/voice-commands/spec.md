@@ -164,7 +164,7 @@ In an app that Halo may control, a command SHALL read the selected text once and
 
 #### Scenario: The clipboard could not be put back
 - **WHEN** the clipboard privacy setting changes, or the pasteboard refuses the copy, before Halo puts the clipboard back after Replace or Undo
-- **THEN** the toast says "Your clipboard wasn't restored."
+- **THEN** the toast says "Your clipboard couldn't be put back."
 - **AND** after Undo, Halo clears the original from the clipboard while the clipboard still holds Halo's write
 
 #### Scenario: App not allowed
@@ -180,8 +180,18 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** a toast says "Select the text you want to change, then try again."
 
 #### Scenario: The original goes
-- **WHEN** the toast that offers Undo or Copy Original closes, another command is given, the app quits, or the Mac locks or sleeps
-- **THEN** Halo keeps the original text nowhere, and an Undo still in progress stops without writing
+- **WHEN** the toast that offers Undo or Copy Original closes (other than by choosing Undo), another command is given, the app quits, or the Mac locks or sleeps
+- **THEN** Halo keeps the original text nowhere, and an Undo that has not yet sent its paste or typing stops without writing
+- **AND** an Undo whose paste was already sent keeps its full wait before Halo puts the clipboard back
+
+#### Scenario: One writer at a time
+- **WHEN** a dictation, Paste Last Transcript, Replace or Undo is being written into another app, its clipboard restore included, and another of them is ready to write
+- **THEN** the second waits for its turn, in the order they arrived, and reads its target again only then
+- **AND** a dictation that waited is cleaned for the app now in front, and a password field there refuses its words
+
+#### Scenario: Undo and the clipboard setting
+- **WHEN** Undo would paste and the macOS setting does not let Halo read the clipboard
+- **THEN** Halo does not paste, and the toast says why, names the setting and offers Copy Original
 
 ### Requirement: Drafts and questions
 With nothing selected in another app, a command SHALL write a draft from the spoken words alone and insert it at the cursor after Accept. A command that is a question SHALL open Quick Ask with the words filled in and not sent. A menu item SHALL open the same panel for a typed command.
