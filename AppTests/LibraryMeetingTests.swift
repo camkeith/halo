@@ -319,7 +319,7 @@ import Testing
         context.store = reader
         let page = MeetingPageModel(id: id, context: context)
         let stale = Task { await page.refresh() }
-        try #require(await until { await reader.waiting })
+        try #require(await until { await reader.waiting == 1 })
         await page.refresh()
         #expect(page.input?.title == "Current")
         await reader.finish()
@@ -327,29 +327,60 @@ import Testing
         #expect(page.input?.title == "Current")
     }
 
+    /// The other order: a read that a newer one overtook ends first and changes nothing, and the newer one still
+    /// brings the new meeting. Whoever waited for the first sees the old page until then.
+    @Test func anOvertakenReadLeavesThePageToTheNewerOne() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meeting(store, title: "Earlier")
+        let earlier = try #require(try await store.meetingPlaybackSnapshot(id: id))
+        _ = try await store.renameMeeting(id: id, title: "Current", at: Date())
+        let current = try #require(try await store.meetingPlaybackSnapshot(id: id))
+        let reader = DelayedMeetingPageStore(earlier: earlier, current: current, holdsCurrent: true)
+        var context = self.context(store)
+        context.store = reader
+        let page = MeetingPageModel(id: id, context: context)
+        let overtaken = Task { await page.refresh() }
+        try #require(await until { await reader.waiting == 1 })
+        let newer = Task { await page.refresh() }
+        try #require(await until { await reader.waiting == 2 })
+        await reader.finish()
+        await overtaken.value
+        #expect(page.input == nil)
+        await reader.finish()
+        await newer.value
+        #expect(page.input?.title == "Current")
+    }
+
+    /// Holds the first read, and with `holdsCurrent` every read, until `finish` ends the oldest one.
     private actor DelayedMeetingPageStore: MeetingPageStore {
         let earlier: MeetingPlaybackSnapshot
         let current: MeetingPlaybackSnapshot
+        private let holdsCurrent: Bool
         private var started = false
-        private var pending: CheckedContinuation<MeetingPlaybackSnapshot, Never>?
-        var waiting: Bool { pending != nil }
+        private var pending: [() -> Void] = []
+        var waiting: Int { pending.count }
 
-        init(earlier: MeetingPlaybackSnapshot, current: MeetingPlaybackSnapshot) {
+        init(earlier: MeetingPlaybackSnapshot, current: MeetingPlaybackSnapshot, holdsCurrent: Bool = false) {
             self.earlier = earlier
             self.current = current
+            self.holdsCurrent = holdsCurrent
         }
 
         func meeting(id: String) async throws -> MeetingRecord? { current.record }
 
         func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot? {
-            guard !started else { return current }
+            let snapshot = started ? current : earlier
+            guard !started || holdsCurrent else { return snapshot }
             started = true
-            return await withCheckedContinuation { pending = $0 }
+            await withCheckedContinuation { held in pending.append { held.resume() } }
+            return snapshot
         }
 
         func finish() {
-            pending?.resume(returning: earlier)
-            pending = nil
+            guard !pending.isEmpty else { return }
+            pending.removeFirst()()
         }
 
         func renameMeeting(id: String, title: String?, at time: Date) async throws -> String? { nil }

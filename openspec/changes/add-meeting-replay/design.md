@@ -171,6 +171,11 @@ After the second audit (2026-12-20):
 - **The view with the page's focus is at least as tall as the window**, so a click under a short transcript also ends an edit of the title.
 - **A clicked citation holds following from the click**, not from its own scroll a moment later, or the page went to the line twice.
 
+After the app suites at 81b199fe9 (2026-12-20):
+
+- **The page does not miss a new transcript.** Two tests did, not the page. Every change in the store makes the page read again, and of two reads that overlap only the one that started last counts. The test's own read was overtaken and ended first, so the test looked too early. The last read always starts after the change, and it fills the page. The tests now wait for the page, and `anOvertakenReadLeavesThePageToTheNewerOne` holds both reads to show this order each time. The page model is unchanged.
+- **Space on a focused SwiftUI button stays a check for a person (task 1.12).** The player's Volume, Back and Forward are SwiftUI buttons without an `NSButton`. They take the focus only when the Mac's own Keyboard navigation setting is on: setting the flag and the default inside the test changes nothing, and a test must not change the Mac's setting. Tests give the focus to a stand-in view instead: Space reaches it, and the page neither plays nor pauses. A Space handler around the whole page fails that test.
+
 Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel event, its `contentInsets` include the player below it, and VoiceOver reads a row as one element with Play from Here and does not see the text view in it. All three are tests. A trackpad and a scroller drag are for task 1.12.
 
 ## As built, slice 2 (2026-12-20)

@@ -6,8 +6,8 @@ import Testing
 @testable import Halo
 @testable import HaloUI
 
-/// The meeting page in the library window, in front (add-meeting-replay D4): what a click beside the words and Space on
-/// a button do.
+/// The meeting page in the library window, in front (add-meeting-replay D4): what a click beside the words does and
+/// where Space goes.
 @MainActor @Suite(.serialized) struct MeetingReplayWindowTests {
     private static func window(_ count: Int, at position: Double? = nil) async throws -> (
         NSWindow, MeetingPlaybackController
@@ -41,9 +41,11 @@ import Testing
         return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
     }
 
-    private static func space(in window: NSWindow) throws {
+    /// From the app down, as a pressed key comes.
+    private static func space() throws {
+        let window = try #require(NSApp.keyWindow)
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            window.sendEvent(
+            NSApp.sendEvent(
                 try #require(
                     NSEvent.keyEvent(
                         with: type, location: .zero, modifierFlags: [], timestamp: 0,
@@ -74,21 +76,23 @@ import Testing
         #expect(await eventually { title.currentEditor() == nil })
     }
 
-    /// With Keyboard navigation on, every AppKit button of the page and its player keeps its own Space.
-    @Test func spaceOnAFocusedButtonDoesNotPlay() async throws {
-        let method = try #require(
-            class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.isFullKeyboardAccessEnabled)))
-        let isOn: @convention(block) (NSObject) -> Bool = { _ in true }
-        let was = method_setImplementation(method, imp_implementationWithBlock(isOn))
-        defer { method_setImplementation(method, was) }
+    /// Space goes to the focused control, and nothing in the window also plays or pauses. A view stands in for Volume and
+    /// the other buttons: they are SwiftUI's, which take the focus only with the Mac's own Keyboard navigation setting
+    /// (task 1.12).
+    @Test func spaceOnAFocusedControlDoesNotPlay() async throws {
+        final class Control: NSView {
+            var keys = ""
+            override var acceptsFirstResponder: Bool { true }
+            override func keyDown(with event: NSEvent) { keys += event.characters ?? "" }
+        }
         let (window, playback) = try await Self.window(60, at: 5)
         defer { window.close() }
-        let buttons = Self.all(NSButton.self, in: window.contentView).filter {
-            $0.accessibilityLabel() == "Volume" || $0.title == "Volume"
-        }
-        let button = try #require(buttons.first)
-        #expect(window.makeFirstResponder(button))
-        try Self.space(in: window)
+        try #require(playback.isPlaying)
+        let control = Control(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        try #require(window.contentView).addSubview(control)
+        #expect(window.makeFirstResponder(control))
+        try Self.space()
+        #expect(await eventually { control.keys == " " })
         try await Task.sleep(for: .milliseconds(200))
         #expect(playback.isPlaying)
     }

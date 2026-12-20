@@ -235,6 +235,31 @@ extension MeetingReplayReaderTests {
         #expect(!reader.isFollowing)
     }
 
+    /// A jump that never reaches its line is given up after its tries: the next move is the person's.
+    @Test func aJumpThatNeverArrivesIsGivenUp() async throws {
+        let clock = Clock()
+        let (reader, _) = Self.playing([Self.line("a", 0, 1_000), Self.line("b", 2_000, 60_000)], clock: clock)
+        let column = Column()
+        reader.register(column.add("We ship", 20), lineID: "a")
+        reader.advance(to: 0.5)
+        await Self.nextTurn()
+        #expect(reader.target == nil)
+        // "b" has no view on the page, which moves nowhere for it.
+        for _ in 0..<MeetingReplayReader.targetTries {
+            clock.now += 1
+            reader.advance(to: 3)
+            await Self.nextTurn()
+            #expect(!reader.scroll(to: try #require(reader.target)))
+        }
+        #expect(reader.target?.serial == MeetingReplayReader.targetTries)
+        clock.now += 1
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 100))
+        #expect(reader.isFollowing, "the last try can still arrive")
+        reader.advance(to: 3)
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 200))
+        #expect(!reader.isFollowing)
+    }
+
     /// Jump to Playing moves also when the line used up its scrolls, and a line that came into view has them back.
     @Test func aLineGetsItsScrollsBack() async {
         let clock = Clock()

@@ -172,7 +172,9 @@ import Testing
         try await call.temporary.store.insertLiveSegments(
             meetingID: call.id, track: .me,
             segments: [MeetingSegmentDraft(startMs: 0, endMs: 700, text: "Good mourning")], onSpeakers: false)
-        await call.page.refresh()
+        // The page reads again by itself, and a read of the test's own can end before that one.
+        func shows(_ text: String) -> Bool { call.page.input?.segments.contains { $0.text == text } == true }
+        try #require(await eventually { shows("Good mourning") })
         let input = try #require(call.page.input)
         #expect(Set(input.shownSegments.map(\.text)) == ["Good morning", "Hello", "Past the end"])
         let hidden = try #require(input.segments.first { $0.text == "Good mourning" })
@@ -206,9 +208,9 @@ import Testing
         let old = try #require(call.shown.first)
         #expect(reader.line(old) != nil)
         try await Recorded.commit([Self.final(0, 800, "Good mourning")], id: call.id, store: call.temporary.store)
-        await call.page.refresh()
+        // The page reads again by itself, and a read of the test's own can end before that one.
+        try #require(await eventually { call.shown.first.map { $0 != old } == true })
         let new = try #require(call.shown.first)
-        #expect(new != old)
         #expect(reader.line(old) == nil && reader.line(new) != nil)
         call.playback.invalidate([call.id])
         #expect(reader.line(new) == nil && !reader.isAvailable)
@@ -573,6 +575,9 @@ import Testing
         let input = Self.input(200)
         let playback = MeetingPlaybackController.fixture(input, at: 5)
         let host = NSHostingView(rootView: MeetingReplayBar(playback: playback).frame(width: width))
+        // The first picture draws the waveform, which then settles.
+        _ = host.snapshot()
+        try await Task.sleep(for: .milliseconds(300))
         host.layoutSubtreeIfNeeded()
         let before = host.fittingSize
         let image = try #require(host.snapshot())

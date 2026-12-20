@@ -511,6 +511,36 @@ extension MeetingReplayReaderTests {
         #expect(page.toggles == 1)
     }
 
+    /// A control in the player that has the focus gets its own Space. No real button can show it here: SwiftUI's take the
+    /// focus only with the Mac's own Keyboard navigation setting, and AppKit's answer no key in a window off screen.
+    @Test func spaceGoesToTheFocusedControl() async throws {
+        final class Control: NSView {
+            var keys = ""
+            override var acceptsFirstResponder: Bool { true }
+            override func keyDown(with event: NSEvent) { keys += event.characters ?? "" }
+        }
+        struct Beside: NSViewRepresentable {
+            let control: Control
+            func makeNSView(context: Context) -> Control { control }
+            func updateNSView(_ view: Control, context: Context) {}
+        }
+        let segments = Self.call(3)
+        let page = try Page(segments)
+        defer { page.window.close() }
+        let control = Control()
+        page.host.rootView = AnyView(
+            MeetingView(state: Self.state(segments), actions: MeetingViewActions(), replay: page.reader)
+                .safeAreaInset(edge: .bottom, spacing: 0) { Beside(control: control).frame(height: 90) })
+        #expect(try await Self.settle(page.host) { control.window === page.window })
+        try await page.play(for: 0.2)
+        try page.window.click(NSPoint(x: 790, y: 300))
+        page.window.space()
+        #expect(page.toggles == 1 && control.keys.isEmpty)
+        #expect(page.window.makeFirstResponder(control))
+        page.window.space()
+        #expect(page.toggles == 1 && control.keys == " ")
+    }
+
     @Test func aSpaceTypedInTheTitleOrASummaryLineIsTyped() async throws {
         let summary = MeetingSummaryViewState(
             content: .init(
