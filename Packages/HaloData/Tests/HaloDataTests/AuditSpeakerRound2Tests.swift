@@ -51,7 +51,8 @@ import Testing
             let token = memoryToken()
             let (call, speakers) = try await namedCall(store, name: "Jon \(token)")
             let memory = try await store.save(
-                "Harbor opens in May", from: .taken(MemoryItem(.meeting, id: call, blockID: try await block(store, startingAt: 0))))
+                "Harbor opens in May",
+                from: .taken(MemoryItem(.meeting, id: call, blockID: try await block(store, startingAt: 0))))
             let hits = try await store.withDatabase { db in
                 try Int.fetchOne(
                     db,
@@ -79,7 +80,8 @@ import Testing
             let token = memoryToken()
             let (call, speakers) = try await namedCall(store, name: "Jon \(token)")
             let memory = try await store.save(
-                "Harbor opens in May", from: .taken(MemoryItem(.meeting, id: call, blockID: try await block(store, startingAt: 0))))
+                "Harbor opens in May",
+                from: .taken(MemoryItem(.meeting, id: call, blockID: try await block(store, startingAt: 0))))
             let question = try await store.memoryForgetQuestion(id: memory)
             try await store.forgetMemory(question, eraseDictation: true, removeEarlier: true)
             #expect(try await store.memories().isEmpty)
@@ -99,10 +101,13 @@ import Testing
         try await withAskStore { store, fixture in
             let token = memoryToken()
             let (call, speakers) = try await namedCall(store, name: "Jon \(token)")
-            try await store.nameMeetingSpeakers(meetingID: call, names: [speakers[0]: "Jon \(token) Rivera"], at: askEpoch)
+            try await store.nameMeetingSpeakers(
+                meetingID: call, names: [speakers[0]: "Jon \(token) Rivera"], at: askEpoch)
             try await store.save(
-                "Harbor opens in May", from: .taken(MemoryItem(.meeting, id: call, blockID: try await block(store, startingAt: 0))))
-            let line = try #require(try await store.meetingSegments(id: call).first { $0.text == "Harbor opens in May" })
+                "Harbor opens in May",
+                from: .taken(MemoryItem(.meeting, id: call, blockID: try await block(store, startingAt: 0))))
+            let line = try #require(
+                try await store.meetingSegments(id: call).first { $0.text == "Harbor opens in May" })
             try await store.redactMeetingSegment(meetingID: call, segmentID: line.id)
             #expect(try await store.memories().isEmpty)
             #expect(try await store.meetingSpeakers(id: call).map(\.id) == [speakers[1]])

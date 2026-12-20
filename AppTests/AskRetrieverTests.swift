@@ -174,7 +174,9 @@ import Testing
         // Once the call audio has speakers, the renamed label could stand for just one of them: "Others", as the page.
         try await store.replaceSegments(
             meetingID: id, track: .others,
-            with: [.init(startMs: 2_000, endMs: 5_000, text: "We decided the pricing stays at ten dollars.", speaker: 0)],
+            with: [
+                .init(startMs: 2_000, endMs: 5_000, text: "We decided the pricing stays at ten dollars.", speaker: 0)
+            ],
             engine: "parakeetUltra", ms: 1)
         let separated = try await AskRetriever(store: store).retrieve(
             "what did we decide about pricing", scope: AskScope(shipped: AskSession.shippedKinds()), now: now,

@@ -139,7 +139,8 @@ import Testing
         }
         // Small mu is not drawn as m, so the Greek word stays a name: a letter folds only in the case it looks Latin in.
         for name in [
-            "Мария", "Μαρία", "Mel", "Meg", "Others team", "Speaker Jon", "Speaker", "Jon (Me)", "قمر", "\u{03BC}\u{03B5}",
+            "Мария", "Μαρία", "Mel", "Meg", "Others team", "Speaker Jon", "Speaker", "Jon (Me)", "قمر",
+            "\u{03BC}\u{03B5}",
             "\u{2764}\u{FE0F} Ana", "\u{1820}\u{180B}\u{1821}",
         ] {
             #expect(MeetingSpeakerNames.storedName(name) == name, "\(name.unicodeScalars.map(\.value))")

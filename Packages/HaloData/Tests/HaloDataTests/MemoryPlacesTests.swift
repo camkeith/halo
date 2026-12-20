@@ -131,7 +131,8 @@ import Testing
             let words = "Jon leads \(token)"
             let id = try await store.save(words, from: .typed(typed(words)))
             let call = try await finishedMeeting(
-                store, at: askEpoch, seconds: 4, state: .processing, audioExpiresAt: askEpoch.addingTimeInterval(86_400))
+                store, at: askEpoch, seconds: 4, state: .processing, audioExpiresAt: askEpoch.addingTimeInterval(86_400)
+            )
             try await store.replaceSegments(
                 meetingID: call, track: .others,
                 with: [
