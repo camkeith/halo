@@ -142,6 +142,7 @@ import Testing
         var holdInserts = false
         var held: [CheckedContinuation<Void, Never>] = []
         let originals: CommandOriginal.Count
+        let gate: InsertionGate
 
         init(_ steps: [FakeModelService.Step], value: String = message, selected: String = selected) throws {
             let service = FakeModelService(steps)
@@ -171,6 +172,8 @@ import Testing
                     sleep: { _ in try Task.checkCancellation() }))
             let originals = CommandOriginal.Count()
             self.originals = originals
+            let gate = InsertionGate()
+            self.gate = gate
             let box = Box()
             var apps = AppCommandTarget.Access.live(
                 accessibility: ax,
@@ -184,7 +187,7 @@ import Testing
                     return outcome
                 },
                 typingAllowed: { _ in box.rig?.allowed ?? false },
-                dictationBusy: { box.rig.map { $0.busy || $0.busyWhile?() == true } ?? false },
+                dictationBusy: { box.rig.map { $0.busy || $0.busyWhile?() == true } ?? false }, gate: gate,
                 frontmost: { box.rig?.front }, ownWindow: OwnWindowText(pid: 1) { nil })
             apps.sleep = { _ in await Task.yield() }
             controller = CommandController(
@@ -588,13 +591,19 @@ import Testing
     // MARK: Where the panel opens
 
     @Test func theAnchorFlipsAXBoundsAndFallsBackAboveTheBar() {
+        let screens = [CGRect(x: 0, y: 0, width: 1_440, height: 1_000)]
         let flipped = AppCommandTarget.anchor(
             bounds: CGRect(x: 100, y: 200, width: 50, height: 20), mainHeight: 1_000,
-            visibleFrame: CGRect(x: 0, y: 0, width: 1_440, height: 900))
+            visibleFrame: CGRect(x: 0, y: 0, width: 1_440, height: 900), screens: screens)
         #expect(flipped == CGRect(x: 100, y: 780, width: 50, height: 20))
         let screen = CGRect(x: 0, y: 40, width: 1_440, height: 860)
-        for bounds in [nil, CGRect.zero] {
-            let fallback = AppCommandTarget.anchor(bounds: bounds, mainHeight: 1_000, visibleFrame: screen)
+        // None, empty, huge or on no screen: above the bar.
+        for bounds in [
+            nil, CGRect.zero, CGRect(x: 1e300, y: 1e300, width: 10, height: 10),
+            CGRect(x: -5_000, y: 200, width: 50, height: 20), CGRect(x: 100, y: 1e12, width: 50, height: 20),
+        ] {
+            let fallback = AppCommandTarget.anchor(
+                bounds: bounds, mainHeight: 1_000, visibleFrame: screen, screens: screens)
             #expect(fallback.midX == screen.midX && fallback.minY == screen.minY + AppCommandTarget.barClearance)
         }
     }
@@ -761,6 +770,32 @@ extension AppCommandTests {
         for continuation in rig.held { continuation.resume() }
         await rig.controller.settle()
         #expect(rig.inserts == [Self.rewritten])
+    }
+
+    /// Replace and Undo hold the dictation's insertion gate while they write, and only then (audit note 1, the
+    /// dictation side): a dictation finished meanwhile waits for them.
+    @Test func replaceAndUndoHoldTheGateWhileTheyWrite() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        #expect(!rig.gate.isHeld)
+        rig.holdInserts = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.gate.isHeld)
+        for continuation in rig.held { continuation.resume() }
+        rig.held = []
+        await rig.controller.settle()
+        #expect(!rig.gate.isHeld)
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1 && rig.gate.isHeld)
+        rig.holdInserts = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        #expect(!rig.gate.isHeld)
+        #expect(rig.inserts == [Self.rewritten, Self.selected])
     }
 
     /// The same for Undo: a dictation written while Undo selects Halo's text again is waited for, and Undo goes on

@@ -394,7 +394,9 @@ import SwiftUI
                     original, at: location, apps, isWanted: { self?.generation == generation })
             {
                 // The clipboard is only borrowed: the original never stays on it (audit B3).
+                apps.gate?.hold()
                 outcome = await apps.insert(original.text, fresh, true)
+                apps.gate?.release()
             }
             guard let self, self.generation == generation else { return }
             if case .inserted? = outcome {

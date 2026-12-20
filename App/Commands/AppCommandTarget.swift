@@ -31,6 +31,9 @@ import Synchronization
         }
         /// A dictation is being written now: the inserter and the clipboard are its.
         var dictationBusy: @MainActor () -> Bool = { false }
+        /// Held while Replace or Undo writes, so a dictation finished meanwhile waits for it (shared with
+        /// `DictationController.insertionGate`).
+        var gate: InsertionGate?
         /// The selection's AX bounds, or nil, as an anchor in AppKit coordinates.
         var anchor: @MainActor (CGRect?) -> CGRect = { AppCommandTarget.anchor(bounds: $0) }
         var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
@@ -106,7 +109,10 @@ import Synchronization
             guard isWanted() else { return .dropped }
             fresh = checked
         } while access.dictationBusy()
-        switch await access.insert(text, fresh, false) {
+        access.gate?.hold()
+        let inserted = await access.insert(text, fresh, false)
+        access.gate?.release()
+        switch inserted {
         case .inserted(.verified): return .replaced(undoAt: proof.range?.lowerBound, verified: true)
         case .inserted(.unverified): return .replaced(undoAt: nil, verified: false)
         case .failed(.copiedInstead): return .copiedInstead
@@ -135,11 +141,11 @@ import Synchronization
     }
 
     /// AX bounds are global from the top left of the main display, AppKit's from its bottom left. Without usable
-    /// bounds (none, empty, or with an edge that is not finite: another app's answer is untrusted) the panel opens
-    /// above the bar, at the bottom middle of the screen in use.
+    /// bounds (none, empty, with an edge that is not finite, or on no screen: another app's answer is untrusted) the
+    /// panel opens above the bar, at the bottom middle of the screen in use.
     static func anchor(
         bounds: CGRect?, mainHeight: CGFloat? = NSScreen.screens.first?.frame.maxY,
-        visibleFrame: CGRect? = NSScreen.main?.visibleFrame
+        visibleFrame: CGRect? = NSScreen.main?.visibleFrame, screens: [CGRect] = NSScreen.screens.map(\.frame)
     ) -> CGRect {
         if let bounds, let mainHeight, mainHeight.isFinite, AXScreenRect.isUsable(bounds),
             !(bounds.origin == .zero && bounds.size == .zero)
@@ -147,7 +153,7 @@ import Synchronization
             let flipped = CGRect(
                 x: bounds.minX, y: mainHeight - bounds.maxY, width: max(bounds.width, 1),
                 height: max(bounds.height, 1))
-            if AXScreenRect.isUsable(flipped) { return flipped }
+            if AXScreenRect.isUsable(flipped), screens.contains(where: { $0.intersects(flipped) }) { return flipped }
         }
         let screen = visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         return CGRect(
@@ -167,6 +173,7 @@ extension AppCommandTarget.Access {
         insert: @escaping @MainActor (String, InsertionTarget, Bool) async -> DictationOutcome,
         typingAllowed: @escaping @MainActor (FrontmostApp) -> Bool,
         dictationBusy: @escaping @MainActor () -> Bool,
+        gate: InsertionGate? = nil,
         frontmost: @escaping @MainActor () -> FrontmostApp? = { FrontmostApp.current() },
         ownWindow: OwnWindowText = .live
     ) -> Self {
@@ -188,6 +195,7 @@ extension AppCommandTarget.Access {
         }
         access.insert = insert
         access.dictationBusy = dictationBusy
+        access.gate = gate
         return access
     }
 }
