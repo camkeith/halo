@@ -90,6 +90,35 @@ import Testing
         #expect(Sheet.storedName("Speaker") == "Speaker")
     }
 
+    @Test func hostileFieldsStoreOneVisibleLine() {
+        for text in [
+            "\u{200B}", "\u{200B}\u{2060}\u{FEFF}", "\u{202E}\u{202C}", "\t\n\r", "M\u{200B}e", "Speaker\u{00A0}2",
+            "Speaker\n2", "\u{0000}", "\u{200D}", " \u{200C}\u{200D} ",
+        ] {
+            #expect(Sheet.storedName(text) == nil, "\(text.unicodeScalars.map { $0.value })")
+        }
+        #expect(Sheet.storedName("Jon\nfrom\r\n  Berlin") == "Jon from Berlin")
+        #expect(Sheet.storedName("Cam\u{200B}eron\u{202E}") == "Cameron")
+        #expect(Sheet.storedName("Jon\u{0007}") == "Jon")
+        #expect(Sheet.storedName("José") == "José")
+        #expect(Sheet.storedName("\u{0645}\u{06CC}\u{200C}\u{0631}") == "\u{0645}\u{06CC}\u{200C}\u{0631}")
+        #expect(Sheet.storedName("👩🏽‍💻 Cameron") == "👩🏽‍💻 Cameron")
+        #expect(Sheet.storedName("Jon <script>alert(1)</script>") == "Jon <script>alert(1)</script>")
+        #expect(
+            Sheet.storedName("Robert'); DROP TABLE meeting_speaker;--") == "Robert'); DROP TABLE meeting_speaker;--")
+        let long = String(repeating: "Jon ", count: 2_000)
+        #expect(Sheet.storedName(long) == String(long.dropLast()))
+    }
+
+    @Test func aNameThatOnlyLooksChangedSendsNothing() {
+        let sheet = Sheet.make(
+            input(speakers: [
+                Speaker(id: "a", track: .others, ordinal: 1, name: "Jon"), Speaker(id: "b", track: .others, ordinal: 2),
+            ]))
+        #expect(sheet.changes(["a": "Jon\u{200B}", "b": "\u{200B}", "z": "Cameron"]).isEmpty)
+        #expect(sheet.changes(["a": "\u{FEFF}"]) == ["a": String?.none])
+    }
+
     @Test func saveSendsOnlyTheChangedNames() {
         let sheet = Sheet.make(
             input(speakers: [

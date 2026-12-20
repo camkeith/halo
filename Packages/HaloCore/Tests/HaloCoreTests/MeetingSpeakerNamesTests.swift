@@ -99,6 +99,26 @@ import Testing
         #expect(label("b", speakers, track: .me, inPerson: true).text == "Me")
     }
 
+    @Test func selfJoinsLassoLoopsAndLongChainsStayBounded() {
+        let odd = [
+            Speaker(id: "a", track: .others, ordinal: 1, mergedInto: "a"),
+            Speaker(id: "b", track: .others, ordinal: 2, mergedInto: "c"),
+            Speaker(id: "c", track: .others, ordinal: 3, mergedInto: "d"),
+            Speaker(id: "d", track: .others, ordinal: 4, mergedInto: "c"),
+        ]
+        #expect(label("a", odd) == .init(text: "Speaker 1", speakerID: "a"))
+        #expect(MeetingSpeakerNames.resolve("b", in: odd)?.id == "b")
+        #expect(MeetingSpeakerNames.listed(odd, track: .others).map(\.ordinal) == [1, 2, 3, 4])
+        let chain = (0..<500).map { index in
+            Speaker(
+                id: "s\(index)", track: .others, ordinal: index + 1, name: index == 499 ? "Cameron" : nil,
+                mergedInto: index == 499 ? nil : "s\(index + 1)")
+        }
+        #expect(label("s0", chain) == .init(text: "Cameron", speakerID: "s499"))
+        #expect(MeetingSpeakerNames.listed(chain, track: .others).map(\.id) == ["s499"])
+        #expect(label("s0", []) == .init(text: "Others", speakerID: nil))
+    }
+
     @Test func hostileNamesPassThroughAsText() {
         let name = "Jon\u{202E} <b>\n"
         let speakers = [Speaker(id: "a", track: .others, ordinal: 1, name: name)]

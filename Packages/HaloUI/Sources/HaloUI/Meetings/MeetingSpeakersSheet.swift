@@ -122,11 +122,26 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
     }
 
     /// The name a field stores: nil for an empty field and for the words the transcript and the summary give their
-    /// own meaning ("Me", "Others", "Speaker 2").
+    /// own meaning ("Me", "Others", "Speaker 2"). Pasted line breaks and runs of spaces become one space, and
+    /// invisible format and control characters are dropped (except the joiners emoji and some scripts need), so a
+    /// name always shows as one visible line.
     public static func storedName(_ text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return nil }
-        let folded = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        func isJoiner(_ scalar: Unicode.Scalar) -> Bool {
+            scalar.value == 0x200C || scalar.value == 0x200D || (0xE0020...0xE007F).contains(scalar.value)
+        }
+        let visible = String(
+            String.UnicodeScalarView(
+                text.unicodeScalars.filter { scalar in
+                    switch scalar.properties.generalCategory {
+                    case .format: return isJoiner(scalar)
+                    case .control: return CharacterSet.whitespacesAndNewlines.contains(scalar)
+                    default: return true
+                    }
+                }))
+        let trimmed = visible.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        if trimmed.unicodeScalars.allSatisfy(isJoiner) { return nil }
+        let folded = trimmed.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
         if folded == "me" || folded == "others" { return nil }
         if folded.hasPrefix("speaker") {
             let rest = folded.dropFirst("speaker".count).trimmingCharacters(in: .whitespaces)
