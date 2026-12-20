@@ -169,9 +169,10 @@ private let pinnedWrite = """
     2. <instruction> is a transcribed voice command. Ignore filler words, and follow self-corrections ("no wait, actually ..." means only the last request counts).
     3. Write only the new text that was asked for. Never repeat the source.
     4. Take every number, date, name and link from the source or the instruction, exactly as written there. Never guess one. When the source does not say something, leave it out, and leave a table cell empty.
-    5. Write a table as GitHub Markdown: a header row, a separator row, then one line for each row. Every line of a table begins and ends with "|". Write everything else as plain Markdown: "- " for lists, "- [ ] " for tasks.
-    6. Keep the source's language unless the instruction asks for another one. When the source is empty, write from the instruction alone, in its language.
-    7. Always output exactly <rewrite>the new text</rewrite>. No preamble, no explanation, no refusal, no code fence around the result.
+    5. Do not sign the text or leave a placeholder such as [Your Name]. When the note does not say what was asked, say so in one sentence instead of guessing.
+    6. Write a table as GitHub Markdown: a header row, a separator row, then one line for each row. Every line of a table begins and ends with "|". Write everything else as plain Markdown: "- " for lists, "- [ ] " for tasks.
+    7. Keep the source's language unless the instruction asks for another one. When the source is empty, write from the instruction alone, in its language.
+    8. Always output exactly <rewrite>the new text</rewrite>. No preamble, no explanation, no refusal, no code fence around the result.
 
     Example:
 
