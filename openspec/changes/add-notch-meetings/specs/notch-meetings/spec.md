@@ -58,7 +58,7 @@ A dictation during a meeting SHALL take the wings, and the meeting's dot SHALL s
 - **THEN** the first frame shows the dictation's mark with the gold meeting dot beside it
 
 ### Requirement: The meeting's surface is steady
-While a meeting is open, its surface SHALL change only when the meeting starts, pauses, resumes or stops, a dictation starts or ends, "Show Halo in" changes, or the notch becomes available or unavailable.
+While a meeting is open, its surface SHALL change only when the meeting starts, pauses, resumes or stops, a dictation ends, "Show Halo in" changes, or the notch becomes available or unavailable.
 
 #### Scenario: Pointer visits another display
 - **WHEN** "Show Halo in" is Automatic and the pointer moves to an external display during a meeting

@@ -11,7 +11,7 @@ Paths are relative to the repository root. Line numbers are from commit 3b5e97e4
 | `MeetingBarState`, `RecordingDot`, `MeetingNotice` | `Packages/HaloUI/Sources/HaloUI/FloatingBar/MeetingBar.swift`, `FloatingBarView.swift` | The same state, labels, dot colors and words at the notch |
 | `FloatingBarReducer.meeting(_:_:reduceMotion:)` | `FloatingBarModel.swift` | The leading wing's mark model |
 | `MeetingCoordinator` (`activity`, `elapsedMilliseconds`, `level`, `offer`, `toggle`, `pause`, `resume`, `stop`, `perform`) | `App/Meetings/MeetingCoordinator.swift` | The only source of meeting state |
-| `StatusItemController.Actions` (`recordMeeting`, `toggleMeetingPause`, `openMeeting`, `recordOffer`) | `App/StatusItemController.swift` | Every dial control runs these |
+| `StatusItemController.Actions` (`recordMeeting`, `toggleMeetingPause`, `openMeeting`, `recordOffer` for the status menu; `startMeeting`, `stopMeeting`, `pauseMeeting`, `resumeMeeting`, `recordOfferedCall` added for the dial) | `App/StatusItemController.swift` | Every dial control runs these |
 | Tokens `wingMeeting` (72), `wingBadge` (24) | `Design/System/tokens.json` | Wing widths; no new size token |
 | `TimerFormat.meeting` (`h:mm:ss`) | HaloUI | The timer |
 | `NoticeCenter.FeatureToast`, `postToast`, `retireToast` | `App/Notices/NoticeCenter.swift` | The offer and summary toasts |
@@ -109,7 +109,7 @@ The status item carries the timer in every row. In full screen the menu bar show
 
 ### D7. The surface holds during a meeting
 
-With "Show Halo in: Automatic" the surface follows the pointer's display, and `push()` picks it again on every change. A meeting would jump between notch and bar for an hour. While a meeting is open the surface is chosen again only when: the meeting starts, pauses, resumes or stops; a dictation starts or ends; "Show Halo in" changes; or the notch becomes available or unavailable (lid, mirroring, display).
+With "Show Halo in: Automatic" the surface follows the pointer's display, and `push()` picks it again on every change. A meeting would jump between notch and bar for an hour. While a meeting is open the surface is chosen again only when: the meeting starts, pauses, resumes or stops; a dictation ends; "Show Halo in" changes; or the notch becomes available or unavailable (lid, mirroring, display).
 
 Opening the lid makes the notch available, so a meeting on the bar returns to the notch at once when the pointer is on the built-in display, and at the next boundary otherwise.
 
@@ -144,7 +144,7 @@ All eight slots of the rest dial can be full. Paste as Spoken gives up slot 4 an
 
 **`always-on` planned to share this slot** with Paste as Spoken (its design D13, `DialCatalog` index 3). Record Meeting keeps it, because a meeting is started more often than always-on is switched. Always-on's controls go in More; its plan says so too.
 
-Slot 4 is Record Meeting (`record.circle`, the recorded chord). While a call is offered its label is "Record Zoom call" and it runs `recordOffer`. It is absent until the library opens. A first recording still opens the consent window, because the control runs `MeetingCoordinator.toggle()`.
+Slot 4 is Record Meeting (`record.circle`, the recorded chord). While a call is offered its label is "Record Zoom call" and it runs `recordOffer(pid:appName:)`, which records only that call. It is absent until the library opens. A first recording still opens the consent window, because the control runs `MeetingCoordinator.start(source:)`, which asks first. (Audit B1 to B3: the dial's meeting controls are one-way; see Risks.)
 
 ### D10. The call offer is a toast
 
@@ -210,7 +210,7 @@ Table `meeting_mark`: `id`, `meeting_id` (cascade), `at_ms`, `created_at`. No la
 - **[The settled dot covers a menu title]** At most 30 pt, and clicks pass through. Checked on a real Mac (1.12), with a known next step (D2).
 - **[A person misses that recording runs]** The status item shows the timer for the whole meeting, and the full form stays when that item is hidden (D2).
 - **[Surface hold leaves the meeting on the wrong display]** It moves at the next boundary in D7. Pressing pause is enough.
-- **[Controls swap under a pinned dial]** A meeting that starts or stops, or a call offer that comes or goes, while the dial is open changes what a slot does. The focus ring returns to the first control when a meeting opens or closes, and the four meeting actions run only when the committed dial shows them and 300 ms have passed since the swap, for a click or a Return alike, so a late Stop never starts a meeting and a late "Record Zoom call" never records. The guard is scoped to those four actions. Any other swap under a pinned dial keeps today's behavior: the click gate holds clicks for 300 ms, but a Return in that window still runs whatever the ring now shows (Start dictation after a meeting stops, for example). Extending the Return guard to every swap would touch the existing first-frame, interaction and presenting timing tests, so it is left for a change that owns the pinned dial.
+- **[Controls swap under a pinned dial]** A meeting that starts or stops, a pause or resume, or a call offer that comes, goes or changes, while the dial is open changes what a slot does. Each meeting control does one thing: `.startMeeting` (Record meeting), `.stopMeeting` (Stop recording), `.pauseMeeting`, `.resumeMeeting`, `.openMeeting` and `.recordOffer(pid:appName:)`, which records only while that process and app are still the call offered. The coordinator ignores each one in the wrong state, so a second click or a stale Return repeats the person's choice and never undoes it, and Stop never starts a meeting even while the coordinator's activity lags its state (a sleep stop). Every such change also changes the slot's action, so `swapsControls` arms the 300 ms guard: clicks wait it out (the click gate), and Return waits it out for every control, not only the meeting's (`dialKey(.activate)`), so a Return meant for Stop never starts a dictation. The ring returns to the first control when a meeting opens or closes, and Stop closes the dial. The bar's Pause is one-way the same way. The status menu's Record or Stop Recording Meeting and Option-Command-R still toggle; a menu is built when it opens, so it has no double-click window, but the sleep-stop lag applies there as before this change.
 - **[The captions card is visible in a shared screen]** macOS lets screen sharing capture Halo's panels. Settings and the Privacy Policy say so, and Hide While Presenting hides the card.
 - **[Other plans edit the same files]** `always-on`, `meeting-calendar`, `command-mode` and `speakers` touch the dial, the status menu or the meeting page. Merge slice 1 and 2 before them where possible. `always-on` gave up slot 4 (D9).
 
