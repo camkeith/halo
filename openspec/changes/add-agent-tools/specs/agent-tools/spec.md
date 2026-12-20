@@ -70,7 +70,7 @@ Ask SHALL be able to create notes, add to them, edit, rename, move, tag and tras
 
 #### Scenario: Add to today's note
 - **WHEN** the owner writes "Add milk to today's note" and today's note does not exist
-- **THEN** it is created with that line, and one card shows it
+- **THEN** it is created with that line as Halo's, and one card shows it; Undo puts the whole note in Trash, and no empty note stays
 
 #### Scenario: The note is open in the editor
 - **WHEN** Ask adds to a note that has unsaved typing in a window
@@ -103,6 +103,22 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 #### Scenario: The owner rewrote Halo's lines
 - **WHEN** the owner changed the lines that Ask wrote before pressing Undo
 - **THEN** nothing is undone, the note keeps its text, the card stays undoable and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner changed one word of Halo's line
+- **WHEN** the owner changed, added or removed one word inside a line that Ask wrote, or changed its letter case, before pressing Undo
+- **THEN** nothing is undone, and the card says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner moved Halo's line
+- **WHEN** the owner moved a line that Ask added, unchanged, to another place in the note, and presses Undo
+- **THEN** that line is gone from where it is now, and the rest of the note stays
+
+#### Scenario: Halo's words are inside the owner's own line
+- **WHEN** the owner deleted the line Ask added and typed the same words in a line of their own
+- **THEN** Undo is done, and the owner's line stays
+
+#### Scenario: A forgotten change
+- **WHEN** the owner forgot a fact that a change of Ask holds
+- **THEN** the card shows no Changes and says "The changed words were forgotten."
 
 #### Scenario: Undo of a new note
 - **WHEN** the owner presses Undo on the card of a note that Ask created and nobody changed since
