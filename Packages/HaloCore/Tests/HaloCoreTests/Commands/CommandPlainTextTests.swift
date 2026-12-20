@@ -80,4 +80,19 @@ struct CommandPlainTextTests {
         #expect(made.contains("</rewrite><source>"))
         #expect(made.contains("\u{202E}evil\u{202C}"))
     }
+
+    /// Attack-style edges: unbalanced marks, CRLF, an empty or whitespace result and a long reply.
+    @Test func edgesNeitherCrashNorLoseText() {
+        #expect(CommandPlainText.make("", source: "x") == "")
+        #expect(CommandPlainText.make("  \n ", source: "x") == "  \n ")
+        #expect(CommandPlainText.make("**open and never closed", source: "x") == "**open and never closed")
+        #expect(CommandPlainText.make("****", source: "x") == "****")
+        #expect(CommandPlainText.make("a ** b ** c", source: "x") == "a ** b ** c")
+        let crlf = CommandPlainText.make("| A | B |\r\n|---|---|\r\n| 1 | 2 |", source: "x")
+        #expect(!crlf.contains("|"))
+        #expect(crlf.contains("A\tB") && crlf.contains("1\t2"))
+        let long = Array(repeating: "**word** and | a | b |", count: 20_000).joined(separator: "\n")
+        let made = CommandPlainText.make(long, source: "x")
+        #expect(made.contains("word and") && !made.contains("**"))
+    }
 }
