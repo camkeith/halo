@@ -18,9 +18,12 @@ import Testing
     }
 
     /// Waits for the background pass, within the timing budget.
+    /// Waits for the background pass through its idle signal. Its 2 s budget is a performance claim, checked with
+    /// `HALO_PERF_TESTS=1` on an idle Mac; a parallel run under load checks only that the pass ends (round 2, note 7).
     private func settle(_ styler: SourceStyler) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + timingBudget(.seconds(2))
+        let measured = ProcessInfo.processInfo.environment["HALO_PERF_TESTS"] == "1"
+        let deadline = clock.now + (measured ? timingBudget(.seconds(2)) : waitLimit(.seconds(30)))
         await styler.waitUntilIdle()
         #expect(clock.now <= deadline, "the background pass took longer than its budget")
     }
