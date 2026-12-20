@@ -134,6 +134,10 @@ import Testing
         override func bool(forKey key: String) -> Bool { planted[key] as? Bool ?? super.bool(forKey: key) }
         override func integer(forKey key: String) -> Int { planted[key] as? Int ?? super.integer(forKey: key) }
         override func string(forKey key: String) -> String? { planted[key] as? String ?? super.string(forKey: key) }
+        override func value(forKey key: String) -> Any? { planted[key] ?? super.value(forKey: key) }
+        override func dictionaryRepresentation() -> [String: Any] {
+            super.dictionaryRepresentation().merging(planted) { _, planted in planted }
+        }
     }
 
     /// D5: a launch argument (`-alwaysOn.isOn YES -alwaysOn.consentVersion 1`) lands in the argument domain, which
@@ -148,7 +152,9 @@ import Testing
             AlwaysOnSettings.Key.audioRetention: AlwaysOnAudioRetention.sevenDays.rawValue,
         ]
         let defaults = try #require(ArgumentDefaults(suiteName: suite.name, planted: planted))
-        #expect(defaults.bool(forKey: AlwaysOnSettings.Key.isOn), "the planted keys answer every typed getter")
+        #expect(defaults.bool(forKey: AlwaysOnSettings.Key.isOn), "the planted keys answer every getter")
+        #expect(defaults.value(forKey: AlwaysOnSettings.Key.isOn) as? Bool == true)
+        #expect(defaults.dictionaryRepresentation()[AlwaysOnSettings.Key.isOn] as? Bool == true)
         let settings = AlwaysOnSettings(defaults: defaults, domain: suite.name)
         #expect(!settings.isOn)
         #expect(settings.needsConsent)
