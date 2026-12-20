@@ -376,7 +376,12 @@ import Synchronization
             let id: String
             if let noteID {
                 id = noteID
+            } else if let today = try await store.dailyNoteID(for: days.dateKey(now())) {
+                id = today
+            } else if let created = try await createAgentDailyNote(text, under: heading, label: label, step: step) {
+                return created
             } else {
+                // Another write made today's note meanwhile.
                 id = try await resolveDailyNote(for: now(), interactive: false).id
             }
             _ = try await held([id]) {
@@ -404,6 +409,36 @@ import Synchronization
             }
             notesChanged()
             return id
+        }
+    }
+
+    /// Ask's addition to today's note when there is none (add-agent-tools D7): the daily note is created inside the
+    /// step, as Ask's, holding only Ask's line, so it is recorded as Ask's and Undo takes it to Trash whole. The daily
+    /// template is left out: its text would be the owner's words in a note Ask wrote. Nil when today's note was made
+    /// meanwhile, so the caller adds to it.
+    private func createAgentDailyNote(
+        _ text: String, under heading: String?, label: TaintLabel, step: AskStepWrite
+    ) async throws -> String? {
+        let day = now()
+        let key = days.dateKey(day)
+        let base = days.title(day, format: settings.effectiveDailyTitleFormat)
+        let addition = try AgentNoteText.adding(text, to: "", under: heading)
+        let runs = [TaintRun(start: addition.added.lowerBound, end: addition.added.upperBound, label: label)]
+        var number = 1
+        while true {
+            let title = number == 1 ? base : "\(base) \(number)"
+            do {
+                let id = try await LocalStore.recordingStep(step) {
+                    try await store.createNote(
+                        title: title, body: addition.body, runs: runs, dailyDate: key, author: .agent, at: now())
+                }
+                notesChanged()
+                return id
+            } catch StoreError.titleTaken {
+                number += 1
+            } catch StoreError.dailyNoteExists {
+                return nil
+            }
         }
     }
 

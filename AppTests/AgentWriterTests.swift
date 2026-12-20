@@ -120,6 +120,26 @@ import Testing
 
     // MARK: Support
 
+    /// "today" with no daily note: Ask creates it inside the step, as Ask's, with only its line, and Undo takes it to
+    /// Trash whole, so no empty note stays (add-agent-tools D7, audit round 2 B2).
+    @Test func addToTodayWithNoDailyNoteCreatesItAsAsksAndUndoTrashesIt() async throws {
+        let rig = try await NotesRig()
+        defer { rig.files.remove() }
+        let reply = try await runningReply(rig)
+        var run = AgentRun(passages: [])
+        let outcome = await writer(rig).write(
+            .addToNote, try arguments(.addToNote, ["item": "today", "text": "Buy milk"]), replyID: reply, run: &run)
+        _ = try outcome.result.get()
+        let card = try #require(try await rig.store.askChanges(replyID: reply).first)
+        let note = try #require(card.step.itemID)
+        let record = try #require(try await rig.store.noteRecord(id: note))
+        #expect(record.dailyDate != nil && record.body == "Buy milk")
+        #expect(try await rig.store.noteTaintRuns(id: note).map(\.label) == [.mixed])
+        let results = try await rig.coordinator.undoStep(try #require(outcome.stepID), notes: [note])
+        #expect(results.map(\.state) == [.undone])
+        #expect(try await rig.store.noteRecord(id: note)?.isTrashed == true)
+    }
+
     /// The app's write closure reads Let Ask change your library at each write: turned off between two calls of one
     /// turn, the second is refused and the library keeps only the first change.
     @Test func changesTurnedOffBetweenTwoWritesRefuseTheSecond() async throws {
