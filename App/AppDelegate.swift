@@ -1075,18 +1075,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return AppCommandTarget.Access()
         #else
             let inserter = wiring.inserter
-            let controller = wiring.controller
-            // Replace and Undo hold it while they write; a dictation finished meanwhile waits for them.
-            let gate = InsertionGate()
-            controller.insertionGate = gate
             return .live(
                 accessibility: wiring.accessibility,
-                insert: { text, target, borrow in
-                    let result = await inserter.insert(text, into: target, returnsClipboard: borrow)
-                    return .init(outcome: result.outcome, clipboardNotRestored: result.clipboardNotRestored)
+                insert: { text, target, borrow, proceed in
+                    // Its own task: retiring the command stops the write through `proceed` until the chord, and no
+                    // cancel reaches the waits after it (round 2).
+                    let result = await Task { @MainActor in
+                        await inserter.insert(text, into: target, proceed: proceed, returnsClipboard: borrow)
+                    }.value
+                    return .init(
+                        outcome: result.outcome, restore: result.restore,
+                        clipboardNotRestored: result.clipboardNotRestored)
                 },
                 typingAllowed: { DictationWiring.typingAllowed($0) },
-                dictationBusy: { AppCommandTarget.dictationBusy(controller.state) }, gate: gate)
+                // Replace, Undo, dictation and Paste Last are jobs on the inserter's one queue (round 2).
+                queue: inserter.queue)
         #endif
     }
 
