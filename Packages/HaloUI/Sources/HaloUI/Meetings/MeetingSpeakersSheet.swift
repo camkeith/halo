@@ -182,6 +182,7 @@ public struct MeetingSpeakersSheet: View {
     /// The reason each refused field was not saved, until its text changes.
     @State private var problems: [String: String] = [:]
     @FocusState private var focused: String?
+    @Environment(\.colorSchemeContrast) private var contrast
 
     /// `typed` puts that text in the focused row's field as if Save had refused it (snapshot fixtures).
     public init(
@@ -217,8 +218,24 @@ public struct MeetingSpeakersSheet: View {
         }
         .frame(width: 380)
         .padding(HaloTokens.Spacing.xl2)
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: .all)
+        .overlay { edge }
         .onAppear { focused = focus ?? firstEditable }
+    }
+
+    /// DESIGN.md `sheet`: a raised `surface` fill and a 1pt hairline inside the sheet's own edge (`border` under
+    /// Increase Contrast), so the sheet does not read as text over a page of the same ground. The stroke is 2pt on the
+    /// window's concentric edge, and the window clips its outer half.
+    private var edge: some View {
+        ConcentricRectangle()
+            .stroke(Self.edgeColor(contrast).color, lineWidth: 2)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    static func edgeColor(_ contrast: ColorSchemeContrast) -> ColorToken {
+        contrast == .increased ? HaloTokens.Color.border : HaloTokens.Color.rule
     }
 
     private var firstEditable: String? {

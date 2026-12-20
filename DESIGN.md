@@ -444,6 +444,10 @@ components:
     rounded: "{rounded.xl}"
     height: 64px
     width: 216px
+  sheet:
+    backgroundColor: "{colors.surface}"
+    borderColor: "{colors.rule}"
+    increaseContrastBorderColor: "{colors.border}"
   island-ask-ring:
     color: "{colors.ink-2}"
     countColor: "{colors.ink-2}"
@@ -639,6 +643,8 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 **Tint rule.** System glass stays untinted. Halo's own glass (the bar) carries the stone tint at 92 percent so the ground under gold is known, and the mark sits in an opaque well.
 
 **Reduce Transparency.** System glass becomes opaque by itself. The bar becomes a solid bar-tint plate with a 1pt rule stroke, same shape, same layout. In the live bar's non-key, clear `NSPanel`, SwiftUI glass adapts to the windows behind it instead of carrying its tint (a light bar over a dark window measured 2.60:1 for its label, issue #118), so the panel uses `NSVisualEffectView(material: .hudWindow, blendingMode: .behindWindow, state: .active)` behind the same SwiftUI content with the stone tint layered on top as a plain fill (`FloatingBarView(hostMaterial: true)`). Test both paths over a white document, a black terminal, a mid-grey photo and full-screen video, with Reduce Transparency and Increase Contrast each on and off.
+
+**Sheets are raised.** A sheet of rows and fields over a page (the meeting's Speakers sheet) is opaque `surface`, one step above the page's `ground`, with a 1pt `rule` hairline inside the sheet's own edge (`border` under Increase Contrast), drawn on the window's concentric shape (`sheet`). A `ground` sheet over a dark page has no edge and reads as text floating over the page.
 
 **Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. The Ask composer casts none: its fill alone separates it from the page. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
 

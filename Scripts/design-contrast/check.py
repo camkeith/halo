@@ -850,6 +850,12 @@ COMPONENT_USES = {
         "backgroundColor": ("text-fill", "surface"),
         "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
     },
+    # A sheet over a page (the Speakers sheet): raised fill, a decorative hairline, and the Increase Contrast edge
+    # measured against the sheet and the page around it.
+    "sheet": {
+        "backgroundColor": ("text-fill", "surface"), "borderColor": ("decorative", "rule"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "ground"),
+    },
     "island-ask-ring": {"color": ("nontext", "ink-2", "island-hull"), "countColor": ("text", "ink-2", "island-hull")},
     # The notch membrane's Increase Contrast lower edge (add-notch-membrane M11), measured in the darkHC slot.
     "island-membrane-edge": {"color": ("nontext", "border", "island-hull")},
@@ -889,6 +895,7 @@ FILL_TEXT = {
     "preview-card": ("ink", "ink-2", "ink-3"),
     "preview-card-hover": ("ink", "ink-2", "ink-3"),
     "cite-card": ("ink", "ink-3", "gold-ink"),
+    "sheet": ("ink", "ink-2", "ink-3", "warning"),
     "graph-time-strip": ("ink", "ink-2", "ink-3"),
 }
 COVERAGE_ALIASES = {"strata-band-a": "ground"}

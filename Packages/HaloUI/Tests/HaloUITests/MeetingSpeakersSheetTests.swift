@@ -148,6 +148,12 @@ import Testing
         #expect(Sheet(content: .tellApart, audioKept: true).problems(["a": "Me"]).isEmpty)
     }
 
+    /// DESIGN.md `sheet`: the hairline is `rule`, and `border` under Increase Contrast.
+    @Test func theSheetEdgeFollowsIncreaseContrast() {
+        #expect(MeetingSpeakersSheet.edgeColor(.standard) == HaloTokens.Color.rule)
+        #expect(MeetingSpeakersSheet.edgeColor(.increased) == HaloTokens.Color.border)
+    }
+
     @Test func hostileFieldsStoreOneVisibleLine() {
         for text in [
             "\u{200B}", "\u{200B}\u{2060}\u{FEFF}", "\u{202E}\u{202C}", "\t\n\r", "M\u{200B}e", "Speaker\u{00A0}2",
