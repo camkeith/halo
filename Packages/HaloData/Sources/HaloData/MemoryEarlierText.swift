@@ -173,7 +173,7 @@ struct MemoryEarlierText {
             if mentions.isSaid(in: hidden) {
                 add(.meeting, line, form) { $0.lines.append(id) }
             }
-            if text != written {
+            if text != written, written != MemoryEraser.forgotten {
                 old.append(written)
                 if mentions.isSaid(in: written) {
                     add(.meeting, line, isShown ? .halo : form) { $0.originals.append(id) }
@@ -266,10 +266,11 @@ struct MemoryEarlierText {
         for column in ["before_value", "after_value"] {
             try forgetValues(db, earlier.flatMap(\.edits).filter { $0.column == column }.map(\.id), [column])
         }
+        // A mark and not the owner's words, which would read as Halo's from then on and go with Halo's in a later Forget.
         let originals = earlier.flatMap(\.originals)
         try db.execute(
-            sql: "UPDATE meeting_summary_line SET machine_text = text WHERE id IN (\(listed))",
-            arguments: [try MemoryEraser.list(originals)])
+            sql: "UPDATE meeting_summary_line SET machine_text = ? WHERE id IN (\(listed))",
+            arguments: [MemoryEraser.forgotten, try MemoryEraser.list(originals)])
         let lines: StatementArguments = [try MemoryEraser.list(earlier.flatMap(\.lines))]
         let summaries = try String.fetchAll(
             db, sql: "SELECT DISTINCT summary_id FROM meeting_summary_line WHERE id IN (\(listed))", arguments: lines)

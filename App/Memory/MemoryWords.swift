@@ -127,28 +127,30 @@ nonisolated struct MemoryWords {
             "\(all.prefix(1).uppercased())\(all.dropFirst()), with everything else in \(isOne ? "it" : "them")\(pictures)."
     }
 
-    /// "The 2 whole messages where you said it, with every edit, in every copy of their chats." Nil when none goes.
+    /// "The 2 whole messages where you said it, with every edit, in every copy of their chats." A title can also
+    /// go when every message went with an earlier Forget. Nil when nothing goes.
     static func messages(_ messages: MemoryForgetQuestion.Messages, isAll: Bool) -> String? {
-        guard messages.count > 0 else { return nil }
         let isOne = messages.count == 1
-        var said = [
-            "The \(isOne ? "whole message" : "\(messages.count.formatted()) whole messages") where you said "
-                + "\(isAll ? "these" : "it")\(messages.haveEdits ? ", with every edit" : ""), in every copy of "
-                + "\(isOne ? "the chat" : "their chats")."
-        ]
+        var said: [String] = []
+        if messages.count > 0 {
+            said.append(
+                "The \(isOne ? "whole message" : "\(messages.count.formatted()) whole messages") where you said "
+                    + "\(isAll ? "these" : "it")\(messages.haveEdits ? ", with every edit" : ""), in every copy of "
+                    + "\(isOne ? "the chat" : "their chats").")
+        }
         if messages.retitledChats > 0 {
             said.append(
                 messages.retitledChats == 1
-                    ? "A chat title made from \(isAll ? "them" : "it") becomes a date."
-                    : "\(messages.retitledChats.formatted()) chat titles made from \(isAll ? "them" : "it") become dates."
+                    ? "A chat title that says \(isAll ? "one of them" : "it") becomes a date."
+                    : "\(messages.retitledChats.formatted()) chat titles that say \(isAll ? "one of them" : "it") become dates."
             )
         }
         if messages.chatsWithOldTitles > 0 {
             said.append(
-                "The old titles of \(messages.chatsWithOldTitles == 1 ? "that chat" : "\(messages.chatsWithOldTitles.formatted()) chats") go too."
+                "The old titles of \(messages.chatsWithOldTitles == 1 ? (said.isEmpty ? "1 chat" : "that chat") : "\(messages.chatsWithOldTitles.formatted()) chats") go too."
             )
         }
-        return said.joined(separator: " ")
+        return said.isEmpty ? nil : said.joined(separator: " ")
     }
 
     /// "2 old lines that Halo wrote, and its first sentence of 1 line you changed, in the summary of 1 call."

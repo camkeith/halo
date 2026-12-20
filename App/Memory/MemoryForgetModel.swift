@@ -173,7 +173,9 @@ final class MemoryForgetModel {
             let pasted = question.files.count(where: \.isPasted)
             let (title, detail) = MemoryWords.files(
                 question.files.count - pasted, pasted: pasted,
-                in: isAll || question.messages.count > 1 ? "those messages" : "that message",
+                in: question.messages.count == 0
+                    ? "already forgotten messages"
+                    : isAll || question.messages.count > 1 ? "those messages" : "that message",
                 areOnlyHere: question.filesAreOnlyHere)
             boxes.append(
                 .init(

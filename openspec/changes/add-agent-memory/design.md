@@ -325,7 +325,7 @@ Forget asks once and cannot be undone. The question holds everything that will h
 
 > **Forget "Jon leads the Harbor project"?**
 > **Goes now**
-> The 2 whole messages where you said it, with every edit, in every copy of their chats. 2 chat titles made from it become dates.
+> The 2 whole messages where you said it, with every edit, in every copy of their chats. 2 chat titles that say it become dates.
 > 4 answers will be cleared.
 > 2 earlier versions of this memory. **Show**
 > **You can also delete**
@@ -407,7 +407,7 @@ A new view that keeps such words must listen too. A listener runs only while its
 | | What it is | What Forget does |
 |---|---|---|
 | The owner's | earlier versions of a note, also of the note the fact came from; what a dictation said before it was transcribed again; old titles of notes, calls and chats; every old wording of a summary line that the owner ever changed | The box starts **unticked**. It counts what goes, says that the rest of it goes too, names the versions that have a name, and counts the pictures and files that only those versions show |
-| Halo's | a line that only Halo wrote, in an earlier summary or removed, dismissed or replaced; Halo's own first sentence of a line that still shows, since only the Undo back to it goes and none of the owner's words | The box starts **ticked** |
+| Halo's | a line that only Halo wrote, in an earlier summary or removed, dismissed or replaced; Halo's own first sentence of a line that still shows, since only the Undo back to it goes and none of the owner's words. `[forgotten]` takes its place, so the line still reads as the owner's and a later Forget takes it for theirs | The box starts **ticked** |
 | Close to it | any of these with all the main words near each other, or with the words on both sides of a heading or partly in the title | It is named, with Open, and Forget never removes it |
 
 - Only the exact words count for the first two forms, compared as in the rest of Forget: whatever their case, accents, width, marks and line breaks, and across the pieces in which a version is stored. A heading ends a statement, so words above it and in it only come close.

@@ -146,7 +146,7 @@ import Testing
         #expect(
             question.state.goes.map(\.text) == [
                 "The whole message where you said it, in every copy of the chat. "
-                    + "A chat title made from it becomes a date.",
+                    + "A chat title that says it becomes a date.",
                 "1 answer will be cleared.",
             ])
         let kept = "The dictation you don’t tick. Halo may answer from it."
@@ -228,11 +228,15 @@ import Testing
                 .init(count: count, haveEdits: edits, retitledChats: titles, chatsWithOldTitles: old), isAll: isAll)
         }
         #expect(said(0) == nil)
+        // An earlier Forget took the messages. The titles can still say it.
+        #expect(
+            said(0, titles: 1, old: 1)
+                == "A chat title that says it becomes a date. The old titles of 1 chat go too.")
         #expect(said(1) == "The whole message where you said it, in every copy of the chat.")
         #expect(
             said(2, edits: true, titles: 2, old: 1)
                 == "The 2 whole messages where you said it, with every edit, in every copy of their chats. "
-                + "2 chat titles made from it become dates. The old titles of that chat go too.")
+                + "2 chat titles that say it become dates. The old titles of that chat go too.")
         #expect(said(3, isAll: true) == "The 3 whole messages where you said these, in every copy of their chats.")
         func halo(_ lines: [String], _ originals: [String]) -> String {
             var earlier = MemoryForgetQuestion.Earlier(form: .halo)

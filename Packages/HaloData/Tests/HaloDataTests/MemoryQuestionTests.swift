@@ -35,6 +35,11 @@ import Testing
         var lines: [String: [String]] = [:]
         /// What the items say now.
         var shown: [String: String] = [:]
+        /// The lines on screen that read as the owner's own words.
+        var reworded: Set<String> = []
+        /// Every journal value of a line, by row and column, and Halo's first sentence of each line.
+        var values: [String: String] = [:]
+        var written: [String: String] = [:]
 
         init(_ db: Database) throws {
             for row in try Row.fetchAll(
@@ -76,12 +81,22 @@ import Testing
                 let values = try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT before_value, after_value FROM change_field
+                        SELECT id, before_value, after_value FROM change_field
                         WHERE object_kind = 'summaryLine' AND field_name = 'text' AND object_id = ? ORDER BY id
                         """, arguments: [id]
-                ).flatMap { [$0["before_value"] as String? ?? "", $0["after_value"] as String? ?? ""] }
+                ).flatMap { edit in
+                    ["before_value", "after_value"].map { column in
+                        let value = edit[column] as String? ?? ""
+                        self.values["\(edit["id"] as String).\(column)"] = value
+                        return value
+                    }
+                }
                 lines[id] = [row["text"], row["machine_text"]] + values
-                if row["is_shown"] { shown[id] = row["text"] }
+                written[id] = row["machine_text"]
+                if row["is_shown"] {
+                    shown[id] = row["text"]
+                    if row["text"] as String != row["machine_text"] { reworded.insert(id) }
+                }
             }
             for row in try Row.fetchAll(db, sql: "SELECT id, COALESCE(title, '') || body AS said FROM note") {
                 shown[row["id"]] = row["said"]
@@ -184,12 +199,23 @@ import Testing
         let transcripts = question.alsoIn.filter { $0.earlier?.form == .own && $0.earlier?.hasTranscript == true }
         let emptied = before.dictations.filter { after.dictations[$0.key, default: $0.value] != $0.value }
         #expect(Set(emptied.keys) == (choices.contains(.ownEarlier) ? Set(transcripts.map(\.id)) : []))
-        let changed = before.lines.count { after.lines[$0.key] != $0.value }
-        let own = choices.contains(.ownEarlier) ? places(.own).reduce(0) { $0 + $1.lineCount } : 0
-        let halo = choices.contains(.haloEarlier) ? places(.halo).reduce(0) { $0 + $1.lineCount } : 0
-        // A line can be in both boxes.
-        #expect(changed >= max(own, halo) && changed <= own + halo)
-        #expect(before.lines.count - after.lines.count <= changed)
+        let changed = Set(before.lines.filter { after.lines[$0.key] != $0.value }.keys)
+        let ticked =
+            (choices.contains(.ownEarlier) ? places(.own) : [])
+            + (choices.contains(.haloEarlier) ? places(.halo) : [])
+        #expect(changed == ticked.reduce(into: Set()) { $0.formUnion($1.lines + $1.originals + $1.edits.map(\.line)) })
+        #expect(Set(before.lines.keys).subtracting(after.lines.keys) == Set(ticked.flatMap(\.lines)))
+        // What the box that is not ticked names is still there, unless its whole line went with the other.
+        let removed = Set(ticked.flatMap(\.lines))
+        for place in places(.own) + places(.halo) where !ticked.contains(place) {
+            #expect(place.lines.allSatisfy { after.lines[$0] != nil })
+            #expect(place.originals.allSatisfy { removed.contains($0) || after.written[$0] == before.written[$0] })
+            for edit in place.edits where !removed.contains(edit.line) {
+                let key = "\(edit.id).\(edit.column)"
+                #expect(after.values[key] == before.values[key])
+            }
+        }
+        #expect(after.reworded == before.reworded, "the owner's words never read as Halo's")
 
         // Files, and everything that is on screen.
         let files = before.files.filter { after.files[$0.key] != $0.value }

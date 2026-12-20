@@ -238,6 +238,71 @@ import Testing
         }
     }
 
+    /// The owner's sentence stays the owner's after Halo's first one went, also when a later summary hides it.
+    @Test func aRewrittenLineNeverBecomesHalos() async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let own = "Cameron leads Harbor"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let next = try await store.save(own, from: .typed(typed(own)))
+            let call = try await store.call("It is them")
+            func summarize(_ lines: [String], minute: Double) async throws {
+                let input = try #require(try await store.meetingSummaryInput(id: call))
+                _ = try await store.saveMeetingSummary(
+                    MeetingSummaryDraft(
+                        template: "general", modelID: "test", milliseconds: 1, droppedLines: 0,
+                        lines: lines.map { .init(kind: .decision, text: $0, segmentIDs: input.segments.map(\.id)) }),
+                    for: input, at: askEpoch.addingTimeInterval(minute * 60))
+            }
+            try await summarize([words, "The docks"], minute: 0)
+            let line = try #require(try await store.meetingSummary(meetingID: call)?.lines.first { $0.text == words })
+            _ = try await store.editMeetingSummaryLine(id: line.id, .text(own), at: askEpoch.addingTimeInterval(60))
+
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.startingChoices == [.haloEarlier])
+            try await store.forgetMemory(question, choices: question.startingChoices)
+            let shown = try #require(try await store.meetingSummary(meetingID: call)?.lines.first { $0.id == line.id })
+            #expect(shown.text == own && shown.isReworded)
+
+            try await summarize(["The docks"], minute: 2)
+            let later = try await store.memoryForgetQuestion(id: next)
+            #expect(later.alsoIn.compactMap(\.earlier?.form) == [.own] && later.startingChoices == [])
+            try await store.forgetMemory(later, choices: later.startingChoices)
+            let left = try await store.withDatabase { db in
+                try String.fetchSet(db, sql: "SELECT text FROM meeting_summary_line")
+            }
+            #expect(left.contains(own))
+        }
+    }
+
+    /// Two actions that lost Halo's first sentence have nothing in common because of it: going back to the earlier summary
+    /// hides no suggestion there.
+    @Test func aForgottenSentenceMatchesNothing() async throws {
+        try await withAskStore { store, _ in
+            let call = try await store.call("It is them")
+            var sets: [String?] = []
+            for (minute, text) in ["Order the crane", "Paint the fence"].enumerated() {
+                let input = try #require(try await store.meetingSummaryInput(id: call))
+                let set = try await store.saveMeetingSummary(
+                    MeetingSummaryDraft(
+                        template: "general", modelID: "test", milliseconds: 1, droppedLines: 0,
+                        lines: [.init(kind: .action, text: text, segmentIDs: input.segments.map(\.id))]),
+                    for: input, at: askEpoch.addingTimeInterval(Double(minute) * 60))
+                sets.append(set)
+            }
+            let fence = try #require(try await store.meetingSummary(meetingID: call)?.lines.first)
+            _ = try await store.editMeetingSummaryLine(
+                id: fence.id, .status(.open), at: askEpoch.addingTimeInterval(120))
+            // As a Forget leaves them.
+            try await store.write { db in
+                try db.execute(sql: "UPDATE meeting_summary_line SET machine_text = '[forgotten]'")
+            }
+            _ = try await store.undoChangeSet(id: try #require(sets[1]), at: askEpoch.addingTimeInterval(180))
+            let shown = try await store.meetingSummary(meetingID: call)?.lines.map(\.text) ?? []
+            #expect(Set(shown) == ["Order the crane", "Paint the fence"])
+        }
+    }
+
     /// Only the lines of an old summary that say it go, and not when they only come close.
     @Test func theRestOfAnOldSummaryStays() async throws {
         try await withAskStore { store, _ in
