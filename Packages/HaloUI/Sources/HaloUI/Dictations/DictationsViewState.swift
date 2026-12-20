@@ -1145,6 +1145,8 @@ public struct DictationsActions: Sendable {
     public var requestCorrect: @MainActor @Sendable (String) -> Void
     /// The detail opened the sheet a menu asked for.
     public var correctOpened: @MainActor @Sendable () -> Void
+    /// Dictation id and the selected words, for Memory (add-agent-memory D4). Nil hides Remember….
+    public var remember: (@MainActor @Sendable (String, String) -> Void)?
     /// The transcript player's actions (add-transcript-player D11).
     public var player = TranscriptPlayerActions()
     /// The app's player, read by the player row once per frame while playing.

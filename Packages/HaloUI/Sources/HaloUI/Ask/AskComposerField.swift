@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import SwiftUI
 
 /// Up or Down in the field, for message history (composer spec R2.5).
@@ -74,9 +75,12 @@ public struct AskComposerFieldActions {
         return view.dictationFieldID
     }
 
-    public func insertDictation(_ text: String, into id: UUID) -> Bool {
+    /// `origins` marks the parts of `text`. Without them it is of unknown origin, as for Paste Last Transcript.
+    public func insertDictation(_ text: String, origins: [AskInputSpan] = [], into id: UUID) -> Bool {
         guard dictationFieldID == id, let view = textView, !view.hasMarkedText() else { return false }
-        view.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        view.editing(as: .marked(origins)) {
+            view.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
         return true
     }
 
@@ -86,10 +90,10 @@ public struct AskComposerFieldActions {
     }
 
     /// Replaces the whole text, for history recall and draft restore.
-    public func replace(with text: String, caretAtStart: Bool) {
+    public func replace(with input: AskInput, caretAtStart: Bool) {
         guard let view = textView else { return }
-        view.replaceAll(with: text)
-        let caret = caretAtStart ? 0 : (text as NSString).length
+        view.replaceAll(with: input.text, origins: input.origins)
+        let caret = caretAtStart ? 0 : (input.text as NSString).length
         view.setSelectedRange(NSRange(location: caret, length: 0))
         view.scrollRangeToVisible(view.selectedRange())
     }
@@ -105,6 +109,8 @@ public struct AskComposerFieldActions {
 /// at a time and the caret never lags. Past the line cap it scrolls inside and follows the caret.
 public struct AskComposerField: NSViewRepresentable {
     @Binding var text: String
+    /// Where each part of `text` came from (add-agent-memory D4). The field writes it right after `text`.
+    @Binding var origins: [AskInputSpan]
     var placeholder: String
     var shortPlaceholder: String?
     var maxLines: Int
@@ -118,6 +124,7 @@ public struct AskComposerField: NSViewRepresentable {
 
     public init(
         text: Binding<String>,
+        origins: Binding<[AskInputSpan]> = .constant([]),
         placeholder: String,
         shortPlaceholder: String? = nil,
         maxLines: Int,
@@ -130,6 +137,7 @@ public struct AskComposerField: NSViewRepresentable {
         actions: AskComposerFieldActions
     ) {
         _text = text
+        _origins = origins
         self.placeholder = placeholder
         self.shortPlaceholder = shortPlaceholder
         self.maxLines = maxLines
@@ -143,23 +151,26 @@ public struct AskComposerField: NSViewRepresentable {
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, comparesUTF8Bytes: comparesUTF8Bytes)
+        Coordinator(text: $text, origins: $origins, comparesUTF8Bytes: comparesUTF8Bytes)
     }
 
     public func makeNSView(context: Context) -> AskComposerFieldView {
         let view = AskComposerFieldView()
         view.textView.delegate = context.coordinator
-        view.textView.replaceAll(with: text)
+        view.textView.replaceAll(with: text, origins: origins)
         apply(to: view, context: context)
         return view
     }
 
     public func updateNSView(_ view: AskComposerFieldView, context: Context) {
         context.coordinator.text = $text
+        context.coordinator.origins = $origins
         context.coordinator.comparesUTF8Bytes = comparesUTF8Bytes
         if !context.coordinator.matches(view.textView.string, text) {
-            view.textView.replaceAll(with: text)
+            view.textView.replaceAll(with: text, origins: origins)
             view.textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        } else if view.textView.origins != origins {
+            view.textView.origins = origins
         }
         apply(to: view, context: context)
     }
@@ -184,10 +195,12 @@ public struct AskComposerField: NSViewRepresentable {
 
     @MainActor public final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
+        var origins: Binding<[AskInputSpan]>
         var comparesUTF8Bytes: Bool
 
-        init(text: Binding<String>, comparesUTF8Bytes: Bool) {
+        init(text: Binding<String>, origins: Binding<[AskInputSpan]>, comparesUTF8Bytes: Bool) {
             self.text = text
+            self.origins = origins
             self.comparesUTF8Bytes = comparesUTF8Bytes
         }
 
@@ -198,6 +211,7 @@ public struct AskComposerField: NSViewRepresentable {
         public func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? AskComposerTextView else { return }
             if !matches(text.wrappedValue, view.string) { text.wrappedValue = view.string }
+            if origins.wrappedValue != view.origins { origins.wrappedValue = view.origins }
             view.enclosingFieldView?.textHeightMayHaveChanged()
         }
     }
@@ -274,6 +288,28 @@ public final class AskComposerTextView: NSTextView {
     private(set) var isFocused = false
     let dictationFieldID = UUID()
 
+    /// Where each part of the text came from (add-agent-memory D4). Every change of the text passes
+    /// `textStorage(_:didProcessEditing:)`, and one that nothing here explains has no mark.
+    fileprivate(set) var origins: [AskInputSpan] = []
+    private var source = Source.unknown
+    /// A key press without Command or Control is being handled.
+    var isTyping = false
+    private var previous = ""
+    /// The marks of every state of this draft, by the text's hash, for Undo and Redo. One text that had two has the
+    /// lower ones.
+    private var states: [Int: [AskInputSpan]] = [:]
+
+    enum Source {
+        case unknown, outside
+        /// The characters a key press puts in. Anything else that changes with them is unknown.
+        case typed(String)
+        case marked([AskInputSpan])
+        /// A correction of the text it replaces, except for these words, which the correction brings from elsewhere.
+        case correction(except: [String] = [])
+        /// The whole text of a new draft.
+        case draft([AskInputSpan])
+    }
+
     var enclosingFieldView: AskComposerFieldView? {
         var view = superview
         while let current = view {
@@ -310,6 +346,7 @@ public final class AskComposerTextView: NSTextView {
         let paragraph = Self.paragraphStyle
         defaultParagraphStyle = paragraph
         typingAttributes = Self.attributes
+        textStorage?.delegate = self
         setAccessibilityLabel("Ask Halo")
         setAccessibilityHelp("Return sends. Shift-Return adds a line.")
     }
@@ -333,11 +370,120 @@ public final class AskComposerTextView: NSTextView {
     }
 
     /// Sets the whole text with the field's attributes, without going through the undo stack.
-    func replaceAll(with text: String) {
-        textStorage?.setAttributedString(NSAttributedString(string: text, attributes: Self.attributes))
+    func replaceAll(with text: String, origins: [AskInputSpan] = []) {
+        editing(as: .draft(origins)) {
+            textStorage?.setAttributedString(NSAttributedString(string: text, attributes: Self.attributes))
+        }
         typingAttributes = Self.attributes
         enclosingFieldView?.textHeightMayHaveChanged()
         needsDisplay = true
+    }
+
+    // MARK: Origins
+
+    func editing(as source: Source, _ change: () -> Void) {
+        let outer = self.source
+        self.source = source
+        defer { self.source = outer }
+        change()
+    }
+
+    /// The marks of what took the place of `old`.
+    private func marks(of new: String, replacing old: Range<Int>) -> [AskInputSpan] {
+        let whole = 0..<new.utf16.count
+        switch source {
+        case .draft(let origins), .marked(let origins): return origins
+        case .outside: return whole.isEmpty ? [] : [AskInputSpan(whole, .outside)]
+        case .correction(let others):
+            return others.contains(where: new.contains) ? [] : origins.lowest(in: old, count: whole.count)
+        case .typed(new) where !whole.isEmpty: return [AskInputSpan(whole, .typed)]
+        case .typed, .unknown:
+            let before = (previous as NSString).substring(with: NSRange(old))
+            // In a text that was set as a whole, AppKit can report the unchanged rest together with the key's character.
+            if case .typed(let key) = source, !key.isEmpty, new.hasPrefix(key) {
+                let count = key.utf16.count
+                let rest = (new as NSString).substring(from: count)
+                if before.hasSuffix(rest) {
+                    let kept = origins.part(old.upperBound - rest.utf16.count..<old.upperBound)
+                    return [AskInputSpan(0..<count, .typed)] + kept.shifted(by: count)
+                }
+            }
+            return Self.isRestyled(before, new) ? origins.lowest(in: old, count: whole.count) : []
+        }
+    }
+
+    /// Curly quotes, long dashes and an accent on the same letter: whatever put them there, the words are the same.
+    private static func isRestyled(_ old: String, _ new: String) -> Bool {
+        func plain(_ text: String) -> String {
+            var text = text.folding(options: .diacriticInsensitive, locale: nil)
+            for (form, plain) in [
+                ("\u{2018}", "'"), ("\u{2019}", "'"), ("\u{201C}", "\""), ("\u{201D}", "\""), ("\u{2014}", "--"),
+                ("\u{2013}", "--"),
+            ] { text = text.replacing(form, with: plain) }
+            return text
+        }
+        return !old.isEmpty && plain(old) == plain(new)
+    }
+
+    fileprivate func textChanged(in range: NSRange, by delta: Int) {
+        let text = string
+        let old = range.location..<range.location + range.length - delta
+        if case .draft = source { states = [:] }
+        if undoManager?.isUndoing == true || undoManager?.isRedoing == true {
+            origins = states[text.hashValue] ?? origins.replacing(old, count: range.length)
+        } else {
+            let new = marks(of: (text as NSString).substring(with: range), replacing: old)
+            origins = origins.replacing(old, count: range.length, with: new)
+            states[text.hashValue] = states[text.hashValue]?.lowered(by: origins) ?? origins
+        }
+        previous = text
+    }
+
+    public override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard case .unknown = source else {
+            super.insertText(string, replacementRange: replacementRange)
+            return
+        }
+        let text = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        // An input method commits what its keys composed, also when a candidate is clicked. Without one, a key press
+        // puts in one character, and a longer text comes from a macro.
+        let source: Source =
+            isTyping && (hasMarkedText() || text.count == 1)
+            ? .typed(text) : hasMarkedText() ? .correction() : .unknown
+        editing(as: source) { super.insertText(string, replacementRange: replacementRange) }
+    }
+
+    public override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let text = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        editing(as: isTyping ? .typed(text) : .unknown) {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        }
+    }
+
+    public override func yank(_ sender: Any?) {
+        editing(as: .marked([])) { super.yank(sender) }
+    }
+
+    /// Paste, drop and Services all read here.
+    public override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        var isRead = false
+        editing(as: .outside) { isRead = super.readSelection(from: board, type: type) }
+        return isRead
+    }
+
+    /// The system's own fixes of quotes, dashes and spelling keep the mark of what they replace. A text replacement
+    /// puts in words from a list, so it has none.
+    public override func handleTextCheckingResults(
+        _ results: [NSTextCheckingResult], forRange range: NSRange, types: NSTextCheckingTypes,
+        options: [NSSpellChecker.OptionKey: Any] = [:], orthography: NSOrthography, wordCount: Int
+    ) {
+        let fixes: NSTextCheckingResult.CheckingType = [.quote, .dash, .spelling, .correction]
+        let others = results.filter { !fixes.contains($0.resultType) }.compactMap(\.replacementString)
+        editing(as: .correction(except: others)) {
+            super.handleTextCheckingResults(
+                results, forRange: range, types: types, options: options, orthography: orthography,
+                wordCount: wordCount)
+        }
     }
 
     // MARK: Layout
@@ -405,6 +551,12 @@ public final class AskComposerTextView: NSTextView {
     }
 
     public override func keyDown(with event: NSEvent) {
+        isTyping = event.modifierFlags.isDisjoint(with: [.command, .control])
+        defer { isTyping = false }
+        handleKey(event)
+    }
+
+    private func handleKey(_ event: NSEvent) {
         // An input method composing text owns every key until it commits (R2.5, composer spec 8.1).
         if hasMarkedText() {
             super.keyDown(with: event)
@@ -557,4 +709,13 @@ public final class AskComposerTextView: NSTextView {
     }
 
     public override func accessibilityPlaceholderValue() -> String? { visiblePlaceholder }
+}
+
+extension AskComposerTextView: @preconcurrency NSTextStorageDelegate {
+    public func textStorage(
+        _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range: NSRange,
+        changeInLength delta: Int
+    ) {
+        if editedMask.contains(.editedCharacters) { textChanged(in: range, by: delta) }
+    }
 }

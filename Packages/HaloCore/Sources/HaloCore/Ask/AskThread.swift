@@ -57,19 +57,22 @@ public struct AskVersion: Codable, Hashable, Sendable, Identifiable {
     /// 1 for the first version of a turn.
     public var ordinal: Int
     public var text: String
+    /// Where the parts of `text` came from (add-agent-memory D4). A part without a mark is of unknown origin.
+    public var origins: [AskInputSpan]
     public var sentAt: Date
     public var lookIn: AskScope
     public var attachments: [AskAttachmentRef]
     public var reply: AskReply?
 
     public init(
-        id: String = UUID().uuidString, turnID: String, ordinal: Int, text: String, sentAt: Date, lookIn: AskScope,
-        attachments: [AskAttachmentRef] = [], reply: AskReply? = nil
+        id: String = UUID().uuidString, turnID: String, ordinal: Int, text: String, origins: [AskInputSpan] = [],
+        sentAt: Date, lookIn: AskScope, attachments: [AskAttachmentRef] = [], reply: AskReply? = nil
     ) {
         self.id = id
         self.turnID = turnID
         self.ordinal = ordinal
         self.text = text
+        self.origins = origins
         self.sentAt = sentAt
         self.lookIn = lookIn
         self.attachments = attachments
@@ -121,10 +124,11 @@ public struct AskThread: Codable, Hashable, Sendable, Identifiable {
 
     /// A new chat with its first message; the title comes from that message.
     public static func start(
-        text: String, attachments: [AskAttachmentRef] = [], lookIn: AskScope, at date: Date
+        text: String, origins: [AskInputSpan] = [], attachments: [AskAttachmentRef] = [], lookIn: AskScope,
+        at date: Date
     ) -> AskThread {
         var thread = AskThread(title: title(from: text, attachments: attachments), createdAt: date)
-        thread.append(text: text, attachments: attachments, lookIn: lookIn, at: date)
+        thread.append(text: text, origins: origins, attachments: attachments, lookIn: lookIn, at: date)
         return thread
     }
 
@@ -161,11 +165,13 @@ public struct AskThread: Codable, Hashable, Sendable, Identifiable {
     /// Sends a new message after the end of the selected path.
     @discardableResult
     public mutating func append(
-        text: String, attachments: [AskAttachmentRef] = [], lookIn: AskScope, at date: Date
+        text: String, origins: [AskInputSpan] = [], attachments: [AskAttachmentRef] = [], lookIn: AskScope,
+        at date: Date
     ) -> AskVersion {
         let turnID = UUID().uuidString
         let version = AskVersion(
-            turnID: turnID, ordinal: 1, text: text, sentAt: date, lookIn: lookIn, attachments: attachments)
+            turnID: turnID, ordinal: 1, text: text, origins: origins, sentAt: date, lookIn: lookIn,
+            attachments: attachments)
         turns.append(
             AskTurn(
                 id: turnID, parentVersionID: selectedPath().last?.id, createdAt: date, versions: [version],
@@ -178,14 +184,15 @@ public struct AskThread: Codable, Hashable, Sendable, Identifiable {
     /// changed or the version is unknown. Turns that followed the edited version stay attached to it.
     @discardableResult
     public mutating func edit(
-        versionID: String, text: String, attachments: [AskAttachmentRef]? = nil, lookIn: AskScope? = nil,
-        at date: Date
+        versionID: String, text: String, origins: [AskInputSpan] = [], attachments: [AskAttachmentRef]? = nil,
+        lookIn: AskScope? = nil, at date: Date
     ) -> AskVersion? {
         guard let source = version(id: versionID) else { return nil }
         let attachments = attachments ?? source.attachments
         let lookIn = lookIn ?? source.lookIn
         if text == source.text, attachments == source.attachments, lookIn == source.lookIn { return nil }
-        return addVersion(to: source.turnID, text: text, attachments: attachments, lookIn: lookIn, at: date)
+        return addVersion(
+            to: source.turnID, text: text, origins: origins, attachments: attachments, lookIn: lookIn, at: date)
     }
 
     /// Retry adds a version with the same text, attachments and Look in, so one counter covers edits and retries.
@@ -193,7 +200,8 @@ public struct AskThread: Codable, Hashable, Sendable, Identifiable {
     public mutating func retry(versionID: String, at date: Date) -> AskVersion? {
         guard let source = version(id: versionID) else { return nil }
         return addVersion(
-            to: source.turnID, text: source.text, attachments: source.attachments, lookIn: source.lookIn, at: date)
+            to: source.turnID, text: source.text, origins: source.origins, attachments: source.attachments,
+            lookIn: source.lookIn, at: date)
     }
 
     /// Shows a version and its own later turns.
@@ -256,12 +264,14 @@ public struct AskThread: Codable, Hashable, Sendable, Identifiable {
     }
 
     private mutating func addVersion(
-        to turnID: String, text: String, attachments: [AskAttachmentRef], lookIn: AskScope, at date: Date
+        to turnID: String, text: String, origins: [AskInputSpan], attachments: [AskAttachmentRef], lookIn: AskScope,
+        at date: Date
     ) -> AskVersion? {
         guard let index = turns.firstIndex(where: { $0.id == turnID }) else { return nil }
         let ordinal = (turns[index].versions.map(\.ordinal).max() ?? 0) + 1
         let version = AskVersion(
-            turnID: turnID, ordinal: ordinal, text: text, sentAt: date, lookIn: lookIn, attachments: attachments)
+            turnID: turnID, ordinal: ordinal, text: text, origins: origins, sentAt: date, lookIn: lookIn,
+            attachments: attachments)
         turns[index].versions.append(version)
         turns[index].selectedVersionID = version.id
         return version

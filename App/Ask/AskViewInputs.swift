@@ -190,6 +190,7 @@ enum AskViewInputs {
                     canAddFiles: canChangeVersion && addEditFiles != nil
                         && (draft.map { $0.attachmentCount < AskAttachmentLimits.perMessage } ?? false),
                     canEdit: canChangeVersion && edit == nil,
+                    canRemember: session.remember != nil && !version.text.allSatisfy(\.isWhitespace),
                     appearance: appearance,
                     cards: AskCardActions(
                         remove: { card in
@@ -222,6 +223,7 @@ enum AskViewInputs {
                         case .send: if let draft { Task { await session.sendEdit(draft.id) } }
                         case .previous: Task { await session.stepVersion(version.id, by: -1) }
                         case .next: Task { await session.stepVersion(version.id, by: 1) }
+                        case .remember: session.remember?(MemoryRequest(version))
                         default: break
                         }
                     })
@@ -248,13 +250,14 @@ enum AskViewInputs {
             let sources = shown.enumerated().map { index, record in
                 source(record, number: citations.cited.isEmpty ? record.number : index + 1, format: format, now: now)
             }
-            let evidence =
+            var evidence =
                 live?.evidenceLine
                 ?? details?.evidence.map {
                     AskPassages.evidenceLine(
                         kinds: $0.kinds.compactMap(AskScope.Kind.init(rawValue:)), passages: $0.passages,
                         items: $0.items, dates: $0.dates, calendar: format.calendar, locale: format.locale)
                 }
+            evidence = preferences(in: details).map { (evidence.map { $0 + " · " } ?? "") + $0 } ?? evidence
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
             let smallerName: String? = session.smallerModel(than: reply?.modelID)?.displayName
@@ -280,7 +283,10 @@ enum AskViewInputs {
                 queueStatus = nil
             }
             let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.displayName) is ready" }
-            let line = status ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
+            let line =
+                status ?? evidence
+                ?? (result == .working
+                    ? "Looking in your library…" : result == .noModel ? "No model was used" : "Worked for")
             let completed = blocks.completed
             let readable =
                 reply?.state.isFinal == true ? session.readAloud.reply(versionID: version.id, blocks: completed) : nil
@@ -295,87 +301,112 @@ enum AskViewInputs {
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
                 readAloudAvailable: readable != nil || reading, reading: reading,
                 ordinal: version.ordinal, count: count,
-                retryAvailable: canRetry && result != .working && result.notice?.recovery == nil
+                retryAvailable: canRetry && result != .working && result != .noModel && result.notice?.recovery == nil
                     && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
                 copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil,
                 canCancelWait: queueStatus != nil && canChangeVersion,
                 webSources: web?.citations.map {
                     .init(title: $0.title, provider: $0.provider, host: $0.url?.host)
                 } ?? [])
+            let memory = session.memoryCard(for: version)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo",
                 accessibilityStatus: pause ?? queueStatus,
                 finished: result != .working
             ) {
-                AskReplyView(
-                    reply: input, appearance: appearance,
-                    recover: { recovery in
-                        switch recovery {
-                        case .retry, .tryAgain: Task { await session.retry(version.id) }
-                        case .useSmaller:
-                            let smaller: ModelSpec.ID? = session.smallerModel(than: reply?.modelID)?.id
-                            if let smaller { Task { await session.retry(version.id, using: smaller) } }
-                        case .openModels: session.openModelsForFailedReply(reply?.modelID)
-                        case .saveReply:
-                            Task { await session.retryReplySave(in: transcript.thread.id, versionID: version.id) }
-                        case .cancelWait:
-                            Task { await session.cancelQueuedReply(in: transcript.thread.id, versionID: version.id) }
-                        default: break
-                        }
-                    },
-                    copy: {
-                        guard let copyPresentationID, session.copyPresentationID == copyPresentationID,
-                            isShowingChat(), !hasWebAnswer || isShowingWeb()
-                        else { return false }
-                        return session.copyReply(
-                            version, in: transcript.thread.id, revealing: transcript.requestedRevealID,
-                            requiresWebAnswer: hasWebAnswer)
-                    },
-                    presentMenu: session.presentReplyMenu,
-                    perform: { action in
-                        switch action {
-                        case .retry: Task { await session.retry(version.id) }
-                        case .readAloud:
-                            if let readable, isShowingChat(), !hasWebAnswer || isShowingWeb() {
-                                session.readReply(
-                                    readable, from: version, in: transcript.thread.id,
-                                    revealing: transcript.requestedRevealID, requiresWebAnswer: hasWebAnswer)
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                    AskReplyView(
+                        reply: input, appearance: appearance,
+                        recover: { recovery in
+                            switch recovery {
+                            case .retry, .tryAgain: Task { await session.retry(version.id) }
+                            case .useSmaller:
+                                let smaller: ModelSpec.ID? = session.smallerModel(than: reply?.modelID)?.id
+                                if let smaller { Task { await session.retry(version.id, using: smaller) } }
+                            case .openModels: session.openModelsForFailedReply(reply?.modelID)
+                            case .saveReply:
+                                Task { await session.retryReplySave(in: transcript.thread.id, versionID: version.id) }
+                            case .cancelWait:
+                                Task {
+                                    await session.cancelQueuedReply(in: transcript.thread.id, versionID: version.id)
+                                }
+                            default: break
                             }
-                        case .stopReading: session.readAloud.stop(versionID: version.id)
-                        case .branch: if input.branchAvailable { branch?(version.id) }
-                        case .trash: moveToTrash?()
-                        default: break
-                        }
-                    },
-                    selectVersion: { delta in
-                        Task { await session.stepVersion(version.id, by: delta) }
-                    },
-                    citation: { number, anchor in
-                        let isCurrent: @MainActor () -> Bool = {
-                            guard isShowingChat(),
-                                session.currentReply(
-                                    version, in: transcript.thread.id, revealing: transcript.requestedRevealID) != nil
+                        },
+                        copy: {
+                            guard let copyPresentationID, session.copyPresentationID == copyPresentationID,
+                                isShowingChat(), !hasWebAnswer || isShowingWeb()
                             else { return false }
-                            if !hasWebAnswer { return true }
-                            return isShowingWeb()
-                                && session.currentWebReply(
-                                    for: version, in: transcript.thread.id,
-                                    revealing: transcript.requestedRevealID) != nil
-                        }
-                        guard isCurrent(), let index = sources.firstIndex(where: { $0.id == number }) else { return }
-                        showCitation?(shown[index], sources[index], reply?.id, anchor, isCurrent)
-                    },
-                    openWebCitation: { index in
-                        guard isShowingChat(), isShowingWeb(), let web, web.citations.indices.contains(index),
-                            let url = web.citations[index].url
-                        else { return }
-                        _ = session.openWebCitation(
-                            index, url: url, from: version, in: transcript.thread.id,
-                            revealing: transcript.requestedRevealID)
-                    })
+                            return session.copyReply(
+                                version, in: transcript.thread.id, revealing: transcript.requestedRevealID,
+                                requiresWebAnswer: hasWebAnswer)
+                        },
+                        presentMenu: session.presentReplyMenu,
+                        perform: { action in
+                            switch action {
+                            case .retry: Task { await session.retry(version.id) }
+                            case .readAloud:
+                                if let readable, isShowingChat(), !hasWebAnswer || isShowingWeb() {
+                                    session.readReply(
+                                        readable, from: version, in: transcript.thread.id,
+                                        revealing: transcript.requestedRevealID, requiresWebAnswer: hasWebAnswer)
+                                }
+                            case .stopReading: session.readAloud.stop(versionID: version.id)
+                            case .branch: if input.branchAvailable { branch?(version.id) }
+                            case .trash: moveToTrash?()
+                            default: break
+                            }
+                        },
+                        selectVersion: { delta in
+                            Task { await session.stepVersion(version.id, by: delta) }
+                        },
+                        citation: { number, anchor in
+                            let isCurrent: @MainActor () -> Bool = {
+                                guard isShowingChat(),
+                                    session.currentReply(
+                                        version, in: transcript.thread.id, revealing: transcript.requestedRevealID)
+                                        != nil
+                                else { return false }
+                                if !hasWebAnswer { return true }
+                                return isShowingWeb()
+                                    && session.currentWebReply(
+                                        for: version, in: transcript.thread.id,
+                                        revealing: transcript.requestedRevealID) != nil
+                            }
+                            guard isCurrent(), let index = sources.firstIndex(where: { $0.id == number }) else {
+                                return
+                            }
+                            showCitation?(shown[index], sources[index], reply?.id, anchor, isCurrent)
+                        },
+                        openWebCitation: { index in
+                            guard isShowingChat(), isShowingWeb(), let web, web.citations.indices.contains(index),
+                                let url = web.citations[index].url
+                            else { return }
+                            _ = session.openWebCitation(
+                                index, url: url, from: version, in: transcript.thread.id,
+                                revealing: transcript.requestedRevealID)
+                        })
+                    if let memory {
+                        AskMemoryCardView(
+                            card: memory, appearance: appearance,
+                            choose: { session.chooseMemoryKind($0, for: version) },
+                            tick: { session.tickAlsoDeleted($0, for: version) },
+                            perform: { action in Task { await session.performMemory(action, for: version) } })
+                    }
+                }
             }
             return [owner, answer]
         }
+    }
+
+    /// What the line under an answer says about how the owner wants answers written.
+    static func preferences(in details: AskReplyDetails?) -> String? {
+        guard let details else { return nil }
+        if details.evidence?.kinds.contains(AskEvidenceRecord.preferencesLeftOut) == true {
+            return "No room for your preferences"
+        }
+        let count = details.preferences
+        return count > 0 ? "Used \(count) \(count == 1 ? "preference" : "preferences")" : nil
     }
 
     static func replyResult(
@@ -385,9 +416,11 @@ enum AskViewInputs {
         let canTryAgain = canRetry || canRetryFailedReply
         return switch reply?.state {
         case .searchOnly: .searchOnly
+        case .stopped where details?.isForgotten == true: .forgotten
         case .stopped where details?.failure == "interrupted":
             .interrupted("Halo quit while this was writing.", recovery: canRetry ? .retry : nil)
         case .stopped: .stopped
+        case .done where reply?.modelID == nil && reply?.text.isEmpty == false: .noModel
         case .done: reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
         case .failed where details?.failure == AskLogLine.FailureReason.serviceQuit.rawValue:
             .failed(
@@ -470,7 +503,8 @@ enum AskViewInputs {
         return AskSourceInput(
             id: number, sourceID: "\(source.number):\(source.itemID)",
             title: source.excerptRemoved ? "This source was deleted." : (source.title ?? kind?.title ?? "Source"),
-            symbol: kind?.section.systemImage ?? "doc.text",
+            symbol: source.kind == "memory"
+                ? LibrarySection.memory.systemImage : kind?.section.systemImage ?? "doc.text",
             time: time,
             excerpt: source.excerpt ?? "")
     }

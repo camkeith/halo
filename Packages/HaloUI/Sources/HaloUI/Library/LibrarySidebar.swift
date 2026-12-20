@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The sidebar (design.md D2): the visible primary sections with no header, then the Library group (Folders and
+/// The sidebar (design.md D2): the visible primary sections with no header, then the Library group (Memory, Folders and
 /// Tags as disclosure trees, Trash), then the footer. Each primary row names its Command-digit in its help tag,
 /// never inside the row (DESIGN.md Sidebar). Counts are ink-2.
 struct LibrarySidebar: View {
@@ -39,6 +39,14 @@ struct LibrarySidebar: View {
             let library = state.registry.visibleSections(in: .library, trashCount: state.trash.count)
             if !library.isEmpty {
                 Section("Library") {
+                    if library.contains(.memory) {
+                        SidebarRow(
+                            title: LibrarySection.memory.title, systemImage: LibrarySection.memory.systemImage,
+                            count: nil
+                        )
+                        .sidebarHover(selected: state.destination == .section(.memory))
+                        .tag(LibraryDestination.section(.memory))
+                    }
                     if library.contains(.folders) { folders }
                     if library.contains(.tags) { tags }
                     if library.contains(.trash), state.showsTrash {
