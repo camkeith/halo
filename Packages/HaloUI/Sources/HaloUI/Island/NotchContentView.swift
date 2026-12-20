@@ -508,6 +508,9 @@ public struct NotchContentView: View {
                     if slot.enabled, let chord = slot.chord {
                         Text(chord).haloTextStyle(HaloTokens.Typography.monoMeta)
                     }
+                    if slot.enabled, let hint = slot.alternateHint {
+                        Text(hint).haloTextStyle(HaloTokens.Typography.caption)
+                    }
                 }
             } else {
                 Text(meta.text)
@@ -632,8 +635,7 @@ public struct NotchContentView: View {
     private func iconButton(_ slot: DialSlot, focused: Bool) -> some View {
         let hovered = state.hoveredControl == slot.id
         return Button {
-            let option = NSEvent.modifierFlags.contains(.option)
-            let action = option ? (slot.alternate ?? slot.action) : slot.action
+            let action = slot.action(option: NSEvent.modifierFlags.contains(.option))
             switch action {
             case .pasteLast, .copyLast, .pasteLastAsSpoken, .copyLastAsSpoken:
                 if case .dial(let dial) = state.body, let session = dial.transcriptSession {

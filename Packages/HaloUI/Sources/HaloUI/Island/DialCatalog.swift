@@ -10,6 +10,12 @@ public enum DialControlID: String, Sendable, CaseIterable {
     case dictations, recent, microphone, more, close, noticeAction, statusFigure
     /// Quick Ask (add-ask): at rest only, while Ask is available.
     case quickAsk
+    /// Record Meeting at rest, Stop recording in the meeting dial (add-notch-meetings D8, D9).
+    case recordMeeting
+    /// Pause or resume the open meeting: the meeting dial's primary (D8).
+    case pauseMeeting
+    /// Open the meeting's page; the one meeting control that brings Halo forward (D8).
+    case openMeeting
 }
 
 /// What a control does when chosen. There is no do-nothing case: an id that cannot act is left out of its slot.
@@ -34,6 +40,12 @@ public enum DialAction: Sendable, Equatable {
     case notice(HaloNotice, presentationID: UUID? = nil)
     /// Swap the status figure's notice in place.
     case showNoticeFigure(HaloNotice)
+    /// Start a meeting, or stop the open one (`MeetingCoordinator.toggle()`, so a first recording asks consent).
+    case toggleMeeting
+    /// Record the call Halo offers ("Record Zoom call").
+    case recordOffer
+    case toggleMeetingPause
+    case openMeeting
 }
 
 /// One filled slot of the controls row: a 28 × 28 icon button (40 × 28 for the graphite primary).
@@ -51,10 +63,13 @@ public struct DialSlot: Sendable, Equatable {
     public var action: DialAction
     /// The Option-click action, if any.
     public var alternate: DialAction?
+    /// What Option-click does, after the label and chord in the hover caption ("Option: as spoken").
+    public var alternateHint: String?
 
     public init(
         id: DialControlID, symbol: String, label: String, chord: String? = nil, enabled: Bool = true,
-        primary: Bool = false, pressed: Bool = false, action: DialAction, alternate: DialAction? = nil
+        primary: Bool = false, pressed: Bool = false, action: DialAction, alternate: DialAction? = nil,
+        alternateHint: String? = nil
     ) {
         self.id = id
         self.symbol = symbol
@@ -65,12 +80,19 @@ public struct DialSlot: Sendable, Equatable {
         self.pressed = pressed
         self.action = action
         self.alternate = alternate
+        self.alternateHint = alternateHint
     }
 
-    /// The hover caption: the label, then the chord when one is bound and the control can act.
+    /// The hover caption: the label, then the chord when one is bound and the control can act, then what Option-click
+    /// does.
     public var caption: String {
-        guard enabled, let chord else { return label }
-        return "\(label) \(chord)"
+        guard enabled else { return label }
+        return [label, chord, alternateHint].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// What a click runs: the alternate with Option held when the slot has one, otherwise its action.
+    public func action(option: Bool) -> DialAction {
+        option ? (alternate ?? action) : action
     }
 }
 
@@ -124,6 +146,9 @@ public struct DialInputs: Sendable, Equatable {
         case capturing(pushToTalk: Bool, paused: Bool)
         case writing
         case notice(HaloNotice)
+        /// A meeting is open and no dictation captures (add-notch-meetings D8); a dictation's layout wins while it
+        /// runs.
+        case meeting(paused: Bool)
     }
 
     public enum Speech: Sendable, Equatable {
@@ -139,10 +164,13 @@ public struct DialInputs: Sendable, Equatable {
         public var pasteLast: String?
         public var copyLast: String?
         public var openDictations: String?
+        /// Record Meeting's recorded chord (Option-Cmd-R by default); the only place the dial reads it.
+        public var recordMeeting: String?
 
         public init(
             dictationKey: String? = "Fn", toggleDictation: String? = nil, pauseDictation: String? = nil,
-            pasteLast: String? = nil, copyLast: String? = nil, openDictations: String? = nil
+            pasteLast: String? = nil, copyLast: String? = nil, openDictations: String? = nil,
+            recordMeeting: String? = nil
         ) {
             self.dictationKey = dictationKey
             self.toggleDictation = toggleDictation
@@ -150,7 +178,15 @@ public struct DialInputs: Sendable, Equatable {
             self.pasteLast = pasteLast
             self.copyLast = copyLast
             self.openDictations = openDictations
+            self.recordMeeting = recordMeeting
         }
+    }
+
+    /// Record Meeting at rest (add-notch-meetings D9): present once the library is open and meetings can start.
+    public struct Record: Sendable, Equatable {
+        /// The call Halo offers to record ("Zoom"); the control then records that call.
+        public var offerAppName: String?
+        public init(offerAppName: String? = nil) { self.offerAppName = offerAppName }
     }
 
     /// Quick Ask's chord while it is registered (add-ask D12); nil inputs leave the slot empty.
@@ -160,6 +196,8 @@ public struct DialInputs: Sendable, Equatable {
     }
 
     public var quickAsk: QuickAsk?
+    /// Nil while meetings are unavailable: slot 4 at rest is then empty or Paste as Spoken's alternate is all.
+    public var record: Record?
     public var layout: Layout
     public var lastDictation: LastDictationInput?
     public var historyOn: Bool
@@ -185,9 +223,11 @@ public struct DialInputs: Sendable, Equatable {
         layout: Layout = .rest, lastDictation: LastDictationInput? = nil, historyOn: Bool = true,
         showRecent: Bool = false, shelfRowCount: Int = 0, hubOpen: Bool = false, speech: Speech = .ready,
         holdToTalk: Bool = true, frontmostApp: String? = nil, microphone: String? = nil,
-        copyConfirmed: Bool = false, chords: Chords = Chords(), now: TimeInterval = 0, quickAsk: QuickAsk? = nil
+        copyConfirmed: Bool = false, chords: Chords = Chords(), now: TimeInterval = 0, quickAsk: QuickAsk? = nil,
+        record: Record? = nil
     ) {
         self.quickAsk = quickAsk
+        self.record = record
         self.layout = layout
         self.lastDictation = lastDictation
         self.historyOn = historyOn
@@ -203,8 +243,12 @@ public struct DialInputs: Sendable, Equatable {
         self.now = now
     }
 
-    /// Recent replaces Dictations in slot 5 only when the hub has a row to show (D15).
-    public var recentAvailable: Bool { historyOn && showRecent && shelfRowCount > 0 }
+    /// Recent replaces Dictations in slot 5 only when the hub has a row to show (D15). Never over a meeting: the
+    /// meeting dial has no Recent, so Show Halo Controls pressed again cannot open the shelf (add-notch-meetings D8).
+    public var recentAvailable: Bool {
+        if case .meeting = layout { return false }
+        return historyOn && showRecent && shelfRowCount > 0
+    }
 }
 
 /// The slot table, labels and menu titles (D12, D13, D14, D21). Pure.
@@ -235,10 +279,11 @@ public enum DialCatalog {
         case .rest:
             row[0] = start(inputs)
             if let last = inputs.lastDictation, last.mayBePasted {
-                row[1] = paste(inputs)
-                row[2] = copy(inputs)
-                if last.cleanedDiffers { row[3] = pasteSpoken(inputs) }
+                // As spoken is the Option-click of Paste and Copy, as in the status menu (add-notch-meetings D9).
+                row[1] = paste(inputs, spoken: last.cleanedDiffers)
+                row[2] = copy(inputs, spoken: last.cleanedDiffers)
             }
+            if let record = inputs.record { row[3] = recordMeeting(record, inputs) }
             row[4] = inputs.recentAvailable ? recent(inputs) : dictations(inputs)
             row[5] = microphone(inputs, capturing: false)
             if let ask = inputs.quickAsk {
@@ -264,6 +309,25 @@ public enum DialCatalog {
             row[5] = microphone(inputs, capturing: true)
             row[6] = DialSlot(
                 id: .cancel, symbol: "xmark", label: "Don't insert", chord: "Esc", action: .cancelKeepingWords)
+            row[7] = more
+        case .meeting(let paused):
+            // Pause is the primary, not Stop: a stray Return in the pinned dial pauses and loses nothing (D8).
+            let state: MeetingBarState = paused ? .paused(elapsed: 0) : .recording(elapsed: 0, level: 0)
+            row[0] = DialSlot(
+                id: .pauseMeeting, symbol: paused ? "play.fill" : "pause.fill", label: state.pauseAccessibilityLabel,
+                primary: true, action: .toggleMeetingPause)
+            row[1] = DialSlot(
+                id: .recordMeeting, symbol: "stop.fill", label: MeetingBarState.stopAccessibilityLabel,
+                chord: inputs.chords.recordMeeting, action: .toggleMeeting)
+            row[2] = DialSlot(id: .openMeeting, symbol: "doc.text", label: "Open meeting", action: .openMeeting)
+            // Slot 4 is Mark Moment and slot 6 live captions, in later slices; they stay empty until then.
+            var start = start(inputs)
+            start.primary = false
+            row[4] = start
+            if let ask = inputs.quickAsk {
+                row[6] = DialSlot(
+                    id: .quickAsk, symbol: "bubble.left", label: "Quick Ask", chord: ask.chord, action: .openQuickAsk)
+            }
             row[7] = more
         case .notice(let notice):
             if let action = notice.action {
@@ -299,13 +363,24 @@ public enum DialCatalog {
         }
     }
 
+    /// The meeting dial's meta row (add-notch-meetings D8).
+    public static func meetingMetaRow(paused: Bool) -> String {
+        paused ? "Recording paused" : "Recording \u{00B7} stays on this Mac"
+    }
+
+    /// The status menu's and the rest dial's title for a call Halo offers to record.
+    public static func recordOfferTitle(appName: String) -> String { "Record \(appName) call" }
+
     /// The meta row for 4 s after Undo AI Edit or Redo AI Edit (D13).
     public static func aiEditConfirmation(undone: Bool) -> String {
         undone ? "Paste and Copy now use your words as spoken" : "Paste and Copy now use Halo's cleanup"
     }
 
-    /// The status menu's title for a parity id (D21), or nil for the exempt chrome ids.
-    public static func menuTitle(_ id: DialControlID, paused: Bool = false, aiEditUndone: Bool = false) -> String? {
+    /// The status menu's title for a parity id (D21), or nil for the exempt chrome ids. `paused` names Resume for
+    /// dictation and meetings alike; `meetingOpen` makes Record Meeting its Stop.
+    public static func menuTitle(
+        _ id: DialControlID, paused: Bool = false, aiEditUndone: Bool = false, meetingOpen: Bool = false
+    ) -> String? {
         switch id {
         case .start: "Start Dictation"
         case .insert: "Insert Now"
@@ -318,6 +393,9 @@ public enum DialCatalog {
         case .dictations: "Open Dictations"
         case .microphone: "Microphone"
         case .quickAsk: "Ask Halo…"
+        case .recordMeeting: meetingOpen ? "Stop Recording Meeting" : "Record Meeting"
+        case .pauseMeeting: paused ? "Resume Meeting" : "Pause Meeting"
+        case .openMeeting: "Open Meeting"
         case .more, .close, .noticeAction, .statusFigure, .recent: nil
         }
     }
@@ -345,24 +423,32 @@ public enum DialCatalog {
             primary: true, action: .startDictation)
     }
 
-    private static func paste(_ inputs: DialInputs) -> DialSlot {
+    /// The hover caption's note on a control whose Option-click uses the words as spoken (D9).
+    public static let spokenHint = "Option: as spoken"
+
+    private static func paste(_ inputs: DialInputs, spoken: Bool) -> DialSlot {
         let label = inputs.frontmostApp.map { "Paste into \($0)" } ?? "Paste last dictation"
         return DialSlot(
-            id: .paste, symbol: "text.insert", label: label, chord: inputs.chords.pasteLast, action: .pasteLast)
+            id: .paste, symbol: "text.insert", label: label, chord: inputs.chords.pasteLast, action: .pasteLast,
+            alternate: spoken ? .pasteLastAsSpoken : nil, alternateHint: spoken ? spokenHint : nil)
     }
 
-    private static func copy(_ inputs: DialInputs) -> DialSlot {
+    private static func copy(_ inputs: DialInputs, spoken: Bool) -> DialSlot {
         DialSlot(
             id: .copy, symbol: inputs.copyConfirmed ? "checkmark" : "doc.on.doc",
             label: inputs.copyConfirmed ? "Copied" : "Copy last dictation", chord: inputs.chords.copyLast,
-            action: .copyLast)
+            action: .copyLast, alternate: spoken ? .copyLastAsSpoken : nil, alternateHint: spoken ? spokenHint : nil)
     }
 
-    private static func pasteSpoken(_ inputs: DialInputs) -> DialSlot {
-        let label = inputs.frontmostApp.map { "Paste as spoken into \($0)" } ?? "Paste last dictation as spoken"
+    /// Slot 4 at rest (D9): Record Meeting with its chord, or "Record Zoom call" while a call is offered.
+    private static func recordMeeting(_ record: DialInputs.Record, _ inputs: DialInputs) -> DialSlot {
+        guard let app = record.offerAppName else {
+            return DialSlot(
+                id: .recordMeeting, symbol: "record.circle", label: "Record meeting",
+                chord: inputs.chords.recordMeeting, action: .toggleMeeting)
+        }
         return DialSlot(
-            id: .pasteSpoken, symbol: "text.quote", label: label, action: .pasteLastAsSpoken,
-            alternate: .copyLastAsSpoken)
+            id: .recordMeeting, symbol: "record.circle", label: recordOfferTitle(appName: app), action: .recordOffer)
     }
 
     private static func dictations(_ inputs: DialInputs) -> DialSlot {
