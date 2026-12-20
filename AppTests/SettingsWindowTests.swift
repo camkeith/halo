@@ -788,6 +788,18 @@ import Testing
         #expect(NSApp.windows.filter { $0.contentViewController is NSTabViewController && $0.isVisible }.count == 1)
     }
 
+    /// Voice commands' switch, and Open Models under it (add-voice-commands D13).
+    @Test func voiceCommandsSwitchesTheSettingAndOpensModels() {
+        let sources = Self.sources(FakeWorld())
+        let controller = SettingsWindowController(sources: sources)
+        controller.show()
+        defer { controller.window?.close() }
+        controller.dictationActions.setCommands(false)
+        #expect(!sources.settings.commands)
+        controller.dictationActions.openModels()
+        #expect(controller.showsTab("Models"))
+    }
+
     /// Show All Shortcuts… in Settings › Dictation opens the Keyboard Shortcuts window in front of Settings
     /// (add-onboarding-shortcuts D12, task 8.3).
     @Test func showAllShortcutsOpensTheKeyboardShortcutsWindow() throws {

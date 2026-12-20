@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stoppingAskReplies = false
     private var quickAsk: QuickAskController?
     private(set) var quickAskShortcut: QuickAskShortcut?
+    /// Voice commands in notes; created with dictation (add-voice-commands).
+    private var commands: CommandController?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
@@ -183,7 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Test-host evidence reads the actual startup objects, not the environment guard.
         var liveStartupIsIdle: Bool {
             localStore == nil && resourceCoordinator == nil && speechClient == nil
-                && languageModels == nil && selfTests == nil && dictation == nil && onboardingWindowController == nil
+                && languageModels == nil && selfTests == nil && dictation == nil && commands == nil
+                && onboardingWindowController == nil
         }
 
         func applicationDidFinishLaunching(_ notification: Notification) {
@@ -346,6 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.retry = retry
             makeDictations(wiring: wiring, history: history, retry: retry, player: player)
             attachDictation(wiring)
+            installCommands(on: wiring.controller, service: llmClient, languageModels: llm)
             observeLibraryInputs()
             observeSpeechStatus()
             // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
@@ -823,6 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             Task { await self.libraryModel.reload() }
         }
+        coordinator.noteClosed = { [weak self] in self?.commands?.noteClosed($0) }
         notesCoordinator = coordinator
         noteTermination = NoteTermination(coordinator: coordinator)
         let noteViews = makeNoteViews(coordinator)
@@ -1023,6 +1028,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 continueChat: { [weak self] in self?.quickAsk?.continueChat },
                 openChat: { [weak self] id in _ = self?.quickAsk?.openChat(id) },
                 openAsk: { [weak self] in self?.performLibrary(.section(.ask)) }))
+    }
+
+    /// Voice commands in notes, over the dictation controller and the main model (add-voice-commands D1, D4).
+    private func installCommands(
+        on dictation: DictationController, service: LLMServiceClient, languageModels: LanguageModelCoordinator
+    ) {
+        let runner = CommandRunner(
+            .init(
+                service: service, model: { languageModels.commandModel },
+                prepareModel: { try await languageModels.prepareCommandModel() },
+                contextTokens: FitEstimator.agentContext))
+        let commands = CommandController(
+            runner: runner,
+            dependencies: .init(
+                capture: { [weak self] in
+                    NoteCommandTarget.capture(NSApp.keyWindow?.firstResponder, coordinator: self?.notesCoordinator)
+                },
+                postNotice: { [weak self] title, detail in
+                    self?.notices?.postToast(.init(key: "commands.notice", title: title, detail: detail))
+                },
+                openModels: { [weak self] in self?.showSettings(tab: "Models") }))
+        #if HALO_APP_STORE
+            commands.observe(workspace: NSWorkspace.shared.notificationCenter, distributed: nil)
+        #else
+            commands.observe(
+                workspace: NSWorkspace.shared.notificationCenter, distributed: DistributedNotificationCenter.default())
+        #endif
+        dictation.onCommandBegan = { [weak commands] in commands?.began($0) }
+        dictation.onCommand = { [weak commands] in commands?.heard($0) }
+        dictation.onCommandEnded = { [weak commands] id, _ in commands?.ended(id) }
+        self.commands = commands
     }
 
     /// The one meeting coordinator over the live seams (add-meeting-capture D2, D3, D5, D12, D13): the Me track is a

@@ -73,6 +73,7 @@ Two more opt-in suites live in `HaloLLMEngineTests`; CI sets neither variable an
 
 - `LLMRealModelTests`: `TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test`. Reads the installed language models (Qwen3.5-4B required, the other registry models used when installed), never writes or downloads; cases `loaderParity`, `generateRoundTrip`, `okProtocol`, `quickCheckPasses`, `speedCheckRates`, `preemptionAtStepBoundary`, `guardPausesDecode`, `fitRefit`. It skips a model that admission would not let run beside what the Mac is doing.
 - `AskRealModelTests`: `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` (add-ask 13.6). Qwen3.5-4B required; runs on the largest installed registry model that admission lets run now. Prints Ask's first token for a one-step answer, a six-turn follow-up's first token with full prefill, and two streams' decode rates with each stream's longest gap, bounded by D5's quantum plus one step and 100 ms. Prints figures only; never in CI.
+- `CommandRealModelTests`: `TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test` (add-voice-commands D16). Runs the 24 invented cases of `Evals/command-mode/` on each installed model that admission lets run now, needs 23 usable results and writes `build/command-mode/<model>.md` for a person to read.
 - `NoCopyBufferTests`: `TEST_RUNNER_HALO_GPU_TESTS=1 make test`. Wraps page-aligned buffers in MLX arrays on the GPU and checks that no copy happens (add-llm-service D7).
 
 ## Ask (add-ask)
@@ -120,5 +121,5 @@ Build HaloML only through Xcode: `make build` (then `make smoke` on that product
 
 - (planned) Offline diarization of the Others track (community-1), which needs FluidAudio's `Diarizer` trait and so the Xcode 27 toolchain (`add-meeting-capture` task 13.1, after `upgrade-toolchain-xcode-27`).
 - (planned) Warm-child Core ML compile and cache watching (add-speech-service design.md open question 3).
-- (planned) Streaming, tool calls in the contract and the Command Mode exemption (their consumers); owner-added models and stages A to D for them (`add-model-browser`); constrained decoding (`upgrade-toolchain-xcode-27`).
+- (planned) Tool calls in the contract (with their consumers); owner-added models and stages A to D for them (`add-model-browser`); constrained decoding (`upgrade-toolchain-xcode-27`).
 - (planned) Dependency upgrade on the Xcode 27 toolchain: FluidAudio traits declared in a local manifest (`upgrade-toolchain-xcode-27`).

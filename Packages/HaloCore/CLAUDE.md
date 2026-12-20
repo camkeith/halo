@@ -110,6 +110,12 @@ The date suites in `Tests/HaloCoreTests/Dates/` are `DateResolverTests`, `DateRe
 - `Ask/`: pure Ask types. `AskThread` (versions, branches and the selected path), `AskScope` (Look in kinds and labels), `AskQueryTerms` (query steps, no stemming; relative days, "last month" and one full date after "on", "during" or "from" become the date window; a date beside a range word, such as "from March 8, 2026 until now" or "since Monday", narrows nothing unless the dates are the whole question, which is then read from one end to the other; a word right beside a date that changes it, such as "apart from yesterday" or "Monday the 7th", searches every date and says so, and the same word elsewhere is the topic; a time of day beside a date reads the whole day), `AskPassages` (windows of at most 600 characters, at most 12 passages, 16 on 48 GB, and the evidence line), `AskSearchedDates` (the days read from the question, and whether Ask had to look at other dates or read only the newest of them), `AskPrompt` (the system message, delimited passage and attachment blocks with escaped look-alikes, the budget at 3.5 characters per token), `AskCitations` (same-turn `[n]` anchors only), `AskMarkdown` (stable blocks while streaming), `AskHistory` (Up and Down through sent questions), `AskStarters`, `AskPaste.isLong` (over 1,000 characters or 20 lines), `AskAdmission` (streams per tier) and `AskLogLine` (ids, counts and codes only).
 - LLM contract additions: `LLMStreamEvent`, `LLMServiceClient.generateStreaming(_:onEvent:)` and the one-way event sink. `XPCConnection.open` takes an optional exported object and `ServiceHost` an optional remote interface, so a service can send one-way events to a sink the client exported for a call it made (add-ask D4). Speech is unchanged.
 
+## Voice commands (add-voice-commands)
+
+- `Commands/`: pure. `CommandJob` (change a selection or write from a note, its size limits), `CommandPrompt` (the request; the text goes in as material between tags that it cannot close), `CommandRewriteEnvelope` (the `<rewrite>` reply while it streams), `CommandGuard` (rejects an unusable reply, lists facts that changed or are not in the source, with links compared apart from names and folded only in scheme and host; a clean result is no proof of meaning), `CommandBlocks` (text and tables), `CommandDiff`, `CommandPlacement` (the spaces and blank lines around an insertion) and `CommandLanguageShift`. `parseRoute` has no caller yet. The prompts are pinned word for word in `CommandPromptTests`; a change needs a new run of `CommandRealModelTests`.
+- `Text/InvisibleText`: pure. `visible(_:)` drops what nobody sees (controls, default-ignorable code points such as zero-width spaces, soft hyphens, direction controls and tag characters) and keeps the joiners, variation selectors and flag tags that scripts and emoji need; `restoring(_:in:)` puts the hidden characters of a source back where an edit left the text around them unchanged. A prompt filters its material before it escapes its own tags. Voice commands use it; Ask, agent-notes and agent-organize are to reuse it.
+- `DictationGuard` takes a hold-over per session; a command's is zero (D3).
+
 ## Store edition (add-macos-testflight)
 
 - `HaloEdition.isAppStore` is true when compiled with `HALO_APP_STORE`. Use it for copy and flow; keep `#if HALO_APP_STORE` for code that must not be linked.
@@ -143,6 +149,3 @@ Further rules from the root CLAUDE.md:
 | `make lint` | swift-format lint and the source guards above |
 | `make format` | swift-format in place |
 
-## Planned
-
-- (planned) The Command Mode guard exemption, added to the LLM contract by `add-command-mode`.
