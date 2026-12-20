@@ -366,7 +366,7 @@ import Testing
         let pending = PendingBoost()
         let (_, session) = try await engine.beginSession(language: .en, boost: pending).get()
         let boosting = engine.boosting
-        pending.start { await boosting.makeSession(terms: [BoostTerm(text: "siobhan")]) }
+        pending.start { await boosting.makeSession(terms: [BoostTerm(text: "szaphir")]) }
         await session.append([Float](repeating: 0, count: 1_600))
         let result = try await session.finish()
         #expect(result.boost == .skipped(.late))
@@ -376,7 +376,7 @@ import Testing
     }
 
     @Test func boostLinesUseTheBuildersWithCountsOnly() {
-        let replacements = [BoostReplacement(original: "shivon", replacement: "siobhan")]
+        let replacements = [BoostReplacement(original: "safeer", replacement: "szaphir")]
         #expect(
             SpeechServiceResponder.boostLine(.rescored(replacements: replacements, milliseconds: 21))
                 == PersonalizationLogLine.boostResult(replacements: 1, milliseconds: 21))
@@ -386,6 +386,6 @@ import Testing
             SpeechServiceResponder.boostReplacements(.rescored(replacements: replacements, milliseconds: nil))
                 == replacements)
         let line = SpeechServiceResponder.boostLine(.rescored(replacements: replacements, milliseconds: 21)) ?? ""
-        #expect(!line.contains("siobhan") && !line.contains("shivon"))
+        #expect(!line.contains("szaphir") && !line.contains("safeer"))
     }
 }

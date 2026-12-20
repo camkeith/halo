@@ -196,13 +196,13 @@ import Testing
     @Test func aMishearingIsSavedAndTheCheckUsesTheWholeDictationPath() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan", "kubectl")
+        rig.enter("Szaphir", "kubectl")
         #expect(rig.read?.count == 2)
-        await rig.say("Shevonne")
+        await rig.say("Saffeer")
         await rig.say("cube cuttle")
         #expect(rig.speech.vocabularies.isEmpty)
         let review = try #require(rig.review)
-        #expect(review.findings.map(\.result) == [.misheard("Shevonne"), .common("cube cuttle")])
+        #expect(review.findings.map(\.result) == [.misheard("Saffeer"), .common("cube cuttle")])
         // "Cube" and "cuttle" are both in the dictionary, so the person decides.
         #expect(review.findings.map(\.isOn) == [true, false])
         rig.session.actions.setOn(review.findings[1].id, true)
@@ -210,18 +210,18 @@ import Testing
 
         await rig.save()
         let aliases = try await rig.aliases()
-        #expect(Set(aliases.map(\.text)) == ["Shevonne", "cube cuttle"])
+        #expect(Set(aliases.map(\.text)) == ["Saffeer", "cube cuttle"])
         #expect(aliases.allSatisfy { $0.learnedVia == .teach })
         #expect(rig.completed == 1)
         #expect(rig.read?.isCheck == true)
         #expect(rig.read?.progress == "Saved 2 spellings")
 
         // The model mishears both again; the saved spellings put them right.
-        await rig.say("Shevonne", "cube cuttle")
+        await rig.say("Saffeer", "cube cuttle")
         #expect(rig.speech.vocabularies.count == 1)
         let outcome = try #require(rig.outcome)
         #expect(outcome.wrong.isEmpty)
-        #expect(outcome.wrote.contains("Siobhan") && outcome.wrote.contains("kubectl"))
+        #expect(outcome.wrote.contains("Szaphir") && outcome.wrote.contains("kubectl"))
         #expect(outcome.title == "That came out right")
     }
 
@@ -229,26 +229,26 @@ import Testing
         let rig = try await rig()
         defer { rig.library.remove() }
         rig.boostingMissing = true
-        rig.enter("Siobhan")
+        rig.enter("Szaphir")
         #expect(rig.read?.count == 2)
-        await rig.say("Shevonne")
-        await rig.say("Siobhan")
-        #expect(rig.review?.findings.map(\.result) == [.misheard("Shevonne")])
+        await rig.say("Saffeer")
+        await rig.say("Szaphir")
+        #expect(rig.review?.findings.map(\.result) == [.misheard("Saffeer")])
         await rig.save()
-        await rig.say("chiffon")
+        await rig.say("sapphire")
         var outcome = try #require(rig.outcome)
-        #expect(outcome.wrong == ["Siobhan"])
-        #expect(outcome.title == "Siobhan is still wrong")
-        #expect(outcome.wrote.contains("chiffon"))
+        #expect(outcome.wrong == ["Szaphir"])
+        #expect(outcome.title == "Szaphir is still wrong")
+        #expect(outcome.wrote.contains("sapphire"))
         #expect(outcome.offersBoosting)
 
         rig.session.actions.tryAnother()
         #expect(rig.read?.isCheck == false)
-        await rig.say("chiffon")
-        await rig.say("chiffon")
-        #expect(rig.review?.findings.map(\.result) == [.misheard("chiffon")])
+        await rig.say("sapphire")
+        await rig.say("sapphire")
+        #expect(rig.review?.findings.map(\.result) == [.misheard("sapphire")])
         await rig.save()
-        await rig.say("chiffon")
+        await rig.say("sapphire")
         outcome = try #require(rig.outcome)
         #expect(outcome.wrong.isEmpty)
         // The download is mentioned once.
@@ -293,30 +293,30 @@ import Testing
         let rig = try await rig()
         defer { rig.library.remove() }
         let dictation = try await rig.library.store.insertDictation(
-            rawText: "ask Shevonne", cleanedText: nil, bundleID: nil, createdAt: Date())
-        _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Shevonne", right: "Siobhan")], from: dictation)
-        let form = path == "heard right" ? "Siobhan" : "Shevonne"
+            rawText: "ask Saffeer", cleanedText: nil, bundleID: nil, createdAt: Date())
+        _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Saffeer", right: "Szaphir")], from: dictation)
+        let form = path == "heard right" ? "Szaphir" : "Saffeer"
         if path == "with a new word" {
-            rig.enter("Siobhan", "Priya")
+            rig.enter("Szaphir", "Priya")
             await rig.say(form, "Priya")
             await rig.say("Priya", form)
         } else {
-            rig.enter("Siobhan")
+            rig.enter("Szaphir")
             await rig.say(form)
             await rig.say(form)
         }
         await rig.save()
         try await rig.library.store.deleteDictation(id: dictation)
-        #expect(try await rig.library.store.dictionaryEntries().map(\.term).contains("Siobhan"))
-        #expect(try await rig.aliases().map(\.text) == (path == "heard right" ? [] : ["Shevonne"]))
+        #expect(try await rig.library.store.dictionaryEntries().map(\.term).contains("Szaphir"))
+        #expect(try await rig.aliases().map(\.text) == (path == "heard right" ? [] : ["Saffeer"]))
     }
 
     @Test func undoTakesItBackAndThePairIsNotOfferedAgain() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan")
-        await rig.say("Shevonne")
-        await rig.say("Shevonne")
+        rig.enter("Szaphir")
+        await rig.say("Saffeer")
+        await rig.say("Saffeer")
         await rig.save()
         rig.session.actions.undo()
         #expect(await eventually { rig.screen == .finish(.undone) })
@@ -324,16 +324,16 @@ import Testing
         #expect(try await rig.library.store.dictionaryEntries().isEmpty)
 
         #expect(
-            rig.glossary.glossary.isTombstoned(spanFold: TermFold.key("Shevonne"), termFold: TermFold.key("Siobhan")))
+            rig.glossary.glossary.isTombstoned(spanFold: TermFold.key("Saffeer"), termFold: TermFold.key("Szaphir")))
     }
 
     /// Undo takes the screen when it is done, so a take that started meanwhile would run unseen.
     @Test func nothingStartsWhileUndoIsWriting() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan")
-        await rig.say("Shevonne")
-        await rig.say("Shevonne")
+        rig.enter("Szaphir")
+        await rig.say("Saffeer")
+        await rig.say("Saffeer")
         await rig.save()
         #expect(rig.read?.isCheck == true)
         rig.holdUndo = true
@@ -369,22 +369,22 @@ import Testing
     }
 
     @Test func aSpellingRemovedByHandComesBackOff() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
-        let words = [LocalStore.TaughtWord(term: "Siobhan", spellings: [.init(text: "Shevonne", isCommon: false)])]
+        let words = [LocalStore.TaughtWord(term: "Szaphir", spellings: [.init(text: "Saffeer", isCommon: false)])]
         _ = try await rig.store.teachWords(words)
         let entry = try #require(try await rig.library.store.dictionaryEntries().first)
-        _ = try await rig.library.store.editWord(id: entry.id, term: "Siobhan", aliases: [])
+        _ = try await rig.library.store.editWord(id: entry.id, term: "Szaphir", aliases: [])
         await rig.store.rebuild()
-        await rig.say("Shevonne")
-        await rig.say("Shevonne")
+        await rig.say("Saffeer")
+        await rig.say("Saffeer")
         let finding = try #require(rig.review?.findings.first)
-        #expect(finding.result == .removed("Shevonne"))
+        #expect(finding.result == .removed("Saffeer"))
         #expect(!finding.isOn && finding.canSave)
         #expect(rig.review?.primaryTitle == "Done")
         rig.session.actions.setOn(finding.id, true)
         await rig.save()
-        #expect(try await rig.aliases().map(\.text) == ["Shevonne"])
+        #expect(try await rig.aliases().map(\.text) == ["Saffeer"])
     }
 
     /// The Mac's own spell checker, as the app asks it: these are written with a capital and still everyday words.
@@ -405,15 +405,15 @@ import Testing
     }
 
     @Test func aPairUndoneEarlierIsShownButCannotBeSaved() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
-        let words = [LocalStore.TaughtWord(term: "Siobhan", spellings: [.init(text: "Shevonne", isCommon: false)])]
+        let words = [LocalStore.TaughtWord(term: "Szaphir", spellings: [.init(text: "Saffeer", isCommon: false)])]
         let id = try #require(try await rig.store.teachWords(words))
         #expect(await rig.store.undoTeachWords(id, words: words))
-        await rig.say("Shevonne")
-        await rig.say("Shevonne")
+        await rig.say("Saffeer")
+        await rig.say("Saffeer")
         let finding = try #require(rig.review?.findings.first)
-        #expect(finding.result == .undone("Shevonne"))
+        #expect(finding.result == .undone("Saffeer"))
         #expect(!finding.canSave)
         #expect(rig.review?.primaryTitle == "Done")
     }
@@ -421,25 +421,25 @@ import Testing
     @Test func aWordHeardCorrectlyIsOnlyAdded() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan")
-        await rig.say("Siobhan")
-        await rig.say("Siobhan")
+        rig.enter("Szaphir")
+        await rig.say("Szaphir")
+        await rig.say("Szaphir")
         #expect(rig.review?.findings.map(\.result) == [.right])
         #expect(rig.review?.primaryTitle == "Add 1 Word")
         await rig.save()
         #expect(rig.screen == .finish(.added(1)))
         #expect(try await rig.aliases().isEmpty)
-        #expect(try await rig.library.store.dictionaryEntries().map(\.term) == ["Siobhan"])
+        #expect(try await rig.library.store.dictionaryEntries().map(\.term) == ["Szaphir"])
     }
 
     @Test func silentClippedAndFailedTakesTeachNothing() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         rig.capture.sample = 0
-        await rig.say("Shevonne")
+        await rig.say("Saffeer")
         #expect(rig.read?.stage == .problem(.nothingHeard))
         rig.capture.sample = 1
-        await rig.say("Shevonne")
+        await rig.say("Saffeer")
         #expect(rig.read?.stage == .problem(.tooLoud))
         rig.capture.sample = 0.2
         rig.speech.heard = ""
@@ -457,7 +457,7 @@ import Testing
     }
 
     @Test func aDictationEndsTheTakeAndReleasesTheMicrophone() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         rig.session.actions.toggleTake()
         #expect(await eventually { rig.speech.samples >= 16_000 })
@@ -472,7 +472,7 @@ import Testing
     /// The speech service has one dictation session, and a new one replaces it. A dictation that begins while the
     /// take still warms the model up keeps its session, whether or not the take has heard of it yet.
     @Test(arguments: [false, true]) func aDictationThatCameFirstKeepsItsSession(signalled: Bool) async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         rig.speech.holdPrewarm = true
         rig.session.actions.toggleTake()
@@ -493,7 +493,7 @@ import Testing
 
     /// The take ends before the meeting's microphone opens, so none of it is in the recording (D18).
     @Test func aMeetingEndsTheTakeBeforeItRecords() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         let meeting = try await MeetingRig()
         defer { meeting.remove() }
@@ -515,7 +515,7 @@ import Testing
     }
 
     @Test func aTakeEndsWhenTheWindowIsOutOfSight() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         rig.session.actions.toggleTake()
         #expect(await eventually { rig.speech.samples >= 16_000 })
@@ -532,7 +532,7 @@ import Testing
         let rig = try await rig()
         defer { rig.library.remove() }
         let controller = WordCalibrationWindowController(environment: rig.environment)
-        controller.start("Siobhan")
+        controller.start("Szaphir")
         let session = try #require(controller.session)
         let window = try #require(controller.window)
         session.actions.toggleTake()
@@ -553,7 +553,7 @@ import Testing
 
     /// The library opens after the window: the screen draws again and no longer says it is closed.
     @Test func theScreenFollowsTheLibraryOpening() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         rig.block = .libraryClosed
         let changed = LogBox()
@@ -571,10 +571,10 @@ import Testing
 
     /// A dictation that begins while the last take is still being transcribed: the late answer changes nothing.
     @Test func anAnswerAfterADictationBeganIsDropped() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         rig.speech.hold = true
-        rig.speech.heard = "Please put Shevonne on the list today."
+        rig.speech.heard = "Please put Saffeer on the list today."
         rig.session.actions.toggleTake()
         #expect(await eventually { rig.speech.samples >= 16_000 })
         rig.session.actions.toggleTake()
@@ -588,7 +588,7 @@ import Testing
     }
 
     @Test func aTakeCannotStartWhileBlocked() async throws {
-        let rig = try await rig(word: "Siobhan", dictionary: ["Siobhan"])
+        let rig = try await rig(word: "Szaphir", dictionary: ["Szaphir"])
         defer { rig.library.remove() }
         for block in [
             S.Block.dictating, .meeting, .modelLoading, .modelMissing, .microphone(denied: true), .libraryClosed,
@@ -603,9 +603,9 @@ import Testing
     @Test func aFailedSaveSaysSoAndKeepsTheChoices() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan")
-        await rig.say("Shevonne")
-        await rig.say("Shevonne")
+        rig.enter("Szaphir")
+        await rig.say("Saffeer")
+        await rig.say("Saffeer")
         rig.failsSave = true
         await rig.save()
         #expect(rig.review?.failed == true)
@@ -616,7 +616,7 @@ import Testing
     @Test func invalidAndRepeatedWordsAreNamedAndDoNotContinue() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan", "siobhan", "!!!", String(repeating: "q", count: 61))
+        rig.enter("Szaphir", "szaphir", "!!!", String(repeating: "q", count: 61))
         guard case .words(let words) = rig.screen else { return #expect(Bool(false)) }
         #expect(words.notes == [1: S.Words.repeatedNote, 2: S.Words.invalidNote, 3: S.Words.invalidNote])
         #expect(!words.canContinue)
@@ -634,14 +634,14 @@ import Testing
     @Test func fiveWordsCheckTwoAtATimeAndSayWhatIsLeft() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan", "Nguyen", "Xiomara", "Kvistad", "Oyelaran")
+        rig.enter("Szaphir", "Nguyen", "Xiomara", "Kvistad", "Oyelaran")
         #expect(rig.read?.count == 3)
-        await rig.say("Shevonne", "Nuwin")
+        await rig.say("Saffeer", "Nuwin")
         await rig.say("Seomara", "Kvistod")
         await rig.say("Oyelarin")
         #expect(rig.review?.chosen == 5)
         await rig.save()
-        await rig.say("Shevonne", "Nuwin")
+        await rig.say("Saffeer", "Nuwin")
         #expect(rig.outcome?.unchecked == 3)
         #expect(rig.outcome?.checkMoreTitle == "Check 3 Words")
         rig.session.actions.checkMore()
@@ -652,15 +652,15 @@ import Testing
     @Test func theLogHoldsNoWords() async throws {
         let rig = try await rig()
         defer { rig.library.remove() }
-        rig.enter("Siobhan")
-        await rig.say("Shevonne")
-        await rig.say("Shevonne")
+        rig.enter("Szaphir")
+        await rig.say("Saffeer")
+        await rig.say("Saffeer")
         await rig.save()
-        await rig.say("Shevonne")
+        await rig.say("Saffeer")
         #expect(rig.lines.contains("calibration take result=heard words=1"))
         #expect(rig.lines.contains("calibration take result=checkedRight words=1"))
         #expect(rig.lines.contains("calibration saved words=1 spellings=1 common=0"))
-        for word in ["Siobhan", "Shevonne", "Please", "list"] {
+        for word in ["Szaphir", "Saffeer", "Please", "list"] {
             #expect(!rig.lines.contains { $0.localizedCaseInsensitiveContains(word) })
         }
     }

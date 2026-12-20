@@ -56,7 +56,7 @@ import Testing
 
     /// Names still snap: the rule is about words, not capitals.
     @Test func misheardNamesStillSnap() {
-        #expect(snap("send it to Siobhann", GlossaryEntry(canonical: "Siobhan")) == "send it to Siobhan")
-        #expect(snap("Frag Siobhann danach.", GlossaryEntry(canonical: "Siobhan"), .de) == "Frag Siobhan danach.")
+        #expect(snap("send it to Szaphirr", GlossaryEntry(canonical: "Szaphir")) == "send it to Szaphir")
+        #expect(snap("Frag Szaphirr danach.", GlossaryEntry(canonical: "Szaphir"), .de) == "Frag Szaphir danach.")
     }
 }

@@ -294,7 +294,7 @@ Under Choose Apps, an unchosen or Ask First target gets **no context**: Halo ski
 | **B. One read of the same field at the next dictation** into that app | None extra: the read is the per-dictation context read, extended to find the earlier insertion by its anchor | No new events beyond the context read | Chosen apps (or full grant) only | Long-lived fields (Mail drafts, Notes, documents, tickets). **Not chat:** a sent message leaves the composer empty | Reads only the field the user is dictating into; keeps only accepted word pairs | **Ship (v1), on by default when context is on** |
 | **C. Observer on the target field after each paste** (Wispr's documented behaviour; VoiceInk's `AutoLearnFocusObserver`: `AXObserver` on focus, window and value changes plus a listen-only keyDown tap for Return, for up to 60 s, as of commit `f11aa768`, 2026-11-29) | Continuous AX notifications from another app for up to 60 s after every dictation | Likely lit for the whole window, after every dictation **[L/M]** | Notifications from unchosen apps are dropped **[L]** | Highest implicit coverage, including chat before Send | Watches typing in other apps; the keyDown tap sees every key | **Do not ship in v1.** Revisit only as an explicit opt-in if the indicator proves quiet for observers. |
 | **D. "Teach Halo" shortcut**: select the corrected word in any app, press the shortcut | One user-initiated read of the selection | One event, user-initiated | Chosen apps; elsewhere fall back to the clipboard (user copies, then presses) | Explicit, rare, precise | User-initiated | **Ship (v1)** |
-| **E. Re-dictation correction** ("Siobhan, S I O B H A N") | None | None | Works everywhere | Rare; spelled-letter handling is weak in s1 ("J O N" became "JO-N") | Fine | Later |
+| **E. Re-dictation correction** ("Cameron, C A M E R O N") | None | None | Works everywhere | Rare; spelled-letter handling is weak in s1 ("J O N" became "JO-N") | Fine | Later |
 
 VoiceInk gates its observer on `AXIsProcessTrusted()` alone, which a Choose Apps grant passes (27.3 gap §4). So on 27.3 it would observe apps it cannot read. This is study-only GPL code, described here for technique, not copied.
 
@@ -307,7 +307,7 @@ VoiceInk gates its observer on `AXIsProcessTrusted()` alone, which a Choose Apps
 | Right side | Must look like a name or term: not a lowercase common word, not only common words ("ping" and "Sure" were rejected). |
 | Left side | A lowercase ordinary word is never learned as a name. |
 | Volume | At most 3 pairs per edit (VoiceInk uses the same cap). |
-| Promotion | An explicit correction (A, D) applies at once and shows "Learned: Shivon to Siobhan. Undo". An implicit one (B) is applied after the same pair is seen twice, or after the user taps the toast. |
+| Promotion | An explicit correction (A, D) applies at once and shows "Learned: Safeer to Szaphir. Undo". An implicit one (B) is applied after the same pair is seen twice, or after the user taps the toast. |
 | Negatives | Undoing a snap or CTC replacement records a tombstone (span, term) and stops that pair. Deleting a learned entry tombstones it so B does not re-learn it. |
 | Storage | Encrypted store per `gap-local-data-protection`; never synced; never sent anywhere. Accepted names also become people and project nodes in the context graph (report 02, report 06). |
 

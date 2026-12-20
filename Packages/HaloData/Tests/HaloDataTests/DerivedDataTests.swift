@@ -78,7 +78,7 @@ import Testing
             let library = [
                 "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
             ]
-            _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
+            _ = try await store.addWord(term: "Szaphir", aliases: ["Safeer"])
             let kept = try await counts(store, library)
             let token = uniqueToken("haloreplaced")
             let deleted = try await replacedDictation(store, token: token, at: Date())
@@ -86,10 +86,10 @@ import Testing
             let expired = try await replacedDictation(store, token: token, at: created)
             // A retry keeps the replaced log as the previous one (v6).
             for id in [deleted, expired] {
-                var again = textFields("Siobhan again \(token)")
+                var again = textFields("Szaphir again \(token)")
                 again.replacements = [
                     StoredReplacement(
-                        original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+                        original: "Safeer", replacement: "Szaphir", occurrence: 0, kind: .alias, source: .dictionary)
                 ]
                 try await store.retryDictation(id: id, fields: again)
             }
@@ -111,9 +111,9 @@ private func replacedDictation(_ store: LocalStore, token: String, at date: Date
     let id = UUID()
     try await beginJournal(store, id: id, at: date)
     try await appendInChunks(store, id: id, samples: sineSamples(16_000))
-    var fields = textFields("Siobhan \(token)")
+    var fields = textFields("Szaphir \(token)")
     fields.replacements = [
-        StoredReplacement(original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+        StoredReplacement(original: "Safeer", replacement: "Szaphir", occurrence: 0, kind: .alias, source: .dictionary)
     ]
     try await store.finishDictationJournal(id: id, text: fields)
     return LocalStore.key(id)

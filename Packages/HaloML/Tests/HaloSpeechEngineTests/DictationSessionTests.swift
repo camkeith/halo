@@ -111,8 +111,8 @@ import Testing
     // MARK: Word boosting (add-personalization D6)
 
     static let rescored = BoostRescore(
-        text: "send it to siobhan",
-        replacements: [BoostReplacement(original: "shivon", replacement: "siobhan")])
+        text: "send it to szaphir",
+        replacements: [BoostReplacement(original: "safeer", replacement: "szaphir")])
 
     func boostedSession(
         _ pending: PendingBoost, runner: FakeRunner? = nil, scheduler: AneScheduler = AneScheduler(),
@@ -140,7 +140,7 @@ import Testing
         await session.append(ramp(0..<16_000))
         let result = try await session.finish()
         #expect(result.mode == .batch)
-        #expect(result.text == "send it to siobhan")
+        #expect(result.text == "send it to szaphir")
         guard case .rescored(let replacements, let milliseconds)? = result.boost else {
             Issue.record("expected a rescored outcome, got \(String(describing: result.boost))")
             return
@@ -271,7 +271,7 @@ import Testing
         let session = boostedSession(boost, runner: FakeRunner(timings: FakeRunner.onsets(Self.timedStarts)))
         await session.append(ramp(0..<16_000))
         let result = try await session.finish()
-        #expect(result.text == "send it to siobhan")
+        #expect(result.text == "send it to szaphir")
         #expect(result.speechMilliseconds == 560)
     }
 

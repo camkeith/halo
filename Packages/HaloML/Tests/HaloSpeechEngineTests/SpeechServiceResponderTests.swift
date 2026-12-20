@@ -449,7 +449,7 @@ import Testing
     // MARK: Word boosting (add-personalization D6)
 
     static let rescored = BoostRescore(
-        text: "send it to siobhan", replacements: [BoostReplacement(original: "shivon", replacement: "siobhan")])
+        text: "send it to szaphir", replacements: [BoostReplacement(original: "safeer", replacement: "szaphir")])
 
     /// Enables boosting and polls `prepare` until the fake model is ready.
     private func boostingReady() async throws {
@@ -467,11 +467,11 @@ import Testing
         try await ultraReady()
         try await boostingReady()
         let (id, _) = try await begin(.en)
-        let terms = [BoostTerm(text: "siobhan", aliases: ["shivon"])]
+        let terms = [BoostTerm(text: "szaphir", aliases: ["safeer"])]
         await client.setVocabulary(BoostVocabularyRequest(sessionID: id, terms: terms))
         await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 1_600))
         let transcript = try await client.finishSession(sessionID: id)
-        #expect(transcript.text == "send it to siobhan")
+        #expect(transcript.text == "send it to szaphir")
         #expect(transcript.boostReplacements == Self.rescored.replacements)
         #expect(boostModel.builds.withLock { $0.map(\.terms) } == [terms])
     }
@@ -493,7 +493,7 @@ import Testing
         try await boostingReady()
         let (id, engine) = try await begin(.de)
         #expect(engine == .ultra)
-        await client.setVocabulary(BoostVocabularyRequest(sessionID: id, terms: [BoostTerm(text: "siobhan")]))
+        await client.setVocabulary(BoostVocabularyRequest(sessionID: id, terms: [BoostTerm(text: "szaphir")]))
         await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 1_600))
         let transcript = try await client.finishSession(sessionID: id)
         #expect(transcript.boostReplacements == nil)
@@ -504,7 +504,7 @@ import Testing
     @Test func vocabularyForAnUnknownSessionIsIgnored() async throws {
         defer { tearDown() }
         try await boostingReady()
-        await client.setVocabulary(BoostVocabularyRequest(sessionID: UUID(), terms: [BoostTerm(text: "siobhan")]))
+        await client.setVocabulary(BoostVocabularyRequest(sessionID: UUID(), terms: [BoostTerm(text: "szaphir")]))
         _ = try await client.prepare()
         #expect(boostModel.builds.withLock { $0.isEmpty })
     }

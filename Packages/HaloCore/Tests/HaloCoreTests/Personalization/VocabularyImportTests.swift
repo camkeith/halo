@@ -5,9 +5,9 @@ import Testing
 @Suite struct VocabularyImportTests {
     /// The library's own rows are reported, so the caller can keep them; a row repeated in the file is only skipped.
     @Test func rowsTheLibraryHasAreReported() {
-        let existing: Set = [TermFold.key("Siobhan"), VocabularyImport.aliasKey(wrong: "Shivon", right: "Siobhan")]
-        let result = parse("siobhan\nShivon,Siobhan\npgvector\npgvector", existing: existing)
-        #expect(result.known == [.term("siobhan"), .alias(wrong: "Shivon", right: "Siobhan")])
+        let existing: Set = [TermFold.key("Szaphir"), VocabularyImport.aliasKey(wrong: "Safeer", right: "Szaphir")]
+        let result = parse("szaphir\nSafeer,Szaphir\npgvector\npgvector", existing: existing)
+        #expect(result.known == [.term("szaphir"), .alias(wrong: "Safeer", right: "Szaphir")])
         #expect(result.rows == [.term("pgvector")])
         #expect(result.skipped == [.duplicate: 3])
     }
@@ -45,9 +45,9 @@ import Testing
 
     @Test func utf16WithBOM() {
         var data = Data([0xFF, 0xFE])
-        data.append("Siobhan\nJoaquín\n".data(using: .utf16LittleEndian)!)
+        data.append("Szaphir\nJoaquín\n".data(using: .utf16LittleEndian)!)
         let result = VocabularyImport.parse(data: data, kind: .dictionary)
-        #expect(result.rows == [.term("Siobhan"), .term("Joaquín")])
+        #expect(result.rows == [.term("Szaphir"), .term("Joaquín")])
         var bigEndian = Data([0xFE, 0xFF])
         bigEndian.append("Eoin\n".data(using: .utf16BigEndian)!)
         #expect(VocabularyImport.parse(data: bigEndian, kind: .dictionary).rows == [.term("Eoin")])

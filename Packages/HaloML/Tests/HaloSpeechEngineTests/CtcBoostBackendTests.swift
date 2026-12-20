@@ -30,7 +30,7 @@ import Testing
         await boosting.request(enabled: true).value
         #expect(await boosting.state == .notInstalled)
         #expect(backend.loads.withLock { $0.isEmpty })
-        #expect(await boosting.makeSession(terms: [BoostTerm(text: "siobhan")]) == nil)
+        #expect(await boosting.makeSession(terms: [BoostTerm(text: "szaphir")]) == nil)
     }
 
     @Test func verificationFailureGivesFailedAndLoadsNothing() async throws {
@@ -69,7 +69,7 @@ import Testing
         #expect(await boosting.state == .ready)
         #expect(backend.loads.withLock { $0 } == [store.boostDirectory])
 
-        let terms = [BoostTerm(text: "siobhan", aliases: ["shivon"]), BoostTerm(text: "pgvector")]
+        let terms = [BoostTerm(text: "szaphir", aliases: ["safeer"]), BoostTerm(text: "pgvector")]
         let session = await boosting.makeSession(terms: terms)
         #expect(session != nil)
         let build = try #require(model.builds.withLock { $0.first })
@@ -90,7 +90,7 @@ import Testing
         await boosting.request(enabled: false).value
         #expect(await boosting.state == .notInstalled)
         #expect(backend.lastLoaded.model == nil)
-        #expect(await boosting.makeSession(terms: [BoostTerm(text: "siobhan")]) == nil)
+        #expect(await boosting.makeSession(terms: [BoostTerm(text: "szaphir")]) == nil)
 
         await boosting.request(enabled: true).value
         #expect(await boosting.state == .ready)

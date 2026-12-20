@@ -2,7 +2,7 @@ import HaloCore
 import Testing
 
 @Suite struct ScreenNamesTests {
-    private let common = CommonWords(notCommon: ["oluwaseun", "siobhan", "gallagher", "pgvector", "eoin", "mairéad"])
+    private let common = CommonWords(notCommon: ["oluwaseun", "cameron", "gallagher", "pgvector", "eoin", "mairéad"])
 
     @Test func authorPrefix() {
         let names = ScreenNames.extract(
@@ -12,8 +12,8 @@ import Testing
 
     @Test func titleName() {
         let names = ScreenNames.extract(
-            windowTitle: "Re: Q3 plan - Siobhan Gallagher", around: nil, thread: [], commonWords: common)
-        #expect(names == ["Siobhan Gallagher"])
+            windowTitle: "Re: Q3 plan - Cameron Gallagher", around: nil, thread: [], commonWords: common)
+        #expect(names == ["Cameron Gallagher"])
     }
 
     @Test func sentenceInitialCommonWordIsNotAName() {
@@ -36,8 +36,8 @@ import Testing
 
     @Test func titleFirstThenThreadThenAround() {
         let names = ScreenNames.extract(
-            windowTitle: "Notes for Eoin", around: "ask Siobhan", thread: ["Oluwaseun: hi"], commonWords: common)
-        #expect(names == ["Eoin", "Oluwaseun", "Siobhan"])
+            windowTitle: "Notes for Eoin", around: "ask Cameron", thread: ["Oluwaseun: hi"], commonWords: common)
+        #expect(names == ["Eoin", "Oluwaseun", "Cameron"])
     }
 
     @Test func atMostFortyNames() {
@@ -51,9 +51,9 @@ import Testing
 
     @Test func candidatesAreCapitalizedOrInnerCapitalWords() {
         let words = ScreenNames.candidates(
-            windowTitle: "Re: Q3 plan - Siobhan Gallagher", around: "we store it in pgVector, thanks",
+            windowTitle: "Re: Q3 plan - Cameron Gallagher", around: "we store it in pgVector, thanks",
             thread: ["Oluwaseun: sounds good"])
-        #expect(words == ["Re", "Siobhan", "Gallagher", "pgVector", "Oluwaseun"])
+        #expect(words == ["Re", "Cameron", "Gallagher", "pgVector", "Oluwaseun"])
     }
 }
 

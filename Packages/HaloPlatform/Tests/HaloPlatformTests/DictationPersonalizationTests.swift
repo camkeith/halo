@@ -15,16 +15,16 @@ import Testing
             decodeMilliseconds: 50, boostReplacements: boost)
     }
 
-    private static let siobhan = GlossaryEntry(
-        canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
+    private static let szaphir = GlossaryEntry(
+        canonical: "Szaphir", aliases: [GlossaryAlias(text: "Safeer", source: .manual)])
     private static let joaquin = GlossaryEntry(canonical: "Joaquín")
-    private static let names = CommonWords(notCommon: ["siobhan", "shivon", "joaquín", "joaquin"])
+    private static let names = CommonWords(notCommon: ["szaphir", "safeer", "joaquín", "joaquin"])
 
     @Test func identityCleanAndAnEmptyGlossaryChangeNothing() async {
         let result = await DictationPersonalization.run(
-            transcript: Self.transcript("  send it to Shivon  "), glossary: .empty, commonWords: CommonWords(),
+            transcript: Self.transcript("  send it to Safeer  "), glossary: .empty, commonWords: CommonWords(),
             snippets: .empty, variables: Self.variables)
-        #expect(result == PersonalizedText(text: "send it to Shivon", rawText: "send it to Shivon", replacements: []))
+        #expect(result == PersonalizedText(text: "send it to Safeer", rawText: "send it to Safeer", replacements: []))
     }
 
     @Test func aTombstonedCTCPairIsRevertedAndNotLogged() async {
@@ -43,17 +43,17 @@ import Testing
     }
 
     @Test func snapThenSnippetLogBothWithTheirOccurrences() async {
-        let snippets = SnippetSet([Snippet(trigger: "my sig", expansion: "Best, Siobhan")])
+        let snippets = SnippetSet([Snippet(trigger: "my sig", expansion: "Best, Szaphir")])
         let result = await DictationPersonalization.run(
-            transcript: Self.transcript("Siobhan asked Shivon for my sig"), glossary: Glossary(entries: [Self.siobhan]),
+            transcript: Self.transcript("Szaphir asked Safeer for my sig"), glossary: Glossary(entries: [Self.szaphir]),
             commonWords: Self.names, snippets: snippets, variables: Self.variables)
-        #expect(result.text == "Siobhan asked Siobhan for Best, Siobhan")
+        #expect(result.text == "Szaphir asked Szaphir for Best, Szaphir")
         #expect(
             result.replacements == [
                 LoggedReplacement(
-                    original: "Shivon", replacement: "Siobhan", kind: .alias, source: .dictionary, occurrence: 1),
+                    original: "Safeer", replacement: "Szaphir", kind: .alias, source: .dictionary, occurrence: 1),
                 LoggedReplacement(
-                    original: "my sig", replacement: "Best, Siobhan", kind: .snippet, source: .snippet, occurrence: 0),
+                    original: "my sig", replacement: "Best, Szaphir", kind: .snippet, source: .snippet, occurrence: 0),
             ])
         #expect(result.snapHits == 1)
         #expect(result.snippets == 1)
@@ -165,9 +165,9 @@ import Testing
 
     @Test func aCleanupThatChangesTheCountOfATermFallsBackToTheFirstFreeMatch() async {
         let result = await DictationPersonalization.run(
-            transcript: Self.transcript("tell Shivon"), glossary: Glossary(entries: [Self.siobhan]),
+            transcript: Self.transcript("tell Safeer"), glossary: Glossary(entries: [Self.szaphir]),
             commonWords: Self.names, snippets: .empty, variables: Self.variables,
-            clean: { _ in CleanStep(text: "Siobhan, tell Siobhan.", ruleText: "tell Siobhan", modelRan: true) })
+            clean: { _ in CleanStep(text: "Szaphir, tell Szaphir.", ruleText: "tell Szaphir", modelRan: true) })
         #expect(result.replacements.map(\.occurrence) == [0])
     }
 }

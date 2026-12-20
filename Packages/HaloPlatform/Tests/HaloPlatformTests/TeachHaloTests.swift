@@ -43,19 +43,19 @@ import Testing
     }
 
     @Test func aSelectionAfterAMissGivesAnAlias() async {
-        let ax = Self.ax(selection: "Siobhan")
-        #expect(await Self.run(ax, last: "send it to Shivon") == .aliased("Siobhan", alias: "Shivon"))
+        let ax = Self.ax(selection: "Szaphir")
+        #expect(await Self.run(ax, last: "send it to Safeer") == .aliased("Szaphir", alias: "Safeer"))
         #expect(ax.selectionReads == 1)
     }
 
     @Test func aSelectionWithoutANearMissIsAdded() async {
-        #expect(await Self.run(Self.ax(selection: " Siobhan "), last: "send it to Steve") == .added("Siobhan"))
-        #expect(await Self.run(Self.ax(selection: "Siobhan"), last: "send it to Siobhan") == .added("Siobhan"))
-        #expect(await Self.run(Self.ax(selection: "Siobhan")) == .added("Siobhan"))
+        #expect(await Self.run(Self.ax(selection: " Szaphir "), last: "send it to Simon") == .added("Szaphir"))
+        #expect(await Self.run(Self.ax(selection: "Szaphir"), last: "send it to Szaphir") == .added("Szaphir"))
+        #expect(await Self.run(Self.ax(selection: "Szaphir")) == .added("Szaphir"))
     }
 
     @Test func anEmptySelectionAsksForOneAndNeverReadsThePasteboard() async {
-        let pasteboard = Pasteboard(.text("Siobhan"))
+        let pasteboard = Pasteboard(.text("Szaphir"))
         #expect(await Self.run(Self.ax(selection: ""), pasteboard: pasteboard) == .needsSelection)
         #expect(await Self.run(Self.ax(selection: nil), pasteboard: pasteboard) == .needsSelection)
         #expect(
@@ -73,19 +73,19 @@ import Testing
 
     @Test func anUntrustedAppReadsThePasteboardOnceAndAsks() async {
         let ax = Self.ax(selection: "Ignored")
-        let pasteboard = Pasteboard(.text("Siobhan\n"))
+        let pasteboard = Pasteboard(.text("Szaphir\n"))
         #expect(
-            await Self.run(ax, readable: false, pasteboard: pasteboard, last: "send it to Shivon")
-                == .confirm("Siobhan"))
+            await Self.run(ax, readable: false, pasteboard: pasteboard, last: "send it to Safeer")
+                == .confirm("Szaphir"))
         #expect(pasteboard.reads == 1)
         #expect(ax.selectionReads == 0)
         #expect(ax.targetReads == 0)
     }
 
     @Test func aDisabledAccessibilityAPIFallsBackToThePasteboard() async {
-        let pasteboard = Pasteboard(.text("Siobhan"))
+        let pasteboard = Pasteboard(.text("Szaphir"))
         #expect(
-            await Self.run(Self.ax(selection: nil, focus: .apiDisabled), pasteboard: pasteboard) == .confirm("Siobhan"))
+            await Self.run(Self.ax(selection: nil, focus: .apiDisabled), pasteboard: pasteboard) == .confirm("Szaphir"))
         #expect(pasteboard.reads == 1)
     }
 
@@ -115,11 +115,11 @@ import Testing
 
     @Test func aServiceSelectionIsAddedWithoutAnyRead() {
         #expect(
-            TeachHalo.accept(text: "Siobhan", lastText: nil, spelling: Self.spelling, language: .en)
-                == .added("Siobhan"))
+            TeachHalo.accept(text: "Szaphir", lastText: nil, spelling: Self.spelling, language: .en)
+                == .added("Szaphir"))
         #expect(
-            TeachHalo.accept(text: "Siobhan", lastText: "send it to Shivon", spelling: Self.spelling, language: .en)
-                == .aliased("Siobhan", alias: "Shivon"))
+            TeachHalo.accept(text: "Szaphir", lastText: "send it to Safeer", spelling: Self.spelling, language: .en)
+                == .aliased("Szaphir", alias: "Safeer"))
         #expect(
             TeachHalo.accept(text: "a b c d", lastText: nil, spelling: Self.spelling, language: .en) == .tooLong)
     }

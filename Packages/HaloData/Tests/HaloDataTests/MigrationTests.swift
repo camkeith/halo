@@ -1027,7 +1027,7 @@ import Testing
                 try db.execute(
                     sql: """
                         INSERT INTO dictionary_entry (id, term, folded, source, created_at)
-                        VALUES ('a', 'Siobhan', '', 'manual', '2026-12-06T00:00:00.000Z')
+                        VALUES ('a', 'Szaphir', '', 'manual', '2026-12-06T00:00:00.000Z')
                         """)
             }
         }

@@ -6,11 +6,11 @@ import Testing
 
 /// Personalization through the whole controller (add-personalization D1, D6, D8, D9), in the controller's suite.
 extension DictationControllerTests {
-    static let siobhan = AppGlossary(
+    static let szaphir = AppGlossary(
         glossary: Glossary(entries: [
-            GlossaryEntry(canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
+            GlossaryEntry(canonical: "Szaphir", aliases: [GlossaryAlias(text: "Safeer", source: .manual)])
         ]),
-        termWords: CommonWords(notCommon: ["siobhan"]))
+        termWords: CommonWords(notCommon: ["szaphir"]))
 
     /// One push-to-talk dictation, waited until it settled. `whileHeld` runs before the key is released.
     @MainActor static func dictate(_ rig: DictationRig, whileHeld: () async -> Void = {}) async {
@@ -115,7 +115,7 @@ extension DictationControllerTests {
     }
 
     @Test func theVocabularyIsSentBeforeFinish() async throws {
-        let rig = Self.started { $0.appGlossary = Self.siobhan }
+        let rig = Self.started { $0.appGlossary = Self.szaphir }
         // The context read and the begin reply both land while the key is held.
         await Self.dictate(rig) { #expect(await eventually { rig.speech.count("vocabulary") == 1 }) }
         #expect(await eventually { rig.speech.count("finish ") == 1 })
@@ -124,12 +124,12 @@ extension DictationControllerTests {
         let finish = try #require(log.firstIndex(of: "finishStart 1"))
         #expect(vocabulary < finish)
         #expect(rig.speech.count("vocabulary") == 1)
-        #expect(rig.speech.vocabularies.map(\.terms) == [[BoostTerm(text: "Siobhan", aliases: ["Shivon"])]])
+        #expect(rig.speech.vocabularies.map(\.terms) == [[BoostTerm(text: "Szaphir", aliases: ["Safeer"])]])
         #expect(await eventually { rig.controller.lastPersonalization?.boosted == 1 })
     }
 
     @Test func theVocabularyIsNeverSentAfterKeyUp() async {
-        let rig = Self.started { $0.appGlossary = Self.siobhan }
+        let rig = Self.started { $0.appGlossary = Self.szaphir }
         rig.speech.holdBegin()
         rig.fnDown()
         #expect(await rig.waitForListening())
@@ -145,7 +145,7 @@ extension DictationControllerTests {
 
     @Test func aGermanSessionSendsNoVocabulary() async {
         let rig = Self.started { rig in
-            rig.appGlossary = Self.siobhan
+            rig.appGlossary = Self.szaphir
             rig.settings.language = .de
         }
         await Self.dictate(rig)
@@ -155,12 +155,12 @@ extension DictationControllerTests {
 
     @Test func theInsertedTextHasTheDictionarySpelling() async {
         let rig = Self.started { rig in
-            rig.appGlossary = Self.siobhan
-            rig.speech.setDefaultText("send it to Shivon")
+            rig.appGlossary = Self.szaphir
+            rig.speech.setDefaultText("send it to Safeer")
         }
         await Self.dictate(rig)
-        #expect(await eventually { rig.world.snapshot.value.value == "Hi send it to Siobhan" })
-        #expect(rig.controller.lastTranscript?.text == "send it to Siobhan")
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi send it to Szaphir" })
+        #expect(rig.controller.lastTranscript?.text == "send it to Szaphir")
         #expect(await eventually { rig.controller.lastPersonalization?.snapHits == 1 })
     }
 
@@ -184,18 +184,18 @@ extension DictationControllerTests {
     @Test func historyReceivesTheReplacementsAndTheRawText() async {
         let recorder = TranscribedRecorder()
         let rig = DictationRig(history: recorder.sink)
-        rig.appGlossary = Self.siobhan
-        rig.speech.setDefaultText("send it to Shivon")
+        rig.appGlossary = Self.szaphir
+        rig.speech.setDefaultText("send it to Safeer")
         rig.controller.startListening()
         await Self.dictate(rig)
         #expect(await eventually { recorder.texts.count == 1 })
         let text = recorder.texts.first
-        #expect(text?.transcript.text == "send it to Shivon")
-        #expect(text?.rawText == "send it to Siobhan")
+        #expect(text?.transcript.text == "send it to Safeer")
+        #expect(text?.rawText == "send it to Szaphir")
         #expect(
             text?.replacements == [
                 LoggedReplacement(
-                    original: "Shivon", replacement: "Siobhan", kind: .alias, source: .dictionary, occurrence: 0)
+                    original: "Safeer", replacement: "Szaphir", kind: .alias, source: .dictionary, occurrence: 0)
             ])
     }
 

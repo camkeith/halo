@@ -47,7 +47,7 @@ import Testing
         #expect(heard("Priya", "pre") == .form("pre"))
         #expect(heard("Nguyen", "win") == .form("win"))
         #expect(heard("SQL", "sequel") == .form("sequel"))
-        #expect(heard("Siobhan", "Shivon") == .form("Shivon"))
+        #expect(heard("Szaphir", "Safeer") == .form("Safeer"))
     }
 
     @Test func aMisheardPossessiveDropsItsEnding() {
@@ -95,7 +95,7 @@ import Testing
         "so this is @ and",
     ])
     func smallWordsAroundAFormAreTrimmed(_ said: String) {
-        for (word, form) in [("Grafana", "Graphana"), ("Siobhan", "Shevonne"), ("kubectl", "cube cuttle")] {
+        for (word, form) in [("Grafana", "Graphana"), ("Nguyen", "Nuwin"), ("kubectl", "cube cuttle")] {
             #expect(heard(word, said.replacing("@", with: form)) == .form(form))
         }
     }
