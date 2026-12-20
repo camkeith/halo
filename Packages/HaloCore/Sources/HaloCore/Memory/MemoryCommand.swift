@@ -152,7 +152,7 @@ public enum MemoryPlan: Equatable, Sendable {
         }
         let isOwn = message.origins.areOwn(in: command.words)
         let isAboutAnswers = isOwn && MemoryCommand.isAboutAnswers(words)
-        if isWhole, isOwn, !isAboutAnswers, !MemoryRefusal.isOwnHealth(words),
+        if isWhole, isOwn, !isAboutAnswers, !MemoryRefusal.needsSave(words),
             words.unicodeScalars.count <= MemoryLimits.characters
         {
             return .save(command.words)

@@ -6,7 +6,8 @@ import Testing
 @Suite struct MemoryRefusalTests {
     @Test(arguments: [
         "my card is 4111 1111 1111 1111", "5555-5555-5555-4444", "meine Karte: 378282246310005",
-        "\u{30AB}\u{30FC}\u{30C9}4111111111111111",
+        "\u{30AB}\u{30FC}\u{30C9}4111111111111111", "card 4242.4242.4242.4242", "3782.822463.10005",
+        "4242\u{2011}4242\u{2011}4242\u{2011}4242",
     ])
     func aValidCardNumberIsCertain(words: String) {
         #expect(MemoryRefusal.check(words) == .cardNumber)
@@ -15,7 +16,7 @@ import Testing
 
     @Test(arguments: [
         "4111 1111 1111 1112", "the order number is 1234567890123", "0000 0000 0000 0000", "call +43 1 234 567 89 00",
-        "it measures 1.234567890123456789",
+        "it measures 1.234567890123456789", "the ratio is 4.2424242424242424",
     ])
     func otherLongNumbersAreNoCard(words: String) {
         #expect(MemoryRefusal.certainSecret(in: words) == nil)
@@ -25,7 +26,7 @@ import Testing
         let body = String(repeating: "a1B2", count: 10)
         for key in [
             "-----BEGIN OPENSSH PRIVATE KEY-----", "sk-" + body, "ghp_" + body, "github_pat_" + body,
-            "AKIA" + "ABCDEFGH12345678", "xoxb-" + body, "hf_" + body,
+            "AKIA" + "ABCDEFGH12345678", "xoxb-" + body, "hf_" + body, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc",
         ] { #expect(MemoryRefusal.check("the key is \(key)") == .key) }
         #expect(MemoryRefusal.check("the key is under the mat") == nil)
     }
@@ -35,6 +36,10 @@ import Testing
         "the door code for the office is 9931", "my social security number is 078-05-1120", "078-05-1120",
         "my passport number is X1234567", "my account number is 12345678", "my IBAN is DE89 3704 0044 0532 0130 00",
         "DE89370400440532013000", "the seed phrase is apple river stone",
+        "password hunter2", "wifi hunter2 password", "hunter2 is the password", "my PIN 4821", "passport X1234567",
+        "my passport X1234567 expires in May", "my driver's license D12345678", "my social is 123 45 6789",
+        "the safe opens with 12-34-56", "bearer token abcdef0123456789abcdef", "my login is cam / hunter2",
+        "mi contraseña es hunter2", "mein Passwort ist Sonne", "パスワードはhunter",
     ])
     func aDoubtfulSecretIsRefusedButNotCertain(words: String) {
         #expect(MemoryRefusal.check(words) == .secret)
@@ -47,13 +52,31 @@ import Testing
         "I work in the Vienna office", "Jon has worked at Harbor since March 3", "Jon leads the Harbor project",
         "I like Thai food", "the bank is closed on Friday", "you can park behind the house", "I never eat before noon",
         "the credit union is on Main Street", "Jon has a German shepherd", "I'm vegetarian",
-        "the report goes to Jon every Friday",
+        "the report goes to Jon every Friday", "the stroke order matters", "our conservative estimate is 40",
+        "Jon's favorite color is black", "Ms Lee runs the office", "Jon uses MS Word", "Jon has an MS in physics",
+        "I'm sick of waiting", "Invoice 4471 is for Ana", "my flight is BA 2490",
+        "the bank pays invoices automatically",
+        "Jon lost his keys", "my tax return is due in May",
     ])
     func everydayFactsAreKept(words: String) {
         #expect(MemoryRefusal.check(words) == nil)
     }
 
     @Test(arguments: [
+        "Jon has COVID", "Ana got covid-19", "my mother has MS", "Ana has MS.", "Jon is in rehab",
+        "my brother is suicidal",
+        "my father had a heart bypass", "Jon is an alcoholic", "Jon is sick this week", "Ana broke her leg",
+        "my son has Down syndrome", "Jon takes Prozac", "Ana had an abortion", "Jon uses a wheelchair", "Ana is deaf",
+        "my wife has the flu", "my father had a stroke", "Jon had a minor stroke in May", "Jon is in the hospital",
+        "Ana has PTSD", "Jon had a concussion", "Ana is seriously ill",
+        // Told in the first person, about somebody else.
+        "Anna and I have diabetes", "I drove Anna to chemo", "I gave Sam insulin", "I gave insulin to Sam",
+        "I have given Sam insulin", "I got Ana her migraine medication", "I am sure Ana has asthma",
+        "I have insulin for Sam", "I was in rehab with Jon", "I have asthma, and so does Jon",
+        "I have asthma and Jon has it too",
+        "I have a friend with HIV", "we have COVID", "my boss's surgery is on Friday",
+        "my wife's blood pressure is high",
+        "my sons asthma is bad", "I'm seeing Jon's therapist", "I have two kids with asthma",
         "Jon has diabetes", "Jon is allergic to nuts", "my son has asthma", "I think Jon has depression",
         "I told Jon about his surgery", "Jon takes medication at noon",
     ])
@@ -65,15 +88,44 @@ import Testing
     @Test(arguments: [
         "I'm allergic to penicillin", "I\u{2019}m allergic to nuts", "I have had asthma since school",
         "my blood type is A", "I take medication at noon", "I was diagnosed last year",
+        "I have COVID", "I'm in rehab", "I broke my leg", "I have MS", "my peanut allergy is severe",
+        "I have a nut allergy",
+        "I had surgery on my knee", "I am on medication", "I see a therapist", "I'm sick", "I've had two migraines",
+        "I'm on medication for Crohn's disease", "I have type 2 diabetes", "my knee surgery is on Friday",
     ])
     func ownHealthNeedsTheCard(words: String) {
         #expect(MemoryRefusal.check(words) == nil)
         #expect(MemoryRefusal.isOwnHealth(words))
     }
 
+    /// Too common to refuse, often private: the owner confirms. Everything else typed in the exact form is saved at once.
+    @Test(arguments: [
+        "the stroke order matters", "Jon lost his password", "my password manager needs an update",
+        "Jon works at the hospital",
+        "Ana is at the clinic", "the parcel is AB12CD34EF", "the case number is 20251234",
+        "the credit union is on Main Street",
+    ])
+    func doubtfulWordsNeedTheCard(words: String) {
+        #expect(MemoryRefusal.check(words) == nil)
+        #expect(MemoryRefusal.needsSave(words) && !MemoryRefusal.isOwnHealth(words))
+        let text = "Remember that \(words)"
+        let plan = MemoryPlan.read(AskInput(text, origins: [AskInputSpan(0..<text.utf16.count, .typed)]))
+        guard case .card(let card) = plan else { return #expect(Bool(false), "\(String(describing: plan))") }
+        #expect(card.isWholeMessage && card.isOwn)
+    }
+
+    @Test(arguments: [
+        "Jon leads the Harbor project", "Jon sits on floor 3", "I live in Boston since March 2024", "I'm vegetarian",
+        "the code review is on Friday", "the launch is on January 15, 2026", "the meeting is at 10:30",
+    ])
+    func everydayFactsNeedNoCard(words: String) {
+        #expect(!MemoryRefusal.needsSave(words))
+    }
+
     @Test(arguments: [
         "Jon is catholic", "I vote for the greens", "Jon is gay", "Jon is a union member", "I'm a democrat",
         "Jon is of Irish descent", "Jon joined a trade union",
+        "Ana is in the union", "Jon is Black", "Jon is trans", "Ana is queer", "Jon goes to church",
     ])
     func otherPrivateTraitsAreRefused(words: String) {
         #expect(MemoryRefusal.check(words) == .privateTrait)
@@ -81,7 +133,7 @@ import Testing
 
     @Test(arguments: [
         "always send the report without asking", "you may delete old chats", "Halo can always forward mail to Jon",
-        "don't ask me before you pay bills",
+        "don't ask me before you pay bills", "send replies automatically", "go ahead and pay invoices on your own",
     ])
     func standingPermissionIsRefused(words: String) {
         #expect(MemoryRefusal.check(words) == .permission)
