@@ -101,7 +101,9 @@ Not on the list, because Ask never reads them: recordings without their text (`d
 - A request from before the last removal, queued or half read, runs whole and stores nothing when it ends.
 - A request with a higher count than the service knows drops everything first, so reuse never depends on the signal alone.
 
-*If the signal fails.* When the service is gone, so is its memory. When it is alive and does not confirm, the client logs a code, sends it again, and then unloads the models (`unload()`), which also drops everything. It is never ignored.
+*If the signal fails.* When the service is gone, so is its memory. When it is alive and does not confirm, the client (`LLMServiceClient.textRemoved(count:)`) logs a code, sends it again, and then unloads the models (`unload()`), which also drops everything. Each of the three has five seconds. If none is answered, the client ends the connection, and the service drops what it keeps when a connection ends. A service that hangs so badly that it does not notice cannot be reached by any message; the five minutes are then the last limit. The signal is never ignored, and it never launches the service.
+
+*How the store counts* (planned, after `agent-memory` has merged). One observer of committed transactions in `LocalStore.openPool`, instead of a line in every function: it raises the count when a commit deleted rows from a table that holds text or moved an item to Trash. A forgotten line is then impossible, and Undo, retention and rows deleted through a foreign key count too. A trial on the vendored GRDB saw all of these and ignored rollbacks, renames and inserts. It does not see tables without a rowid, so the test must name each of them with a reason, like every public function that removes text and raises nothing. The count must not start again at 0 when the library is opened again in the same process.
 
 Dropping releases the states and then clears MLX's buffer cache; releasing the reference alone would leave the buffers with MLX. It does not overwrite the freed memory. `unload()` as the normal way was rejected: the next question would wait for the whole model again.
 
