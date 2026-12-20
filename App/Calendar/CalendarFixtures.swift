@@ -392,7 +392,7 @@
                     fields: fields(
                         "design-review", "Design review", start: at(7, 13, 30), location: "Studio 4", notes: true,
                         attendees: true, alarms: true),
-                    invitees: ["Cameron", "Jon", "Guest 1"],
+                    invitees: ["Cameron", "Jon"],
                     notes: "Walk through the calendar section and the popovers.", alarms: [.relative(-600)]),
                 Event(
                     fields: fields(
@@ -466,7 +466,7 @@
             Event(
                 fields: fields(
                     "launch-retro", "Launch retro", start: at(10, 15), attendees: true, alarms: true),
-                invitees: ["Cameron", "Jon", "Guest 1", "Guest 2"], alarms: [.relative(-900)]),
+                invitees: ["Cameron", "Jon"], alarms: [.relative(-900)]),
             Event(
                 fields: fields(
                     "board-prep", "Board prep", calendar: "team", start: at(8, 9), minutes: 60, attendees: true),
