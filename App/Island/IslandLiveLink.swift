@@ -190,6 +190,21 @@ struct IslandFullScreenState {
     private let axReader = AXReader()
     private var fullScreenTask: Task<Void, Never>?
     private var started = false
+    /// The meeting coordinator, which the library creates after the notch (add-notch-meetings D4).
+    private let meetingSource: MeetingSource
+    /// Keeps a meeting's surface between its boundaries (D7).
+    private var surfaceHold = MeetingSurfaceHold()
+    /// Whether the last `push()` saw a dictation capturing, so its end is a surface boundary (D7).
+    private var wasCapturing = false
+    #if DEBUG
+        /// Counts `push()` runs, so a test can see that a meeting's tick does not run it (D4).
+        private(set) var pushCount = 0
+    #endif
+
+    /// Holds the meeting coordinator weakly for the canvas's level and meter closures, which exist before it does.
+    @MainActor private final class MeetingSource {
+        weak var coordinator: MeetingCoordinator?
+    }
 
     init(
         _ sources: Sources, fullScreenSource: FullScreenSource = FullScreenSource(),
@@ -203,12 +218,22 @@ struct IslandFullScreenState {
         let gaps = MenuBarGaps()
         self.gaps = gaps
         weak var hostRef: IslandHost?
-        let meterActivity = NotchMeterActivity { controller.meterReading.gateOpen }
+        let meetingSource = MeetingSource()
+        self.meetingSource = meetingSource
+        // A recording meeting's mark keeps its meter awake; a dictation's follows the capture gate (D1).
+        let meterActivity = NotchMeterActivity {
+            hostRef?.meetingMeterOpen == true || controller.meterReading.gateOpen
+        }
         self.meterActivity = meterActivity
+        // The meeting's mark fills from the louder meeting track; a dictation's from the dictation (D1, task 1.6).
+        let level: @MainActor () -> Double = {
+            if hostRef?.meetingMarkDrawn == true, let meetings = meetingSource.coordinator { return meetings.level }
+            return controller.level
+        }
         var deps = IslandHost.Dependencies(
             makeCanvas: { metrics, actions in
                 LiveNotchCanvas(
-                    metrics: metrics, level: { controller.level }, actions: actions, meterActivity: meterActivity,
+                    metrics: metrics, level: level, actions: actions, meterActivity: meterActivity,
                     sensor: { sensor in
                         sensor.onEnter = { MainActor.assumeIsolated { hostRef?.reachedSensor() } }
                         sensor.onMove = { MainActor.assumeIsolated { hostRef?.pointer(.moved, .live()) } }
@@ -413,6 +438,41 @@ struct IslandFullScreenState {
 
     // MARK: Observation
 
+    /// The meeting coordinator exists once the library opens (D4): from then on the notch draws meetings.
+    func attach(meetings coordinator: MeetingCoordinator) {
+        meetingSource.coordinator = coordinator
+        observeMeeting()
+    }
+
+    /// The coordinator's activity, timer and offer on their own observation, so the once-a-second tick never runs
+    /// `push()` (D4). A change of phase chooses the surface first (D7), then hands the renderer the new facts.
+    private func observeMeeting() {
+        guard let coordinator = meetingSource.coordinator else { return }
+        let presence = withObservationTracking {
+            Self.presence(coordinator)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeMeeting() }
+        }
+        if presence.phase != host.meeting.phase { push() }
+        host.setMeeting(presence)
+    }
+
+    /// The meeting as the notch reads it.
+    static func presence(_ coordinator: MeetingCoordinator) -> MeetingPresence {
+        MeetingPresence(
+            phase: phase(coordinator.activity), elapsedSeconds: coordinator.elapsedMilliseconds / 1_000,
+            offerAppName: coordinator.offer?.name)
+    }
+
+    /// A meeting being processed after Stop is closed, as on the bar.
+    static func phase(_ activity: MeetingActivity) -> MeetingPresence.Phase? {
+        switch activity {
+        case .recording: .recording
+        case .paused: .paused
+        case .idle, .processing: nil
+        }
+    }
+
     private func observe() {
         withObservationTracking {
             push()
@@ -448,6 +508,9 @@ struct IslandFullScreenState {
     }
 
     private func push() {
+        #if DEBUG
+            pushCount += 1
+        #endif
         let controller = sources.controller
         let settings = sources.settings
         pasteLastRejection(controller)
@@ -456,6 +519,8 @@ struct IslandFullScreenState {
             case .listening, .paused, .finalizing: true
             case .idle, .inserted, .failed: false
             }
+        let dictationBoundary = capturing != wasCapturing
+        wasCapturing = capturing
         applyGate.capturing = capturing
         applyGate.edit(
             IslandSettings(
@@ -467,8 +532,16 @@ struct IslandFullScreenState {
                 attentionNotices: settings.showAttentionNotices, backgroundNotices: settings.showBackgroundNotices))
         if !capturing {
             applyGate.stateBoundary()
-            // The surface is chosen at state boundaries only (D3).
-            surface = currentSurface()
+            // The surface is chosen at state boundaries only (D3); while a meeting is open, only at its own (D7).
+            // Only the activity: `push()` runs under `observe()`'s tracking, and the timer must not wake it (D4).
+            let meetingPhase = meetingSource.coordinator.flatMap { Self.phase($0.activity) }
+            if surfaceHold.mayChoose(
+                phase: meetingPhase,
+                preference: HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic,
+                available: availableMetrics != nil, dictationBoundary: dictationBoundary)
+            {
+                surface = currentSurface()
+            }
         }
         if case .inserted = controller.state { host.lastLatency = latencySeconds() }
         var snapshot = IslandHost.Snapshot()

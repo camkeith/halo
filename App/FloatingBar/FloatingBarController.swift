@@ -155,6 +155,8 @@ enum FloatingBarStateMap {
     }
 
     private(set) var presentation = FloatingBarStateMap.Presentation.shows
+    /// The notch draws an open meeting, so the bar leaves meeting mode out (add-notch-meetings D6).
+    private(set) var meetingOnNotch = false
 
     func start() { observe() }
 
@@ -168,9 +170,10 @@ enum FloatingBarStateMap {
     /// Whether the island, not the bar, shows dictation now.
     var showsOnIsland: Bool { presentation == .yieldsToIsland }
 
-    func setPresentation(_ presentation: FloatingBarStateMap.Presentation) {
-        guard self.presentation != presentation else { return }
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation, meetingOnNotch: Bool) {
+        guard self.presentation != presentation || self.meetingOnNotch != meetingOnNotch else { return }
         self.presentation = presentation
+        self.meetingOnNotch = meetingOnNotch
         if presentation.showsCaptureIndicator {
             // Retire the previous frame before installing the mark-only view.
             panel?.orderOutImmediately()
@@ -206,9 +209,12 @@ enum FloatingBarStateMap {
         meetings.setNoticeVisible(
             state == .idle && presentation != .screenUnavailable && dictation.hideState != .hiddenWhilePresenting)
         if presentation != .screenUnavailable {
-            // Meetings keep the bar even when the island shows dictation, and a user hide does not hide a live
-            // meeting (DESIGN.md Hidden); presenting hides both (the choice reads the hide state).
-            switch meetings.choice(dictationIdle: state == .idle, hideState: dictation.hideState) {
+            // A meeting shows on the bar only when the notch does not draw it (add-notch-meetings D6); a user hide does
+            // not hide a live meeting (DESIGN.md Hidden), and presenting hides both (the choice reads the hide state).
+            // The call offer shows here on either surface.
+            switch meetings.choice(
+                dictationIdle: state == .idle, hideState: dictation.hideState, onNotch: meetingOnNotch)
+            {
             case .meeting(let meeting):
                 cancelWritingChecks()
                 hourTask?.cancel()

@@ -56,7 +56,13 @@ import Testing
 @MainActor final class FakeNotchBar: NotchBarSink {
     var presentations: [FloatingBarStateMap.Presentation] = []
     var presentation: FloatingBarStateMap.Presentation? { presentations.last }
-    func setPresentation(_ presentation: FloatingBarStateMap.Presentation) { presentations.append(presentation) }
+    /// The `meetingOnNotch` flag of each call, in step with `presentations` (add-notch-meetings D6).
+    var meetingOnNotchFlags: [Bool] = []
+    var meetingOnNotch: Bool? { meetingOnNotchFlags.last }
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation, meetingOnNotch: Bool) {
+        presentations.append(presentation)
+        meetingOnNotchFlags.append(meetingOnNotch)
+    }
 }
 
 @MainActor final class FakeNotchStatus: NotchStatusSink {

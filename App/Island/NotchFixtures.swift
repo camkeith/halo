@@ -54,7 +54,8 @@
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
             "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware", "capture-ready-cue",
             "dial-cue", "dial-quick-ask", "membrane-near", "membrane-close", "membrane-side", "membrane-contrast",
-            "command-listening",
+            "command-listening", "meeting-recording", "meeting-paused", "meeting-settled", "meeting-settled-paused",
+            "meeting-dictating", "meeting-hover-m0", "meeting-recording-reduced", "meeting-settled-contrast",
         ]
 
         /// The membrane states' pointer, shape-local (add-notch-membrane M18): 36 pt below the housing centre (c 0.5,
@@ -148,6 +149,12 @@
                 state.shape, metrics: metrics, increaseContrast: false, reduceMotion: reduced)
             // The 9 pt candidate stays reviewable beside the chosen 11 pt token (task 15.2).
             if name == "badges-9" { state.badgeSide = 9 }
+            if name == "meeting-settled-contrast" {
+                // Increase Contrast: the meeting's forms carry the 1 pt border-hc lower edge (add-notch-meetings D15).
+                state.increaseContrast = true
+                state.lowerEdge = IslandHost.lowerEdge(
+                    state.shape, metrics: metrics, increaseContrast: true, reduceMotion: reduced)
+            }
             if name == "membrane-contrast" {
                 // Increase Contrast: the swell carries the 1 pt border-hc lower edge (add-notch-membrane M11).
                 state.increaseContrast = true
@@ -302,9 +309,41 @@
                     focusedRow: focused)
             case "hub-2":
                 return hub(Array(shelfRows.prefix(2)), metrics: metrics, showWords: true, hoveredRow: nil)
+            case "meeting-recording", "meeting-hover-m0":
+                return meeting(.recording, shape: .meeting, metrics: metrics)
+            case "meeting-recording-reduced":
+                // Reduce Motion: the mark is the listening still, as the renderer draws it (D15).
+                return meeting(.recording, shape: .meeting, metrics: metrics, reduceMotion: true)
+            case "meeting-paused":
+                return meeting(.paused, shape: .meeting, metrics: metrics)
+            case "meeting-settled", "meeting-settled-contrast":
+                return meeting(.recording, shape: .meetingSettled, metrics: metrics)
+            case "meeting-settled-paused":
+                return meeting(.paused, shape: .meetingSettled, metrics: metrics)
+            case "meeting-dictating":
+                var dictating = capture(listening, field)
+                dictating.shape = .meetingCapture(hovered: false)
+                dictating.meetingDot = .recording
+                return dictating
             default:
                 return nil
             }
+        }
+
+        /// A meeting 12 minutes 4 seconds in, as the renderer draws it (add-notch-meetings D1): the full form with the
+        /// mark, the dot and the timer, or the settled dot alone. Built by `IslandHost`'s own helpers.
+        private static func meeting(
+            _ phase: MeetingPresence.Phase, shape: NotchShapeState, metrics: NotchMetrics, reduceMotion: Bool = false
+        ) -> NotchContentState {
+            let presence = MeetingPresence(phase: phase, elapsedSeconds: 12 * 60 + 4)
+            var state = NotchContentState(
+                metrics: metrics, shape: shape, accessibilityValue: presence.accessibilityValue ?? "")
+            if shape == .meeting {
+                state.leading = IslandHost.meetingMark(presence, reduceMotion: reduceMotion)
+                state.trailing = .text(presence.timerText)
+            }
+            state.meetingDot = IslandHost.meetingDot(presence)
+            return state
         }
 
         /// A notice as the renderer draws it: compact (with `chevron.down` under the pointer) or expanded.

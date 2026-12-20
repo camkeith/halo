@@ -1115,6 +1115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyLibraryInputs()
         coordinator.activate()
         floatingBar?.attach(meetings: coordinator)
+        // The notch draws the meeting when it is Halo's surface (add-notch-meetings D4, D6).
+        island?.attach(meetings: coordinator)
         libraryModel.host.recordMeeting = { [weak coordinator] in
             guard let coordinator else { return }
             Task { await coordinator.toggle() }
