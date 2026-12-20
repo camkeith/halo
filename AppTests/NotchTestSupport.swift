@@ -278,7 +278,11 @@ import Testing
                 return true
             },
             insertNow: { [unowned self] in self.calls.append("insertNow") },
-            cancelDictation: { [unowned self] in self.calls.append("cancelDictation") })
+            cancelDictation: { [unowned self] in self.calls.append("cancelDictation") },
+            recordMeeting: { [unowned self] in self.calls.append("recordMeeting") },
+            toggleMeetingPause: { [unowned self] in self.calls.append("toggleMeetingPause") },
+            openMeeting: { [unowned self] in self.calls.append("openMeeting") },
+            recordOffer: { [unowned self] in self.calls.append("recordOffer") })
         var deps = NotchTools.Dependencies(
             actions: actions, settings: settings, cleanup: cleanup, lastTranscript: { [unowned self] in self.last })
         deps.historyOn = { [unowned self] in self.historyOn }

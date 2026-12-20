@@ -354,6 +354,146 @@
             #expect(rig.host.committedContent?.meetingDot == .recording)
         }
 
+        // MARK: The meeting dial (D8, D9, slice 2)
+
+        @MainActor final class Performed {
+            var actions: [DialAction] = []
+        }
+
+        private static func dialRig(_ clock: Clock, _ performed: Performed) -> NotchRig {
+            let rig = NotchRig(
+                clock: { clock.now },
+                perform: { action in
+                    performed.actions.append(action)
+                    return true
+                })
+            rig.update { $0.meetingsAvailable = true }
+            return rig
+        }
+
+        private static func dial(_ rig: NotchRig) -> NotchContentState.Dial? {
+            guard case .dial(let dial)? = rig.host.committedContent?.body else { return nil }
+            return dial
+        }
+
+        @Test func eachMeetingControlRunsItsActionOnce() throws {
+            let clock = Clock()
+            let performed = Performed()
+            let rig = Self.dialRig(clock, performed)
+            rig.host.setMeeting(Self.recording)
+            rig.host.showControls()
+            #expect(rig.host.committed == .capturingDial)
+            let dial = try #require(Self.dial(rig))
+            #expect(
+                dial.slots.map { $0?.id } == [
+                    .pauseMeeting, .recordMeeting, .openMeeting, nil, .start, nil, nil, .more,
+                ])
+            #expect(dial.meta.text == "Recording \u{00B7} stays on this Mac")
+            for index in [0, 1, 2] {
+                let slot = try #require(dial.slots[index])
+                rig.host.perform(slot.action)
+            }
+            #expect(performed.actions == [.toggleMeetingPause, .toggleMeeting, .openMeeting])
+        }
+
+        @Test func thePinnedMeetingDialPausesOnReturn() throws {
+            let clock = Clock()
+            let performed = Performed()
+            let rig = Self.dialRig(clock, performed)
+            rig.host.setMeeting(Self.recording)
+            rig.host.showControls()
+            #expect(rig.host.pinned)
+            #expect(rig.canvas.commits.last?.content.focus == .slot(0))
+            rig.host.dialKey(.activate)
+            #expect(performed.actions == [.toggleMeetingPause], "a stray Return pauses, it never stops")
+        }
+
+        /// The ring was on Paste when Option-Cmd-R started a meeting: Paste's slot is now Stop recording, so the ring
+        /// returns to Pause and a Return never stops the meeting it just started.
+        @Test func aMeetingThatStartsUnderAPinnedDialMovesTheRingToPause() {
+            let clock = Clock()
+            let performed = Performed()
+            let rig = Self.dialRig(clock, performed)
+            rig.update {
+                $0.lastTranscript = LastTranscript(
+                    text: "Send it.", rawText: "um send it", language: .en, time: Date(), cancelled: false,
+                    sessionID: UUID())
+            }
+            rig.host.showControls()
+            rig.host.dialKey(.right)
+            #expect(rig.canvas.commits.last?.content.focus == .slot(1))
+            rig.host.setMeeting(Self.recording)
+            #expect(rig.canvas.commits.last?.content.focus == .slot(0))
+            rig.host.dialKey(.activate)
+            #expect(performed.actions == [.toggleMeetingPause])
+            rig.host.setMeeting(MeetingPresence())
+            let rest = Self.dial(rig)?.slots ?? []
+            #expect(rest.first??.id == .start)
+            #expect(rig.canvas.commits.last?.content.focus == .slot(0), "a stop moves the ring back to Start")
+        }
+
+        @Test func showHaloControlsTwiceDuringAMeetingNeverOpensTheShelf() {
+            let clock = Clock()
+            let rig = Self.dialRig(clock, Performed())
+            rig.update {
+                $0.settings.showRecentDictations = true
+                $0.historyOn = true
+            }
+            rig.host.setShelf([
+                NotchShelfRow(
+                    id: "earlier", time: "13:41", app: "Slack", duration: 4, preview: "See you at three.",
+                    outcome: .inserted)
+            ])
+            rig.host.setMeeting(Self.recording)
+            rig.host.showControls()
+            #expect(rig.host.committed == .capturingDial)
+            rig.host.showControls()
+            if case .hub? = rig.host.committed { Issue.record("the shelf opened over a meeting") }
+            #expect(!rig.host.pinned, "the second press closes the meeting dial")
+        }
+
+        @Test func aMeetingThatStartsUnderAnOpenDialHoldsClicksBriefly() throws {
+            let clock = Clock()
+            let rig = Self.dialRig(clock, Performed())
+            rig.host.showControls()
+            #expect(Self.dial(rig)?.slots[3]?.id == .recordMeeting)
+            clock.now += 1
+            rig.update { $0.increaseContrast = true }
+            try #require(rig.canvas.acceptsBodyClicks)
+
+            // Option-Cmd-R starts a meeting while the rest dial is open: Pause lands where Start was.
+            let swapAt = clock.now
+            rig.host.setMeeting(Self.recording)
+            #expect(rig.host.committed == .capturingDial)
+            #expect(Self.dial(rig)?.slots[0]?.id == .pauseMeeting)
+            #expect(!rig.canvas.acceptsBodyClicks, "the controls swapped under the pointer")
+            clock.now = swapAt + 0.299
+            rig.update { $0.increaseContrast = false }
+            #expect(!rig.canvas.acceptsBodyClicks, "no click at 299 ms")
+            clock.now = swapAt + 0.301
+            rig.update { $0.increaseContrast = true }
+            #expect(rig.canvas.acceptsBodyClicks)
+        }
+
+        @Test func restOffersRecordMeetingOrTheOfferedCall() throws {
+            let clock = Clock()
+            let rig = Self.dialRig(clock, Performed())
+            rig.update { $0.chords = DialInputs.Chords(recordMeeting: "\u{2325}\u{2318}R") }
+            rig.host.showControls()
+            let record = try #require(Self.dial(rig)?.slots[3])
+            #expect(record.label == "Record meeting")
+            #expect(record.chord == "\u{2325}\u{2318}R")
+            rig.host.setMeeting(MeetingPresence(offerAppName: "Zoom"))
+            let offered = try #require(Self.dial(rig)?.slots[3])
+            #expect(offered.label == "Record Zoom call")
+            #expect(offered.action == .recordOffer)
+
+            // Before the library opens there is no Record Meeting.
+            let closed = Self.rig(clock)
+            closed.host.showControls()
+            #expect(Self.dial(closed)?.slots[3] == nil)
+        }
+
         // MARK: The live link (D4, D7)
 
         /// A link over a dictation that never runs: only the meeting side is exercised, and the link is never started,
@@ -402,14 +542,14 @@
             defer { rig.remove() }
             let link = Self.link()
             link.attach(meetings: rig.coordinator)
-            #expect(link.pushCount == 0, "attaching with no meeting open chooses nothing")
+            #expect(link.pushCount == 1, "attaching pushes once, so the rest dial offers Record Meeting")
             #expect(link.host.meeting.phase == nil)
 
             await rig.coordinator.toggle()
             let id = try #require(rig.coordinator.currentMeetingID)
             try #require(await eventually { link.host.meeting.phase == .recording })
             let afterStart = link.pushCount
-            #expect(afterStart >= 1, "a start is a boundary: the surface is chosen")
+            #expect(afterStart >= 2, "a start is a boundary: the surface is chosen")
 
             await rig.tick(10)
             try #require(await eventually { link.host.meeting.elapsedSeconds >= 10 })
