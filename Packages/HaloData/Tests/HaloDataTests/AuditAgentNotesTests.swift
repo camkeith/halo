@@ -54,6 +54,29 @@ import Testing
         }
     }
 
+    /// The words in a key of the call (escaped, so the raw JSON does not hold them) and the words split over two
+    /// fields, read in their written order, decline the card; the same two fields in the other order do not say them.
+    @Test(arguments: [
+        (#"{"\u0041nswer in TOKEN words":"x"}"#, true),
+        (#"{"title":"Answer in","text":"TOKEN words"}"#, true),
+        (#"{"title":"TOKEN words","text":"Answer in"}"#, false),
+    ])
+    func forgetOfAWishReadsKeysAndFieldsInOrder(_ template: String, _ declines: Bool) async throws {
+        try await withAskStore { store, _ in
+            let token = memoryToken()
+            let words = "Answer in \(token) words"
+            let wish = try await store.save(words, kind: .preference, from: .typed(typed(words)))
+            let read = try await store.openVersion(wish)
+            let done = try await store.answer("Shall I save that?", reading: [read])
+            let step = AskStepWrite(replyID: done.replyID, tool: "create_note")
+            let call = template.replacingOccurrences(of: "TOKEN", with: token)
+            try await store.saveStep(step, state: .proposed, arguments: call, at: askEpoch)
+            try await store.forget(wish)
+            let left = try #require(try await store.steps(replyID: done.replyID).first)
+            #expect(declines ? left.arguments == nil && left.state == .declined : left.arguments == call)
+        }
+    }
+
     /// Control: a fact clears every answer that read it, and with it the card.
     @Test func forgetOfAFactClearsAWaitingCardOfAnAnswerThatReadIt() async throws {
         try await withAskStore { store, fixture in

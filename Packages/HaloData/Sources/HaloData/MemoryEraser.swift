@@ -245,6 +245,8 @@ enum MemoryEraser {
             var texts = [arguments]
             if let value = try? JSONSerialization.jsonObject(with: Data(arguments.utf8), options: [.fragmentsAllowed]) {
                 texts += strings(in: value)
+                // A wish split over two fields ("Answer in" and "Spanish words") is said by the fields read in order.
+                texts.append(inOrder(values(in: value), of: arguments).joined(separator: "\n"))
             }
             if texts.contains(where: { phrases.isSaid(in: $0) }) { found.append(step["id"]) }
         }
@@ -255,6 +257,26 @@ enum MemoryEraser {
                   state = CASE WHEN state IN ('proposed', 'running') THEN 'declined' ELSE state END
                 WHERE id IN (SELECT value FROM json_each(?))
                 """, arguments: [try list(found)])
+    }
+
+    /// The string values of a call, without its keys.
+    private static func values(in value: Any) -> [String] {
+        switch value {
+        case let text as String: [text]
+        case let array as [Any]: array.flatMap(values(in:))
+        case let object as [String: Any]: object.values.flatMap(values(in:))
+        default: []
+        }
+    }
+
+    /// `texts` in the order they are written in `raw`; one written with escapes, which `raw` does not hold as is,
+    /// goes last.
+    private static func inOrder(_ texts: [String], of raw: String) -> [String] {
+        texts.enumerated().sorted { left, right in
+            let a = raw.range(of: left.element)?.lowerBound ?? raw.endIndex
+            let b = raw.range(of: right.element)?.lowerBound ?? raw.endIndex
+            return a == b ? left.offset < right.offset : a < b
+        }.map(\.element)
     }
 
     private static func strings(in value: Any) -> [String] {
