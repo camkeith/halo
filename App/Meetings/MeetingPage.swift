@@ -194,7 +194,7 @@ extension LocalStore: MeetingPageStore {}
     }
 
     private func apply(_ snapshot: MeetingPlaybackSnapshot?) {
-        input = snapshot.map { makeInput($0.record, segments: $0.segments) }
+        input = snapshot.map { makeInput($0.record, segments: $0.segments, speakers: $0.speakers) }
         tooShort = MeetingSummaryWriter.isTooShort(
             (snapshot?.segments ?? []).map {
                 MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
@@ -432,7 +432,9 @@ extension LocalStore: MeetingPageStore {}
 
     // MARK: Mapping
 
-    private func makeInput(_ record: MeetingRecord, segments: [MeetingSegment]) -> MeetingViewInput {
+    private func makeInput(
+        _ record: MeetingRecord, segments: [MeetingSegment], speakers: [MeetingSpeakerRecord]
+    ) -> MeetingViewInput {
         let coordinator = context.coordinator
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
         let phase: MeetingPhase =
@@ -453,18 +455,24 @@ extension LocalStore: MeetingPageStore {}
             languages: DictationLanguage.allCases.map(option).sorted { $0.name < $1.name },
             languageSupport: context.languageSupport(language), redoLanguage: redoLanguage.map { option($0).name },
             phase: phase, inPerson: record.inPerson, othersCaptured: record.othersCaptured != .no,
-            othersLabel: record.speakerOthers,
+            othersLabel: record.speakerOthers, speakers: speakers.map(Self.speaker),
             segments: segments.map { segment in
                 MeetingSegmentInput(
                     id: segment.id, speaker: segment.track == .me ? .me : .others,
                     startMilliseconds: segment.startMs, endMilliseconds: segment.endMs, text: segment.text,
-                    isFinal: segment.pass == .final)
+                    isFinal: segment.pass == .final, speakerID: segment.speakerID)
             },
             gaps: record.spans.compactMap(Self.gap),
             finalEngine: record.finalEngine.flatMap(SpeechEngineID.init(rawValue:))?.displayName,
             finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio,
             audioDeletedOn: record.state == .failed ? LocalStore.failedMeetingAudioDeletion(record) : nil,
             canResume: canResume, timeZone: context.timeZone)
+    }
+
+    static func speaker(_ record: MeetingSpeakerRecord) -> MeetingSpeakerNames.Speaker {
+        MeetingSpeakerNames.Speaker(
+            id: record.id, track: record.track, ordinal: record.ordinal, name: record.name,
+            personName: record.personName, isOwner: record.isOwner, mergedInto: record.mergedInto)
     }
 
     private func option(_ language: DictationLanguage) -> MeetingLanguageOption {

@@ -226,9 +226,11 @@ public struct MeetingView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button(S.renameCallAudio) { dialog = .renameCallAudio }
-                        .disabled(!state.renameEnabled)
-                        .help(S.renameHint)
+                    if state.renameShown {
+                        Button(S.renameCallAudio) { dialog = .renameCallAudio }
+                            .disabled(!state.renameEnabled)
+                            .help(S.renameHint)
+                    }
                     Button(state.redoTitle) { actions.perform(.redoFinalTranscript) }
                         .disabled(!state.redoEnabled)
                     if let summary { summaryMenu(summary) }
@@ -568,7 +570,8 @@ private struct MeetingRowView: View {
             .haloTextStyle(Self.speakerStyle)
             .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.labelToken.color)
             .lineLimit(1)
-            .help(row.speakerHint ?? "")
+            // A long name is cut in its gutter; the tag shows it whole.
+            .help(row.speakerHint ?? (row.speakerID == nil ? "" : row.speakerName))
     }
 
     private var text: some View {

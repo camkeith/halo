@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 // The meeting page's values (add-meeting-capture D16): pure inputs in, display state out. No store and no HaloData
 // import; the App maps a stored meeting into `MeetingViewInput`, and fixtures build one from fixed values.
@@ -18,9 +19,12 @@ public struct MeetingSegmentInput: Equatable, Sendable, Identifiable {
     public var text: String
     /// From the final pass; live caption segments are false.
     public var isFinal: Bool
+    /// The separated speaker the line belongs to (add-meeting-speakers); nil when none was told apart.
+    public var speakerID: String?
 
     public init(
-        id: String, speaker: MeetingSpeaker, startMilliseconds: Int, endMilliseconds: Int, text: String, isFinal: Bool
+        id: String, speaker: MeetingSpeaker, startMilliseconds: Int, endMilliseconds: Int, text: String, isFinal: Bool,
+        speakerID: String? = nil
     ) {
         self.id = id
         self.speaker = speaker
@@ -28,6 +32,7 @@ public struct MeetingSegmentInput: Equatable, Sendable, Identifiable {
         self.endMilliseconds = endMilliseconds
         self.text = text
         self.isFinal = isFinal
+        self.speakerID = speakerID
     }
 }
 
@@ -117,6 +122,8 @@ public struct MeetingViewInput: Equatable, Sendable {
     public var othersCaptured: Bool
     /// The renamed call audio label; nil reads "Others".
     public var othersLabel: String?
+    /// The speakers the final pass told apart (add-meeting-speakers).
+    public var speakers: [MeetingSpeakerNames.Speaker]
     public var segments: [MeetingSegmentInput]
     public var gaps: [MeetingGapInput]
     /// Display name of the final pass's engine ("Parakeet Ultra").
@@ -139,6 +146,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         sourceApp: String? = nil, language: MeetingLanguageOption, languages: [MeetingLanguageOption] = [],
         languageSupport: MeetingLanguageSupport = .live, redoLanguage: String? = nil, phase: MeetingPhase,
         inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
+        speakers: [MeetingSpeakerNames.Speaker] = [],
         segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [], finalEngine: String? = nil,
         finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
         audioDeletedOn: Date? = nil, canResume: Bool = false, timeZone: TimeZone = .current,
@@ -158,6 +166,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.inPerson = inPerson
         self.othersCaptured = othersCaptured
         self.othersLabel = othersLabel
+        self.speakers = speakers
         self.segments = segments
         self.gaps = gaps
         self.finalEngine = finalEngine
@@ -220,6 +229,8 @@ public struct MeetingRow: Equatable, Sendable, Identifiable {
     public var time: String
     /// The speaker's name, always set (VoiceOver and the collapsed line use it).
     public var speakerName: String
+    /// The separated speaker the label shows, after joins; nil for a track's own label (add-meeting-speakers).
+    public var speakerID: String?
     /// True on the first row of a turn: the gutter shows the speaker only when it changes.
     public var showsSpeaker: Bool
     public var text: String
@@ -285,6 +296,8 @@ public struct MeetingViewState: Equatable, Sendable {
     public var hallmark: String?
     /// The toolbar menu.
     public var renameEnabled: Bool
+    /// Rename Call Audio is hidden once the call's people were told apart: each has a name of their own.
+    public var renameShown: Bool
     public var othersLabel: String
     public var redoTitle: String
     public var redoEnabled: Bool
@@ -396,7 +409,6 @@ public struct MeetingViewState: Equatable, Sendable {
 
     public static func make(_ input: MeetingViewInput) -> MeetingViewState {
         let others = input.othersLabel.flatMap { $0.isEmpty ? nil : $0 } ?? othersLabelDefault
-        let me = input.inPerson ? inTheRoomLabel : meLabel
         let isLive = input.phase == .recording || input.phase == .paused
         let title = input.title.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? defaultTitle
         let meta =
@@ -416,14 +428,15 @@ public struct MeetingViewState: Equatable, Sendable {
         return MeetingViewState(
             id: input.id, title: title, meta: meta, sourceApp: input.inPerson ? nil : input.sourceApp,
             language: input.language, languages: input.languages, inPerson: input.inPerson, controls: controls,
-            items: items(input, me: me, others: others), isLive: isLive, notes: notes(input, canRedo: canRedo),
+            items: items(input, others: others), isLive: isLive, notes: notes(input, canRedo: canRedo),
             progress: input.phase == .writing ? writing : nil, hallmark: hallmark(input),
-            renameEnabled: !input.inPerson, othersLabel: others, redoTitle: redo(in: input.redoLanguage),
+            renameEnabled: !input.inPerson, renameShown: !input.speakers.contains { $0.track == .others },
+            othersLabel: others, redoTitle: redo(in: input.redoLanguage),
             redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)
     }
 
     /// Rows and gap rows in time order, from the segments the page shows; a gap ends a turn.
-    private static func items(_ input: MeetingViewInput, me: String, others: String) -> [MeetingTranscriptItem] {
+    private static func items(_ input: MeetingViewInput, others: String) -> [MeetingTranscriptItem] {
         let segments = input.shownSegments
         let gaps = input.gaps.filter { gap in
             guard gap.reason == .callAudioLost else { return true }
@@ -455,7 +468,8 @@ public struct MeetingViewState: Equatable, Sendable {
                 return lhs.offset < rhs.offset
             }
             .map(\.element)
-        var previous: MeetingSpeaker?
+        // A turn breaks where the track or the shown speaker changes.
+        var previous: (MeetingSpeaker, String?)?
         return entries.map { entry in
             switch entry {
             case .gap(let index, let gap):
@@ -465,15 +479,20 @@ public struct MeetingViewState: Equatable, Sendable {
                         id: "\(index)-\(gap.startMilliseconds)", time: time(gap.startMilliseconds),
                         text: gapText(gap.reason)))
             case .segment(let segment):
-                let shows = previous != segment.speaker
-                previous = segment.speaker
                 let isMe = segment.speaker == .me
+                let label = MeetingSpeakerNames.label(
+                    speakerID: segment.speakerID, track: isMe ? .me : .others, speakers: input.speakers,
+                    callLabel: others, inPerson: input.inPerson)
+                let shows = previous.map { $0.0 != segment.speaker || $0.1 != label.speakerID } ?? true
+                previous = (segment.speaker, label.speakerID)
+                // Only the call audio's own label stands for everyone heard through the Mac.
+                let hint = !isMe && label.speakerID == nil ? othersHint : nil
                 return .row(
                     MeetingRow(
                         id: segment.id, speaker: segment.speaker, time: time(segment.startMilliseconds),
-                        speakerName: isMe ? me : others, showsSpeaker: shows, text: segment.text,
-                        textToken: isMe ? HaloTokens.Color.ink : HaloTokens.Color.ink2,
-                        speakerHint: isMe ? nil : othersHint))
+                        speakerName: label.text, speakerID: label.speakerID,
+                        showsSpeaker: shows, text: segment.text,
+                        textToken: isMe ? HaloTokens.Color.ink : HaloTokens.Color.ink2, speakerHint: hint))
             }
         }
     }
