@@ -705,7 +705,7 @@ import Testing
     }
 
     /// Floor 4 is not close to floor 2, in a memory, in a note and in its earlier text. The memory that said floor 2
-    /// before is named with that sentence.
+    /// before is named with that sentence. A number told as a word is close, also beside another number.
     @Test func aNumberMustBeTheSame() async throws {
         try await withAskStore { store, _ in
             let (words, next) = ("Jon sits on floor 2", "Jon sits on floor 4")
@@ -716,9 +716,15 @@ import Testing
             let other = try await store.createNote(title: "Plan", body: "Floor 4 is where Jon sits.", at: askEpoch)
             try await store.commitNote(
                 id: other, title: "Plan", body: "Docks", author: .owner, at: askEpoch.addingTimeInterval(60))
+            func told(_ words: String) async throws -> String {
+                try await store.insertDictation(rawText: words, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            }
+            let spoken = try await told("At 10 I saw that Jon sits on floor two")
+            let both = try await told("Cameron has floor 4 and Jon sits on floor two")
+            _ = try await told("Jon sits on floor 4")
             let question = try await store.memoryForgetQuestion(id: again)
             #expect(question.similar.map(\.words) == [words] && question.similar.map(\.memoryID) == [first])
-            #expect(question.alsoIn.map(\.id) == [close])
+            #expect(Set(question.alsoIn.map(\.id)) == [close, spoken, both])
         }
     }
 

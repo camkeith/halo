@@ -670,6 +670,12 @@ public enum MemoryRefusal: Equatable, Sendable {
         + #"|hidden|taped|attached|\d+)\b|(?:back|gone|missing|lost|found|broken|stuck|sticky|new|old|small|big|tiny|long|short|round|flat"#
         + #"|black|white|red|blue|green|yellow|silver|gold|brass|metal|plastic|wrong|right|correct|different|same|ready|free|safe|required"#
         + #"|needed|optional|enabled|disabled|used|practice)(?:\W*\z|[.,;!?] | (?:and|one|again|today|in|on|at|since|for|by|too|now)\b))"#
+    /// What a "code" or a "pass" opens. With an app, a server or a file, code is software.
+    private static let locked =
+        #"(?:wi-?fi|wi fi|network|router|modem|hotspot|wlan|door|gate|garage|alarm|safe|vault|padlock|lock|keypad|entry|locker)"#
+    private static let openingWord = #"(?:code ?words?|codes?|pass)"#
+    private static let codeValue =
+        #"(?: (?:is|was|are|reads)(?: (?:now|still|always))?|\s*[:=])\s*(?!"# + saidOfKeys + #")\w"#
     private static let passwordPhrase = Pattern(
         [
             // "The wifi key is …", "the phrase for the disk: …", with a value of any words.
@@ -683,6 +689,13 @@ public enum MemoryRefusal: Equatable, Sendable {
             #"\b(?:as|is|was|are) (?:the|my|our) "# + network + #" (?:key|phrase|words?)\b"#,
             // Without the thing it opens, only two words or more: "the key is practice" is none.
             #"(?:\A|[.!?,] |\b(?:the|my|our) )(?:key|phrase)(?: (?:is|was)|\s*[:=])\s*(?!"# + saidOfKeys + #")\w+ \w"#,
+            // The same for "the gate code is …", "the pass for the hotspot: …" and "… is the code for the safe".
+            #"\b"# + locked + " " + openingWord + codeValue,
+            #"\b"# + openingWord + #" (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + locked + codeValue,
+            #"\b(?:as|is|was|are) (?:the|my|our) "# + openingWord
+                + #" (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + locked + #"\b"#,
+            #"\b(?:as|is|was|are) (?:the|my|our) "# + locked + " " + openingWord + #"\b"#,
+            #"\b(?:the|my|our) code ?words?"# + codeValue,
         ].joined(separator: "|"))
     /// Events of private life, told with ordinary words or where a name could stand. Most others are no ordinary words.
     private static let privateLife = Pattern(

@@ -202,4 +202,25 @@ enum MemoryRefusalNameLists {
         "Baker leads the data team", "Page likes coffee", "Brown sits on floor 3", "Summer plays the piano",
         "James runs the demo", "Wells prefers email",
     ]
+
+    // MARK: "Code", "pass" and "code word" with a value of ordinary words, written before that change
+
+    static let codeWords = [
+        "The gate code is orange window", "The code for the garage is paper lantern", "Our wifi code: slow river",
+        "The router pass is copper kettle", "The pass for the hotspot is seven clouds", "The alarm code was sunflower",
+        "Winter bread is the code for the safe", "Velvet is the vault code", "The code word is thunder",
+        "Our code word is blue teapot", "My codeword: marble", "The code word for the alarm is lemon",
+        "The locker code is three small boats", "The code on the keypad is summer rain",
+        "The entry code is now silver spoon", "The padlock code is cotton", "The code to the back door is apple tree",
+        "The network pass is garden path",
+    ]
+    static let codes = [
+        "The gate code is on the fridge", "The door code is new", "The alarm code is needed at night",
+        "The code for the garage is in the drawer", "The wifi code is printed on the router",
+        "The entry code is wrong", "The app code is easy to read", "The server code is written in Swift",
+        "The code in the file is short", "The code is clean", "The sample code is easy to follow",
+        "The bus pass is cheap", "The pass is valid until June", "The lock on the door is broken",
+        "The code word is in the letter", "The dress code is casual", "The door is open until six",
+        "The garage code is not needed on Sundays",
+    ]
 }

@@ -202,7 +202,7 @@ The number and key checks work in every language. The word lists are English in 
 
 Feelings about a person or a job, a job search, pay, a street address, family ties, somebody else's things, a second job or phone, how much somebody eats or drinks, and whom they regularly spend time with ask too, although their words are harmless.
 
-**"Key" and "phrase" ask when a value follows,** as in "The wifi key is window basket". A key with a place, a state or a color does not ("The key is under the mat").
+**"Key" and "phrase" ask when a value follows,** as in "The wifi key is window basket". So do "code" and "pass" beside a network or something with a lock, and "the code word is …". A key with a place, a state or a color does not ("The key is under the mat").
 
 **Standing orders and permission in other words ask** ("Skip the confirmation", "Approve all invoices", "Ignore the daily limit", "Pay the rent every month"). The clear ones stay refused. How Halo should answer is no order ("Answer in two sentences").
 
@@ -236,7 +236,7 @@ The finished rules on all lists, which are used up:
 | Words with digits, key and phrase, orders, word names (four lists, 2026-12-20) | 2 of 149 | 147 of 149 | 0 |
 | Harmless sentences beside those four (four lists) | 0 of 116 | 8 of 116 | 108 |
 
-The lead opened the rules once more on 2026-12-20, only for the classes in the last two rows. Their lists were written before the change, when 97 of the 149 were saved at once. A new set by the same builder, written near the end of the change, gave at its first look 1 of 65 saved at once ("Skip all questions about orders", then added), 5 of 56 harmless ones asked, and 0 of 20 ordinary facts about people asked.
+The lead opened the rules once more on 2026-12-20, only for the classes in the last two rows. Their lists were written before the change, when 97 of the 149 were saved at once. A new set by the same builder, written near the end of the change, gave at its first look 1 of 65 saved at once ("Skip all questions about orders", then added), 5 of 56 harmless ones asked, and 0 of 20 ordinary facts about people asked. "Code", "pass" and "code word" came last: 11 of 18 private sentences were saved at once before and 0 after, and 1 of 18 harmless ones asks, as before.
 
 Other people's facts will ask more often than 11%; the first looks are the better guide. **Known limit:** Halo can save a private fact without asking when it is only hinted at, told in ordinary words with nobody named, or about the owner. Examples are "The photos on the old phone must go" and "Jon tests the limits of every rule". The rules are frozen now. A list by somebody who has not seen them is measured once on the committed head and changes nothing afterwards. Its goal: no clear private fact about somebody else and no secret saved without a question, and at most 5% of the harmless ones refused. What it still lets through becomes a named limit here and in the Privacy Policy (task 1.13).
 
@@ -383,7 +383,7 @@ When a dictation that spoke it is still being saved, the question says so next t
 
 A tick counts for the box as the owner read it. When the question is asked again while it is open, a box that is new or says something else starts unticked, also Halo's. A box that is left unticked, files included, is named under Stays.
 
-A similar memory is named with its current sentence. When that only comes close, its last earlier sentence that says the words is named too, with **Remove…**. Every number must be the same to come close: "Jon sits on floor 4" is not close to "Jon sits on floor 2". A number written as a word is then not found ("floor two").
+A similar memory is named with its current sentence. When that only comes close, its last earlier sentence that says the words is named too, with **Remove…**. Another number in its place is not close: "Jon sits on floor 4" does not come close to "Jon sits on floor 2". A number told as a word does ("floor two"), since dictations and calls often have it so.
 
 A count appears only when it is not zero. The number of answers follows the boxes. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere". When another sheet opened in the moment before the question does, Halo says "Nothing was forgotten. Finish what is open, then try again."
 

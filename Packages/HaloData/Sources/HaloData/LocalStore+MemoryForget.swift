@@ -510,9 +510,10 @@ private struct ForgetScope {
 struct MemoryMentions {
     private let words: [String]
     private let phrases: MemoryPhrases
-    /// One main word alone says too little, so a memory with only one has none here. A search leaves short numbers out,
-    /// but floor 4 is not close to floor 2, so every number of the memory is here as it is.
+    /// One main word alone says too little, so a memory with only one has none here.
     private let terms: [[(text: String, prefix: String?)]]
+    /// The numbers that a search leaves out, with the words beside them.
+    private let numbers: [[(number: String, before: String?, after: String?)]]
     private let needles: [(text: String, prefix: String?)]
     private let sets: [Set<Int>]
     /// As the search index counts them.
@@ -523,11 +524,16 @@ struct MemoryMentions {
         phrases = MemoryPhrases(words)
         terms = words.map { words in
             let terms = AskQueryTerms.parse(words, now: Date(), calendar: .current).terms
-            guard terms.count > 1 else { return [] }
-            let numbers = MemoryPhrases.tokens(words).filter { word in
-                word.contains(where: \.isNumber) && !terms.contains { $0.text == word }
+            return terms.count > 1 ? terms.map { ($0.text, $0.prefix) } : []
+        }
+        numbers = words.map { words in
+            let tokens = MemoryPhrases.tokens(words)
+            return tokens.indices.filter { Self.isNumber(tokens[$0]) }.map { place in
+                (
+                    tokens[place], place > 0 ? tokens[place - 1] : nil,
+                    place + 1 < tokens.count ? tokens[place + 1] : nil
+                )
             }
-            return terms.map { ($0.text, $0.prefix) } + numbers.map { ($0, nil) }
         }
         var needles: [(text: String, prefix: String?)] = []
         sets = (words.map { MemoryPhrases.tokens($0).map { ($0, nil) } } + terms).filter { !$0.isEmpty }.map { set in
@@ -547,7 +553,23 @@ struct MemoryMentions {
     func isSaid(in tokens: [String]) -> Bool { phrases.isSaid(in: tokens) }
     func isSaid(inNote body: String) -> Bool { phrases.isSaid(inNote: body) }
     func isNear(in text: String?) -> Bool { text.map { isNear(in: MemoryPhrases.tokens($0)) } ?? false }
-    func isNear(in tokens: [String]) -> Bool { terms.contains { Self.areNear($0, in: tokens) } }
+    func isNear(in tokens: [String]) -> Bool {
+        terms.indices.contains { Self.areNear(terms[$0], in: tokens) && !hasAnotherNumber(of: $0, in: tokens) }
+    }
+
+    /// Floor 4 is not close to floor 2, but "floor two" is: what is spoken has numbers as words. A word beside the number
+    /// must have another number there each time, and the text must not have the number of the memory at all.
+    private func hasAnotherNumber(of index: Int, in tokens: [String]) -> Bool {
+        numbers[index].contains { number, before, after in
+            guard !tokens.contains(number) else { return false }
+            return [(before, 1), (after, -1)].contains { word, step in
+                let beside = tokens.indices.filter { tokens[$0] == word }.map { $0 + step }
+                return !beside.isEmpty && beside.allSatisfy { tokens.indices.contains($0) && Self.isNumber(tokens[$0]) }
+            }
+        }
+    }
+
+    private static func isNumber(_ token: String) -> Bool { token.contains(where: \.isNumber) }
 
     /// The words of the memories that a piece of a text holds, by their place in `sets`. Pieces that hold all of one set
     /// between them can say it together.
@@ -644,14 +666,18 @@ struct MemoryMentions {
                 try addScanned(index.sql, index.kind)
                 continue
             }
-            for (words, terms) in zip(words, terms) {
+            for (place, (words, terms)) in zip(words, terms).enumerated() {
                 var query = Self.quoted(words)
                 let near = terms.map { term in term.prefix.map { "\(Self.quoted($0)) *" } ?? Self.quoted(term.text) }
                 if !near.isEmpty {
                     query += " OR NEAR(\(near.joined(separator: " ")), \(Self.near))"
                 }
                 let sql = "\(index.sql) \(index.text) WHERE \(index.fts) MATCH ?"
-                add(try Row.fetchAll(db, sql: sql, arguments: ["\(index.column)(\(query))"]), index.kind)
+                var rows = try Row.fetchAll(db, sql: sql, arguments: ["\(index.column)(\(query))"])
+                if !numbers[place].isEmpty {
+                    rows.removeAll { hasAnotherNumber(of: place, in: MemoryPhrases.tokens($0["said"])) }
+                }
+                add(rows, index.kind)
                 // NEAR looks at the title or at the body, and a note can say it with both.
                 if index.kind == .note, !near.isEmpty {
                     add(
