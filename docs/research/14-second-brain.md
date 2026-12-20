@@ -129,7 +129,7 @@ TextKit 2 `NSTextView`, not a web view (D1) and not SwiftUI `TextEditor` with `A
 | Publish, Sync, themes and CSS, web viewer | | out |
 | Machine text | agent and summarizer blocks in New York until the owner edits them (`DESIGN.md`) | must |
 
-Gate in the editor change: source mode on a 50k-word note at typing p95 under 16 ms. Spike before the live-preview change: live preview on a 50k-word note with autocomplete and inline images at typing p95 under 16 ms, and a 1,000-note round trip through Export, Obsidian 1.15.1 and Import with zero link breaks and zero property type changes **[L until run]**.
+Gate in the editor change: source mode on a 50k-word note at typing p95 under 16 ms. Spike before the live-preview change: live preview on a 50k-word note with autocomplete and inline images at typing p95 under 16 ms, and a 1,000-note round trip through Export and Import with zero link breaks and zero property type changes **[L until run]**. `add-notes-live-editing` D14 makes the automated export and import test the gate; opening the export in Obsidian 1.15.1 is optional and blocks nothing.
 
 ### 3.4 Halo Markdown and the remote-resource rule
 
