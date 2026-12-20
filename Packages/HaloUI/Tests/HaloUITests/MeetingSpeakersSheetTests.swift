@@ -11,12 +11,14 @@ import Testing
 
     private func input(
         speakers: [Speaker] = [], segments: [MeetingSegmentInput] = [], inPerson: Bool = false,
-        audioKept: Bool = true, model: MeetingEchoState = .notDownloaded, phase: MeetingPhase = .done
+        audioKept: Bool = true, model: MeetingEchoState = .notDownloaded, phase: MeetingPhase = .done,
+        separable: Bool = true
     ) -> MeetingViewInput {
         MeetingViewInput(
             id: "m1", title: "Weekly sync", startedAt: Date(timeIntervalSince1970: 1_796_652_120),
             durationMilliseconds: 600_000, language: MeetingLanguageOption(id: "en", name: "English"), phase: phase,
-            inPerson: inPerson, speakers: speakers, speakerModel: model, segments: segments, audioKept: audioKept,
+            inPerson: inPerson, speakers: speakers, speakerModel: model, separableAudio: separable, segments: segments,
+            audioKept: audioKept,
             timeZone: .gmt, locale: Locale(identifier: "en_US"))
     }
 
@@ -71,6 +73,25 @@ import Testing
         // Speakers stay nameable after the audio went; Play is off.
         let kept = Sheet.make(input(speakers: [Speaker(id: "a", track: .others, ordinal: 1)], audioKept: false))
         #expect(rows(kept).count == 1 && !kept.audioKept)
+    }
+
+    /// A rerun could find no one: a call whose audio of the other side is gone or was never recorded, or a meeting
+    /// separated in person and then marked not in person. Nothing is offered, not even the download (audit).
+    @Test func withoutAudioToTellApartNothingIsOffered() {
+        for model in [MeetingEchoState.notDownloaded, .downloading, .downloaded] {
+            let sheet = Sheet.make(input(model: model, separable: false))
+            #expect(sheet.content == .unavailable)
+            #expect(!MeetingViewState.make(input(model: model, separable: false)).speakersShown)
+        }
+        let markedNotInPerson = input(
+            speakers: [Speaker(id: "a", track: .me, ordinal: 1), Speaker(id: "b", track: .me, ordinal: 2)],
+            model: .downloaded, separable: false)
+        #expect(Sheet.make(markedNotInPerson).content == .unavailable)
+        // Deleted audio still says so, and speakers already told apart stay nameable.
+        #expect(Sheet.make(input(audioKept: false, separable: false)).content == .audioDeleted)
+        let named = input(speakers: [Speaker(id: "a", track: .others, ordinal: 1)], separable: false)
+        #expect(rows(Sheet.make(named)).count == 1)
+        #expect(MeetingViewState.make(named).speakersShown)
     }
 
     @Test func speakersOnlyInAFinishedMeeting() {

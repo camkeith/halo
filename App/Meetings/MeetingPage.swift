@@ -487,6 +487,9 @@ extension LocalStore: MeetingPageStore {}
             phase: phase, inPerson: record.inPerson, othersCaptured: record.othersCaptured != .no,
             othersLabel: record.speakerOthers, speakers: speakers.map(Self.speaker),
             speakerModel: context.speakerModel(),
+            separableAudio: record.recordings.contains {
+                $0.track == (record.inPerson ? .me : .others) && $0.frameCount > 0
+            },
             segments: segments.map { segment in
                 MeetingSegmentInput(
                     id: segment.id, speaker: segment.track == .me ? .me : .others,

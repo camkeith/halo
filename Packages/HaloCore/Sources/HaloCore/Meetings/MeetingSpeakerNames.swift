@@ -50,14 +50,66 @@ public enum MeetingSpeakerNames {
     /// "Speaker 2".
     public static func numbered(_ ordinal: Int) -> String { "Speaker \(ordinal)" }
 
+    /// The name stored for typed `text`, the one rule for the Speakers sheet and the store: nil for an empty or
+    /// invisible name and for the words the transcript and the summary give their own meaning ("Me", "Others",
+    /// "Speaker 2"), also when typed with lookalike letters, another width or accents. Pasted line breaks and runs of
+    /// spaces become one space, and invisible format and control characters (bidi controls among them) are dropped,
+    /// except the joiners emoji and some scripts need, so a name always shows as one visible line.
+    public static func storedName(_ text: String) -> String? {
+        let visible = String(
+            String.UnicodeScalarView(
+                text.unicodeScalars.filter { scalar in
+                    switch scalar.properties.generalCategory {
+                    case .format: return isJoiner(scalar)
+                    case .control: return CharacterSet.whitespacesAndNewlines.contains(scalar)
+                    default: return true
+                    }
+                }))
+        let name = visible.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        if name.unicodeScalars.allSatisfy(isJoiner) { return nil }
+        let folded = skeleton(name)
+        if folded == "me" || folded == "others" { return nil }
+        if folded.hasPrefix("speaker") {
+            let rest = folded.dropFirst("speaker".count).trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty, rest.allSatisfy(\.isNumber) { return nil }
+        }
+        return name
+    }
+
+    private static func isJoiner(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value == 0x200C || scalar.value == 0x200D || (0xE0020...0xE007F).contains(scalar.value)
+    }
+
+    /// `name` as it reads: compatibility forms (styled and full-width letters) as plain ones, without case or accents,
+    /// and the Cyrillic and Greek letters that look like Latin ones as those, so "Ме" with Cyrillic letters is "me".
+    private static func skeleton(_ name: String) -> String {
+        let folded = name.precomposedStringWithCompatibilityMapping.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        return String(folded.map { lookalikes[$0] ?? $0 })
+    }
+
+    private static let lookalikes: [Character: Character] = [
+        // Cyrillic
+        "а": "a", "в": "b", "е": "e", "ё": "e", "һ": "h", "і": "i", "ј": "j", "к": "k", "м": "m", "н": "h", "о": "o",
+        "р": "p", "ԛ": "q", "г": "r", "ѕ": "s", "т": "t", "у": "y", "ԝ": "w", "х": "x", "ԁ": "d", "с": "c",
+        // Greek
+        "α": "a", "β": "b", "ε": "e", "η": "n", "ι": "i", "κ": "k", "μ": "m", "ν": "v", "ο": "o", "ρ": "p", "τ": "t",
+        "υ": "u", "χ": "x", "ϲ": "c",
+    ]
+
     /// The label of a line of `track` that belongs to `speakerID`. Me lines read "Me" whenever the meeting is not in
     /// person, also if it was when it was separated. A line without a speaker, or a track with one speaker and no
-    /// name, keeps the track's label: the call label (`callLabel`, "Others" when nil or blank) or "In the room".
+    /// name, keeps the track's label: the call label (`callLabel`, "Others" when nil or blank) or "In the room". Once
+    /// the call audio has speakers, its renamed label could stand for just one of them and can no longer be changed
+    /// (Rename Call Audio… is hidden), so those lines read "Others" and the Speakers sheet names the people.
     public static func label(
         speakerID: String?, track: MeetingTrack, speakers: [Speaker], callLabel: String?, inPerson: Bool
     ) -> Label {
         if track == .me, !inPerson { return Label(text: me, speakerID: nil) }
-        let call = callLabel.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let separated = speakers.contains { $0.track == track }
+        let call =
+            separated
+            ? nil : callLabel.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         let trackLabel = Label(text: track == .me ? inTheRoom : call ?? others, speakerID: nil)
         let byID = index(speakers)
         guard let speakerID, let speaker = shown(byID[speakerID], in: byID), speaker.track == track else {

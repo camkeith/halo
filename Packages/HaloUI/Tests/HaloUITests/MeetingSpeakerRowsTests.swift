@@ -51,14 +51,18 @@ import Testing
         #expect(result[0].speakerHint == nil)
     }
 
-    @Test func oneSpeakerKeepsTheCallLabelAndItsHint() {
+    /// One unnamed speaker keeps the track's label with its hint. A renamed call label is not shown once the call has
+    /// speakers: Rename Call Audio… is hidden then, and the label could stand for just one of them (audit).
+    @Test func oneSpeakerReadsOthersWithItsHintAndNotAStaleCallLabel() {
         let result = rows(
             state(
-                [line("1", .others, 0, "a"), line("2", .others, 1, "a")],
+                [line("1", .others, 0, "a"), line("2", .others, 1, "a"), line("3", .others, 2, nil)],
                 speakers: [Speaker(id: "a", track: .others, ordinal: 1)], othersLabel: "Jon"))
-        #expect(result.map(\.speakerName) == ["Jon", "Jon"])
-        #expect(result.map(\.showsSpeaker) == [true, false])
+        #expect(result.map(\.speakerName) == ["Others", "Others", "Others"])
+        #expect(result.map(\.showsSpeaker) == [true, false, false])
         #expect(result[0].speakerHint == MeetingViewState.othersHint)
+        let unseparated = rows(state([line("1", .others, 0, nil)], speakers: [], othersLabel: "Jon"))
+        #expect(unseparated.map(\.speakerName) == ["Jon"])
     }
 
     @Test func inPersonTheRoomIsSplitAndMeIsNamedOnlyWhenNotInPerson() {

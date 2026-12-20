@@ -9,17 +9,19 @@ enum MeetingSpeakerJournal {
     static let speakerKind = "meetingSpeaker"
     static let lineKind = "meetingLine"
 
-    /// Writes each changed name and returns the change set, or nil when nothing changed. An empty name clears it.
-    /// Refuses a speaker of another meeting, a linked one, and one marked as the owner (`invalidJournal`).
+    /// Writes each changed name and returns the change set, or nil when nothing changed. Every name goes through
+    /// `MeetingSpeakerNames.storedName`, so an empty or invisible name, "Me", "Others" and "Speaker 2" (lookalikes
+    /// too) clear it, whoever writes. A speaker that no longer exists, because a Redo removed it after the sheet
+    /// opened, is skipped and the other names are saved. Refuses a speaker of another meeting, a linked one, and one
+    /// marked as the owner (`invalidJournal`).
     static func name(
         _ db: Database, meeting: String, names: [String: String?], createdAt: String
     ) throws -> String? {
         var written: [(object: String, before: String?, after: String?)] = []
         for (id, typed) in names.sorted(by: { $0.key < $1.key }) {
-            let value = typed.flatMap { name -> String? in
-                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? nil : trimmed
-            }
+            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM meeting_speaker WHERE id=?", arguments: [id]) == true
+            else { continue }
+            let value = typed.flatMap(MeetingSpeakerNames.storedName)
             let current = try storedName(db, speaker: id, meeting: meeting)
             guard current != value else { continue }
             try write(db, speaker: id, name: value)

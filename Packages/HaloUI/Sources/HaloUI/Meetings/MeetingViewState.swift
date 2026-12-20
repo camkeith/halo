@@ -126,6 +126,8 @@ public struct MeetingViewInput: Equatable, Sendable {
     public var speakers: [MeetingSpeakerNames.Speaker]
     /// The speaker model's state, for the Speakers sheet.
     public var speakerModel: MeetingEchoState
+    /// The track a final pass tells apart (yours in person, the call's otherwise) still has audio.
+    public var separableAudio: Bool
     public var segments: [MeetingSegmentInput]
     public var gaps: [MeetingGapInput]
     /// Display name of the final pass's engine ("Parakeet Ultra").
@@ -149,7 +151,8 @@ public struct MeetingViewInput: Equatable, Sendable {
         languageSupport: MeetingLanguageSupport = .live, redoLanguage: String? = nil, phase: MeetingPhase,
         inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
         speakers: [MeetingSpeakerNames.Speaker] = [], speakerModel: MeetingEchoState = .notDownloaded,
-        segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [], finalEngine: String? = nil,
+        separableAudio: Bool = true, segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [],
+        finalEngine: String? = nil,
         finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
         audioDeletedOn: Date? = nil, canResume: Bool = false, timeZone: TimeZone = .current,
         locale: Locale = .autoupdatingCurrent
@@ -170,6 +173,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.othersLabel = othersLabel
         self.speakers = speakers
         self.speakerModel = speakerModel
+        self.separableAudio = separableAudio
         self.segments = segments
         self.gaps = gaps
         self.finalEngine = finalEngine
@@ -301,7 +305,8 @@ public struct MeetingViewState: Equatable, Sendable {
     public var renameEnabled: Bool
     /// Rename Call Audio is hidden once the call's people were told apart: each has a name of their own.
     public var renameShown: Bool
-    /// Speakers… in the menu, and a click on a speaker's name: a finished meeting only.
+    /// Speakers… in the menu, and a click on a speaker's name: a finished meeting only, and never when the sheet
+    /// would have nothing to offer (`MeetingSpeakersSheetState.Content.unavailable`).
     public var speakersShown: Bool
     public var speakers: MeetingSpeakersSheetState
     public var othersLabel: String
@@ -431,13 +436,15 @@ public struct MeetingViewState: Equatable, Sendable {
             case .done, .failed: input.audioKept
             default: false
             }
+        let speakers = MeetingSpeakersSheetState.make(input)
         return MeetingViewState(
             id: input.id, title: title, meta: meta, sourceApp: input.inPerson ? nil : input.sourceApp,
             language: input.language, languages: input.languages, inPerson: input.inPerson, controls: controls,
             items: items(input, others: others), isLive: isLive, notes: notes(input, canRedo: canRedo),
             progress: input.phase == .writing ? writing : nil, hallmark: hallmark(input),
             renameEnabled: !input.inPerson, renameShown: !input.speakers.contains { $0.track == .others },
-            speakersShown: input.phase == .done, speakers: .make(input), othersLabel: others,
+            speakersShown: input.phase == .done && speakers.content != .unavailable, speakers: speakers,
+            othersLabel: others,
             redoTitle: redo(in: input.redoLanguage),
             redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)
     }

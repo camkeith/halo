@@ -489,8 +489,9 @@ extension LocalStore {
     }
 
     /// Names the meeting's speakers in one change set (`meeting.nameSpeakers`, add-meeting-speakers D9, D10): speaker
-    /// id to typed name, nil or blank to clear it. Returns the set for Undo, or nil when no name changed. Refused
-    /// (`invalidJournal`) for a speaker of another meeting or a meeting in Trash.
+    /// id to typed name, nil, blank, invisible or a reserved word ("Me", "Others", "Speaker 2") to clear it. Returns
+    /// the set for Undo, or nil when no name changed. A speaker a Redo removed is skipped. Refused (`invalidJournal`)
+    /// for a speaker of another meeting or a meeting in Trash.
     @discardableResult
     public func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String?
     {

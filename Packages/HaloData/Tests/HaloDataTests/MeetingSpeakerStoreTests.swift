@@ -240,9 +240,8 @@ import Testing
             await #expect(throws: StoreError.invalidJournal) {
                 try await store.nameMeetingSpeakers(meetingID: one, names: [theirs: "Jon"], at: start)
             }
-            await #expect(throws: StoreError.invalidJournal) {
-                try await store.nameMeetingSpeakers(meetingID: one, names: ["missing": "Jon"], at: start)
-            }
+            // A speaker that no longer exists is skipped, not refused.
+            #expect(try await store.nameMeetingSpeakers(meetingID: one, names: ["missing": "Jon"], at: start) == nil)
             try await store.withWrite { db in
                 try db.execute(sql: "UPDATE meeting_speaker SET is_owner = 1 WHERE id = ?", arguments: [theirs])
             }
@@ -259,7 +258,7 @@ import Testing
         }
     }
 
-    @Test func hostileNamesAreStoredAsTyped() async throws {
+    @Test func hostileNamesAreStoredAsOneVisibleLine() async throws {
         try await store { store in
             let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
             try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
@@ -269,7 +268,51 @@ import Testing
             try await store.nameMeetingSpeakers(
                 meetingID: id, names: [speakers[0]: hostile, speakers[1]: long], at: start)
             let names = try await store.meetingSpeakers(id: id).map(\.name)
-            #expect(names == [hostile, long.trimmingCharacters(in: .whitespaces)])
+            #expect(names == ["Jon'); DROP TABLE meeting_speaker; --🙂", long.trimmingCharacters(in: .whitespaces)])
+        }
+    }
+
+    /// Whoever writes, the store keeps no invisible name and none of the words the summary gives a meaning (D9).
+    @Test func theStoreClearsInvisibleAndReservedNames() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            let speaker = try #require(try await store.meetingSpeakers(id: id).first).id
+            for name in [
+                "Me", "\u{041C}\u{0435}", "\u{039C}e", "\u{1D40C}\u{1D41E}", "Ｍｅ", "\u{2060}\u{202E}", "\u{200D}",
+                "\u{041E}thers", "Speaker\u{00A0}7", "speaker 12",
+            ] {
+                try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Jon"], at: start)
+                try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: name], at: start)
+                let stored = try await store.meetingSpeakers(id: id).first?.name
+                #expect(stored == nil, "\(name.unicodeScalars.map(\.value))")
+            }
+            try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Me\u{2060}lanie\u{202E}"], at: start)
+            #expect(try await store.meetingSpeakers(id: id).first?.name == "Melanie")
+        }
+    }
+
+    /// A Save that reaches the store after a Redo removed one of its speakers keeps the other names (audit).
+    @Test func aStaleSaveSkipsARemovedSpeakerAndSavesTheRest() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            try await pass(store, id, [(0, 2_000, "a b", 0)])
+            #expect(try await store.meetingSpeakers(id: id).map(\.id) == [speakers[0]])
+            let set = try #require(
+                try await store.nameMeetingSpeakers(
+                    meetingID: id, names: [speakers[0]: "Jon", speakers[1]: "Cameron"], at: start))
+            #expect(try await store.meetingSpeakers(id: id).map(\.name) == ["Jon"])
+            let fields = try await store.withDatabase { db in
+                try String.fetchAll(
+                    db, sql: "SELECT object_id FROM change_field WHERE change_set_id = ?", arguments: [set])
+            }
+            #expect(fields == [speakers[0]])
+            #expect(try await store.undoChangeSet(set).state == .undone)
+            #expect(try await store.meetingSpeakers(id: id).map(\.name) == [nil])
+            #expect(
+                try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[1]: "Cameron"], at: start) == nil)
         }
     }
 

@@ -43,6 +43,9 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         /// The model is here and the audio kept, and this meeting's people were never told apart.
         case tellApart
         case audioDeleted
+        /// No speakers, and the track a final pass would tell apart (yours in person, the call's otherwise) has no
+        /// audio, so neither a download nor Tell Speakers Apart could find any: the sheet is not offered.
+        case unavailable
     }
 
     public var content: Content
@@ -79,6 +82,8 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         let content: Content =
             if !input.audioKept {
                 .audioDeleted
+            } else if !input.separableAudio {
+                .unavailable
             } else {
                 switch input.speakerModel {
                 case .downloaded: .tellApart
@@ -121,34 +126,9 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         return rest == 0 ? count(minutes / 60, "hour") : "\(count(minutes / 60, "hour")) \(count(rest, "minute"))"
     }
 
-    /// The name a field stores: nil for an empty field and for the words the transcript and the summary give their
-    /// own meaning ("Me", "Others", "Speaker 2"). Pasted line breaks and runs of spaces become one space, and
-    /// invisible format and control characters are dropped (except the joiners emoji and some scripts need), so a
-    /// name always shows as one visible line.
-    public static func storedName(_ text: String) -> String? {
-        func isJoiner(_ scalar: Unicode.Scalar) -> Bool {
-            scalar.value == 0x200C || scalar.value == 0x200D || (0xE0020...0xE007F).contains(scalar.value)
-        }
-        let visible = String(
-            String.UnicodeScalarView(
-                text.unicodeScalars.filter { scalar in
-                    switch scalar.properties.generalCategory {
-                    case .format: return isJoiner(scalar)
-                    case .control: return CharacterSet.whitespacesAndNewlines.contains(scalar)
-                    default: return true
-                    }
-                }))
-        let trimmed = visible.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-        if trimmed.unicodeScalars.allSatisfy(isJoiner) { return nil }
-        let folded = trimmed.folding(
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-        if folded == "me" || folded == "others" { return nil }
-        if folded.hasPrefix("speaker") {
-            let rest = folded.dropFirst("speaker".count).trimmingCharacters(in: .whitespaces)
-            if !rest.isEmpty, rest.allSatisfy(\.isNumber) { return nil }
-        }
-        return trimmed
-    }
+    /// The name a field stores, by `MeetingSpeakerNames.storedName`: nil for an empty or invisible field and for "Me",
+    /// "Others" and "Speaker 2", which the transcript and the summary give their own meaning.
+    public static func storedName(_ text: String) -> String? { MeetingSpeakerNames.storedName(text) }
 
     /// The names that changed, by speaker id; nil clears a name. Rows that cannot be edited are left out.
     public func changes(_ fields: [String: String]) -> [String: String?] {
@@ -253,6 +233,9 @@ public struct MeetingSpeakersSheet: View {
             }
         case .audioDeleted:
             sentence(S.audioDeletedSentence)
+            buttons {}
+        case .unavailable:
+            // Never opened: `speakersShown` is false for this state.
             buttons {}
         }
     }

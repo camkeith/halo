@@ -27,7 +27,11 @@ import Testing
     @Test func oneUnnamedSpeakerKeepsTheTracksLabel() {
         let one = [Speaker(id: "a", track: .others, ordinal: 1)]
         #expect(label("a", one) == .init(text: "Others", speakerID: nil))
-        #expect(label("a", one, call: "Design review") == .init(text: "Design review", speakerID: nil))
+        // A renamed call label can no longer be changed once the call has speakers, so it is not shown.
+        #expect(label("a", one, call: "Design review") == .init(text: "Others", speakerID: nil))
+        #expect(label(nil, [], call: "Design review") == .init(text: "Design review", speakerID: nil))
+        let room = [Speaker(id: "m", track: .me, ordinal: 1)]
+        #expect(label(nil, room, call: "Design review") == .init(text: "Design review", speakerID: nil))
         #expect(label("a", one, call: " ") == .init(text: "Others", speakerID: nil))
         let named = [Speaker(id: "a", track: .others, ordinal: 1, name: "Cameron")]
         #expect(label("a", named) == .init(text: "Cameron", speakerID: "a"))
@@ -37,6 +41,7 @@ import Testing
         let speakers = [Speaker(id: "a", track: .others, ordinal: 1), Speaker(id: "b", track: .others, ordinal: 2)]
         #expect(label(nil, speakers) == .init(text: "Others", speakerID: nil))
         #expect(label("gone", speakers) == .init(text: "Others", speakerID: nil))
+        #expect(label(nil, speakers, call: "Jon") == .init(text: "Others", speakerID: nil))
         #expect(label(nil, speakers, track: .me, inPerson: true) == .init(text: "In the room", speakerID: nil))
     }
 
@@ -117,6 +122,23 @@ import Testing
         #expect(label("s0", chain) == .init(text: "Cameron", speakerID: "s499"))
         #expect(MeetingSpeakerNames.listed(chain, track: .others).map(\.id) == ["s499"])
         #expect(label("s0", []) == .init(text: "Others", speakerID: nil))
+    }
+
+    /// The one rule for stored names (sheet and store): reserved words in any script that reads the same are no name.
+    @Test func reservedWordsAreRecognizedInLookalikeLetters() {
+        for text in [
+            "Me", "ME", "\u{041C}\u{0435}", "\u{039C}\u{03B5}", "M\u{0435}", "\u{1D40C}\u{1D41E}", "\u{FF2D}\u{FF45}",
+            "Mé",
+            "\u{041E}th\u{0435}rs", "Othérs", "\u{0405}peaker 3", "Speaker \u{0663}",
+            "SPEAKER 12",
+            "\u{2060}", "\u{202E}\u{202C}", "\u{200D}\u{200C}", " \n ",
+        ] {
+            #expect(MeetingSpeakerNames.storedName(text) == nil, "\(text.unicodeScalars.map(\.value))")
+        }
+        for name in ["Мария", "Μαρία", "Mel", "Meg", "Others team", "Speaker Jon", "Speaker", "Jon (Me)", "قمر"] {
+            #expect(MeetingSpeakerNames.storedName(name) == name)
+        }
+        #expect(MeetingSpeakerNames.storedName("  Jon\u{202E}\n Rivera\u{0007} ") == "Jon Rivera")
     }
 
     @Test func hostileNamesPassThroughAsText() {
