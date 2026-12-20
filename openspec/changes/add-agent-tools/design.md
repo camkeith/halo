@@ -402,6 +402,15 @@ Two auditors refused `7fc50e04d`, then `5c00d4c21`, and one refused `76c1599de`.
 - **The "misleads the model" check named in "Decided while building 1.1 to 1.6a" (the same call again) is not task 1.12** (that is the lint guard). It belongs to the loop: `AgentLoopTests` in task 1.14.
 - **`recordingStep` is `nonisolated(nonsending)`.** The isolated `TaskLocal.withValue` overload is deprecated in this SDK, and warnings are errors.
 
+## Decided while building the loop and screens of 1b (2026-12-20)
+
+- **`AgentToolCoverageTests` classes every public writer of `LocalStore`, 194 of them.** D9's table covered the writers that existed when it was written. Two classes are added: **undo and put back** (`undo`, `undoTurn`, `undoStep`, `restoreNote` and the like: they reverse a change and are reached from Undo, never as tools) and **not the owner's command** (writers that only the app's machinery calls: journals, retention, the index). `renameMeeting` is classed as the rename tool of slice 2, as D5 says, not "not yet" as D9 lists it. Writers that D9 does not name and that no slice plans are "not yet", each with its reason in the test.
+- **`open_item` records the item's current indexed chunks as inputs of the reply** (`registerAskOpenedItem`), so Delete Now, Redact and Trash erase an answer that read the whole item, as they erase one that read a passage. An item with no current chunk (edited a moment ago, the index behind) is not read: the tool says it cannot be opened yet.
+- **`list_items` reads no item text.** Each row is the title and date; a note's title carries the label of its source file (`TaintRuns.title`), a meeting's title from an invitation is mixed (`askItemRows`).
+- **The `changed-items` tag is escaped only in prompts with tools.** Without tools the prompt is byte for byte today's (`AskPromptToolsTests`).
+- **A model without a tool dialect** gets the same prompt without the tool rules, built from the passages and facts that the prompt with tools kept, so the numbers stay the same.
+- **`AgentOffer.isEnabled` is false** until 1.6c and 1.15a land. With it false, no request carries tools and Settings shows no switch.
+
 ## Review
 
 An independent review on 2026-12-19 read this plan against 3b5e97e42, `feature/engine-qwen4` (1b0209862) and `feature/add-agent-memory` (c235e62d0 and its open edits). Nothing was built and no test ran. The triggers were tried with `/usr/bin/python3` on an in-memory SQLite database made from the repository's migrations v1 to v43. Only the two trigger findings (the blanked answer and the waiting card) were reproduced; the others come from reading the code, so their tests must first fail without the fix. The named files, types and functions that were looked up exist, except one wrong line number, and the gate scores match the catalog. These parts were wrong or missing:

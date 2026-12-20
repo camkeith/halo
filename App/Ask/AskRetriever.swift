@@ -17,6 +17,20 @@ nonisolated struct AskRetriever: Sendable {
         fileprivate var remembered = MemoryMessages()
         /// Notes, meetings or messages that matched had no place left.
         fileprivate var leftOut = false
+        /// The trust label of each passage made, by its source.
+        fileprivate var labels: [String: TaintLabel] = [:]
+
+        /// The highest trust label of the passages returned (add-agent-tools D6): first-party when there are none.
+        var taint: TaintLabel { .highest(sources.compactMap { labels[Self.key($0)] }) }
+
+        fileprivate mutating func label(_ source: AskSourceRecord, _ label: TaintLabel) {
+            let key = Self.key(source)
+            labels[key] = .highest([labels[key] ?? .firstParty, label])
+        }
+
+        static func key(_ source: AskSourceRecord) -> String {
+            "\(source.kind)\u{1F}\(source.itemID)\u{1F}\(source.spanStart ?? -1)\u{1F}\(source.spanEnd ?? -1)"
+        }
     }
 
     let store: LocalStore
@@ -255,6 +269,7 @@ nonisolated struct AskRetriever: Sendable {
             let found: (passage: AskPrompt.Passage, source: AskSourceRecord)
             if let excerpt = hit.passage {
                 found = indexedEvidence(excerpt, time: time, now: now)
+                result.label(found.source, excerpt.taintWithTitle)
             } else {
                 found = (
                     .init(source: "Dictation · \(time.time(hit.date, now: now))", text: hit.text),
@@ -307,6 +322,7 @@ nonisolated struct AskRetriever: Sendable {
     /// Puts the passages from other dates after the ones from the asked dates, within the same limits. The closest of
     /// them always has a place.
     private func add(_ others: Result, to result: inout Result) {
+        result.labels.merge(others.labels) { .highest([$0, $1]) }
         guard let closest = others.passages.first else { return }
         let asked = Array(zip(result.passages, result.sources))
         var tokens = indexedTokens - Self.cost(closest)
@@ -343,7 +359,7 @@ nonisolated struct AskRetriever: Sendable {
         )
     }
 
-    private static func suffix(_ taint: TaintLabel) -> String {
+    static func suffix(_ taint: TaintLabel) -> String {
         taint == .firstParty ? "" : " · \(taint.rawValue) evidence"
     }
 
@@ -384,6 +400,7 @@ nonisolated struct AskRetriever: Sendable {
                 let matches = AskPassages.matches(in: passage.text, terms: query.terms)
                 let windows = AskPassages.windows(text: passage.text, matches: matches.isEmpty ? [0..<0] : matches)
                 guard let window = windows.first, let excerpt = passage.excerpt(in: window.range) else { continue }
+                result.label(excerpt.askSource(number: 0), excerpt.taintWithTitle)
                 let (prompt, source) = indexedEvidence(
                     excerpt, time: time, now: now, number: result.passages.count + 1)
                 let cost = Self.cost(prompt)
@@ -464,13 +481,14 @@ nonisolated struct AskRetriever: Sendable {
                         spanStart: window.range.lowerBound, spanEnd: window.range.upperBound, excerpt: window.text,
                         title: title, itemDate: hit.createdAt,
                         meetingGeneration: meetingGeneration))
+                result.label(result.sources[result.sources.count - 1], taint(window.range))
             }
         }
     }
 
     /// A meeting's transcript as its page shows it, one speaker turn per line, so a hit on the transcript grounds
     /// a passage (add-ask D26). A meeting with no transcript yet falls back to its title.
-    private static func meetingText(_ record: AskMeetingTranscript) -> String? {
+    static func meetingText(_ record: AskMeetingTranscript) -> String? {
         let me = record.inPerson ? MeetingViewState.inTheRoomLabel : MeetingViewState.meLabel
         let others = record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
         var turns: [(track: MeetingTrack, text: String)] = []
@@ -520,5 +538,17 @@ nonisolated struct AskRetriever: Sendable {
             remaining -= chunk.range.count
         }
         return picked.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+}
+
+extension TaintLabel {
+    /// Third-party over mixed over first-party; first-party for none.
+    static func highest(_ labels: some Sequence<TaintLabel>) -> TaintLabel {
+        var highest = TaintLabel.firstParty
+        for label in labels {
+            if label == .thirdParty { return .thirdParty }
+            if label == .mixed { highest = .mixed }
+        }
+        return highest
     }
 }

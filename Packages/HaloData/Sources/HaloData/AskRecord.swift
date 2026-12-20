@@ -273,3 +273,12 @@ public enum TrashKind: String, Equatable, Sendable {
         }
     }
 }
+
+/// One row of `list_items` (add-agent-tools D5): no text of the item, only its title with the title's label.
+public struct AskItemRow: Equatable, Sendable {
+    public let kind: SearchScope
+    public let id: String
+    public let title: String
+    public let date: Date?
+    public let label: TaintLabel
+}

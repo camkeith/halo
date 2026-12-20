@@ -444,6 +444,72 @@ extension LocalStore {
         }
     }
 
+    /// Rows of `list_items` (add-agent-tools D5), newest first, outside Trash: notes (in one of `folderIDs` when
+    /// given), meetings or dictations created within `range`. Each title carries its label: an imported note's title
+    /// comes from its file, and a meeting's title from an invitation is mixed.
+    public func askItemRows(
+        kind: SearchScope, folderIDs: [String]? = nil, range: DateInterval? = nil, limit: Int
+    ) async throws -> [AskItemRow] {
+        guard kind != .chat, limit > 0, folderIDs?.isEmpty != true else { return [] }
+        let folders = try folderIDs.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        let from = range.map { StoreTime.string(from: $0.start) } ?? ""
+        let until = range.map { StoreTime.string(from: $0.end) } ?? "9999"
+        return try await exclusive {
+            try await self.read { db in
+                switch kind {
+                case .note:
+                    let rows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT id, created_at, CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END
+                              AS title
+                            FROM note WHERE trashed_at IS NULL AND is_template = 0
+                              AND (? IS NULL OR folder_id IN (SELECT value FROM json_each(?)))
+                              AND created_at >= ? AND created_at < ?
+                            ORDER BY created_at DESC, id DESC LIMIT ?
+                            """, arguments: [folders, folders, from, until, limit])
+                    return try rows.map { row in
+                        let id: String = row["id"]
+                        return AskItemRow(
+                            kind: .note, id: id, title: row["title"], date: StoreTime.date(from: row["created_at"]),
+                            label: try TaintRuns.title(db, noteID: id))
+                    }
+                case .meeting:
+                    return try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT id, created_at, CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting'
+                              ELSE title END AS title,
+                              calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL AS invited
+                            FROM meeting WHERE trashed_at IS NULL AND created_at >= ? AND created_at < ?
+                            ORDER BY created_at DESC, id DESC LIMIT ?
+                            """, arguments: [from, until, limit]
+                    ).map { row in
+                        AskItemRow(
+                            kind: .meeting, id: row["id"], title: row["title"],
+                            date: StoreTime.date(from: row["created_at"]),
+                            label: row["invited"] ? .mixed : .firstParty)
+                    }
+                case .dictation:
+                    return try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT id, created_at FROM dictation
+                            WHERE state != 'recording' AND trashed_at IS NULL AND created_at >= ? AND created_at < ?
+                            ORDER BY created_at DESC, created_at_fraction DESC, id DESC LIMIT ?
+                            """, arguments: [from, until, limit]
+                    ).map { row in
+                        AskItemRow(
+                            kind: .dictation, id: row["id"], title: "Dictation",
+                            date: StoreTime.date(from: row["created_at"]), label: .firstParty)
+                    }
+                case .chat:
+                    return []
+                }
+            }
+        }
+    }
+
     public func askNoteText(id: String) async throws -> AskNoteText? {
         try await exclusive {
             try await self.read { db in

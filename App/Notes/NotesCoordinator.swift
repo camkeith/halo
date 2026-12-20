@@ -351,6 +351,85 @@ import Synchronization
         return id
     }
 
+    /// What Ask writes into notes (add-agent-tools D5, D7).
+    enum AgentNoteChange: Sendable {
+        case create(title: String, text: String, folderID: String?)
+        /// `noteID` nil is today's note, created when missing.
+        case add(noteID: String?, text: String, heading: String?)
+    }
+
+    /// Runs one write of Ask: open editors of the note are saved first as the owner's, and only the store call (with
+    /// its reread after a conflict) runs inside `step`, so it alone is marked as Halo's. The text gets `label`, never
+    /// first-party. No entry in the window's Undo menu: the card under the answer has Undo. Returns the note.
+    func agentWrite(_ change: AgentNoteChange, label: TaintLabel, step: AskStepWrite) async throws -> String {
+        try await requireRecovery(interactive: false)
+        switch change {
+        case .create(let title, let text, let folderID):
+            let runs = text.isEmpty ? nil : [TaintRun(start: 0, end: text.utf16.count, label: label)]
+            let id = try await LocalStore.recordingStep(step) {
+                try await store.createNote(
+                    title: title, body: text, runs: runs, folderID: folderID, author: .agent, at: now())
+            }
+            notesChanged()
+            return id
+        case .add(let noteID, let text, let heading):
+            let id: String
+            if let noteID {
+                id = noteID
+            } else {
+                id = try await resolveDailyNote(for: now(), interactive: false).id
+            }
+            try await held([id]) {
+                try await LocalStore.recordingStep(step) {
+                    try await retryingConflict {
+                        guard let note = try await store.noteRecord(id: id), !note.isTrashed else {
+                            throw StoreError.invalidJournal
+                        }
+                        let addition = try AgentNoteText.adding(text, to: note.body, under: heading)
+                        // The owner's labels stay on their words, which move by what was inserted before them.
+                        let length = addition.body.utf16.count - note.body.utf16.count
+                        let runs =
+                            Self.shifted(
+                                try await store.noteTaintRuns(id: id), at: addition.added.upperBound - length,
+                                by: length)
+                            + [TaintRun(start: addition.added.lowerBound, end: addition.added.upperBound, label: label)]
+                        return try await store.commitNotes(
+                            [
+                                NoteEdit(
+                                    id: id, expectedVersionID: note.versionID, title: note.title, body: addition.body,
+                                    runs: runs.sorted { $0.start < $1.start })
+                            ], messageKey: "added-to-note", refs: .note(id: id), author: .agent, at: now())
+                    }
+                }
+            }
+            notesChanged()
+            return id
+        }
+    }
+
+    /// `runs` after `length` units were inserted at `offset`: a run that spans the offset is split around the insertion.
+    nonisolated static func shifted(_ runs: [TaintRun], at offset: Int, by length: Int) -> [TaintRun] {
+        runs.flatMap { run -> [TaintRun] in
+            if run.end <= offset { return [run] }
+            if run.start >= offset {
+                return [TaintRun(start: run.start + length, end: run.end + length, label: run.label)]
+            }
+            return [
+                TaintRun(start: run.start, end: offset, label: run.label),
+                TaintRun(start: offset + length, end: run.end + length, label: run.label),
+            ]
+        }
+    }
+
+    /// Undo on a change card: holds the editors of the step's notes, undoes the step in the store and reloads them
+    /// (add-agent-tools D7). A note it created goes to Trash.
+    func undoStep(_ id: String, notes noteIDs: [String]) async throws -> [UndoResult] {
+        try await requireRecovery()
+        let results = try await held(noteIDs) { try await store.undoStep(id: id, at: now()) }
+        notesChanged()
+        return results
+    }
+
     /// Inserts a template's expansion at `offset` in the note, with the template's taint runs (D16).
     func insertTemplate(_ templateID: String, into noteID: String, at offset: Int) async throws {
         guard let template = try await store.noteRecord(id: templateID) else { return }

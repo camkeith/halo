@@ -1,0 +1,210 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloUI
+
+/// Runs Ask's read tools, `search_library`, `open_item` and `list_items`, inside the question's Look In
+/// (add-agent-tools D5). Each new number is registered with the reply before its text joins the prompt, so Delete Now,
+/// Redact and Trash reach the answer as they reach a passage of the first search (D8).
+nonisolated struct AgentReader: Sendable {
+    let store: LocalStore
+    let retriever: AskRetriever
+    let scope: AskScope
+    let replyID: String
+    let chatID: String?
+    var now: Date
+    var calendar: Calendar
+    var locale: Locale = .autoupdatingCurrent
+    /// How many rows `list_items` gives.
+    static let rowLimit = 20
+
+    struct Outcome: Sendable {
+        var result: Result<String, AgentCallError>
+        /// The new numbers' sources, for the reply's citations.
+        var sources: [AskSourceRecord] = []
+        /// The highest label of what was read.
+        var label: TaintLabel = .firstParty
+    }
+
+    private var time: AskTimeFormat { AskTimeFormat(locale: locale, calendar: calendar) }
+
+    func read(_ tool: AgentToolName, _ arguments: AgentArguments, run: inout AgentRun) async throws -> Outcome {
+        let outcome: Outcome
+        switch tool {
+        case .searchLibrary: outcome = try await search(arguments, run: &run)
+        case .openItem: outcome = try await open(arguments, run: &run)
+        case .listItems: outcome = try await list(arguments, run: &run)
+        case .createNote, .addToNote: return Self.error("\(tool.rawValue) changes the library")
+        }
+        run.read(outside: outcome.label != .firstParty)
+        return outcome
+    }
+
+    // MARK: search_library
+
+    private func search(_ arguments: AgentArguments, run: inout AgentRun) async throws -> Outcome {
+        let words = (arguments.text("words") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return Self.error("words is empty") }
+        var scope = scope
+        if let name = arguments.text("kind") {
+            guard let kind = AskScope.Kind(rawValue: name), let narrowed = scope.narrowed(to: kind) else {
+                return Self.error("\(name) are outside Look In for this question")
+            }
+            scope = narrowed
+        }
+        let found = try await retriever.retrieve(
+            words, scope: scope, excluding: chatID, now: now, calendar: calendar, locale: locale)
+        guard !found.passages.isEmpty else { return Outcome(result: .success(AgentResults.nothing)) }
+        var lines: [String] = []
+        var new: [AskSourceRecord] = []
+        for (passage, source) in zip(found.passages, found.sources) {
+            let span = source.spanStart.flatMap { start in source.spanEnd.map { start..<max(start, $0) } }
+            let (number, isNew) = run.number(for: .init(kind: source.kind, id: source.itemID, span: span))
+            if isNew {
+                var source = source
+                source.number = number
+                new.append(source)
+            }
+            lines.append(AgentResults.passage(number: number, source: passage.source, text: passage.text))
+        }
+        // An old number keeps what it was registered with: the item behind it may have changed since.
+        try await store.registerAskMeetingInputs(replyID: replyID, sources: new, previousReplies: [])
+        return Outcome(result: .success(lines.joined(separator: "\n")), sources: new, label: found.taint)
+    }
+
+    // MARK: open_item
+
+    private func open(_ arguments: AgentArguments, run: inout AgentRun) async throws -> Outcome {
+        guard let number = arguments.integer("item"), let item = run.source(number) else {
+            return Self.error(
+                "there is no item \(arguments.integer("item").map(String.init) ?? ""). Use a number from the passages or a result"
+            )
+        }
+        let page = arguments.integer("page") ?? 1
+        guard page >= 1 else { return Self.error("page starts at 1") }
+        let gone = Self.error("item \(number) is gone or outside Look In for this question")
+        let text: String
+        let label: (Range<Int>) -> TaintLabel
+        let title: String
+        let date: Date?
+        var generation: Int?
+        switch item.kind {
+        case "note":
+            guard let note = try await store.noteRecord(id: item.id), !note.isTrashed,
+                scope.allowsNote(inFolder: note.folderID), let stored = try await store.askNoteText(id: item.id)
+            else { return gone }
+            text = stored.body
+            label = stored.taint(in:)
+            title = note.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Note"
+            date = note.createdAt
+        case "meeting":
+            guard scope.kinds.contains(.meetings), let meeting = try await store.askMeetingTranscript(id: item.id),
+                let words = AskRetriever.meetingText(meeting)
+            else { return gone }
+            text = words
+            label = { _ in meeting.taint }
+            title = meeting.title.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "Meeting"
+            date = nil
+            generation = meeting.redactionGeneration
+        case "dictation":
+            guard scope.kinds.contains(.dictations),
+                let words = try await store.dictationTexts(ids: [item.id])[item.id]
+            else { return gone }
+            text = words
+            label = { _ in .firstParty }
+            title = "Dictation"
+            date = nil
+        case "folder":
+            return Self.error("item \(number) is a folder. Call list_items with kind notes and its name")
+        default:
+            return Self.error("item \(number) cannot be opened. Its passage is all there is")
+        }
+        let pages = AgentResults.pages(text)
+        guard page <= pages.count else { return Self.error("item \(number) has \(pages.count) pages") }
+        if item.kind != "dictation" {
+            // Its current chunks become inputs of the reply. A note edited a moment ago has none until the index
+            // catches up; its words are not read until then, so a later Delete Now cannot miss them.
+            guard try await store.registerAskOpenedItem(replyID: replyID, kind: item.kind, itemID: item.id) else {
+                return Self.error(
+                    "item \(number) changed a moment ago and cannot be opened yet. Answer from what you have")
+            }
+        }
+        let range = pages[page - 1]
+        let words = String(decoding: Array(text.utf16)[range], as: UTF16.self)
+        let taint = label(range)
+        let (opened, isNew) = run.number(for: .init(kind: item.kind, id: item.id, span: range))
+        var sources: [AskSourceRecord] = []
+        if isNew {
+            sources.append(
+                AskSourceRecord(
+                    number: opened, kind: item.kind, itemID: item.id, spanStart: range.lowerBound,
+                    spanEnd: range.upperBound, excerpt: words, title: title, itemDate: date,
+                    meetingGeneration: generation))
+            try await store.registerAskMeetingInputs(replyID: replyID, sources: sources, previousReplies: [])
+        }
+        let source =
+            "\(title)\(date.map { " · " + time.time($0, now: now) } ?? "")"
+            + AskRetriever.suffix(taint)
+        return Outcome(
+            result: .success(AgentResults.page(page, of: pages.count, number: opened, source: source, text: words)),
+            sources: sources, label: taint)
+    }
+
+    // MARK: list_items
+
+    private func list(_ arguments: AgentArguments, run: inout AgentRun) async throws -> Outcome {
+        let name = arguments.text("kind") ?? ""
+        var range: DateInterval?
+        if let when = arguments.text("when")?.trimmingCharacters(in: .whitespaces), !when.isEmpty {
+            guard let resolved = DateResolver(calendar: calendar).resolveRange(when, now: now, preference: .recent)
+            else { return Self.error("\(when) is not a time Halo can read. Try a day, a week or a month") }
+            range = resolved
+        }
+        if name == "folders" {
+            guard scope.kinds.contains(.notes) || !scope.items.isEmpty else {
+                return Self.error("notes are outside Look In for this question")
+            }
+            let folders = try await store.folders().filter { scope.allowsNote(inFolder: $0.id) }
+            let rows = folders.prefix(Self.rowLimit).map { folder in
+                AgentResults.row(
+                    number: run.number(for: .init(kind: "folder", id: folder.id)).number, kind: "folder",
+                    title: folder.name, date: nil)
+            }
+            return Outcome(result: .success(rows.isEmpty ? AgentResults.nothing : rows.joined(separator: "\n")))
+        }
+        guard let kind = AskScope.Kind(rawValue: name), kind != .chats, let narrowed = scope.narrowed(to: kind) else {
+            return Self.error("\(name) are outside Look In for this question")
+        }
+        var folderIDs: [String]? = narrowed.kinds.contains(.notes) || kind != .notes ? nil : narrowed.items.map(\.id)
+        if let folder = arguments.text("folder")?.trimmingCharacters(in: .whitespaces), !folder.isEmpty {
+            guard kind == .notes else { return Self.error("only notes are in folders") }
+            let key = folder.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            guard
+                let match = try await store.folders().first(where: {
+                    $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) == key
+                }), narrowed.allowsNote(inFolder: match.id)
+            else { return Self.error("there is no folder \(folder) inside Look In") }
+            folderIDs = [match.id]
+        }
+        let scopeKind: SearchScope =
+            switch kind {
+            case .notes: .note
+            case .meetings: .meeting
+            case .dictations, .chats: .dictation
+            }
+        let rows = try await store.askItemRows(
+            kind: scopeKind, folderIDs: folderIDs, range: range, limit: Self.rowLimit)
+        let label = TaintLabel.highest(rows.map(\.label))
+        let lines = rows.map { row in
+            AgentResults.row(
+                number: run.number(for: .init(kind: row.kind.rawValue, id: row.id)).number, kind: row.kind.rawValue,
+                title: row.title + AskRetriever.suffix(row.label), date: row.date.map { time.time($0, now: now) })
+        }
+        return Outcome(
+            result: .success(lines.isEmpty ? AgentResults.nothing : lines.joined(separator: "\n")), label: label)
+    }
+
+    private static func error(_ message: String) -> Outcome {
+        Outcome(result: .failure(AgentCallError(message)))
+    }
+}

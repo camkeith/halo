@@ -141,6 +141,10 @@ public struct AskReplyInput {
     public var canCancelWait: Bool
     public var ordinal: Int
     public var count: Int
+    /// What this answer changed in the library, oldest first (add-agent-tools D14).
+    public var changes: [AskChangeCard] = []
+    /// A line beside Undo All, such as "Undid 3 of 4".
+    public var changesNote: String?
 
     public init(
         versionID: String, completed: [AskBlockInput], open: AskBlockInput?, sources: [AskSourceInput],
@@ -193,12 +197,13 @@ public struct AskReplyView: View {
         presentMenu: ((NSMenu, NSView) -> Void)? = nil,
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void,
-        openWebCitation: @escaping (Int) -> Void = { _ in }
+        openWebCitation: @escaping (Int) -> Void = { _ in },
+        change: @escaping (AskChangeAction) -> Void = { _ in }
     ) {
         version = VersionReplyView(
             reply: reply, appearance: appearance, recover: recover, copy: copy, perform: perform,
             selectVersion: selectVersion, citation: citation, openWebCitation: openWebCitation,
-            presentMenu: presentMenu)
+            presentMenu: presentMenu, change: change)
     }
 
     public var body: some View { version.id(version.reply.versionID) }
@@ -214,6 +219,7 @@ private struct VersionReplyView: View {
     let citation: (Int, NSView) -> Void
     let openWebCitation: (Int) -> Void
     let presentMenu: ((NSMenu, NSView) -> Void)?
+    let change: (AskChangeAction) -> Void
     @State private var hover = false
     @State private var expanded = false
     @State private var copyFeedback = AskCopyFeedback()
@@ -227,8 +233,10 @@ private struct VersionReplyView: View {
         copy: @escaping () -> Bool,
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void,
-        openWebCitation: @escaping (Int) -> Void, presentMenu: ((NSMenu, NSView) -> Void)?
+        openWebCitation: @escaping (Int) -> Void, presentMenu: ((NSMenu, NSView) -> Void)?,
+        change: @escaping (AskChangeAction) -> Void
     ) {
+        self.change = change
         self.reply = reply
         self.appearance = appearance
         self.recover = recover
@@ -274,6 +282,9 @@ private struct VersionReplyView: View {
                         .padding(.leading, -HaloTokens.Spacing.sm)
                         .askRowFocus()
                 }
+            }
+            if !reply.changes.isEmpty {
+                AskChangeList(cards: reply.changes, note: reply.changesNote, appearance: appearance, perform: change)
             }
             if !reply.sources.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 216))], alignment: .leading) {

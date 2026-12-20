@@ -107,6 +107,19 @@ import Testing
         #expect(AskSettings(defaults: defaults).idleTimeout == .fifteenMinutes)
     }
 
+    /// Let Ask change your library (add-agent-tools D14): on by default, kept, read off the main actor, in Reset.
+    @Test func askChangesLibraryDefaultsAndReset() {
+        let defaults = LibraryTestStore.defaults()
+        let settings = AskSettings(defaults: defaults)
+        #expect(settings.changesLibrary && settings.changes.isOn)
+        settings.changesLibrary = false
+        #expect(!settings.changes.isOn)
+        let reread = AskSettings(defaults: defaults)
+        #expect(!reread.changesLibrary && !reread.changes.isOn)
+        reread.reset()
+        #expect(reread.changes.isOn && AskSettings(defaults: defaults).changesLibrary)
+    }
+
     @Test func retentionQuestionNamesTheCount() {
         #expect(
             AskSettingsView.RetentionQuestion(choice: .ninetyDays, count: 12).title
