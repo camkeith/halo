@@ -40,6 +40,10 @@ public actor ModelManager {
         public var exit: @Sendable (Int32) -> Void
         public var thermalState: @Sendable () -> ProcessInfo.ThermalState
         var generationDiagnostic: (@Sendable (String) -> Void)? = nil
+        #if DEBUG
+            /// Gets each generation's tokens and timings as it ends; only `LatencyBench` sets it.
+            var generationObserver: (@Sendable (GenerationOutput) -> Void)? = nil
+        #endif
 
         public init(
             loader: any ModelLoading, verifier: ServiceVerifier, memory: any MemoryProbe,
@@ -467,6 +471,9 @@ public actor ModelManager {
         let output = try await generator(jobID: request.id, background: !interactive).run(
             runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
             stream: stream, privateDiagnostics: privateDiagnostics)
+        #if DEBUG
+            env.generationObserver?(output)
+        #endif
         if prompt.count > MemoryPolicy.clearCacheAbovePromptTokens { env.mlx.clearCache() }
         noteActivity(on: target)
 

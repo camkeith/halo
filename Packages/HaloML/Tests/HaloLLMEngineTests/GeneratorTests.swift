@@ -90,6 +90,20 @@ import Testing
         #expect(runner.steps == ["read 512", "prefill 512", "read 87", "prefill 87"])
     }
 
+    /// The latency bench reports both; a dictation key press waits for at most the longest step.
+    @Test func recordsTheLongestStepAndTheFirstToken() async throws {
+        let clock = ManualClock()
+        let start = clock.now()
+        // 600 prompt tokens are two prefill steps, then one decode step per token.
+        let milliseconds = [30, 90, 10, 40]
+        log.onStep.withLock { $0 = { _, count in clock.advance(by: .milliseconds(milliseconds[count - 1])) } }
+        let output = try await Generator(gate: gate, now: clock.now).run(
+            runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt(600),
+            parameters: GenerationParameters(maxTokens: 2, stopTokens: [], role: .agent, stepTokens: 512))
+        #expect(output.longestStepSeconds == 0.09)
+        #expect(output.firstTokenAt == start + .milliseconds(130))
+    }
+
     @Test func backgroundStepsFollowTheStepSizer() async throws {
         // A 2 ms per token seed gives 40-token steps.
         let runner = FakeRunner(log: log, reply: [])

@@ -95,6 +95,7 @@
         }
 
         static func run(_ arguments: [String]) async -> Int32 {
+            if arguments.contains(LatencyBench.flag) { return await LatencyBench.run(arguments) }
             guard let arguments = Arguments(arguments) else {
                 print(
                     "gate usage: -HaloGateCatalog [-HaloGateModels <root>] [-HaloGateSpec <file>] -HaloGateFixtures <absolute path> "
