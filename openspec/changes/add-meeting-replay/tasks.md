@@ -105,6 +105,11 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
   Done 2026-12-20: the HaloUI tests pass, and each fails when broken on purpose. The app tests are compiled, not yet run.
   The full CI at 81b199fe9 then failed `aClickBesideTheWordsEndsAnEditOfTheTitle` with 60 lines: on that Mac the scroll bar stands under the click. The test now shows the scroll bar on every Mac and clicks left of it (design.md, After the app suites).
   The run audit of 4b81b39e7: the page scrolls to whole points (`aReturnToALongLineIsNotThePersons`, fails without), a cancel zeroes a clip before it returns, `MeetingWordTimesTests` asks no line with other words again and asks a new transcript at once (compiled, not yet run), and the VoiceOver move test waits for a still page.
+- [ ] 1.16 A followed line that SwiftUI's jump misses three times stays out of view until the next line (6 of 1,260 random checks in the run audit; design.md, After the app suites). Trying again after 3 s made it worse, because SwiftUI re-applies its earlier jump after the reader's own scroll. Find a jump SwiftUI does not re-apply (for example `ScrollPosition` instead of `ScrollViewReader.scrollTo`), keep `aMoveTheReaderDidNotAskForIsThePersons` and the run audit's `withNobodyThereFollowingNeverStops` passing, and bring its hidden count to 0.
+  Verify: the run audit's follow suite, Reduce Motion on, seeds 0 to 5: 0 hidden and following never stops.
+- [x] 1.17 Every audit finding (owner, 2026-12-20): the grace after another size ends on a still layout pass, not after 100 ms; a key moves the page as the person also during a jump; the menu over a line's words says Remember Line…; memory's bookmark stays a Tab stop and shows while focused; a pass for word times logs at `.info`.
+  Verify: `MeetingReplayReaderTests`: `aLayoutHeldBackByAStallIsNotThePerson`, `aKeyDuringAJumpIsThePersons`, `aFocusedBookmarkShows`, `theBookmarkBesideALineCanTakeTheFocus`, `theWordsMenuOnThePageHasRedact`, `voiceOverReadsALineOnceAndCanPlayFromIt`.
+  Done 2026-12-20: the HaloUI and HaloCore tests pass, and each new test fails when its fix is taken out.
 
 ## 2. Words follow the audio
 
