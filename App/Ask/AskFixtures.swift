@@ -433,6 +433,20 @@
                     "quick-ask-memory",
                     { memory("Remember that Jon leads the Harbor project", saved: true, inQuickAsk: true) }
                 ),
+                (
+                    // Every card on the panel: an attachment above the bubble, cited items and web results.
+                    "quick-ask-cards",
+                    {
+                        quickAsk(
+                            chat: true, placeholder: nil,
+                            reply: reply(
+                                answer, result: .generated(model: "Qwen3.5-9B-4bit", mode: "Ask with Web"),
+                                web: [
+                                    .init(
+                                        title: "Release checklist template", provider: "SearXNG", host: "example.org")
+                                ]), height: 720, ownerCards: [card(.pdf), card(.image)])
+                    }
+                ),
                 ("quick-ask-at-cap", { quickAsk(chat: true, placeholder: nil, cards: allCards, height: 720) }),
                 ("quick-ask-width-360", { quickAsk(chat: true, placeholder: nil, width: 360) }),
                 (
@@ -766,7 +780,7 @@
             chat: Bool, placeholder: String?, reply: AskReplyInput? = nil,
             sendSlot: AskComposerState.SendSlot = .send, cards: [AskCardInput] = [], height: CGFloat? = nil,
             width: CGFloat = HaloTokens.Layout.quickAskWidth, appearance: AskAppearance = .init(),
-            memory: AskMemoryCard? = nil
+            memory: AskMemoryCard? = nil, ownerCards: [AskCardInput] = []
         ) -> NSWindow {
             let composer = composerState(
                 host: .quickAsk, sendSlot: sendSlot, cards: cards, lookIn: nil, mic: .idle, micPopover: nil,
@@ -778,7 +792,7 @@
                         title: "Release planning", canNewChat: true, close: {}, openInHalo: {}, newChat: {})
                     ScrollView {
                         VStack(alignment: .leading, spacing: HaloTokens.Layout.sectionGap) {
-                            ownerRow(message(), appearance: appearance)
+                            ownerRow(message(cards: ownerCards), appearance: appearance)
                             replyRow(
                                 reply
                                     ?? Self.reply(
