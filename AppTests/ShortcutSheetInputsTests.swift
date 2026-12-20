@@ -44,7 +44,7 @@ import Testing
         let sheet = Self.sheet(Self.settings())
         #expect(
             sheet.dictation.map(\.id) == [
-                "hold", "lock", "pauseDictation", "cancel", "pasteLastTranscript", "copyLastTranscript",
+                "hold", "lock", "command", "pauseDictation", "cancel", "pasteLastTranscript", "copyLastTranscript",
             ])
         #expect(Self.labels(Self.row(sheet, "hold")?.caps ?? []) == [["fn"]])
         #expect(Self.labels(Self.row(sheet, "lock")?.caps ?? []) == [["fn", "×2"], ["fn", "space"]])
@@ -67,7 +67,7 @@ import Testing
         var keys = Self.defaults
         keys[.toggleDictation] = MenuKeyEquivalent(keyEquivalent: "d", modifierMask: [.control, .option])
         let sheet = Self.sheet(Self.settings(), menuKeys: keys)
-        #expect(Array(sheet.dictation.map(\.id).prefix(3)) == ["hold", "lock", "toggleDictation"])
+        #expect(Array(sheet.dictation.map(\.id).prefix(4)) == ["hold", "lock", "command", "toggleDictation"])
         #expect(Self.labels(Self.row(sheet, "toggleDictation")?.caps ?? []) == [["control", "option", "D"]])
     }
 
@@ -77,6 +77,21 @@ import Testing
         let row = Self.row(Self.sheet(Self.settings(), menuKeys: keys), "copyLastTranscript")
         #expect(row?.notSet == true)
         #expect(row?.caps.isEmpty == true)
+    }
+
+    /// The row goes with the setting, and with VoiceOver where it has the keys (add-voice-commands D13).
+    @Test func theCommandRowFollowsTheSettingAndVoiceOver() {
+        let settings = Self.settings()
+        #expect(Self.labels(Self.row(Self.sheet(settings), "command")?.caps ?? []) == [["fn", "control"]])
+        #expect(Self.row(Self.sheet(settings, voiceOverRunning: true), "command") != nil)
+        settings.commands = false
+        #expect(Self.row(Self.sheet(settings), "command") == nil)
+        settings.commands = true
+        for key in [DictationKey.rightOption, .controlOption] {
+            settings.key = key
+            #expect(Self.row(Self.sheet(settings), "command") != nil)
+            #expect(Self.row(Self.sheet(settings, voiceOverRunning: true), "command") == nil)
+        }
     }
 
     /// Dvorak: the key at the ANSI V position types "k", and the menu shows K; the caps follow the menu.

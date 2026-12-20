@@ -136,6 +136,14 @@ public struct DictationSettingsView: View {
                 }
             }
             if state.showsKeySpace { Toggle(S.keySpaceTitle, isOn: binding(state.keySpace, actions.setKeySpace)) }
+            Toggle(isOn: binding(state.commands, actions.setCommands)) {
+                Text(S.commandsTitle)
+                Text(state.commandsFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+            if state.commands, state.commandsNeedModel {
+                SettingsActionLine(
+                    text: S.commandsNeedModelLine, title: S.openModelsTitle, action: actions.openModels)
+            }
             if let globe = state.globeLine {
                 SettingsActionLine(
                     text: globe, title: S.openKeyboardSettingsTitle, action: actions.openKeyboardSettings)
