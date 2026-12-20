@@ -183,6 +183,12 @@ After the app suites at 81b199fe9 (2026-12-20):
 
 Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel event, its `contentInsets` include the player below it, and VoiceOver reads a row as one element with Play from Here and does not see the text view in it. All three are tests. A trackpad and a scroller drag are for task 1.12.
 
+After the merge with agent memory (2026-12-20):
+
+- **Remember… comes first in the menu over a line's words**, for the whole line, then Redact…. Once the audio is ready a line is a text view with its own menu, and memory's context menu on the row would not show over the words.
+- **The bookmark button beside a line is not a Tab stop**, as the lines and their times are not: Tab goes on to the player, and Space on the page still plays. It shows on hover; the keys reach Remember… through the menus and VoiceOver's action on the line.
+- **Tests wait for their turns, not only their time.** Other suites share the main thread and held it for up to 6 s during a test's wait, so a wait in the reader's suite polls at least 200 times before it gives up.
+
 ## As built, slice 2 (2026-12-20)
 
 - **Words ahead are asked for once for each second of audio**, not when a new line starts. Both find the same lines, and this needs no signal from the reader. It also finds a line that comes within 20 seconds while a long one is still being spoken. The search starts 60 seconds before the playhead, the longest line that is timed, so its cost does not grow with the meeting (`askingAheadInALongCallCostsTheSame`).
