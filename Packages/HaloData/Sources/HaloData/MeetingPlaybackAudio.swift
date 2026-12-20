@@ -75,6 +75,29 @@ public struct MeetingPlaybackAudio: Sendable {
         return output
     }
 
+    /// One stretch of a track, for timing the words of a line. The caller zeroes it. A read that fails leaves nothing.
+    public func samples(track: MeetingTrack, in range: Range<Int>) async throws -> DecryptedSamples {
+        let range = range.clamped(to: 0..<sampleCount)
+        let output = DecryptedSamples(count: range.count)
+        guard let base = output.baseAddress, !range.isEmpty else { throw StoreError.invalidAudio }
+        do {
+            var start = range.lowerBound
+            while start < range.upperBound {
+                let chunk = try await read(
+                    track: track, at: start, count: min(Self.chunkSamples, range.upperBound - start))
+                defer { chunk.zero() }
+                let target = UnsafeMutableBufferPointer(start: base + start - range.lowerBound, count: chunk.count)
+                guard chunk.withSamples(in: 0..<chunk.count, { _ = target.update(fromContentsOf: $0) }) != nil
+                else { throw StoreError.invalidAudio }
+                start += chunk.count
+            }
+        } catch {
+            output.zero()
+            throw error
+        }
+        return output
+    }
+
     /// Keep only the peaks. Both envelopes use the common timeline so either contour can share the same ruler.
     public func envelope(for track: MeetingTrack) async throws -> WaveformEnvelope {
         guard hasTrack(track) else { return WaveformEnvelope() }
