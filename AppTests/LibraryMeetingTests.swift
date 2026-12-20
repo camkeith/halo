@@ -390,7 +390,6 @@ import Testing
         func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String? {
             nil
         }
-        func setMeetingComparesVoices(id: String) async throws {}
     }
 
     private final class PlaybackOutput: MeetingAudioOutput {

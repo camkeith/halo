@@ -389,10 +389,13 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     /// Reruns the final pass on the kept audio, in `language` when given (Retry, Redo Final Transcript, D11).
-    func redoFinalTranscript(meetingID id: String, language: DictationLanguage? = nil) async {
+    func redoFinalTranscript(
+        meetingID id: String, language: DictationLanguage? = nil, comparesVoices: Bool = false
+    ) async {
         guard live?.id != id else { return }
         do {
-            try await dependencies.store.prepareFinalTranscript(id: id, language: language?.rawValue)
+            try await dependencies.store.prepareFinalTranscript(
+                id: id, language: language?.rawValue, comparesVoices: comparesVoices)
         } catch {
             return
         }

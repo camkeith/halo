@@ -290,7 +290,9 @@ import Testing
         try await store { store in
             let id = try await finishedMeeting(store, at: start, seconds: 2, state: .done)
             try await store.trashMeeting(id: id, at: start)
-            await #expect(throws: StoreError.invalidJournal) { try await store.setMeetingComparesVoices(id: id) }
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.prepareFinalTranscript(id: id, language: nil, comparesVoices: true)
+            }
             let flag = try await store.withDatabase { db in
                 try Int.fetchOne(db, sql: "SELECT compares_voices FROM meeting WHERE id = ?", arguments: [id])
             }

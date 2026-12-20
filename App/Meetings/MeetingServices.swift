@@ -24,7 +24,7 @@ protocol MeetingStore: Sendable {
     func setMeetingState(
         id: String, _ state: MeetingState, endedAt: Date?, durationMs: Int?, autoStopReason: String?) async throws
     func setMeetingLanguage(id: String, language: String?) async throws
-    func prepareFinalTranscript(id: String, language: String?) async throws
+    func prepareFinalTranscript(id: String, language: String?, comparesVoices: Bool) async throws
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws
     func markFinalFailed(id: String, stoppedMs: Int, redactionGeneration: Int) async throws
     func commitFinalTranscript(

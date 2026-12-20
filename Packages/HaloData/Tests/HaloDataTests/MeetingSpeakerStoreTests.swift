@@ -338,15 +338,25 @@ import Testing
 
     @Test func theConsentFlagIsSetAtTheStartOrLater() async throws {
         try await store { store in
-            let older = try await startMeeting(store, at: start)
+            let recording = try await startMeeting(store, at: start)
+            let older = try await finishedMeeting(store, at: start, seconds: 2, state: .done)
             let newer = try await store.createMeeting(
                 createdAt: start, title: nil, sourceApp: nil, inPerson: false, language: "en",
                 calendarSeriesKey: nil, occurrenceDate: nil, comparesVoices: true)
             #expect(try await store.meeting(id: older)?.comparesVoices == false)
             #expect(try await store.meeting(id: newer)?.comparesVoices == true)
-            try await store.setMeetingComparesVoices(id: older)
+            // A Redo that only redoes leaves the flag; Tell Speakers Apart sets it with its Redo.
+            try await store.prepareFinalTranscript(id: older, language: nil)
+            #expect(try await store.meeting(id: older)?.comparesVoices == false)
+            try await store.prepareFinalTranscript(id: older, language: nil, comparesVoices: true)
             #expect(try await store.meeting(id: older)?.comparesVoices == true)
-            await #expect(throws: StoreError.invalidJournal) { try await store.setMeetingComparesVoices(id: "missing") }
+            // A refused Redo, of a meeting still recording or one that is gone, sets nothing.
+            for id in [recording, "missing"] {
+                await #expect(throws: StoreError.invalidJournal) {
+                    try await store.prepareFinalTranscript(id: id, language: nil, comparesVoices: true)
+                }
+            }
+            #expect(try await store.meeting(id: recording)?.comparesVoices == false)
         }
     }
 

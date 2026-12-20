@@ -99,9 +99,8 @@ import Testing
         #expect(separated(rig).count == 4)
         #expect(separated(rig).allSatisfy { $0.1 == nil })
 
-        // Tell Speakers Apart sets the flag, and the next pass separates.
-        try await rig.temporary.store.setMeetingComparesVoices(id: id)
-        await rig.coordinator.redoFinalTranscript(meetingID: id)
+        // Tell Speakers Apart sets the flag with its Redo, and that pass separates.
+        await rig.coordinator.redoFinalTranscript(meetingID: id, comparesVoices: true)
         _ = await rig.until { rig.coordinator.postPass.isIdle && separated(rig).count == 6 }
         #expect(separated(rig).suffix(2).contains { $0.0 == .others && $0.1 == true })
     }
@@ -193,6 +192,21 @@ import Testing
         #expect(try await rig.meeting(id)?.comparesVoices == true)
         _ = await rig.until { rig.coordinator.postPass.isIdle && separated(rig).count == 4 }
         #expect(separated(rig).suffix(2).contains { $0.0 == .others && $0.1 == true })
+    }
+
+    /// A Redo the store refuses (the meeting went to Trash after the sheet showed) compares nothing and leaves the
+    /// flag off, so no later pass separates it without the owner pressing again.
+    @Test func aRefusedTellSpeakersApartLeavesTheFlagOff() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await call(rig)
+        await settle(rig)
+        let page = await page(rig, id)
+        #expect(page.state?.speakers.content == .tellApart)
+        _ = try await rig.temporary.store.trashMeeting(id: id, at: Date())
+        await page.tellSpeakersApart()
+        #expect(try await rig.meeting(id)?.comparesVoices == false)
+        #expect(try await rig.meeting(id)?.state == .done)
     }
 
     /// The sheet follows the model's state as it changes, with no store read: a download that fails offers Download

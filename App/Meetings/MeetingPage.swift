@@ -15,7 +15,6 @@ nonisolated protocol MeetingPageStore: Sendable {
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
     func trashMeeting(id: String, at time: Date) async throws -> String
     func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String?
-    func setMeetingComparesVoices(id: String) async throws
 }
 
 extension LocalStore: MeetingPageStore {}
@@ -269,17 +268,12 @@ extension LocalStore: MeetingPageStore {}
     }
 
     /// Tell Speakers Apart for a meeting recorded before the model or with the switch off: the owner chose it, so
-    /// its voices may be compared from now on, and the final transcript is written again with speakers.
+    /// its voices may be compared from now on, and the final transcript is written again with speakers. The choice is
+    /// stored with the Redo in one write, so a Redo that is refused leaves the meeting as it was.
     func tellSpeakersApart() async {
         guard let coordinator = context.coordinator, input?.phase == .done else { return }
-        do {
-            try await context.store.setMeetingComparesVoices(id: id)
-        } catch {
-            HaloLog.app.notice("meeting speakers failed reason=consent")
-            return
-        }
         redoLanguage = nil
-        await coordinator.redoFinalTranscript(meetingID: id)
+        await coordinator.redoFinalTranscript(meetingID: id, comparesVoices: true)
     }
 
     func setInPerson(_ on: Bool) async {

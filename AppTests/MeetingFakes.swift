@@ -388,8 +388,8 @@ final class GatedMeetingStore: MeetingStore {
         try await base.setMeetingLanguage(id: id, language: language)
     }
 
-    func prepareFinalTranscript(id: String, language: String?) async throws {
-        try await base.prepareFinalTranscript(id: id, language: language)
+    func prepareFinalTranscript(id: String, language: String?, comparesVoices: Bool) async throws {
+        try await base.prepareFinalTranscript(id: id, language: language, comparesVoices: comparesVoices)
     }
 
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws {
