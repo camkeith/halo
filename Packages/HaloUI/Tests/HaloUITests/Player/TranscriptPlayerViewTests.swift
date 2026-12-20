@@ -173,6 +173,8 @@ import Testing
         #expect(spokenFamily == NSFont.systemFont(ofSize: 12).familyName)
         #expect(topicFamily != spokenFamily || serif)
         #expect(PlayerSegment(start: 0, end: 1, title: "A").isSpoken == false)
+        view.waveform.showChapterHover(at: 15)
+        #expect(view.waveform.hoverLabel.font?.familyName == spokenFamily && !view.waveform.hoverLabel.isHidden)
     }
 
     @Test func aClickOnABandSeeksToItsStart() {

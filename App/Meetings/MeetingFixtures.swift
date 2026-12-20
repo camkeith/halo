@@ -38,12 +38,38 @@
             case narrow
             /// Both sides speak at once, each line part way through its words.
             case words, wordsContrast, wordsCited
+            /// Six chapters from the summary, two decisions and one action item, playing in the fourth chapter with
+            /// its title above the transcript; pointing at the second chapter; the Chapters list open
+            /// (add-meeting-replay task 3.7).
+            case chapters, chaptersHover, chaptersList
 
             var showsWords: Bool { self == .words || self == .wordsContrast || self == .wordsCited }
+            var showsChapters: Bool { self == .chapters || self == .chaptersHover || self == .chaptersList }
         }
 
+        /// A summary's six topics over the 6 minute call, in New York.
+        private static let topicChapters: [MeetingChapter] = {
+            let starts = [0, 71, 120, 175, 240, 300]
+            let titles = [
+                "Export readiness", "Progress label copy", "Shipping on Thursday", "Support help page",
+                "Rollout at ten percent for the first day", "Next steps",
+            ]
+            return starts.indices.map { index in
+                MeetingChapter(
+                    startMilliseconds: starts[index] * 1_000,
+                    endMilliseconds: (index + 1 < starts.count ? starts[index + 1] : 360) * 1_000,
+                    title: titles[index], source: .topic)
+            }
+        }()
+
+        /// Two decisions and one action item the person added.
+        private static let chapterMarks = [
+            PlayerMark(time: 44, kind: .decision), PlayerMark(time: 148, kind: .actionItem),
+            PlayerMark(time: 251, kind: .decision),
+        ]
+
         static func replay(_ replay: Replay) -> NSWindow {
-            let long = replay == .jump || replay == .jumpNarrow
+            let long = replay == .jump || replay == .jumpNarrow || replay.showsChapters
             var segments = segments(final: true, repeats: long ? 4 : 1)
             if replay.showsWords { segments[4].endMilliseconds = segments[5].endMilliseconds }
             let input = make(
@@ -55,6 +81,8 @@
                 case .ready: .fixture(input)
                 case .playing, .narrow: .fixture(input, at: 47)
                 case .jump, .jumpNarrow: .fixture(input, at: 317, isScrolledAway: true)
+                case .chapters, .chaptersHover, .chaptersList:
+                    .fixture(input, at: 200, chapters: topicChapters, marks: chapterMarks)
                 }
             var state = LibraryFixtures.shipped(.section(.meetings))
             state.path = [.item(.meeting, input.id)]
@@ -62,13 +90,27 @@
             PlayerMotion.contrastOverride = replay == .wordsContrast ? true : nil
             let owners = LibraryOwnerViews.fixed(
                 DictationsFixtures.state(.list), meeting: MeetingViewState.make(input),
-                cited: replay == .wordsCited ? segments[5].id : nil, playback: playback)
+                cited: replay == .wordsCited ? segments[5].id : nil, playback: playback,
+                showsChapters: replay == .chaptersList)
             let window = LibraryFixtures.window(state, ownerView: owners)
+            if replay == .chaptersHover {
+                Task { @MainActor in
+                    // The player sits inside SwiftUI: point at the second chapter once the window has laid it out.
+                    try? await Task.sleep(for: .milliseconds(600))
+                    waveform(in: window.contentView)?.showChapterHover(at: 95)
+                }
+            }
             if replay == .narrow || replay == .jumpNarrow {
                 window.setContentSize(
                     NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
             }
             return window
+        }
+
+        private static func waveform(in view: NSView?) -> WaveformView? {
+            guard let view else { return nil }
+            if let waveform = view as? WaveformView { return waveform }
+            return view.subviews.lazy.compactMap { waveform(in: $0) }.first
         }
 
         /// Every word of a line takes the same time.

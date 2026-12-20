@@ -451,6 +451,12 @@ import QuartzCore
         hoverLabel.show(text: text, chapter: isChapter, spoken: isSpoken, centeredAt: point.x, in: bounds.width)
     }
 
+    /// Points at the chapter bar `seconds` in (Debug snapshot fixtures: a meeting's player sits inside SwiftUI).
+    public func showChapterHover(at seconds: Double) {
+        guard duration > 0 else { return }
+        showHover(at: CGPoint(x: CGFloat(seconds / duration) * bounds.width, y: contourHeight + 2))
+    }
+
     func hideHover() {
         hoverLayer.isHidden = true
         hoverLabel.hide()
