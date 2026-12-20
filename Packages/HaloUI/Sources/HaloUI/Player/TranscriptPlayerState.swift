@@ -18,13 +18,16 @@ public struct PlayerTick: Equatable, Sendable {
 public struct PlayerSegment: Equatable, Sendable {
     public var start: Double
     public var end: Double
-    /// Machine words (New York).
+    /// Machine words (New York), or the first words said when `isSpoken` (SF Pro).
     public var title: String
+    /// The title is people's words (add-meeting-replay D9), drawn in SF Pro.
+    public var isSpoken: Bool
 
-    public init(start: Double, end: Double, title: String) {
+    public init(start: Double, end: Double, title: String, isSpoken: Bool = false) {
         self.start = start
         self.end = end
         self.title = title
+        self.isSpoken = isSpoken
     }
 }
 

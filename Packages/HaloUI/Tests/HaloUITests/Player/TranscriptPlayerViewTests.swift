@@ -152,6 +152,29 @@ import Testing
             (children.first as? NSAccessibilityElement)?.accessibilityLabel() == "Chapter 1 of 3, Budget, 0:00 to 0:10")
     }
 
+    @Test func aSpokenChapterTitleIsSFProAndATopicIsNewYork() {
+        let segments = [
+            PlayerSegment(start: 0, end: 10, title: "Budget"),
+            PlayerSegment(start: 10, end: 20, title: "so where were we", isSpoken: true),
+        ]
+        let (view, _) = makeView(TranscriptPlayerState(id: "a", duration: 20, segments: segments))
+        let width = view.waveform.bounds.width
+        let topic = CGPoint(x: width * 0.25, y: WaveformView.contourHeight + 2)
+        let spoken = CGPoint(x: width * 0.75, y: WaveformView.contourHeight + 2)
+        #expect(view.waveform.hoverText(at: topic).isChapter && !view.waveform.hoverText(at: topic).isSpoken)
+        #expect(view.waveform.hoverText(at: spoken).isSpoken)
+        #expect(view.waveform.hoverText(at: CGPoint(x: width / 2, y: 10)).isSpoken == false)
+
+        view.waveform.showHover(at: topic)
+        let serif = view.waveform.hoverLabel.font?.fontDescriptor.symbolicTraits.contains(.classModernSerifs) ?? false
+        let topicFamily = view.waveform.hoverLabel.font?.familyName
+        view.waveform.showHover(at: spoken)
+        let spokenFamily = view.waveform.hoverLabel.font?.familyName
+        #expect(spokenFamily == NSFont.systemFont(ofSize: 12).familyName)
+        #expect(topicFamily != spokenFamily || serif)
+        #expect(PlayerSegment(start: 0, end: 1, title: "A").isSpoken == false)
+    }
+
     @Test func aClickOnABandSeeksToItsStart() {
         var seeks: [Double] = []
         let segments = [PlayerSegment(start: 0, end: 10, title: "A"), PlayerSegment(start: 10, end: 20, title: "B")]
