@@ -1,4 +1,6 @@
 import AppKit
+import HaloCore
+import HaloUI
 import Testing
 
 @testable import Halo
@@ -58,5 +60,41 @@ import Testing
         #expect(section.activatePeriodTitle != nil && section.activateHiddenList != nil)
         section.headerDisappeared(replacement)
         #expect(section.activatePeriodTitle == nil && section.activateHiddenList == nil)
+    }
+
+    /// EventKit hands an all-day or floating event over at its wall clock in the Mac's time zone, and the store reads
+    /// it in `TimeZone.current`. The fixture wrote Los Angeles wall clocks, so on a Mac in UTC (the CI runner) every
+    /// all-day event covered two days: Wednesday's birthday took Thursday's first Month row and pushed the dentist into
+    /// "+3 more", leaving `calendar-popover-month-pill` no pill to open.
+    @Test(arguments: ["UTC", "Asia/Tokyo", "Europe/London", "America/Los_Angeles", "Pacific/Honolulu"])
+    func fixtureAllDayAndFloatingEventsKeepTheirDaysOnEveryMac(_ identifier: String) throws {
+        typealias D = CalendarSnapshotData
+        let system = try #require(TimeZone(identifier: identifier))
+        let display = D.calendar
+        func occurrences(_ events: [CalendarFixtureBackend.Event]) throws -> [CalendarOccurrence] {
+            let backend = CalendarFixtureBackend(events: events, systemZone: system)
+            return try backend.events(in: DateInterval(start: D.at(1), end: D.at(31)), calendarIDs: nil).map {
+                CalendarEventMapper.occurrence(
+                    $0.fields, calendar: nil, participants: nil, notes: nil, fetchZone: system)
+            }
+        }
+        // As drawn in Los Angeles, by item id (the standup's first occurrence).
+        let shown = Dictionary(
+            try occurrences(D.events + D.moreEvents).map { event in
+                let projected = CalendarWeekGrid.project(event, to: display.timeZone)
+                return (event.key.itemID, DateInterval(start: projected.start, end: projected.end))
+            }, uniquingKeysWith: { first, _ in first })
+        #expect(shown["mom-birthday"] == DateInterval(start: D.at(9), end: D.at(10)))
+        #expect(shown["offsite"] == DateInterval(start: D.at(11), end: D.at(13)))
+        #expect(shown["yoga"]?.start == D.at(8, 7))
+        #expect(shown["design-review"]?.start == D.at(7, 13, 30))
+
+        // The month-pill entry's window: cells about 114 by 89 pt.
+        let month = CalendarMonthGrid.layout(
+            month: D.at(1), occurrences: try occurrences(D.events), settings: CalendarSettings(), calendar: display,
+            today: D.now, cellSize: CGSize(width: 114, height: 89))
+        let thursday = try #require(month.rows.joined().first { $0.date == D.at(10) })
+        #expect(thursday.orderedKeys.first?.itemID == "dentist")
+        #expect(thursday.pills.first?.key.itemID == "dentist")
     }
 }
