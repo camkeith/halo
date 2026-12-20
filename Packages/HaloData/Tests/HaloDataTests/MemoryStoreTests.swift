@@ -617,6 +617,56 @@ import Testing
         }
     }
 
+    /// The library leaves memories out before the rule sees them, so it may only leave out what the rule would refuse.
+    @Test func readingForAQuestionFindsWhatReadingAllFinds() async throws {
+        try await withAskStore { store, _ in
+            for words in [
+                "Jon\u{2019}s bike is in the cellar", "The O'Brien contract ends in May",
+                "Caf\u{E9} Riva opens at nine",
+                "The K\u{F8}benhavn office has two keys", "Harbor planning meets on Mondays",
+                "HARBOR PLANS ARE IN THE SAFE",
+                "\u{41C}\u{43E}\u{441}\u{43A}\u{432}\u{430} office opens at ten", "The 212A bus stops at the harbor",
+                "The bike lock code hangs by the door", "Tea is in the left cupboard",
+            ] { _ = try await store.tell(words) }
+            let wish = "Answer in short sentences"
+            _ = try await store.saveMemory(
+                wish, kind: .preference, from: .typed(typed(wish)), confirmed: true, at: askEpoch)
+            // The earlier version holds no word of the question, and an answer still gets it.
+            let moved = try await store.tell("The archive is in Lisbon")
+            let words = "The cedar crates are in Porto"
+            _ = try await store.changeMemory(id: moved, to: words, marks: typed(words), on: nil, at: askEpoch)
+
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            var found = 0
+            for question in [
+                "Where is Jon's bike?", "When does the OBrien contract end?", "When does the cafe Riva open?",
+                "When does Caf\u{E9} Riva open?", "Who has keys for the Kobenhavn office?",
+                "When are the harbor plans due?",
+                "\u{41C}\u{43E}\u{441}\u{43A}\u{432}\u{430} office?", "Which bus, 212A, stops where?",
+                "What is the \"bike lock\" code?", "Where were the cedar crates before?", "Tea?", "What changed?",
+                "Where is the piano?", "\"\"",
+            ] {
+                let asked = MemoryQuestion(
+                    question, query: AskQueryTerms.parse(question, now: askEpoch, calendar: calendar))
+                let all = try await store.memories(includingPast: asked.isAboutPast)
+                let matching = Set(all.filter { asked.matches($0.words) != nil }.map(\.memoryID))
+                let some = try await store.memories(for: asked)
+                #expect(
+                    some.filter { matching.contains($0.memoryID) } == all.filter { matching.contains($0.memoryID) },
+                    "\(question)")
+                #expect(some.contains { $0.words == wish }, "\(question)")
+                found += matching.count
+                if question.contains("cedar") { #expect(some.contains { $0.words == "The archive is in Lisbon" }) }
+                if question.contains("piano") {
+                    // Only those with other letters are read for nothing.
+                    #expect(some.allSatisfy { $0.words == wish || !$0.words.utf8.allSatisfy { $0 < 128 } })
+                }
+            }
+            #expect(found >= 9)
+        }
+    }
+
     private func certain(_ versions: [MemoryVersion], on day: String) -> [String] {
         versions.filter { $0.standing(on: day) == .certain }.map(\.words)
     }

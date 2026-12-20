@@ -16,6 +16,30 @@ extension LocalStore {
         }
     }
 
+    /// The wishes about answers, and every version of each memory that may match the question, newest first. The others
+    /// are left out unread, because a question waits for this. Words with other letters than a to z are not judged here.
+    public func memories(for question: MemoryQuestion) async throws -> [MemoryVersion] {
+        let current = question.isAboutPast ? "expired_at IS NULL" : "expired_at IS NULL AND valid_to IS NULL"
+        let parts = question.parts
+        let held = parts.map { "(" + ($0.map { _ in "instr(said, ?) > 0" } + ["0"]).joined(separator: " OR ") + ")" }
+        let holds = held.isEmpty ? "0" : "\(held.joined(separator: " + ")) >= \(min(2, held.count))"
+        return try await exclusive {
+            try await self.read { db in
+                let ids = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT DISTINCT memory_id FROM (
+                          SELECT memory_id, kind, replace(replace(lower(words), '''', ''), '\u{2019}', '') AS said
+                          FROM memory WHERE \(current) LIMIT -1  -- keeps `said` from being worked out again for each part
+                        ) WHERE kind = 'preference' OR length(CAST(said AS BLOB)) > length(said) OR \(holds)
+                        """, arguments: StatementArguments(parts.flatMap { $0 }))
+                return try MemoryStore.versions(
+                    db, where: "\(current) AND memory_id IN (SELECT value FROM json_each(?))",
+                    [String(decoding: JSONEncoder().encode(ids), as: UTF8.self)])
+            }
+        }
+    }
+
     /// Every version of one memory, newest first.
     public func memoryHistory(id: String) async throws -> [MemoryVersion] {
         try await exclusive {

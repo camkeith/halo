@@ -53,6 +53,17 @@ public struct MemoryQuestion: Sendable {
         return found.count == terms.count || found.count >= 2 ? found.count : nil
     }
 
+    /// For each main word, what the letters of a matching memory hold when it has that word. A memory without this for
+    /// two of them, or for all when there are fewer, cannot match, so the library need not read it. Only `matches`
+    /// decides.
+    public var parts: [[String]] {
+        terms.map { term in
+            if term.isPhrase { return AskQueryTerms.tokens(term.text).prefix(1).map(Self.folded) }
+            let (text, prefix) = (Self.folded(term.text), term.prefix.map(Self.folded))
+            return prefix.map { text.hasPrefix($0) ? [$0] : [text, $0] } ?? [text]
+        }
+    }
+
     private static let changeWords: Set<String> = ["change", "changed", "changes", "switch", "switched", "old", "new"]
     private static let months: Set<String> = {
         var calendar = Calendar(identifier: .gregorian)

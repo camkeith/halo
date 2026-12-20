@@ -102,7 +102,7 @@ nonisolated enum AskMemory {
     ) async throws -> Recalled {
         let query = AskQueryTerms.parse(question, now: asked, calendar: calendar)
         let question = MemoryQuestion(question, query: query)
-        let all = try await store.memories(includingPast: question.isAboutPast).filter(\.isUsable)
+        let all = try await store.memories(for: question).filter(\.isUsable)
         let wishes = all.filter { $0.kind == .preference && $0.isOpen }
         var recalled = Recalled(
             memory: .init(preferences: wishes.map(\.words), isOnTop: tier == .gigabytes48),
