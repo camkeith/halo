@@ -50,7 +50,7 @@ import Testing
 
     @Test(arguments: [
         ("hello", CommandGuard.Rejection.malformedFrame), ("<rewrite>hi", .malformedFrame),
-        ("prefix<rewrite>hi</rewrite>", .malformedFrame), ("<rewrite>hi</rewrite>suffix", .malformedFrame),
+        ("<rewrite>hi</rewrite>suffix", .malformedFrame), ("prefix<rewrite>hi", .malformedFrame),
         ("<rewrite>hi</rewrite><rewrite>bye</rewrite>", .malformedFrame),
         ("<rewrite>hi<rewrite>bye</rewrite></rewrite>", .malformedFrame),
         ("<rewrite>hi<REWRITE>bye</rewrite>", .unsafePayload), ("<rewrite> \n </rewrite>", .empty),
@@ -583,6 +583,42 @@ import Testing
         #expect(preview("<rewrite>a</rewri") == "a")
         #expect(preview("<rewrite>a</rewrite>\n") == "a")
         #expect(preview("<rewrite>a <think>") == "failed")
-        #expect(preview("No.") == "failed")
+        // Text before the envelope is never shown.
+        #expect(preview("The user wants me to fix it.\n<rewrite>a") == "a")
+        #expect(preview("No.") == nil)
+    }
+
+    /// A model's reasoning before the envelope is left out (build note 55). The reply is Qwen4 4-bit's on
+    /// edit-invoice-agreement in the D16 run on ba271a058.
+    @Test func reasoningBeforeTheEnvelopeIsLeftOut() {
+        let source = "Invoice INV-4827 are due Friday for $4,500. The second notice also cites INV-4827."
+        let reply = """
+            The user wants me to fix subject-verb agreement. "Invoice INV-4827 are due" \u{2014} "Invoice" is singular, so \
+            "are" should be "is". The second sentence "The second notice also cites" is already correct.
+
+            <rewrite>Invoice INV-4827 is due Friday for $4,500. The second notice also cites INV-4827.</rewrite>
+            """
+        let job = CommandJob(
+            kind: .change, source: source, instruction: "Fix subject-verb agreement without changing any facts.")
+        #expect(
+            CommandGuard.check(job, reply: reply, finish: .stop, maximumBytes: 65_536)
+                == .review(
+                    text: "Invoice INV-4827 is due Friday for $4,500. The second notice also cites INV-4827.",
+                    warnings: []))
+        let thought = "<think>\nThe agreement is wrong.\n</think>\n\n<rewrite>Invoice INV-4827 is due Friday.</rewrite>"
+        guard
+            case .review("Invoice INV-4827 is due Friday.", _) = CommandGuard.check(
+                job, reply: thought, finish: .stop, maximumBytes: 65_536)
+        else {
+            Issue.record("a think block before the envelope")
+            return
+        }
+        // Only what comes before: text after the envelope, a second envelope or an unclosed one is still rejected.
+        for reply in [
+            "Sure. <rewrite>y</rewrite> Done.", "Sure. <rewrite>y</rewrite><rewrite>z</rewrite>", "Sure. <rewrite>y",
+        ] {
+            #expect(
+                CommandGuard.check(job, reply: reply, finish: .stop, maximumBytes: 512) == .rejected(.malformedFrame))
+        }
     }
 }

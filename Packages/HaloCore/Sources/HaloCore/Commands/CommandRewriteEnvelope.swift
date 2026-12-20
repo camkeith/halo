@@ -1,4 +1,5 @@
 /// Reads the one `<rewrite>` envelope of a reply, while it streams and when it is complete (add-voice-commands D8).
+/// What a model writes before the envelope, such as its reasoning, is left out and never shown (build note 55).
 public struct CommandRewriteEnvelope {
     private static let opening = Array("<rewrite>".utf8)
     private static let closing = Array("</rewrite>".utf8)
@@ -6,7 +7,9 @@ public struct CommandRewriteEnvelope {
     private let maximumBytes: Int
     private var frame: [UInt8] = []
     private var payload: [UInt8] = []
-    private var openingCount = 0
+    /// The bytes before the opening tag, kept until it comes.
+    private var leading: [UInt8] = []
+    private var isOpen = false
     private var candidate: [UInt8] = []
     private var closed = false
     public private(set) var failure: CommandGuard.Rejection?
@@ -37,11 +40,11 @@ public struct CommandRewriteEnvelope {
         for byte in chunk.utf8 {
             if closed {
                 if !Self.isOuterSpace(byte) { fail(.malformedFrame) }
-            } else if openingCount < Self.opening.count {
-                if byte == Self.opening[openingCount] {
-                    openingCount += 1
-                } else if openingCount != 0 || !Self.isOuterSpace(byte) {
-                    fail(.malformedFrame)
+            } else if !isOpen {
+                leading.append(byte)
+                if leading.count >= Self.opening.count, leading.suffix(Self.opening.count).elementsEqual(Self.opening) {
+                    isOpen = true
+                    leading = []
                 }
             } else {
                 appendPayloadByte(byte)
@@ -83,6 +86,7 @@ public struct CommandRewriteEnvelope {
         failure = reason
         frame = []
         payload = []
+        leading = []
         candidate = []
     }
 
