@@ -846,6 +846,13 @@ COMPONENT_USES = {
         "backgroundColor": ("text-fill", "surface"), "increaseContrastBorderColor": ("nontext", "border", "surface"),
     },
     "preview-card-hover": {"backgroundColor": ("text-fill", "sunken")},
+    # Change and memory cards (add-agent-tools D14): `surface` on ground; on the Quick Ask panel, `sunken` with a
+    # decorative `rule` hairline (the fill step carries the shape; Increase Contrast's `border` edge carries it there).
+    "ask-card": {
+        "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
+        "panelBorderColor": ("decorative", "rule"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
+    },
     "cite-card": {
         "backgroundColor": ("text-fill", "surface"),
         "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
@@ -888,6 +895,7 @@ FILL_TEXT = {
     "quick-ask-panel": ("ink", "ink-2", "ink-3"),
     "preview-card": ("ink", "ink-2", "ink-3"),
     "preview-card-hover": ("ink", "ink-2", "ink-3"),
+    "ask-card": ("ink", "ink-2", "ink-3"),
     "cite-card": ("ink", "ink-3", "gold-ink"),
     "graph-time-strip": ("ink", "ink-2", "ink-3"),
 }

@@ -486,7 +486,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
             memory: settings.memory,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
-            replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
+            replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) },
+            agent: makeAgent(changes: settings.changes))
         askRunner = runner
         let liveWebConfiguration = AskLiveWebConfiguration(
             runner: runner, egress: policy, openSettings: { [weak self] in self?.showSettings(tab: "Ask") },
@@ -515,6 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         askSession?.notices = notices
         if let askSession {
             connectMemory(askSession, store: store)
+            connectChanges(askSession) { [weak self] in self?.mainWindowController?.window }
             if let memories { askSession.remember = { memories.remember($0) } }
         }
         VoiceInventory.shared.prepare()
@@ -1001,6 +1003,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showMainWindow()
     }
 
+    /// Ask's tools (add-agent-tools D5, D17): reads always, writes through the notes coordinator while Let Ask change
+    /// your library is on. `AgentOffer` decides whether a model gets any of them.
+    private func makeAgent(changes: ChangesSwitch) -> AskRunner.Agent {
+        // The switch is read again at each write (`AgentWriterTests.changesTurnedOffBetweenTwoWritesRefuseTheSecond`).
+        .app(changes: changes, notes: { [weak self] in self?.notesCoordinator })
+    }
+
+    /// Change cards (add-agent-tools D14): Open shows the note in the main window, Undo goes through the notes so an
+    /// open editor saves first, and Retry asks first on `window`.
+    private func connectChanges(_ session: AskSession, window: @escaping @MainActor () -> NSWindow?) {
+        session.openNote = { [weak self] id in
+            self?.libraryModel.showNote(id)
+            self?.showMainWindow()
+        }
+        session.undoStep = { [weak self] id, notes in
+            guard let coordinator = self?.notesCoordinator else { throw StoreError.invalidJournal }
+            return try await coordinator.undoStep(id, notes: notes)
+        }
+        session.confirmRetry = { count in await AskRetryQuestion.ask(changes: count, in: window()) }
+    }
+
     /// Delete on something that Ask refused to remember drops the app's copies too (D4).
     private func connectMemory(_ session: AskSession, store: LocalStore) {
         if memories != nil {
@@ -1051,6 +1074,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.notices = askSession?.notices
         connectMemory(session, store: store)
         let settings = askSettings
+        connectChanges(session) { [weak self] in self?.quickAsk?.panel }
         quickAsk = QuickAskController(
             session: session,
             display: {
