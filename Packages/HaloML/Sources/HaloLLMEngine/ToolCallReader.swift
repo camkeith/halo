@@ -13,8 +13,12 @@ import MLXLMCommon
 /// - Inside `<think>...</think>`, code or not, a call was only considered: it is removed, not run and not counted. A
 ///   call after a `<think>` without an end is counted, and so is one before a `</think>` without a beginning.
 /// - Everywhere else a mark never reaches the owner. A block is either a call or counted as malformed.
-/// - **If it is unclear whether a call is quoted, it does not run.** It is counted, so the model writes it again. Doubt
-///   about a span lasts until the next blank line (`isUnclear`), about a fence until the end of the reply (`giveUp`).
+/// - **If it is unclear whether a call is quoted, it does not run.** It is counted, so the model writes it again. A call
+///   runs only where every Markdown parser sees plain text, the place where the chat templates write it: at the
+///   beginning of a line or right after the block before it, with no backtick and no tag before it in its paragraph,
+///   and after no line that began with a tag (`judgeCall`). It also does not run in a quote or in what can be indented
+///   code, or after a fence of which nobody can tell where it ends (`giveUp`).
+/// - The spans that Halo finds itself therefore only decide what is shown, never alone what runs.
 /// - After a block that does not parse as one call, nobody can tell which later mark was meant as a call and which
 ///   belongs to it. Later calls are counted and do not run, also after a call in doubt: the model writes them all again.
 ///
@@ -104,6 +108,8 @@ struct ToolCallReader {
         case whole(end: Int, names: [String])
         case unfinished
         case broken(at: Int)
+        /// JSON in the frame, another dialect.
+        case foreign(end: Int)
         /// No call begins after the mark, so only the mark goes.
         case alone
     }
@@ -158,12 +164,16 @@ struct ToolCallReader {
     /// Halo may be wrong about the spans in this block: a backtick in it found no partner or follows a tag or a link,
     /// or the block can be indented code or a link definition. No backtick opens a span any more and no call runs.
     private var isUnclear = false
+    // What stands in the block so far.
+    private var hasBacktick = false
+    private var hasTag = false
+    private var hasLink = false
     /// The block stands in a quote. A call in it does not run.
     private var isQuote = false
-    /// A tag or a link stands in the block. A backtick after it can be a part of it.
-    private var hasMarkup = false
     /// A line began with a tag, so what follows can be raw HTML, in which there is neither span nor fence.
     private var hasHTML = false
+    /// Where the last whole call or the thinking ended. A call may follow in the same line.
+    private var blockEnd = 0
     /// No later call runs.
     private var isBroken = false
     private(set) var calls: [ToolCall] = []
@@ -275,15 +285,18 @@ struct ToolCallReader {
         case UInt8(ascii: "\\"):
             guard at + 1 < limit || ended else { return false }
             let escapes = at + 1 < limit && [byte, Self.backtick].contains(text[at + 1])
+            if escapes, text[at + 1] == Self.backtick { hasBacktick = true }
             at += escapes ? 2 : 1
         case Self.backtick:
             let end = run(of: byte, from: at)
             guard end < limit || ended else { return false }
-            if hasMarkup || hasHTML { isUnclear = true }
+            hasBacktick = true
+            // It can be a part of the tag or of the link.
+            if hasTag || hasLink || hasHTML { isUnclear = true }
             place = isUnclear ? .doubt : .span(end - at)
             (codeStart, at) = (end, end)
         case UInt8(ascii: "("):
-            if at > 0, text[at - 1] == UInt8(ascii: "]") { hasMarkup = true }
+            if at > 0, text[at - 1] == UInt8(ascii: "]") { hasLink = true }
             at += 1
         case UInt8(ascii: ":"):
             if at > lineStart, text[at - 1] == UInt8(ascii: "]"), text[lineStart] == UInt8(ascii: "[") {
@@ -300,7 +313,7 @@ struct ToolCallReader {
     private mutating func passBracket() -> Bool {
         if place == .thinking {
             if case .whole(let end) = match(Self.thinkClose, at: at) {
-                (place, at) = (placeAfterThinking, end)
+                (place, at, blockEnd) = (placeAfterThinking, end, end)
                 return true
             }
         } else if case .whole(let end) = match(Self.thinkOpen, at: at) {
@@ -310,12 +323,12 @@ struct ToolCallReader {
             // What came before may have been thinking too.
             malformed += calls.count
             calls = []
-            at = end
+            (at, blockEnd) = (end, end)
             return true
         }
         guard !isPartialMark(at) && at + 1 < limit || ended else { return false }
         if isTag(at) {
-            hasMarkup = true
+            hasTag = true
             if at == lineStart { hasHTML = true }
         }
         at += 1
@@ -325,7 +338,6 @@ struct ToolCallReader {
     /// The span found no end. What it holds is read again as text in which no call runs.
     private mutating func leaveSpan() {
         place = reread() ? .doubt : .text
-        isUnclear = true
     }
 
     /// Nobody can tell any more what is code. No later call runs, and no later mark is shown.
@@ -364,6 +376,13 @@ struct ToolCallReader {
     }
 
     // MARK: Lines
+
+    /// Whether nothing but spaces stands between `index` and the beginning of its line or the block before it.
+    private func isFirst(_ index: Int) -> Bool {
+        var index = index
+        while index > blockEnd, " \t".utf8.contains(text[index - 1]) { index -= 1 }
+        return index == blockEnd || text[index - 1] == Self.newline
+    }
 
     private func startsLine(_ index: Int) -> Bool {
         index == 0 || text[index - 1] == Self.newline
@@ -443,7 +462,8 @@ struct ToolCallReader {
 
     /// No span goes on from one block into the next.
     private mutating func beginBlock() {
-        (isUnclear, isQuote, hasMarkup, isTable, followsBlank) = (false, false, false, false, true)
+        (isUnclear, isQuote, isTable, followsBlank) = (false, false, false, true)
+        (hasBacktick, hasTag, hasLink) = (false, false, false)
     }
 
     /// Nil while the line is not long enough to tell.
@@ -699,7 +719,10 @@ struct ToolCallReader {
         switch shape(from: start, framed: framed) {
         case .whole(let end, let names):
             let marks = openings(in: start..<end)
-            if isUnclear || isQuote { isBroken = true }
+            // Everywhere else a Markdown parser could take it for a part of code, a link or raw HTML.
+            let isPlain = isFirst(start) && !hasBacktick && !hasTag && !hasHTML && !isUnclear && !isQuote
+            if !isPlain { isBroken = true }
+            blockEnd = end
             if marks > 1 {
                 // One of two calls lost its end, or a value holds the marks of a call.
                 isBroken = true
@@ -716,6 +739,10 @@ struct ToolCallReader {
         case .broken(let index):
             guard ended || first(framed ? .callClose : .functionClose, from: start) != nil else { return nil }
             return refuse(from: start, framed: framed, atLeast: index, otherwise: index)
+        case .foreign(let end):
+            isBroken = true
+            malformed += openings(in: start..<end)
+            return start..<end
         case .alone:
             isBroken = true
             malformed += 1
@@ -762,6 +789,23 @@ struct ToolCallReader {
         return count
     }
 
+    /// The index after the JSON object at `index`, nil when it does not end before `limit`.
+    private func objectEnd(from index: Int, limit: Int) -> Int? {
+        var (depth, inString, index) = (0, false, index)
+        while index < limit {
+            switch text[index] {
+            case UInt8(ascii: "\\") where inString: index += 1
+            case UInt8(ascii: "\""): inString.toggle()
+            case UInt8(ascii: "{") where !inString: depth += 1
+            case UInt8(ascii: "}") where !inString: depth -= 1
+            default: break
+            }
+            index += 1
+            if depth == 0 { return index }
+        }
+        return nil
+    }
+
     /// Reads the block's structure as mlx-swift-lm does: a value ends at its first closing mark, or where a parameter
     /// opens on a new line.
     private mutating func shape(from start: Int, framed: Bool) -> Shape {
@@ -771,9 +815,17 @@ struct ToolCallReader {
             guard case .whole(let end) = match(Mark.callOpen.bytes, at: index) else { return .unfinished }
             index = skip(space, from: end)
             guard index < limit else { return .unfinished }
-            // JSON is another dialect. Its block ends at the closing mark or with the reply.
             if text[index] == UInt8(ascii: "{") {
-                return first(.callClose, from: index).map { .broken(at: $0) } ?? .unfinished
+                let close = first(.callClose, from: index)
+                guard let object = objectEnd(from: index, limit: close ?? limit) else {
+                    return close.map { .broken(at: $0) } ?? .unfinished
+                }
+                // Without its closing mark the block is the object, so the text after it stays.
+                switch match(Mark.callClose.bytes, at: skip(space, from: object)) {
+                case .partial: return ended ? .foreign(end: limit) : .unfinished
+                case .whole(let end): return .foreign(end: end)
+                case .no: return .foreign(end: object)
+                }
             }
         }
         switch match(Mark.functionOpen.bytes, at: index) {
