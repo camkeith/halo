@@ -10,6 +10,7 @@ import Testing
         #expect(text.hasPrefix("<passage n=\"7\" source=\"Note &quot;x&quot; &lt;b&gt;\">\n"))
         #expect(text.components(separatedBy: "</passage>").count == 2)
         #expect(!text.contains("<changed-items>"))
+        #expect(!text.contains("<item") && text.contains("&lt;item n=\"1\"/>"))
     }
 
     @Test func aRowHasNoTextAndOneLine() {

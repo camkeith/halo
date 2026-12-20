@@ -393,9 +393,10 @@ public enum AskPrompt {
     }
 
     /// Text inside a block: any `<` that would start one of the prompt's own tags becomes `&lt;`, so the text cannot
-    /// open or close a block. With tools the list of changed items is one of them too.
+    /// open or close a block. With tools the list of changed items and its rows, and the rows of `list_items`, are
+    /// among them too, so a note cannot forge an item for the model to act on.
     static func body(_ text: String, tools: Bool = false) -> String {
-        let tags = tools ? "passages?|attachment|changed-items" : "passages?|attachment"
+        let tags = tools ? "passages?|attachment|changed-items|item" : "passages?|attachment"
         guard
             let pattern = try? NSRegularExpression(
                 pattern: "<(?=\\s*/?\\s*(?:\(tags))\\b)", options: [.caseInsensitive])
