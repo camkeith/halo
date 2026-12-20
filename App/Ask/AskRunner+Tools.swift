@@ -16,6 +16,9 @@ extension AskRunner {
                     AgentWriter.Outcome, AgentRun
                 )
             )?
+        /// `AgentOffer`'s switch and writers; tests turn them on.
+        var enabled = AgentOffer.isEnabled
+        var writers = AgentOffer.writers
     }
 
     struct ToolRun: Sendable {
@@ -31,7 +34,9 @@ extension AskRunner {
     /// The tools of an answer with this model, or nil for none.
     func agentTools(for modelID: ModelSpec.ID) -> [LLMTool]? {
         guard let agent else { return nil }
-        return AgentOffer.tools(for: modelID, changesLibrary: agent.write != nil && agent.changesLibrary())
+        return AgentOffer.tools(
+            for: modelID, changesLibrary: agent.write != nil && agent.changesLibrary(), enabled: agent.enabled,
+            writers: agent.writers)
     }
 
     /// What Halo created or changed in earlier answers of this chat, oldest first, still in the library (D4).
