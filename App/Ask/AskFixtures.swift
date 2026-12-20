@@ -330,17 +330,19 @@
                 ("ask-change-created", { thread(changed(madeNote, [created(.done)], generated: generated)) }),
                 (
                     "ask-change-working",
-                    { thread(changed(madeNote, [created(.working)], generated: .working), sendSlot: .stop) }
+                    {
+                        let card = AskChangeCard(
+                            id: "working", kind: .createdNote, sentence: "Creating a note", state: .working,
+                            canOpen: false, canUndo: false)
+                        return thread(changed(madeNote, [card], generated: .working), sendSlot: .stop)
+                    }
                 ),
                 (
                     "ask-change-added-open",
                     {
-                        thread(
-                            changed(addedLine, [], generated: generated),
-                            below: AnyView(
-                                AskChangeCardView(card: added(.done), appearance: .init(), showsDifference: true) {
-                                    _ in
-                                }))
+                        var input = changed(addedLine, [added(.done)], generated: generated)
+                        input.changesShown = ["added"]
+                        return thread(input)
                     }
                 ),
                 (
@@ -352,6 +354,7 @@
                     {
                         var undone = created(.undone)
                         undone.canUndo = false
+                        undone.canOpen = false
                         var stuck = added(.done)
                         stuck.problem = AskSession.undoProblem
                         return thread(
@@ -691,7 +694,7 @@
             micPopover: AskComposerState.MicPopover? = nil, lookIn: AskComposerState.LookIn? = nil,
             notice: AskComposerState.Notice? = nil, width: CGFloat? = nil, earlier: Bool = false,
             web: AskComposerState.Web? = nil, alert: LibraryAlert? = nil, asked: String? = nil,
-            memory: AskMemoryCard? = nil, below: AnyView? = nil
+            memory: AskMemoryCard? = nil
         ) -> NSWindow {
             var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
             state.select(.section(.ask))
@@ -716,7 +719,6 @@
                                     card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
                                     perform: { _ in })
                             }
-                            if let below { below }
                             if let queued { ownerRow(queued, appearance: appearance) }
                         }
                     }

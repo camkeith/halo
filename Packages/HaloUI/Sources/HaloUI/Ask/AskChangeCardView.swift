@@ -197,15 +197,17 @@ public struct AskChangeCardView: View {
 public struct AskChangeList: View {
     let cards: [AskChangeCard]
     let note: String?
+    let shown: Set<String>
     let appearance: AskAppearance
     let perform: (AskChangeAction) -> Void
 
     public init(
-        cards: [AskChangeCard], note: String? = nil, appearance: AskAppearance,
+        cards: [AskChangeCard], note: String? = nil, shown: Set<String> = [], appearance: AskAppearance,
         perform: @escaping (AskChangeAction) -> Void
     ) {
         self.cards = cards
         self.note = note
+        self.shown = shown
         self.appearance = appearance
         self.perform = perform
     }
@@ -217,7 +219,9 @@ public struct AskChangeList: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             ForEach(cards) { card in
-                AskChangeCardView(card: card, appearance: appearance) { perform(.card(card.id, $0)) }
+                AskChangeCardView(card: card, appearance: appearance, showsDifference: shown.contains(card.id)) {
+                    perform(.card(card.id, $0))
+                }
             }
             if Self.offersUndoAll(cards) || note != nil {
                 HStack(spacing: HaloTokens.Spacing.sm) {

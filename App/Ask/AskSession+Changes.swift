@@ -127,6 +127,9 @@ extension AskViewInputs {
         let title = record.title.map { $0.isEmpty ? "Note" : $0 }
         let sentence: String =
             switch kind {
+            // A running step names its note only once it ends (`endStep` fills the item).
+            case .createdNote where step.state == .running && title == nil: "Creating a note"
+            case .addedToNote where step.state == .running && title == nil: "Adding to a note"
             case .createdNote:
                 title.map { "Created \($0)" + (record.folder.map { " in \($0)" } ?? "") }
                     ?? "Created a note that was deleted"

@@ -379,7 +379,7 @@ import Synchronization
             } else {
                 id = try await resolveDailyNote(for: now(), interactive: false).id
             }
-            try await held([id]) {
+            _ = try await held([id]) {
                 try await LocalStore.recordingStep(step) {
                     try await retryingConflict {
                         guard let note = try await store.noteRecord(id: id), !note.isTrashed else {

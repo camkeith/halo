@@ -145,6 +145,8 @@ public struct AskReplyInput {
     public var changes: [AskChangeCard] = []
     /// A line beside Undo All, such as "Undid 3 of 4".
     public var changesNote: String?
+    /// Cards that open with their Changes shown, by id; the snapshot fixtures use it.
+    public var changesShown: Set<String> = []
 
     public init(
         versionID: String, completed: [AskBlockInput], open: AskBlockInput?, sources: [AskSourceInput],
@@ -284,7 +286,9 @@ private struct VersionReplyView: View {
                 }
             }
             if !reply.changes.isEmpty {
-                AskChangeList(cards: reply.changes, note: reply.changesNote, appearance: appearance, perform: change)
+                AskChangeList(
+                    cards: reply.changes, note: reply.changesNote, shown: reply.changesShown, appearance: appearance,
+                    perform: change)
             }
             if !reply.sources.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 216))], alignment: .leading) {

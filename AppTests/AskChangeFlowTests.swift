@@ -40,7 +40,7 @@ import Testing
         let working = AskViewInputs.changeCard(
             record(tool: .createNote, title: nil, state: .running, undo: nil), canOpen: false, isBusy: false,
             problem: nil)
-        #expect(working.state == .working && working.actions.isEmpty)
+        #expect(working.state == .working && working.actions.isEmpty && working.sentence == "Creating a note")
     }
 
     @Test func theRetryQuestionCountsAndMapsItsButtons() {

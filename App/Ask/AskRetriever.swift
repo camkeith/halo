@@ -543,7 +543,7 @@ nonisolated struct AskRetriever: Sendable {
 
 extension TaintLabel {
     /// Third-party over mixed over first-party; first-party for none.
-    static func highest(_ labels: some Sequence<TaintLabel>) -> TaintLabel {
+    nonisolated static func highest(_ labels: some Sequence<TaintLabel>) -> TaintLabel {
         var highest = TaintLabel.firstParty
         for label in labels {
             if label == .thirdParty { return .thirdParty }
