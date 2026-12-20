@@ -377,6 +377,32 @@ import Testing
         }
     }
 
+    /// A draft is in no prompt of its own chat (`AskRunnerTests.aReplyStillBeingWrittenIsInNoPrompt`). A branch made
+    /// while it is written holds a finished copy, and that one counts like any answer.
+    @Test func aDraftIsQuietAndItsCopyInABranchCounts() async throws {
+        try await withFixture { f in
+            let store = f.store
+            let thread = try await askChat(store, text: "First")
+            let question = try #require(thread.selectedPath().last)
+            let version = AskVersion(
+                id: UUID().uuidString, turnID: UUID().uuidString, ordinal: 1, text: "When does it open?",
+                sentAt: askEpoch, lookIn: askScope(), attachments: [], reply: nil)
+            try await store.appendTurn(
+                conversationID: thread.id, parentVersionID: question.id, version: version, attachments: [])
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+            try await store.updateReplyText(id: reply, text: "It opens in March, or maybe")
+            let branch = try await store.branchConversation(throughVersionID: version.id, at: askEpoch)
+            try await f.isQuiet("a shorter answer, and one that is stopped") {
+                try await store.updateReplyText(id: reply, text: "It opens")
+                try await store.finishReply(
+                    id: reply, state: .stopped, text: "", modelID: nil, durationMs: nil, sources: [], at: askEpoch)
+            }
+            let copy = try #require(try await store.conversation(id: branch)?.selectedPath().last?.reply)
+            #expect(copy.state == .stopped && copy.text == "It opens in March, or maybe")
+            try await f.raises("the copy") { try await store.deleteConversationNow(id: branch) }
+        }
+    }
+
     // MARK: Every column
 
     /// Text that cannot go without a watched column losing it in the same commit, or that no prompt can hold.

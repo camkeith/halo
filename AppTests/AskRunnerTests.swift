@@ -1599,6 +1599,39 @@ import Testing
         #expect(refused.hasWorkBeforeQuit() == false)
     }
 
+    /// The store counts no change of a reply that is still written, because no prompt can hold it. A branch holds its
+    /// own finished copy (speed-up-answers D6).
+    @Test func aReplyStillBeingWrittenIsInNoPrompt() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        func question(_ text: String) -> AskVersion {
+            AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: date,
+                lookIn: .init(shipped: [.dictations]))
+        }
+        let (chatID, first) = try await savedQuestion(in: store, text: "What did we promise?")
+        let second = question("And when?")
+        try await store.appendTurn(conversationID: chatID, parentVersionID: first, version: second, attachments: [])
+        let reply = try await store.beginReply(versionID: first, at: date)
+        try await store.updateReplyText(id: reply, text: "Half an answer")
+        let branch = try await store.branchConversation(throughVersionID: first, at: date)
+        let copied = try #require(try await store.conversation(id: branch)?.selectedPath().last)
+        let third = question("And when?")
+        try await store.appendTurn(
+            conversationID: branch, parentVersionID: copied.id, version: third, attachments: [])
+
+        for (chat, version, holdsIt) in [(chatID, second.id, false), (branch, third.id, true)] {
+            let service = Service()
+            let runner = AskRunner(store: store, service: service, tier: .essentials)
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+            await runner.waitForReply(in: chat)
+            let request = try #require(await service.requests.first)
+            #expect(request.messages.contains { $0.content.contains("What did we promise?") })
+            #expect(request.messages.contains { $0.content.contains("Half an answer") } == holdsIt)
+        }
+    }
+
     @Test func startupRecoveryKeepsPartialTextAndMarksItInterrupted() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
