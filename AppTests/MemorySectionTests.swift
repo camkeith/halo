@@ -167,6 +167,23 @@ import Testing
         #expect(try await fixture.store.memoryHistory(id: id).isEmpty)
     }
 
+    @Test func aRefusedForgetSaysWhy() async throws {
+        #expect(AskMemory.notForgotten(StoreError.diskFull) == "Not forgotten. Try again.")
+        #expect(AskMemory.notForgotten(MemoryError.changed) == "Not forgotten. Try again.")
+        #expect(
+            AskMemory.notForgotten(MemoryError.stillSaving)
+                == "Not forgotten. Its dictation is still being saved. Try again in a moment.")
+
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        memories.forget("missing")
+        try await wait { fixture.toasts.last?.title == "It is not in Memory any more." }
+        await fixture.store.close()
+        memories.forget(fixture.ids["harbor"])
+        try await wait { fixture.toasts.last?.title == "Not forgotten. Try again." }
+    }
+
     @Test func forgetAllNamesNoSingleMemory() async throws {
         let fixture = try await fixture()
         defer { fixture.remove() }

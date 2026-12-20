@@ -60,7 +60,10 @@ final class RecordedEmbedder: PassageEmbedder {
         let inputs = try JSONDecoder().decode(
             [Input].self, from: Data(contentsOf: directory.appending(path: "texts.json")))
         let values = bytes.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-        try #require(values.count == inputs.count * size)
+        // No expectation here or in `add`: a failed one prints the texts, which may be held-out questions.
+        guard values.count == inputs.count * size else {
+            throw MemoryEvaluation.Failure("vectors.f32 is not for texts.json")
+        }
         vectors = Dictionary(
             inputs.enumerated().map { ($1, Array(values[($0 * size)..<(($0 + 1) * size)])) },
             uniquingKeysWith: { a, _ in a })
@@ -76,8 +79,12 @@ final class RecordedEmbedder: PassageEmbedder {
     }
 
     /// Passages first, so the model embeds them in full batches.
-    var unembedded: [Input] {
-        missing.withLock { Array(Set($0)) }.sorted {
+    var unembedded: [Input] { Self.ordered(missing.withLock { Set($0) }) }
+    /// With those that have a vector, since a new `vectors.f32` replaces the old one.
+    var everyText: [Input] { Self.ordered(missing.withLock { Set($0) }.union(vectors.keys)) }
+
+    private static func ordered(_ inputs: Set<Input>) -> [Input] {
+        inputs.sorted {
             ($0.purpose == .query ? 1 : 0, $0.text.utf16.count, $0.text)
                 < ($1.purpose == .query ? 1 : 0, $1.text.utf16.count, $1.text)
         }
@@ -124,7 +131,9 @@ enum RetrievalCorpus {
     @discardableResult
     static func add(_ source: Source, titles: inout [String: Int], to store: LocalStore) async throws -> String {
         let day = try Date(source.date + "T09:00:00Z", strategy: .iso8601)
-        let text = try #require(source.text ?? source.versions?.last?.text)
+        guard let text = source.text ?? source.versions?.last?.text else {
+            throw MemoryEvaluation.Failure("\(source.id) has no text")
+        }
         switch source.kind {
         case "dictation":
             return try await store.insertDictation(rawText: text, cleanedText: nil, bundleID: nil, createdAt: day)

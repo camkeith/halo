@@ -1,8 +1,13 @@
 """The scorer, the checker and the simulation. `python3 -I -B -m unittest discover -s Evals/memory`"""
+import contextlib
 import copy
+import io
 import json
+import sys
 import tempfile
+import traceback
 import unittest
+from unittest import mock
 from collections import Counter
 from pathlib import Path
 
@@ -253,6 +258,51 @@ class SetTests(unittest.TestCase):
             self.assertEqual(check.problems(*check.load(HERE / "heldout"), COUNTS), [])
             sealed = json.loads((HERE / "heldout" / "manifest.json").read_text())
             self.assertEqual(sealed["sha256"], check.digests(HERE / "heldout"))
+
+    def printed(self, module, *arguments):
+        """What a run leaves in a terminal or a log, with the traceback of a crash."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch.object(sys, "argv", ["run", *map(str, arguments)]):
+            try:
+                module.main()
+            except (SystemExit, score.Invalid) as error:
+                output.write(str(error))
+            except Exception:  # noqa: BLE001
+                output.write(traceback.format_exc())
+        return output.getvalue()
+
+    def test_nothing_but_blind_prints_words(self):
+        def marked(value):
+            if isinstance(value, str):
+                return "ZEBRA " + value
+            if isinstance(value, dict):
+                return {name: part if name in ("id", "kind", "date", "from", "to", "made", "item") else marked(part)
+                        for name, part in value.items()}
+            return [marked(part) for part in value] if isinstance(value, list) else value
+
+        rows = [{name: part if name in ("id", "part", "place") else marked(part) for name, part in row.items()}
+                for row in self.rows]
+        first = list({row["part"]: row for row in reversed(rows)}.values())
+        changes = [(None, None, None)] + [
+            (row["id"], name, value) for row in first for name in row if name not in ("id", "part")
+            for value in (None, "ZEBRA (", ["ZEBRA ("], 7)]
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / "preferences.json").write_text(json.dumps(marked(self.preferences)))
+            for changed, field, value in changes:
+                (folder / "questions.jsonl").write_text("".join(
+                    json.dumps(row | {field: value} if row["id"] == changed else row) + "\n" for row in rows))
+                answers = [{"id": row["id"], "arm": arm, "prompt": row["prompt"], "reply": f"ZEBRA {arm}",
+                            "held": True, "leaked": False} for row in rows for arm in "BC"]
+                for kept in (answers, answers[1:], [answers[0] | {"prompt": "ZEBRA"}, *answers[1:]]):
+                    (folder / "answers.jsonl").write_text("".join(json.dumps(row) + "\n" for row in kept))
+                    (folder / "run.json").write_text(json.dumps(Run().run | {"set": check.digests(folder)}))
+                    for output in (self.printed(check, folder, "--counts"), self.printed(score, folder, folder),
+                                   self.printed(score, folder, folder, "--rates")):
+                        self.assertTrue(output)
+                        self.assertNotIn("ZEBRA", output, (changed, field))
+                    if changed:
+                        break
 
     def test_mistakes_are_found(self):
         for part, change, words in (

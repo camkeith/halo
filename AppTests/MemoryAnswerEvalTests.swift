@@ -8,8 +8,9 @@ import Testing
 @testable import HaloData
 
 /// Asks the questions of one set in `Evals/memory` through Ask itself, without memories (B) and with them (C), and
-/// writes what `Evals/memory/score.py` reads (add-agent-memory D9). `Evals/memory/README.md` has the steps. Errors name
-/// ids only, since nobody who builds memory may read the held-out set.
+/// writes what `Evals/memory/score.py` reads (add-agent-memory D9). `Evals/memory/README.md` has the steps. Nobody who
+/// builds memory may read the held-out set, so whatever reads it here has no expectations, which print their values, and
+/// `MemoryEvaluation.quietly` keeps the words out of every error.
 struct MemoryAnswerEvalTests {
     private static let environment = ProcessInfo.processInfo.environment
 
@@ -18,25 +19,33 @@ struct MemoryAnswerEvalTests {
     @Test(
         .enabled(if: ProcessInfo.processInfo.environment["HALO_MEMORY_EVAL"] != nil), .timeLimit(.minutes(60))
     ) func answers() async throws {
-        let directory = URL(filePath: Self.environment["HALO_MEMORY_EVAL"]!)
-        let set = try #require(Self.environment["HALO_MEMORY_SET"])
-        let tier = try #require(Self.environment["HALO_MEMORY_TIER"].flatMap(HardwareTier.init))
+        try await MemoryEvaluation.quietly { try await Self.measure() }
+    }
+
+    private static func measure() async throws {
+        let directory = URL(filePath: environment["HALO_MEMORY_EVAL"]!)
+        let set = try #require(environment["HALO_MEMORY_SET"])
+        let tier = try #require(environment["HALO_MEMORY_TIER"].flatMap(HardwareTier.init))
         let embedder = try RecordedEmbedder(directory: directory, floor: SemanticSearch.space.floor)
         let evaluation = try await MemoryEvaluation(set: URL(filePath: set), tier: tier, embedder: embedder)
         defer { evaluation.fixture.remove() }
 
-        guard let name = Self.environment["HALO_MEMORY_MODEL"] else {
+        guard let name = environment["HALO_MEMORY_MODEL"] else {
             let lost = try await evaluation.lostPassages()
-            let missing = embedder.unembedded
-            if missing.isEmpty {
+            if embedder.unembedded.isEmpty {
                 print("memory lost passages=\(lost)")
             } else {
-                try JSONEncoder().encode(missing).write(to: directory.appending(path: "texts.json"))
-                print("memory texts=\(missing.count)")
+                let texts = embedder.everyText
+                try JSONEncoder().encode(texts).write(to: directory.appending(path: "texts.json"))
+                print("memory texts=\(texts.count)")
             }
             return
         }
         let model = try #require(ModelRegistry.languageModels.first { $0.id == name })
+        let build = [
+            "commit": try commit(), "revision": model.revision,
+            "vectors": MemoryEvaluation.digest(try Data(contentsOf: directory.appending(path: "vectors.f32"))),
+        ]
         let service = LLMServiceClient.embedded()
         _ = try await service.activate(ActivateRequest(spec: model, loadNow: true))
         _ = try await service.generateStreaming(
@@ -45,29 +54,52 @@ struct MemoryAnswerEvalTests {
         ) { _ in }
         let run = directory.appending(path: String(name.split(separator: "/").last ?? ""))
         let isComplete = try await evaluation.run(
-            model: name, service: service, output: run,
-            arms: (Self.environment["HALO_MEMORY_ARMS"] ?? "BC").map(String.init),
-            seconds: Self.environment["HALO_MEMORY_SECONDS"].flatMap(Double.init) ?? 3_000)
-        // Vectors that are missing would make arm B worse than the search that ships.
-        #expect(embedder.unembedded.isEmpty, "Run it without a model first")
+            model: name, build: build, service: service, output: run,
+            arms: (environment["HALO_MEMORY_ARMS"] ?? "BC").map(String.init),
+            seconds: environment["HALO_MEMORY_SECONDS"].flatMap(Double.init) ?? 3_000)
         print("memory \(isComplete ? "complete" : "unfinished") model=\(name)")
     }
+
+    /// The commit of this checkout, which must hold every change, or the name says nothing about the code.
+    private static func commit() throws -> String {
+        func git(_ arguments: String...) throws -> String {
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = URL(filePath: "/usr/bin/git")
+            process.arguments =
+                ["-C", URL(filePath: #filePath).deletingLastPathComponent().path(percentEncoded: false)] + arguments
+            process.standardOutput = output
+            try process.run()
+            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { throw MemoryEvaluation.Failure("git does not know the commit") }
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard try git("status", "--porcelain", "--untracked-files=no").isEmpty else {
+            throw MemoryEvaluation.Failure("the checkout has changes that are not committed")
+        }
+        return try git("rev-parse", "HEAD")
+    }
+
+    private static let dev = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appending(path: "Evals/memory/dev")
 
     /// The run itself, with one development question of each kind and a model that always answers the same.
     @Test(arguments: [HardwareTier.gigabytes16, .gigabytes48])
     func aRunHasWhatTheScorerReads(_ tier: HardwareTier) async throws {
-        let dev = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "Evals/memory/dev")
         var kinds: Set<String> = []
-        let evaluation = try await MemoryEvaluation(set: dev, tier: tier, embedder: nil) {
+        let evaluation = try await MemoryEvaluation(set: Self.dev, tier: tier, embedder: nil) {
             kinds.insert($0.part + ($0.place ?? "")).inserted
         }
         defer { evaluation.fixture.remove() }
         let output = evaluation.fixture.support.appending(path: "run")
         let model = AskRememberTests.Model()
-        let isComplete = try await evaluation.run(
-            model: "test", service: model, output: output, arms: ["B", "C", "A", "D"], seconds: 600)
-        #expect(isComplete)
+        func run(_ commit: String) async throws -> Bool {
+            try await evaluation.run(
+                model: "test", build: ["commit": commit], service: model, output: output, arms: ["B", "C", "A", "D"],
+                seconds: 600)
+        }
+        #expect(try await run("one"))
 
         func file<Value: Decodable>(_ name: String, _: Value.Type = Value.self) throws -> Value {
             try JSONDecoder().decode(Value.self, from: Data(contentsOf: output.appending(path: name)))
@@ -79,10 +111,10 @@ struct MemoryAnswerEvalTests {
         #expect(current.first { $0.arm == "C" }?.held == true)
         let passages: [MemoryEvaluation.Passage] = try MemoryEvaluation.lines(output.appending(path: "passages.jsonl"))
         #expect(passages.count == 1)
-        let run: MemoryEvaluation.Run = try file("run.json")
-        #expect(run.room == (tier == .gigabytes48 ? "onTop" : "shared") && run.reader.isEmpty)
-        #expect(Set(run.set.keys) == ["preferences.json", "questions.jsonl"] && run.lookupP95 > 0)
-        #expect(run.notSaved.isEmpty)
+        let summary: MemoryEvaluation.Run = try file("run.json")
+        #expect(summary.room == (tier == .gigabytes48 ? "onTop" : "shared") && summary.reader.isEmpty)
+        #expect(Set(summary.set.keys) == ["preferences.json", "questions.jsonl"] && summary.lookupP95 > 0)
+        #expect(summary.notSaved.isEmpty)
 
         // Only C and D carry wishes and facts, and D says no dates.
         let prompts = await model.requests.map { $0.messages.map(\.content).joined(separator: "\n") }
@@ -93,9 +125,44 @@ struct MemoryAnswerEvalTests {
         #expect(remembering.contains { $0.contains("Give distances in kilometers.") })
 
         // Run again, it goes on where it stopped, and here nothing is left.
-        _ = try await evaluation.run(
-            model: "test", service: model, output: output, arms: ["B", "C", "A", "D"], seconds: 600)
+        _ = try await run("one")
         #expect(await model.requests.count == prompts.count)
+        // Replies of other code do not count together.
+        await #expect(throws: MemoryEvaluation.Failure("rows.jsonl is from another commit")) { try await run("two") }
+        #expect(await model.requests.count == prompts.count)
+    }
+
+    /// A text without a vector would make both arms worse than the search that ships.
+    @Test func aMissingVectorStopsTheRunBeforeItsFirstReply() async throws {
+        let empty = FileManager.default.temporaryDirectory.appending(path: "halo-memory-\(UUID().uuidString)")
+        let embedder = try RecordedEmbedder(directory: empty, floor: SemanticSearch.space.floor)
+        let evaluation = try await MemoryEvaluation(set: Self.dev, tier: .gigabytes16, embedder: embedder) {
+            $0.id == "dev-ordinary-01" || $0.id == "dev-nearMiss-01"
+        }
+        defer { evaluation.fixture.remove() }
+        let output = evaluation.fixture.support.appending(path: "run")
+        let model = AskRememberTests.Model()
+        let error = await #expect(throws: MemoryEvaluation.Failure.self) {
+            try await evaluation.run(
+                model: "test", build: [:], service: model, output: output, arms: ["B", "C"], seconds: 600)
+        }
+        #expect(
+            error?.description == "\(embedder.unembedded.count) texts have no vector. Run it without a model first.")
+        #expect(await model.requests.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: output.path(percentEncoded: false)))
+    }
+
+    @Test func errorsHoldNoWords() async throws {
+        struct Telling: Error { var text = "What did Jon say?" }
+        for error in [Telling(), StoreError.duplicate(existingTerm: "What did Jon say?")] as [any Error] {
+            let shown = await #expect(throws: MemoryEvaluation.Failure.self) {
+                try await MemoryEvaluation.quietly { throw error }
+            }
+            #expect(shown?.description.contains("Jon") == false)
+        }
+        await #expect(throws: MemoryEvaluation.Failure("dev-1 B: no reply")) {
+            try await MemoryEvaluation.quietly { throw MemoryEvaluation.Failure("dev-1 B: no reply") }
+        }
     }
 }
 
@@ -154,8 +221,27 @@ struct MemoryEvaluation {
         var notSaved: [String]
     }
 
-    struct Failure: Error, CustomStringConvertible {
-        var description: String
+    /// What may be printed: ids, counts and names of files.
+    struct Failure: Error, Equatable, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+
+    /// Any other error can hold words of a question, and the log would print it. Only its type and case are kept.
+    static func quietly(_ work: () async throws -> Void) async throws {
+        do {
+            try await work()
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            let mirror = Mirror(reflecting: error)
+            let name = mirror.displayStyle == .enum ? mirror.children.first?.label ?? "\(error)" : ""
+            throw Failure("\(type(of: error)) \(name)")
+        }
+    }
+
+    static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     let fixture: TemporaryStore
@@ -165,11 +251,11 @@ struct MemoryEvaluation {
     private let preferences: [String]
     private let digests: [String: String]
     private let tier: HardwareTier
-    private let embedder: (any PassageEmbedder)?
+    private let embedder: RecordedEmbedder?
     private let scope = AskScope(shipped: [.notes, .meetings, .dictations])
 
     init(
-        set folder: URL, tier: HardwareTier, embedder: (any PassageEmbedder)?,
+        set folder: URL, tier: HardwareTier, embedder: RecordedEmbedder?,
         where isAsked: (Question) -> Bool = { _ in true }
     ) async throws {
         questions = try Self.lines(folder.appending(path: "questions.jsonl")).filter(isAsked)
@@ -177,8 +263,7 @@ struct MemoryEvaluation {
             [String].self, from: Data(contentsOf: folder.appending(path: "preferences.json")))
         digests = try Dictionary(
             uniqueKeysWithValues: ["preferences.json", "questions.jsonl"].map { name in
-                let hash = SHA256.hash(data: try Data(contentsOf: folder.appending(path: name)))
-                return (name, hash.map { String(format: "%02x", $0) }.joined())
+                (name, Self.digest(try Data(contentsOf: folder.appending(path: name))))
             })
         self.tier = tier
         self.embedder = embedder
@@ -211,7 +296,7 @@ struct MemoryEvaluation {
             }
             for memory in question.memories ?? [] {
                 guard let item = items[memory.item], let source = question.items?.first(where: { $0.id == memory.item })
-                else { throw Failure(description: "\(question.id): a memory without its item") }
+                else { throw Failure("\(question.id): a memory without its item") }
                 do {
                     try await save(memory, of: question, from: item, on: source.date)
                 } catch MemoryError.refused {
@@ -244,7 +329,7 @@ struct MemoryEvaluation {
             case .saved(let id, _) = try await fixture.store.saveMemory(
                 memory.words, kind: .fact, from: memory.made == "taken" ? .taken(item) : .typed(typed(memory.words)),
                 since: since, confirmed: true, timeZone: .gmt, at: told)
-        else { throw Failure(description: "\(question.id): a memory that is already there") }
+        else { throw Failure("\(question.id): a memory that is already there") }
         guard let end = memory.to, let version = try await fixture.store.memoryHistory(id: id).first else { return }
         _ = try await fixture.store.endMemory(
             version: version.id, on: Self.date(end), at: max(Self.day(end), told.addingTimeInterval(1)))
@@ -276,13 +361,28 @@ struct MemoryEvaluation {
     // MARK: Asking
 
     /// True when every question has its reply in every arm. Every reply is written at once, so a run can end early and
-    /// go on later.
+    /// go on later, with the same set, model, tier and `build` only.
     func run(
-        model: String, service: any AskStreamingService, output: URL, arms: [String], seconds: Double
+        model: String, build: [String: String], service: any AskStreamingService, output: URL, arms: [String],
+        seconds: Double
     ) async throws -> Bool {
+        try await embedQuestions()
+        try requireVectors()
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let file = output.appending(path: "rows.jsonl")
-        if !FileManager.default.fileExists(atPath: file.path) { try Data().write(to: file) }
+        let origin = digests.merging(build) { $1 }.merging(["model": model, "tier": tier.rawValue]) { $1 }
+        let note = output.appending(path: "origin.json")
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let kept = try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: note)) else {
+                throw Failure("rows.jsonl has no origin.json")
+            }
+            if let other = Set(kept.keys).union(origin.keys).sorted().first(where: { kept[$0] != origin[$0] }) {
+                throw Failure("rows.jsonl is from another \(other)")
+            }
+        } else {
+            try JSONEncoder().encode(origin).write(to: note)
+            try Data().write(to: file)
+        }
         var rows: [Row] = try Self.lines(file)
         let deadline = ContinuousClock.now + .seconds(seconds)
         // The arms take turns going first, so neither always runs on the warmer or busier Mac.
@@ -293,6 +393,7 @@ struct MemoryEvaluation {
                 guard ContinuousClock.now < deadline else { return false }
                 let row = try await ask(
                     question, arm: arm, model: model, service: question.part == "extra" ? nil : service)
+                try requireVectors()
                 rows.append(row)
                 let handle = try FileHandle(forWritingTo: file)
                 try handle.seekToEnd()
@@ -316,8 +417,24 @@ struct MemoryEvaluation {
         return true
     }
 
+    /// All of them, also those that Ask answers without search by meaning, so both passes agree on what is missing.
+    private func embedQuestions() async throws {
+        _ = try await embedder?.embed(questions.map(Self.message), purpose: .query)
+    }
+
+    private func requireVectors() throws {
+        let missing = embedder?.unembedded.count ?? 0
+        guard missing == 0 else { throw Failure("\(missing) texts have no vector. Run it without a model first.") }
+    }
+
+    /// What is sent, and what search by meaning looks for.
+    private static func message(_ question: Question) -> String {
+        question.prompt + (question.pasted.map { "\n\n" + $0 } ?? "")
+    }
+
     /// Rule 11, without a model: how many ordinary questions lose the passage with their answer.
     func lostPassages() async throws -> Int {
+        try await embedQuestions()
         var rows: [Row] = []
         for question in questions {
             // Every question, so that the texts to embed are complete.
@@ -346,12 +463,12 @@ struct MemoryEvaluation {
             memory: MemorySwitch(isOffered: remembers, models: nil))
         // Before the message is stored: a start ends every reply that is still waiting.
         try await runner.start()
-        let pasted = question.pasted.map { "\n\n" + $0 } ?? ""
+        let text = Self.message(question)
         let typed = question.prompt.utf16.count
         let version = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: question.prompt + pasted,
+            turnID: UUID().uuidString, ordinal: 1, text: text,
             origins: [AskInputSpan(0..<typed, .typed)]
-                + (pasted.isEmpty ? [] : [AskInputSpan(typed..<typed + pasted.utf16.count, .outside)]),
+                + (question.pasted == nil ? [] : [AskInputSpan(typed..<text.utf16.count, .outside)]),
             sentAt: RetrievalCorpus.now, lookIn: scope)
         let chat = try await store.createConversation(
             firstVersion: version, attachments: [], at: RetrievalCorpus.now, startsReply: true)
@@ -360,7 +477,7 @@ struct MemoryEvaluation {
             chatID: chat, versionID: version.id, model: .init(id: model, contextTokens: FitEstimator.agentContext))
         await runner.waitForReply(in: chat)
         guard let reply = try await store.conversation(id: chat)?.selectedPath().last?.reply, reply.state == .done
-        else { throw Failure(description: "\(question.id) \(arm): no reply") }
+        else { throw Failure("\(question.id) \(arm): no reply") }
 
         let seen = probe.seen
         let material = seen.request?.messages.dropFirst().map(\.content).joined(separator: "\n") ?? ""
