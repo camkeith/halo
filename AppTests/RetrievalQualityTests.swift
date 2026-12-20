@@ -94,6 +94,8 @@ enum RetrievalCorpus {
         var title: String?
         var text: String?
         var versions: [Version]?
+        /// Text from outside, such as a saved page.
+        var imported: Bool?
     }
 
     struct Question: Decodable {
@@ -118,12 +120,14 @@ enum RetrievalCorpus {
         }
     }
 
-    private static func add(_ source: Source, titles: inout [String: Int], to store: LocalStore) async throws {
+    /// Returns the item's id in the library.
+    @discardableResult
+    static func add(_ source: Source, titles: inout [String: Int], to store: LocalStore) async throws -> String {
         let day = try Date(source.date + "T09:00:00Z", strategy: .iso8601)
         let text = try #require(source.text ?? source.versions?.last?.text)
         switch source.kind {
         case "dictation":
-            try await store.insertDictation(rawText: text, cleanedText: nil, bundleID: nil, createdAt: day)
+            return try await store.insertDictation(rawText: text, cleanedText: nil, bundleID: nil, createdAt: day)
         case "meeting":
             let id = try await store.createMeeting(
                 createdAt: day, title: source.title, sourceApp: nil, inPerson: false, language: "en",
@@ -135,11 +139,15 @@ enum RetrievalCorpus {
             try await store.replaceSegments(
                 meetingID: id, track: .others, with: lines, engine: "parakeetUltra", ms: 10)
             try await store.setMeetingState(id: id, .done)
+            return id
         default:
             let title = source.title ?? "Note"
             titles[title, default: 0] += 1
             let copy = titles[title, default: 1]
-            _ = try await store.createNote(title: copy == 1 ? title : "\(title) \(copy)", body: text, at: day)
+            return try await store.createNote(
+                title: copy == 1 ? title : "\(title) \(copy)", body: text,
+                runs: source.imported == true
+                    ? [TaintRun(start: 0, end: text.utf16.count, label: .thirdParty)] : nil, at: day)
         }
     }
 
