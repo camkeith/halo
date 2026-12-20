@@ -24,6 +24,7 @@ public enum HaloTokens {
         public static let barTintHover = ColorToken(light: 0xeaeeec, dark: 0x282d2a, lightHC: nil, darkHC: nil)
         public static let border = ColorToken(light: 0x777d7a, dark: 0x6d7370, lightHC: 0x5b625f, darkHC: 0x8c928f)
         public static let controlPressed = ColorToken(light: 0xd6dbd8, dark: 0x262b28, lightHC: nil, darkHC: nil)
+        public static let dialHover = ColorToken(light: 0xb7bdba, dark: 0x454b48, lightHC: nil, darkHC: nil)
         public static let diffAdded = ColorToken(light: 0xe3e8e5, dark: 0x232825, lightHC: 0xd8dddb, darkHC: 0x2b302d)
         public static let diffRemoved = ColorToken(light: 0xd2d7d4, dark: 0x2f3431, lightHC: 0xc3c8c5, darkHC: 0x3c413e)
         public static let error = ColorToken(light: 0xb02448, dark: 0xee7181, lightHC: nil, darkHC: nil)
