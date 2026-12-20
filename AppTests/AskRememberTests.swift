@@ -429,7 +429,7 @@ import Testing
         #expect(!MemoryOffer.isEnabled)
     }
 
-    actor Model: AskStreamingService {
+    actor Model {
         private(set) var requests: [LLMRequest] = []
         private var isHeld = false
         private var waiter: CheckedContinuation<Void, Never>?
@@ -452,6 +452,10 @@ import Testing
         func cancel(requestID: UUID) async { release() }
     }
 }
+
+/// Apart from the actor: together, Swift 6.4 makes it `nonisolated` and rejects that when another file in its batch asks
+/// for its type first, so whether it compiled depended on the batch.
+extension AskRememberTests.Model: AskStreamingService {}
 
 func typed(_ text: String) -> [AskInputSpan] { [AskInputSpan(0..<text.utf16.count, .typed)] }
 
