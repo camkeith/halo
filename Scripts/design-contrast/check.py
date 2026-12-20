@@ -843,19 +843,26 @@ COMPONENT_USES = {
         "textColor": ("text", "ink-3", "ground", "surface"), "hallmarkColor": ("text", "gold-ink", "ground", "surface"),
     },
     "preview-card": {
-        "backgroundColor": ("text-fill", "surface"), "increaseContrastBorderColor": ("nontext", "border", "surface"),
+        "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
+        "panelBorderColor": ("decorative", "rule"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
     },
-    "preview-card-hover": {"backgroundColor": ("text-fill", "sunken")},
-    # Change and memory cards (add-agent-tools D14): `surface` on ground; on the Quick Ask panel, `sunken` with a
-    # decorative `rule` hairline (the fill step carries the shape; Increase Contrast's `border` edge carries it there).
+    "preview-card-hover": {
+        "backgroundColor": ("text-fill", "sunken"), "panelBackgroundColor": ("text-fill", "surface"),
+    },
+    # Ask's cards (add-agent-tools D14; preview and cite cards above take the same): `surface` on ground; on the Quick
+    # Ask panel, `sunken` with a decorative `rule` hairline (the fill step carries the shape; Increase Contrast's
+    # `border` edge carries it there), stepping back to `surface` on hover.
     "ask-card": {
         "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
         "panelBorderColor": ("decorative", "rule"),
         "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
     },
     "cite-card": {
-        "backgroundColor": ("text-fill", "surface"),
-        "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
+        "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
+        "panelHoverBackgroundColor": ("text-fill", "surface"), "panelBorderColor": ("decorative", "rule"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
+        "numberColor": ("text", "gold-ink", "surface", "sunken"), "timeColor": ("text", "ink-3", "surface", "sunken"),
     },
     "island-ask-ring": {"color": ("nontext", "ink-2", "island-hull"), "countColor": ("text", "ink-2", "island-hull")},
     # The notch membrane's Increase Contrast lower edge (add-notch-membrane M11), measured in the darkHC slot.
