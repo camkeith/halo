@@ -81,20 +81,18 @@ They hold what the owner asked and the passages it was given (web excerpts inclu
 
 **Removed text goes at once** (changed on 2026-12-19; the plan relied on the five minutes alone). Text that was forgotten, erased or hidden must not stay usable in a cache. One signal drops everything kept. It carries only a count, no id and no text, and nothing is matched by item: losing a warm start costs a second, a missed match would keep erased words.
 
-*When the count goes up,* checked against the public functions of `LocalStore`:
+*When the count goes up.* After every commit that took text away or hid it, and before the store function returns. The store finds this out itself (`RemovedText` in `HaloData`), so no function can forget it: Delete, Trash, Delete Now, retention, redaction, Forget, Undo, a retry that replaces words and rows removed through a foreign key all count, and so will functions written later. Two sources outside the store have to raise it themselves: Memory turned off, and approved web results withdrawn (`AskRunner.retireLiveWebResults`).
 
-| Source | Functions |
-|---|---|
-| Deleting | `deleteNoteNow`, `deleteTrashedItem`, `deleteTrashedNoteNow`, `emptyTrash`, `removeNoteHistory`, `deleteDictation`, `deleteAllDictations`, `discardDictation`, `deleteMeetingNow`, `deleteConversationNow`, `deleteAllConversationsNow`, `deleteGraphIdentityNow`, `discardUnreferencedAttachment` |
-| Moving to Trash | `trashNote`, `trashMeeting`, `trashDictations`, `trashAllDictations`, `trashConversation`, `trashAllConversations`, `trashGraphIdentity` |
-| Forget and redact | `redactMeetingSegment`, `forgetVaultSource`, `forgetGraphIdentity`; with `agent-memory`: `forgetMemory`, `eraseRefusedMessage` |
-| Retention that removed something | `runRetention`, `applyDictationRetention`, `applyMeetingRetention`, `applyAskRetention`, `expireChats` |
-| Undo that takes text away | Undo of a created, imported or restored item |
-| Outside the store | Memory turned off; approved web results withdrawn (`AskRunner.retireLiveWebResults`) |
+*How the store counts* (approved by the lead on 2026-12-19; it replaces a line in every function). After the migrations, the writer connection gets temporary triggers on every table that holds text. They see the old and the new value, work for tables without a rowid, and leave the schema on disk as it is. A trigger only sets a flag; the count rises in GRDB's commit hook. Raising it earlier would let a request take the new count and still read the old text. A rollback clears the flag. The count belongs to the process, so it does not start again at 0 when the library is opened again.
 
-Not on the list, because Ask never reads them: recordings without their text (`deleteRecording`, `deleteAllMeetingAudio`), words and snippets, graph views. Nor `deleteFolder`, which moves its notes to the parent, and `discardUntouchedNote`, which only removes a note nobody wrote in.
+- A row with text that is deleted counts.
+- A text column that is changed counts, unless the old text still stands at its beginning. Without that exception the once-a-second saves of an answer would end all reuse. A reply that is still being written is a draft and does not count either.
+- A column that hides words counts with every change: `trashed_at`, Undo AI Edit, a first correction, a removed summary line, and so on.
+- **Saving a note:** writing at its end costs no warm start. Writing or deleting in the middle, or renaming, costs one for each save, because the store cannot tell inserted words from replaced ones. That only matters when the owner edits a note between two questions, and then the next question starts about a second later.
 
-*An edit needs no signal.* A kept state is used only for exactly the same tokens, so a changed passage no longer matches, and the state that holds the old words can start no prompt that has the new ones. The old words can still lie in memory, but at most for the five minutes. The same is true of text the owner merely stops asking about.
+*What keeps the list complete.* `RemovedTextTests` fails for a column of the real schema that is neither watched nor named as holding no words. A second test fills a library with one marker word through the store's own functions and finds it in no other column, except for named copies that cannot go without a watched column losing them too. A third refuses `REPLACE` in the store's SQL, for which the triggers do not fire. Search indexes are copies of watched tables, and the vectors are numbers that no prompt holds. The separate dictation journal holds only the dictation being recorded, which Ask cannot read before it is in the library.
+
+The plan first said that an edit needs no signal, because a state is used only for the same tokens. That is still true, but the old words could lie in memory for up to five minutes after the owner removed them, so edits count now.
 
 *Why the count travels twice.* The signal drops what is kept. The count in each request, taken before the app begins to read the library, covers the order of messages:
 
@@ -102,8 +100,6 @@ Not on the list, because Ask never reads them: recordings without their text (`d
 - A request with a higher count than the service knows drops everything first, so reuse never depends on the signal alone.
 
 *If the signal fails.* When the service is gone, so is its memory. When it is alive and does not confirm, the client (`LLMServiceClient.textRemoved(count:)`) logs a code, sends it again, and then unloads the models (`unload()`), which also drops everything. Each of the three has five seconds. If none is answered, the client ends the connection, and the service drops what it keeps when a connection ends. A service that hangs so badly that it does not notice cannot be reached by any message; the five minutes are then the last limit. The signal is never ignored, and it never launches the service.
-
-*How the store counts* (planned, after `agent-memory` has merged). One observer of committed transactions in `LocalStore.openPool`, instead of a line in every function: it raises the count when a commit deleted rows from a table that holds text or moved an item to Trash. A forgotten line is then impossible, and Undo, retention and rows deleted through a foreign key count too. A trial on the vendored GRDB saw all of these and ignored rollbacks, renames and inserts. It does not see tables without a rowid, so the test must name each of them with a reason, like every public function that removes text and raises nothing. The count must not start again at 0 when the library is opened again in the same process.
 
 Dropping releases the states and then clears MLX's buffer cache; releasing the reference alone would leave the buffers with MLX. It does not overwrite the freed memory. `unload()` as the normal way was rejected: the next question would wait for the whole model again.
 

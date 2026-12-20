@@ -41,11 +41,19 @@ Kept state SHALL exist only in the service's memory. It SHALL be dropped five mi
 - **THEN** the kept state of the model before it is not used
 
 ### Requirement: Removed text leaves the kept prompt state at once
-All kept state SHALL be dropped as soon as text that Ask may have read is deleted, trashed, redacted, forgotten or hidden. A prompt read from the library before that SHALL neither use nor leave any. The signal SHALL carry no text and no id. A signal that a running service does not confirm SHALL not be ignored.
+All kept state SHALL be dropped as soon as text that Ask may have read is deleted, trashed, redacted, forgotten, hidden or edited away. A prompt read from the library before that SHALL neither use nor leave any. The signal SHALL carry no text and no id. A signal that a running service does not confirm SHALL not be ignored.
 
 #### Scenario: Forgotten text
 - **WHEN** Cameron erases a note that the last reply had read, or moves it to Trash
 - **THEN** no kept state remains, also when a reply that had read the note is still being prepared
+
+#### Scenario: A sentence taken out of a note
+- **WHEN** Cameron deletes a sentence from a note that the last reply had read
+- **THEN** no kept state remains
+
+#### Scenario: An answer grows
+- **WHEN** a reply is being written and saved once a second
+- **THEN** kept state remains, because nothing was removed
 
 #### Scenario: The service does not confirm
 - **WHEN** the service is running and does not confirm the signal
