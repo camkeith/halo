@@ -98,7 +98,7 @@
             copyLast: "\u{2303}\u{2318}C", recordMeeting: "\u{2325}\u{2318}R")
         static let showControlsChord = "\u{2303}\u{21E7}\u{2318}N"
         static let presentingChord = "\u{2303}\u{21E7}\u{2318}H"
-        private static let words = "Let's move the review to Thursday and loop in Priya on the pricing draft."
+        private static let words = "Let's move the review to Thursday and loop in Jon on the pricing draft."
         private static let hallmark = NotchContentState.Hallmark(
             text: "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 0.38 s",
             help: "on this Mac \u{00B7} Parakeet Ultra \u{00B7} S1-mini \u{00B7} 0.38 s")
@@ -108,7 +108,7 @@
                 id: "r1", time: "1:41 PM", app: "Slack", duration: 12, preview: "Ship notes for the 1.2 build",
                 outcome: .inserted),
             NotchShelfRow(
-                id: "r2", time: "11:07 AM", app: "Mail", duration: 9, preview: "Can you send the deck to Mara",
+                id: "r2", time: "11:07 AM", app: "Mail", duration: 9, preview: "Can you send the deck to Cameron",
                 outcome: .inserted),
             NotchShelfRow(
                 id: "r3", time: "9:52 AM", app: "Notes", duration: 4, preview: "Remind me to call the dentist",
