@@ -27,21 +27,30 @@ import Testing
 
     /// Spec "Registry" (add-meeting-capture, meeting-transcription).
     @Test func meetingModelsArePinnedOutsideOnboarding() {
-        #expect(ModelRegistry.meetings.map(\.id) == ["silero-vad-coreml", "localvqe-coreml"])
+        #expect(
+            ModelRegistry.meetings.map(\.id) == ["silero-vad-coreml", "localvqe-coreml", "speaker-diarization-coreml"])
         let pins = ModelRegistry.meetings.map { [$0.repo, $0.revision, $0.license] }
         #expect(
             pins == [
                 ["FluidInference/silero-vad-coreml", "b419383c55c110e2c9271fa6ee0ea83d03c70d96", "MIT"],
                 ["FluidInference/localvqe-coreml", "4205430781c240397073d6f7bf676fb4c732fc12", "Apache-2.0"],
+                [
+                    "FluidInference/speaker-diarization-coreml", "df2625ac79a7ac6b65ad868fee6d80f320da4232",
+                    "CC-BY-4.0",
+                ],
             ])
-        #expect(ModelRegistry.meetings.map(\.totalBytes) == [1_063_425, 19_635_331])
-        #expect(ModelRegistry.meetings.map(\.files.count) == [5, 4])
+        #expect(ModelRegistry.meetings.map(\.totalBytes) == [1_063_425, 19_635_331, 21_599_417])
+        #expect(ModelRegistry.meetings.map(\.files.count) == [5, 4, 21])
         for spec in ModelRegistry.meetings {
             #expect(!ModelRegistry.all.contains { $0.id == spec.id })
             #expect(!ModelRegistry.onboarding.contains { $0.id == spec.id })
         }
         #expect(ModelRegistry.sileroVad.attribution.contains("Silero Team"))
         #expect(ModelRegistry.localVqe.attribution.contains("LocalAI"))
+        #expect(ModelRegistry.speakerSeparation.attribution.contains("modified by FluidInference"))
+        #expect(ModelRegistry.speakerSeparation.attribution.contains("CC BY 4.0"))
+        let psi = ModelRegistry.speakerSeparation.files.first { $0.path == "plda-parameters.json" }
+        #expect(psi?.sha256 == "38ee28d4269c076cef254ee760bbd811f0738a92e0f01f9699ad372828c5de8f")
         let weights = ModelRegistry.localVqe.files.first { $0.path.hasSuffix("weights/weight.bin") }
         #expect(weights?.sha256 == "fc5f290cbfb497718d9d9568ee965c352bfe4663bab49b30a10e91f8fcfff826")
     }

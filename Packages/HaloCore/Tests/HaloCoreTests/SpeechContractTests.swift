@@ -105,6 +105,36 @@ import Testing
         }
     }
 
+    /// add-meeting-speakers 1.3: the speaker fields round-trip, and payloads without them decode as nil.
+    @Test func speakerFieldsAreOptionalAndRoundTrip() throws {
+        let legacyRequest =
+            #"{"sessionID":"00000000-0000-0000-0000-000000000004","language":"en","kind":"meetingRepass","track":"others"}"#
+        #expect(try SpeechSessionRequest(jsonData: Data(legacyRequest.utf8)).separateSpeakers == nil)
+        let request = SpeechSessionRequest(
+            sessionID: UUID(), language: .en, kind: .meetingRepass, track: .others, separateSpeakers: true)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()) == request)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()).separateSpeakers == true)
+
+        let legacySegment = #"{"startMilliseconds":0,"endMilliseconds":900,"text":"hi","gated":false}"#
+        #expect(try JSONDecoder().decode(LiveTranscriptSegment.self, from: Data(legacySegment.utf8)).speaker == nil)
+        let legacyTranscript =
+            #"{"segments":[\#(legacySegment)],"engine":"ultra","audioMilliseconds":900,"decodeMilliseconds":4,"echoNotRemoved":false}"#
+        let old = try JSONDecoder().decode(MeetingTranscript.self, from: Data(legacyTranscript.utf8))
+        #expect(old.speakers == nil)
+        #expect(old.segments.map(\.speaker) == [nil])
+
+        let separated = MeetingTranscript(
+            segments: [
+                LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 900, text: "Hi", speaker: 0),
+                LiveTranscriptSegment(startMilliseconds: 900, endMilliseconds: 1_800, text: "Yes.", speaker: 1),
+                LiveTranscriptSegment(startMilliseconds: 1_800, endMilliseconds: 2_000, text: "Mm"),
+            ],
+            engine: .ultra, audioMilliseconds: 2_000, decodeMilliseconds: 9,
+            speakers: [SeparatedSpeaker(speechMilliseconds: 900), SeparatedSpeaker(speechMilliseconds: 900)])
+        try Self.roundTrip(separated)
+        try Self.roundTrip(MeetingTranscriptOutcome.transcribed(separated))
+    }
+
     @Test("selfTest request round trip") func selfTestRequestRoundTrip() throws {
         let request = SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .selfTest, preferredEngine: .ultra)
         let decoded = try SpeechSessionRequest(jsonData: request.jsonData())
