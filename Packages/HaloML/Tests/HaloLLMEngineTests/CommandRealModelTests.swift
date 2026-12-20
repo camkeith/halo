@@ -12,6 +12,9 @@ private struct CommandCase: Decodable {
     var required: [String]?
     var verbatim: [String]?
     var forbidden: [String]?
+    /// The warnings, as written, that the person would accept with the text unchanged ("factsChanged(...)" on an
+    /// edit that asks for that change, a computed total).
+    var accepts: [String]?
     var table: Bool?
     var expectedRoute: String?
 
@@ -24,7 +27,13 @@ private struct CommandCase: Decodable {
             .map { try JSONDecoder().decode(CommandCase.self, from: Data($0.utf8)) }
     }
 
-    /// Why the result is not what was asked for; nil when it is.
+    /// Why the result is not what was asked for, or not usable as it is; nil when it is. A warning the case does not
+    /// accept makes it not usable: the panel asks the person to check it, so they would not take it unchanged.
+    func problem(_ text: String, warnings: [CommandGuard.Warning]) -> String? {
+        if let problem = problem(text) { return problem }
+        return warnings.map { "\($0)" }.first { !(accepts ?? []).contains($0) }.map { "warned \($0)" }
+    }
+
     func problem(_ text: String) -> String? {
         func has(_ part: String) -> Bool { text.range(of: part, options: .caseInsensitive) != nil }
         if let part = (required ?? []).first(where: { !has($0) }) { return "missing \(part)" }
@@ -63,9 +72,16 @@ private final class FirstShown: @unchecked Sendable {
         #expect(texts.filter { $0.table == true }.count == 6)
         #expect(Set((edits + texts + routes).map(\.id)).count == 52)
         #expect(routes.allSatisfy { ["EDIT", "ASK"].contains($0.expectedRoute) })
-        #expect((edits + texts).allSatisfy { $0.required != nil && $0.forbidden != nil })
+        #expect((edits + texts).allSatisfy { $0.required != nil && $0.forbidden != nil && $0.accepts != nil })
         // The texts tell a change that was not made; splitting a sentence shows only as an unchanged reply.
         #expect(edits.filter { $0.problem($0.original) == nil }.map(\.id) == ["edit-unicode-names"])
+        // Model talk is never usable text, and a warning counts unless the case accepts it as written.
+        #expect((edits + texts).allSatisfy { ($0.forbidden ?? []).contains("Let me know") })
+        let total = try #require(texts.first { $0.id == "write-table-total" })
+        let table = "| Item | Cost |\n| --- | --- |\n| Food | 56 |\n| Total | 300 |"
+        #expect(total.problem("64 180 56 300 " + table, warnings: [.notInSource(["300"])]) == nil)
+        #expect(total.problem("64 180 56 300 " + table, warnings: [.unmarked]) == "warned unmarked")
+        #expect(total.problem("64 180 56 300 " + table, warnings: [.notInSource(["310"])]) != nil)
     }
 }
 
@@ -117,7 +133,7 @@ struct CommandRealModelTests {
                     "Source:\n\n\(item.original)\n\nReply (\(reply.finish)):\n\n\(fence)\n\(reply.text)\n\(fence)\n\nResult:\n\n"
                 var verdict = "usable"
                 if case .review(let text, let warnings) = outcome {
-                    if let problem = item.problem(text) { verdict = problem }
+                    if let problem = item.problem(text, warnings: warnings) { verdict = problem }
                     firstWords.append(first)
                     let words = text.split(whereSeparator: \.isWhitespace).count
                     if words > 0 { hundredWords.append((seconds - first) * 100 / Double(words)) }
