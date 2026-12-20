@@ -1966,6 +1966,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     default: false
                     }
                 },
+                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent },
                 makeCapture: { hub.client() },
                 loginItem: .live,
                 recorder: { [weak self] shortcut in
@@ -2153,12 +2154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A meeting was started before the Terms were accepted: setup comes forward, or Agree over the main window.
     private func askForTerms() {
-        if let onboarding = onboardingWindowController?.window, onboarding.isVisible {
-            onboarding.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-        } else {
-            showMainWindow()
-        }
+        if let onboardingWindowController { onboardingWindowController.show() } else { showMainWindow() }
         presentTermsAssentIfNeeded()
     }
 
