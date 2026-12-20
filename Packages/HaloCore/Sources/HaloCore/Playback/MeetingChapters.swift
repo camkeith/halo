@@ -67,7 +67,12 @@ public enum MeetingChapters {
         guard durationMilliseconds > 0 else { return [] }
         let sorted = points.enumerated()
             .filter { $0.element.milliseconds < durationMilliseconds && hasVisibleText($0.element.title) }
-            .map { (offset: $0.offset, point: Point(milliseconds: max(0, $0.element.milliseconds), title: $0.element.title)) }
+            .map {
+                (
+                    offset: $0.offset,
+                    point: Point(milliseconds: max(0, $0.element.milliseconds), title: $0.element.title)
+                )
+            }
             .sorted { ($0.point.milliseconds, $0.offset) < ($1.point.milliseconds, $1.offset) }
             .map(\.point)
         guard let first = sorted.first else { return [] }
@@ -99,6 +104,25 @@ public enum MeetingChapters {
                 title: start.source == .start ? startTitle : display(start.heading),
                 source: start.source)
         }
+    }
+
+    // MARK: - The audio that is left
+
+    /// `chapters` on a timeline of `milliseconds`: the audio that is left can end before the meeting did. Chapters
+    /// that start at or after the end are left out and the last one ends at it. Fewer than two give none (rule 4).
+    public static func cut(_ chapters: [MeetingChapter], toMilliseconds milliseconds: Int) -> [MeetingChapter] {
+        var kept = chapters.filter { $0.startMilliseconds < milliseconds }
+        guard kept.count >= 2 else { return [] }
+        for index in kept.indices {
+            kept[index].endMilliseconds = min(kept[index].endMilliseconds, milliseconds)
+        }
+        kept[kept.count - 1].endMilliseconds = milliseconds
+        return kept
+    }
+
+    /// The chapter that `milliseconds` lies in: the last one that started at or before it.
+    public static func chapter(at milliseconds: Int, in chapters: [MeetingChapter]) -> MeetingChapter? {
+        chapters.last { $0.startMilliseconds <= milliseconds }
     }
 
     // MARK: - D9

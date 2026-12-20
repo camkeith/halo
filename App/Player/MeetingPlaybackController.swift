@@ -48,6 +48,15 @@ import Observation
     @ObservationIgnored var clickWait = Duration.seconds(1)
     @ObservationIgnored private var isScrubbing = false
     private var armedFromWord = false
+    /// The meeting's chapters and its decision and action item ticks, as the page made them (add-meeting-replay D6,
+    /// D7, D9). `state` cuts them to the audio that is left.
+    private(set) var chapters: [MeetingChapter] = []
+    private(set) var marks: [PlayerMark] = []
+    /// The chapter that plays, or is paused part way; nil while not engaged. It changes in the main actor turn after a
+    /// frame, a seek or new chapters cross a boundary, because frames come inside SwiftUI updates.
+    private(set) var currentChapter: MeetingChapter?
+    @ObservationIgnored private var chapterPosition = 0.0
+    @ObservationIgnored private var chapterPending = false
     private(set) var silences = MeetingSilences()
     private(set) var skipSilences = false
     private var duration = 0.0
@@ -234,6 +243,8 @@ import Observation
         envelopes = [:]
         version += 1
         shown = []
+        chapters = []
+        marks = []
         click += 1
         armedFromWord = false
         giveLines()
@@ -252,11 +263,56 @@ import Observation
     private func syncReader() {
         reader.update(
             isAvailable: ready, isEngaged: isEngaged, isPlaying: isPlaying, rate: speed.rate, seeks: seeks)
+        noteChapter(at: playbackPosition)
+    }
+
+    /// The page's chapters and ticks. Only the page that attached the player sets them; equal ones change nothing,
+    /// so the contour does not redraw on unrelated writes.
+    func setChapters(_ chapters: [MeetingChapter], marks: [PlayerMark], owner: UUID) {
+        guard self.owner == owner, !suspended else { return }
+        if chapters != self.chapters { self.chapters = chapters }
+        if marks != self.marks { self.marks = marks }
+        noteChapter(at: playbackPosition)
+    }
+
+    /// Plays from a chapter's start; the transcript follows the seek.
+    func playChapter(_ chapter: MeetingChapter) {
+        guard ready, shownChapters.contains(chapter) else { return }
+        seek(to: Double(chapter.startMilliseconds) / 1_000)
+        if !isPlaying { play() }
+    }
+
+    /// The chapters on a timeline as long as the audio that is left.
+    var shownChapters: [MeetingChapter] {
+        guard ready else { return [] }
+        return MeetingChapters.cut(chapters, toMilliseconds: Int((duration * 1_000).rounded(.down)))
+    }
+
+    /// Sets `currentChapter` in the next main actor turn, only when it differs. Many crossings before that turn (a
+    /// seek storm) set it once, to where the last one landed.
+    private func noteChapter(at seconds: Double) {
+        guard seconds.isFinite else { return }
+        chapterPosition = seconds
+        guard !chapterPending, chapter(at: seconds) != currentChapter else { return }
+        chapterPending = true
+        Task { [weak self] in
+            guard let self else { return }
+            chapterPending = false
+            let chapter = chapter(at: chapterPosition)
+            if chapter != currentChapter { currentChapter = chapter }
+        }
+    }
+
+    private func chapter(at seconds: Double) -> MeetingChapter? {
+        guard isEngaged else { return nil }
+        return MeetingChapters.chapter(
+            at: Int((min(max(seconds, 0), duration) * 1_000).rounded(.down)), in: shownChapters)
     }
 
     /// The player's position on one frame.
     func frame(_ seconds: Double) {
         reader.advance(to: seconds)
+        noteChapter(at: seconds)
         // Once for each second of audio, so the words are ready when their line starts.
         if isPlaying, abs(seconds - preparedAt) >= 1 { prepareWords(from: seconds) }
     }
@@ -313,7 +369,13 @@ import Observation
             isEngaged: isEngaged, speedNotch: speed.notch, speedLabels: PlaybackSpeed.allCases.map { $0.label() },
             speedValues: PlaybackSpeed.allCases.map { $0.accessibilityValue() }, version: version,
             playLabel: "Play meeting", pauseLabel: "Pause meeting", armedFromWord: armedFromWord, seeks: seeks,
-            meetingTracks: true)
+            segments: shownChapters.map {
+                PlayerSegment(
+                    start: Double($0.startMilliseconds) / 1_000, end: Double($0.endMilliseconds) / 1_000,
+                    title: $0.title, isSpoken: $0.source == .firstWords)
+            },
+            // A tick at the very end still lies on the bar.
+            marks: ready ? marks.filter { $0.time >= 0 && $0.time <= duration } : [], meetingTracks: true)
     }
 
     var actions: TranscriptPlayerActions {
@@ -453,11 +515,12 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
 #if DEBUG
     extension MeetingPlaybackController {
         /// A player over `input` for snapshots and tests, with a drawn contour and no audio. Without a position it was
-        /// never played; with one it plays there and stays there. `isScrolledAway` is the page after the person
-        /// scrolled.
+        /// never played; with one it plays there and stays there, in the chapter there. `isScrolledAway` is the page
+        /// after the person scrolled.
         static func fixture(
             _ input: MeetingViewInput, at position: Double? = nil, isScrolledAway: Bool = false,
-            highlight: ((_ lineID: String, _ seconds: Double) -> ReadingHighlight?)? = nil
+            highlight: ((_ lineID: String, _ seconds: Double) -> ReadingHighlight?)? = nil,
+            chapters: [MeetingChapter] = [], marks: [PlayerMark] = []
         ) -> MeetingPlaybackController {
             let playback = MeetingPlaybackController(
                 defaults: UserDefaults(suiteName: "io.github.camkeith.halo.meeting-replay-fixture") ?? .standard)
@@ -468,10 +531,13 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
                     input.shownSegments.filter { ($0.speaker == .me) == (track == .me) },
                     milliseconds: input.durationMilliseconds, phase: index)
             }
+            playback.chapters = chapters
+            playback.marks = marks
             if let position {
                 playback.position = position
                 playback.isEngaged = true
                 playback.isPlaying = true
+                playback.currentChapter = playback.chapter(at: position)
             }
             playback.reader.setLines(
                 input.shownSegments.map {

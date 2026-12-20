@@ -116,8 +116,10 @@ import Testing
     @Test func onePointGivesNone() {
         for at in [0, 30_000, 5 * Self.minute] {
             #expect(
-                MeetingChapters.fromTopics([Point(milliseconds: at, title: "Thermal")], durationMilliseconds: 10 * Self.minute)
-                    .isEmpty)
+                MeetingChapters.fromTopics(
+                    [Point(milliseconds: at, title: "Thermal")], durationMilliseconds: 10 * Self.minute
+                )
+                .isEmpty)
         }
         #expect(MeetingChapters.fromTopics([], durationMilliseconds: 10 * Self.minute).isEmpty)
         // Two points with one heading are one topic.
@@ -187,11 +189,50 @@ import Testing
         }
     }
 
+    // MARK: - The audio that is left
+
+    @Test func shorterAudioCutsTheChaptersAtItsEnd() {
+        let duration = 30 * Self.minute
+        let chapters = MeetingChapters.fromTopics(
+            [
+                Point(milliseconds: 0, title: "Thermal"), Point(milliseconds: 10 * Self.minute, title: "Budget"),
+                Point(milliseconds: 20 * Self.minute, title: "Hiring"),
+            ], durationMilliseconds: duration)
+        let cut = MeetingChapters.cut(chapters, toMilliseconds: 15 * Self.minute)
+        #expect(Self.titles(cut) == ["Thermal", "Budget"])
+        #expect(Self.isContiguous(cut, duration: 15 * Self.minute))
+        // A chapter that would start exactly at the end is left out.
+        #expect(MeetingChapters.cut(chapters, toMilliseconds: 20 * Self.minute).count == 2)
+        // One chapter left is none.
+        #expect(MeetingChapters.cut(chapters, toMilliseconds: 10 * Self.minute).isEmpty)
+        #expect(MeetingChapters.cut(chapters, toMilliseconds: 0).isEmpty)
+        // Longer audio ends the last chapter at the audio's end.
+        #expect(
+            MeetingChapters.cut(chapters, toMilliseconds: duration + 5_000).last?.endMilliseconds == duration + 5_000)
+        #expect(MeetingChapters.cut([], toMilliseconds: duration).isEmpty)
+    }
+
+    @Test func theChapterAtATimeIsTheLastThatStarted() {
+        let chapters = MeetingChapters.fromTopics(
+            [
+                Point(milliseconds: 2 * Self.minute, title: "Thermal"),
+                Point(milliseconds: 6 * Self.minute, title: "Budget"),
+            ],
+            durationMilliseconds: 10 * Self.minute)
+        #expect(MeetingChapters.chapter(at: 0, in: chapters)?.title == "Start")
+        #expect(MeetingChapters.chapter(at: 2 * Self.minute - 1, in: chapters)?.title == "Start")
+        #expect(MeetingChapters.chapter(at: 2 * Self.minute, in: chapters)?.title == "Thermal")
+        #expect(MeetingChapters.chapter(at: 20 * Self.minute, in: chapters)?.title == "Budget")
+        #expect(MeetingChapters.chapter(at: -1, in: chapters) == nil)
+        #expect(MeetingChapters.chapter(at: 0, in: []) == nil)
+    }
+
     // MARK: - From the transcript (D9)
 
     /// Lines of four words, 4 s long, back to back.
     private static func talk(
-        from start: Int, to end: Int, speaker: String = "me", every step: Int = 4_000, text: String = "we talked about it"
+        from start: Int, to end: Int, speaker: String = "me", every step: Int = 4_000,
+        text: String = "we talked about it"
     ) -> [Turn] {
         stride(from: start, to: end, by: step).map {
             Turn(startMilliseconds: $0, endMilliseconds: min($0 + step, end), speaker: speaker, text: text)
@@ -226,7 +267,10 @@ import Testing
     @Test func overlappingSidesAreNotSilence() {
         // Me stops at 2:00; the other side talks from 1:00 to 3:00 in one long line, then me again at 2:10.
         var turns = Self.talk(from: 0, to: 2 * Self.minute)
-        turns.append(Turn(startMilliseconds: Self.minute, endMilliseconds: 3 * Self.minute, speaker: "others", text: "a long line"))
+        turns.append(
+            Turn(
+                startMilliseconds: Self.minute, endMilliseconds: 3 * Self.minute, speaker: "others", text: "a long line"
+            ))
         turns.append(contentsOf: Self.talk(from: 2 * Self.minute + 10_000, to: 9 * Self.minute))
         let chapters = MeetingChapters.fromTranscript(turns, durationMilliseconds: 10 * Self.minute)
         // No pause after 2:00 (the other side was speaking); a change of speaker needs 2 minutes of chapter, which
@@ -249,12 +293,14 @@ import Testing
         let duration = 20 * Self.minute
         var turns = Self.talk(from: 0, to: 3 * Self.minute, speaker: "Speaker 1")
         turns.append(contentsOf: Self.talk(from: 3 * Self.minute, to: 19 * Self.minute, speaker: "Speaker 2"))
-        #expect(Self.starts(MeetingChapters.fromTranscript(turns, durationMilliseconds: duration)) == [0, 3 * Self.minute])
+        #expect(
+            Self.starts(MeetingChapters.fromTranscript(turns, durationMilliseconds: duration)) == [0, 3 * Self.minute])
     }
 
     @Test func oneSpeakerForFortyMinutesWithNoPauseGivesNone() {
         let duration = 40 * Self.minute
-        #expect(MeetingChapters.fromTranscript(Self.talk(from: 0, to: duration), durationMilliseconds: duration).isEmpty)
+        #expect(
+            MeetingChapters.fromTranscript(Self.talk(from: 0, to: duration), durationMilliseconds: duration).isEmpty)
     }
 
     @Test func underFiveMinutesGivesNone() {
@@ -292,7 +338,8 @@ import Testing
             turns.append(Turn(startMilliseconds: start, endMilliseconds: start + 4_000, speaker: "me", text: line))
         }
         // Two-word lines after them, so only `lines` can give the title.
-        turns.append(contentsOf: Self.talk(from: 3 * Self.minute + lines.count * 4_000, to: 9 * Self.minute, text: "uh huh"))
+        turns.append(
+            contentsOf: Self.talk(from: 3 * Self.minute + lines.count * 4_000, to: 9 * Self.minute, text: "uh huh"))
         let chapters = MeetingChapters.fromTranscript(turns, durationMilliseconds: 10 * Self.minute)
         return chapters.count == 2 ? chapters[1].title : nil
     }
@@ -300,9 +347,16 @@ import Testing
     @Test func linesPastTheEndBlankLinesAndUnsortedInputAreHandled() {
         let duration = 10 * Self.minute
         var turns = Self.talk(from: 0, to: 2 * Self.minute)
-        turns.append(Turn(startMilliseconds: 2 * Self.minute + 20_000, endMilliseconds: 2 * Self.minute + 24_000, speaker: "me", text: "\u{200B} "))
-        turns.append(contentsOf: Self.talk(from: 3 * Self.minute, to: 9 * Self.minute, text: "then the second part began"))
-        turns.append(Turn(startMilliseconds: duration + 5_000, endMilliseconds: duration + 9_000, speaker: "me", text: "late words here"))
+        turns.append(
+            Turn(
+                startMilliseconds: 2 * Self.minute + 20_000, endMilliseconds: 2 * Self.minute + 24_000, speaker: "me",
+                text: "\u{200B} "))
+        turns.append(
+            contentsOf: Self.talk(from: 3 * Self.minute, to: 9 * Self.minute, text: "then the second part began"))
+        turns.append(
+            Turn(
+                startMilliseconds: duration + 5_000, endMilliseconds: duration + 9_000, speaker: "me",
+                text: "late words here"))
         let chapters = MeetingChapters.fromTranscript(turns.reversed(), durationMilliseconds: duration)
         #expect(Self.starts(chapters) == [0, 3 * Self.minute])
         #expect(Self.titles(chapters) == ["we talked about it", "then the second part began"])
@@ -316,7 +370,8 @@ import Testing
             let turns = (0..<Int.random(in: 0...200, using: &generator)).map { _ -> Turn in
                 let start = Int.random(in: -5_000...(duration + 5_000), using: &generator)
                 return Turn(
-                    startMilliseconds: start, endMilliseconds: start + Int.random(in: -1_000...30_000, using: &generator),
+                    startMilliseconds: start,
+                    endMilliseconds: start + Int.random(in: -1_000...30_000, using: &generator),
                     speaker: ["me", "others"].randomElement(using: &generator)!,
                     text: ["Yeah.", "we talked about it", "", "然后我们讨论预算"].randomElement(using: &generator)!)
             }

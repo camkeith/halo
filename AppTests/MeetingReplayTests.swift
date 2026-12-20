@@ -429,6 +429,174 @@ import Testing
         #expect(call.playback.spokenWords(near: 1.15).isEmpty)
     }
 
+    // MARK: Chapters
+
+    /// Two chapters on the 2 s recording, and a third that starts after its audio.
+    private static let chapters = [
+        MeetingChapter(startMilliseconds: 0, endMilliseconds: 1_000, title: "Mornings", source: .topic),
+        MeetingChapter(startMilliseconds: 1_000, endMilliseconds: 2_500, title: "Shipping", source: .topic),
+        MeetingChapter(startMilliseconds: 2_500, endMilliseconds: 3_000, title: "Hiring", source: .topic),
+    ]
+
+    /// The player without its page, owned by the test: the page sets its own chapters once it reads a summary.
+    private static func own(_ call: Recorded) async throws -> UUID {
+        call.page.stop()
+        let owner = UUID()
+        call.playback.attach(id: call.id, owner: owner, invalidatePage: {})
+        let snapshot = try #require(try await call.temporary.store.meetingPlaybackSnapshot(id: call.id))
+        call.playback.present(
+            snapshot.record, segments: snapshot.segments, shown: Set(snapshot.segments.map(\.id)), owner: owner,
+            store: call.temporary.store)
+        try #require(await eventually { call.playback.ready })
+        return owner
+    }
+
+    @MainActor private final class Changes { var count = 0 }
+
+    /// Counts each change of what `read` reads.
+    private static func watch(_ read: @escaping @MainActor @Sendable () -> Void, _ changes: Changes) {
+        withObservationTracking {
+            read()
+        } onChange: {
+            Task { @MainActor in
+                changes.count += 1
+                watch(read, changes)
+            }
+        }
+    }
+
+    /// A few main actor turns, so a change that was coming has come.
+    private static func settle() async {
+        for _ in 0..<5 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+
+    private static func calls() async throws -> Recorded {
+        try await Recorded(final: [Self.final(0, 800, "Good morning"), Self.final(1_250, 1_900, "We ship on Monday")])
+    }
+
+    @Test func theAudioThatIsLeftCutsTheChaptersAndTicks() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        let marks = [
+            PlayerMark(time: 0.5, kind: .decision), PlayerMark(time: 2, kind: .actionItem),
+            PlayerMark(time: 2.5, kind: .decision),
+        ]
+        call.playback.setChapters(Self.chapters, marks: marks, owner: owner)
+        let state = try #require(call.playback.state)
+        #expect(state.segments.map(\.title) == ["Mornings", "Shipping"])
+        #expect(state.segments.last?.end == state.duration && state.duration == 2)
+        #expect(state.segments.allSatisfy { $0.end <= state.duration && !$0.isSpoken })
+        #expect(state.marks == Array(marks.prefix(2)))
+        // A recording with one chapter left shows none.
+        call.playback.setChapters(Array(Self.chapters.suffix(2)), marks: [], owner: owner)
+        #expect(call.playback.state?.segments.isEmpty == true && call.playback.shownChapters.isEmpty)
+    }
+
+    @Test func onlyThePageThatOwnsThePlayerSetsItsChapters() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        call.playback.setChapters(Self.chapters, marks: [], owner: owner)
+        call.playback.setChapters([], marks: [PlayerMark(time: 1, kind: .decision)], owner: UUID())
+        #expect(call.playback.chapters == Self.chapters && call.playback.marks.isEmpty)
+        // Equal chapters change nothing that is observed.
+        let changes = Changes()
+        let playback = call.playback
+        Self.watch(
+            {
+                _ = playback.chapters
+                _ = playback.marks
+            }, changes)
+        call.playback.setChapters(Self.chapters, marks: [], owner: owner)
+        await Self.settle()
+        #expect(changes.count == 0)
+        // A player that was cleared drops them.
+        call.playback.invalidate([call.id])
+        #expect(call.playback.chapters.isEmpty && call.playback.state == nil)
+    }
+
+    @Test func crossingABoundaryChangesTheCurrentChapterOnce() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        let playback = call.playback
+        playback.setChapters(Self.chapters, marks: [], owner: owner)
+        let changes = Changes()
+        Self.watch({ _ = playback.currentChapter }, changes)
+        await Self.settle()
+        // Not engaged: none.
+        #expect(playback.currentChapter == nil && changes.count == 0)
+        playback.play()
+        #expect(await eventually { playback.currentChapter == Self.chapters[0] })
+        await Self.settle()
+        #expect(changes.count == 1)
+        // Frames come inside SwiftUI updates: the change waits for the next turn.
+        for seconds in [0.5, 0.9, 1.01, 1.2, 1.5] { playback.frame(seconds) }
+        #expect(playback.currentChapter == Self.chapters[0])
+        await Self.settle()
+        #expect(playback.currentChapter == Self.chapters[1] && changes.count == 2)
+        for seconds in [1.6, 1.7, 1.9] { playback.frame(seconds) }
+        await Self.settle()
+        #expect(changes.count == 2)
+        // Paused part way keeps it; the end returns to rest and to none.
+        call.output.playedFrames = 30_400
+        playback.pause()
+        call.output.playedFrames = nil
+        await Self.settle()
+        #expect(playback.currentChapter == Self.chapters[1] && playback.playbackPosition == 1.9)
+        playback.play()
+        try #require(await eventually { !call.output.finish.isEmpty })
+        for finish in call.output.finish { for track in MeetingTrack.allCases { finish(track) } }
+        #expect(await eventually { playback.currentChapter == nil })
+    }
+
+    @Test func aSeekStormSetsTheChapterWhereItLands() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        let playback = call.playback
+        playback.setChapters(Self.chapters, marks: [], owner: owner)
+        playback.play()
+        #expect(await eventually { playback.currentChapter == Self.chapters[0] })
+        await Self.settle()
+        let changes = Changes()
+        Self.watch({ _ = playback.currentChapter }, changes)
+        for seconds in [1.5, 0.2, 1.7, 0.1, 1.2, 0.4, 1.9, 0.3, 1.1] { playback.seek(to: seconds) }
+        await Self.settle()
+        #expect(playback.currentChapter == Self.chapters[1] && changes.count == 1)
+        for seconds in [1.5, 0.2, 1.7, 0.1] { playback.seek(to: seconds) }
+        await Self.settle()
+        #expect(playback.currentChapter == Self.chapters[0] && changes.count == 2)
+        // A seek that is not a number moves nothing.
+        playback.seek(to: .nan)
+        await Self.settle()
+        #expect(playback.currentChapter == Self.chapters[0])
+    }
+
+    @Test func choosingAChapterPlaysFromItsStart() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        let playback = call.playback
+        playback.setChapters(Self.chapters, marks: [], owner: owner)
+        playback.playChapter(Self.chapters[1])
+        #expect(playback.isPlaying && playback.playbackPosition == 1)
+        #expect(await eventually { playback.currentChapter == Self.chapters[1] })
+        // A chapter past the audio that is left is not on the timeline, so it does not play.
+        playback.playChapter(Self.chapters[2])
+        #expect(playback.playbackPosition == 1)
+        // Chapters that arrive while it plays put it in its chapter.
+        let later = [
+            MeetingChapter(startMilliseconds: 0, endMilliseconds: 500, title: "Hello", source: .firstWords),
+            MeetingChapter(startMilliseconds: 500, endMilliseconds: 2_000, title: "We ship", source: .firstWords),
+        ]
+        playback.setChapters(later, marks: [], owner: owner)
+        #expect(await eventually { playback.currentChapter == later[1] })
+        #expect(playback.state?.segments.allSatisfy(\.isSpoken) == true)
+    }
+
     // MARK: The page
 
     private static func input(_ count: Int) -> MeetingViewInput {
