@@ -90,7 +90,8 @@ public enum MeetingChapters {
         for point in sorted.dropFirst() {
             guard let current = starts.last else { break }
             // Rule 1: the same heading again continues the chapter; a topic that comes back after another is new.
-            if current.source == .topic, current.heading == point.title { continue }
+            // Headings are compared as they are shown, so two that differ only by spaces are one.
+            if current.source == .topic, display(current.heading) == display(point.title) { continue }
             // Rule 2, measured from the start that is shown (0 for a first chapter moved there).
             if point.milliseconds - current.milliseconds < shortest { continue }
             starts.append((point.milliseconds, point.title, .topic))
@@ -109,13 +110,12 @@ public enum MeetingChapters {
     // MARK: - The audio that is left
 
     /// `chapters` on a timeline of `milliseconds`: the audio that is left can end before the meeting did. Chapters
-    /// that start at or after the end are left out and the last one ends at it. Fewer than two give none (rule 4).
+    /// that start at or after the end are left out and the last one ends at it. Fewer than two chapters that are not
+    /// "Start" give none (rule 4: "Start" and one topic show no turn).
     public static func cut(_ chapters: [MeetingChapter], toMilliseconds milliseconds: Int) -> [MeetingChapter] {
         var kept = chapters.filter { $0.startMilliseconds < milliseconds }
-        guard kept.count >= 2 else { return [] }
-        for index in kept.indices {
-            kept[index].endMilliseconds = min(kept[index].endMilliseconds, milliseconds)
-        }
+        guard kept.count(where: { $0.source != .start }) >= 2 else { return [] }
+        // Chapters follow each other, so only the last one can run past the end.
         kept[kept.count - 1].endMilliseconds = milliseconds
         return kept
     }
@@ -211,13 +211,15 @@ public enum MeetingChapters {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Whether `text` has a character that draws: whitespace, controls and format characters (zero-width spaces and
-    /// joiners, direction marks, tag characters) do not count.
-    static func hasVisibleText(_ text: String) -> Bool {
+    /// Whether `text` has a character that draws: whitespace, controls, format characters (zero-width spaces and
+    /// joiners, direction marks, tag characters), default ignorable code points (variation selectors, Hangul fillers,
+    /// the combining grapheme joiner) and the blank Braille pattern do not count.
+    public static func hasVisibleText(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
-            !scalar.properties.isWhitespace && scalar.properties.generalCategory != .format
-                && scalar.properties.generalCategory != .control
-                && !(0xFE00...0xFE0F).contains(scalar.value)
+            let properties = scalar.properties
+            return !properties.isWhitespace && !properties.isDefaultIgnorableCodePoint
+                && properties.generalCategory != .format && properties.generalCategory != .control
+                && scalar.value != 0x2800
         }
     }
 }
