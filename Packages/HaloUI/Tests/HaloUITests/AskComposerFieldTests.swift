@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import Testing
 
 @testable import HaloUI
@@ -203,11 +204,11 @@ import Testing
         let handle = AskComposerFieldHandle()
         handle.textView = view.textView
         let before = NSPasteboard.general.changeCount
-        handle.replace(with: "Hello world", caretAtStart: false)
+        handle.replace(with: AskInput("Hello world"), caretAtStart: false)
         view.textView.setSelectedRange(NSRange(location: 5, length: 0))
         handle.insert(" there")
         #expect(view.textView.string == "Hello there world")
-        handle.replace(with: "recalled", caretAtStart: true)
+        handle.replace(with: AskInput("recalled"), caretAtStart: true)
         #expect(view.textView.selectedRange() == NSRange(location: 0, length: 0))
         #expect(NSPasteboard.general.changeCount == before)
     }

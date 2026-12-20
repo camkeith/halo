@@ -87,8 +87,9 @@ extension LocalStore {
     ) async throws {
         guard version.turnID == turnID else { throw StoreError.invalidChat }
         try await exclusive {
-            try await self.writeVersion(version, drafts: attachments, selected: select, startsReply: startsReply) {
-                db in
+            try await self.writeVersion(
+                version, drafts: attachments, selected: select, startsReply: startsReply
+            ) { db in
                 guard
                     let chat = try String.fetchOne(
                         db, sql: "SELECT conversation_id FROM ask_turn WHERE id = ?", arguments: [turnID]),
@@ -159,6 +160,7 @@ extension LocalStore {
                     copy.turnID = turnID
                     try AskStore.insertVersion(db, copy, ordinal: 1, selected: true)
                     try AskStore.insertLinks(db, versionID: versionID, refs: version.attachments)
+                    try AskInputSpans.copy(db, from: version.id, to: versionID)
                     try AskStore.copyReply(db, fromVersionID: version.id, toVersionID: versionID, branchedAt: stamp)
                     parent = versionID
                 }
@@ -242,12 +244,15 @@ extension LocalStore {
         }
     }
 
-    /// Bind meeting and indexed prompt inputs before inference, while the source revisions can still be checked.
+    /// Bind meeting and indexed prompt inputs, and the ids of every memory version in the prompt, before inference,
+    /// while the source revisions can still be checked.
     public func registerAskMeetingInputs(
-        replyID: String, sources: [AskSourceRecord], previousReplies: [AskReply]
+        replyID: String, sources: [AskSourceRecord], previousReplies: [AskReply], memories: [String] = []
     ) async throws {
         let meetings = sources.filter { $0.kind == "meeting" }
-        guard !meetings.isEmpty || !previousReplies.isEmpty || sources.contains(where: { $0.indexedCitation != nil })
+        guard
+            !meetings.isEmpty || !previousReplies.isEmpty || !memories.isEmpty
+                || sources.contains(where: { $0.indexedCitation != nil })
         else { return }
         try await exclusive {
             let session = self.vaultExportSession
@@ -267,6 +272,14 @@ extension LocalStore {
                         sql: "INSERT OR IGNORE INTO ask_reply_meeting_input VALUES (?, ?, ?)",
                         arguments: [replyID, source.itemID, source.meetingGeneration ?? 0])
                 }
+                for memory in memories {
+                    try db.execute(
+                        sql: """
+                            INSERT OR IGNORE INTO ask_reply_memory
+                            SELECT ?, id FROM memory WHERE id = ? AND expired_at IS NULL
+                            """, arguments: [replyID, memory])
+                    guard db.changesCount == 1 else { throw StoreError.conflict }
+                }
                 for previous in previousReplies {
                     guard previous.state.isFinal, !previous.text.isEmpty,
                         try Bool.fetchOne(
@@ -277,6 +290,7 @@ extension LocalStore {
                                 """, arguments: [previous.id, previous.text, previous.state.rawValue]) == true
                     else { throw StoreError.conflict }
                     try AskStore.copyMeetingInputs(db, from: previous.id, to: replyID)
+                    try AskStore.copyMemories(db, from: previous.id, to: replyID)
                     try AskRetrievalBindings.copyInputs(db, from: previous.id, to: replyID)
                 }
             }
@@ -493,7 +507,17 @@ extension LocalStore {
             }
             return AskConversationSnapshot(
                 thread: thread, replies: try AskStore.details(db, conversationID: id),
-                blobs: Dictionary(uniqueKeysWithValues: blobs))
+                blobs: Dictionary(uniqueKeysWithValues: blobs),
+                memories: try MemoryStore.saved(db, conversationID: id),
+                inDictations: Set(
+                    try String.fetchAll(
+                        db,
+                        sql: """
+                            SELECT ask_version.id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                            JOIN agent_input_span ON version_id = ask_version.id AND source_kind = 'dictation'
+                            JOIN dictation ON dictation.id = source_id
+                            WHERE conversation_id = ?
+                            """, arguments: [id])))
         }
     }
 
@@ -531,25 +555,27 @@ extension LocalStore {
                 db,
                 sql: """
                     WITH messages AS (
-                        SELECT version.text, version.sent_at, chat.id AS chat_id, version.rowid AS position,
+                        SELECT version.id, version.text, version.sent_at, chat.id AS chat_id, version.rowid AS position,
                             CASE WHEN chat.id = ? THEN 0 ELSE 1 END AS priority
                         FROM ask_version version
                         JOIN ask_turn turn ON turn.id = version.turn_id
                         JOIN ask_conversation chat ON chat.id = turn.conversation_id
-                        WHERE chat.trashed_at IS NULL AND version.text != ''
+                        WHERE chat.trashed_at IS NULL AND version.text NOT IN ('', '\(MemoryEraser.forgotten)')
                     ), ranked AS (
                         SELECT *, ROW_NUMBER() OVER (
                             PARTITION BY text ORDER BY priority, sent_at DESC, position DESC
                         ) AS occurrence FROM messages
                     )
-                    SELECT text, sent_at, chat_id FROM ranked WHERE occurrence = 1
+                    SELECT id, text, sent_at, chat_id FROM ranked WHERE occurrence = 1
                     ORDER BY priority, sent_at DESC, position DESC LIMIT ?
                     """,
                 arguments: [chatID, AskHistory.limit])
             return try rows.map { row in
                 let stamp: String = row["sent_at"]
                 guard let sentAt = StoreTime.date(from: stamp) else { throw StoreError.invalidChat }
-                return AskHistory.Entry(text: row["text"], chatID: row["chat_id"], sentAt: sentAt)
+                return AskHistory.Entry(
+                    text: row["text"], origins: try AskInputSpans.load(db, versionID: row["id"]),
+                    chatID: row["chat_id"], sentAt: sentAt)
             }
         }
     }
@@ -743,7 +769,7 @@ extension LocalStore {
             let (ids, paths) = try await self.write { db -> ([String], [String]) in
                 let ids = try String.fetchAll(
                     db, sql: "SELECT id FROM ask_conversation WHERE updated_at < ?", arguments: [cutoff])
-                return (ids, try AskStore.purge(db, conversationIDs: ids))
+                return (ids, try AskStore.purge(db, conversationIDs: ids, expiring: true))
             }
             if !ids.isEmpty || !paths.isEmpty { await self.finishCommittedAskPurge(paths) }
             return ids
@@ -900,6 +926,7 @@ extension LocalStore {
         _ version: AskVersion, drafts: [AskDraftAttachment], selected: Bool = true, startsReply: Bool,
         rows: @escaping @Sendable (Database) throws -> Int
     ) async throws {
+        try AskInputSpans.check(version.origins, text: version.text)
         let (pending, lease) = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
         defer { lease.map(AskAttachmentCleanup.release) }
         let created = StoreTime.string(from: version.sentAt)
@@ -912,6 +939,7 @@ extension LocalStore {
                 try AskStore.fillBlobText(db, refs: version.attachments, drafts: drafts)
                 try AskStore.insertVersion(db, version, ordinal: ordinal, selected: selected)
                 try AskStore.insertLinks(db, versionID: version.id, refs: version.attachments)
+                try AskInputSpans.insert(db, versionID: version.id, version.origins)
                 if let replyID {
                     try db.execute(
                         sql: "INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)",
@@ -1095,6 +1123,13 @@ enum AskStore {
                 """, arguments: [copy, original])
     }
 
+    /// A reply that had another as its history read the same memories.
+    static func copyMemories(_ db: Database, from original: String, to copy: String) throws {
+        try db.execute(
+            sql: "INSERT OR IGNORE INTO ask_reply_memory SELECT ?, version_id FROM ask_reply_memory WHERE reply_id = ?",
+            arguments: [copy, original])
+    }
+
     static let directoryName = "Attachments"
 
     static func blob(_ row: Row) -> AskBlob {
@@ -1225,6 +1260,7 @@ enum AskStore {
         case "meeting":
             (query, expected) = ("SELECT redaction_generation FROM meeting WHERE id = ?", source.meetingGeneration ?? 0)
         case "chat": (query, expected) = ("SELECT 1 FROM ask_conversation WHERE id = ?", 1)
+        case "memory": (query, expected) = ("SELECT 1 FROM memory WHERE id = ?", 1)
         default: return source
         }
         // A purge or redaction may have run before this source had a row.
@@ -1269,13 +1305,13 @@ enum AskStore {
             sql: """
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased)
+                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased, erased_for)
                 SELECT ?, ?, text,
                   CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
                   started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
                   model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items, evidence_dates,
                   CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END,
-                  meeting_inputs_erased
+                  meeting_inputs_erased, erased_for
                 FROM ask_reply WHERE id = ?
                 """,
             arguments: [copyID, toVersionID, branchedAt, replyID])
@@ -1290,6 +1326,7 @@ enum AskStore {
                 """,
             arguments: [copyID, replyID])
         try copyMeetingInputs(db, from: replyID, to: copyID)
+        try copyMemories(db, from: replyID, to: copyID)
         try AskRetrievalBindings.copyInputs(db, from: replyID, to: copyID)
         try AskRetrievalBindings.copyCitations(db, from: replyID, to: copyID)
     }
@@ -1297,7 +1334,15 @@ enum AskStore {
     /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references
     /// any more (rule 4). Returns those files' relative paths: the caller unlinks them after the commit and a full
     /// WAL truncate, because the wrapped keys must be gone from the database first.
-    static func purge(_ db: Database, conversationIDs: [String], requiringTrash: Bool = false) throws -> [String] {
+    /// Memory follows the chats as an erase, except one outside Trash that reached the end of its keeping time
+    /// (`expiring`).
+    static func purge(
+        _ db: Database, conversationIDs: [String], requiringTrash: Bool = false, expiring: Bool = false
+    ) throws -> [String] {
+        let kept = try expiring ? conversationIDs.filter { try activeConversation(db, id: $0) } : []
+        if !kept.isEmpty { try MemorySources.willRemove(db, .chats(conversationIDs), expiring: true) }
+        let erased = conversationIDs.filter { !kept.contains($0) }
+        if !erased.isEmpty { try MemorySources.willRemove(db, .chats(erased)) }
         let delete =
             requiringTrash
             ? "DELETE FROM ask_conversation WHERE id = ? AND trashed_at IS NOT NULL"
@@ -1318,6 +1363,11 @@ enum AskStore {
                     WHERE kind = 'chat' AND item_id = ?
                     """, arguments: [id])
         }
+        return try deleteUnusedFiles(db)
+    }
+
+    /// Deletes the content that no message links any more. Returns its files as `purge` does.
+    static func deleteUnusedFiles(_ db: Database) throws -> [String] {
         let orphans = try String.fetchAll(
             db,
             sql: """
@@ -1382,6 +1432,7 @@ enum AskStore {
             links[row["version_id"], default: []].append(
                 AskAttachmentRef(blobHash: row["blob_hash"], name: row["name"], ownWriting: own == 1))
         }
+        let origins = try AskInputSpans.load(db, conversationID: id)
         var versions: [String: [AskVersion]] = [:]
         var selected: [String: String] = [:]
         let decoder = JSONDecoder()
@@ -1419,8 +1470,9 @@ enum AskStore {
             }
             versions[turnID, default: []].append(
                 AskVersion(
-                    id: versionID, turnID: turnID, ordinal: row["ordinal"], text: row["text"], sentAt: sentAt,
-                    lookIn: scope, attachments: links[versionID] ?? [], reply: reply))
+                    id: versionID, turnID: turnID, ordinal: row["ordinal"], text: row["text"],
+                    origins: origins[versionID] ?? [], sentAt: sentAt, lookIn: scope,
+                    attachments: links[versionID] ?? [], reply: reply))
             let isSelected: Int = row["selected"]
             if isSelected == 1 { selected[turnID] = versionID }
         }
@@ -1475,7 +1527,9 @@ enum AskStore {
             db,
             sql: """
                 SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
-                  evidence_items, evidence_dates
+                  evidence_items, evidence_dates, erased_for IS NOT NULL AS is_forgotten, (
+                    SELECT count(DISTINCT memory_id) FROM ask_reply_memory JOIN memory ON memory.id = ask_reply_memory.version_id
+                    WHERE reply_id = ask_reply.id AND kind = 'preference') AS preferences
                 FROM ask_reply
                 JOIN ask_version ON ask_version.id = ask_reply.version_id
                 JOIN ask_turn ON ask_turn.id = ask_version.turn_id
@@ -1498,7 +1552,8 @@ enum AskStore {
             details[versionID] = AskReplyDetails(
                 replyID: replyID, versionID: versionID, durationMilliseconds: row["duration_ms"],
                 failure: memoryRefusal == nil ? storedFailure : AskLogLine.FailureReason.notEnoughMemory.rawValue,
-                memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [])
+                memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [],
+                preferences: row["preferences"], isForgotten: row["is_forgotten"])
         }
         return details
     }

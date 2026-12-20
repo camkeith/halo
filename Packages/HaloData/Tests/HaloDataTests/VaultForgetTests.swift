@@ -26,14 +26,14 @@ import Testing
         try await second.open()
         let preview = try #require(try await second.vaultForgetPreview(sourceID: "source"))
         #expect(preview.noteCount == 2)
-        #expect(preview.versionCount == 2)
+        #expect(preview.earlierVersionCount == 0)
         _ = try await first.commitNote(
             id: "imported", title: "Imported edit", body: "later edit sentinel", author: .owner,
             at: time.addingTimeInterval(1))
         let stale = try await second.forgetVaultSource(confirming: preview)
         let renewed = try #require(try await second.vaultForgetPreview(sourceID: "source"))
         #expect(stale == .changed(renewed))
-        #expect(renewed.versionCount == 3)
+        #expect(renewed.earlierVersionCount == 1)
         #expect(try await second.noteBody(id: "imported") == "later edit sentinel")
         #expect(
             try await second.forgetVaultSource(confirming: renewed)

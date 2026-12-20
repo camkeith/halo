@@ -191,7 +191,7 @@ Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `C
 ## Ask (add-ask)
 
 - `QuickAskShortcut` registers the global `quickAsk` chord (⌃⌘K by default) through KeyboardShortcuts only once the owner has seen its row; `quickAskChordRefused` reports a chord macOS did not accept. `DictationShortcuts` gains the `quickAsk` name and its menu key.
-- `DictationController` consults an injected `inProcessTarget` (`InProcessTarget`) synchronously before `InsertionTarget.capture` at its three read sites, so dictation into Halo's own composer (main window or the non-activating Quick Ask panel) inserts through `insertText` with no pasteboard or AX write; such a session has the `.composer` presenter, and the bar and island stay hidden. A note editor is not an `InProcessTarget`: it is `TextInserter.ownTarget` (add-notes-editor D8), consulted after the composer and before the `ownWindow` route, and keeps the bar and island.
+- `DictationController` consults an injected `inProcessTarget` (`InProcessTarget`) synchronously before `InsertionTarget.capture` at its three read sites, so dictation into Halo's own composer (main window or the non-activating Quick Ask panel) inserts through `insertText` with no pasteboard or AX write and passes the marks of origin with the text (`PersonalizedText.origins(dictationID:)`: dictated, with a clipboard snippet's part as outside; Paste Last passes none); such a session has the `.composer` presenter, and the bar and island stay hidden. A note editor is not an `InProcessTarget`: it is `TextInserter.ownTarget` (add-notes-editor D8), consulted after the composer and before the `ownWindow` route, and keeps the bar and island.
 
 ## Store edition (add-macos-testflight)
 

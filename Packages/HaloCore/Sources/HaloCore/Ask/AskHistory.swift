@@ -9,14 +9,18 @@ public struct AskHistory: Sendable {
 
     public struct Entry: Hashable, Sendable {
         public var text: String
+        public var origins: [AskInputSpan]
         public var chatID: String
         public var sentAt: Date
 
-        public init(text: String, chatID: String, sentAt: Date) {
+        public init(text: String, origins: [AskInputSpan] = [], chatID: String, sentAt: Date) {
             self.text = text
+            self.origins = origins
             self.chatID = chatID
             self.sentAt = sentAt
         }
+
+        var input: AskInput { AskInput(text, origins: origins) }
     }
 
     /// The chat whose composer walks the list.
@@ -27,7 +31,7 @@ public struct AskHistory: Sendable {
     public var library: [Entry]
     /// The recalled entry's position in `entries`, nil while the field holds the draft.
     public private(set) var index: Int?
-    public private(set) var draft = ""
+    public private(set) var draft = AskInput("")
 
     public init(chatID: String?, session: [Entry] = [], library: [Entry] = []) {
         self.chatID = chatID
@@ -53,30 +57,30 @@ public struct AskHistory: Sendable {
     public mutating func record(_ entry: Entry) {
         session.append(entry)
         index = nil
-        draft = ""
+        draft = AskInput("")
     }
 
-    /// Up with `current` in the field. Returns the text to show, or nil when nothing changes.
-    public mutating func up(from current: String) -> String? {
+    /// Up with `current` in the field. Returns what to show, or nil when nothing changes.
+    public mutating func up(from current: AskInput) -> AskInput? {
         let list = entries
-        if let index, index < list.count, list[index].text != current {
+        if let index, index < list.count, list[index].text != current.text {
             self.index = nil
         }
         guard let index else {
             guard !list.isEmpty else { return nil }
             draft = current
             self.index = 0
-            return list[0].text
+            return list[0].input
         }
         guard index + 1 < list.count else { return nil }
         self.index = index + 1
-        return list[index + 1].text
+        return list[index + 1].input
     }
 
-    /// Down with `current` in the field. Returns the text to show, or nil when nothing changes.
-    public mutating func down(from current: String) -> String? {
+    /// Down with `current` in the field. Returns what to show, or nil when nothing changes.
+    public mutating func down(from current: AskInput) -> AskInput? {
         let list = entries
-        guard let index, index < list.count, list[index].text == current else {
+        guard let index, index < list.count, list[index].text == current.text else {
             self.index = nil
             return nil
         }
@@ -85,11 +89,11 @@ public struct AskHistory: Sendable {
             return draft
         }
         self.index = index - 1
-        return list[index - 1].text
+        return list[index - 1].input
     }
 
     /// Esc while walking returns the draft; nil when not walking.
-    public mutating func escape() -> String? {
+    public mutating func escape() -> AskInput? {
         guard index != nil else { return nil }
         index = nil
         return draft

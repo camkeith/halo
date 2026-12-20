@@ -100,13 +100,15 @@ public enum SnippetExpander {
     }
 
     /// `text` with every trigger replaced by its expansion, and one `snippet` replacement per expansion. A trigger
-    /// that is the whole text replaces the whole text, punctuation included.
+    /// that is the whole text replaces the whole text, punctuation included. `clipboard` is where the clipboard's words
+    /// ended up, in UTF-16 units (add-agent-memory D4).
     public static func expand(
         _ text: String, snippets: SnippetSet, variables: SnippetVariables
-    ) -> (String, [Replacement]) {
+    ) -> (text: String, log: [Replacement], clipboard: [Range<Int>]) {
         let matches = detect(text, snippets: snippets)
-        guard !matches.isEmpty else { return (text, []) }
+        guard !matches.isEmpty else { return (text, [], []) }
         var output = ""
+        var clipboard: [Range<Int>] = []
         var cursor = text.startIndex
         var log: [Replacement] = []
         for match in matches {
@@ -119,6 +121,8 @@ public enum SnippetExpander {
                 output += text[cursor..<match.range.lowerBound]
                 cursor = match.range.upperBound
             }
+            let start = output.utf16.count
+            clipboard += rendered.clipboard.map { $0.lowerBound + start..<$0.upperBound + start }
             output += rendered.text
             log.append(
                 Replacement(
@@ -126,7 +130,7 @@ public enum SnippetExpander {
                     source: .snippet, note: rendered.clipboardMissing ? .clipboardMissing : nil))
         }
         output += text[cursor...]
-        return (output, log)
+        return (output, log, clipboard)
     }
 
     /// Whether an expansion of these matches reads the clipboard.
@@ -140,9 +144,10 @@ public enum SnippetExpander {
     /// style, `{clipboard}` with the clipboard text (nothing when it is nil, which `clipboardMissing` reports);
     /// `{{` and `}}` write braces and any other `{name}` stays as written.
     public static func render(_ expansion: String, variables: SnippetVariables) -> (
-        text: String, clipboardMissing: Bool
+        text: String, clipboardMissing: Bool, clipboard: [Range<Int>]
     ) {
         var text = ""
+        var clipboard: [Range<Int>] = []
         var missing = false
         for piece in pieces(expansion) {
             switch piece {
@@ -150,10 +155,16 @@ public enum SnippetExpander {
             case .date: text += format(variables, date: .medium, time: .none)
             case .time: text += format(variables, date: .none, time: .short)
             case .clipboard:
-                if let clipboard = variables.clipboard { text += clipboard } else { missing = true }
+                guard let words = variables.clipboard else {
+                    missing = true
+                    continue
+                }
+                let start = text.utf16.count
+                text += words
+                clipboard.append(start..<text.utf16.count)
             }
         }
-        return (text, missing)
+        return (text, missing, clipboard)
     }
 
     // MARK: Matching

@@ -35,3 +35,7 @@ Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 website/node_modules/
 website/dist/
 website/.astro/
+
+# Memory's held-out questions (add-agent-memory D9): only the sealed manifest is tracked until they have been scored
+Evals/memory/heldout/*
+!Evals/memory/heldout/manifest.json

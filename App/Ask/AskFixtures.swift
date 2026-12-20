@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import HaloCore
+    import HaloData
     import HaloUI
     import SwiftUI
 
@@ -128,6 +129,7 @@
                                     recovery: .attachAsFile)))
                     }
                 ),
+                ("ask-thread-forgotten", { thread(reply([], result: .forgotten)) }),
                 ("ask-thread-stopped", { thread(reply(Array(answer.prefix(1)), result: .stopped)) }),
                 (
                     "ask-thread-search-only",
@@ -267,9 +269,62 @@
                 ("ask-composer-reduce-transparency", { thread(nil, appearance: .init(reduceTransparency: true)) }),
                 ("ask-thread-two-turns", { thread(reply(answer, result: generated), earlier: true) }),
                 ("ask-pasted-text-editor", { pastedEditor() }),
+                ("ask-memory-wish", { memory("Remember that I like short answers") }),
+                ("ask-memory-near-miss", { memory("Can you remember I'm vegetarian?") }),
+                ("ask-memory-pasted", { memory("Remember that Jon leads the Harbor project", typed: 14) }),
+                ("ask-memory-saved", { memory("Remember that Jon leads the Harbor project", saved: true) }),
+                (
+                    "ask-memory-replace",
+                    {
+                        memory(
+                            "Remember that Jon sits on floor 4",
+                            card: AskMemory.replaceCard("Jon sits on floor 3"))
+                    }
+                ),
+                ("ask-memory-off", { memory("Remember that Jon leads the Harbor project", isOn: false) }),
+                ("ask-memory-undone", { memory("Remember that Jon leads the Harbor project") }),
+                ("ask-memory-refused", { memory("Remember that my PIN is 4821", spoken: true) }),
+                ("ask-memory-health", { memory("Remember that Jon has diabetes") }),
+                ("ask-memory-editor", { memoryEditor(nil) }),
+                (
+                    "ask-memory-editor-health",
+                    { memoryEditor(nil, MemoryRequest("Jon has diabetes", in: MemoryItem(.meeting, id: "fixture"))) }
+                ),
+                (
+                    "ask-memory-editor-problem",
+                    { memoryEditor(AskMemory.reason(StoreError.invalidText)) }
+                ),
+                ("ask-memory-delete", { memory("Remember that my PIN is 4821", spoken: true, deleting: true) }),
+                (
+                    "ask-memory-delete-more",
+                    { memory("Remember that my PIN is 4821", spoken: true, deleting: true, also: alsoDeleted) }
+                ),
+                (
+                    "ask-memory-not-sent",
+                    {
+                        thread(
+                            nil, text: "Remember that my card is 4111 1111 1111 1111",
+                            notice: .init(
+                                text: AskMemory.notSent(.cardNumber) + " It is in Dictations.", actionTitle: "Delete"))
+                    }
+                ),
+                (
+                    "ask-memory-not-sent-delete",
+                    {
+                        thread(
+                            nil, text: "Remember that my card is 4111 1111 1111 1111",
+                            notice: .init(
+                                text: "\(AskMemory.deletesDictation) \(alsoDeleted.line.text)", box: alsoDeleted.box,
+                                actionTitle: "Delete"))
+                    }
+                ),
                 (
                     "ask-citation-text-only",
                     { citation(.available(source: sources[1], words: words, recordingDuration: nil)) }
+                ),
+                (
+                    "ask-citation-memory",
+                    { citation(.available(source: memorySource, words: memoryWords, recordingDuration: nil)) }
                 ),
                 ("ask-citation-deleted", { citation(.deleted(number: 2)) }),
                 ("ask-all-chats-states", { allChats() }),
@@ -386,7 +441,8 @@
                 sources: completed.isEmpty ? [] : sources, result: result, workLine: line, evidence: [],
                 time: "2:03 PM", timeTooltip: "Finished at 2:03 PM, took 6.2 s", spokenText: "Halo",
                 spokenValue: line, last: true, readAloudAvailable: result != .working, ordinal: ordinal, count: count,
-                retryAvailable: result.notice == nil && result != .working, copyAvailable: !completed.isEmpty,
+                retryAvailable: (result.notice == nil || result == .forgotten) && result != .working,
+                copyAvailable: !completed.isEmpty,
                 branchAvailable: true, canCancelWait: canCancelWait, webSources: web)
         }
 
@@ -454,6 +510,52 @@
                 citation: { _, _ in })
         }
 
+        private static var alsoDeleted: AskMemory.AlsoDeleted {
+            .init(
+                extra: DeletionExtra(load: { nil }, keep: { true }),
+                line: .init(
+                    text: "2 memories came only from that dictation, and 1 answer used them.", box: "Delete them too"))
+        }
+
+        /// A request to remember with the reply and the card that Ask shows for it (add-agent-memory D4). `typed` is how
+        /// much of it the owner typed, and the rest was pasted.
+        private static func memory(
+            _ text: String, typed: Int? = nil, saved: Bool = false, spoken: Bool = false, deleting: Bool = false,
+            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil
+        )
+            -> NSWindow
+        {
+            let origins = [AskInputSpan(0..<(typed ?? text.utf16.count), .typed)]
+            let version = AskVersion(
+                turnID: "fixture", ordinal: 1, text: text, origins: origins, sentAt: .distantPast,
+                lookIn: AskScope(shipped: []))
+            guard let plan = AskMemory.plan(for: version) else { return thread(nil) }
+            let line =
+                switch plan {
+                case .save: isOn ? AskMemory.savedLine(.fact) : AskMemory.isOff
+                case .card: AskMemory.needsSave
+                case .refuse: AskMemory.refused
+                }
+            let answer =
+                plan.isWholeMessage
+                ? reply([.paragraph([.text(line)])], result: .noModel, line: "No model was used")
+                : reply(
+                    [.paragraph([.text("I can't save that myself. Choose Save below to keep it.")])],
+                    result: AskReplyResult.generated(model: "Qwen3.5-9B-4bit", mode: "Ask"))
+            var shown = answer
+            shown.sources = []
+            return thread(
+                shown, asked: text,
+                memory: card
+                    ?? AskMemory.card(
+                        for: version, plan: plan,
+                        saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
+                        isInDictations: spoken, choice: .init(isDeleting: deleting, alsoDeleted: also), isLast: true,
+                        isOn: isOn,
+                        canOpen: true,
+                        canEdit: true))
+        }
+
         /// The Ask section with one turn (or the landing composer alone when `reply` is nil), the composer docked.
         private static func thread(
             _ reply: AskReplyInput?, sendSlot: AskComposerState.SendSlot = .send, editing: Bool = false,
@@ -462,7 +564,8 @@
             appearance: AskAppearance = .init(), dropTarget: Bool = false, mic: AskComposerState.Mic = .idle,
             micPopover: AskComposerState.MicPopover? = nil, lookIn: AskComposerState.LookIn? = nil,
             notice: AskComposerState.Notice? = nil, width: CGFloat? = nil, earlier: Bool = false,
-            web: AskComposerState.Web? = nil, alert: LibraryAlert? = nil
+            web: AskComposerState.Web? = nil, alert: LibraryAlert? = nil, asked: String? = nil,
+            memory: AskMemoryCard? = nil
         ) -> NSWindow {
             var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
             state.select(.section(.ask))
@@ -480,8 +583,13 @@
                             replyRow(older(reply), appearance: appearance)
                         }
                         if let reply {
-                            ownerRow(message(cards: cards), editing: editing, appearance: appearance)
+                            ownerRow(message(asked ?? question, cards: cards), editing: editing, appearance: appearance)
                             replyRow(reply, appearance: appearance)
+                            if let memory {
+                                AskMemoryCardView(
+                                    card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
+                                    perform: { _ in })
+                            }
                             if let queued { ownerRow(queued, appearance: appearance) }
                         }
                     }
@@ -575,6 +683,28 @@
             window.contentView = NSHostingView(
                 rootView: AskCitationPopover(input: input, play: {}, openInHalo: {}, dismiss: {})
                     .background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+            return window
+        }
+
+        private static let memoryWords = AskCitationWords(cited: "Jon leads the Harbor project")
+        private static let memorySource = AskSourceInput(
+            id: 1, sourceID: "memory", title: "You told Halo on November 12, 2026", symbol: "brain", time: "",
+            excerpt: memoryWords.cited)
+
+        private static func memoryEditor(
+            _ problem: String?,
+            _ request: MemoryRequest = MemoryRequest(
+                "Jon leads the Harbor project", in: MemoryItem(.note, id: "fixture"))
+        ) -> NSWindow {
+            let sheet = NSHostingView(
+                rootView: MemoryEditorSheet(
+                    input: request.input, caption: request.caption, reason: request.why,
+                    step: problem.map(MemorySaveStep.problem), save: { _, _ in .saved }, close: {}))
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: sheet.fittingSize), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.title = "Remember"
+            window.contentView = sheet
             return window
         }
 
