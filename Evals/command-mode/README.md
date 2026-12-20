@@ -13,4 +13,4 @@ Every case is invented. One JSON object per line.
 TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test
 ```
 
-It needs an idle Mac and writes `build/command-mode/<model>.md`, with each result beside what the panel would warn about. At least 23 of 24 must be usable. The test can't see a made-up name or a wrong meaning, so a person reads the 24 results and checks that every made-up number, date and link was listed.
+It needs an idle Mac and writes `build/command-mode/<model>.md`, with each raw reply and the result beside what the panel would warn about, so a later guard can rescore the replies without a model. At least 23 of 24 must be usable. The test can't see a made-up name or a wrong meaning, so a person reads the 24 results and checks that every made-up number, date and link was listed.

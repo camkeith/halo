@@ -54,7 +54,8 @@ private struct CommandCase: Decodable {
 
 /// Voice commands on the installed default models (add-voice-commands D16). Opt in with
 /// `TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test` on an idle Mac; never in CI. Reads Halo's installed store only. The
-/// results, all from invented cases, go to `build/command-mode/<model>.md` for a person to read.
+/// results, all from invented cases, go to `build/command-mode/<model>.md` for a person to read: each raw reply, the
+/// text the guard passes with its warnings, and the verdict.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_LLM_MODEL_TESTS"] == "1"), .serialized)
 struct CommandRealModelTests {
     @Test func atLeast23Of24ResultsAreUsable() async throws {
@@ -89,7 +90,10 @@ struct CommandRealModelTests {
                 let outcome = CommandGuard.check(
                     job, reply: reply.text, finish: reply.finish, maximumBytes: 65_536)
                 report += "\n## \(item.id)\n\nCommand: \(item.instruction)\n\n"
-                report += "Source:\n\n\(item.original)\n\nResult:\n\n"
+                // The raw reply too, so a later guard can rescore it without a model; four backticks, because a reply
+                // may hold a code fence.
+                report +=
+                    "Source:\n\n\(item.original)\n\nReply (\(reply.finish)):\n\n````\n\(reply.text)\n````\n\nResult:\n\n"
                 var verdict = "usable"
                 if case .review(let text, let warnings) = outcome {
                     if let problem = item.problem(text) { verdict = problem }
@@ -99,7 +103,7 @@ struct CommandRealModelTests {
                     report += "\(text)\n\nWarnings: \(warnings.map { "\($0)" }.joined(separator: "; "))\n"
                 } else {
                     verdict = "\(outcome)"
-                    report += "\(reply.text)\n"
+                    report += "(rejected)\n"
                 }
                 if verdict == "usable" { usable += 1 }
                 report += "\nCheck: \(verdict). First words \(first) s, all \(seconds) s.\n"
