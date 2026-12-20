@@ -200,7 +200,7 @@ enum MeetingSummaryMapping {
                 let speaker = speakers.name(citation)
                 return MeetingSummaryAnchor(
                     id: citation.blockID, segmentIDs: citation.segmentIDs, startMilliseconds: citation.startMs,
-                    quote: citation.quote.map { "\(speaker): \($0)" })
+                    quote: citation.quote.map { "\(MeetingSpeakerNames.isolated(speaker)): \($0)" })
             })
     }
 

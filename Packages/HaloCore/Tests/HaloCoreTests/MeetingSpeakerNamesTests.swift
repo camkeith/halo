@@ -200,6 +200,11 @@ import Testing
             }
         }
         #expect(MeetingSpeakerNames.typedName("\u{200E}\u{2066}\u{2069}") == .invisible)
+
+        // Where a label is drawn in a line it sits inside FSI ... PDI.
+        #expect(
+            scalars(MeetingSpeakerNames.isolated("\u{05D3}\u{05D5}\u{05D3} 2"))
+                == scalars("\u{2068}\u{05D3}\u{05D5}\u{05D3} 2\u{2069}"))
     }
 
     @Test func onlyAWellFormedTagFlagKeepsItsTags() {

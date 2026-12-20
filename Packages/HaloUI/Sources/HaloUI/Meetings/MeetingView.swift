@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// What the meeting page does. The App routes each closure to the meeting coordinator and the store.
@@ -686,12 +687,12 @@ private struct MeetingRowView: View {
     }
 
     private var speakerText: some View {
-        Text(row.speakerName)
+        Text(MeetingSpeakerNames.isolated(row.speakerName))
             .haloTextStyle(Self.speakerStyle)
             .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.labelToken.color)
             .lineLimit(1)
             // A long name is cut in its gutter; the tag shows it whole.
-            .help(row.speakerHint ?? (row.speakerID == nil ? "" : row.speakerName))
+            .help(row.speakerHint ?? (row.speakerID == nil ? "" : MeetingSpeakerNames.isolated(row.speakerName)))
     }
 
     private var text: some View {

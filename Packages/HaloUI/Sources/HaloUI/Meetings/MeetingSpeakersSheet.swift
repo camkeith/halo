@@ -32,8 +32,8 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         var shownName: String { name.isEmpty ? placeholder : name }
         /// "Speaker 2, 4 minutes".
         public var accessibilityLabel: String { "\(shownName), \(timeSpoken)" }
-        /// "Play Speaker 2".
-        public var playLabel: String { "Play \(shownName)" }
+        /// "Play Speaker 2", the name isolated so a mixed-direction name keeps "Play" before it.
+        public var playLabel: String { "Play \(MeetingSpeakerNames.isolated(shownName))" }
     }
 
     public enum Content: Equatable, Sendable {

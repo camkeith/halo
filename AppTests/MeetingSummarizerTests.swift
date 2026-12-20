@@ -168,13 +168,13 @@ import Testing
                 record, speakers: speakers, timeZone: .gmt, locale: Locale(identifier: "en_US")
             ).overview.flatMap(\.anchors).compactMap(\.quote)
         }
-        #expect(try await quotes().first?.hasPrefix("Others: We agreed") == true)
+        #expect(try await quotes().first?.hasPrefix("\u{2068}Others\u{2069}: We agreed") == true)
         let speaker = try #require(try await store.meetingSpeakers(id: id).first?.id)
         try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Cameron"], at: Self.date)
-        #expect(try await quotes().first?.hasPrefix("Cameron: We agreed") == true)
+        #expect(try await quotes().first?.hasPrefix("\u{2068}Cameron\u{2069}: We agreed") == true)
         // A call that was never separated keeps its renamed label.
         let plain = try await unseparatedQuotes(of: rig.meeting(), renamed: "Jon", rig)
-        #expect(plain.first?.hasPrefix("Jon: We agreed") == true)
+        #expect(plain.first?.hasPrefix("\u{2068}Jon\u{2069}: We agreed") == true)
     }
 
     private func unseparatedQuotes(of id: String, renamed label: String, _ rig: Rig) async throws -> [String] {

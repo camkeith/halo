@@ -68,8 +68,8 @@ import Testing
         #expect(result.map(\.longestLineID) == ["1", "3"])
         #expect(result.map(\.name) == ["Jon", ""])
         #expect(result[1].accessibilityLabel == "Speaker 2, 4 minutes")
-        #expect(result[1].playLabel == "Play Speaker 2")
-        #expect(result[0].playLabel == "Play Jon")
+        #expect(result[1].playLabel == "Play \u{2068}Speaker 2\u{2069}")
+        #expect(result[0].playLabel == "Play \u{2068}Jon\u{2069}")
     }
 
     @Test func inPersonListsTheRoomFirstAndACallListsOnlyOthers() {

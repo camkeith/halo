@@ -50,6 +50,10 @@ public enum MeetingSpeakerNames {
     /// "Speaker 2".
     public static func numbered(_ ordinal: Int) -> String { "Speaker \(ordinal)" }
 
+    /// `label` inside a first strong isolate (FSI ... PDI), for drawing it in a line: a name that mixes directions,
+    /// such as a Hebrew name with a number, then keeps its own order and never reorders the words around it.
+    public static func isolated(_ label: String) -> String { "\u{2068}\(label)\u{2069}" }
+
     /// What a typed name becomes (add-meeting-speakers D9).
     public enum TypedName: Equatable, Sendable {
         /// Empty or only White_Space: the speaker goes back to "Speaker 2".
