@@ -1568,7 +1568,7 @@ struct MenuTrackingObserver {
             // went away, must not act on what replaced it: Stop must never start a meeting, and nothing records in
             // the 300 ms after the controls swapped (add-notch-meetings D8, D9).
             guard case .dial(let dial)? = committedContent?.body,
-                dial.slots.contains(where: { $0?.action == action && $0?.enabled == true })
+                dial.slots.contains(where: { $0?.action == action })
             else { return }
             if let swappedAt = clickGate.swappedAt, now < swappedAt + BodyClickGate.swapDelay { return }
             _ = deps.perform(action)

@@ -12,6 +12,14 @@ enum MeetingActivity: Sendable, Equatable {
     case recording(String)
     case paused(String)
     case processing(String)
+
+    /// A meeting records or is paused: every surface names Stop, and Option-Cmd-R stops it (add-notch-meetings D8).
+    var isOpen: Bool {
+        switch self {
+        case .recording, .paused: true
+        case .idle, .processing: false
+        }
+    }
 }
 
 /// How a meeting was started: the shortcut, the menu or the dial, or Record on an offer.
@@ -225,15 +233,6 @@ enum MeetingStartSource: Sendable, Equatable {
     var level: Double { live?.recorder.level ?? MicrophoneCapture.floor }
 
     // MARK: Commands
-
-    /// Option-Cmd-R, the status menu and the dial: stops the meeting, or starts one.
-    func toggle() async {
-        if live != nil {
-            await stop(reason: .owner)
-        } else {
-            await start(source: .manual)
-        }
-    }
 
     /// Starts a meeting. The first start opens the first-use window instead and waits for its Continue (D14).
     func start(source: MeetingStartSource) async {

@@ -59,8 +59,9 @@ final class LibraryWindowModel {
         var newNote: @MainActor (_ folderID: String?) -> Void = { _ in }
         /// The switcher's "Create note": the note with this title, created when missing, opened (D18).
         var createNote: @MainActor (_ title: String) -> Void = { _ in }
-        /// The Meetings empty state's Record Now (add-meeting-capture D16).
-        var recordMeeting: @MainActor () -> Void = {}
+        /// Record Now, the toolbar's Record or Stop Recording, and the palette (add-meeting-capture D16): `stop` is
+        /// what the control showed, and the App acts only in that state (add-notch-meetings D8).
+        var recordMeeting: @MainActor (_ stop: Bool) -> Void = { _ in }
         /// The dictation selected in the Dictations section, for menu commands aimed at it.
         var dictationsSelection: @MainActor (DateInterval?) -> String? = { _ in nil }
         var eraseDictation: (@MainActor @Sendable (String) async -> Void)?
@@ -1090,7 +1091,10 @@ final class LibraryWindowModel {
             },
             openModelSettings: { [weak self] in self?.host.openSettings("Models") },
             openDictationSettings: { [weak self] in self?.host.openSettings("Dictation") },
-            recordMeeting: { [weak self] in self?.host.recordMeeting() },
+            recordMeeting: { [weak self] in
+                guard let self else { return }
+                host.recordMeeting(state.meetingOpen)
+            },
             teachWords: { [weak self] in self?.host.teachWords() },
             dismissTeachWords: { [weak self] in self?.host.dismissTeachWords() },
             command: { [weak self] command in
@@ -1101,7 +1105,7 @@ final class LibraryWindowModel {
                 case .copyLastTranscript: host.copyLastTranscript()
                 case .calendar(let command): host.calendarCommand(command)
                 case .createNote(let title): host.createNote(title)
-                case .toggleMeeting: host.recordMeeting()
+                case .meeting(let stop): host.recordMeeting(stop)
                 case .newChat: host.newAskChat()
                 case .quickAsk: host.quickAsk()
                 case .stopAllReplies: host.stopAllAskReplies()

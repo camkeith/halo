@@ -1117,10 +1117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         floatingBar?.attach(meetings: coordinator)
         // The notch draws the meeting when it is Halo's surface (add-notch-meetings D4, D6).
         island?.attach(meetings: coordinator)
-        libraryModel.host.recordMeeting = { [weak coordinator] in
-            guard let coordinator else { return }
-            Task { await coordinator.toggle() }
-        }
+        libraryModel.host.recordMeeting = { [weak self] stop in self?.recordOrStopMeeting(stop: stop) }
         libraryModel.meetingPages = MeetingPageContext(
             store: store, coordinator: coordinator,
             languageSupport: { [weak self] language in
@@ -1210,20 +1207,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Meeting commands (add-meeting-capture D18)
 
-    /// Option-Cmd-R, Record Meeting or Stop Recording Meeting in the status menu, and the island dial.
-    private func toggleMeeting() {
+    /// Option-Cmd-R: Stop while a meeting shows as open when the key is pressed, otherwise Record. Decided at the
+    /// press, so a meeting that stops on its own a moment later is not followed by a new one (add-notch-meetings D8).
+    private func recordMeetingShortcut() {
         guard let meetings else { return }
-        Task { await meetings.toggle() }
+        recordOrStopMeeting(stop: meetings.activity.isOpen)
     }
 
-    private func toggleMeetingPause() {
-        guard let meetings else { return }
-        Task {
-            if case .paused = meetings.activity {
-                await meetings.resume()
-            } else {
-                await meetings.pause()
-            }
+    /// Record Meeting or Stop Recording Meeting as the surface showed it: Stop never starts a meeting and Record never
+    /// stops one, so a press from a stale surface does nothing (add-notch-meetings D8).
+    private func recordOrStopMeeting(stop: Bool) {
+        if stop {
+            meetingCommand { await $0.stop(reason: .owner) }
+        } else {
+            meetingCommand { await $0.start(source: .manual) }
         }
     }
 
@@ -1261,16 +1258,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openMeeting(id)
     }
 
-    /// The dial's one-way meeting commands (add-notch-meetings D8, D9).
+    /// The one-way meeting commands of the dial, the status menu and the shortcut (add-notch-meetings D8, D9).
     private func meetingCommand(_ command: @escaping @MainActor @Sendable (MeetingCoordinator) async -> Void) {
         guard let meetings else { return }
         Task { await command(meetings) }
-    }
-
-    /// "Record Zoom call": Record on the offer, as the bar's Record does.
-    private func recordOfferedCall() {
-        guard let meetings else { return }
-        Task { await meetings.perform(.record) }
     }
 
     /// The library lists follow a meeting's start, stop and final pass (D16).
@@ -2305,18 +2296,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelDictation: { controller.cancelFromMenu() },
             teachHalo: { Self.teach(teach, unless: controller) },
             canTeach: { TeachHaloWiring.canTeach(FrontmostApp.current()) },
-            recordMeeting: { [weak self] in self?.toggleMeeting() },
-            toggleMeetingPause: { [weak self] in self?.toggleMeetingPause() },
             openMeeting: { [weak self] in self?.openCurrentMeeting() },
-            recordOffer: { [weak self] in self?.recordOfferedCall() },
             startMeeting: { [weak self] in self?.meetingCommand { await $0.start(source: .manual) } },
             stopMeeting: { [weak self] in self?.meetingCommand { await $0.stop(reason: .owner) } },
             pauseMeeting: { [weak self] in self?.meetingCommand { await $0.pause() } },
             resumeMeeting: { [weak self] in self?.meetingCommand { await $0.resume() } },
             recordOfferedCall: { [weak self] pid, appName in
                 self?.meetingCommand { meetings in
-                    // The call the dial showed, or nothing: a click for Zoom never records the Teams call that
-                    // replaced it.
+                    // The call the dial or the menu showed, or nothing: a click for Zoom never records the Teams
+                    // call that replaced it.
                     guard let offer = meetings.offer, offer.name == appName, pid.map({ $0 == offer.pid }) ?? true
                     else { return }
                     await meetings.perform(.record)
@@ -2370,7 +2358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 gettingReady: gettingReady,
                 savesToToday: { today.destinations().contains(.today) }
             ))
-        controller.onRecordMeeting = { [weak self] in self?.toggleMeeting() }
+        controller.onRecordMeeting = { [weak self] in self?.recordMeetingShortcut() }
         self.island = island
         today.destinationsChanged = { [weak island] in island?.noFieldDestinationsChanged() }
         tools.host = island.host
@@ -2634,7 +2622,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil),
             meeting: meetings.map {
                 StatusItemController.Meeting(
-                    activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name)
+                    activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name,
+                    offerPID: $0.offer?.pid)
             })
     }
 
@@ -2936,10 +2925,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController?.presentTemplates(.manage)
     }
 
-    /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18).
+    /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18), as its title showed it.
     @objc func toggleMeetingRecording(_ sender: Any?) {
-        toggleMeeting()
+        guard let item = sender as? NSMenuItem else { return recordMeetingShortcut() }
+        recordOrStopMeeting(stop: item.title == Self.stopRecordingMeetingTitle)
     }
+
+    private static let stopRecordingMeetingTitle = "Stop Recording Meeting"
 
     @objc func deleteLibraryItemsImmediately(_ sender: Any?) {}
 
@@ -2955,7 +2947,7 @@ extension AppDelegate: NSMenuItemValidation {
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleMeetingRecording(_:)) {
-            menuItem.title = meetings?.currentMeetingID == nil ? "Record Meeting" : "Stop Recording Meeting"
+            menuItem.title = meetings?.activity.isOpen == true ? Self.stopRecordingMeetingTitle : "Record Meeting"
             return meetings != nil
         }
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
