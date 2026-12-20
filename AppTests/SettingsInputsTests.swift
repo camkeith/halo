@@ -516,7 +516,7 @@ import Testing
         let library = try await TemporaryStore()
         defer { library.remove() }
         _ = try await library.store.addWord(term: "Cameron")
-        let alwaysOn = AlwaysOnSettings(defaults: defaults)
+        let alwaysOn = AlwaysOnSettings(defaults: defaults, domain: name)
         let history = DictationHistorySettings(defaults: defaults)
         history.keep = .forever
         history.audio = .thirtyDays
@@ -540,7 +540,7 @@ import Testing
         #expect(history.showFineness)
         // add-always-on D4: Reset Settings never changes Always-on, since a reset could lengthen what it keeps.
         #expect(alwaysOn.audioRetention == .sevenDays)
-        #expect(AlwaysOnSettings(defaults: defaults).audioRetention == .sevenDays)
+        #expect(AlwaysOnSettings(defaults: defaults, domain: name).audioRetention == .sevenDays)
         let stored = DictationHistorySettings(defaults: defaults)
         #expect(stored.keep == .thirtyDays)
         #expect(stored.audio == .sevenDays)
