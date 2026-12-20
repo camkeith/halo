@@ -26,6 +26,8 @@ import Testing
             var value: String
             var selection: Range<Int>
             var selectAnswers = true
+            /// The field reports no selection range (some apps do not).
+            var noRange = false
             var calls: [String] = []
         }
 
@@ -73,9 +75,13 @@ import Testing
             state.withLock { $0.calls.append("write") }
             return false
         }
+        /// The field's text, for Undo's check before it selects; nil for another element.
         func readBack(token: ElementToken) async -> TextState? {
-            state.withLock { $0.calls.append("readBack") }
-            return nil
+            state.withLock { state in
+                state.calls.append("readBack")
+                guard case .focused(let element) = state.focus, element.token == token else { return nil }
+                return TextState(value: state.value, caret: state.selection.upperBound)
+            }
         }
         func readRole(pid: pid_t) async {}
         func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
@@ -90,7 +96,8 @@ import Testing
                 let units = Array(state.value.utf16)
                 let text = String(decoding: units[state.selection], as: UTF16.self)
                 return SelectionRead(
-                    text: text, range: state.selection, bounds: CGRect(x: 120, y: 300, width: 240, height: 18))
+                    text: text, range: state.noRange ? nil : state.selection,
+                    bounds: CGRect(x: 120, y: 300, width: 240, height: 18))
             }
         }
         func select(_ range: Range<Int>, token: ElementToken) async -> Bool {
@@ -123,10 +130,18 @@ import Testing
         var front: FrontmostApp? = AppCommandTests.mail
         var allowed = true
         var busy = false
+        /// Also busy while this says so, for a dictation that starts at a given AX call.
+        var busyWhile: (@MainActor () -> Bool)?
         var capture = NoteCommandTarget.Capture.elsewhere
         /// What each insert returns; verified by default. A verified or unverified one pastes into the field.
         var outcomes: [DictationOutcome] = []
         var inserts: [String] = []
+        /// Whether each insert borrowed the clipboard (Undo) or not (Accept).
+        var borrowed: [Bool] = []
+        /// While set, each insert waits here until the test resumes it.
+        var holdInserts = false
+        var held: [CheckedContinuation<Void, Never>] = []
+        let originals: CommandOriginal.Count
 
         init(_ steps: [FakeModelService.Step], value: String = message, selected: String = selected) throws {
             let service = FakeModelService(steps)
@@ -154,17 +169,22 @@ import Testing
                 .init(
                     service: service, model: { .ready(ModelRegistry.qwen35_9B) }, contextTokens: 16_000,
                     sleep: { _ in try Task.checkCancellation() }))
+            let originals = CommandOriginal.Count()
+            self.originals = originals
             let box = Box()
             var apps = AppCommandTarget.Access.live(
                 accessibility: ax,
-                insert: { text, _ in
+                insert: { text, _, borrow in
                     guard let rig = box.rig else { return .cancelled }
                     rig.inserts.append(text)
+                    rig.borrowed.append(borrow)
+                    if rig.holdInserts { await withCheckedContinuation { rig.held.append($0) } }
                     let outcome = rig.outcomes.isEmpty ? .inserted(.verified) : rig.outcomes.removeFirst()
                     if case .inserted = outcome { ax.paste(text) }
                     return outcome
                 },
-                typingAllowed: { _ in box.rig?.allowed ?? false }, dictationBusy: { box.rig?.busy ?? false },
+                typingAllowed: { _ in box.rig?.allowed ?? false },
+                dictationBusy: { box.rig.map { $0.busy || $0.busyWhile?() == true } ?? false },
                 frontmost: { box.rig?.front }, ownWindow: OwnWindowText(pid: 1) { nil })
             apps.sleep = { _ in await Task.yield() }
             controller = CommandController(
@@ -188,7 +208,7 @@ import Testing
                         center.postToast(toast)
                     },
                     retireToast: { center.retireToast(key: $0) }, openTypingGuide: { box.rig?.guides += 1 },
-                    hide: { _ in box.rig?.hides += 1 }))
+                    hide: { _ in box.rig?.hides += 1 }, originals: originals))
             box.rig = self
             center.toast = sink
         }
@@ -248,14 +268,16 @@ import Testing
         #expect(rig.inserts == [Self.rewritten])
         #expect(rig.ax.value == "Hi Jon,\n\(Self.rewritten)\nThanks")
         #expect(rig.toast?.title == "Replaced in Mail" && rig.toast?.action?.verb == "Undo")
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 1)
+        #expect(rig.originals.current == 1)
 
         try await rig.pressToast()
         #expect(rig.inserts == [Self.rewritten, Self.selected])
+        // Accept may leave its result on the clipboard as dictation does; Undo only borrows it (audit B3).
+        #expect(rig.borrowed == [false, true])
         #expect(rig.ax.value == Self.message)
         #expect(rig.said.last == "Undone")
         #expect(rig.toast == nil)
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 0)
+        #expect(rig.originals.current == 0)
     }
 
     @Test func undoAfterTheTextWasEditedChangesNothingAndOffersTheOriginal() async throws {
@@ -272,7 +294,7 @@ import Testing
         #expect(rig.toast?.action?.verb == "Copy Original")
         try await rig.pressToast()
         #expect(rig.copied == [Self.selected])
-        #expect(rig.toast == nil && CommandOriginal.live.load(ordering: .relaxed) == 0)
+        #expect(rig.toast == nil && rig.originals.current == 0)
     }
 
     @Test func undoWithAnEvictedTokenOrTheAppGoneTakesTheCopyPath() async throws {
@@ -358,7 +380,25 @@ import Testing
         await rig.accept()
         #expect(!rig.controller.isPresented && rig.ax.value == Self.message)
         #expect(rig.posted == ["Copied instead | Press \u{2318}V in Mail to paste the result."])
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 0)
+        // A slow app can still take the paste later (audit note 2): the original stays with this toast only.
+        #expect(rig.toast?.action?.verb == "Copy Original" && rig.originals.current == 1)
+        try await rig.pressToast()
+        #expect(rig.copied == [Self.selected])
+        rig.controller.appQuit(Self.mail.pid)
+        #expect(rig.toast == nil && rig.originals.current == 0)
+    }
+
+    /// A field that took the result but gives no selection range: nothing says where Halo's text is, so there is no
+    /// Undo, and the toast says the words were checked, not where they were. It is not called unverified (audit).
+    @Test func aVerifiedPasteWithoutARangeSaysWhatWasChecked() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        rig.ax.edit { $0.noRange = true }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        #expect(rig.toast?.title == "Replaced in Mail")
+        #expect(rig.toast?.detail == CommandController.noRangeDetail)
+        #expect(rig.toast?.action?.verb == "Copy Original")
     }
 
     @Test func acceptWaitsForADictationAndRefusesWhileItRuns() async throws {
@@ -469,10 +509,10 @@ import Testing
         defer { rig.close() }
         await rig.give("make this friendlier")
         await rig.accept()
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 1)
+        #expect(rig.originals.current == 1)
         rig.ax.edit { $0.selection = 0..<6 }
         await rig.give("make this shorter")
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 0)
+        #expect(rig.originals.current == 0)
         #expect(rig.toast == nil)
         #expect(rig.controller.isPresented && rig.controller.runner.job?.source == "Hi Jon")
     }
@@ -482,10 +522,10 @@ import Testing
         defer { rig.close() }
         await rig.give("make this friendlier")
         await rig.accept()
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 1)
+        #expect(rig.originals.current == 1)
         rig.clock.advance(by: .seconds(3_600))
         #expect(await eventually { rig.toast == nil })
-        #expect(await eventually { CommandOriginal.live.load(ordering: .relaxed) == 0 })
+        #expect(await eventually { rig.originals.current == 0 })
     }
 
     @Test(arguments: ["drop", "quit", "dismiss"]) func leavingDropsTheOriginal(how: String) async throws {
@@ -495,14 +535,14 @@ import Testing
         rig.controller.observe(workspace: workspace, application: NotificationCenter(), distributed: nil)
         await rig.give("make this friendlier")
         await rig.accept()
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 1)
+        #expect(rig.originals.current == 1)
         switch how {
         case "drop": workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         case "quit": rig.controller.appQuit(Self.mail.pid)
         default: rig.center.close()
         }
         #expect(rig.toast == nil)
-        #expect(CommandOriginal.live.load(ordering: .relaxed) == 0)
+        #expect(rig.originals.current == 0)
     }
 
     @Test func anotherAppQuittingLeavesTheToast() async throws {
@@ -556,6 +596,207 @@ import Testing
         for bounds in [nil, CGRect.zero] {
             let fallback = AppCommandTarget.anchor(bounds: bounds, mainHeight: 1_000, visibleFrame: screen)
             #expect(fallback.midX == screen.midX && fallback.minY == screen.minY + AppCommandTarget.barClearance)
+        }
+    }
+}
+
+// MARK: Audit attack tests (independent auditor)
+
+extension AppCommandTests {
+    private static let notes = FrontmostApp(pid: 9, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
+
+    @Test func auditDoubleReturnReplacesOnce() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.controller.pressReturn()
+        rig.controller.pressReturn()
+        rig.controller.accept()
+        await rig.controller.settle()
+        #expect(rig.inserts == [Self.rewritten])
+        #expect(rig.ax.value == "Hi Jon,\n\(Self.rewritten)\nThanks")
+    }
+
+    @Test func auditSelectionMovedWhileWaitingForTheAppWritesNothing() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.front = Self.notes
+        rig.controller.accept()
+        for _ in 0..<5 { await Task.yield() }
+        rig.ax.edit { $0.selection = 0..<6 }
+        rig.front = Self.mail
+        await rig.controller.settle()
+        #expect(rig.inserts.isEmpty && rig.ax.value == Self.message)
+        #expect(rig.controller.isPresented && rig.controller.refusal == .selectionChanged)
+    }
+
+    @Test func auditEscapeWhileWaitingForTheAppWritesNothing() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.front = Self.notes
+        rig.controller.accept()
+        await Task.yield()
+        await Task.yield()
+        rig.controller.close()
+        rig.front = Self.mail
+        await rig.controller.settle()
+        #expect(rig.inserts.isEmpty && rig.ax.value == Self.message && rig.toast == nil)
+        #expect(rig.originals.current == 0)
+    }
+
+    @Test func auditUndoPressedTwiceWritesOnce() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        await rig.controller.settle()
+        #expect(rig.inserts == [Self.rewritten, Self.selected])
+        #expect(rig.ax.value == Self.message && rig.originals.current == 0)
+    }
+
+    @Test func auditUndoAfterTypingBeforeHalosTextChangesNothing() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        rig.ax.edit { $0.value = "Dear Cameron, " + $0.value }
+        let edited = rig.ax.value
+        try await rig.pressToast()
+        #expect(rig.inserts == [Self.rewritten] && rig.ax.value == edited)
+        #expect(rig.toast?.title == "Couldn't undo in Mail")
+    }
+
+    @Test func auditUndoAfterTypingAfterHalosTextKeepsTheTyping() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        rig.ax.edit { $0.value += "\nCameron" }
+        try await rig.pressToast()
+        #expect(rig.ax.value == Self.message + "\nCameron")
+    }
+
+    /// Spec "The original goes": when another command is given, Halo keeps the original nowhere. Here the person
+    /// pressed Undo while a dictation was being written, then gave another command.
+    @Test func auditASecondCommandDuringAPendingUndoDropsTheOriginal() async throws {
+        let rig = try Rig([Self.reply(), Self.reply("Send the plan, please.")])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        #expect(rig.originals.current == 1)
+        rig.busy = true
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.ax.edit { $0.selection = 0..<6 }
+        let id = UUID()
+        rig.controller.began(id)
+        rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
+        await rig.controller.settle()
+        await rig.controller.runner.settle()
+        #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
+        #expect(rig.originals.current == 0)
+    }
+
+    @Test(arguments: ["quit", "lock", "resign"]) func auditLeavingDuringAPendingUndoWritesNothing(how: String)
+        async throws
+    {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        let workspace = NotificationCenter()
+        let distributed = NotificationCenter()
+        rig.controller.observe(workspace: workspace, application: NotificationCenter(), distributed: distributed)
+        await rig.give("make this friendlier")
+        await rig.accept()
+        rig.busy = true
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        await Task.yield()
+        switch how {
+        case "quit": rig.controller.appQuit(Self.mail.pid)
+        case "lock": distributed.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        default: workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        }
+        rig.busy = false
+        await rig.controller.settle()
+        #expect(rig.inserts == [Self.rewritten], "\(how)")
+        #expect(rig.toast == nil && rig.originals.current == 0, "\(how)")
+    }
+
+    /// A dictation that starts being written while Accept waits for the app to come back is waited for: the two
+    /// insertions never overlap (design build note 58). Past the dictation wait, Accept gives up and says why.
+    @Test func auditADictationThatStartsDuringTheFrontWaitIsWaitedFor() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.front = Self.notes
+        rig.controller.accept()
+        for _ in 0..<3 { await Task.yield() }
+        rig.busy = true
+        rig.front = Self.mail
+        await rig.controller.settle()
+        #expect(rig.inserts.isEmpty)
+        // The panel comes back and says why.
+        #expect(rig.controller.refusal == .dictating && rig.presents == 2)
+    }
+
+    /// A second Return while the first Replace is still writing does nothing (audit mutant A3: without `isApplying`
+    /// the second would recheck the unchanged field and write again).
+    @Test func returnWhileReplaceIsWritingDoesNothing() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.holdInserts = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1)
+        rig.controller.pressReturn()
+        rig.controller.accept()
+        for _ in 0..<50 { await Task.yield() }
+        rig.holdInserts = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        #expect(rig.inserts == [Self.rewritten])
+    }
+
+    /// The same for Undo: a dictation written while Undo selects Halo's text again is waited for, and Undo goes on
+    /// once it is done.
+    @Test func undoWaitsForADictationThatStartsWhileItSelects() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        // A dictation starts being written as soon as Undo has selected Halo's text.
+        var written = false
+        rig.busyWhile = { rig.ax.calls.contains("select") && !written }
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.inserts == [Self.rewritten])
+        written = true
+        await rig.controller.settle()
+        #expect(rig.inserts == [Self.rewritten, Self.selected])
+        // Selected again after the wait, since the dictation could have changed the field.
+        #expect(rig.ax.calls.filter { $0 == "select" }.count == 2)
+        #expect(rig.ax.value == Self.message)
+    }
+
+    /// Another app's bounds are untrusted: a NaN origin passes the live client's rect filter (it checks only null,
+    /// infinite and the size), and NSWindow.setFrame raises on a NaN frame.
+    @Test func auditNaNBoundsGiveAFiniteFrame() {
+        let screen = CGRect(x: 0, y: 40, width: 1_440, height: 860)
+        for bounds in [
+            CGRect(x: CGFloat.nan, y: CGFloat.nan, width: 10, height: 10),
+            CGRect(x: 10, y: CGFloat.nan, width: 10, height: 10),
+            CGRect(x: CGFloat.nan, y: 10, width: 10, height: 10),
+        ] {
+            let anchor = AppCommandTarget.anchor(bounds: bounds, mainHeight: 1_000, visibleFrame: screen)
+            let frame = CommandPanelFrame.frame(anchor: anchor, height: 136, visibleFrame: screen)
+            #expect(frame.origin.x.isFinite && frame.origin.y.isFinite, "\(bounds)")
         }
     }
 }

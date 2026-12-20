@@ -64,7 +64,9 @@ import Testing
             sourceBundleID: Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo", accessibility: client)
         let access = AppCommandTarget.Access.live(
             accessibility: client,
-            insert: { text, target in await inserter.insert(text, into: target).outcome },
+            insert: { text, target, borrow in
+                await inserter.insert(text, into: target, returnsClipboard: borrow).outcome
+            },
             typingAllowed: DictationWiring.typingAllowed, dictationBusy: { false })
         let app = try #require(access.frontmost())
         guard case .selected(let proof) = await access.read(app) else {
@@ -75,14 +77,15 @@ import Testing
 
         let target = AppCommandTarget(proof: proof, anchor: .zero)
         let outcome = await target.apply(Self.rewritten, access: access, hide: {}, isWanted: { true })
-        #expect(outcome == .replaced(undoAt: start), "\(bundleID)")
+        #expect(outcome == .replaced(undoAt: start, verified: true), "\(bundleID)")
         let replaced = Self.message.replacingOccurrences(of: Self.selected, with: Self.rewritten)
         #expect(await client.readBack(token: field.token)?.value == replaced, "\(bundleID)")
 
         // Halo's Undo: select Halo's text again, check it, put the original back.
         let undone = await access.reselect(Self.rewritten, start, proof, access.frontmost())
         let fresh = try #require(undone, "Undo did not find Halo's text in \(bundleID)")
-        let back = await access.insert(Self.selected, fresh)
+        // Undo borrows the clipboard, as the controller's does.
+        let back = await access.insert(Self.selected, fresh, true)
         #expect(back == .inserted(.verified) || back == .inserted(.unverified), "\(bundleID)")
         let token = try #require(fresh.element?.token)
         #expect(await client.readBack(token: token)?.value == Self.message, "\(bundleID)")

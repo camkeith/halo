@@ -24,8 +24,11 @@ import Synchronization
             _, _, _, _ in
             nil
         }
-        /// `TextInserter.insert`, shared with dictation.
-        var insert: @MainActor (String, InsertionTarget) async -> DictationOutcome = { _, _ in .cancelled }
+        /// `TextInserter.insert`, shared with dictation. With `returnsClipboard` (Undo) the text never stays on the
+        /// clipboard (audit B3).
+        var insert: @MainActor (String, InsertionTarget, _ returnsClipboard: Bool) async -> DictationOutcome = {
+            _, _, _ in .cancelled
+        }
         /// A dictation is being written now: the inserter and the clipboard are its.
         var dictationBusy: @MainActor () -> Bool = { false }
         /// The selection's AX bounds, or nil, as an anchor in AppKit coordinates.
@@ -35,8 +38,9 @@ import Synchronization
 
     nonisolated enum Outcome: Equatable, Sendable {
         /// The field took the result. `undoAt` is where Halo's text starts when Undo can find it again; nil when the
-        /// insertion could not be verified or the field has no range, so only Copy Original can help.
-        case replaced(undoAt: Int?)
+        /// insertion could not be verified or the field has no range, so only Copy Original can help. `verified` is
+        /// false when the field could not be read back.
+        case replaced(undoAt: Int?, verified: Bool)
         /// The app, the field or the selection is not what the command read: nothing changed there.
         case selectionChanged
         /// The paste could not be confirmed and the field reads as before: the result is on the clipboard.
@@ -88,13 +92,23 @@ import Synchronization
             guard isWanted() else { return .dropped }
         }
         guard isWanted() else { return .dropped }
-        guard let fresh = await access.recheck(proof, access.frontmost()) else {
-            return isWanted() ? .selectionChanged : .dropped
-        }
-        guard isWanted() else { return .dropped }
-        switch await access.insert(text, fresh) {
-        case .inserted(.verified): return .replaced(undoAt: proof.range?.lowerBound)
-        case .inserted(.unverified): return .replaced(undoAt: nil)
+        // A dictation can start being written during the front wait or the recheck, which both suspend. Wait for it
+        // and check the field again, until the last check finds none: from there to the insert nothing suspends, so
+        // no dictation can start between them (build note 58).
+        var fresh: InsertionTarget
+        repeat {
+            guard await Self.waitForDictation(access, isWanted: isWanted) else {
+                return isWanted() ? .dictating : .dropped
+            }
+            guard let checked = await access.recheck(proof, access.frontmost()) else {
+                return isWanted() ? .selectionChanged : .dropped
+            }
+            guard isWanted() else { return .dropped }
+            fresh = checked
+        } while access.dictationBusy()
+        switch await access.insert(text, fresh, false) {
+        case .inserted(.verified): return .replaced(undoAt: proof.range?.lowerBound, verified: true)
+        case .inserted(.unverified): return .replaced(undoAt: nil, verified: false)
         case .failed(.copiedInstead): return .copiedInstead
         default: return .notPasted
         }
@@ -120,18 +134,20 @@ import Synchronization
         return isWanted()
     }
 
-    /// AX bounds are global from the top left of the main display, AppKit's from its bottom left. Without bounds the
-    /// panel opens above the bar, at the bottom middle of the screen in use.
+    /// AX bounds are global from the top left of the main display, AppKit's from its bottom left. Without usable
+    /// bounds (none, empty, or with an edge that is not finite: another app's answer is untrusted) the panel opens
+    /// above the bar, at the bottom middle of the screen in use.
     static func anchor(
         bounds: CGRect?, mainHeight: CGFloat? = NSScreen.screens.first?.frame.maxY,
         visibleFrame: CGRect? = NSScreen.main?.visibleFrame
     ) -> CGRect {
-        if let bounds, let mainHeight, bounds.width.isFinite, bounds.height.isFinite,
+        if let bounds, let mainHeight, mainHeight.isFinite, AXScreenRect.isUsable(bounds),
             !(bounds.origin == .zero && bounds.size == .zero)
         {
-            return CGRect(
+            let flipped = CGRect(
                 x: bounds.minX, y: mainHeight - bounds.maxY, width: max(bounds.width, 1),
                 height: max(bounds.height, 1))
+            if AXScreenRect.isUsable(flipped) { return flipped }
         }
         let screen = visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         return CGRect(
@@ -148,7 +164,7 @@ extension AppCommandTarget.Access {
     /// check (`DictationWiring.typingAllowed`).
     static func live(
         accessibility: any AccessibilityClient,
-        insert: @escaping @MainActor (String, InsertionTarget) async -> DictationOutcome,
+        insert: @escaping @MainActor (String, InsertionTarget, Bool) async -> DictationOutcome,
         typingAllowed: @escaping @MainActor (FrontmostApp) -> Bool,
         dictationBusy: @escaping @MainActor () -> Bool,
         frontmost: @escaping @MainActor () -> FrontmostApp? = { FrontmostApp.current() },
@@ -179,8 +195,13 @@ extension AppCommandTarget.Access {
 /// The original text behind an Undo toast. Only the toast's own actions hold it, so it goes when the toast closes,
 /// is replaced or is retired.
 nonisolated final class CommandOriginal: Sendable {
-    /// How many exist now, so a test can prove that none outlives its toast.
-    static let live = Atomic<Int>(0)
+    /// How many of one controller's originals exist now, so a test can prove that none outlives its toast. Each
+    /// controller counts its own, so one test's leak cannot fail another's.
+    final class Count: Sendable {
+        private let value = Atomic<Int>(0)
+        var current: Int { value.load(ordering: .relaxed) }
+        func add(_ delta: Int) { value.add(delta, ordering: .relaxed) }
+    }
 
     let text: String
     /// What Halo wrote over it.
@@ -188,16 +209,18 @@ nonisolated final class CommandOriginal: Sendable {
     /// Where Halo's text starts in the field; nil when Undo cannot find it again.
     let location: Int?
     let proof: CommandSelection.Proof
+    private let count: Count
 
-    init(text: String, inserted: String, location: Int?, proof: CommandSelection.Proof) {
+    init(text: String, inserted: String, location: Int?, proof: CommandSelection.Proof, count: Count) {
         self.text = text
         self.inserted = inserted
         self.location = location
         self.proof = proof
-        Self.live.add(1, ordering: .relaxed)
+        self.count = count
+        count.add(1)
     }
 
-    deinit { Self.live.subtract(1, ordering: .relaxed) }
+    deinit { count.add(-1) }
 
     var appName: String { AppCommandTarget.name(of: proof.target.app) }
     var pid: pid_t { proof.target.app.pid }

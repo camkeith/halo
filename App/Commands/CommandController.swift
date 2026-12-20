@@ -27,6 +27,8 @@ import SwiftUI
         /// The guide to the permission typing needs, which a command in another app needs too.
         var openTypingGuide: @MainActor () -> Void = {}
         var hide: @MainActor (CommandPanel) -> Void = { $0.orderOut(nil) }
+        /// The originals behind this controller's toasts.
+        var originals = CommandOriginal.Count()
     }
 
     /// In Halo, outside a note; or anywhere in the store edition, which has no Accessibility API.
@@ -45,6 +47,8 @@ import SwiftUI
     static func undoFailedTitle(_ app: String) -> String { "Couldn't undo in \(app)" }
     static let undoFailedDetail = "Press \u{2318}Z there, or copy your original text."
     static let unverifiedDetail = "Halo couldn't check it. Press \u{2318}Z there to undo."
+    /// The field took the result, but it gives no position: Halo matched the words it read, not where they were.
+    static let noRangeDetail = "Halo checked the words, not where they were. Press \u{2318}Z there to undo."
     static func copiedDetail(_ app: String) -> String { "Press \u{2318}V in \(app) to paste the result." }
     /// Every command notice shares one key, so a newer one replaces the older.
     static let noticeKey = "commands.notice"
@@ -269,17 +273,25 @@ import SwiftUI
                 isApplying = false
                 HaloLog.app.notice("command apply outcome=\(Self.code(outcome), privacy: .public)")
                 switch outcome {
-                case .replaced(let undoAt):
+                case .replaced(let undoAt, let verified):
                     let original = CommandOriginal(
-                        text: app.source, inserted: text, location: undoAt, proof: app.proof)
+                        text: app.source, inserted: text, location: undoAt, proof: app.proof,
+                        count: dependencies.originals)
                     close()
-                    postReplaced(original)
+                    postReplaced(original, verified: verified)
                 case .copiedInstead:
+                    // A slow app can still take the paste later (audit note 2), so the original stays with this
+                    // toast, as with an Undo toast.
+                    let original = CommandOriginal(
+                        text: app.source, inserted: text, location: nil, proof: app.proof,
+                        count: dependencies.originals)
                     close()
-                    dependencies.postNotice(Self.copiedTitle, Self.copiedDetail(app.appName))
+                    replacedPID = original.pid
+                    dependencies.postToast(Self.copiedToast(app.appName, copy: copyOriginal(original)))
                 case .selectionChanged: showAgain(.selectionChanged)
                 case .notPasted: showAgain(.notPasted)
-                case .dictating: refusal = .dictating
+                // The panel may already be hidden: a dictation can start while Accept waits for the app.
+                case .dictating: showAgain(.dictating)
                 case .dropped: break
                 }
             }
@@ -295,7 +307,8 @@ import SwiftUI
 
     private static func code(_ outcome: AppCommandTarget.Outcome) -> String {
         switch outcome {
-        case .replaced(let undoAt): undoAt == nil ? "unverified" : "replaced"
+        case .replaced(let undoAt, let verified):
+            verified ? (undoAt == nil ? "replacedNoRange" : "replaced") : "unverified"
         case .selectionChanged: "changed"
         case .copiedInstead: "copied"
         case .notPasted: "notPasted"
@@ -308,7 +321,7 @@ import SwiftUI
 
     /// "Replaced in Mail" with Undo, or with Copy Original when Undo could not find Halo's text again. The original
     /// is captured by the actions only.
-    private func postReplaced(_ original: CommandOriginal) {
+    private func postReplaced(_ original: CommandOriginal, verified: Bool) {
         replacedPID = original.pid
         var undo: (@MainActor () -> Bool)?
         if original.location != nil {
@@ -317,7 +330,8 @@ import SwiftUI
                 return self != nil
             }
         }
-        dependencies.postToast(Self.replacedToast(original.appName, undo: undo, copy: copyOriginal(original)))
+        dependencies.postToast(
+            Self.replacedToast(original.appName, undo: undo, verified: verified, copy: copyOriginal(original)))
     }
 
     private func copyOriginal(_ original: CommandOriginal) -> @MainActor () -> Bool {
@@ -330,18 +344,25 @@ import SwiftUI
 
     // MARK: Toasts (also drawn by the snapshots)
 
-    /// "Replaced in Mail" with Undo; without one (the insertion could not be checked) with Copy Original.
+    /// "Replaced in Mail" with Undo; without one with Copy Original, saying why: the insertion could not be checked,
+    /// or (`verified`) the field gives no position.
     static func replacedToast(
-        _ app: String, undo: (@MainActor () -> Bool)?, copy: @escaping @MainActor () -> Bool
+        _ app: String, undo: (@MainActor () -> Bool)?, verified: Bool = false, copy: @escaping @MainActor () -> Bool
     ) -> NoticeCenter.FeatureToast {
         guard let undo else {
             return .init(
-                key: replacedKey, title: replacedTitle(app), detail: unverifiedDetail, primary: copyOriginalAction(copy)
-            )
+                key: replacedKey, title: replacedTitle(app), detail: verified ? noRangeDetail : unverifiedDetail,
+                primary: copyOriginalAction(copy))
         }
         return .init(
             key: replacedKey, title: replacedTitle(app),
             primary: .init("Undo", hint: "Puts your original text back.", perform: undo))
+    }
+
+    /// "Copied instead": the result is on the clipboard, and Copy Original stays in case the app took it late.
+    static func copiedToast(_ app: String, copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+        .init(
+            key: replacedKey, title: copiedTitle, detail: copiedDetail(app), primary: copyOriginalAction(copy))
     }
 
     static func undoFailedToast(_ app: String, copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
@@ -369,11 +390,11 @@ import SwiftUI
         undoing = Task { [weak self] in
             var outcome: DictationOutcome?
             if let location = original.location,
-                await AppCommandTarget.waitForDictation(apps, isWanted: { self?.generation == generation }),
-                let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
-                self?.generation == generation
+                let fresh = await Self.reselect(
+                    original, at: location, apps, isWanted: { self?.generation == generation })
             {
-                outcome = await apps.insert(original.text, fresh)
+                // The clipboard is only borrowed: the original never stays on it (audit B3).
+                outcome = await apps.insert(original.text, fresh, true)
             }
             guard let self, self.generation == generation else { return }
             if case .inserted? = outcome {
@@ -388,7 +409,26 @@ import SwiftUI
         }
     }
 
+    /// Waits for a dictation being written and selects Halo's text again, until the last check finds no dictation:
+    /// from there to the insert nothing suspends (build note 58). Nil when either fails or Undo is no longer wanted.
+    private static func reselect(
+        _ original: CommandOriginal, at location: Int, _ apps: AppCommandTarget.Access,
+        isWanted: @MainActor () -> Bool
+    ) async -> InsertionTarget? {
+        var fresh: InsertionTarget?
+        repeat {
+            guard await AppCommandTarget.waitForDictation(apps, isWanted: isWanted) else { return nil }
+            fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost())
+            guard fresh != nil, isWanted() else { return nil }
+        } while apps.dictationBusy()
+        return fresh
+    }
+
+    /// Retires the Undo toast and its original, and stops an Undo still waiting or writing: nothing may put the
+    /// original back after this (audit B2).
     private func retireReplaced() {
+        generation += 1
+        undoing?.cancel()
         dependencies.retireToast(Self.replacedKey)
         replacedPID = nil
     }
@@ -451,7 +491,6 @@ import SwiftUI
         spoken = nil
         heardID = nil
         reading?.cancel()
-        generation += 1
         retireReplaced()
         close()
     }
@@ -459,10 +498,7 @@ import SwiftUI
     /// The app a command works on quit: its panel closes, and its Undo toast goes with the original.
     func appQuit(_ pid: pid_t) {
         if target?.app?.proof.target.app.pid == pid { close() }
-        if replacedPID == pid {
-            generation += 1
-            retireReplaced()
-        }
+        if replacedPID == pid { retireReplaced() }
     }
 
     func observe(
