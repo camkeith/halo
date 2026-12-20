@@ -511,8 +511,9 @@ struct MemoryMentions {
     private let words: [String]
     private let phrases: MemoryPhrases
     /// One main word alone says too little, so a memory with only one has none here.
+    /// Numbers are not here: "1,200" and "twelve hundred" are the same one.
     private let terms: [[(text: String, prefix: String?)]]
-    /// The numbers that a search leaves out, with the words beside them.
+    /// The numbers of the memories, with the words beside them.
     private let numbers: [[(number: String, before: String?, after: String?)]]
     private let needles: [(text: String, prefix: String?)]
     private let sets: [Set<Int>]
@@ -524,10 +525,12 @@ struct MemoryMentions {
         phrases = MemoryPhrases(words)
         terms = words.map { words in
             let terms = AskQueryTerms.parse(words, now: Date(), calendar: .current).terms
-            return terms.count > 1 ? terms.map { ($0.text, $0.prefix) } : []
+            guard terms.count > 1 else { return [] }
+            let named = terms.filter { !Self.isNumber($0.text) }
+            return (named.isEmpty ? terms : named).map { ($0.text, $0.prefix) }
         }
         numbers = words.map { words in
-            let tokens = MemoryPhrases.tokens(words)
+            let tokens = Self.wholeNumbers(MemoryPhrases.tokens(words))
             return tokens.indices.filter { Self.isNumber(tokens[$0]) }.map { place in
                 (
                     tokens[place], place > 0 ? tokens[place - 1] : nil,
@@ -558,10 +561,13 @@ struct MemoryMentions {
     }
 
     /// Floor 4 is not close to floor 2, but "floor two" is: what is spoken has numbers as words. A word beside the number
-    /// must have another number there each time, and the text must not have the number of the memory at all.
-    private func hasAnotherNumber(of index: Int, in tokens: [String]) -> Bool {
-        numbers[index].contains { number, before, after in
-            guard !tokens.contains(number) else { return false }
+    /// must have another number there each time, and the text must not have the number of the memory at all. Beside only
+    /// one main word, the text must have it.
+    private func hasAnotherNumber(of index: Int, in text: [String]) -> Bool {
+        let tokens = Self.wholeNumbers(text)
+        return numbers[index].contains { number, before, after in
+            guard !tokens.contains(number), !text.contains(number) else { return false }
+            guard terms[index].count != 1 else { return true }
             return [(before, 1), (after, -1)].contains { word, step in
                 let beside = tokens.indices.filter { tokens[$0] == word }.map { $0 + step }
                 return !beside.isEmpty && beside.allSatisfy { tokens.indices.contains($0) && Self.isNumber(tokens[$0]) }
@@ -570,6 +576,22 @@ struct MemoryMentions {
     }
 
     private static func isNumber(_ token: String) -> Bool { token.contains(where: \.isNumber) }
+
+    /// "15th" is 15, and the two tokens of "1,200" are 1200.
+    private static func wholeNumbers(_ tokens: [String]) -> [String] {
+        var whole: [String] = []
+        var isOpen = false
+        for token in tokens {
+            let isDigits = token.allSatisfy(\.isNumber)
+            if isOpen, isDigits, token.count == 3 {
+                whole[whole.count - 1] += token
+                continue
+            }
+            isOpen = isDigits && token.count <= 3
+            whole.append(token.wholeMatch(of: /(\d+)(?:st|nd|rd|th)/).map { String($0.1) } ?? token)
+        }
+        return whole
+    }
 
     /// The words of the memories that a piece of a text holds, by their place in `sets`. Pieces that hold all of one set
     /// between them can say it together.
@@ -675,7 +697,10 @@ struct MemoryMentions {
                 let sql = "\(index.sql) \(index.text) WHERE \(index.fts) MATCH ?"
                 var rows = try Row.fetchAll(db, sql: sql, arguments: ["\(index.column)(\(query))"])
                 if !numbers[place].isEmpty {
-                    rows.removeAll { hasAnotherNumber(of: place, in: MemoryPhrases.tokens($0["said"])) }
+                    rows.removeAll {
+                        let said = MemoryPhrases.tokens($0["said"])
+                        return !isSaid(in: said) && hasAnotherNumber(of: place, in: said)
+                    }
                 }
                 add(rows, index.kind)
                 // NEAR looks at the title or at the body, and a note can say it with both.

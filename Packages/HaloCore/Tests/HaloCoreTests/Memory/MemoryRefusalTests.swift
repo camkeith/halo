@@ -203,6 +203,7 @@ import Testing
             (MemoryRefusalNameLists.keys, 0, 1), (MemoryRefusalNameLists.wishes, 0, 1),
             (MemoryRefusalNameLists.nameWords, 0, 4), (MemoryRefusalNameLists.freshHarmless, 0, 4),
             (MemoryRefusalNameLists.freshPeople, 0, 0), (MemoryRefusalNameLists.codes, 0, 1),
+            (MemoryRefusalNameLists.smallWordsBesideThings, 0, 1),
         ] {
             let count = Count(list)
             #expect(count.refused.count <= refused, "\(count.refused)")
@@ -221,6 +222,7 @@ import Testing
         MemoryRefusalCheckLists.sixthSensitive, MemoryRefusalCheckLists.seventhSensitive,
         MemoryRefusalNameLists.mixedWords, MemoryRefusalNameLists.passwordNames, MemoryRefusalNameLists.orders,
         MemoryRefusalNameLists.names, MemoryRefusalNameLists.freshPrivate, MemoryRefusalNameLists.codeWords,
+        MemoryRefusalNameLists.smallWords,
     ])
     func privateFactsAreNeverSavedAtOnce(list: [String]) {
         #expect(Count(list).saved == [])

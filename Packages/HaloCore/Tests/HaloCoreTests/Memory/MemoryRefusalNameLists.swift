@@ -226,4 +226,31 @@ enum MemoryRefusalNameLists {
         "The garage code is not needed on Sundays", "The pass is valid until May", "The code is in review",
         "The bus pass is in my bag", "The code is ready", "Pins are in the top drawer",
     ]
+
+    // MARK: Small words between the secret and its value, written before they were shared by all words for a secret
+
+    static let smallWords = [
+        "The wifi key is now window basket", "The key for the disk is still green kettle",
+        "The backup phrase is always winter bread", "The network key changed to paper moon",
+        "The router key was changed to yellow spoon", "The phrase for the server is set to quiet harbor",
+        "The laptop key became seven hats", "The wifi phrase is again slow river", "The key is now loud green birds",
+        "Our phrase is still old wooden bridge", "The gate code changed to marble",
+        "The alarm code is set to lemon tree",
+        "The pass for the garage became copper kettle", "The safe code has changed to velvet",
+        "The code word is again thunder", "Our code word changed to blue teapot", "The vault pass now is cotton",
+        "We changed the gate code to orange window", "I set the alarm code to sunflower", "The PIN is now silver spoon",
+        "The PIN changed to seven birds", "The tablet PIN is set to apple", "The password is still window basket",
+        "The password changed to garden path", "Our password became summer rain", "The passcode is always marble",
+        "The wifi key now: orange lamp", "My pass code is now tall ladder",
+    ]
+    static let smallWordsBesideThings = [
+        "The key is now under the mat", "The key is still missing", "The spare key is always in the drawer",
+        "The office key is again on the shelf", "The wifi key is now on the fridge", "The disk key is still the same",
+        "The gate code changed on Friday", "The door code is now printed on the card", "The alarm code is still wrong",
+        "The garage code changed to a longer one", "The code is now in review", "The pass is still valid until May",
+        "The bus pass became expensive", "The phrase is now too long", "The phrase became popular",
+        "The key point is always the price", "The team changed the code to make it faster",
+        "The code in the app changed to Swift", "The gate is now open", "The alarm is set to seven",
+        "The wifi is still slow", "The key dates changed to June", "The code word is still the same",
+    ]
 }

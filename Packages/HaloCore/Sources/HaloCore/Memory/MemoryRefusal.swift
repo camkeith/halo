@@ -673,30 +673,35 @@ public enum MemoryRefusal: Equatable, Sendable {
     /// What a "code" or a "pass" opens. With an app, a server or a file, code is software.
     private static let locked =
         #"(?:wi-?fi|wi fi|network|router|modem|hotspot|wlan|door|gate|garage|alarm|safe|vault|padlock|lock|keypad|entry|locker)"#
-    private static let openingWord = #"(?:code ?words?|codes?|pass)"#
-    private static let codeValue =
-        #"(?: (?:is|was|are|reads)(?: (?:now|still|always))?|\s*[:=])\s*(?!"# + saidOfKeys + #")\w"#
+    /// What may stand between any word for a secret and its value, in one place for all of them: "is now", "is set to",
+    /// "changed to", "became", ":".
+    private static let valueFollows =
+        #"(?:"# + meanwhile
+        + #"(?: (?:is|was|are|were|reads|became|becomes)| (?:(?:is|was|has|had|has been|got) )?(?:changed|set|reset|switched)(?: again)? to)"#
+        + meanwhile + #"(?: (?:set|changed|reset|switched) to)?|"# + meanwhile + #"\s*[:=]"# + meanwhile + #")\s*(?!"#
+        + saidOfKeys
+        + #")"#
+    private static let meanwhile = #"(?:\s*\b(?:now|still|always|again)\b)*"#
+    /// The sentences that tell a secret: "the gate code is …", "the key for the disk: …", "I set the wifi key to …",
+    /// "… is the code for the safe" and "use … as the wifi key".
+    private static func tells(_ word: String, of thing: String) -> [String] {
+        let itsThing = #" (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + thing
+        return [
+            #"\b"# + thing + " " + word + valueFollows + #"\w"#,
+            #"\b"# + word + itsThing + valueFollows + #"\w"#,
+            #"\b(?:changed|set|reset|switched) (?:the|my|our) "# + thing + " " + word + #" to (?!the\b|an?\b)\w"#,
+            #"\b(?:as|is|was|are) (?:the|my|our) "# + word + itsThing + #"\b"#,
+            #"\b(?:as|is|was|are) (?:the|my|our) "# + thing + " " + word + #"\b"#,
+        ]
+    }
     private static let passwordPhrase = Pattern(
-        [
-            // "The wifi key is …", "the phrase for the disk: …", with a value of any words.
-            #"\b"# + network + #" (?:key|phrase|words?)(?: (?:is|was|are|reads)|\s*[:=])\s*(?!"# + saidOfKeys + #")\w"#,
-            #"\b(?:key|phrase|words?) (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + network
-                + #"(?: (?:is|was|are|reads)|\s*[:=])\s*(?!"# + saidOfKeys + #")\w"#,
-            #"\b(?:changed|set|reset|switched) (?:the|my|our) "# + network + #" (?:key|phrase) to (?!the\b|an?\b)\w"#,
-            // "Use … as the key for the wifi", "… is the phrase for the backup".
-            #"\b(?:as|is|was|are) (?:the|my|our) (?:key|phrase|words?) (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"#
-                + network + #"\b"#,
-            #"\b(?:as|is|was|are) (?:the|my|our) "# + network + #" (?:key|phrase|words?)\b"#,
-            // Without the thing it opens, only two words or more: "the key is practice" is none.
-            #"(?:\A|[.!?,] |\b(?:the|my|our) )(?:key|phrase)(?: (?:is|was)|\s*[:=])\s*(?!"# + saidOfKeys + #")\w+ \w"#,
-            // The same for "the gate code is …", "the pass for the hotspot: …" and "… is the code for the safe".
-            #"\b"# + locked + " " + openingWord + codeValue,
-            #"\b"# + openingWord + #" (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + locked + codeValue,
-            #"\b(?:as|is|was|are) (?:the|my|our) "# + openingWord
-                + #" (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + locked + #"\b"#,
-            #"\b(?:as|is|was|are) (?:the|my|our) "# + locked + " " + openingWord + #"\b"#,
-            #"\b(?:the|my|our) (?:code ?words?|pass codes?)"# + codeValue,
-        ].joined(separator: "|"))
+        (tells(#"(?:key|phrase|words?)"#, of: network) + tells(#"(?:code ?words?|codes?|pass)"#, of: locked)
+            + [
+                // Words that mean a secret without the thing it opens.
+                #"\b(?:the|my|our) (?:code ?words?|pass codes?|pin|"# + passwordWord + ")" + valueFollows + #"\w"#,
+                // A key or a phrase alone needs two words or more: "the key is practice" is none.
+                #"(?:\A|[.!?,] |\b(?:the|my|our) )(?:key|phrase)"# + valueFollows + #"\w+ \w"#,
+            ]).joined(separator: "|"))
     /// Events of private life, told with ordinary words or where a name could stand. Most others are no ordinary words.
     private static let privateLife = Pattern(
         #"\b(?:laid off|let go|lay-?offs?|broke up|br(?:ea|o)ke?n? up with|split up|drinking(?! water\b)|drunk|behind (?:on|with)|kicked out"#

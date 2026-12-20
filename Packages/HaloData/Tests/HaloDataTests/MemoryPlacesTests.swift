@@ -728,6 +728,33 @@ import Testing
         }
     }
 
+    /// "January 15th" is January 15 and "1,200" is 1200, in both directions, and another number is not close.
+    @Test(arguments: [
+        ("The launch is on January 15", "On January 15th we have the launch", "On January 16th we have the launch"),
+        ("The launch is on January 15th", "On January 15 we have the launch", "On January 16 we have the launch"),
+        (
+            "The venue holds 1200 people", "For 1,200 people the venue holds enough chairs",
+            "For 1,300 people the venue holds enough chairs"
+        ),
+        (
+            "The venue holds 1,200 people", "For 1200 people the venue holds enough chairs",
+            "For 1300 people the venue holds enough chairs"
+        ),
+        ("The budget is 1,200", "It says 1200 for the budget", "It says 1300 for the budget"),
+    ])
+    func aNumberCanBeWrittenInTwoWays(words: String, same: String, other: String) async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let note = try await store.createNote(title: "Same", body: same, at: askEpoch)
+            _ = try await store.createNote(title: "Other", body: other, at: askEpoch)
+            let dictation = try await store.insertDictation(
+                rawText: same, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            _ = try await store.insertDictation(
+                rawText: other, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            #expect(try await Set(store.memoryForgetQuestion(id: id).alsoIn.map(\.id)) == [note, dictation])
+        }
+    }
+
     /// The question said that Halo keeps the file because another message has it. Without that message it would be gone.
     @Test func aFileThatIsNowOnlyHereIsAskedAgain() async throws {
         try await withAskStore { store, fixture in
