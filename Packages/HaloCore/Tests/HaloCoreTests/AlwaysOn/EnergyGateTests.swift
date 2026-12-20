@@ -163,4 +163,59 @@ import Testing
         _ = other.process([Float](repeating: 0, count: 312 * Self.frame))
         #expect(other.process(Self.level(frames: 2, rms: 4e-5)).count == 1)
     }
+
+    // MARK: Muted frames and restarts
+
+    /// Ten seconds of a muted dictation leave the floor at the room's level: a sound 6 dB above the room stays
+    /// shut. Unmuted zeros would have pulled the floor to digital silence and opened on it.
+    @Test func mutedFramesStayOutOfTheFloor() {
+        let zeros = [Float](repeating: 0, count: 312 * Self.frame)
+        var muted = Self.settledGate()
+        _ = muted.process(zeros, muted: [0..<zeros.count])
+        #expect(muted.process(Self.level(frames: 31, rms: Self.decibels(6))).isEmpty)
+        var unmuted = Self.settledGate()
+        _ = unmuted.process(zeros)
+        #expect(unmuted.process(Self.level(frames: 31, rms: Self.decibels(6))).count == 1)
+    }
+
+    /// A gate that starts under a mute takes the muted frames as its floor until it hears the room, so speech after
+    /// the mute opens it.
+    @Test func mutedFramesAtTheStartStillMakeAFloor() {
+        var gate = EnergyGate()
+        let zeros = [Float](repeating: 0, count: 125 * Self.frame)
+        #expect(gate.process(zeros, muted: [0..<zeros.count]).isEmpty)
+        #expect(gate.process(Self.level(frames: 2, rms: 0.01)).count == 1)
+    }
+
+    /// A muted frame is never loud, and an open gate counts it as quiet.
+    @Test func aMutedFrameIsQuiet() {
+        var gate = Self.settledGate()
+        let loud = Self.level(frames: 2, rms: Self.decibels(20))
+        #expect(gate.process(loud, muted: [0..<1]).isEmpty)
+        #expect(gate.process(loud).count == 1)
+        let events = gate.process(Self.level(frames: 63, rms: Self.decibels(20)), muted: [0..<(63 * Self.frame)])
+        #expect(events.count == 1)
+        #expect(!gate.isOpen)
+    }
+
+    /// Muted ranges given across calls land on the right frames, whatever the chunk size.
+    @Test func mutedRangesFollowTheChunks() {
+        var gate = Self.settledGate()
+        let loud = Self.level(frames: 4, rms: Self.decibels(20))
+        // The range 100..<200 of the first call mutes the first frame only, so the gate opens from the second.
+        #expect(gate.process(Array(loud[0..<700]), muted: [100..<200]).isEmpty)
+        #expect(gate.process(Array(loud[700...])) == [.opened(keepFrom: Int64(312 * Self.frame + Self.frame) - 32_000)])
+    }
+
+    /// A restarted gate keeps the floor, so a run that begins in speech still opens, and its positions restart.
+    @Test func aRestartedGateKeepsTheFloor() {
+        let gate = Self.settledGate()
+        var restarted = gate.restarted()
+        #expect(!restarted.isOpen)
+        #expect(restarted.process(Self.level(frames: 31, rms: Self.decibels(6))).isEmpty)
+        var again = gate.restarted()
+        #expect(again.process(Self.level(frames: 2, rms: Self.decibels(20))) == [.opened(keepFrom: 0)])
+        var fresh = EnergyGate()
+        #expect(fresh.process(Self.level(frames: 31, rms: Self.decibels(20))).isEmpty)
+    }
 }

@@ -4,7 +4,10 @@ import Foundation
 /// service's voice detector, so a quiet room costs one energy check per frame. 32 ms frames at 16 kHz; the floor
 /// adapts (the 10th percentile of frame RMS over the last 60 s); the gate opens when a frame exceeds the floor by 9 dB
 /// for 64 ms and closes after 2 s below. There is no absolute level clause. Positions are sample indices since the
-/// gate was made; the caller makes a new gate at a discontinuity.
+/// gate was made or restarted; the caller restarts it at a discontinuity (`restarted()`), which keeps the floor.
+/// Frames the caller muted (a dictation, Halo's own sound) count as quiet and, once the gate has heard an unmuted
+/// frame, stay out of the floor, so a long dictation does not pull the floor down to digital silence. Before that
+/// they still enter it, so a run that starts under a dictation has a floor when the room is heard.
 public struct EnergyGate: Sendable {
     public static let sampleRate = 16_000
     /// 32 ms.
@@ -41,30 +44,59 @@ public struct EnergyGate: Sendable {
     private var loudRun = 0
     private var quietRun = 0
     private var loudStart: Int64 = 0
+    /// Muted sample ranges, in positions, not yet passed.
+    private var muted: [Range<Int64>] = []
+    /// An unmuted frame entered the history.
+    private var heardRoom = false
 
     public init() {}
 
+    /// A gate for a new run after a discontinuity: closed, positions from 0, with this gate's floor and history, so
+    /// a run that starts in the middle of speech does not take the speech for its floor.
+    public func restarted() -> EnergyGate {
+        var gate = EnergyGate()
+        gate.history = history
+        gate.historyNext = historyNext
+        gate.floor = floor
+        gate.framesSinceRefresh = framesSinceRefresh
+        gate.heardRoom = heardRoom
+        return gate
+    }
+
     private static let openRatio = Float(pow(10, Double(openMarginDecibels) / 20))
 
-    /// Feeds samples in any chunk size and returns the gate's transitions in order.
-    public mutating func process(_ samples: [Float]) -> [Event] {
+    /// Feeds samples in any chunk size and returns the gate's transitions in order. `muted` are ranges of `samples`
+    /// the caller zeroed; a frame that overlaps one counts as quiet and does not enter the floor.
+    public mutating func process(_ samples: [Float], muted ranges: [Range<Int>] = []) -> [Event] {
+        let base = position + Int64(pending.count)
+        for range in ranges where !range.isEmpty {
+            muted.append((base + Int64(range.lowerBound))..<(base + Int64(range.upperBound)))
+        }
         pending.append(contentsOf: samples)
         var events: [Event] = []
         var offset = 0
         while pending.count - offset >= Self.frameSamples {
             let frame = pending[offset..<offset + Self.frameSamples]
             offset += Self.frameSamples
-            if let event = step(rms: Self.rms(frame)) { events.append(event) }
+            if let event = step(rms: Self.rms(frame), muted: isMuted(position)) { events.append(event) }
         }
         pending.removeFirst(offset)
         return events
     }
 
-    private mutating func step(rms: Float) -> Event? {
+    /// True when the frame starting at `start` overlaps a muted range; drops ranges that end before it.
+    private mutating func isMuted(_ start: Int64) -> Bool {
+        muted.removeAll { $0.upperBound <= start }
+        let end = start + Int64(Self.frameSamples)
+        return muted.contains { $0.lowerBound < end }
+    }
+
+    private mutating func step(rms: Float, muted: Bool) -> Event? {
         let frameStart = position
         position += Int64(Self.frameSamples)
-        let loud = floor.map { rms > $0 * Self.openRatio } ?? false
-        remember(rms)
+        let loud = !muted && (floor.map { rms > $0 * Self.openRatio } ?? false)
+        if !muted || !heardRoom { remember(rms) }
+        if !muted { heardRoom = true }
         if isOpen {
             quietRun = loud ? 0 : quietRun + 1
             guard quietRun >= Self.closeFrames else { return nil }
