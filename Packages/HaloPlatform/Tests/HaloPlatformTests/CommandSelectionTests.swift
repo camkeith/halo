@@ -282,6 +282,22 @@ import Testing
         #expect(ax.calls.suffix(3) == ["focus", "select", "selection"])
     }
 
+    /// A location that would overflow or is negative is refused before any AX call, never trapping.
+    @Test func undoAtAnImpossibleLocationMakesNoCall() async throws {
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element())
+        ax.setSelection(Self.message, token: Self.field)
+        let proof = try await proof(ax)
+        let before = ax.calls.count
+        for location in [Int.max, Int.max - 3, -1, Int.min] {
+            let fresh = await CommandSelection.reselect(
+                "Jon, could you send the plan?", at: location, in: proof, app: Self.mail, accessibility: ax,
+                typingAllowed: { _ in true }, ownWindow: Self.own)
+            #expect(fresh == nil)
+        }
+        #expect(ax.calls.count == before)
+    }
+
     @Test func undoFailsWhenTheTextWasEditedOrTheElementIsGone() async throws {
         let ax = FakeSelectionAX()
         ax.setFocus(Self.element())

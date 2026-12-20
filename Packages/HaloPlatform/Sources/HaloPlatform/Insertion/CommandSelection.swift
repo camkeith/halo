@@ -89,8 +89,7 @@ public enum CommandSelection {
         accessibility: any AccessibilityClient, typingAllowed: @MainActor (FrontmostApp) -> Bool,
         ownWindow: OwnWindowText = .live
     ) async -> InsertionTarget? {
-        let range = location..<(location + inserted.utf16.count)
-        guard location >= 0, !inserted.isEmpty,
+        guard let range = AXTextRange.range(location: location, length: inserted.utf16.count), !inserted.isEmpty,
             let fresh = await sameField(proof, app: app, accessibility, typingAllowed, ownWindow),
             let token = fresh.element?.token, await accessibility.select(range, token: token),
             let read = await accessibility.selection(token: token), !read.isTooLong, read.text == inserted,

@@ -341,7 +341,7 @@ struct ElementTokens<Element> {
             guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success,
                 let string = value as? String
             else { return nil }
-            return TextState(value: string, caret: caret(of: element))
+            return TextState(value: string, caret: caret(of: element, textLength: string.utf16.count))
         }
 
         public func readRole(pid: pid_t) {
@@ -387,14 +387,9 @@ struct ElementTokens<Element> {
 
         private nonisolated func selectedRange(of element: AXUIElement) -> Range<Int>? {
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
-                let value, CFGetTypeID(value) == AXValueGetTypeID()
+            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success
             else { return nil }
-            var range = CFRange()
-            guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0 else {
-                return nil
-            }
-            return range.location..<(range.location + range.length)
+            return AXTextRange.range(of: value)
         }
 
         private nonisolated func bounds(of range: Range<Int>, in element: AXUIElement) -> CGRect? {
@@ -456,14 +451,12 @@ struct ElementTokens<Element> {
             }
         }
 
-        private nonisolated func caret(of element: AXUIElement) -> Int? {
+        /// The end of the selection, nil for a range the app reported wrongly or one past the end of its text.
+        private nonisolated func caret(of element: AXUIElement, textLength: Int) -> Int? {
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
-                let value, CFGetTypeID(value) == AXValueGetTypeID()
+            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success
             else { return nil }
-            var range = CFRange()
-            guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
-            return range.location + range.length
+            return AXTextRange.range(of: value, textLength: textLength)?.upperBound
         }
 
         private nonisolated func hasWebAreaAncestor(_ element: AXUIElement) -> Bool {
