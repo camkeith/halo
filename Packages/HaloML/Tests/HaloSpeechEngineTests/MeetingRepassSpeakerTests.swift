@@ -1,0 +1,212 @@
+import Foundation
+import HaloCore
+import Synchronization
+import Testing
+
+@testable import HaloSpeechEngine
+
+/// The final pass with speaker separation (add-meeting-speakers D3, D4, task 1.6), with fake decoders and a fake
+/// separator.
+@Suite(.timeLimit(.minutes(1))) struct MeetingRepassSpeakerTests {
+    static let second = SpeechAudioFormat.sampleRate
+
+    /// "Hi there. I agree with that. Yes." over 6 s, decoded as one piece.
+    static let words = [
+        TimedWord(text: "Hi", startMilliseconds: 0, endMilliseconds: 300),
+        TimedWord(text: "there.", startMilliseconds: 400, endMilliseconds: 800),
+        TimedWord(text: "I", startMilliseconds: 1_000, endMilliseconds: 1_200),
+        TimedWord(text: "agree", startMilliseconds: 1_300, endMilliseconds: 1_600),
+        TimedWord(text: "with", startMilliseconds: 1_700, endMilliseconds: 1_900),
+        TimedWord(text: "that.", startMilliseconds: 2_000, endMilliseconds: 2_400),
+        TimedWord(text: "Yes.", startMilliseconds: 5_000, endMilliseconds: 5_400),
+    ]
+
+    /// Speaker ids as FluidAudio numbers them: 2 never speaks during a word, 0 says "Yes.", 1 the rest.
+    static let turns = [
+        SpeakerTurn(speaker: 2, start: 2_600, end: 2_900),
+        SpeakerTurn(speaker: 1, start: 0, end: 2_500),
+        SpeakerTurn(speaker: 0, start: 4_900, end: 5_600),
+    ]
+
+    static func separation(
+        _ fake: FakeSeparation?, gate: SeparationGate = SeparationGate(openSessions: { 0 })
+    ) -> MeetingRepass.Separation {
+        MeetingRepass.Separation(load: { fake }, gate: gate)
+    }
+
+    static func repass(
+        _ runner: FakeRunner, separation: MeetingRepass.Separation?, limit: Int = MeetingRepass.separationLimitSamples,
+        gated: [MeetingTimeRange] = [], voice: FakeVoice? = nil
+    ) async -> MeetingRepass {
+        var gate: VoiceGate?
+        if let voice { gate = VoiceGate(stream: await voice.makeStream()) }
+        return MeetingRepass(
+            decoder: .parakeet(runner), scheduler: AneScheduler(), engine: .ultra, language: .en, echo: nil,
+            voice: gate, gatedRanges: gated, echoNotRemoved: false, separation: separation, separationLimit: limit)
+    }
+
+    static let audio = [Float](repeating: 0.25, count: 6 * second)
+
+    @Test func withoutASeparatorTheTranscriptHasNoSpeakers() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let session = await Self.repass(runner, separation: nil)
+        await MeetingRepassTests.feed(session, Self.audio)
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        #expect(transcript.speakers == nil)
+        #expect(transcript.segments.map(\.text) == ["Hi there.", "I agree with that.", "Yes."])
+        #expect(transcript.segments.allSatisfy { $0.speaker == nil })
+        #expect(await session.keptSampleCount == 0)
+    }
+
+    @Test func aSeparatorSplitsAndNumbersSpeakersByFirstSegment() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let fake = FakeSeparation { _ in Self.turns }
+        let session = await Self.repass(runner, separation: Self.separation(fake))
+        await MeetingRepassTests.feed(session, Self.audio)
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        #expect(transcript.segments.map(\.text) == ["Hi there.", "I agree with that.", "Yes."])
+        #expect(transcript.segments.map(\.speaker) == [0, 0, 1])
+        // Renumbered by first segment (FluidAudio's 1 is first), speech time from the turns; 2 owns no word.
+        #expect(transcript.speakers == [SeparatedSpeaker(speechMilliseconds: 2_500), SeparatedSpeaker(speechMilliseconds: 700)])
+        #expect(fake.calls.withLock { $0.sampleCounts } == [Self.audio.count])
+        #expect(await session.keptSampleCount == 0)
+    }
+
+    @Test func theSeparatorSeesTheAudioAsSixteenBitSamples() async throws {
+        let seen = Mutex<[Int16]>([])
+        let fake = FakeSeparation { samples in
+            seen.withLock { $0 = samples }
+            return []
+        }
+        let runner = FakeRunner(words: { _, _ in [] })
+        let session = await Self.repass(runner, separation: Self.separation(fake))
+        await MeetingRepassTests.feed(session, [0.25, -1, 2, -3, .nan, 0] + [Float](repeating: 0, count: 10))
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        #expect(seen.withLock { Array($0.prefix(6)) } == [8_192, -32_767, 32_767, -32_767, 32_767, 0])
+        #expect(transcript.speakers == [])
+        #expect(transcript.segments.isEmpty)
+    }
+
+    @Test func aFailingSeparatorGivesThePlainTranscript() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let fake = FakeSeparation { _ in throw FakeError() }
+        let session = await Self.repass(runner, separation: Self.separation(fake))
+        await MeetingRepassTests.feed(session, Self.audio)
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        #expect(transcript.speakers == nil)
+        #expect(transcript.segments.map(\.text) == ["Hi there.", "I agree with that.", "Yes."])
+        #expect(transcript.segments.allSatisfy { $0.speaker == nil })
+    }
+
+    @Test func aMissingModelGivesThePlainTranscript() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let session = await Self.repass(runner, separation: Self.separation(nil))
+        await MeetingRepassTests.feed(session, Self.audio)
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        #expect(transcript.speakers == nil)
+        #expect(transcript.segments.count == 3)
+    }
+
+    @Test func overTheLimitTheAudioIsDroppedAndNothingSeparates() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let fake = FakeSeparation { _ in Self.turns }
+        let session = await Self.repass(runner, separation: Self.separation(fake), limit: 5 * Self.second)
+        await MeetingRepassTests.feed(session, Self.audio)
+        #expect(await session.keptSampleCount == 0)
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        #expect(transcript.speakers == nil)
+        #expect(transcript.segments.map(\.text) == ["Hi there.", "I agree with that.", "Yes."])
+        #expect(fake.calls.withLock { $0.sampleCounts }.isEmpty)
+    }
+
+    @Test func aCancelDuringFinishStopsTheSeparatorAndFreesTheAudio() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let fake = FakeSeparation(waitsForCancel: true)
+        let session = await Self.repass(runner, separation: Self.separation(fake))
+        await MeetingRepassTests.feed(session, Self.audio)
+        let finishing = Task { await session.finish() }
+        await eventually("the separator is running") { !fake.calls.withLock { $0.sampleCounts.isEmpty } }
+        await session.cancel()
+        guard case .failed(let failure) = await finishing.value else {
+            Issue.record("a cancelled finish did not fail")
+            return
+        }
+        #expect(failure.error == .sessionNotFound)
+        #expect(fake.calls.withLock { $0.sawCancel && $0.ended })
+        #expect(await session.keptSampleCount == 0)
+    }
+
+    @Test func aGatedSegmentStaysGatedWhenSplitBySpeaker() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let fake = FakeSeparation { _ in Self.turns }
+        let session = await Self.repass(
+            runner, separation: Self.separation(fake),
+            gated: [MeetingTimeRange(startMilliseconds: 0, endMilliseconds: 3_000)], voice: FakeVoice())
+        await MeetingRepassTests.feed(session, Self.audio)
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        #expect(transcript.segments.map(\.gated) == [true, true, false])
+        #expect(transcript.segments.map(\.speaker) == [0, 0, 1])
+    }
+
+    /// Japanese and Chinese decode with Apple; with separation, Apple gives word times (and Japanese joins them without
+    /// spaces); when it cannot, the block stays one span without a speaker.
+    @Test(arguments: [true, false]) func appleDecodesWithWordTimesWhenSeparating(timed: Bool) async throws {
+        let apple = TimedAppleBackend(timed: timed)
+        let fake = FakeSeparation { _ in [SpeakerTurn(speaker: 0, start: 0, end: 900), SpeakerTurn(speaker: 1, start: 1_000, end: 2_000)] }
+        let session = MeetingRepass(
+            decoder: .apple(apple), scheduler: AneScheduler(), engine: .appleSpeech, language: .ja, echo: nil,
+            voice: nil, gatedRanges: [], echoNotRemoved: false, separation: Self.separation(fake))
+        await MeetingRepassTests.feed(session, [Float](repeating: 0.25, count: 2 * Self.second))
+        let transcript = try MeetingRepassTests.transcript(await session.finish())
+        if timed {
+            #expect(transcript.segments.map(\.text) == ["こんにちは。", "はい。"])
+            #expect(transcript.segments.map(\.speaker) == [0, 1])
+        } else {
+            #expect(transcript.segments.map(\.text) == ["apple text"])
+            // The one span, 0 to 2,000 ms, overlaps FluidAudio's second speaker most; renumbered, it is speaker 0.
+            #expect(transcript.segments.map(\.speaker) == [0])
+            #expect(transcript.speakers?.count == 1)
+        }
+    }
+}
+
+/// An Apple backend whose timed sessions return two Japanese sentences, or that has no timed session.
+final class TimedAppleBackend: SpeechRecognizerBackend {
+    let timed: Bool
+
+    init(timed: Bool) {
+        self.timed = timed
+    }
+
+    func installedLanguages() async -> Set<DictationLanguage> { [.ja] }
+
+    func makeSession(language: DictationLanguage) async throws -> any TranscriptionSession {
+        FakeAppleSession(language: language)
+    }
+
+    func makeTimedSession(language: DictationLanguage) async throws -> any WordTimedSession {
+        guard timed else { throw SpeechServiceError.noEngine(language) }
+        return Session()
+    }
+
+    final class Session: WordTimedSession {
+        func append(_ samples: [Float]) async {}
+        func finish() async throws -> (
+            text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
+        ) { ("", .batch, nil, nil) }
+        func cancel() async {}
+        func finishWithWords(isCancelled: @escaping @Sendable () -> Bool) async throws -> (
+            text: String, words: [TranscriptWord]
+        ) {
+            (
+                "こんにちは。はい。",
+                [
+                    TranscriptWord(text: "こんにちは", startMilliseconds: 0, endMilliseconds: 500),
+                    TranscriptWord(text: "。", startMilliseconds: 500, endMilliseconds: 600),
+                    TranscriptWord(text: "はい", startMilliseconds: 1_100, endMilliseconds: 1_500),
+                    TranscriptWord(text: "。", startMilliseconds: 1_500, endMilliseconds: 1_600),
+                ]
+            )
+        }
+    }
+}

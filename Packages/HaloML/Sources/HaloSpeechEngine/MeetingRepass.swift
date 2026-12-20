@@ -13,12 +13,27 @@ import HaloCore
 /// and an end-aligned last window), and the encoder calls of a block's windows run one after another on the ANE, so a
 /// 30 s block cost about three encoder windows plus the last window's decoder loop. Two single-window pieces cost two
 /// encoder windows plus one decoder loop, for the same 30 s bound on the job a dictation can wait behind.
+///
+/// With a `Separation` (add-meeting-speakers D4) the pass also keeps the audio it decoded, as 16-bit samples, and every
+/// placed word; `finish()` tells the speakers apart and cuts the segments once. Over 4 hours it drops the audio and
+/// writes the transcript without speakers. A missing model or a failed separation does the same; it never fails the
+/// pass. Apple decodes with word times then, so words can be placed.
 actor MeetingRepass: MeetingSessionHandling {
     /// The engine that decodes the blocks.
     enum Decoder: Sendable {
         case parakeet(any ParakeetRunner)
         case apple(any SpeechRecognizerBackend)
     }
+
+    /// What the pass needs to tell speakers apart: the model, loaded at the end and dropped after it, and the gate
+    /// that pauses the run for dictation and stops it on cancel.
+    struct Separation: Sendable {
+        var load: @Sendable () async -> (any SpeakerSeparation)?
+        var gate: SeparationGate
+    }
+
+    /// The longest track whose audio is kept for separation (about 460 MB of 16-bit samples).
+    static let separationLimitSamples = 4 * 3_600 * SpeechAudioFormat.sampleRate
 
     /// One encoder window: FluidAudio decodes audio up to this length as a single window (`maxModelSamples`).
     static let pieceSamples = 15 * SpeechAudioFormat.sampleRate
@@ -46,12 +61,23 @@ actor MeetingRepass: MeetingSessionHandling {
     private var segments: [LiveTranscriptSegment] = []
     private var decodeDuration: Duration = .zero
     private var failure: MeetingPassFailure?
+    private let separation: Separation?
+    /// Every placed word and its segment's gated state, kept while `separation` is set (segments are cut at the end).
+    private var words: [(word: TimedWord, gated: Bool)] = []
+    /// The decoded audio as 16-bit samples, kept for separation until the track passes the limit.
+    private var kept: [Int16] = []
+    private var keepsAudio: Bool
+    private let separationLimit: Int
+
+    /// How many decoded samples are kept for separation (tests).
+    var keptSampleCount: Int { kept.count }
 
     /// `voice` is used only inside `gatedRanges`; `echo` only when the request asked for echo removal and the
     /// canceller is installed. `echoNotRemoved` is reported back when it asked and the canceller is missing.
     init(
         decoder: Decoder, scheduler: AneScheduler, engine: SpeechEngineID, language: DictationLanguage,
-        echo: EchoRemoval?, voice: VoiceGate?, gatedRanges: [MeetingTimeRange], echoNotRemoved: Bool
+        echo: EchoRemoval?, voice: VoiceGate?, gatedRanges: [MeetingTimeRange], echoNotRemoved: Bool,
+        separation: Separation? = nil, separationLimit: Int = MeetingRepass.separationLimitSamples
     ) {
         self.decoder = decoder
         self.scheduler = scheduler
@@ -61,6 +87,9 @@ actor MeetingRepass: MeetingSessionHandling {
         self.voice = gatedRanges.isEmpty ? nil : voice
         self.gatedRanges = gatedRanges
         self.echoNotRemoved = echoNotRemoved
+        self.separation = separation
+        self.keepsAudio = separation != nil
+        self.separationLimit = separationLimit
     }
 
     func append(_ samples: [Float]) async -> LiveTranscriptUpdate {
@@ -87,17 +116,113 @@ actor MeetingRepass: MeetingSessionHandling {
             await attempt { try await self.stage([], final: true) }
         }
         if let failure { return .failed(failure) }
+        let audioMilliseconds = received * 1_000 / SpeechAudioFormat.sampleRate
+        var speakers: [SeparatedSpeaker]?
+        if let separation {
+            guard let separated = await separate(separation) else {
+                return .failed(MeetingPassFailure(error: .sessionNotFound, stoppedMilliseconds: audioMilliseconds))
+            }
+            (segments, speakers) = separated
+        }
         return .transcribed(
             MeetingTranscript(
-                segments: segments, engine: engine,
-                audioMilliseconds: received * 1_000 / SpeechAudioFormat.sampleRate,
-                decodeMilliseconds: Int(decodeDuration / .milliseconds(1)), echoNotRemoved: echoNotRemoved))
+                segments: segments, engine: engine, audioMilliseconds: audioMilliseconds,
+                decodeMilliseconds: Int(decodeDuration / .milliseconds(1)), echoNotRemoved: echoNotRemoved,
+                speakers: speakers))
     }
 
+    /// Also stops a separation that is running or waiting, and frees its audio (add-meeting-speakers D4).
     func cancel() async {
+        separation?.gate.cancel()
         mic = []
         reference = []
         pending = []
+        kept = []
+        words = []
+        keepsAudio = false
+    }
+
+    /// Runs the separator over the kept audio and cuts the segments by speaker. Without the model, over the limit, or
+    /// after a failure, the segments are cut without speakers and `speakers` is nil. Nil when the pass was cancelled.
+    private func separate(
+        _ separation: Separation
+    ) async -> (segments: [LiveTranscriptSegment], speakers: [SeparatedSpeaker]?)? {
+        if separation.gate.isCancelled { return nil }
+        let placed = words.map(\.word)
+        let plain = cut(speakers: nil)
+        let audio = kept
+        kept = []
+        let clock = ContinuousClock()
+        let began = clock.now
+        guard keepsAudio else {
+            HaloLog.speech.notice("meeting speakers failed reason=long")
+            return (plain, nil)
+        }
+        guard let separator = await separation.load() else {
+            if separation.gate.isCancelled { return nil }
+            HaloLog.speech.notice("meeting speakers failed reason=model")
+            return (plain, nil)
+        }
+        do {
+            let turns = try await separator.turns(in: audio, gate: separation.gate)
+            if separation.gate.isCancelled { return nil }
+            let placedSpeakers = SpeakerAlignment.speakers(for: placed, turns: turns)
+            let (segments, speakers) = Self.label(cut(speakers: placedSpeakers), turns: turns)
+            let ms = Int((clock.now - began) / .milliseconds(1))
+            HaloLog.speech.notice(
+                "meeting speakers count=\(speakers.count, privacy: .public) ms=\(ms, privacy: .public) pausedMs=\(separation.gate.pausedMilliseconds, privacy: .public)"
+            )
+            return (segments, speakers)
+        } catch {
+            if separation.gate.isCancelled || error is CancellationError {
+                HaloLog.speech.notice("meeting speakers failed reason=cancelled")
+                return nil
+            }
+            HaloLog.speech.notice(
+                "meeting speakers failed reason=engine error=\(String(describing: type(of: error)), privacy: .public)")
+            return (plain, nil)
+        }
+    }
+
+    /// The kept words as segments, broken where the gated state changes and, with `speakers`, where the speaker does.
+    private func cut(speakers: [Int?]?) -> [LiveTranscriptSegment] {
+        var segments: [LiveTranscriptSegment] = []
+        var start = 0
+        while start < words.count {
+            var end = start + 1
+            while end < words.count, words[end].gated == words[start].gated { end += 1 }
+            segments += MeetingSegmenter.segments(
+                words[start..<end].map(\.word), gated: words[start].gated,
+                speakers: speakers.map { Array($0[start..<end]) })
+            start = end
+        }
+        return segments
+    }
+
+    /// Renumbers the speakers that own a segment in order of their first segment, and gives each its speech time from
+    /// its turns. A speaker without a segment is left out.
+    static func label(
+        _ segments: [LiveTranscriptSegment], turns: [SpeakerTurn]
+    ) -> (segments: [LiveTranscriptSegment], speakers: [SeparatedSpeaker]) {
+        var order: [Int: Int] = [:]
+        var original: [Int] = []
+        let renumbered = segments.map { segment in
+            var segment = segment
+            if let speaker = segment.speaker {
+                let index = order[speaker] ?? original.count
+                if order[speaker] == nil {
+                    order[speaker] = index
+                    original.append(speaker)
+                }
+                segment.speaker = index
+            }
+            return segment
+        }
+        let speakers = original.map { speaker in
+            SeparatedSpeaker(
+                speechMilliseconds: turns.filter { $0.speaker == speaker }.reduce(0) { $0 + $1.end - $1.start })
+        }
+        return (renumbered, speakers)
     }
 
     /// Runs one step unless the pass already failed; a thrown error stops the pass at the current block.
@@ -167,7 +292,7 @@ actor MeetingRepass: MeetingSessionHandling {
             start += length
         }
         let offset = blockStart * 1_000 / SpeechAudioFormat.sampleRate
-        let (decoder, language) = (decoder, language)
+        let (decoder, language, timed) = (decoder, language, separation != nil)
         let clock = ContinuousClock()
         let began = clock.now
         let words = try await scheduler.run(.meetingRepass, engine: engine) { [slices, pieceStarts] in
@@ -185,7 +310,16 @@ actor MeetingRepass: MeetingSessionHandling {
                     }
                 }
             case .apple(let backend):
-                // Apple returns text only: the block is one span.
+                // Telling speakers apart needs word times; without them, or when Apple cannot give them, the block is
+                // one span.
+                if timed, let session = try? await backend.makeTimedSession(language: language) {
+                    await session.append(block)
+                    let (_, words) = try await session.finishWithWords(isCancelled: { false })
+                    return words.map {
+                        TimedWord(
+                            text: $0.text, startMilliseconds: $0.startMilliseconds, endMilliseconds: $0.endMilliseconds)
+                    }
+                }
                 let session = try await backend.makeSession(language: language)
                 await session.append(block)
                 let text = try await session.finish().text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -199,17 +333,40 @@ actor MeetingRepass: MeetingSessionHandling {
                 text: $0.text, startMilliseconds: $0.startMilliseconds + offset,
                 endMilliseconds: $0.endMilliseconds + offset)
         }
-        segments += MeetingSegmenter.segments(placed, gated: false).map { segment in
-            var segment = segment
-            segment.gated =
-                voice != nil
-                && gatedRanges.contains {
-                    ($0.startMilliseconds..<$0.endMilliseconds).contains(segment.startMilliseconds)
-                }
-            return segment
+        if separation != nil {
+            // Cut at the end, once the speakers are known. A word is gated as its segment would be today: by where
+            // the segment of words decoded with it starts.
+            for range in MeetingSegmenter.groups(placed) {
+                let gated = isGated(placed[range.lowerBound].startMilliseconds)
+                words += placed[range].map { ($0, gated) }
+            }
+            keep(block)
+        } else {
+            segments += MeetingSegmenter.segments(placed, gated: false).map { segment in
+                var segment = segment
+                segment.gated = isGated(segment.startMilliseconds)
+                return segment
+            }
         }
         pending.removeFirst(count)
         blockStart += count
+    }
+
+    private func isGated(_ millisecond: Int) -> Bool {
+        voice != nil && gatedRanges.contains { ($0.startMilliseconds..<$0.endMilliseconds).contains(millisecond) }
+    }
+
+    /// Keeps a decoded block for separation as 16-bit samples, or drops all kept audio once the track passes the
+    /// limit.
+    private func keep(_ block: [Float]) {
+        guard keepsAudio else { return }
+        guard kept.count + block.count <= separationLimit else {
+            keepsAudio = false
+            kept = []
+            return
+        }
+        kept.reserveCapacity(kept.count + block.count)
+        for sample in block { kept.append(Int16((max(-1, min(1, sample)) * 32_767).rounded())) }
     }
 
     /// The pieces of the next block of `samples` (their lengths from its start), or nil while more audio must arrive:
