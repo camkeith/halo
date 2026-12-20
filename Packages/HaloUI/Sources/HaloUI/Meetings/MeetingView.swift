@@ -67,8 +67,9 @@ public enum MeetingViewDialog: Sendable, Equatable {
     case renameCallAudio
     case delete
     case redact(segmentID: String)
-    /// The Speakers sheet, with the focus in one speaker's row.
-    case speakers(focus: String?)
+    /// The Speakers sheet, with the focus in one speaker's row; fixtures pass `typed` to show that row's field after
+    /// Save refused it.
+    case speakers(focus: String?, typed: String? = nil)
     /// Redo Final Transcript's or Retry's question once a speaker has a name (`MeetingViewState.redoAsks`).
     case redo(MeetingNoteAction)
 }
@@ -273,7 +274,8 @@ public struct MeetingView: View {
         }
         .sheet(isPresented: speakersPresented) {
             MeetingSpeakersSheet(
-                state: state.speakers, focus: speakersFocus, replay: replay?.isAvailable == true ? replay : nil,
+                state: state.speakers, focus: speakersFocus, typed: speakersTyped,
+                replay: replay?.isAvailable == true ? replay : nil,
                 download: { actions.downloadSpeakerModel() }, tellApart: { actions.tellSpeakersApart() }
             ) { names in
                 dialog = nil
@@ -380,7 +382,11 @@ public struct MeetingView: View {
     }
 
     private var speakersFocus: String? {
-        if case .speakers(let focus) = dialog { focus } else { nil }
+        if case .speakers(let focus, _) = dialog { focus } else { nil }
+    }
+
+    private var speakersTyped: String? {
+        if case .speakers(_, let typed) = dialog { typed } else { nil }
     }
 
     /// Redo Final Transcript and Retry: straight away, or after the question when a speaker has a name.

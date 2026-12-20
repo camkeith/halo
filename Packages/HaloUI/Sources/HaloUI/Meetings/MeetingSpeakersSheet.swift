@@ -130,6 +130,29 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
     /// "Others" and "Speaker 2", which the transcript and the summary give their own meaning.
     public static func storedName(_ text: String) -> String? { MeetingSpeakerNames.storedName(text) }
 
+    /// Why a field's text cannot be a name, shown under the field while the sheet stays open; nil for a name or an
+    /// empty field.
+    public static func problem(_ text: String) -> String? {
+        switch MeetingSpeakerNames.typedName(text) {
+        case .none, .name: nil
+        case .invisible: invisibleProblem
+        case .label(let label):
+            "\u{201C}\(label)\u{201D} is one of the transcript\u{2019}s own labels. Type another name."
+        }
+    }
+
+    public static let invisibleProblem = "Nothing in this name shows on screen. Type another name."
+
+    /// The reasons the editable fields cannot be saved, by speaker id; empty when Save can store every field.
+    public func problems(_ fields: [String: String]) -> [String: String] {
+        guard case .speakers(let rows) = content else { return [:] }
+        var result: [String: String] = [:]
+        for row in rows where row.isEditable {
+            if let field = fields[row.id], let problem = Self.problem(field) { result[row.id] = problem }
+        }
+        return result
+    }
+
     /// The names that changed, by speaker id; nil clears a name. Rows that cannot be edited are left out.
     public func changes(_ fields: [String: String]) -> [String: String?] {
         guard case .speakers(let rows) = content else { return [:] }
@@ -156,10 +179,14 @@ public struct MeetingSpeakersSheet: View {
     private let finish: @MainActor ([String: String?]?) -> Void
     private let focus: String?
     @State private var fields: [String: String]
+    /// The reason each refused field was not saved, until its text changes.
+    @State private var problems: [String: String] = [:]
     @FocusState private var focused: String?
 
+    /// `typed` puts that text in the focused row's field as if Save had refused it (snapshot fixtures).
     public init(
-        state: MeetingSpeakersSheetState, focus: String? = nil, replay: MeetingReplayReader? = nil,
+        state: MeetingSpeakersSheetState, focus: String? = nil, typed: String? = nil,
+        replay: MeetingReplayReader? = nil,
         download: @escaping @MainActor () -> Void = {}, tellApart: @escaping @MainActor () -> Void = {},
         finish: @escaping @MainActor ([String: String?]?) -> Void
     ) {
@@ -171,7 +198,13 @@ public struct MeetingSpeakersSheet: View {
         self.finish = finish
         var fields: [String: String] = [:]
         if case .speakers(let rows) = state.content { for row in rows { fields[row.id] = row.name } }
+        var problems: [String: String] = [:]
+        if let focus, let typed, fields[focus] != nil {
+            fields[focus] = typed
+            problems = state.problems([focus: typed])
+        }
         _fields = State(initialValue: fields)
+        _problems = State(initialValue: problems)
     }
 
     public var body: some View {
@@ -242,7 +275,21 @@ public struct MeetingSpeakersSheet: View {
 
     private func speakerRow(_ row: S.Row) -> some View {
         let canPlay = state.audioKept && row.longestLineID.map { replay?.line($0) != nil } == true
-        return HStack(spacing: HaloTokens.Spacing.sm) {
+        return VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xxs) {
+            fieldRow(row, canPlay: canPlay)
+            if let problem = problems[row.id] {
+                Text(problem)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.warning.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func fieldRow(_ row: S.Row, canPlay: Bool) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
             Button {
                 if let line = row.longestLineID { replay?.play(line, nil, true) }
             } label: {
@@ -263,11 +310,17 @@ public struct MeetingSpeakersSheet: View {
                 .disabled(!row.isEditable)
                 .onSubmit { save() }
                 .accessibilityLabel(row.accessibilityLabel)
+                .accessibilityHint(problems[row.id] ?? "")
         }
     }
 
     private func binding(_ id: String) -> Binding<String> {
-        Binding(get: { fields[id] ?? "" }, set: { fields[id] = $0 })
+        Binding(
+            get: { fields[id] ?? "" },
+            set: {
+                fields[id] = $0
+                problems[id] = nil
+            })
     }
 
     private func sentence(_ text: String) -> some View {
@@ -287,5 +340,17 @@ public struct MeetingSpeakersSheet: View {
         }
     }
 
-    private func save() { finish(state.changes(fields)) }
+    /// Saves the names, or keeps the sheet open with the reason under each field that cannot be a name.
+    private func save() {
+        let found = state.problems(fields)
+        guard found.isEmpty else {
+            problems = found
+            if case .speakers(let rows) = state.content, let first = rows.first(where: { found[$0.id] != nil }) {
+                focused = first.id
+                AccessibilityNotification.Announcement(found[first.id] ?? "").post()
+            }
+            return
+        }
+        finish(state.changes(fields))
+    }
 }

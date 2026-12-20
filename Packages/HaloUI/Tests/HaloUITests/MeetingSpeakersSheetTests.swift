@@ -123,6 +123,31 @@ import Testing
         #expect(Sheet.storedName("Speaker") == "Speaker")
     }
 
+    /// A refused field keeps the sheet open with the reason under it; an empty field clears the name.
+    @Test func aRefusedNameSaysWhy() {
+        let state = Sheet(
+            content: .speakers([
+                .init(id: "a", placeholder: "Speaker 1", name: "", timeSpoken: "1 minute", longestLineID: nil),
+                .init(id: "b", placeholder: "Speaker 2", name: "Jon", timeSpoken: "1 minute", longestLineID: nil),
+                .init(
+                    id: "c", placeholder: "Speaker 3", name: "Cameron", isEditable: false, timeSpoken: "1 minute",
+                    longestLineID: nil),
+            ]), audioKept: true)
+        #expect(
+            state.problems(["a": " me ", "b": "\u{200D}", "c": "Others"])
+                == [
+                    "a": "\u{201C}me\u{201D} is one of the transcript\u{2019}s own labels. Type another name.",
+                    "b": Sheet.invisibleProblem,
+                ])
+        #expect(state.problems(["a": "Speaker 4", "b": ""]).keys.sorted() == ["a"])
+        #expect(state.problems(["a": "M\u{1EB9}", "b": ""]).isEmpty)
+        let expected: [String: String?] = ["a": "M\u{1EB9}", "b": nil]
+        #expect(state.changes(["a": "M\u{1EB9}", "b": ""]) == expected)
+        #expect(Sheet.problem("In the Room") != nil)
+        #expect(Sheet.problem("   ") == nil)
+        #expect(Sheet(content: .tellApart, audioKept: true).problems(["a": "Me"]).isEmpty)
+    }
+
     @Test func hostileFieldsStoreOneVisibleLine() {
         for text in [
             "\u{200B}", "\u{200B}\u{2060}\u{FEFF}", "\u{202E}\u{202C}", "\t\n\r", "M\u{200B}e", "Speaker\u{00A0}2",
