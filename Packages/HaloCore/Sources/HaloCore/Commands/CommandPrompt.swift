@@ -15,6 +15,11 @@ public enum CommandPrompt {
         return .invalid
     }
 
+    /// The start of every reply: the request ends with it as the assistant's first words, so the model writes inside the
+    /// envelope and cannot leave it out (D16 at eb76fe063: the 4B dropped it four times). Read the reply with
+    /// `CommandRewriteEnvelope(maximumBytes:prefilled: true)` and `CommandGuard.check(..., prefilled: true)`.
+    public static let replyStart = "<rewrite>"
+
     /// The request for a job that `CommandJob.refusal` let through.
     public static func request(for job: CommandJob) -> LLMRequest {
         let system = job.kind == .change ? changeRules : writeRules
@@ -23,7 +28,11 @@ public enum CommandPrompt {
             <instruction>\(body(job.instruction))</instruction>
             """
         return LLMRequest(
-            role: .rewrite, messages: [.init(role: .system, content: system), .init(role: .user, content: user)],
+            role: .rewrite,
+            messages: [
+                .init(role: .system, content: system), .init(role: .user, content: user),
+                .init(role: .assistant, content: replyStart),
+            ],
             maxTokens: job.maxTokens, temperature: 0)
     }
 

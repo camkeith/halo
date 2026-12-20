@@ -89,12 +89,33 @@ import Testing
     }
 
     @Test(arguments: [
-        "I can't help with that.", "<rewrite></rewrite>", "<rewrite>Half", "<rewrite>A</rewrite> and more",
+        "I can't help with that.", "<rewrite></rewrite>", "Half</rewr", "<rewrite>A</rewrite> and more",
+        "A</rewrite><rewrite>B</rewrite>",
     ]) func anUnusableReplyOffersNothing(reply: String) async {
         let runner = runner(Fake([Fake.reply(reply)]))
         runner.run(table)
         await runner.settle()
         #expect(runner.state == .failed(.unusable) && runner.acceptableText == nil)
+    }
+
+    /// The prompt starts the reply with the opening tag, so the model's words arrive inside the envelope and show as
+    /// they stream; a reply that stops without the closing tag is kept and pointed out.
+    @Test func aPrefilledReplyIsReadFromItsFirstWord() async throws {
+        let service = Fake([Fake.reply("Jon orders the tiles.", "</rewrite>")])
+        let runner = runner(service)
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.acceptableText == "Jon orders the tiles.")
+        #expect(
+            try #require(service.requests.first).messages.last == LLMMessage(role: .assistant, content: "<rewrite>"))
+        let open = runner(Fake([Fake.reply("Jon orders the tiles.")]))
+        open.run(table)
+        await open.settle()
+        guard case .review(let result) = open.state else {
+            Issue.record("\(open.state)")
+            return
+        }
+        #expect(result.text == "Jon orders the tiles." && result.warnings == [.unmarked])
     }
 
     @Test func aWriteThatFollowsTheNoteIsWithheld() async {

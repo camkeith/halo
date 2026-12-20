@@ -13,9 +13,18 @@ public struct CommandRewriteEnvelope {
     private var isOpen = false
     private var candidate: [UInt8] = []
     private var closed = false
+    /// The opening tag was the prompt's (`CommandPrompt.replyStart`), so the reply starts inside the envelope.
+    private let prefilled: Bool
+    /// A prefilled reply wrote the opening tag once more before its text, which is ignored.
+    private var repeatedOpening = false
     public private(set) var failure: CommandGuard.Rejection?
 
-    public init(maximumBytes: Int) { self.maximumBytes = maximumBytes }
+    /// `prefilled` reads a reply to `CommandPrompt.request`, which starts the reply with the opening tag.
+    public init(maximumBytes: Int, prefilled: Bool = false) {
+        self.maximumBytes = maximumBytes
+        self.prefilled = prefilled
+        isOpen = prefilled
+    }
 
     /// Whether the text has an envelope; a reply without one is taken whole and pointed out (`.unmarked`).
     var isMarked: Bool { closed }
@@ -47,6 +56,10 @@ public struct CommandRewriteEnvelope {
     var completedPayload: [UInt8]? {
         guard failure == nil else { return nil }
         if closed { return payload }
+        // A prefilled reply that the model ended without the closing tag: its text, unless it stopped inside a tag.
+        if prefilled {
+            return candidate.count > 1 && Self.closing.starts(with: candidate) ? nil : payload + candidate
+        }
         guard !isOpen, !String(decoding: leading, as: UTF8.self).localizedCaseInsensitiveContains("</rewrite") else {
             return nil
         }
@@ -105,7 +118,14 @@ public struct CommandRewriteEnvelope {
             if candidate == Self.closing {
                 closed = true
             } else if candidate == Self.opening {
-                fail(.malformedFrame)
+                if prefilled, !repeatedOpening, payload.allSatisfy(Self.isOuterSpace) {
+                    // The model wrote the prefilled tag again before its text.
+                    repeatedOpening = true
+                    payload = []
+                    candidate = []
+                } else {
+                    fail(.malformedFrame)
+                }
             } else if !Self.closing.starts(with: candidate), !Self.opening.starts(with: candidate) {
                 // A new '<' could be the start of the next candidate.
                 if byte == Self.opening[0] {

@@ -29,7 +29,9 @@ import Testing
         #expect(request.role == .rewrite)
         #expect(request.temperature == 0)
         #expect(request.maxTokens == job.maxTokens)
-        #expect(request.messages.map(\.role) == [.system, .user])
+        // The request ends with the start of the reply, so the model writes inside the envelope.
+        #expect(request.messages.map(\.role) == [.system, .user, .assistant])
+        #expect(request.messages[2].content == "<rewrite>" && CommandPrompt.replyStart == "<rewrite>")
         #expect(request.messages[0].content == CommandPrompt.writeRules)
         #expect(
             request.messages[1].content

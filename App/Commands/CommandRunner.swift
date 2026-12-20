@@ -56,7 +56,7 @@ import Observation
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Whose events count. An earlier run's late ones find another number and are dropped.
     @ObservationIgnored private var run = 0
-    @ObservationIgnored private var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes)
+    @ObservationIgnored private var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes, prefilled: true)
 
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -133,7 +133,7 @@ import Observation
         task?.cancel()
         task = nil
         isChecking = false
-        envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes)
+        envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes, prefilled: true)
     }
 
     private func fail(_ failure: Failure) {
@@ -172,7 +172,9 @@ import Observation
     /// Checks and compares off the main actor: a long note has many names to look up.
     private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult) async -> Checked {
         await Task.detached(priority: .userInitiated) {
-            switch CommandGuard.check(job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes) {
+            switch CommandGuard.check(
+                job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes, prefilled: true)
+            {
             case .rejected: .unusable
             case .withheld(let text):
                 .withheld(
@@ -213,7 +215,7 @@ import Observation
     private func show(_ phase: ModelRequest.Phase, run: Int) {
         guard self.run == run, case .running(_, let blocks) = state else { return }
         if phase == .sending {
-            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes)
+            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes, prefilled: true)
             state = .running(phase, blocks: [])
         } else {
             state = .running(phase, blocks: blocks)
@@ -226,7 +228,7 @@ import Observation
         case .phase: return
         case .text(let text): envelope.append(text)
         case .replaceText(let text):
-            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes)
+            envelope = CommandRewriteEnvelope(maximumBytes: Self.maximumBytes, prefilled: true)
             envelope.append(text)
         }
         let blocks = CommandBlocks.split(CommandPrompt.restore(envelope.preview ?? ""), finished: false)

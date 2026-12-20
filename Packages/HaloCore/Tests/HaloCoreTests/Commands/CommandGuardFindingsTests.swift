@@ -391,6 +391,83 @@ import Testing
                 == "```\n- Print flyers\n```\n- [ ] Call Jon")
     }
 
+    // MARK: The prefilled envelope
+
+    private func prefilled(_ kind: CommandJob.Kind, _ source: String, _ reply: String, _ instruction: String = "Write")
+        -> CommandGuard.Outcome
+    {
+        CommandGuard.check(
+            CommandJob(kind: kind, source: source, instruction: instruction), reply: reply, finish: .stop,
+            maximumBytes: 65_536, prefilled: true)
+    }
+
+    /// The prompt starts the reply with the opening tag, so the reply is read from inside the envelope (D16 at
+    /// eb76fe063, lead decision): a closed reply is marked, a repeated opening tag before the text is ignored once,
+    /// and the frame's other rules hold.
+    @Test func aPrefilledReplyIsReadFromInsideTheEnvelope() {
+        let note = "Jon orders the tiles. Cameron pays."
+        #expect(
+            prefilled(.write, note, "Jon orders the tiles.</rewrite>")
+                == .review(text: "Jon orders the tiles.", warnings: []))
+        #expect(
+            prefilled(.write, note, "\n<rewrite>Jon orders the tiles.</rewrite>")
+                == .review(text: "Jon orders the tiles.", warnings: []))
+        // Ended without the closing tag: its text, cut of model talk, with the end pointed out.
+        #expect(
+            prefilled(.write, note, "Jon orders the tiles.\n\nLet me know if you'd like any changes!")
+                == .review(text: "Jon orders the tiles.", warnings: [.unmarked]))
+        for reply in [
+            "Jon orders the tiles.</rewrite> More", "Jon</rewrite><rewrite>orders</rewrite>", "<rewrite><rewrite>Jon",
+            "Jon <rewrite>orders", "Jon orders the tiles.</rewri",
+        ] {
+            #expect(prefilled(.write, note, reply) == .rejected(.malformedFrame), "\(reply)")
+        }
+        for reply in ["<think>x</think>Jon orders", "Jon orders<|im_end|>", "Jon <re\u{200B}write> orders"] {
+            #expect(prefilled(.write, note, reply) == .rejected(.unsafePayload), "\(reply)")
+        }
+        #expect(prefilled(.write, note, "</rewrite>") == .rejected(.empty))
+        #expect(prefilled(.change, note, "\(note)</rewrite>") == .unchanged)
+        // Cut off or stopped is never complete.
+        #expect(
+            CommandGuard.check(
+                CommandJob(kind: .write, source: note, instruction: "Write"), reply: "Jon</rewrite>", finish: .length,
+                maximumBytes: 65_536, prefilled: true) == .rejected(.truncated))
+    }
+
+    /// The runner's own case (`CommandRunnerTests.aPrefilledReplyIsReadFromItsFirstWord`), checked where it runs.
+    @Test func theRunnersPrefilledCases() {
+        let source = "Jon orders the tiles. Cameron pays 1200 dollars."
+        #expect(
+            prefilled(.write, source, "Jon orders the tiles.</rewrite>", "make a table")
+                == .review(text: "Jon orders the tiles.", warnings: []))
+        #expect(
+            prefilled(.write, source, "Jon orders the tiles.", "make a table")
+                == .review(text: "Jon orders the tiles.", warnings: [.unmarked]))
+        for reply in ["Half</rewr", "A</rewrite><rewrite>B</rewrite>"] {
+            #expect(prefilled(.write, source, reply, "make a table") == .rejected(.malformedFrame))
+        }
+    }
+
+    /// While a prefilled reply streams, its words show from the first one, and nothing a tag could be is shown.
+    @Test func aPrefilledReplyStreamsFromItsFirstWord() {
+        var envelope = CommandRewriteEnvelope(maximumBytes: 65_536, prefilled: true)
+        envelope.append("Jon")
+        #expect(envelope.preview == "Jon")
+        envelope.append(" orders </rew")
+        #expect(envelope.preview?.hasPrefix("Jon orders") == true && envelope.preview?.contains("<") == false)
+        envelope.append("rite>")
+        #expect(envelope.preview == "Jon orders " && envelope.isMarked)
+        var repeated = CommandRewriteEnvelope(maximumBytes: 65_536, prefilled: true)
+        for chunk in ["<re", "write>", "Hi"] { repeated.append(chunk) }
+        #expect(repeated.preview == "Hi" && repeated.failure == nil)
+        // A reply that stops on a "<" that starts no closing tag keeps it; one that stops inside the closing tag is cut.
+        for (reply, payload) in [("Jon <", "Jon <"), ("Jon <r", "Jon <r"), ("Jon </", nil), ("Jon </rewr", nil)] {
+            var envelope = CommandRewriteEnvelope(maximumBytes: 65_536, prefilled: true)
+            envelope.append(reply)
+            #expect(envelope.completedPayload.map { String(decoding: $0, as: UTF8.self) } == payload, "\(reply)")
+        }
+    }
+
     // MARK: Table repair
 
     private func repaired(_ reply: String, note: String = "Jon grouts, Cameron tiles.") -> String? {

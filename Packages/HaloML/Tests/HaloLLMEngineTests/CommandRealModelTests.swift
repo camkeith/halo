@@ -49,7 +49,7 @@ private struct CommandCase: Decodable {
 /// When the panel would first show words: the first non-empty preview of the envelope, as it streams.
 private final class FirstShown: @unchecked Sendable {
     private let lock = NSLock()
-    private var envelope = CommandRewriteEnvelope(maximumBytes: 65_536)
+    private var envelope = CommandRewriteEnvelope(maximumBytes: 65_536, prefilled: true)
     private var instant: ContinuousClock.Instant?
 
     func append(_ chunk: String) {
@@ -123,14 +123,16 @@ struct CommandRealModelTests {
                 // The panel shows words once the envelope's preview has some, or a reply without one when it is done.
                 let first = shown.first.map { AskRealModelTests.seconds($0 - start) } ?? seconds
                 let outcome = CommandGuard.check(
-                    job, reply: reply.text, finish: reply.finish, maximumBytes: 65_536)
+                    job, reply: reply.text, finish: reply.finish, maximumBytes: 65_536, prefilled: true)
                 report += "\n## \(item.id)\n\nCommand: \(item.instruction)\n\n"
                 // The raw reply too, so a later guard can rescore it without a model, in a fence longer than any run of
                 // backticks the reply holds (at least four).
-                let longest = reply.text.split { $0 != "`" }.map(\.count).max() ?? 0
+                // The prompt's own start of the reply is written before the model's words, as one reply.
+                let raw = CommandPrompt.replyStart + reply.text
+                let longest = raw.split { $0 != "`" }.map(\.count).max() ?? 0
                 let fence = String(repeating: "`", count: max(4, longest + 1))
                 report +=
-                    "Source:\n\n\(item.original)\n\nReply (\(reply.finish)):\n\n\(fence)\n\(reply.text)\n\(fence)\n\nResult:\n\n"
+                    "Source:\n\n\(item.original)\n\nReply (\(reply.finish), prefilled):\n\n\(fence)\n\(raw)\n\(fence)\n\nResult:\n\n"
                 var verdict = "usable"
                 if case .review(let text, let warnings) = outcome {
                     if let problem = item.problem(text, warnings: warnings) { verdict = problem }

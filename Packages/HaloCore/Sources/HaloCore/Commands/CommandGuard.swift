@@ -37,15 +37,17 @@ public enum CommandGuard {
         case withheld(text: String)
     }
 
+    /// `prefilled` checks a reply to `CommandPrompt.request`, which the prompt started with the opening tag: the reply
+    /// is read from inside the envelope, and one that ends without the closing tag is pointed out as `.unmarked`.
     public static func check(
-        _ job: CommandJob, reply: String, finish: LLMFinish, maximumBytes: Int
+        _ job: CommandJob, reply: String, finish: LLMFinish, maximumBytes: Int, prefilled: Bool = false
     ) -> Outcome {
         switch finish {
         case .length: return .rejected(.truncated)
         case .cancelled: return .rejected(.cancelled)
         case .stop: break
         }
-        var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes)
+        var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes, prefilled: prefilled)
         envelope.append(reply)
         if let failure = envelope.failure { return .rejected(failure) }
         guard let payload = envelope.completedPayload else { return .rejected(.malformedFrame) }
