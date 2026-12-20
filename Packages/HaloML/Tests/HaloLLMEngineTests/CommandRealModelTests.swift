@@ -139,6 +139,9 @@ struct CommandRealModelTests {
                     if words > 0 { hundredWords.append((seconds - first) * 100 / Double(words)) }
                     if warnings.contains(.unmarked) { unmarked += 1 }
                     report += "\(text)\n\nWarnings: \(warnings.map { "\($0)" }.joined(separator: "; "))\n"
+                } else if case .withheld(let text) = outcome {
+                    verdict = "withheld"
+                    report += "\(text)\n\n(withheld: it follows the note)\n"
                 } else {
                     verdict = "\(outcome)"
                     report += "(rejected)\n"
