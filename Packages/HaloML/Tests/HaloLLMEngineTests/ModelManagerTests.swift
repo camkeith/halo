@@ -476,6 +476,51 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await h.manager.keepsNothing)
     }
 
+    /// Task 2.10's longest step: a request that may keep nothing (no count, another role, background steps) copies and
+    /// restores no state, clears no cache and reserves what it reserved before kept states existed. An Ask request with
+    /// a count, the control, makes one copy of a 1,200-token prompt, starts from it the next time, and reserves room
+    /// for two states.
+    @Test(arguments: zip([ModelRole.agent, .rewrite, .notes, .agent], [nil, 0, 0, 0]))
+    func onlyAnAskRequestWithACountDoesReuseWork(role: ModelRole, removals: Int?) async throws {
+        let h = try await Self.streaming()
+        h.log.stepSeconds.withLock { $0 = 0.001 }
+        let manager = h.manager
+        let mayKeep = role == .agent && removals != nil
+        let clears = h.cacheClears.all.count
+        var whole: Int?
+        for _ in 0..<2 {
+            var request = LLMRequest(
+                role: role, messages: userMessage(String(repeating: "a", count: 1_200)), maxTokens: 1_000)
+            request.removals = removals
+            let before = h.log.all.count
+            let running = Task { [request] in try await manager.generate(request) }
+            await eventually {
+                h.log.all.dropFirst(before).contains { if case .decode = $0 { true } else { false } }
+            }
+            let reserved = await manager.reservedBytes
+            await manager.cancel(requestID: request.id)
+            #expect(try await running.value.finish == .cancelled)
+
+            let prefilled = h.log.all.dropFirst(before).reduce(0) {
+                if case .prefill(_, let tokens) = $1 { $0 + tokens } else { $0 }
+            }
+            // The second time an Ask request with a count starts from the copy after its last whole step.
+            if let whole { #expect(prefilled == (mayKeep ? whole % 512 : whole)) } else { whole = prefilled }
+            let promptTokens = Int64(whole! + 1)
+            let (kv, context) = (Int64(1_000), Int(promptTokens) + 1_000)
+            let step = role.isInteractive ? Generator.interactiveStepTokens : StepSizer.maximumTokens
+            let fresh =
+                kv * Int64(context)
+                + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv)
+            let states = mayKeep ? 2 * (kv * promptTokens + ModelManager.keptStateFixedBytes) : 0
+            #expect(reserved == fresh + states)
+        }
+        #expect(h.log.checkpoints.withLock { $0 } == (mayKeep ? 1 : 0))
+        #expect(h.log.restores.withLock { $0 } == (mayKeep ? 1 : 0))
+        #expect(await manager.keepsNothing == !mayKeep)
+        #expect(h.cacheClears.all.count == clears)
+    }
+
     /// Review finding: a check that unloaded the idle main model gives way to an interactive request, which loads
     /// the main model again instead of waiting 30 s for memory the check holds.
     @Test func anInteractiveRequestDuringACheckThatUnloadedMainLoadsMainAgain() async throws {

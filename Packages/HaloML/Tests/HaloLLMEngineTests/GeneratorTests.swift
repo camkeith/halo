@@ -72,6 +72,37 @@ import Testing
         #expect(sized.reusedTokens == 0)
     }
 
+    /// Task 2.10's longest step: a prompt that may keep nothing copies and restores no state, and one that may keeps at
+    /// most the two states, never one per step.
+    @Test func onlyAPromptThatMayKeepCopiesAState() async throws {
+        let long = prompt(8_000)
+        let fixed = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512)
+        let sized = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent)
+        func run(_ parameters: GenerationParameters, _ reuse: PromptReuse<any RunnerCheckpoint>?) async throws
+            -> (copies: Int, restores: Int)
+        {
+            let (copies, restores) = (log.checkpoints.withLock { $0 }, log.restores.withLock { $0 })
+            let runner = FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK"))
+            _ = try await Generator(gate: gate).run(
+                runner: runner, prompt: long, parameters: parameters, reuse: reuse.map { ($0, model: 1, removals: 0) })
+            #expect(runner.read == long)
+            return (log.checkpoints.withLock { $0 } - copies, log.restores.withLock { $0 } - restores)
+        }
+
+        for _ in 0..<2 {
+            #expect(try await run(fixed, nil) == (0, 0))
+            #expect(try await run(sized, nil) == (0, 0))
+        }
+        let kept = PromptReuse<any RunnerCheckpoint>()
+        for _ in 0..<2 { #expect(try await run(sized, kept) == (0, 0)) }
+        #expect(kept.isEmpty)
+        #expect(kept.clears == 0)
+
+        // Fifteen whole steps, one copy: the last of them, which stands in for the common part too.
+        #expect(try await run(fixed, kept) == (1, 0))
+        #expect(try await run(fixed, kept) == (0, 1))
+    }
+
     /// The copy belongs to the step it follows: a dictation key press may have to wait for both.
     @Test func keepingAStateCountsIntoItsStep() async throws {
         final class CopyingRunner: StepRunner {
