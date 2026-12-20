@@ -62,6 +62,10 @@ public enum AlwaysOnTextRetention: String, Sendable, CaseIterable, Equatable {
 /// Stored Always-on choices (add-always-on D4). Nothing here starts recording: the controller reads the stored
 /// intent at launch and writes it only from the owner's own actions. Reset Settings leaves every key alone, since a
 /// reset could lengthen what is kept. Reading never writes.
+///
+/// Every key is read from the app's own persistent domain only. `UserDefaults` also answers from the argument
+/// domain (`-alwaysOn.isOn YES` on the command line) and the global domain, which would turn Always-on on or skip
+/// consent without the owner's choice (D5).
 @MainActor @Observable public final class AlwaysOnSettings {
     public enum Key {
         public static let audioRetention = "alwaysOn.audioRetention"
@@ -79,6 +83,7 @@ public enum AlwaysOnTextRetention: String, Sendable, CaseIterable, Equatable {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let domain: String
 
     /// Rolling window for Always-on audio. Default 24 hours; the longest choice is 7 days.
     public var audioRetention: AlwaysOnAudioRetention {
@@ -99,22 +104,26 @@ public enum AlwaysOnTextRetention: String, Sendable, CaseIterable, Equatable {
     /// When the owner agreed.
     public private(set) var consentAt: Date?
 
-    public init(defaults: UserDefaults) {
+    /// `domain` names the persistent domain `defaults` writes to: the bundle identifier for `.standard`, the suite
+    /// name for a suite.
+    public init(defaults: UserDefaults, domain: String) {
         self.defaults = defaults
+        self.domain = domain
+        let stored = defaults.persistentDomain(forName: domain) ?? [:]
         audioRetention =
-            defaults.string(forKey: Key.audioRetention).flatMap(AlwaysOnAudioRetention.init(rawValue:)) ?? .oneDay
+            (stored[Key.audioRetention] as? String).flatMap(AlwaysOnAudioRetention.init(rawValue:)) ?? .oneDay
         textRetention =
-            defaults.string(forKey: Key.textRetention).flatMap(AlwaysOnTextRetention.init(rawValue:)) ?? .ninetyDays
-        isOn = defaults.bool(forKey: Key.isOn)
-        ownerPaused = defaults.bool(forKey: Key.ownerPaused)
-        consentVersion = defaults.object(forKey: Key.consentVersion) as? Int
-        consentAt = defaults.object(forKey: Key.consentAt) as? Date
+            (stored[Key.textRetention] as? String).flatMap(AlwaysOnTextRetention.init(rawValue:)) ?? .ninetyDays
+        isOn = stored[Key.isOn] as? Bool ?? false
+        ownerPaused = stored[Key.ownerPaused] as? Bool ?? false
+        consentVersion = stored[Key.consentVersion] as? Int
+        consentAt = stored[Key.consentAt] as? Date
     }
 
     /// False after a run that did not end cleanly: written false when Always-on turns on or is restored, true only
     /// when it turns off and when Halo quits. Missing reads as true.
     public var ranCleanly: Bool {
-        defaults.object(forKey: Key.ranCleanly) as? Bool ?? true
+        defaults.persistentDomain(forName: domain)?[Key.ranCleanly] as? Bool ?? true
     }
 
     /// True when the consent sheet must show before Always-on may turn on.
