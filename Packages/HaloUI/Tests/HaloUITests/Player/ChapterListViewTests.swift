@@ -74,6 +74,71 @@ import Testing
         #expect(state.spoken(long) == "Hiring, starts at 1:02:05")
     }
 
+    /// Counts as the key window without being on screen, so SwiftUI hands the list its keys.
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
+        override var canBecomeKey: Bool { true }
+
+        func press(_ code: UInt16, _ characters: String, function: Bool) {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                sendEvent(
+                    NSEvent.keyEvent(
+                        with: type, location: .zero, modifierFlags: function ? [.function, .numericPad] : [],
+                        timestamp: 0, windowNumber: windowNumber, context: nil, characters: characters,
+                        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+            }
+        }
+    }
+
+    @MainActor private final class Calls {
+        var played: [String] = []
+        var closed = 0
+    }
+
+    /// The list as the popover shows it takes the keys at once: the arrows move, Return plays the chosen row and
+    /// Escape closes (task 3.5).
+    @Test func theHostedListTakesItsKeys() async throws {
+        let calls = Calls()
+        let view = ChapterListView(
+            chapters: Self.chapters, currentID: 256_000, play: { calls.played.append($0.title) },
+            close: { calls.closed += 1 })
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: ChapterListView.width, height: ChapterListView.height(rows: 3))
+        let window = KeyWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        func returnKey() { window.press(36, "\r", function: false) }
+        // The focus comes in the turn after the list appears.
+        var settled = false
+        for _ in 0..<100 where !settled {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+            returnKey()
+            settled = !calls.played.isEmpty
+        }
+        // It opens on the current chapter.
+        try #require(calls.played == ["Thermal"])
+        window.press(125, down, function: true)
+        returnKey()
+        #expect(calls.played.last == "Budget")
+        // Down at the last row stays there.
+        window.press(125, down, function: true)
+        returnKey()
+        #expect(calls.played.last == "Budget")
+        window.press(126, up, function: true)
+        window.press(126, up, function: true)
+        returnKey()
+        #expect(calls.played.last == "Start")
+        #expect(calls.closed == 0)
+        window.press(53, "\u{1b}", function: false)
+        #expect(calls.closed == 1)
+    }
+
     @Test func theHostedListLabelsEachRow() throws {
         let view = ChapterListView(chapters: Self.chapters, currentID: 256_000, play: { _ in }, close: {})
         let host = NSHostingView(rootView: view)

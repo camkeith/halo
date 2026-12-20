@@ -206,8 +206,9 @@ extension MeetingReplayReaderTests {
         defer { page.window.close() }
         page.seek(to: 200.5, 1)
         try #require(try await page.settles { page.shows(50) })
-        try #require(try await Self.holdsStill(page))
+        // Following off before the wait, so only a layout could still move the page.
         if !following { page.reader.userScrolled() }
+        try #require(try await Self.holdsStill(page))
         let before = try #require(Self.place(of: 50, in: page))
         let y = page.y
         page.host.rootView = Page.view(
@@ -257,6 +258,127 @@ extension MeetingReplayReaderTests {
         #expect(try titles(.summary, strip) == 0)
         #expect(try titles(.transcript, MeetingChapterStrip(hasChapters: false, current: Self.chapter)) == 0)
         #expect(try titles(.transcript, nil) == 0)
+    }
+
+    // MARK: Audit attacks on the chapter strip
+
+    /// A summary written while the person reads the transcript (nothing playing, following off) gives the meeting
+    /// chapters: the strip takes its room. Does a line under the reader move? With and without Reduce Motion.
+    @Test(arguments: [false, true]) func auditChaptersArrivingWhileReadingMoveNoLine(_ reduceMotion: Bool) async throws
+    {
+        PlayerMotion.override = reduceMotion
+        defer { PlayerMotion.override = nil }
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript)
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        try #require(try await page.settles { page.shows(50) })
+        try #require(try await Self.holdsStill(page))
+        page.reader.userScrolled()
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        let before = try #require(Self.place(of: 50, in: page))
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: nil))
+        page.host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        page.host.layoutSubtreeIfNeeded()
+        let after = try #require(Self.place(of: 50, in: page))
+        #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after)")
+    }
+
+    /// A meeting opened at a cited line on the Transcript tab, before its audio is ready: when the audio is ready the
+    /// strip takes its room. Does the cited line move?
+    @Test func auditTheCitedLineStaysWhenTheAudioBecomesReady() async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, cited: "s120", tab: .transcript)
+        defer { page.window.close() }
+        page.reader.update(isAvailable: true, isEngaged: false, isPlaying: false, rate: 1, seeks: 0)
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 120, in: page))
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, cited: "s120", tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: nil))
+        page.host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        page.host.layoutSubtreeIfNeeded()
+        let after = try #require(Self.place(of: 120, in: page))
+        #expect(abs(after - before) < 1, "cited line 120 moved from \(before) to \(after)")
+    }
+
+    /// Summarize Again gives one topic, or Undo takes the topics away, while the person reads: the strip goes.
+    @Test func auditChaptersGoingAwayWhileReadingMoveNoLine() async throws {
+        let segments = Self.call(300)
+        let page = try Page(
+            segments, tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter))
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        try #require(try await page.settles { page.shows(50) })
+        try #require(try await Self.holdsStill(page))
+        page.reader.userScrolled()
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        let before = try #require(Self.place(of: 50, in: page))
+        page.host.rootView = Page.view(segments, reader: page.reader, tab: .transcript, chapters: nil)
+        page.host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        page.host.layoutSubtreeIfNeeded()
+        let after = try #require(Self.place(of: 50, in: page))
+        #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after)")
+    }
+
+    /// The strip is one line whatever the title: a 2,000 character title, an empty one and none take the same room.
+    @Test func auditTheStripTakesOneHeightForAnyTitle() throws {
+        func inset(_ title: String?) throws -> CGFloat {
+            let current = title.map {
+                MeetingChapter(startMilliseconds: 0, endMilliseconds: 10_000, title: $0, source: .firstWords)
+            }
+            let page = try Page(
+                Self.call(20), tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: current))
+            defer { page.window.close() }
+            page.host.layoutSubtreeIfNeeded()
+            return page.scroll.contentInsets.top
+        }
+        let none = try inset(nil)
+        #expect(try inset(String(repeating: "Cameron and Jon talked about the budget ", count: 50)) == none)
+        #expect(try inset("") == none)
+        #expect(try inset("Thermal") == none)
+        #expect(try inset("\u{2800}") == none)
+    }
+
+    /// A seek storm across chapter boundaries, the strip's title changing with every seek: the reader keeps following
+    /// and lands on the line of the last seek. With and without Reduce Motion.
+    @Test(arguments: [false, true]) func auditASeekStormAcrossChaptersFollowsTheLastSeek(_ reduceMotion: Bool)
+        async throws
+    {
+        PlayerMotion.override = reduceMotion
+        defer { PlayerMotion.override = nil }
+        let segments = Self.call(300)
+        let strip = { (index: Int) in
+            MeetingChapterStrip(
+                hasChapters: true,
+                current: MeetingChapter(
+                    startMilliseconds: index * 40_000, endMilliseconds: index * 40_000 + 40_000,
+                    title: "Chapter \(index)", source: index % 2 == 0 ? .topic : .firstWords))
+        }
+        let page = try Page(segments, tab: .transcript, chapters: strip(0))
+        defer { page.window.close() }
+        try #require(try await page.settles { page.shows(0) })
+        var generator = SystemRandomNumberGenerator()
+        var seeks = 1
+        var target = 0
+        for _ in 0..<40 {
+            target = Int.random(in: 0..<290, using: &generator)
+            page.seek(to: Double(target) * 4 + 0.5, seeks)
+            seeks += 1
+            page.host.rootView = Page.view(
+                segments, reader: page.reader, tab: .transcript, chapters: strip(target / 10))
+            page.host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(page.reader.isFollowing)
+        let landed = target
+        #expect(try await page.settles { page.shows(landed) || page.shows(landed + 1) }, "line \(landed)")
+        #expect(page.reader.isFollowing)
     }
 
     // MARK: Who moves the page

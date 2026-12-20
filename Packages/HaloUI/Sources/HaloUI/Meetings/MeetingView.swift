@@ -73,7 +73,7 @@ public enum MeetingTab: String, Sendable, CaseIterable {
 /// The toolbar's menu holds Rename Call Audio…, Redo Final Transcript and Delete Meeting….
 /// What the title strip above a meeting's transcript shows (add-meeting-replay D8).
 public struct MeetingChapterStrip: Equatable, Sendable {
-    /// The meeting has chapters on its timeline: the strip keeps its room.
+    /// The meeting has chapters on its timeline: the strip lies over its room (see `MeetingView`).
     public var hasChapters: Bool
     /// The chapter that plays or is paused part way; nil before Play and after the end, and then the strip is empty.
     public var current: MeetingChapter?
@@ -160,6 +160,9 @@ public struct MeetingView: View {
 
     private var collapsed: Bool { width > 0 && width < HaloTokens.Layout.transcriptCollapseBelow }
     private var showsSummary: Bool { summary != nil && tab == .summary }
+    /// The chapter title strip's room at the top of the page (add-meeting-replay D8), on both tabs so the tabs do not
+    /// move when the person switches.
+    private var stripRoom: CGFloat { state.isLive ? 0 : MeetingChapterTitleStrip.height }
     private var citedSegments: Set<String> {
         followed.map { Set($0.segmentIDs) } ?? Set([citedSegmentID].compactMap { $0 })
     }
@@ -223,6 +226,7 @@ public struct MeetingView: View {
             }
             .padding(.horizontal, HaloTokens.Spacing.xl3)
             .padding(.vertical, HaloTokens.Spacing.xl2)
+            .padding(.top, stripRoom)
             .frame(maxWidth: HaloTokens.Layout.readingMeasure + 2 * HaloTokens.Spacing.xl3, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) {
@@ -240,10 +244,14 @@ public struct MeetingView: View {
         } action: {
             height = $0
         }
-        // The strip keeps its room whenever the meeting has chapters, so the page does not move when a title comes on
-        // Play (the reader would take that for the person). Only on the Transcript tab.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let chapters, chapters.hasChapters, !showsSummary {
+        // The page keeps the strip's room above its header on every meeting that is over, and on the Transcript tab
+        // the strip lies over that room once the meeting has chapters. Chapters come and go (the audio becomes ready,
+        // a summary is written, undone or redacted, a load fails, the player is lent to another page); a room that
+        // came with them would move the line under the reader. No inset changes, so the page's scroll view, and the
+        // reader on it, behave as they do without chapters; the reader follows a line to a third of the page, well
+        // below the strip.
+        .overlay(alignment: .top) {
+            if stripRoom > 0, !showsSummary, let chapters, chapters.hasChapters {
                 MeetingChapterTitleStrip(chapter: chapters.current)
             }
         }
