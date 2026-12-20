@@ -503,7 +503,7 @@ extension LocalStore: MeetingPageStore {}
             canResume: canResume, timeZone: context.timeZone)
     }
 
-    static func speaker(_ record: MeetingSpeakerRecord) -> MeetingSpeakerNames.Speaker {
+    nonisolated static func speaker(_ record: MeetingSpeakerRecord) -> MeetingSpeakerNames.Speaker {
         MeetingSpeakerNames.Speaker(
             id: record.id, track: record.track, ordinal: record.ordinal, name: record.name,
             personName: record.personName, isOwner: record.isOwner, mergedInto: record.mergedInto)

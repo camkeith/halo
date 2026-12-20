@@ -173,11 +173,11 @@ import Testing
         try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Cameron"], at: Self.date)
         #expect(try await quotes().first?.hasPrefix("Cameron: We agreed") == true)
         // A call that was never separated keeps its renamed label.
-        let plain = try await quotes(of: rig.meeting(), renamed: "Jon", rig)
+        let plain = try await unseparatedQuotes(of: rig.meeting(), renamed: "Jon", rig)
         #expect(plain.first?.hasPrefix("Jon: We agreed") == true)
     }
 
-    private func quotes(of id: String, renamed label: String, _ rig: Rig) async throws -> [String] {
+    private func unseparatedQuotes(of id: String, renamed label: String, _ rig: Rig) async throws -> [String] {
         let store = rig.temporary.store
         _ = try await store.renameOthersSpeaker(id: id, label: label, at: Self.date)
         let input = try #require(try await store.meetingSummaryInput(id: id))
