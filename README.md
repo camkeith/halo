@@ -9,8 +9,7 @@
 
 Halo is a Mac app that types what you say in any app, keeps your meetings, notes and people, and answers questions about them. Speech recognition and answers run on your Mac.
 
-<!-- Task 8.6: when the notarized installer is on the published release, replace the next paragraph with the download button. -->
-**Halo 0.0.2 isn’t out yet.** To hear when it is, choose **Watch**, then **Custom**, then **Releases** at the top of this page. You can also [build it from source](docs/building.md).
+**[Download Halo 0.0.2 for Mac](https://github.com/camkeith/halo/releases/download/v0.0.2/Halo-0.0.2.dmg)** (51 MB, notarized by Apple). Open it and drag Halo to Applications. [What’s new, and what Halo can’t do yet](https://github.com/camkeith/halo/releases/tag/v0.0.2)
 
 <!-- Task 8.3: the demo goes here (docs/launch.md, shot 1). -->
 
