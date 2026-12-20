@@ -83,33 +83,41 @@ struct MemoryEarlierText {
         }
     }
 
-    /// Undo of a rename brings the old title back. A chat is named by its first message, and one that holds the request
-    /// loses its old titles with it.
+    /// Undo of a rename brings the old title back, and so does Undo of a speaker's name or of the call audio's name. A
+    /// chat is named by its first message, and one that holds the request loses its old titles with it.
     private mutating func readTitles(_ db: Database, _ mentions: MemoryMentions, _ plan: MemoryEraser.Plan) throws {
         for field in try Row.fetchAll(
             db,
             sql: """
-                SELECT change_field.id, object_kind, owner.item, trashed_at IS NOT NULL AS trashed, title, before_value,
-                  after_value
+                SELECT change_field.id, owner.source, owner.field, owner.item, trashed_at IS NOT NULL AS trashed,
+                  owner.now, before_value, after_value
                 FROM change_field JOIN (
-                  SELECT 'note' AS kind, id, id AS item, title, trashed_at FROM note
-                  UNION ALL SELECT 'meeting', id, id, title, trashed_at FROM meeting
-                  UNION ALL SELECT 'ask_conversation', ask_conversation.id, ask_version.id, title, trashed_at
+                  SELECT 'note' AS kind, 'title' AS field, 'note' AS source, id, id AS item, title AS now, trashed_at
+                  FROM note
+                  UNION ALL SELECT 'meeting', 'title', 'meeting', id, id, title, trashed_at FROM meeting
+                  UNION ALL SELECT 'meeting', 'speaker_others', 'meeting', id, id, speaker_others, trashed_at FROM meeting
+                  UNION ALL SELECT 'meetingSpeaker', 'name', 'meeting', meeting_speaker.id, meeting.id,
+                    meeting_speaker.name, meeting.trashed_at
+                  FROM meeting_speaker JOIN meeting ON meeting.id = meeting_speaker.meeting_id
+                  UNION ALL SELECT 'ask_conversation', 'title', 'ask', ask_conversation.id, ask_version.id, title,
+                    trashed_at
                   FROM ask_conversation JOIN ask_version ON ask_version.rowid = (
                     SELECT min(message.rowid) FROM ask_turn JOIN ask_version AS message ON message.turn_id = ask_turn.id
                     WHERE conversation_id = ask_conversation.id)
                   WHERE ask_conversation.id NOT IN (
                     SELECT conversation_id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
                     WHERE ask_version.id IN (SELECT value FROM json_each(?)))
-                ) AS owner ON owner.kind = object_kind AND owner.id = object_id
-                WHERE field_name = 'title'
+                ) AS owner ON owner.kind = object_kind AND owner.id = object_id AND owner.field = field_name
                 """, arguments: [try MemoryEraser.list(plan.requests)])
         {
-            let now: String? = field["title"]
+            let now: String? = field["now"]
             let old = [field["before_value"] as String?, field["after_value"]].filter { $0 != now }
-            let kind = MemorySource.Kind(rawValue: field["object_kind"]) ?? .ask
+            let kind = MemorySource.Kind(rawValue: field["source"]) ?? .ask
+            let isTitle = field["field"] as String == "title"
             if old.contains(where: mentions.isSaid) {
-                add(kind, field, .own) { $0.titles.append(field["id"]) }
+                add(kind, field, .own) {
+                    if isTitle { $0.titles.append(field["id"]) } else { $0.speakerNames.append(field["id"]) }
+                }
             } else if old.contains(where: mentions.isNear) {
                 add(kind, field, .near)
             }
@@ -262,7 +270,7 @@ struct MemoryEarlierText {
                   previous_word_count = NULL
                 WHERE id IN (\(listed))
                 """, arguments: dictations)
-        try forgetValues(db, earlier.flatMap(\.titles), ["before_value", "after_value"])
+        try forgetValues(db, earlier.flatMap { $0.titles + $0.speakerNames }, ["before_value", "after_value"])
         for column in ["before_value", "after_value"] {
             try forgetValues(db, earlier.flatMap(\.edits).filter { $0.column == column }.map(\.id), [column])
         }
