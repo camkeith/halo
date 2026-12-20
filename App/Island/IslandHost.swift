@@ -180,6 +180,8 @@ struct MenuTrackingObserver {
         var microphone: String?
         var chords = DialInputs.Chords()
         var quickAsk: DialInputs.QuickAsk?
+        /// The library is open, so meetings can start: the rest dial offers Record Meeting (add-notch-meetings D9).
+        var meetingsAvailable = false
         /// The last dictation's hallmark: "on this Mac · <engine> · <seconds>", the cleanup model in its help.
         var hallmark: NotchContentState.Hallmark?
         var expectsToKeepDictations = false
@@ -465,6 +467,12 @@ struct MenuTrackingObserver {
         if next.phase != old.phase {
             meetingFullUntil = next.phase == nil ? nil : deps.clock() + Self.meetingFullSeconds
             armMeetingSettle()
+        }
+        // A meeting that starts or stops under a pinned dial swaps every control: the ring goes back to the first
+        // one (Pause), so a Return meant for Paste never stops the recording (D8).
+        if next.isOpen != old.isOpen, pinnedFocus != nil {
+            pinnedFocus = PinnedFocus(
+                slots: DialCatalog.slots(for: dialInputs(now: deps.date().timeIntervalSinceReferenceDate)))
         }
         guard next.changesUntimedForm(from: old) || drawsMeetingTimer else { return }
         render()
@@ -2443,6 +2451,8 @@ struct MenuTrackingObserver {
         switch inputs.layout {
         case .rest, .notice:
             return DialCatalog.metaRow(for: inputs)
+        case .meeting(let paused):
+            return DialCatalog.meetingMetaRow(paused: paused)
         case .capturing(_, let paused):
             if paused { return IslandCaptureCopy.paused }
             if snapshot.isCommand, machine.destination != .noInput { return IslandCaptureCopy.listeningForCommand }
@@ -2509,8 +2519,13 @@ struct MenuTrackingObserver {
         case .writing, .ready:
             layout = .writing
         case .rest, .hidden:
-            layout = .rest
+            // A meeting's own dial while no dictation captures (add-notch-meetings D8).
+            layout = meeting.phase.map { .meeting(paused: $0 == .paused) } ?? .rest
         }
+        // Record Meeting at rest, or the offered call while no meeting is open (D9).
+        let record =
+            snapshot.meetingsAvailable
+            ? DialInputs.Record(offerAppName: meeting.isOpen ? nil : meeting.offerAppName) : nil
         return DialInputs(
             layout: layout, lastDictation: lastDictation(now: now), historyOn: snapshot.historyOn,
             showRecent: snapshot.settings.showRecentDictations,
@@ -2520,7 +2535,7 @@ struct MenuTrackingObserver {
             microphone: snapshot.microphone,
             copyConfirmed: copyConfirmation.map { $0.session == snapshot.lastTranscript?.sessionID && $0.isUnexpired() }
                 ?? false,
-            chords: snapshot.chords, now: now, quickAsk: snapshot.quickAsk)
+            chords: snapshot.chords, now: now, quickAsk: snapshot.quickAsk, record: record)
     }
 
     /// The last dictation as the dial reads it now (D14), for More's rows.

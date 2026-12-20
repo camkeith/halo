@@ -441,6 +441,8 @@ struct IslandFullScreenState {
     /// The meeting coordinator exists once the library opens (D4): from then on the notch draws meetings.
     func attach(meetings coordinator: MeetingCoordinator) {
         meetingSource.coordinator = coordinator
+        // Record Meeting joins the rest dial now (D9): the next snapshot says meetings can start.
+        push()
         observeMeeting()
     }
 
@@ -577,7 +579,9 @@ struct IslandFullScreenState {
             pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)),
             pasteLast: Self.chord(sources.shortcuts.menuKey(.pasteLastTranscript)),
             copyLast: Self.chord(sources.shortcuts.menuKey(.copyLastTranscript)),
-            openDictations: Self.chord(sources.shortcuts.menuKey(.openDictations)))
+            openDictations: Self.chord(sources.shortcuts.menuKey(.openDictations)),
+            recordMeeting: Self.chord(sources.shortcuts.menuKey(.recordMeeting)))
+        snapshot.meetingsAvailable = meetingSource.coordinator != nil
         snapshot.presentingChord = Self.chord(sources.shortcuts.menuKey(.hideWhilePresenting))
         snapshot.presentingHintShown = settings.presentingHintShown
         snapshot.hallmark = snapshot.lastTranscript?.sessionID == hallmarkSession ? hallmark : nil

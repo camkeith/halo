@@ -84,7 +84,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var meetingsAvailable = false
         /// A meeting records or is paused: the record item stops it, and Pause and Open Meeting show.
         var meetingOpen = false
-        var recordTitle: String { meetingOpen ? "Stop Recording Meeting" : "Record Meeting" }
+        /// The dial's Record Meeting and Stop recording share these words (add-notch-meetings D8).
+        var recordTitle: String {
+            DialCatalog.menuTitle(.recordMeeting, meetingOpen: meetingOpen) ?? "Record Meeting"
+        }
         /// "Pause Meeting" or "Resume Meeting"; nil hides the item.
         var meetingPauseTitle: String?
         /// "Record Zoom call" while a call is offered and no meeting is open; nil hides the item.
@@ -136,17 +139,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 meetingHeader = "Recording \(timer)"
                 meetingTimer = timer
                 meetingOpen = true
-                meetingPauseTitle = "Pause Meeting"
+                meetingPauseTitle = DialCatalog.menuTitle(.pauseMeeting)
                 imageName = Self.listeningImage
                 accessibilityLabel = "Halo, recording a meeting"
             case .paused:
                 meetingHeader = "Paused \(timer)"
                 meetingTimer = timer
                 meetingOpen = true
-                meetingPauseTitle = "Resume Meeting"
+                meetingPauseTitle = DialCatalog.menuTitle(.pauseMeeting, paused: true)
                 accessibilityLabel = "Halo, meeting paused"
             case .idle, .processing:
-                offerTitle = meeting.offerAppName.map { "Record \($0) call" }
+                offerTitle = meeting.offerAppName.map { DialCatalog.recordOfferTitle(appName: $0) }
             }
         }
     }
@@ -244,7 +247,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let offerItem = NSMenuItem(title: "", action: #selector(recordOffer), keyEquivalent: "")
         let recordItem = NSMenuItem(title: "Record Meeting", action: #selector(recordMeeting), keyEquivalent: "")
         let meetingPauseItem = NSMenuItem(title: "", action: #selector(toggleMeetingPause), keyEquivalent: "")
-        let openMeetingItem = NSMenuItem(title: "Open Meeting", action: #selector(openMeeting), keyEquivalent: "")
+        let openMeetingItem = NSMenuItem(
+            title: DialCatalog.menuTitle(.openMeeting) ?? "Open Meeting", action: #selector(openMeeting),
+            keyEquivalent: "")
 
         var actions: Actions?
         /// The notch's tools (D21); nil hides their rows.
