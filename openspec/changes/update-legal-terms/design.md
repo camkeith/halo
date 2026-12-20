@@ -451,7 +451,7 @@ Round 14 to 22 fixes confirmed. Two confirmed findings, applied:
 
 Round 14 to 23 fixes confirmed. Five confirmed findings, each re-checked in code and applied:
 
-1. [moderate] The Ask notice says "Answer ready in" plus the chat's title (`AskNotices.Notice.message`; the title is the first line of the first message up to 60 characters, or the first attachment's name), so "without the chat's words" was false. The Ask paragraph now says what the notice shows.
+1. [moderate] The Ask notice says "Answer ready in" plus the chat's title (`AskNotices.Notice.message`; the title is the first line of the first message up to 60 characters, or the first attachment's name), so "without the chat's words" was false. The Ask paragraph now says what the notice shows. (Superseded after 0.0.2: the notice says only "Answer ready", add-ask D40.)
 2. [moderate] The speed check's saved record (`llm.speedMeasurements`) carries the chip, memory size, charger or battery, Low Power Mode and the date (`HostProbes`, `SpeedMeasurement`). Added the power source to the facts lists and the saved fields to the saves sentences in both documents.
 3. [minor] Free disk space is also read when a meeting starts and every minute while it records, to refuse or stop it below 1 GB (`MeetingCoordinator`). Added to the facts bullet and the Terms' purposes.
 4. [minor] Free memory is read whenever Settings › Models builds its fit line (`LanguageModelsPane`), not only while a model runs. Both facts sentences and the scenario now say so.
