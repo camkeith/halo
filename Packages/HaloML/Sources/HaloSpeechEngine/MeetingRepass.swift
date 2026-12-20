@@ -387,40 +387,54 @@ actor MeetingRepass: MeetingSessionHandling {
         blockStart += count
     }
 
-    /// The timed words with every character of `text` they leave out joined to the word before it (or, before the
-    /// first word, to the first): nil when the words are not `text` in order, whitespace aside, or what they leave
-    /// out holds anything but punctuation and symbols. An empty text with no words is no words.
+    /// The timed words with every character of `text` they leave out joined to a word beside it: closing marks to
+    /// the word before (`Hi,`, `こんにちは。`), and from the first opening mark on to the word after (`(Jon)`,
+    /// `「こんにちは」`); before the first word everything joins the first, after the last the last. An opening mark is
+    /// opening or initial punctuation (Ps, Pi), or a mark with whitespace before it in Apple's text and none after it
+    /// (the quote in `Hi, "Jon"`); a French `!` with spaces on both sides stays with the word before. Nil when the
+    /// words are not `text` in order, whitespace aside, or what they leave out holds anything but punctuation and
+    /// symbols. An empty text with no words is no words.
     static func joiningUntimed(_ words: [TimedWord], _ text: String) -> [TimedWord]? {
-        let visible = text.unicodeScalars.filter { !$0.properties.isWhitespace }
+        // Apple's text without whitespace, each character marked by whether whitespace comes right before or after.
+        let all = Array(text.unicodeScalars)
+        var visible: [Unicode.Scalar] = []
+        var opensNext: [Bool] = []
+        for (index, scalar) in all.enumerated() where !scalar.properties.isWhitespace {
+            let spaceBefore = index > 0 && all[index - 1].properties.isWhitespace
+            let spaceAfter = index + 1 < all.count && all[index + 1].properties.isWhitespace
+            let category = scalar.properties.generalCategory
+            visible.append(scalar)
+            opensNext.append(
+                category == .openPunctuation || category == .initialPunctuation
+                    || (spaceBefore && !spaceAfter && category != .closePunctuation
+                        && category != .finalPunctuation)
+            )
+        }
+        func string(_ range: Range<Int>) -> String { String(String.UnicodeScalarView(visible[range])) }
         var result = words
-        var cursor = visible.startIndex
-        var leading = ""
+        var cursor = 0
         for index in result.indices {
             let word = Array(result[index].text.unicodeScalars.filter { !$0.properties.isWhitespace })
-            var gap = String.UnicodeScalarView()
+            let gapStart = cursor
             while !visible[cursor...].starts(with: word) {
-                guard cursor < visible.endIndex else { return nil }
-                gap.append(visible[cursor])
-                cursor = visible.index(after: cursor)
+                guard cursor < visible.count else { return nil }
+                cursor += 1
             }
-            cursor = visible.index(cursor, offsetBy: word.count)
-            guard isUntimable(gap) else { return nil }
-            if index == result.startIndex {
-                leading = String(gap)
-            } else {
-                result[index - 1].text += String(gap)
-            }
+            guard isUntimable(visible[gapStart..<cursor]) else { return nil }
+            let opens =
+                index == result.startIndex ? gapStart : (gapStart..<cursor).first { opensNext[$0] } ?? cursor
+            if index > result.startIndex { result[index - 1].text += string(gapStart..<opens) }
+            result[index].text = string(opens..<cursor) + result[index].text
+            cursor += word.count
         }
-        let trailing = String.UnicodeScalarView(visible[cursor...])
-        guard isUntimable(trailing) else { return nil }
-        if result.isEmpty { return leading.isEmpty && trailing.isEmpty ? [] : nil }
-        result[0].text = leading + result[0].text
-        result[result.count - 1].text += String(trailing)
+        guard isUntimable(visible[cursor...]) else { return nil }
+        if result.isEmpty { return visible.isEmpty ? [] : nil }
+        result[result.count - 1].text += string(cursor..<visible.count)
         return result
     }
 
     /// Punctuation and symbols: what Apple may leave untimed without the speakers losing a word.
-    private static func isUntimable(_ scalars: String.UnicodeScalarView) -> Bool {
+    private static func isUntimable(_ scalars: ArraySlice<Unicode.Scalar>) -> Bool {
         scalars.allSatisfy {
             switch $0.properties.generalCategory {
             case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,

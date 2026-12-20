@@ -259,7 +259,8 @@ import Testing
         }
     }
 
-    /// Untimed punctuation joins the timed word beside it; an untimed letter, digit or reordering is no join.
+    /// Untimed punctuation joins the timed word beside it: closing marks the word before, opening marks the word
+    /// after; an untimed letter, digit or reordering is no join.
     @Test func untimedPunctuationJoinsItsNeighbour() {
         func words(_ texts: String...) -> [TimedWord] {
             texts.enumerated().map {
@@ -279,6 +280,20 @@ import Testing
         #expect(join(words("there", "Hi"), "Hi there") == nil)
         #expect(join([], " ") == [])
         #expect(join([], "。") == nil)
+        // Opening marks join the word after, so a turn that starts at the next word takes its bracket or quote.
+        #expect(join(words("Hi", "Jon"), "Hi (Jon)") == ["Hi", "(Jon)"])
+        #expect(join(words("Hi", "Jon"), "Hi(Jon)") == ["Hi", "(Jon)"])
+        #expect(join(words("はい", "こんにちは"), "はい「こんにちは」") == ["はい", "「こんにちは」"])
+        #expect(join(words("Hi", "Jon"), "Hi, \"Jon\"") == ["Hi,", "\"Jon\""])
+        #expect(join(words("Hi", "Jon"), "Hi, \u{201C}Jon\u{201D}") == ["Hi,", "\u{201C}Jon\u{201D}"])
+        #expect(join(words("said", "go", "Then"), "said \"go.\" Then") == ["said", "\"go.\"", "Then"])
+        #expect(join(words("a", "b"), "a, (b") == ["a,", "(b"])
+        // French spacing: a mark with spaces on both sides, or a closing one, stays with the word before.
+        #expect(
+            join(words("dit", "bonjour", "Jon"), "dit \u{00AB} bonjour \u{00BB} Jon")
+                == ["dit", "\u{00AB}bonjour\u{00BB}", "Jon"])
+        #expect(join(words("Bonjour", "Jon"), "Bonjour ! Jon") == ["Bonjour!", "Jon"])
+        #expect(join(words("bonjour", "Jon"), "bonjour \u{00BB}. Jon") == ["bonjour\u{00BB}.", "Jon"])
         #expect(MeetingRepass.joiningUntimed(words("Hi"), "Hi.")?.first?.startMilliseconds == 0)
     }
 }
