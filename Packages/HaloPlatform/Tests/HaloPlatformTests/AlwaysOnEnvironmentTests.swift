@@ -116,6 +116,23 @@ import Testing
         #expect(world.sessionReads == reads)
     }
 
+    /// A wake read only adds reasons: a session dictionary that reads unlocked and on the console (its lock key can be
+    /// missing) never lifts a lock or an inactive session that a notification set; only their notifications do.
+    @Test func aWakeReadNeverClearsALockOrAnInactiveSession() {
+        let world = World()
+        world.session = .init(locked: false, onConsole: true)
+        let environment = Self.make(world)
+        environment.start()
+        environment.handle(.locked(true))
+        environment.handle(.sessionActive(false))
+        environment.handle(.asleep(true))
+        environment.handle(.asleep(false))
+        #expect(environment.reasons == [.locked, .sessionInactive])
+        environment.handle(.locked(false))
+        environment.handle(.sessionActive(true))
+        #expect(environment.reasons.isEmpty)
+    }
+
     @Test func theLidPausesOnlyWithTheBuiltInMicrophone() {
         let world = World()
         let environment = Self.make(world)

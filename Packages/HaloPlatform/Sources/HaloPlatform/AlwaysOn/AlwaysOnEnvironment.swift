@@ -162,7 +162,7 @@ import Synchronization
         input = sources.resolvedInput()
         refreshInput()
         readSlow()
-        readSession()
+        readSession(clearing: true)
         let events = sources.events()
         eventTask = Task { [weak self] in
             for await event in events {
@@ -199,8 +199,9 @@ import Synchronization
         case .asleep(let asleep):
             set(.asleep, asleep)
             if !asleep {
-                // A wake into the lock screen pauses before the lock notification, if any, arrives.
-                readSession()
+                // A wake into the lock screen pauses before the lock notification, if any, arrives. The read only
+                // adds: the unlock and active notifications are what clear them.
+                readSession(clearing: false)
                 retryMicrophone()
             }
         case .sessionActive(let active): set(.sessionInactive, !active)
@@ -244,10 +245,12 @@ import Synchronization
         }
     }
 
-    private func readSession() {
+    /// Reads the lock and console state. At start it sets both ways; later (`clearing` false) it only adds a reason,
+    /// since a key missing from the session dictionary must never lift a lock that a notification set.
+    private func readSession(clearing: Bool) {
         let session = sources.session()
-        if let locked = session.locked { set(.locked, locked) }
-        if let onConsole = session.onConsole { set(.sessionInactive, !onConsole) }
+        if let locked = session.locked, locked || clearing { set(.locked, locked) }
+        if let onConsole = session.onConsole, !onConsole || clearing { set(.sessionInactive, !onConsole) }
     }
 
     /// A device change, a wake or an activation: one new try, without the input running.
