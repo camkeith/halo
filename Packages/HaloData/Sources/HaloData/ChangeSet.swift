@@ -1591,6 +1591,8 @@ public enum ChangeMessage {
         case "undone": "Undid a note"
         case "meeting.rename": "Renamed a meeting"
         case "meeting.renameSpeaker": "Renamed call audio in a meeting"
+        case "meeting.speakersReplaceCallName": "Replaced the call audio name with speakers in a meeting"
+        case "meeting.forgetCallName": "Forgot a hidden call audio name in a meeting"
         case "meeting.inPerson": "Changed In person for a meeting"
         case "meeting.trash": "Deleted a meeting"
         case "meeting.restore": "Restored a meeting"

@@ -300,7 +300,7 @@ struct MemoryEarlierText {
         for place in places where place.earlier?.hiddenCallLabel == true {
             guard
                 let set = try MeetingJournal.set(
-                    db, meetingID: place.id, field: "speaker_others", value: nil, messageKey: "meeting.renameSpeaker",
+                    db, meetingID: place.id, field: "speaker_others", value: nil, messageKey: "meeting.forgetCallName",
                     createdAt: stamp)
             else { continue }
             try forgetValues(

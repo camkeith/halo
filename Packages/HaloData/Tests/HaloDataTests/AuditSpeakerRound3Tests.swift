@@ -149,6 +149,10 @@ import Testing
                               AND after_value IS NULL ORDER BY rowid DESC LIMIT 1
                             """, arguments: [id])
                 })
+            // Nobody renamed it: the history says what happened.
+            #expect(
+                try await store.changeMessage(id: clear).hasPrefix(
+                    "Replaced the call audio name with speakers in a meeting"))
             _ = try await store.undoChangeSet(id: clear, at: askEpoch)
             #expect(try await store.meeting(id: id)?.speakerOthers == words)
             let question = try await store.memoryForgetQuestion(id: memory)
@@ -158,6 +162,16 @@ import Testing
             #expect(try await store.meeting(id: id)?.speakerOthers == nil)
             #expect(try await remains(of: token, store, fixture) == [])
             #expect(try await sound(store))
+            let forgot = try await store.withDatabase { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT message_key FROM change_set WHERE id IN (
+                          SELECT change_set_id FROM change_field
+                          WHERE object_kind = 'meeting' AND object_id = ? AND field_name = 'speaker_others')
+                        """, arguments: [id])
+            }
+            #expect(forgot.contains("meeting.forgetCallName"))
         }
     }
 

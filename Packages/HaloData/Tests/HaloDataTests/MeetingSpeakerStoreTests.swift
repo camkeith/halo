@@ -295,6 +295,51 @@ import Testing
         }
     }
 
+    /// The first pass that gives the call speakers clears the renamed call audio, which nothing shows from then on,
+    /// under its own history message: nobody renamed it. A pass without speakers, or a call never renamed, writes none.
+    @Test func theFirstSeparationReplacesTheCallAudioName() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, id, [(0, 1_000, "a", nil), (1_000, 2_000, "b", nil)])
+            let rename = try #require(try await store.renameOthersSpeaker(id: id, label: "Jon", at: start))
+            try await pass(store, id, [(0, 1_000, "a", nil), (1_000, 2_000, "b", nil)])
+            #expect(try await store.meeting(id: id)?.speakerOthers == "Jon")
+            try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            #expect(try await store.meeting(id: id)?.speakerOthers == nil)
+            let sets = try await store.withDatabase { db in
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT change_set.id, message_key, before_value, after_value FROM change_set
+                        JOIN change_field ON change_field.change_set_id = change_set.id
+                        WHERE object_kind = 'meeting' AND object_id = ? AND field_name = 'speaker_others'
+                        ORDER BY change_set.rowid
+                        """, arguments: [id]
+                ).map {
+                    (
+                        $0["id"] as String, $0["message_key"] as String, $0["before_value"] as String?,
+                        $0["after_value"] as String?
+                    )
+                }
+            }
+            #expect(sets.map(\.1) == ["meeting.renameSpeaker", "meeting.speakersReplaceCallName"])
+            #expect(sets.last?.2 == "Jon" && sets.last?.3 == nil)
+            #expect(try await store.changeMessage(id: rename).hasPrefix("Renamed call audio in a meeting"))
+            let clear = try #require(sets.last?.0)
+            #expect(
+                try await store.changeMessage(id: clear).hasPrefix(
+                    "Replaced the call audio name with speakers in a meeting"))
+            // A second separated pass finds nothing to clear.
+            try await pass(store, id, [(0, 1_000, "a", 1), (1_000, 2_000, "b", 0)])
+            let count = try await store.withDatabase { db in
+                try Int.fetchOne(
+                    db, sql: "SELECT count(*) FROM change_field WHERE object_id = ? AND field_name = 'speaker_others'",
+                    arguments: [id])
+            }
+            #expect(count == 2)
+        }
+    }
+
     /// Whoever writes, the store keeps no invisible name and none of the transcript's own labels (D9); lookalike
     /// letters are names since round 3.
     @Test func theStoreClearsInvisibleAndReservedNames() async throws {
