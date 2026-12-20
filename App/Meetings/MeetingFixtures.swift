@@ -12,6 +12,10 @@
         enum Page {
             case recording, paused, empty, final, mySideOnly, writing, writingLong, failed, languageNote
             case echoNote
+            /// The call's people told apart (add-meeting-speakers task 1.14): Speaker 1, Jon and Me.
+            case speakers
+            /// In person, the room told apart, one name long enough to be cut.
+            case speakersInRoom
         }
 
         enum Step {
@@ -131,6 +135,39 @@
                 var input = make(phase: .done, duration: 2_530_000, segments: segments(final: true))
                 input.echo = .notDownloaded
                 return input
+            case .speakers:
+                // Lines 0 and 4 are one person, 1, 6 and 8 another, whom the owner named.
+                let owners = [0: "a", 1: "b", 4: "a", 6: "b", 8: "b"]
+                var input = make(
+                    phase: .done, duration: 2_530_000,
+                    segments: segments(final: true).enumerated().map { index, segment in
+                        var segment = segment
+                        segment.speakerID = owners[index]
+                        return segment
+                    }, gaps: [dictation])
+                input.speakers = [
+                    .init(id: "a", track: .others, ordinal: 1), .init(id: "b", track: .others, ordinal: 2, name: "Jon"),
+                ]
+                input.speakerModel = .downloaded
+                return input
+            case .speakersInRoom:
+                let owners = ["x", "x", "y", "y", "z", "y", "x", "y", "z"]
+                var input = make(
+                    phase: .done, duration: 2_530_000,
+                    segments: segments(final: true).enumerated().map { index, segment in
+                        var segment = segment
+                        segment.speaker = .me
+                        segment.speakerID = owners[index]
+                        return segment
+                    })
+                input.inPerson = true
+                input.sourceApp = nil
+                input.speakers = [
+                    .init(id: "x", track: .me, ordinal: 1, name: "Cameron"), .init(id: "y", track: .me, ordinal: 2),
+                    .init(id: "z", track: .me, ordinal: 3, name: "Jon from the platform team in Berlin"),
+                ]
+                input.speakerModel = .downloaded
+                return input
             }
         }
 
@@ -209,13 +246,14 @@
             case .calendar:
                 rows(phase: .rows, audio: .granted, calendar: .notGranted)
             case .models:
-                // The tallest page: a first use on a Mac without the meeting models (one downloading, one waiting
+                // The tallest page: a first use on a Mac without the meeting models (one downloading, two waiting
                 // for Download) while Meeting audio still waits and Calendar is not set up.
                 MeetingAudioStepState(
                     mode: .firstUse, phase: .rows, audio: .waiting(showsSettings: true), calendar: .notRequested,
                     models: [
                         model(ModelRegistry.sileroVad, phase: .downloading(0.42)),
                         model(ModelRegistry.localVqe, phase: .missing),
+                        model(ModelRegistry.speakerSeparation, phase: .missing),
                     ])
             }
         }
