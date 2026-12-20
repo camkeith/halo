@@ -130,9 +130,10 @@ public struct LLMResult: Codable, Hashable, Sendable {
     public var text: String
     public var finish: LLMFinish
     public var stats: LLMStats
-    /// The calls the model wrote, in order.
+    /// The calls the model wrote, in order. A call in a closed code span or fence is a quotation and stays in `text`.
     public var calls: [LLMToolCall]
-    /// Calls the service could not read: cut off, malformed, or naming a tool that was not offered.
+    /// Calls that do not run and are not in `text`: cut off, malformed, after an unreadable one, or naming a tool that
+    /// was not offered.
     public var malformedCalls: Int
 
     public init(

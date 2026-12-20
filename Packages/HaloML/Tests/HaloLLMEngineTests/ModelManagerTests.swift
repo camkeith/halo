@@ -947,6 +947,23 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(result.text.hasPrefix(streamed))
     }
 
+    /// The client corrects a preview only when the reply ends, so the stream itself must not show a call.
+    @Test(arguments: [[ModelManagerTests.openItem], []]) func aCallAfterAStrayBacktickIsNotStreamed(
+        tools: [LLMTool]
+    ) async throws {
+        let call = ToolCallTests.call("open_item", [("item", "3")])
+        let h = try await Self.calling("Press the ` key.\n\n" + call + "\n" + ToolCallReaderTests.bare + "\nDone.")
+        h.log.stepSeconds.withLock { $0 = 0.005 }
+        let events = Recorder<LLMStreamEvent.Kind>()
+
+        let result = try await h.manager.generate(Self.withTools(Self.ask(maxTokens: 500), tools)) { events.append($0) }
+
+        #expect(result.text == "Press the ` key.\n\n\n\nDone.")
+        #expect(result.calls.count == tools.count && result.malformedCalls == 2 - tools.count)
+        let streamed = Self.text(events.all)
+        #expect(streamed.hasPrefix("Press the ` key.") && result.text.hasPrefix(streamed))
+    }
+
     @Test func aCallCutOffAtTheLimitIsCounted() async throws {
         let call = ToolCallTests.call("open_item", [("item", "3")])
         let h = try await Self.calling(call)

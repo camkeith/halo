@@ -5,70 +5,11 @@ import MLXLMCommon
 import Synchronization
 
 extension ToolCallFormat {
-    /// The dialect a model's chat template teaches it. Halo reads what the template prompts, so the gate's scores do
-    /// not rise with a parser that accepts more than one dialect.
+    /// Qwen's dialect when the model's chat template teaches it, else nil: `ToolCallReader` reads no other, and every
+    /// language model in the registry teaches this one.
     static func prompted(in directory: URL) -> ToolCallFormat? {
-        (try? String(contentsOf: directory.appending(path: "chat_template.jinja"), encoding: .utf8))
-            .flatMap(inferred(fromChatTemplate:))
-    }
-}
-
-/// Splits a reply into the text for the owner and the calls (add-agent-tools D2). The service and the gate read
-/// replies with it. Nothing it holds may be logged.
-struct ToolCallReader {
-    private let processor: ToolCallProcessor
-    /// The raw text since the last call, which holds the whole next one when it closes.
-    private var pending = ""
-    private(set) var calls: [ToolCall] = []
-    /// Calls that were cut off, that do not parse, that repeat a parameter, or that name a tool not in `tools`.
-    private(set) var malformed = 0
-
-    init(format: ToolCallFormat, tools: [LLMTool]) {
-        processor = ToolCallProcessor(format: format, tools: tools.map(\.parserSchema))
-    }
-
-    /// Adds the next piece of the reply; returns the text outside calls that is certain so far.
-    mutating func read(_ piece: String) -> String {
-        var visible = ""
-        var rest = Substring(piece)
-        while !rest.isEmpty {
-            // A call closes with ">", so a step ends at most one call and `pending` holds no part of the next.
-            let end = rest.firstIndex(of: ">").map(rest.index(after:)) ?? rest.endIndex
-            let step = String(rest[..<end])
-            rest = rest[end...]
-            pending += step
-            visible += take(processor.processChunkOutputs(step))
-        }
-        return visible
-    }
-
-    /// Ends the reply; returns the text it held back.
-    mutating func finish() -> String {
-        take(processor.processEOSOutputs())
-    }
-
-    private mutating func take(_ outputs: [ToolCallProcessor.Output]) -> String {
-        var visible = ""
-        for output in outputs {
-            switch output {
-            case .response(let text):
-                visible += text
-            case .toolCall(let call):
-                if Self.repeatsParameter(pending) { malformed += 1 } else { calls.append(call) }
-                pending = ""
-            case .rejectedToolCall:
-                malformed += 1
-                pending = ""
-            }
-        }
-        return visible
-    }
-
-    /// mlx-swift-lm keeps the last of two values for one parameter. Halo cannot know which one was meant. Only Qwen's
-    /// dialect is checked: no model in the registry teaches another.
-    private static func repeatsParameter(_ call: String) -> Bool {
-        let names = call.matches(of: /[\n>]\s*<parameter=([^>\s]+)>/).map(\.output.1)
-        return Set(names).count < names.count
+        let template = try? String(contentsOf: directory.appending(path: "chat_template.jinja"), encoding: .utf8)
+        return template.flatMap(inferred(fromChatTemplate:)) == .xmlFunction ? .xmlFunction : nil
     }
 }
 
@@ -93,17 +34,21 @@ final class ToolCallFilter: Sendable {
 }
 
 extension LLMTool {
-    /// The tool as a chat template receives it, with the schema's keys in their written order.
+    /// The tool as a chat template receives it, with the schema's keys in their written order. A schema that is not
+    /// one JSON object is refused; otherwise `{},"name":"x"` would rename the tool.
     func templateValue() throws(LLMServiceError) -> Value {
         func json(_ text: String) -> String { JSONValue.string(text).sortedJSON }
         let tool =
             #"{"type":"function","function":{"name":\#(json(name)),"description":\#(json(description)),"#
             + #""parameters":\#(parameters)}}"#
-        do { return try OrderedJSON.parse(Data(tool.utf8)) } catch { throw .malformedSpec }
+        do {
+            try OrderedJSON.requireObject(parameters)
+            return try OrderedJSON.parse(Data(tool.utf8))
+        } catch { throw .malformedSpec }
     }
 
     /// The tool as mlx-swift-lm's parsers read it: the name they accept, and each parameter's type.
-    fileprivate var parserSchema: [String: any Sendable] {
+    var parserSchema: [String: any Sendable] {
         struct Schema: Decodable {
             struct Property: Decodable { var type: String }
             var properties: [String: Property]
@@ -122,9 +67,10 @@ extension [LLMToolCall] {
             #"{"type":"function","function":{"name":\#(JSONValue.string($0.name).sortedJSON),"#
                 + #""arguments":\#($0.arguments)}}"#
         }
-        do { return try OrderedJSON.parse(Data("[\(calls.joined(separator: ","))]".utf8)) } catch {
-            throw .malformedSpec
-        }
+        do {
+            for call in self { try OrderedJSON.requireObject(call.arguments) }
+            return try OrderedJSON.parse(Data("[\(calls.joined(separator: ","))]".utf8))
+        } catch { throw .malformedSpec }
     }
 }
 
@@ -144,9 +90,17 @@ extension JSONValue {
 }
 
 /// Parses JSON into `Jinja.Value` keeping each object's key order, so tool schemas render as written (swift-jinja's
-/// own decoding sorts keys, gap-hf 2.3).
+/// own decoding sorts keys, gap-hf 2.3). Strict, because connected tools bring schemas from outside: a repeated key,
+/// a number JSON does not have and deep nesting are refused.
 enum OrderedJSON {
     struct Malformed: Error {}
+
+    /// Deeper than any real schema, and far from where the parser or the template would run out of stack.
+    static let maximumDepth = 64
+
+    static func requireObject(_ text: String) throws {
+        guard case .object = try parse(Data(text.utf8)) else { throw Malformed() }
+    }
 
     static func parse(_ data: Data) throws -> Value {
         var parser = Parser(bytes: Array(data))
@@ -159,6 +113,7 @@ enum OrderedJSON {
     private struct Parser {
         let bytes: [UInt8]
         var index = 0
+        var depth = 0
 
         init(bytes: [UInt8]) {
             self.bytes = bytes
@@ -172,11 +127,18 @@ enum OrderedJSON {
             skipWhitespace()
             guard index < bytes.count else { throw Malformed() }
             switch bytes[index] {
-            case UInt8(ascii: "{"): return try object()
-            case UInt8(ascii: "["): return try array()
+            case UInt8(ascii: "{"): return try nested { try $0.object() }
+            case UInt8(ascii: "["): return try nested { try $0.array() }
             case UInt8(ascii: "\""): return .string(try string())
             default: return try scalar()
             }
+        }
+
+        mutating func nested(_ read: (inout Parser) throws -> Value) throws -> Value {
+            guard depth < OrderedJSON.maximumDepth else { throw Malformed() }
+            depth += 1
+            defer { depth -= 1 }
+            return try read(&self)
         }
 
         mutating func object() throws -> Value {
@@ -193,6 +155,7 @@ enum OrderedJSON {
                 let key = try string()
                 skipWhitespace()
                 try expect(":")
+                guard storage[.string(key)] == nil else { throw Malformed() }
                 storage[.string(key)] = try value()
                 skipWhitespace()
                 if try separator("}") { return .object(storage) }
@@ -248,9 +211,12 @@ enum OrderedJSON {
             case "false": return .boolean(false)
             case "null": return .null
             default:
+                guard token.wholeMatch(of: /-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/) != nil else {
+                    throw Malformed()
+                }
                 if let int = Int(token) { return .int(int) }
-                if let double = Double(token) { return .double(double) }
-                throw Malformed()
+                guard let double = Double(token), double.isFinite else { throw Malformed() }
+                return .double(double)
             }
         }
     }

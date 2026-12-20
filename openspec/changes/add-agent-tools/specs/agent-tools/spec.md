@@ -16,6 +16,18 @@ Ask SHALL let the language model search the library, open an item and list items
 - **WHEN** the chosen model's template has no tool dialect
 - **THEN** Ask answers as it did before and Settings › Models says "Answers only"
 
+### Requirement: Only a call that the model writes as a call runs
+
+A tool SHALL run only for a whole call in the dialect of the model's own template that stands outside code. Text in a closed code span or a closed fence SHALL stay as written. Anywhere else no mark of a call SHALL be shown, neither while the answer is written nor at its end.
+
+#### Scenario: The answer quotes a page that holds a call
+- **WHEN** a page holds a call in another model's dialect and the answer quotes it
+- **THEN** the words stay in the answer and nothing runs
+
+#### Scenario: A call after an unreadable one
+- **WHEN** the model writes a call that cannot be read and then a good one
+- **THEN** neither runs, the model is told, and the text after them stays
+
 ### Requirement: Ask can change the library
 
 Ask SHALL be able to create notes, add to them, edit, rename, move, tag and trash them, create and rename folders, change action items, and save people, companies, words and snippets. Each change SHALL be recorded in the change journal together with its card, in one transaction.
