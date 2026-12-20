@@ -329,19 +329,19 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         let h = try await ready()
         let whole = try await prefilled(h, 1_200)
         #expect(whole > 1_200)
-        #expect(try await prefilled(h, 1_200) == 0)
+        #expect(try await prefilled(h, 1_200) == whole % 512)
         #expect(try await prefilled(h, 1_200, role: .notes) == whole)
         #expect(try await prefilled(h, 1_200, role: .rewrite) == whole)
         // Without a count a request uses nothing and leaves nothing.
         #expect(try await prefilled(h, 1_200, removals: nil) == whole)
         #expect(try await prefilled(h, 1_100, removals: nil) == whole - 100)
-        #expect(try await prefilled(h, 1_200) == 0)
+        #expect(try await prefilled(h, 1_200) == whole % 512)
 
         let clears = h.cacheClears.all.count
         await h.manager.handlePressure(.warning)
         #expect(h.cacheClears.all.count == clears + 1)
         #expect(try await prefilled(h, 1_200) == whole)
-        #expect(try await prefilled(h, 1_200) == 0)
+        #expect(try await prefilled(h, 1_200) == whole % 512)
 
         // Room for the request and the margin, but not for the states too: it neither waits nor keeps.
         h.memory.free.withLock { $0 = (1 << 30) + 250_000_000 }
@@ -349,7 +349,7 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(try await prefilled(h, 1_200) == whole)
         h.memory.free.withLock { $0 = 1 << 40 }
         #expect(try await prefilled(h, 1_200) == whole)
-        #expect(try await prefilled(h, 1_200) == 0)
+        #expect(try await prefilled(h, 1_200) == whole % 512)
 
         _ = await h.manager.activate(ActivateRequest(spec: spec9B, loadNow: true))
         #expect(try await prefilled(h, 1_200) == whole)
@@ -401,7 +401,7 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(ModelManager.reuseIdle == .seconds(300))
         await eventually { clock.sleeperCount == 1 }
         clock.advance(by: .seconds(299))
-        #expect(try await prefilled(h, 1_200) == 0)
+        #expect(try await prefilled(h, 1_200) == whole % 512)
 
         // That reply started the time again; a draft, which asks for no text, does not.
         await eventually { clock.sleeperCount == 1 }
@@ -421,7 +421,8 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
     @Test func aCancelledQuestionStartsTheFiveMinutes() async throws {
         let clock = ManualClock()
         let h = try await Self.streaming(clock: clock)
-        var request = Self.ask(maxTokens: 2_000)
+        // Long enough to keep a whole step.
+        var request = Self.ask(String(repeating: "a", count: 1_200), maxTokens: 2_000)
         request.removals = 0
         let (manager, sent) = (h.manager, request)
         let before = h.log.all.count
@@ -444,7 +445,7 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         await h.manager.textRemoved(count: 1)
         #expect(h.cacheClears.all.count == clears + 1)
         #expect(try await prefilled(h, 1_200, removals: 1) == whole)
-        #expect(try await prefilled(h, 1_200, removals: 1) == 0)
+        #expect(try await prefilled(h, 1_200, removals: 1) == whole % 512)
 
         // A question that began to read before the removal, and arrives after it.
         #expect(try await prefilled(h, 1_200, removals: 0) == whole)
@@ -453,7 +454,7 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         // One that arrives before the signal does its work.
         #expect(try await prefilled(h, 1_200, removals: 2) == whole)
         #expect(h.cacheClears.all.count == clears + 3)
-        #expect(try await prefilled(h, 1_200, removals: 2) == 0)
+        #expect(try await prefilled(h, 1_200, removals: 2) == whole % 512)
     }
 
     /// The signal comes while a question is being answered and another one waits for its turn.

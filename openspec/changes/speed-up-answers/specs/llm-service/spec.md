@@ -3,15 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Ask prompts continue from an earlier prompt
-For Ask requests, the service SHALL start prefill after the longest kept prefix that the new prompt repeats exactly, token by token. It SHALL keep the state after the whole last prompt and the state after the part two prompts had in common. The last prompt token SHALL always be decoded. A prompt that repeats no kept prefix SHALL be prefilled whole. At temperature 0, the tokens produced SHALL match those of a full prefill in the unit test, the latency bench and the gate before the change ships.
+For Ask requests, the service SHALL start prefill after the longest kept prefix that the new prompt repeats exactly, token by token. It SHALL keep the state after the last whole prefill step of the last prompt and the state after the whole steps two prompts had in common. The last prompt token SHALL always be decoded. A prompt that repeats no kept prefix SHALL be prefilled whole.
 
 #### Scenario: The next step of a reply
 - **WHEN** an Ask prompt starts with all the prompt tokens of the one before it
-- **THEN** only the tokens after them are prefilled
+- **THEN** only the tokens after that prompt's last whole step are prefilled, in the steps a full prefill takes there
 
 #### Scenario: Another question
 - **WHEN** a new question shares the system text and tools of the question before it
-- **THEN** the question after that one is prefilled from the end of the shared part
+- **THEN** the question after that one is prefilled from the last whole step within the shared part
 
 #### Scenario: A new chat after an unrelated one
 - **WHEN** no kept prefix matches a prompt
@@ -20,6 +20,13 @@ For Ask requests, the service SHALL start prefill after the longest kept prefix 
 #### Scenario: Changed text
 - **WHEN** a token inside a kept prefix differs in the new prompt
 - **THEN** that prefix is not used
+
+### Requirement: Kept prompt states lie on whole steps
+Every kept state and every stop SHALL lie on a whole prefill step from the start of the prompt. A prompt that continues from a kept state SHALL be read in the same steps as a full prefill of it. Requests whose steps are sized as they go SHALL keep and use no state. At temperature 0, the tokens produced SHALL match those of a full prefill in the unit test, the latency bench and the gate before the change ships.
+
+#### Scenario: The question after a turn
+- **WHEN** a new question on Qwen4 shares 992 tokens with the turn before it and continues from the kept state after 512 tokens
+- **THEN** it reads the next 502 tokens in one step, as a full prefill does, and gives the same tokens
 
 ### Requirement: Kept prompt state is short-lived and in memory only
 Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the last Ask reply, at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes. Halo SHALL never write it to disk or log it.

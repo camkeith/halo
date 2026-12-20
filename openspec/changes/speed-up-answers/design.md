@@ -47,12 +47,14 @@ Reading the system text and tool list early as well was considered. Today that i
 ### D3. Two kept states
 Take the last version from `reference/prompt-reuse-uncommitted.patch`:
 
-- `last`: the state after the whole last prompt except its final token. The next step of a tool loop repeats all of it.
-- `common`: the state after the part two prompts in a row shared, such as the system text and the tools. It ends at a multiple of 32 tokens and must gain at least 64 tokens over what is kept.
+- `last`: the state after the last whole 512-token step of the last prompt. The next step of a tool loop repeats all of it.
+- `common`: the state after the whole steps two prompts in a row shared, such as the system text and the tools. It must gain at least one step over what is kept.
+
+**Whole steps only** (changed on 2026-12-20, approved by the lead). Every kept state and every stop lies on a multiple of the step from the prompt's start, so a prompt that continues from one is read in exactly the steps of a fresh run: the model sees the same inputs in the same shapes and computes the same numbers. The patch's version kept the whole last prompt and stopped at multiples of 32. In task 2.10 that changed Qwen4 4-bit's `next1` answer: the fresh run read [512][502], the branch [restore 512][480][22]. Qwen4's top-k choices of experts and key blocks can turn on such a difference; the 9B also ran other steps and happened not to. The price is up to 511 tokens read again per prompt: about +50 to +400 ms on Qwen4 and the 9B, still far below the base.
 
 A kept state is used only if the new prompt starts with exactly its tokens. The comparison is on token ids, so changed text (a new date, a dropped tool result, an edited chat) can never reuse the wrong state. `.agent` requests only.
 
-**Same tokens: measured, not guaranteed.** Continuing from a kept state changes where the 512-token steps begin and end. The arithmetic is then grouped differently, and rounding on the GPU can in principle turn a near tie the other way. The saved runs gave identical tokens in every scenario. The unit test, the bench (2.10) and the gate (2.11) check it, and a difference stops the slice.
+**Same tokens: by construction, and still measured.** With whole steps the arithmetic is grouped as in a fresh run, so a restored state that is an exact copy gives the same tokens. `GeneratorTests.continuingFromAKeptStateEndsBitForBitLikeAFreshRun` compares the whole model state bit for bit with a fresh run on tiny Qwen3.5 and Qwen4 models on the CPU, `PromptReuseTests` checks the steps of every read, and the bench (2.10) and the gate (2.11) check the tokens on the GPU; a difference stops the slice. Steps sized as they go (background work) keep and use nothing.
 
 **The copy belongs to its step.** It is taken right after the step, inside the timed part, so `longestStepMs` counts it and the dictation wait it causes is measured. It submits no prompt work of its own. With the guard held, no further step starts.
 
@@ -69,7 +71,7 @@ to
 
 `guard entry == nil, let step else { return (entry, 0) }`
 
-A state that did not match this prompt is stale, so replacing it loses little. The case is a test, and the bench has it as `next1`. This fix has not been measured. The rule for shipping: in the bench, `next1` reuses at least 1,024 tokens and is faster than the base in all 8 pairs. It may be a little slower than the first version, because it stops once more to keep `common`.
+A state that did not match this prompt is stale, so replacing it loses little. The case is a test, and the bench has it as `next1`. The rule for shipping: in the bench, `next1` reuses the last whole step below the part it shares with `ask1` and is faster than the base in all 8 pairs. That is 1,024 tokens on the 9B, whose `ask1` prompt is 1,115 tokens, and 512 on Qwen4, whose tokenizer makes it 1,016 (task 2.10, 2026-12-20; the first bar of 1,024 was a 9B number).
 
 ### D5. Memory
 A copy costs the prompt's attention bytes (20,480 to 32,768 bytes per token) plus up to 64 MiB for linear layers. For 2,000 tokens that is about 110 to 130 MB, twice. Admission reserves for both copies. One rule covers every shortage: **when anything does not fit, admission drops the kept states first and checks again**, before it evicts the embedding model, waits or refuses. An Ask request then runs without keeping any. They are also dropped at a memory warning, with their model, and before the free memory is read to decide about loading another language model (`askModel`, `activate`, `loadSecond`, `checkTarget`), so that they can never change which model is chosen.

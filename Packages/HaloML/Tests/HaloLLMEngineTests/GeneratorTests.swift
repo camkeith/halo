@@ -33,8 +33,9 @@ import Testing
             ])
     }
 
-    /// The next step of a turn continues from the whole last prompt; the next question from what the two before it had
-    /// in common. Whatever it starts from, the model has read exactly the prompt.
+    /// The next step of a turn continues from the last whole step of the last prompt; the next question from the whole
+    /// steps the two before it had in common. Whatever it starts from, the model has read exactly the prompt, in the steps
+    /// of a fresh run.
     @Test func aPromptContinuesFromWhatAnEarlierOneAlreadyPrefilled() async throws {
         let kept = PromptReuse<any RunnerCheckpoint>()
         let parameters = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512)
@@ -53,17 +54,22 @@ import Testing
         #expect(first.reusedTokens == 0)
         #expect(first.prefillSteps == [512, 512, 75])
         let step = try await run(question(1, 800))
-        #expect(step.reusedTokens == 1_099)
-        #expect(step.prefillSteps == [512, 188])
+        #expect(step.reusedTokens == 1_024)
+        #expect(step.prefillSteps == [512, 263])
         #expect(step.promptTokens == 1_800)
-        // The last prompt token is never reused, so the same prompt only decodes.
-        #expect(try await run(question(1, 800)).prefillSteps == [])
+        #expect(try await run(question(1, 800)).prefillSteps == [263])
 
-        // Another question: its prefill stops once at the common part, the last multiple of 32 before token 1,000.
-        #expect(try await run(question(2, 100)).prefillSteps == [512, 480, 107])
+        // Another question: its prefill stops once at the common part, the last whole step before token 1,000.
+        #expect(try await run(question(2, 100)).prefillSteps == [512, 512, 75])
         let next = try await run(question(3, 100))
-        #expect(next.reusedTokens == 992)
-        #expect(next.prefillSteps == [107])
+        #expect(next.reusedTokens == 512)
+        #expect(next.prefillSteps == [512, 75])
+        // Steps sized as they go would read a prompt in other steps than a fresh run, so they keep and use nothing.
+        let sized = try await Generator(gate: gate).run(
+            runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: question(3, 100),
+            parameters: GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent),
+            reuse: (kept, model: 1, removals: 0))
+        #expect(sized.reusedTokens == 0)
     }
 
     /// The copy belongs to the step it follows: a dictation key press may have to wait for both.
@@ -83,13 +89,13 @@ import Testing
             }
         }
         let clock = ManualClock()
-        let parameters = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512)
+        let parameters = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 100)
         let kept = PromptReuse<any RunnerCheckpoint>()
         let output = try await Generator(gate: gate, now: clock.now).run(
             runner: CopyingRunner(clock: clock), prompt: prompt(301), parameters: parameters,
             reuse: (kept, model: 1, removals: 0))
         #expect(output.longestStepSeconds == 0.08)
-        #expect(output.prefillSteps == [300])
+        #expect(output.prefillSteps == [100, 100, 100])
         #expect(!kept.isEmpty)
         let plain = try await Generator(gate: gate, now: clock.now).run(
             runner: CopyingRunner(clock: clock), prompt: prompt(301), parameters: parameters)
@@ -112,7 +118,7 @@ import Testing
         let task = Task {
             let reuse = PromptReuse<any RunnerCheckpoint>()
             let output = try await Generator(gate: gate).run(
-                runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt(600),
+                runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt(1_025),
                 parameters: GenerationParameters(
                     maxTokens: 10, stopTokens: [FixtureTokenizer.imEnd], role: .agent, stepTokens: 512),
                 reuse: (reuse, model: 1, removals: 0))
@@ -385,12 +391,12 @@ import Testing
     }
 
     /// Both layer kinds of the Qwen models, linear and full attention, with Qwen4's key blocks and token history: a prompt
-    /// that continues from the one before gives the tokens of a fresh run, twice, so a kept copy does not change when it
-    /// is used.
+    /// that continues from a kept state leaves the model exactly where a fresh run of it does, bit for bit, so its
+    /// tokens cannot differ (speed-up-answers D3). Comparing tokens alone missed the Qwen4 difference of task 2.10.
     @Test(
         .enabled(if: MLXCPUCompile.available, "MLX cannot compile a CPU kernel on this machine"),
         arguments: tinyModels)
-    func continuingFromTheLastPromptGivesTheTokensOfAFreshRun(type: String, config: String) async throws {
+    func continuingFromAKeptStateEndsBitForBitLikeAFreshRun(type: String, config: String) async throws {
         try await withError {
             try await Device.withDefaultDevice(.cpu) {
                 MLXRandom.seed(7)
@@ -398,18 +404,37 @@ import Testing
                     configuration: Data(config.utf8), modelType: type)
                 eval(model.parameters().flattened().map(\.1))
                 let kept = PromptReuse<any RunnerCheckpoint>()
-                let parameters = GenerationParameters(maxTokens: 8, stopTokens: [], role: .agent, stepTokens: 16)
-                func run(_ count: Int, _ kept: PromptReuse<any RunnerCheckpoint>?) async throws -> GenerationOutput {
-                    try await Generator(gate: gate).run(
-                        runner: MLXStepRunner(model: model, temperature: 0), prompt: prompt(count),
-                        parameters: parameters, reuse: kept.map { ($0, model: 1, removals: 0) })
+                let parameters = GenerationParameters(maxTokens: 6, stopTokens: [], role: .agent, stepTokens: 16)
+                func run(_ prompt: [Int], _ kept: PromptReuse<any RunnerCheckpoint>?) async throws -> (
+                    GenerationOutput, [MLXArray]
+                ) {
+                    let runner = try MLXStepRunner(model: model, temperature: 0)
+                    let output = try await Generator(gate: gate).run(
+                        runner: runner, prompt: prompt, parameters: parameters,
+                        reuse: kept.map { ($0, model: 1, removals: 0) })
+                    let state = runner.cache.flatMap(\.state)
+                    eval(state)
+                    return (output, state)
                 }
-                _ = try await run(40, kept)
-                for (count, reused) in [(45, 39), (45, 44), (70, 44)] {
-                    let resumed = try await run(count, kept)
-                    #expect(resumed.reusedTokens == reused)
-                    #expect(try await run(count, nil).tokens == resumed.tokens)
+                // A reply's next step, then other questions after the same opening, ending inside and on a step.
+                let opening = prompt(50)
+                let prompts = [
+                    prompt(40), prompt(45), prompt(45), prompt(70), opening + [5, 6, 7], opening + [8, 9],
+                    opening + Array(repeating: 10, count: 14), opening + [11],
+                ]
+                var reused = 0
+                for prompt in prompts {
+                    let (resumed, resumedState) = try await run(prompt, kept)
+                    let (fresh, freshState) = try await run(prompt, nil)
+                    reused += resumed.reusedTokens
+                    #expect(resumed.tokens == fresh.tokens)
+                    #expect(resumedState.count == freshState.count)
+                    for (a, b) in zip(resumedState, freshState) {
+                        #expect(a.shape == b.shape && a.dtype == b.dtype)
+                        #expect(arrayEqual(a, b).item(Bool.self))
+                    }
                 }
+                #expect(reused > 0)
             }
         }
     }
