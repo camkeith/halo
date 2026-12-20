@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Synchronization
@@ -13,6 +14,8 @@ import Testing
         struct State {
             var focus = FocusRead.unreadable
             var selections: [ElementToken: SelectionRead] = [:]
+            /// Each field's whole text, for Undo's check before it selects.
+            var values: [ElementToken: String] = [:]
             var selectAnswers = true
             var calls: [String] = []
         }
@@ -38,9 +41,12 @@ import Testing
             return false
         }
         func readBack(token: ElementToken) async -> TextState? {
-            state.withLock { $0.calls.append("readBack") }
-            return nil
+            state.withLock {
+                $0.calls.append("readBack")
+                return $0.values[token].map { TextState(value: $0, caret: nil) }
+            }
         }
+        func setValue(_ value: String?, token: ElementToken) { state.withLock { $0.values[token] = value } }
         func readRole(pid: pid_t) async { state.withLock { $0.calls.append("role") } }
         func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
             state.withLock { $0.calls.append("context") }
@@ -133,6 +139,27 @@ import Testing
         #expect(await read(Self.terminal, ax) == .refused(.terminal))
         let halo = FrontmostApp(pid: 1, bundleID: "io.github.camkeith.halo", name: "Halo", bundleURL: nil)
         #expect(await read(halo, ax) == .refused(.unreadable))
+        #expect(ax.calls.isEmpty)
+    }
+
+    /// Halo's own field is refused before anything reads it, even with a focused, editable text view of its own
+    /// (audit mutant M07: the earlier check passed only because the own window had no focus).
+    @Test func halosOwnFocusedFieldIsNeverRead() async {
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        view.string = "hey jon can u send the plan"
+        view.setSelectedRange(NSRange(location: 0, length: 3))
+        let own = OwnWindowText(pid: 1) { view }
+        guard case .focused = own.focus() else {
+            Issue.record("the own window must have a focused field for this check")
+            return
+        }
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element())
+        ax.setSelection(Self.message, token: Self.field)
+        let halo = FrontmostApp(pid: 1, bundleID: "io.github.camkeith.halo", name: "Halo", bundleURL: nil)
+        let result = await CommandSelection.read(
+            app: halo, accessibility: ax, typingAllowed: { _ in true }, ownWindow: own)
+        #expect(result == .refused(.unreadable))
         #expect(ax.calls.isEmpty)
     }
 
@@ -275,11 +302,41 @@ import Testing
         let proof = try await proof(ax)
         let inserted = "Jon, could you send the plan?"
         ax.setSelection(SelectionRead(text: inserted, range: 12..<41, bounds: nil), token: Self.field)
+        ax.setValue("Hi there, a " + inserted + " Thanks", token: Self.field)
         let fresh = await CommandSelection.reselect(
             inserted, at: 12, in: proof, app: Self.mail, accessibility: ax, typingAllowed: { _ in true },
             ownWindow: Self.own)
         #expect(fresh?.element?.token == Self.field)
-        #expect(ax.calls.suffix(3) == ["focus", "select", "selection"])
+        // The field's text is checked before anything is selected.
+        #expect(ax.calls.suffix(4) == ["focus", "readBack", "select", "selection"])
+    }
+
+    /// Audit note 4: when the field no longer holds Halo's text where it put it, or its text cannot be read, Undo
+    /// never moves the selection in the other app.
+    @Test func aFailedUndoNeverMovesTheSelection() async throws {
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element())
+        ax.setSelection(Self.message, token: Self.field)
+        let proof = try await proof(ax)
+        let inserted = "Jon, could you send the plan?"
+        for value in [
+            nil, "Hi there, a Jon, could you send it? Thanks", "Hi there, Jon, could you send the plan? Thanks",
+            "short",
+        ] {
+            ax.setValue(value, token: Self.field)
+            let fresh = await CommandSelection.reselect(
+                inserted, at: 12, in: proof, app: Self.mail, accessibility: ax, typingAllowed: { _ in true },
+                ownWindow: Self.own)
+            #expect(fresh == nil, "\(value ?? "nil")")
+            #expect(!ax.calls.contains("select"), "\(value ?? "nil")")
+        }
+    }
+
+    @Test func holdsComparesUTF16UnitsAtTheRange() {
+        #expect(CommandSelection.holds("ab😀cd", "😀", at: 2..<4))
+        #expect(!CommandSelection.holds("ab😀cd", "😀", at: 1..<3))
+        #expect(!CommandSelection.holds("abc", "c", at: 3..<4))
+        #expect(CommandSelection.holds("abc", "", at: 3..<3))
     }
 
     /// A location that would overflow or is negative is refused before any AX call, never trapping.
@@ -309,6 +366,7 @@ import Testing
                 inserted, at: 12, in: proof, app: app, accessibility: ax, typingAllowed: { _ in true },
                 ownWindow: Self.own)
         }
+        ax.setValue("Hi there, a " + inserted + " Thanks", token: Self.field)
         ax.setSelection(SelectionRead(text: "Jon, could you send it?", range: 12..<35, bounds: nil), token: Self.field)
         #expect(await reselect() == nil)
         // An evicted token: the client cannot select.
@@ -318,10 +376,13 @@ import Testing
         // The app quit, or another is in front.
         #expect(await reselect(nil) == nil)
         #expect(await reselect(Self.safari) == nil)
+        // Nothing to undo: no AX call at all.
+        let calls = ax.calls.count
         #expect(
             await CommandSelection.reselect(
                 "", at: 12, in: proof, app: Self.mail, accessibility: ax, typingAllowed: { _ in true },
                 ownWindow: Self.own) == nil)
+        #expect(ax.calls.count == calls)
     }
 
     @Test func aFakeWithoutSelectionsReadsNothing() async {

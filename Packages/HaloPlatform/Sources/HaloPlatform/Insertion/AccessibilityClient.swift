@@ -67,7 +67,9 @@ public struct TextState: Sendable, Equatable {
 /// The selected text of the focused element, read once for a voice command in another app (add-voice-commands D10).
 /// Held in memory only and never logged.
 public struct SelectionRead: Sendable, Equatable {
-    /// The most selected text a command reads, in UTF-8 bytes. More is not copied out of the app.
+    /// The most selected text a command reads, in UTF-8 bytes. When the app reports the selection's range, a longer
+    /// selection is refused before its text is read. Without a range the text is read first and then refused, so it
+    /// leaves the app but is dropped at once, never kept or shown.
     public static let maximumBytes = 65_536
 
     /// Empty when `isTooLong`.
@@ -369,7 +371,12 @@ struct ElementTokens<Element> {
             if let range, range.count > SelectionRead.maximumBytes {
                 return SelectionRead(text: "", isTooLong: true, range: range, bounds: bounds)
             }
-            guard let text = stringAttribute(element, kAXSelectedTextAttribute) else { return nil }
+            // Some text views answer the range but not the selected text: then the text in that range, which reads only
+            // the selection too.
+            guard
+                let text = stringAttribute(element, kAXSelectedTextAttribute)
+                    ?? range.flatMap({ string(in: $0, of: element) })
+            else { return nil }
             guard text.utf8.count <= SelectionRead.maximumBytes else {
                 return SelectionRead(text: "", isTooLong: true, range: range, bounds: bounds)
             }
@@ -390,6 +397,17 @@ struct ElementTokens<Element> {
             guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success
             else { return nil }
             return AXTextRange.range(of: value)
+        }
+
+        private nonisolated func string(in range: Range<Int>, of element: AXUIElement) -> String? {
+            var raw = CFRange(location: range.lowerBound, length: range.count)
+            guard let parameter = AXValueCreate(.cfRange, &raw) else { return nil }
+            var value: CFTypeRef?
+            guard
+                AXUIElementCopyParameterizedAttributeValue(
+                    element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value) == .success
+            else { return nil }
+            return value as? String
         }
 
         private nonisolated func bounds(of range: Range<Int>, in element: AXUIElement) -> CGRect? {
@@ -413,28 +431,9 @@ struct ElementTokens<Element> {
             return CGRect(origin: origin, size: extent)
         }
 
-        /// A point, size or rectangle out of an `AXValue`; nil for anything else or an empty or endless rectangle.
+        /// A point, size or rectangle out of an `AXValue`; nil for anything else or one that is not finite.
         private nonisolated func rect(_ value: CFTypeRef?, _ type: AXValueType) -> CGRect? {
-            guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-            let ax = value as! AXValue
-            guard AXValueGetType(ax) == type else { return nil }
-            var result = CGRect.null
-            switch type {
-            case .cgPoint:
-                var point = CGPoint.zero
-                guard AXValueGetValue(ax, type, &point) else { return nil }
-                result = CGRect(origin: point, size: .zero)
-                return point.x.isFinite && point.y.isFinite ? result : nil
-            case .cgSize:
-                var size = CGSize.zero
-                guard AXValueGetValue(ax, type, &size) else { return nil }
-                result = CGRect(origin: .zero, size: size)
-            case .cgRect:
-                guard AXValueGetValue(ax, type, &result) else { return nil }
-            default: return nil
-            }
-            guard !result.isNull, !result.isInfinite, result.width.isFinite, result.height.isFinite else { return nil }
-            return result
+            AXScreenRect.rect(of: value, type)
         }
 
         /// Runs the walker over raw elements; the walker sets the target and window timeouts back to 0 (the global

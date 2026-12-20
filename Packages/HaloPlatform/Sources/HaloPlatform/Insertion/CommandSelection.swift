@@ -82,8 +82,10 @@ public enum CommandSelection {
         return fresh
     }
 
-    /// Undo: in the same field, selects the `inserted` text Halo wrote at `location` and confirms that it still reads
-    /// as Halo's text. The fresh target with that text selected, or nil when anything differs.
+    /// Undo: in the same field, checks that the field still holds the `inserted` text Halo wrote at `location`, and
+    /// only then selects it and confirms that the selection reads as Halo's text. The fresh target with that text
+    /// selected, or nil when anything differs. A field whose text cannot be read is never selected, so a failed Undo
+    /// does not even move the selection there.
     @MainActor public static func reselect(
         _ inserted: String, at location: Int, in proof: Proof, app: FrontmostApp?,
         accessibility: any AccessibilityClient, typingAllowed: @MainActor (FrontmostApp) -> Bool,
@@ -91,11 +93,21 @@ public enum CommandSelection {
     ) async -> InsertionTarget? {
         guard let range = AXTextRange.range(location: location, length: inserted.utf16.count), !inserted.isEmpty,
             let fresh = await sameField(proof, app: app, accessibility, typingAllowed, ownWindow),
-            let token = fresh.element?.token, await accessibility.select(range, token: token),
+            let token = fresh.element?.token, let field = await accessibility.readBack(token: token),
+            holds(field.value, inserted, at: range), await accessibility.select(range, token: token),
             let read = await accessibility.selection(token: token), !read.isTooLong, read.text == inserted,
             read.range.map({ $0 == range }) ?? true
         else { return nil }
         return fresh
+    }
+
+    /// Whether `value` holds `text` at the UTF-16 `range`.
+    static func holds(_ value: String, _ text: String, at range: Range<Int>) -> Bool {
+        let units = value.utf16
+        guard range.upperBound <= units.count else { return false }
+        let start = units.index(units.startIndex, offsetBy: range.lowerBound)
+        let end = units.index(start, offsetBy: range.count)
+        return units[start..<end].elementsEqual(text.utf16)
     }
 
     /// A field the command must not read, decided from the focus read alone.
