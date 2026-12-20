@@ -109,7 +109,7 @@ import Testing
         #expect(runner.acceptableText == "Jon orders the tiles.")
         #expect(
             try #require(service.requests.first).messages.last == LLMMessage(role: .assistant, content: "<rewrite>"))
-        let open = runner(Fake([Fake.reply("Jon orders the tiles.")]))
+        let open = self.runner(Fake([Fake.reply("Jon orders the tiles.")]))
         open.run(table)
         await open.settle()
         guard case .review(let result) = open.state else {
