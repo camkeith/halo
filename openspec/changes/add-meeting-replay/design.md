@@ -188,6 +188,7 @@ After the merge with agent memory (2026-12-20):
 - **Remember… comes first in the menu over a line's words**, for the whole line, then Redact…. Once the audio is ready a line is a text view with its own menu, and memory's context menu on the row would not show over the words.
 - **The bookmark button beside a line is not a Tab stop**, as the lines and their times are not: Tab goes on to the player, and Space on the page still plays. It shows on hover; the keys reach Remember… through the menus and VoiceOver's action on the line.
 - **Tests wait for their turns, not only their time.** Other suites share the main thread and held it for up to 6 s during a test's wait, so a wait in the reader's suite polls at least 200 times before it gives up.
+- **Known, from the last run audit: a stall can stop following under Reduce Motion.** Under a very heavy load one run stopped following in 7 of 45 returns to a long line with Reduce Motion on; it did not happen again (0 of 405 since). Most likely a stall pushed SwiftUI's own move of the page past the 100 ms grace after a layout, so the reader took it for the person. A grace counted in layout passes instead of time would remove it; that is for a later change.
 
 ## As built, slice 2 (2026-12-20)
 
