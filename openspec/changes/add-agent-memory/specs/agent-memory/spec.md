@@ -76,7 +76,7 @@ Halo SHALL store where each part of a sent Ask message came from, and SHALL keep
 - **THEN** the words still count as typed, and the card offers How Halo answers
 
 ### Requirement: Some things are never remembered
-When Halo recognizes them, it SHALL refuse secrets in a clear form (passwords, codes, keys, logins, card, bank, passport and identity numbers), and health facts and private traits of somebody else who is clearly in the sentence, from any source. The owner's own health SHALL be saved only when the owner typed or dictated it in the first person, about nobody else, and chose Save. Other doubtful words SHALL be saved only after Save. The Memory section SHALL say that the check can miss something.
+Halo SHALL refuse what it recognizes as a clear secret (password, code, key, login, or a card, bank, passport or identity number), or as the health or a private trait of somebody else in the sentence, from any source. Facts about others that are not of a known harmless kind, unexplained digits and other doubtful words SHALL be saved only after Save, and own health only when the owner also typed or dictated it in the first person. The Memory section SHALL say that the check can miss something.
 
 #### Scenario: A listed word in another sense
 - **WHEN** the owner writes "Remember that the backup disk has 4 TB"
@@ -97,6 +97,14 @@ When Halo recognizes them, it SHALL refuse secrets in a clear form (passwords, c
 #### Scenario: The owner and someone else
 - **WHEN** the owner sends "Remember that Jon and I have diabetes"
 - **THEN** it is not saved, also not after Save
+
+#### Scenario: A private fact with no listed word
+- **WHEN** the owner sends "Remember that Cameron was fired last week"
+- **THEN** a Save card appears, while "Cameron leads the billing team" is saved at once
+
+#### Scenario: Digits that nothing explains
+- **WHEN** the owner sends "Remember that the number is 4821"
+- **THEN** a Save card appears, "4821 opens the front door" is refused, and "the contract runs until 2027" is saved at once
 
 #### Scenario: Words that may be private
 - **WHEN** the owner sends "Remember that my doctor is on Elm Street"

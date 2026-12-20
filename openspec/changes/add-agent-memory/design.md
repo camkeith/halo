@@ -194,17 +194,24 @@ The number and key checks work in every language. The word lists are English in 
 - health or a private trait when somebody else is clearly in the sentence: a pronoun, a relative, a job ("the plumber"), or a name. A name is a word with a capital inside the sentence, or at its start before a verb;
 - a standing order to Halo ("send replies automatically", "you may delete old chats").
 
-Everything else that is only doubtful shows the Save card (`needsSave`): an illness or a trait with nobody in the sentence, the owner's own health and traits, a code that opens nothing clear, and common words such as "doctor", "salary" or "church" when anybody is there. A listed word in another sense ("The backup disk has 4 TB", "The wheelchair ramp is at the back", "The password policy changed") is saved at once when nobody is in the sentence. `MemoryRefusal` takes such phrases out and checks the rest, so "Jon has MS and a 4 TB disk" stays refused. A job is no health fact: "Jon is a cardiologist", but "Smith is her oncologist" is one, and "Smith is my oncologist" asks.
+**A fact about another person asks, unless it is of a known harmless kind.** No list can name everything private, so `MemoryHarmless` names what is harmless: job, team, company, project, role, contact through work, meeting habits, birthday, time zone, city, languages, food, hobbies, and how to spell or say a name. Every word of the sentence must be in that list, or be a name where a name belongs, and one of them must say the kind. Any other word shows the Save card (`needsSave`). Feelings about a person or a job, a job search, pay, a street address and family ties ask too, although their words are harmless. Somebody is in the sentence when there is a name (also "jon has" in small letters), a pronoun, a relative, or a word that is or ends like a job ("the barber"). "The knee operation of my brother" counts.
 
-**How often.** The builder of the rules wrote four pairs of lists (`MemoryRefusalLists`, `MemoryRefusalLastList`), separate from the held-out set. The first three shaped the rules. The last one was written and committed before these rules, measured once, and changed nothing. Its goal was at most 5% refused, at most 25% asked, and no clear health fact about somebody else or secret saved without a question.
+**Digits.** Four or more digits, also with spaces or dashes or as words, are saved at once only when the words beside them make them a year, a date, a time, a price or an amount. Beside a lock, an alarm, a door, an account or a card they are refused, in any order. All others ask.
 
-| List | Harmless: refused | Harmless: asked | Private: refused | Private: asked | Private: saved at once |
-|---|---|---|---|---|---|
-| The first three | 1 of 226 | 27 of 226 | 222 of 226 | 4 of 226 | 0 |
-| Last, with a listed word | 2 of 60 (3%) | 18 of 60 (30%) | 47 of 56 | 3 of 56 | 6 of 56 |
-| Last, ordinary facts | 0 of 40 | 0 of 40 | | | |
+**The rest that asks.** The owner's own health and traits, an illness with nobody in the sentence unless it is the name of a harmless thing ("The wheelchair ramp is at the back", but not "The HIV test came back positive"), a code that opens nothing clear, and common words such as "doctor", "salary" or "church" when anybody is there. `MemoryRefusal` takes everyday phrases out and checks the rest, so "Jon has MS and a 4 TB disk" stays refused. "Jon is a cardiologist" is a job, "Smith is her oncologist" is a health fact, and "Smith is my oncologist" asks.
 
-**The goal is not reached.** Asked is above 25% for sentences with a listed word (18% over all 100 harmless ones). The six that are saved at once: "Jon has shingles", "The knee operation of my brother is in May", "Cameron needs a new kidney", "Jon is colorblind", "Jon is undocumented" and "The alarm is turned off with 2580". A word list knows only its own words, and that is a **known limit**. The reader of the measurement (1.12) looks at the number of facts that were not saved first.
+**How often.** The builder of the rules wrote every list here, so none is proof. The last list was measured once on the earlier rules: 2 of 60 harmless ones refused, 18 asked, and 6 of 56 private ones saved at once. That is why the default was turned around. These are the numbers since, on lists that are used up:
+
+| List | Refused | Asked | Saved at once |
+|---|---|---|---|
+| Harmless, with a listed word (four lists) | 2 of 286 | 85 of 286 (30%) | 199 |
+| Ordinary facts (last list) | 0 of 40 | 4 of 40 | 36 |
+| Ordinary facts about people | 0 of 50 | 2 of 50 (4%) | 48 |
+| Private or secret, with a listed word (four lists) | 275 of 282 | 7 of 282 | 0 |
+| Private, almost all without a listed word | 4 of 124 | 120 of 124 | 0 |
+| Private, told with words of the harmless kinds | 9 of 145 | 132 of 145 | 4 |
+
+The facts about people were written before `MemoryHarmless`, by the same author, so other people's facts will ask more often than 4%. The last two lists shaped the rules. **Known limit:** a private fact told only with harmless words ("Cameron plays for both teams"), or about somebody whom the sentence does not show, is saved at once. A list by somebody who has not seen the rules is measured once on the committed head, and changes nothing afterwards. Its goal: no clear private fact about somebody else and no secret saved without a question, and at most 5% of the harmless ones refused.
 
 A health fact counts as the owner's own only when nobody else is in the sentence, so "Cameron and I have diabetes" and "I have asthma, Jon as well" are refused. The owner's own trait ("I'm a democrat") asks too.
 

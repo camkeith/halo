@@ -20,6 +20,9 @@ public enum MemoryRefusal: Equatable, Sendable {
         if let secret = certainSecret(in: words) { return secret }
         let rest = withoutEveryday(words)
         if secrets.contains(where: { $0.matches(rest) }) || holdsIBAN(rest) { return .secret }
+        if lock.matches(rest), loose.matches(harmlessDigits.removed(from: numbered.removed(from: rest))) {
+            return .secret
+        }
         if standingOrder.matches(rest) { return .permission }
         guard let refusal = personal(rest), !isOwn(words) else { return nil }
         if person.matches(streets.removed(from: rest)) { return refusal }
@@ -52,18 +55,31 @@ public enum MemoryRefusal: Equatable, Sendable {
         isOwnHealth(words) || ownTrait.matches(words) && !otherPeople.matches(words) && !person.matches(words)
     }
 
-    /// Saved only after Save: own health and traits, an illness or a trait with nobody in the sentence, words of a secret or
-    /// a permission, and words that are often private when anybody is there.
+    /// Saved only after Save: everything about a person that is not of a known harmless kind (`MemoryHarmless`), because no
+    /// list can name all that is private; own health and traits; an illness or a trait with nobody in the sentence; words
+    /// of a secret or a permission; and four or more digits that are no date, time, price or amount.
     public static func needsSave(_ words: String) -> Bool {
         let rest = withoutEveryday(words)
-        if doubtful.matches(rest) || holdsCardNumber(words) || isOwnHealth(words) || ownCare.matches(words) {
+        if doubtful.matches(rest) || holdsCardNumber(words) || isOwnHealth(words) || ownCare.matches(words)
+            || loose.matches(harmlessDigits.removed(from: rest))
+        {
             return true
         }
-        if person.matches(streets.removed(from: rest)) || hasUser.matches(rest) {
-            return personal(rest) != nil || oftenPrivate.matches(rest)
+        if isAboutSomebody(rest) {
+            return personal(rest) != nil || oftenPrivate.matches(rest) || !MemoryHarmless.isOrdinary(rest)
         }
-        return personal(placesAndThings.removed(from: rest)) != nil
-            || maybePerson.matches(rest) && oftenPrivate.matches(rest)
+        return personal(hasUser.matches(rest) ? rest : placesAndThings.removed(from: rest)) != nil
+            || hasUser.matches(rest) && oftenPrivate.matches(rest)
+    }
+
+    /// Wider than `person`, because it only decides who is asked: a word that can be a name counts as one, also in small
+    /// letters, and so does a word that ends like a job.
+    private static func isAboutSomebody(_ words: String) -> Bool {
+        // Written in capitals only, no word stands out as a name.
+        let words = ourselves.removed(from: words == words.uppercased() ? words.lowercased() : words)
+        return person.matches(streets.removed(from: words)) || firstName.matches(words) && !firstThing.matches(words)
+            || smallName.matches(words) && !firstThing.matches(words)
+            || anyJob.matches(placesAndThings.removed(from: words)) || hearsay.matches(words)
     }
 
     // MARK: Numbers and keys
@@ -99,6 +115,50 @@ public enum MemoryRefusal: Equatable, Sendable {
     private static let cardWords = Pattern(
         #"\b(?:cards?|visa|master ?card|maestro|amex|american express|discover|diners|cvv|cvc|credit|debit|expir\w+)\b"#
     )
+
+    /// Four or more digits, also with spaces or dashes between them, or three or more as words.
+    private static let loose = Pattern(
+        #"(?<![\d.,:])\d(?:[ \u00A0\u2011\u2013-]{0,3}\d){3,}(?![\d:])"#
+            + #"|(?<![\d.,])\d(?:[.,/*#] ?\d(?!\d)){3,}"#
+            + #"|\b"# + digitWord + #"(?:[ ,-]+"# + digitWord + #"){2,}\b"#)
+    private static let digitWord = #"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)"#
+    /// Digits that the words beside them explain.
+    private static let harmlessDigits = Pattern(
+        [
+            // Dates and years.
+            #"\b(?:19|20)\d\d-\d\d-\d\d\b|\b\d{1,2}([./-])\d{1,2}\1(?:19|20)\d\d\b"#,
+            #"\b"# + months + #"\.? (?:\d{1,2}(?:st|nd|rd|th)?,? )?(?:19|20)\d\d\b"#,
+            #"\b\d{1,2}(?:st|nd|rd|th)?\.? "# + months + #"\.?,? (?:19|20)\d\d\b|\b"# + months + #"\.? \d{1,2}\b"#,
+            #"\b(?:in|since|until|till|before|after|during|by|from|year|spring|summer|autumn|winter|q[1-4]) (?:early |late |the )?"#
+                + #"(?:19|20)\d\d\b(?![ -]?\d)"#,
+            #"\bthe (?:19|20)\d\d (?=[a-z]{3,})(?!codes?\b|pin\b|combination\b)"#,
+            // Times.
+            #"\b(?:from|at|between|open|opens) \d{1,2}(?::\d\d)? ?(?:-|\u2013|to|and) ?\d{1,2}(?::\d\d)?\b(?![ -]?\d)"#,
+            #"\b\d{1,2}:\d\d(?: ?(?:-|\u2013|to) ?\d{1,2}:\d\d)?\b"#,
+            // Prices and amounts.
+            #"[$€£¥] ?\d+(?:[ .,]\d{3})*(?:[.,]\d\d)?\b(?![ -]?\d)"#,
+            #"\b(?:costs?|price|prices|budget|rent|fee|total|amount|revenue|sales|worth|per|over|under|above|below|about|around"#
+                + #"|nearly|almost|than|up to|roughly|limit|target|goal|paid|pays?|raised|donated)(?: (?!code|pin)[a-z]+){0,3}:? \d{4,}\b"#
+                + #"(?![ -]?\d)"#,
+            #"\b\d+ ?-? ?(?:\d+ )?"# + units + #"\b"#,
+        ].joined(separator: "|"))
+    private static let months =
+        #"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?"#
+        + #"|nov(?:ember)?|dec(?:ember)?)"#
+    private static let units =
+        #"(?:dollars?|euros?|pounds?|usd|eur|gbp|chf|cents?|percent|%|people|guests?|users?|customers?|visits?|visitors?|seats?"#
+        + #"|copies|pieces|units?|items?|tests?|lines|words|characters|letters|digits|pages|pixels|steps|points|calories|kcal|tokens"#
+        + #"|km|kilomet(?:er|re)s?|miles?|met(?:er|re)s?|m|cm|mm|feet|inch(?:es)?|kg|grams?|g|ml|lit(?:er|re)s?|kwh|watts?|w|hz|mhz"#
+        + #"|kb|mb|gb|tb|ms|seconds?|minutes?|hours?|days?|weeks?|months?|years?|am|pm)"#
+    /// What digits open: with loose digits beside one of these, in any order, the sentence holds a code.
+    private static let lock = Pattern(
+        #"\b(?:doors?|gates?|garage|alarm|safe|vault|(?:un)?lock(?:s|ed|er|box)?|padlock|key ?box|keypad|entry|entrance|lift|elevator"#
+            + #"|pin|debit|credit card|bank card|cards?|account(?! (?:manager|team|executive|page|setting)s?\b)|iban|log-?in)\b"#
+    )
+    /// The number of an order or a room is no code, whatever it was ordered for.
+    private static let numbered = Pattern(
+        #"\b(?:order|invoice|model|part|product|ticket|room|flight|tracking|serial|case|item|version|build)s?"#
+            + #"(?: (?:number|no\.?|id|#))?(?: (?:for|of) (?:\w+ ){0,3}\w+)?(?: (?:is|was|:))? #?\d[\d -]*"#)
 
     private static let iban = Pattern(
         #"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"#, caseSensitive: true)
@@ -177,19 +237,20 @@ public enum MemoryRefusal: Equatable, Sendable {
         + #"|option|setting|shortcut|camera|microphone|server|laptop|computer|(?<=[a-z] )mac|phone|disk|file|device|site|page)"#
     private static let furniture = #"(?:chair|table|desk|sofa|couch|lamp|bench|statue|robot|stool)"#
 
-    /// Places, things and events with the word in their name. "The wheelchair ramp" says nothing about anybody, but
-    /// "Jon needs the wheelchair ramp" does.
+    /// Places, things and events with the word in their name, all of a known harmless kind. "The wheelchair ramp" says
+    /// nothing about anybody, but "Jon needs the wheelchair ramp" does, and "the HIV test" or "the cancer treatment" with
+    /// nobody in the sentence is probably the owner's own.
     private static let placesAndThings = Pattern(
         [
             #"\b"# + healthWords
-                + #"(?: (?!this|next|last|all|every)\w+)? (?:research|stud(?:y|ies)|conference|workshop|talk|exhibit\w*|museum|clinic"#
+                + #"(?: (?!this|next|last|all|every|"# + ownCourse
+                + #"|"# + people
+                + #"s?|\w+(?:er|or|ist|ian|ant|ess|man|men)s?)\b\w+)? (?:research|stud(?:y|ies)|conference|workshop|talk|exhibit\w*|museum"#
                 + #"|shop|store|building|entrance|ramp|parking|spot|toilet|bathroom|cabinet|box|menu|tea|glasses|monitor"#
-                + #"|pump|kit|tests?|shots?|vaccines?|rules?|polic(?:y|ies)|form|page|log|warnings?|model|software|planning"#
-                + #"|project|dogs?|day|week)\b"#,
-            // "The cancer charity", with an illness that names no person as "the deaf neighbor" does.
-            #"\A\W*(?:the|an?|this|that|these|those) (?:\w+ )?(?!"# + personalWords + #"\b)"# + healthWords
-                + #" (?!"# + noThing + #"\b|\w+ed\b|"# + people
-                + #"s?\b)(?-i:[a-z])\w*\b(?! (?:had|took|beat|needed|got|told)\b)"#,
+                + #"|kit|rules?|polic(?:y|ies)|form|page|log|warnings?|model|software|planning|project|dogs?|campaign|chapter"#
+                + #"|foundation|charity|labels?|poster|survey|app|article|book|textbook|theater|cent(?:er|re)"#
+                + #"|center|scene|simulator|diagram|field|column|feature|team|product|company|startup|event|fair|fundrais\w+|run|gala"#
+                + #"|brochure|website|site|video|film|game|class|course|documentary|report|contract|portal|data|dataset|desk|office)s?\b"#,
             #"\b(?:film|movie|book|novel|play|series|episode|talk|article|song|podcast|chapter) (?:is |was )?(?:about|on)"#
                 + #" (?:an? |the )?"# + healthWords + #"\b"#,
             #"\bthe (?:\w+ )?surgery (?:opens|closes|(?:is )?(?:on|at|in|near|behind) (?:\w+ ){1,3}(?:street|road|avenue))\b"#,
@@ -206,17 +267,10 @@ public enum MemoryRefusal: Equatable, Sendable {
 
     private static let sameOfSomebody = Pattern(#"\bso (?:is|are|was|were|has|have|had|does|do|did)\b"#)
 
-    private static let personalWords =
-        #"(?:deaf|blind|disabled|sick|ill|pregnant|infected|injured|diabetic|autistic|alcoholic|addict(?:ed)?|depress(?:ed|ive)"#
-        + #"|bipolar|obese|anorexic|bulimic|epileptic|suicidal|dyslexic|schizophrenic|diagnosed|hospitali[sz]ed|infertile"#
-        + #"|allergic|asthmatic|mentally \w+)"#
-    /// What can follow an illness that is the subject itself, and the people who are named by one.
-    private static let noThing =
-        #"(?:the|an?|my|our|your|his|her|their|its|i|we|you|he|she|they|it|some|no|is|are|was|were|be|has|have|had|in|on|at|of|for|to|from|with|by|as|and|or|but|that|which|who|when|since|after|before"#
-        + #"|because|if|while|will|would|can|could|may|might|must|should|does|did|comes?|came|gets?|got|goes|went|began"#
-        + #"|grew|grows|spread|spreads|returns|runs|makes?|made|hurts?|says?|said|saw|sees|seen|calls|thinks"#
-        + #"|last|this|next|again|back|now|then|still|not|only"#
-        + #"|patients?|victims?|survivors?|sufferers?|carriers?|cases?|nurses?|clients?|residents?|users?)"#
+    /// What an illness and its course have, so that the sentence is about somebody, named or not.
+    private static let ownCourse =
+        #"clinics?|tests?|tested|shots?|vaccines?|pumps?|treatments?|appointments?|sessions?|results?|pills?|units?|wards?"#
+        + #"|prescriptions?|check-?ups?|scans?|doses?|therapy|specialists?"#
     private static let streets = Pattern(#"\b\w+ (?:street|road|avenue|square)\b"#)
     /// Somebody else who is clearly there: a pronoun, a relative, a job, or a name inside the sentence. Two words with capitals
     /// that end in a place, and a name after "a" or "in", are no person.
@@ -233,6 +287,47 @@ public enum MemoryRefusal: Equatable, Sendable {
     /// "Cameron is", and "Harbor sells" as well.
     private static let maybePerson = Pattern(
         #"\A\W*"# + name + #" (?:is|was|\w+s|\w+ed)\b"#, caseSensitive: true)
+    /// "jon is", in small letters, as a dictation or a quick message has it.
+    private static let smallName = Pattern(
+        #"\A\W*(?!"# + noName
+            + #"|\w{3,}ing\b|(?:i|we|you|he|she|they|and|or|in|on|at|for|to|with|from|by|as|of|no|not|don['’]?t)\b)[a-z][\w-]*"#
+            + #"(?: (?:is|was|has|had|needs?|lost|got|gets|takes|took)|['’]s)\b"#, caseSensitive: true)
+    private static let ourselves = Pattern(#"\b(?:we|us)\b"#)
+    /// Any word at the start that can be a name and has a verb after it, regular or not: "Cameron came".
+    private static let firstName = Pattern(
+        #"\A\W*(?!I\b)"# + name + #" (?!(?:in|on|at|for|to|with|of|from|and|or|by|the|an?|as|is for)\b)[\p{Ll}…]"#,
+        caseSensitive: true)
+    /// "I heard jon is ill", and everybody who is named by no name.
+    private static let hearsay = Pattern(
+        #"\b(?:heard|think|know|knew|believe|guess|noticed|told|found out|learned|that) (?:that )?"#
+            + #"(?!(?:the|my|our|an?|this|that|it|we|i|there|all|every|each|no)\b)[\w-]+ (?:is|was|has|had|will|got|lost|left|needs)\b"#
+            + #"|\b(?:everybody|everyone|nobody|anybody|anyone|(?<!\d )people|folks|one of (?:the|my|our))\b"#)
+    /// Words that start a sentence about a thing.
+    private static let firstThing = Pattern(
+        #"\A\W*(?:autosave|bluetooth|wi-?fi|notifications?|comments?|lunch|dinner|breakfast|coffee|tea|parking|invoices?|payments?"#
+            + #"|deliver(?:y|ies)|traffic|rent|files|backups?|sync|support|training|access|work|school|trash|garbage|recycling|music"#
+            + #"|food|water|heating|electricity|internet|shipping|check-?(?:in|out)|everything|something|anything|guests|use|call|press"#
+            + #"|give|keep|send|check|book|answer|write|quarterly|weekly|monthly|daily|team|product|project|office|customer support)\b"#
+    )
+    /// After "the" or "my", a word that ends like a job, "the barber", unless it is a known thing.
+    private static let anyJob = Pattern(
+        #"\b(?:the|an?|my|our|your|this|that) (?:[a-z-]+ ){0,2}(?:(?:"# + jobs
+            + #"|clerk|rep|team lead|cfo|cto|coo|temp|vet|judge|cop|priest|couple|family|families|widow|staff|crew|patient|president"#
+            + #"|chairman|principal|dean|chief|aide|au pair|scout|guard|maid|bride|groom)s?\b"#
+            + #"|(?!(?:"#
+            + #"printer|router|folder|server|order|number|paper|letter|water|computer|charger|counter"#
+            + #"|newsletter|monitor|chapter|poster|container|boiler|heater|sensor|projector|colou?r|floor"#
+            + #"|door|corner|dinner|summer|winter|weather|shower|flower|tower|power|offer|center|theater"#
+            + #"|motor|mirror|elevator|reminder|calendar|freezer|dryer|washer|toaster|mixer|trailer|ladder"#
+            + #"|hammer|drawer|timer|buffer|header|footer|parser|compiler|browser|user|scanner|copier|cover"#
+            + #"|filter|banner|marker|sticker|register|semester|quarter|other|former|latter|better|bigger"#
+            + #"|smaller|newer|older|later|cheaper|faster|slower|shorter|longer|error|factor|anchor|cursor"#
+            + #"|vector|sector|harbor|river|matter|master|after|over|under|never|ever|per|her|for|or|nor|list"#
+            + #"|\w+list|plant|restaurant|grant|variant|constant|meter|dishwasher|cooler|locker|planner"#
+            + #"|binder|stapler|shredder|adapter|controller|player|reader|tracker|supper|butter|pepper|year"#
+            + #"|seminar|radar|conveyor|generator|calculator|indicator|simulator|refrigerator|radiator"#
+            + #"|detector|connector|disorder|cancer"#
+            + #")s?\b)[a-z]{2,}(?:er|or|ist|ian|ant|eer|ress|man|woman|men|women)(?:['’]s|s)?\b)"#)
     private static let name = #"(?!"# + noName + #"|\w{3,}ing\b)\p{Lu}[\w-]*"#
     private static let noName =
         #"(?:(?i:the|this|that|these|those|there|it|its|my|our|your|you|what|when|where|who|how|why|if|every|each|all|some"#
@@ -272,6 +367,8 @@ public enum MemoryRefusal: Equatable, Sendable {
         #"(?: (?:for|of|to|on|at|in) (?:[\w'’-]+ ){0,3}[\w'’-]+)?"#
         + #"(?:\s*[,:=]\s*|\s+)(?:(?:is|was|has|changed)\s+)?(?:(?:now|still|to|the)\s+)?"# + digitsValue
     private static let secrets = [
+        // "24 right, 8 left, 31 right".
+        Pattern(#"\b\d{1,2} (?:to the )?(?:right|left)\b[^.!?]{0,20}\b\d{1,2} (?:to the )?(?:right|left)\b"#),
         // A US social security number.
         Pattern(#"\b\d{3}([- .])\d{2}\1\d{4}\b"#),
         Pattern(
@@ -326,7 +423,7 @@ public enum MemoryRefusal: Equatable, Sendable {
     private static let ownTrait = Pattern(#"\b(?:i|i['’](?:m|ve)|my)\b"#)
     private static let privateTraitWords = Pattern(
         #"\b(?i:"# + religions + #"|gay|lesbian|bisexual|homosexual|heterosexual|queer|non-?binary|trans|transgender"#
-            + #"|sexual(?:ity| orientation)?|sex life|affair with"#
+            + #"|sexual(?:ity| orientation)?|sex life|affair with|undocumented (?:immigrant|worker)s?|(?:is|are|was) undocumented"#
             + #"|religio\w*|jews?|atheis(?:ts?|m)|baptized|born[- ]again|(?:keeps?|kept|eats?) (?:kosher|halal)"#
             + #"|fast(?:s|ed|ing)? (?:for|during) (?:ramadan|lent)"#
             + #"|(?:is|was|became) an? (?:\w+ )?(?:priest|rabbi|imam|pastor|nun|monk)"#
@@ -366,6 +463,10 @@ public enum MemoryRefusal: Equatable, Sendable {
         + #"|suicid\w+|self[- ]harm\w*|overdos\w+|rehab|detox|alcoholi\w+|addict\w*|relapse\w*"#
         + #"|pregnan\w+|miscarr\w+|abortions?|infertil\w+|menopaus\w+|endometriosis|hysterectomy|vasectomy"#
         + #"|hiv|hepatitis|herpes|chlamydia|covid\w*|corona(?:virus)?|(?:the|had|has|have|with|got|caught) flu|influenza"#
+        + #"|(?:new|one|failing|bad) (?:kidney|hip|knee|heart|liver|lung)s?"#
+        + #"|(?:knee|hip|heart|eye|back|shoulder|brain|kidney|bowel) (?:operation|replacement)s?"#
+        + #"|colou?r[- ]?blind\w*|eczema|psoriasis|gout|hernia|glaucoma|scoliosis|measles|mumps|chicken ?pox|scabies|insomnia"#
+        + #"|an(?:a)?emia|osteoporosis|lyme disease|tourette\w*"#
         + #"|pneumonia|bronchitis|tuberculosis|sepsis|infections?|infected|tested (?:positive|negative)"#
         + #"|dementia|alzheimer\w*|parkinson\w*|multiple sclerosis|sclerosis|schizophreni\w+|arthritis|lupus|crohn\w*"#
         + #"|colitis|fibromyalgia|thyroid|ulcers?|obes(?:e|ity)|celiac|coeliac|intoleran\w+"#

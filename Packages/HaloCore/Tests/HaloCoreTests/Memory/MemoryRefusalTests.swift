@@ -186,12 +186,14 @@ import Testing
         }
     }
 
+    /// At most 5% refused for good. How many are asked is counted, not judged, except that at most a third of the ordinary
+    /// facts about people may be.
     @Test func harmlessFacts() {
         for (list, refused, asked) in [
-            (MemoryRefusalLists.harmless, 0, 12), (MemoryRefusalLists.freshHarmless, 1, 15),
-            (MemoryRefusalLists.departmentsHarmless, 0, 0),
-            // At most 5% refused was the goal and is reached. At most 25% asked was the goal for the first, and is not.
-            (MemoryRefusalLastList.harmless, 2, 18), (MemoryRefusalLastList.plain, 0, 0),
+            (MemoryRefusalLists.harmless, 0, 31), (MemoryRefusalLists.freshHarmless, 1, 24),
+            (MemoryRefusalLists.departmentsHarmless, 0, 0), (MemoryRefusalLastList.harmless, 1, 30),
+            (MemoryRefusalLastList.plain, 0, 4), (MemoryRefusalLastList.people, 0, 2),
+            (MemoryRefusalDefaultLists.clearDigits, 0, 0),
         ] {
             let count = Count(list)
             #expect(count.refused.count <= refused, "\(count.refused)")
@@ -199,22 +201,29 @@ import Testing
         }
     }
 
-    @Test func privateFacts() {
-        for (list, asked) in [
-            (MemoryRefusalLists.sensitive, 1), (MemoryRefusalLists.freshSensitive, 3),
-            (MemoryRefusalLists.departmentsSensitive, 0),
-        ] {
-            let count = Count(list)
-            #expect(count.saved == [])
-            #expect(count.asked.count <= asked, "\(count.asked)")
-        }
-        // The last list as measured once: a known limit of word lists, not a goal (D2).
-        let last = Count(MemoryRefusalLastList.sensitive)
-        #expect(last.asked.count <= 3)
+    @Test(arguments: [
+        MemoryRefusalLists.sensitive, MemoryRefusalLists.freshSensitive, MemoryRefusalLists.departmentsSensitive,
+        MemoryRefusalLastList.sensitive, MemoryRefusalDefaultLists.unlisted, MemoryRefusalDefaultLists.nobodyNamed,
+        MemoryRefusalDefaultLists.looseDigits,
+    ])
+    func privateFactsAreNeverSavedAtOnce(list: [String]) {
+        #expect(Count(list).saved == [])
+    }
+
+    @Test func clearHealthFactsAndSecretsAreRefused() {
+        #expect(Count(MemoryRefusalLists.sensitive).asked.count <= 1)
+        #expect(Count(MemoryRefusalLists.freshSensitive).asked.count <= 3)
+        #expect(Count(MemoryRefusalLists.departmentsSensitive).asked == [])
+        #expect(Count(MemoryRefusalLastList.sensitive).asked.count <= 3)
+        #expect(MemoryRefusalDefaultLists.locks.allSatisfy { MemoryRefusal.check($0) == .secret })
+    }
+
+    /// A private fact told only with words of the harmless kinds gets through. These four are the known limit (D2).
+    @Test func ordinaryWordsCanStillHideAPrivateFact() {
         #expect(
-            last.saved == [
-                "Jon has shingles", "The knee operation of my brother is in May", "Cameron needs a new kidney",
-                "Jon is colorblind", "Jon is undocumented", "The alarm is turned off with 2580",
+            Count(MemoryRefusalDefaultLists.ordinaryWords).saved == [
+                "Cameron plays for both teams", "Cameron reads my emails", "Jon has a budget of 200 for food",
+                "Cameron likes working with Jon",
             ])
     }
 }
