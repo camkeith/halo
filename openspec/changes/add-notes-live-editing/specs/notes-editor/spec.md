@@ -183,6 +183,20 @@ A code block, table, quote, callout, divider, image or file chip inserted at the
 - **WHEN** the owner inserts a divider from the "+" beside "Done" and types "Next"
 - **THEN** the text reads "Done", a blank line, `---`, a blank line and `Next`, and "Next" is a paragraph after the rule
 
+### Requirement: Image or PDF from a menu
+Image or PDF… from the "/" menu, the Insert menu, the block "+", the context menu or the plus picker SHALL place the embed as a block where it was asked for (replacing the `/query`, after the "+"'s block, or at the caret), decided when the embed is written after the file is stored, with the blank lines and the empty line that units get.
+
+#### Scenario: Image at the end of a paragraph
+- **WHEN** the caret is at the end of "Done", the note's last line, and the owner chooses Insert › Image or PDF… and picks `chart.png`
+- **THEN** the text reads "Done", a blank line, `![[chart.png]]`, a blank line and an empty last line with the caret, and one Undo restores "Done" alone
+
+### Requirement: Image or PDF as one Undo
+The embed, its added lines and the removal of a `/query` SHALL be one Undo named "Insert Image or PDF". The embed SHALL keep its third-party run and the added lines SHALL be first-party. Cancelling the file panel SHALL change nothing and register no Undo.
+
+#### Scenario: Image from a slash command
+- **WHEN** the owner types `/image`, presses Return, picks a file and then presses ⌘Z
+- **THEN** the embed replaced `/image`, and the Undo restores `/image` with nothing else changed
+
 ### Requirement: Choosers ask only what a component needs
 A component that needs a choice SHALL ask for it in a small chooser: a size grid for tables, a type menu for callouts (Note, Tip, Warning, Danger, Quote), a language list with Other… for code blocks, the link editor for links and note links, the file panel for images and PDFs, and the shared date picker for dates. Choosers SHALL take key, commit on Return, close on Escape or ⌘W, and return focus to the note at its caret. Cancelling a chooser SHALL insert nothing and register no Undo.
 
@@ -415,7 +429,7 @@ In Live Preview, links and note links SHALL never show their syntax, and their t
 - **THEN** the text reads `[notes](https://example.com/a)!` and the URL was never shown
 
 ### Requirement: Editing a link's text keeps one link
-In Live Preview, every edit of a link's shown text SHALL leave one valid link, as one Undo. Text entering the shown text SHALL be escaped so the link stays one link, and a line break SHALL go after the link. Backspace and forward Delete at a link's edges SHALL delete a shown character. Removing all of the shown text SHALL remove the whole link. The first edit in a note link without display text, or in an autolink, SHALL add display text and keep the target.
+In Live Preview, every edit of a link's shown text SHALL leave one valid link, as one Undo. Text entering the shown text, typed, pasted or dictated, SHALL be escaped so the link stays one link, and a line break SHALL go after the link. Backspace and forward Delete at a link's edges SHALL delete a shown character. Removing all of the shown text SHALL remove the whole link. The first edit in a note link without display text, or in an autolink, SHALL add display text and keep the target.
 
 #### Scenario: Fix a typo in a note link
 - **GIVEN** Live Preview shows `[[Roadmap]]` as "Roadmap"
@@ -478,23 +492,44 @@ In Live Preview, checkboxes, dividers, tables, callout heads (the type and fold 
 - **THEN** the first press selects the divider and the second removes its `---` line as one Undo
 
 ### Requirement: Whole-line units
-In Live Preview, a line that is wholly a unit (a divider, a code head, a collapsed closing fence, an image or file chip alone on its line) SHALL have no caret position of its own, and a click on it SHALL select the unit. Typing with a divider, image or file chip selected SHALL replace it with body text as one Undo; typing with a table, callout head or code head selected SHALL change nothing.
+In Live Preview, a line that is wholly a unit (a divider, a code head, a collapsed closing fence, an image or file chip alone on its line) SHALL have no caret position of its own, and a click on it SHALL select the unit. Typing with a divider, or an image or file chip alone on its line, selected SHALL replace it with body text as one Undo; typing with a table, callout head or code head selected SHALL change nothing.
 
 #### Scenario: Typing beside a divider
 - **GIVEN** Live Preview shows `Intro`, a blank line, a divider and `Next`, with the caret at the end of "Intro"
 - **WHEN** the owner presses Down Arrow twice and types "x"
 - **THEN** the caret passed over the divider line without stopping on it, the last line reads `xNext`, and the `---` line is unchanged
 
-### Requirement: Typing above a divider
-In Live Preview, typing that makes the line directly above a `---` divider non-blank SHALL also insert a blank line before the divider in the same Undo, so the typed line never becomes a setext heading.
+### Requirement: A note with no caret position
+In Live Preview, whenever a note has no caret position left, after it opens or after an edit, an Undo, a Redo or a Halo write, its first unit SHALL be selected.
+
+#### Scenario: Only a divider left
+- **GIVEN** Live Preview shows `Intro`, a blank line and a divider
+- **WHEN** the owner selects `Intro` and the blank line and presses Delete
+- **THEN** the text reads `---` and the divider is selected
+
+### Requirement: Text never joins a divider or a table
+In Live Preview, no edit SHALL leave a nonblank line directly above a divider written as `-` characters without spaces (`---` or longer) or, where tables draw as grids, directly above a table's header or below its last row. An insertion that would do so, typed, pasted, dictated, inserted or set by an assistive app, SHALL also insert a blank line at that boundary in the same Undo.
 
 #### Scenario: Type on the line above a divider
 - **GIVEN** Live Preview shows `Done`, a blank line, an empty line with the caret, and a divider on the line directly below it
 - **WHEN** the owner types "Next"
 - **THEN** the text reads `Done`, a blank line, `Next`, a blank line and `---`, "Next" is a paragraph, and the divider is still a rule
 
+#### Scenario: Typing below a table
+- **GIVEN** Live Preview draws a two-column table as a grid, followed by a blank line and `Notes`, and the owner pressed Escape in one of its cells
+- **WHEN** the owner types "Next"
+- **THEN** the text reads the table, a blank line, `Next` and `Notes`, the grid keeps its rows, and one Undo removes "Next" and the added blank line
+
+### Requirement: Deleting beside a divider or a table
+In Live Preview, a deletion SHALL keep the blank line that the requirement "Text never joins a divider or a table" keeps. When removing it is all a Backspace or forward Delete would do, the text SHALL be unchanged and no Undo registered, and Backspace SHALL move the caret to the end of the line before.
+
+#### Scenario: Backspace above a divider
+- **GIVEN** Live Preview shows `Done`, a blank line and a divider, with the caret on the blank line
+- **WHEN** the owner presses Backspace
+- **THEN** the note's text is unchanged, no Undo is registered, the caret is at the end of "Done", and the divider is still a rule
+
 ### Requirement: Return on a selected unit
-In Live Preview, Return SHALL never replace a unit. With a divider, image or file chip selected it SHALL open an empty line after the unit as one Undo, with a code head selected it SHALL go to the first code line, and with a callout head selected to the start of the title.
+In Live Preview, Return SHALL never replace a unit. With a divider, image or file chip selected it SHALL open an empty line after the unit as one Undo, with a code head selected it SHALL go to the first code line, adding one empty code line as one Undo when the block has none, and with a callout head selected to the start of the title.
 
 #### Scenario: Return on a selected divider
 - **GIVEN** Live Preview shows `Intro`, a blank line, a divider, a blank line and `Next`, with the divider selected
@@ -514,11 +549,19 @@ In Live Preview, when a code block, table, callout, divider, or an image or file
 - **WHEN** the owner presses Down Arrow and types "Next"
 - **THEN** the text ends with `---`, a blank line and `Next` as a paragraph, and one Undo of the added line restores the note's end
 
+### Requirement: A note that already ends with a line
+The edits of "Leaving a block at the end of a note" SHALL be made only when no caret position follows the block. A note whose text ends with a line break after the block already has an empty last line to type on and SHALL gain nothing.
+
+#### Scenario: Divider with a final line break
+- **GIVEN** Live Preview shows a note whose text is `Done`, a blank line, `---` and a line break, with the caret at the end of "Done"
+- **WHEN** the owner presses Down Arrow twice
+- **THEN** the caret is on the empty last line and the note's text is unchanged
+
 ### Requirement: Opening a line before a block that starts a note
 In Live Preview, when a note's first line is a divider, an image or file chip alone on its line, a table row, a code head or a callout head, Up Arrow on the note's first caret line and a click above the first line SHALL add an empty first line and a blank line before that block as one Undo and place the caret on the empty line.
 
 #### Scenario: Above a divider that starts the note
-- **GIVEN** Live Preview shows a note whose text is `---`, a blank line and `Plans`, with the caret before "Plans"
+- **GIVEN** Live Preview shows a note whose text is `---`, a blank line and `Plans`, with the caret on the blank line after the divider
 - **WHEN** the owner presses Up Arrow and types "Intro"
 - **THEN** the text reads `Intro`, a blank line, `---`, a blank line and `Plans`, and "Intro" is a paragraph above the rule
 
@@ -676,11 +719,19 @@ In Live Preview, a selected file chip SHALL open with Format › Image › Open 
 - **THEN** the PDF opens in Halo's PDF sheet and the note's text is unchanged
 
 ### Requirement: Components are reachable by keyboard and VoiceOver
-Every control drawn in a note and every chooser SHALL be an accessibility element with a name, a value where it has one, and its actions, and every action SHALL also be available from the menu bar, so the keyboard alone reaches all of them. VoiceOver SHALL read table cells by row and header and open a cell's editor with its press action, checkboxes with their state, images by alt text, callout and code heads by type and language, and the size grid's choice as columns by rows.
+Every control drawn in a note and every chooser SHALL be an accessibility element with a name, a value where it has one, and its actions, and every action SHALL also be available from the menu bar, so the keyboard alone reaches all of them. VoiceOver SHALL read the size grid's choice as columns by rows.
 
 #### Scenario: Keyboard only
 - **WHEN** the owner adds a table, fills two cells, adds a column, changes a callout's type and sets a code language using only the keyboard, then reopens the note and changes a cell of the existing table
 - **THEN** each succeeds through chords, arrow keys, Tab and the Insert and Format menus
+
+### Requirement: VoiceOver in Live Preview
+In Live Preview, VoiceOver SHALL read checkboxes with their state, dividers as separators named "Divider", images by alt text, callout and code heads by type and language, and table cells by row and header, and a cell's press action SHALL open the cell editor on it.
+
+#### Scenario: Divider for VoiceOver
+- **GIVEN** VoiceOver is on and Live Preview shows `Intro`, a blank line, a divider and `Next`
+- **WHEN** the VoiceOver cursor moves from "Intro" to the next element
+- **THEN** VoiceOver reads "Divider" as a separator, not the `---` characters, and the note's text is unchanged
 
 #### Scenario: VoiceOver edits an existing cell
 - **GIVEN** VoiceOver is on and its cursor is on a cell of a table in a reopened note
