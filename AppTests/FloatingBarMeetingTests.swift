@@ -135,6 +135,60 @@ import Testing
         #expect(Self.choice(.idle, hide: .hiddenWhilePresenting) == .dictation)
     }
 
+    // MARK: The notch as the meeting's surface (add-notch-meetings D6)
+
+    /// What the bar shows for an open meeting while the renderer's environment is `env`: nothing when the screen is
+    /// unavailable, otherwise the choice with the renderer's `meetingOnNotch`.
+    private static func barShows(
+        _ activity: MeetingActivity, env: NotchEnvironment, notice: MeetingNotice? = nil
+    ) -> Choice? {
+        guard env.bar != .screenUnavailable else { return nil }
+        return Choice.make(
+            dictationIdle: true, activity: activity, elapsedMilliseconds: 0, level: -24, notice: notice,
+            hideState: env.hide, onNotch: env.meetingOnNotch)
+    }
+
+    @Test(arguments: [
+        (CaptureHideState.shown, false), (.hiddenForOneHour, false), (.hiddenUntilNextLaunch, false),
+        (.hiddenWhilePresenting, false), (.shown, true),
+    ])
+    func theNotchIsTheSurfaceTheBarStaysOut(hide: CaptureHideState, locked: Bool) {
+        for statusItemHidden in [false, true] {
+            let env = NotchEnvironment(
+                surface: .island, hide: hide, locked: locked, statusItemHidden: statusItemHidden, capturing: false)
+            for activity in [MeetingActivity.recording("m1"), .paused("m1")] {
+                let shown = Self.barShows(activity, env: env)
+                if case .meeting? = shown { Issue.record("the bar drew the meeting: \(hide) locked=\(locked)") }
+            }
+        }
+    }
+
+    @Test func theBarKeepsTheMeetingWhenItIsTheSurface() {
+        let env = NotchEnvironment(
+            surface: .floatingBar, hide: .shown, locked: false, statusItemHidden: false, capturing: false)
+        #expect(!env.meetingOnNotch)
+        #expect(Self.barShows(.recording("m1"), env: env) == .meeting(.recording(elapsed: 0, level: -24)))
+        let hidden = NotchEnvironment(
+            surface: .floatingBar, hide: .hiddenForOneHour, locked: false, statusItemHidden: false, capturing: false)
+        #expect(Self.barShows(.paused("m1"), env: hidden) == .meeting(.paused(elapsed: 0)))
+    }
+
+    /// Slice 3 moves the offer to a toast and removes this test.
+    @Test func theNotchIsTheSurfaceTheCallOfferStillShowsOnTheBar() {
+        let offer = MeetingNotice.offer(appName: "Zoom")
+        for hide in [CaptureHideState.shown, .hiddenForOneHour] {
+            let env = NotchEnvironment(
+                surface: .island, hide: hide, locked: false, statusItemHidden: false, capturing: false)
+            #expect(env.meetingOnNotch)
+            #expect(Self.barShows(.idle, env: env, notice: offer) == .notice(offer))
+            #expect(Self.barShows(.recording("m1"), env: env, notice: offer) == .notice(offer))
+        }
+        #expect(
+            Choice.make(
+                dictationIdle: true, activity: .idle, elapsedMilliseconds: 0, level: -24, notice: nil,
+                hideState: .shown, onNotch: true) == .dictation)
+    }
+
     // MARK: Offer timing and visibility
 
     @Test func anOfferDuringADictationShowsAfterItSettles() async throws {

@@ -1,0 +1,479 @@
+#if DEBUG
+    import AppKit
+    import HaloCore
+    import HaloPlatform
+    @_spi(NotchDiagnostics) import HaloUI
+    import Testing
+
+    @testable import Halo
+
+    /// A meeting at the notch (add-notch-meetings D1 to D7, D15): the full form for 10 s after each boundary, then the
+    /// settled dot; one surface with the bar; the dot takes no pointer and costs nothing at rest, while the housing
+    /// sensor stays on to open the dial. The renderer runs over the canvas fake on a clock the test moves.
+    @MainActor @Suite(.serialized) struct NotchMeetingTests {
+        @MainActor final class Clock {
+            var now: TimeInterval = 100
+        }
+
+        private static let recording = MeetingPresence(phase: .recording, elapsedSeconds: 0)
+
+        private static func rig(_ clock: Clock, gaps: MenuBarGaps? = nil) -> NotchRig {
+            NotchRig(gaps: gaps, clock: { clock.now })
+        }
+
+        /// The 10 s full form ran out: the renderer's clock reaches the deadline and its task fires.
+        private static func settle(_ rig: NotchRig, _ clock: Clock) {
+            clock.now += IslandHost.meetingFullSeconds
+            rig.host.meetingSettleDue()
+        }
+
+        private static func dictate(_ rig: NotchRig, session: UUID = UUID()) {
+            rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+            rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
+        }
+
+        // MARK: The full form and the dot (D1, D2)
+
+        @Test func aStartShowsTheFullFormThenTheDotAfterTenSeconds() throws {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(Self.recording)
+            #expect(rig.host.committed == .meeting)
+            let full = try #require(rig.host.committedContent)
+            guard case .live(let mark)? = full.leading, case .meeting = mark.kind else {
+                Issue.record("the full form has no meeting mark")
+                return
+            }
+            #expect(full.trailing == .text("0:00:00"))
+            #expect(full.meetingDot == .recording)
+            #expect(rig.bar.meetingOnNotch == true)
+
+            // Before the deadline (a wake from sleep fires early) the form holds.
+            clock.now += 9
+            rig.host.meetingSettleDue()
+            #expect(rig.host.committed == .meeting)
+            clock.now += 1
+            rig.host.meetingSettleDue()
+            #expect(rig.host.committed == .meetingSettled)
+            let settled = try #require(rig.host.committedContent)
+            #expect(settled.leading == nil)
+            #expect(settled.trailing == nil)
+            #expect(settled.meetingDot == .recording)
+        }
+
+        @Test func pauseAndResumeShowTheFullFormAgain() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(Self.recording)
+            Self.settle(rig, clock)
+            #expect(rig.host.committed == .meetingSettled)
+
+            rig.host.setMeeting(MeetingPresence(phase: .paused, elapsedSeconds: 12))
+            #expect(rig.host.committed == .meeting)
+            #expect(rig.host.committedContent?.meetingDot == .paused)
+            Self.settle(rig, clock)
+            #expect(rig.host.committed == .meetingSettled)
+            #expect(rig.host.committedContent?.meetingDot == .paused)
+
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 12))
+            #expect(rig.host.committed == .meeting)
+            #expect(rig.host.committedContent?.meetingDot == .recording)
+        }
+
+        @Test func noSettleWhileTheStatusItemIsHidden() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setStatusItemHidden(true)
+            rig.host.setMeeting(Self.recording)
+            Self.settle(rig, clock)
+            #expect(rig.host.committed == .meeting, "the notch is the only place that says a meeting records")
+            rig.host.setStatusItemHidden(false)
+            #expect(rig.host.committed == .meetingSettled)
+        }
+
+        @Test func noSettleWhileThePointerHoldsTheNotch() throws {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(Self.recording)
+            // Reach the housing a little before the deadline and stay until Aware commits.
+            clock.now += 9.95
+            rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+            rig.host.reachedSensor()
+            for _ in 1...6 {
+                clock.now += 0.01
+                rig.host.pointer(.moved, rig.pointer.provider())
+                rig.host.hoverTick(at: clock.now)
+            }
+            try #require(clock.now >= 100 + IslandHost.meetingFullSeconds)
+            try #require(rig.host.committed == .meeting)
+            rig.host.meetingSettleDue()
+            #expect(rig.host.committed == .meeting, "Aware holds the full form past its 10 s")
+            #expect(rig.host.committedContent?.trailing != nil)
+        }
+
+        @Test func aStopRetractsToRest() async throws {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(Self.recording)
+            rig.host.setMeeting(MeetingPresence())
+            #expect(rig.host.committed == nil)
+            #expect(rig.host.restCost.scheduledTimers <= 1, "only the retract's settle may remain")
+            try await waitUntil(timeout: waitLimit(.seconds(2))) { rig.host.restCost.scheduledTimers == 0 }
+            #expect(rig.canvas.sensorActive)
+            // A stop while settled retracts the dot too.
+            rig.host.setMeeting(Self.recording)
+            Self.settle(rig, clock)
+            rig.host.setMeeting(MeetingPresence())
+            #expect(rig.host.committed == nil)
+            #expect(rig.canvas.commits.last?.content.meetingDot == nil)
+        }
+
+        @Test func processingAfterStopIsClosed() {
+            #expect(IslandLiveLink.phase(.processing("m1")) == nil)
+            #expect(IslandLiveLink.phase(.idle) == nil)
+            #expect(IslandLiveLink.phase(.recording("m1")) == .recording)
+            #expect(IslandLiveLink.phase(.paused("m1")) == .paused)
+        }
+
+        // MARK: Dictation inside a meeting (D1)
+
+        @Test func aDictationShowsTheMeetingWingsOnItsFirstFrameAndReturnsToTheDot() async throws {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(Self.recording)
+            Self.settle(rig, clock)
+            let before = rig.canvas.commits.count
+            rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+            let first = try #require(rig.canvas.commits.dropFirst(before).first)
+            #expect(first.content.shape == .meetingCapture(hovered: false))
+            #expect(first.content.meetingDot == .recording)
+            guard case .live? = first.content.leading else {
+                Issue.record("the dictation's mark is missing")
+                return
+            }
+
+            let session = UUID()
+            rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
+            #expect(rig.host.committed == .meetingCapture(hovered: false))
+            #expect(rig.host.committedContent?.accessibilityValue != "Recording meeting")
+            rig.update { $0.state = .finalizing(sessionID: session) }
+            rig.update { $0.state = .inserted(.verified, appName: "Notes") }
+            try await waitUntil(timeout: waitLimit(.seconds(3))) { rig.host.capture == .rest }
+            rig.update { $0.state = .idle }
+            #expect(rig.host.committed == .meetingSettled)
+            #expect(rig.host.committedContent?.meetingDot == .recording)
+        }
+
+        // MARK: Hidden, presenting and locked (D6)
+
+        @Test func hiddenForAnHourShowsTheDotWithTheSensorOff() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.update { $0.hide = .hiddenForOneHour }
+            rig.host.setMeeting(Self.recording)
+            #expect(rig.host.committed == .meetingSettled, "a hidden Halo shows no full form")
+            #expect(!rig.canvas.sensorActive)
+            #expect(rig.host.hitTester?.monitorsInstalled != true)
+            #expect(rig.bar.meetingOnNotch == true)
+        }
+
+        @Test func hiddenForAnHourWithTheStatusItemHiddenShowsTheFullFormWithTheSensorOff() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setStatusItemHidden(true)
+            rig.update { $0.hide = .hiddenUntilNextLaunch }
+            rig.host.setMeeting(Self.recording)
+            Self.settle(rig, clock)
+            #expect(rig.host.committed == .meeting)
+            #expect(!rig.canvas.sensorActive)
+            #expect(rig.host.hitTester?.monitorsInstalled != true, "a hidden Halo's meeting opens nothing")
+        }
+
+        @Test(arguments: ["presenting", "locked"])
+        func presentingAndLockedShowNothing(_ edge: String) {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(Self.recording)
+            if edge == "presenting" {
+                rig.update { $0.hide = .hiddenWhilePresenting }
+            } else {
+                rig.host.setScreenSuppressed(true)
+            }
+            #expect(rig.host.committed == nil)
+            #expect(!rig.canvas.isShown)
+            #expect(rig.bar.meetingOnNotch == false)
+            // Ticks and the deadline draw nothing either.
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 5))
+            Self.settle(rig, clock)
+            #expect(rig.host.committed == nil)
+            #expect(!rig.canvas.isShown)
+
+            // Back: the settled dot, since the full form's 10 s ran out meanwhile.
+            if edge == "presenting" {
+                rig.update { $0.hide = .shown }
+            } else {
+                rig.host.setScreenSuppressed(false)
+            }
+            #expect(rig.host.committed == .meetingSettled)
+            #expect(rig.bar.meetingOnNotch == true)
+        }
+
+        @Test func unhidingTheSameShapeInstallsItsPointerAgain() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setStatusItemHidden(true)
+            rig.host.setMeeting(Self.recording)
+            #expect(rig.host.hitTester?.monitorsInstalled == true)
+            rig.update { $0.hide = .hiddenForOneHour }
+            #expect(rig.host.committed == .meeting)
+            #expect(rig.host.hitTester?.monitorsInstalled != true)
+            rig.update { $0.hide = .shown }
+            #expect(rig.host.committed == .meeting)
+            #expect(rig.host.hitTester?.monitorsInstalled == true)
+        }
+
+        // MARK: The settled dot at rest (D3)
+
+        @Test func theSettledDotCostsNothingAndTakesNoClick() async throws {
+            let clock = Clock()
+            let gaps = MenuBarGaps(reader: { [] })
+            defer { gaps.setPeriodic(false) }
+            let rig = Self.rig(clock, gaps: gaps)
+            rig.host.setMeeting(Self.recording)
+            #expect(gaps.hasPeriodicTimer, "the full form's wings keep the gaps fresh")
+            Self.settle(rig, clock)
+            #expect(rig.host.committed == .meetingSettled)
+            try await waitUntil(timeout: waitLimit(.seconds(2))) { rig.host.restCost.scheduledTimers == 0 }
+            let cost = rig.host.restCost
+            #expect(cost.eventMonitors == 0)
+            #expect(!cost.displayLinkRunning)
+            #expect(!gaps.hasPeriodicTimer)
+            #expect(rig.canvas.ignoresMouseEvents)
+            #expect(rig.canvas.sensorActive)
+
+            // A click on the dot's wing reaches no monitor: nothing opens.
+            let dot = try #require(rig.host.committedContent?.meetingDotFrame)
+            rig.pointer.send(.leftDown, to: rig.global(x: dot.midX, y: dot.midY))
+            await NotchRig.turn()
+            #expect(rig.host.committed == .meetingSettled)
+        }
+
+        @Test(arguments: [false, true])
+        func theSensorStaysOnAfterSettlingAndAClickOpensTheDial(afterDial: Bool) async throws {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(Self.recording)
+            Self.settle(rig, clock)
+            if afterDial {
+                rig.host.showControls()
+                #expect(rig.host.committed == .capturingDial)
+                rig.host.dialKey(.close)
+                // The compact fade commits the shape first and its content when the body has faded.
+                try await waitUntil(timeout: waitLimit(.seconds(2))) {
+                    rig.host.committed == .meetingSettled && rig.host.committedContent != nil
+                }
+            }
+            #expect(rig.canvas.sensorActive)
+            // The same snapshot again, then an app switch: both renders return early and must keep the sensor.
+            rig.update { _ in }
+            #expect(rig.canvas.sensorActive)
+            rig.update { $0.frontmostApp = "Xcode" }
+            #expect(rig.canvas.sensorActive)
+
+            let housing = rig.global(x: 0, y: rig.metrics.h / 2)
+            rig.pointer.location = housing
+            rig.host.pointer(.leftDown, NotchPointer(location: housing, buttons: 1))
+            #expect(rig.host.committed == .capturingDial)
+            let open = try #require(rig.host.committedContent)
+            #expect(open.meetingDot == .recording)
+            #expect(open.trailing == .text("0:00:00"))
+        }
+
+        // MARK: VoiceOver (D15)
+
+        @Test func theVoiceOverValueChangesAtTheNextWholeMinuteAndNotBetween() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 59))
+            Self.settle(rig, clock)
+            #expect(rig.host.committedContent?.accessibilityValue == "Recording meeting")
+            var commits = rig.canvas.commits.count
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 60))
+            #expect(rig.host.committedContent?.accessibilityValue == "Recording meeting, 1 minute")
+            #expect(rig.canvas.commits.count == commits + 1)
+            commits = rig.canvas.commits.count
+            for second in 61..<120 {
+                rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: second))
+            }
+            #expect(rig.canvas.commits.count == commits, "the settled dot draws no timer, so no second redraws it")
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 120))
+            #expect(rig.host.committedContent?.accessibilityValue == "Recording meeting, 2 minutes")
+            rig.host.setMeeting(MeetingPresence(phase: .paused, elapsedSeconds: 121))
+            #expect(rig.host.committedContent?.accessibilityValue == "Meeting paused")
+        }
+
+        @Test func theFullFormRedrawsItsTimerEachSecond() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 3))
+            #expect(rig.host.committedContent?.trailing == .text("0:00:03"))
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 4))
+            #expect(rig.host.committedContent?.trailing == .text("0:00:04"))
+            #expect(rig.host.committed == .meeting)
+        }
+
+        // MARK: Attack cases
+
+        @Test func repeatedAndOutOfOrderFactsKeepOneSettleTimer() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            for _ in 0..<20 {
+                rig.host.setMeeting(Self.recording)
+                rig.host.setMeeting(MeetingPresence(phase: .paused, elapsedSeconds: 0))
+            }
+            // A start, pause, resume burst keeps at most one settle task.
+            #expect(rig.host.restCost.scheduledTimers <= 2)
+            // A negative or huge time never breaks the form.
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: -5))
+            #expect(rig.host.committedContent?.trailing == .text("0:00:00"))
+            rig.host.setMeeting(MeetingPresence(phase: .recording, elapsedSeconds: 100 * 3_600))
+            #expect(rig.host.committed == .meeting)
+            // A deadline that fires after a stop does nothing.
+            rig.host.setMeeting(MeetingPresence())
+            Self.settle(rig, clock)
+            #expect(rig.host.committed == nil)
+        }
+
+        @Test func aMeetingWhileTheDialIsOpenKeepsTheDial() {
+            let clock = Clock()
+            let rig = Self.rig(clock)
+            rig.host.showControls()
+            let opened = rig.host.committed
+            rig.host.setMeeting(Self.recording)
+            #expect(rig.host.committed == .capturingDial || rig.host.committed == opened)
+            #expect(rig.host.committedContent?.meetingDot == .recording)
+        }
+
+        // MARK: The live link (D4, D7)
+
+        /// A link over a dictation that never runs: only the meeting side is exercised, and the link is never started,
+        /// so it reads no screen, window or full-screen fact.
+        private static func link() -> IslandLiveLink {
+            let defaults = NotchRig.scratchDefaults()
+            let board = NSPasteboard.withUniqueName()
+            let clock = SystemInsertionClock()
+            let ax = LiveAccessibilityClient()
+            let inserter = TextInserter(
+                accessibility: ax, pasteboard: PasteboardWriter(pasteboard: board, sourceBundleID: "halo.test"),
+                snapshotter: ClipboardSnapshotter(name: board.name),
+                poster: KeyPoster(flags: { [] }, post: { _, _ in Issue.record("Posted a key") }),
+                clock: clock, scope: { .full }, trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false })
+            let cleanup = CleanupSettings(defaults: defaults)
+            cleanup.enabled = false
+            let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+            let dictation = DictationController(
+                .init(
+                    source: FixtureKeySource(), hotkeys: { _ in G0NoHotkeys() }, shortcuts: .fixed(),
+                    settings: settings, capture: FixtureCapture(), microphoneAccess: { .granted },
+                    inputs: { .init(defaultInput: nil, devices: [], lidClosed: false) },
+                    transcriber: DictationTranscriber(
+                        prewarm: { _, _ in }, begin: { _ in .ultra }, append: { _, _ in },
+                        finish: { _ in throw CancellationError() }, cancel: { _ in }),
+                    cleaner: .passThrough, cleanupSettings: cleanup, lowPower: { false }, inserter: inserter,
+                    accessibility: ax, scope: { .full }, trusted: { _ in true }, frontmost: { nil },
+                    isActive: { false }, voiceOverRunning: { false }, announcer: .silent(clock: clock), clock: clock,
+                    history: .none, personalization: PersonalizationSettings(defaults: defaults),
+                    commonWords: SpellCheckerCommonWords()))
+            var noticeDeps = NoticeCenter.Dependencies()
+            noticeDeps.defaults = defaults
+            noticeDeps.announce = { _ in }
+            noticeDeps.idleSeconds = { 0 }
+            let notices = NoticeCenter(noticeDeps)
+            let bar = FloatingBarController(dictation: dictation, notices: notices)
+            return IslandLiveLink(
+                .init(
+                    controller: dictation, settings: settings, bar: bar, status: nil, speech: { nil },
+                    keepsDictations: { false }, shortcuts: .fixed(), perform: { _ in false }, notices: notices,
+                    silenceClock: clock, microphoneAllowed: { true }))
+        }
+
+        @Test func aPhaseChangeChoosesTheSurfaceAndTicksDoNot() async throws {
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            let link = Self.link()
+            link.attach(meetings: rig.coordinator)
+            #expect(link.pushCount == 0, "attaching with no meeting open chooses nothing")
+            #expect(link.host.meeting.phase == nil)
+
+            await rig.coordinator.toggle()
+            let id = try #require(rig.coordinator.currentMeetingID)
+            try #require(await eventually { link.host.meeting.phase == .recording })
+            let afterStart = link.pushCount
+            #expect(afterStart >= 1, "a start is a boundary: the surface is chosen")
+
+            await rig.tick(10)
+            try #require(await eventually { link.host.meeting.elapsedSeconds >= 10 })
+            #expect(link.pushCount == afterStart, "ten ticks reach the renderer without running push()")
+
+            await rig.coordinator.pause()
+            #expect(await eventually { link.host.meeting.phase == .paused })
+            #expect(link.pushCount > afterStart, "a pause is a boundary")
+            await rig.coordinator.stop(reason: .owner)
+            #expect(await eventually { link.host.meeting.phase == nil })
+            #expect(rig.coordinator.activity != .recording(id))
+            try #require(await rig.until { rig.coordinator.activity == .idle && rig.coordinator.postPass.isIdle })
+        }
+
+        // MARK: The live mark's meter (task 1.6)
+
+        @Test func theMeetingMarkMetersOnlyWhileRecordingInTheFullForm() {
+            NotchWingMark.withSystemReduceMotionOverride(false) {
+                weak var hostRef: IslandHost?
+                let activity = NotchMeterActivity { hostRef?.meetingMeterOpen == true }
+                let canvas = LiveNotchCanvas(
+                    metrics: .thisMac, level: { -20 }, actions: NotchContentActions(), meterActivity: activity,
+                    sensor: { _ in })
+                defer {
+                    canvas.orderOut()
+                    canvas.sensorActive = false
+                    canvas.approachActive = false
+                }
+                let clock = Clock()
+                var notices = NoticeCenter.Dependencies()
+                notices.defaults = NotchRig.scratchDefaults()
+                notices.announce = { _ in }
+                notices.idleSeconds = { 0 }
+                var deps = IslandHost.Dependencies(
+                    makeCanvas: { _, _ in canvas }, notices: NoticeCenter(notices))
+                deps.clock = { clock.now }
+                deps.popUpMenuOnScreen = { false }
+                let host = IslandHost(deps)
+                hostRef = host
+                var snapshot = IslandHost.Snapshot()
+                snapshot.surface = .island
+                snapshot.metrics = .thisMac
+                snapshot.reduceMotion = false
+                host.update(snapshot)
+                let view = canvas.panel.content.host
+
+                host.setMeeting(Self.recording)
+                view.layoutSubtreeIfNeeded()
+                #expect(host.meetingMeterOpen)
+                #expect(NotchWingMark.hasRunningDisplayLink(in: view))
+
+                clock.now += IslandHost.meetingFullSeconds
+                host.meetingSettleDue()
+                view.layoutSubtreeIfNeeded()
+                #expect(!host.meetingMeterOpen)
+                #expect(!NotchWingMark.hasRunningDisplayLink(in: view))
+
+                host.setMeeting(MeetingPresence(phase: .paused, elapsedSeconds: 1))
+                view.layoutSubtreeIfNeeded()
+                activity.wake()
+                #expect(host.committed == .meeting)
+                #expect(!host.meetingMeterOpen)
+                #expect(!NotchWingMark.hasRunningDisplayLink(in: view))
+            }
+        }
+    }
+#endif
