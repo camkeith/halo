@@ -68,6 +68,7 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Exists:** calendar links, learned spellings that follow their dictations, the insert picker and one-note export (`openspec/changes/add-small-requests`)
 - **Exists:** macOS 27.3 and Xcode 27.3 support (`openspec/changes/support-macos-27-3`)
 - **Partly exists:** tools for Ask: the contract, the call reader and the limits of a run; Ask offers no tool yet (`openspec/changes/add-agent-tools`)
+- **Partly exists:** always-on's state, cutter, consent text, the standing capture role, the recorder and the pause sources; store, capture and speech only, the store and the speech session are not built, and nothing can start it (`openspec/changes/add-always-on`)
 - **Everything else is planned**, in the order listed in the synthesis, section 10.
 
 ## 3. Decided architecture
@@ -166,7 +167,7 @@ Dependency rules (enforced by `make lint` where noted):
 - Release entitlements never disable library validation (lint guard 4).
 - The store edition (`HALO_APP_STORE`): code that must not be linked there sits behind `#if HALO_APP_STORE`; every other difference reads `HaloEdition.isAppStore` (`HaloCore`). A project setting does not reach local packages, so build it only through the Makefile's `store-*` targets. `Scripts/store-check.sh` fails on any Accessibility symbol or name, and lint guard 10 allows the one session-wide event post in `KeyPoster.swift` only under that condition. New copy that mentions typing into fields, reading the screen or Accessibility needs a store wording and a case in the `StoreEdition*` tests. Both editions may carry one bundle id, so every login keychain service name goes through `HaloEdition.keychainService` (lint guard 21, `keychainNames`). An undocumented key or notification name stays behind `#if !HALO_APP_STORE` and joins the list in `store-check.sh`.
 - Only `Packages/HaloPlatform/Sources/HaloPlatform/Meeting/SystemAudioTap.swift` calls `AudioHardwareCreateProcessTap(` or `AudioHardwareCreateAggregateDevice(`, comments included (lint guard 17, `tapConfinement`).
-- The meeting sources stay offline (lint guard 18, `meetingOffline`): no `URLSession`, `import Network`, `NWConnection` or `ModelHub` in `HaloPlatform/Meeting/`, `App/Meetings/`, `HaloSpeechEngine/Meeting*.swift`, `VoiceGate.swift` or `EchoRemoval.swift`, and nothing in `Packages/HaloML/Sources` calls `VadManager()`, `VadManager(config:modelDirectory:)` or `DownloadUtils` (FluidAudio loaders that can download).
+- The meeting sources stay offline (lint guard 18, `meetingOffline`): no `URLSession`, `import Network`, `NWConnection` or `ModelHub` in `HaloPlatform/Meeting/`, `HaloPlatform/AlwaysOn/`, `App/Meetings/`, `HaloSpeechEngine/Meeting*.swift`, `VoiceGate.swift` or `EchoRemoval.swift`, and nothing in `Packages/HaloML/Sources` calls `VadManager()`, `VadManager(config:modelDirectory:)` or `DownloadUtils` (FluidAudio loaders that can download).
 - Each package has its own `Packages/<name>/CLAUDE.md` with its public types, rules and build commands (required by `make docs-check`; see section 10).
 
 ## 5. Build, test and check

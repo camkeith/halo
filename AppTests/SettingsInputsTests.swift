@@ -457,7 +457,7 @@ import Testing
             output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: defaults)
         await AppDelegate.resetSettings(
             dictation: settings, cleanup: cleanup, personalization: PersonalizationSettings(defaults: defaults),
-            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, player: player, shortcuts: {})
+            history: history, player: player, shortcuts: {})
         // add-transcript-player D2: the remembered speeds too.
         #expect(defaults.object(forKey: PlaybackKind.dictation.speedDefaultsKey) == nil)
 
@@ -488,8 +488,7 @@ import Testing
         await AppDelegate.resetSettings(
             dictation: DictationSettings(defaults: defaults, globe: { .doNothing }),
             cleanup: CleanupSettings(defaults: defaults), personalization: PersonalizationSettings(defaults: defaults),
-            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, player: nil,
-            shortcuts: { calls.shortcuts += 1 })
+            history: history, player: nil, shortcuts: { calls.shortcuts += 1 })
         #expect(calls.shortcuts == 1)
     }
 
@@ -529,7 +528,7 @@ import Testing
         model.store = counts
         await AppDelegate.resetSettings(
             dictation: dictation, cleanup: CleanupSettings(defaults: defaults), personalization: personalization,
-            alwaysOn: alwaysOn, history: model, player: nil, shortcuts: {})
+            history: model, player: nil, shortcuts: {})
         #expect(model.state.confirmation == nil)
         // add-personalization D16: both learning switches come back on; the dictionary is library data and stays.
         #expect(personalization.learn)
@@ -539,7 +538,9 @@ import Testing
         #expect(history.keep == .thirtyDays)
         #expect(history.audio == .sevenDays)
         #expect(history.showFineness)
-        #expect(alwaysOn.audioRetention == .oneDay)
+        // add-always-on D4: Reset Settings never changes Always-on, since a reset could lengthen what it keeps.
+        #expect(alwaysOn.audioRetention == .sevenDays)
+        #expect(AlwaysOnSettings(defaults: defaults).audioRetention == .sevenDays)
         let stored = DictationHistorySettings(defaults: defaults)
         #expect(stored.keep == .thirtyDays)
         #expect(stored.audio == .sevenDays)
