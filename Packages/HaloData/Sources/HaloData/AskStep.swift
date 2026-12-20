@@ -190,13 +190,16 @@ public struct AskChangeRecord: Equatable, Sendable, Identifiable {
     public let after: String?
     /// The owner changed the note after the step: an Undo keeps their edits.
     public let editedSince: Bool
+    /// Forget kept a version of the step out of Ask (`note_version.kept_from_ask`): `before` and `after` are nil, and
+    /// the card says the change was forgotten instead of showing its words (add-agent-tools D14).
+    public let forgotten: Bool
 
     public var id: String { step.id }
 
     /// For the App's tests and fixtures; the store builds cards itself.
     public init(
         step: AskStepRecord, title: String?, folder: String?, isTrashed: Bool, before: String?, after: String?,
-        editedSince: Bool
+        editedSince: Bool, forgotten: Bool = false
     ) {
         self.step = step
         self.title = title
@@ -205,6 +208,7 @@ public struct AskChangeRecord: Equatable, Sendable, Identifiable {
         self.before = before
         self.after = after
         self.editedSince = editedSince
+        self.forgotten = forgotten
     }
 }
 
@@ -232,6 +236,16 @@ enum AskSteps {
         func body(_ version: String?) -> String? {
             version.flatMap { try? SectionManifest.body(db, versionID: $0) }
         }
+        // A version Forget kept out of Ask is not Ask's to show again, in the card's Changes either.
+        let versions = fields.flatMap { row -> [String?] in [row["before_version_id"], row["after_version_id"]] }
+            .compactMap { $0 }
+        let forgotten =
+            try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS(SELECT 1 FROM note_version
+                      WHERE id IN (SELECT value FROM json_each(?)) AND kept_from_ask = 1)
+                    """, arguments: [try MemoryEraser.list(versions)]) ?? false
         let before: String?
         if let first = fields.first {
             let version: String? = first["before_version_id"]
@@ -253,8 +267,9 @@ enum AskSteps {
                     """, arguments: [last, noteID]) ?? false
         return AskChangeRecord(
             step: step, title: note.map { ($0["title"] as String?) ?? "" }, folder: note?["folder"],
-            isTrashed: note?["trashed"] ?? false, before: before,
-            after: body(fields.last?["after_version_id"]), editedSince: editedSince)
+            isTrashed: note?["trashed"] ?? false, before: forgotten ? nil : before,
+            after: forgotten ? nil : body(fields.last?["after_version_id"]), editedSince: editedSince,
+            forgotten: forgotten)
     }
 
     static let columns = """
@@ -323,6 +338,10 @@ enum AskSteps {
     /// none leaves the step as it was. A step that a trigger of the write declined makes the whole write fail, and so
     /// does a note set that the write of Halo's step recorded as the owner's: its text would keep first-party labels.
     /// The step's item comes only from sets of its own turn.
+    ///
+    /// What keeps other writes out is the one transaction: `open`, the write and `close` run inside one `write`, so
+    /// every set after `mark.before` is this write's own; another task's write (the owner's typing) commits before or
+    /// after it. The `turn_id` filter below only restates that, since the loop above marks every such set.
     static func close(_ db: Database, _ mark: Mark) throws {
         let sets = try Row.fetchAll(
             db, sql: "SELECT id, created_at, author FROM change_set WHERE seq > ? ORDER BY seq",

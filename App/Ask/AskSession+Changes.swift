@@ -153,7 +153,7 @@ extension AskViewInputs {
         return AskChangeCard(
             id: step.id, kind: kind, sentence: sentence, difference: difference(record), state: state,
             canOpen: canOpen && record.title != nil && !record.isTrashed, canUndo: step.undoState == .available,
-            isBusy: isBusy, problem: problem)
+            isBusy: isBusy, problem: problem, forgotten: record.forgotten)
     }
 
     /// The lines that the step changed. A created note's text is all added.

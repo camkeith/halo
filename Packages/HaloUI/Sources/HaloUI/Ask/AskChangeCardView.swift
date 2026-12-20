@@ -54,10 +54,15 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
     public var isBusy: Bool
     /// Why the last action did not work, such as "Couldn't undo. Try again."
     public var problem: String?
+    /// Forget kept the changed text out of Ask: the card says so in place of its Changes.
+    public var forgotten: Bool
+
+    /// The line in place of Changes after Forget.
+    public static let forgottenText = "The changed words were forgotten."
 
     public init(
         id: String, kind: Kind, sentence: String, difference: [DiffLine] = [], state: State, canOpen: Bool,
-        canUndo: Bool, isBusy: Bool = false, problem: String? = nil
+        canUndo: Bool, isBusy: Bool = false, problem: String? = nil, forgotten: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -68,6 +73,7 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
         self.canUndo = canUndo
         self.isBusy = isBusy
         self.problem = problem
+        self.forgotten = forgotten
     }
 
     /// The line under the sentence.
@@ -94,7 +100,8 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
     /// What VoiceOver reads for the card as one group; its buttons follow.
     public var accessibilityLabel: String {
         // A part that already ends a sentence gets no second period.
-        ([sentence] + [status, problem].compactMap { $0 }).reduce("") { spoken, part in
+        ([sentence] + [status, problem, forgotten ? Self.forgottenText : nil].compactMap { $0 }).reduce("") {
+            spoken, part in
             guard !spoken.isEmpty else { return part }
             return spoken + (spoken.hasSuffix(".") || spoken.hasSuffix("…") ? " " : ". ") + part
         }
@@ -149,7 +156,10 @@ public struct AskChangeCardView: View {
                 Text(problem).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !card.difference.isEmpty {
+            if card.forgotten {
+                Text(AskChangeCard.forgottenText).font(.system(size: 12))
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            } else if !card.difference.isEmpty {
                 DisclosureGroup("Changes", isExpanded: $showsDifference) { difference }
                     .disclosureGroupStyle(
                         HaloDisclosureStyle(ink: HaloTokens.Color.ink2, reduceMotion: appearance.reduceMotion)

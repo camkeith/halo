@@ -7,6 +7,26 @@ import Testing
 
 /// The step of one tool call and the change it makes commit together or not at all (add-agent-tools D7, D8).
 @Suite struct AskStepTests {
+    /// A version Forget kept out of Ask (`kept_from_ask`) is not shown again in the card's Changes (D14).
+    @Test func aCardOfAForgottenVersionShowsNoWords() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "add_to_note")
+            try await store.beginStep(step, itemKind: "note", itemID: note, at: askEpoch)
+            try await LocalStore.recordingStep(step) { _ = try await add(store, "Secret two", to: note) }
+            _ = try await store.endStep(id: step.id)
+            let shown = try #require(try await store.askChanges(replyID: reply).first)
+            #expect(shown.after?.contains("Secret two") == true && !shown.forgotten)
+            let version = try await store.noteVersionID(id: note)
+            try await store.write { db in
+                try db.execute(sql: "UPDATE note_version SET kept_from_ask = 1 WHERE id = ?", arguments: [version])
+            }
+            let card = try #require(try await store.askChanges(replyID: reply).first)
+            #expect(card.forgotten && card.before == nil && card.after == nil)
+        }
+    }
+
     @Test func aChangeAndItsStepCommitTogether() async throws {
         try await withAskStore { store, _ in
             let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)

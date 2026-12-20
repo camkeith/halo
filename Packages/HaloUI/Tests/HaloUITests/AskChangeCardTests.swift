@@ -40,6 +40,23 @@ import Testing
         #expect(card(.waiting, canOpen: false, canUndo: false).actions == [.doIt, .notNow])
     }
 
+    /// After Forget the card says its words were forgotten and offers no Changes.
+    @Test func aForgottenChangeShowsNoChanges() throws {
+        var forgotten = card(.done, difference: [DiffLine(.added, "Secret")])
+        forgotten.forgotten = true
+        #expect(forgotten.accessibilityLabel == "Created Harbor plan in Projects. " + AskChangeCard.forgottenText)
+        let hosting = NSHostingView(
+            rootView: AskChangeList(cards: [forgotten], appearance: .init(reduceMotion: true)) { _ in })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hosting
+        let labels = Self.labels(in: hosting)
+        #expect(labels.contains(forgotten.accessibilityLabel) && !labels.contains("Changes"))
+    }
+
     @Test func voiceOverHearsTheSentenceStatusAndProblem() {
         #expect(card(.done).accessibilityLabel == "Created Harbor plan in Projects")
         #expect(card(.working).accessibilityLabel == "Created Harbor plan in Projects. Writing…")
