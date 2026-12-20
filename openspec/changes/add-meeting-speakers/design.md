@@ -193,10 +193,11 @@ The third round (run auditor approved, code auditor asked for changes at `a2f73b
 
 - **The name rule refused real names.** Folding accents and lookalikes refused "Mẹ", "Mệ", "Mễ" and "ᎷᎬ", silently. The rule is now the simple one in D9, with the reason in the sheet.
 - **A modifier before a reserved word** ("\u{FE0F} Me") and **the Mongolian vowel separator** dropped by the old rule: a joiner or selector with no visible base goes, so the first is "Me" and refused; U+180E stays after a letter.
-- **The hidden call label.** The first separation clears the renamed call audio through the journal, and Erase earlier text clears one an Undo put back, with its journal values.
+- **The hidden call label.** The first separation clears the renamed call audio through the journal, under its own history message ("Replaced the call audio name with speakers in a meeting", not a rename nobody made), and Erase earlier text clears one an Undo put back ("Forgot a hidden call audio name in a meeting"), with its journal values.
 - **Apple's untimed punctuation** joins the word beside it, so Japanese and Mandarin blocks keep their speakers.
 - **The fallback wording** says "for Parakeet" (above).
 - **The summary writer in person** keeps "Me" until task 3.2; the claim is corrected.
 - **The Privacy Policy** says a security notice comes "in a Halo update" (this build has no update check and no network of its own), and its Automatically paragraph names the Speakers sheet as a place to download the speaker model again.
 - **The spec** says names stay with the speakers a Redo finds again, and has a scenario for Redo's question.
 - **Citations across joins** wait for task 2.6, which needs the joins slice 2 builds.
+- **The sheet had no edge in dark** (the lead's review of `meeting-speakers-sheet-dark`): its `ground` fill matched the page. It is now DESIGN.md's `sheet`: `surface` with a 1pt `rule` hairline inside its edge, `border` under Increase Contrast, classified in the contrast check.
