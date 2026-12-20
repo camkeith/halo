@@ -42,9 +42,13 @@
             /// its title above the transcript; pointing at the second chapter; the Chapters list open
             /// (add-meeting-replay task 3.7).
             case chapters, chaptersHover, chaptersList
+            /// No summary: chapters from the first words said at each turn, in SF Pro (task 4.3).
+            case chaptersSpoken
 
             var showsWords: Bool { self == .words || self == .wordsContrast || self == .wordsCited }
-            var showsChapters: Bool { self == .chapters || self == .chaptersHover || self == .chaptersList }
+            var showsChapters: Bool {
+                self == .chapters || self == .chaptersHover || self == .chaptersList || self == .chaptersSpoken
+            }
         }
 
         /// A summary's six topics over the 6 minute call, in New York.
@@ -83,6 +87,13 @@
                 case .jump, .jumpNarrow: .fixture(input, at: 317, isScrolledAway: true)
                 case .chapters, .chaptersHover, .chaptersList:
                     .fixture(input, at: 200, chapters: topicChapters, marks: chapterMarks)
+                case .chaptersSpoken:
+                    // The page's own fallback over the sample lines: turns at 2:06 and 4:11.
+                    .fixture(
+                        input, at: 200,
+                        chapters: MeetingChapters.fromTranscript(
+                            MeetingChapterMapping.turns(input), durationMilliseconds: input.durationMilliseconds),
+                        marks: [])
                 }
             var state = LibraryFixtures.shipped(.section(.meetings))
             state.path = [.item(.meeting, input.id)]
