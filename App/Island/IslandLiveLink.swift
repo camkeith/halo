@@ -473,6 +473,7 @@ struct IslandFullScreenState {
         if case .inserted = controller.state { host.lastLatency = latencySeconds() }
         var snapshot = IslandHost.Snapshot()
         snapshot.state = controller.presenter == .system ? controller.state : .idle
+        snapshot.isCommand = controller.isCommand
         snapshot.hide = controller.hideState
         snapshot.surface = surface
         snapshot.metrics = availableMetrics

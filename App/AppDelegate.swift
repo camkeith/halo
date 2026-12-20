@@ -2572,7 +2572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = dictation.controller
         statusItemController?.update(
             dictation: StatusItemController.Dictation(
-                state: controller.state, transcript: controller.lastTranscript,
+                state: controller.state, isCommand: controller.isCommand, transcript: controller.lastTranscript,
                 engine: selfTests?.speechRoute(pin: dictation.settings.speechPin).engine,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil),
             meeting: meetings.map {
