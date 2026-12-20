@@ -208,14 +208,14 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
 
 ## 4. Chapters without a summary
 
-- [ ] 4.1 `MeetingChapters.fromTranscript(_ turns: [Turn], durationMilliseconds: Int) -> [MeetingChapter]`, where `Turn` is `startMilliseconds`, `endMilliseconds`, `speaker: String`, `text`. Rules of design D9. Silence is measured from the latest end so far over both sides. Fewer than two chapters, or under 5 minutes, gives none.
+- [x] 4.1 `MeetingChapters.fromTranscript(_ turns: [Turn], durationMilliseconds: Int) -> [MeetingChapter]`, where `Turn` is `startMilliseconds`, `endMilliseconds`, `speaker: String`, `text`. Rules of design D9. Silence is measured from the latest end so far over both sides. Fewer than two chapters, or under 5 minutes, gives none.
   Verify: `MeetingChaptersTests`: 7.9 s and 8 s of silence; overlapping sides are not silence; one speaker for 40 minutes with no pause gives none; a title of exactly six words has no ellipsis; "Yeah." is skipped for the title, and used when the chapter has no longer line; Japanese text gives its first 16 characters.
 
-- [ ] 4.2 In `MeetingPageModel`, use it when `fromTopics` gives none. Turns come from the page's segments. Phase `done` only.
+- [x] 4.2 In `MeetingPageModel`, use it when `fromTopics` gives none. Turns come from the page's segments. Phase `done` only.
   Wait for the first value of the summary observation (or no summaries at all) before using it. `summaryRecord` is nil for a moment on every open, so a meeting with a summary would otherwise flash first-word chapters.
   Verify: `MeetingReplayTests`: no summary, then a summary arrives and replaces them; opening a meeting that has a summary never sets a first-words chapter.
 
-- [ ] 4.3 `PlayerSegment` gets `isSpoken: Bool = false`. `WaveformView`'s hover label, `ChapterListView` and the title strip use SF Pro for those titles.
+- [x] 4.3 `PlayerSegment` gets `isSpoken: Bool = false`. `WaveformView`'s hover label, `ChapterListView` and the title strip use SF Pro for those titles.
   Verify: snapshot `meeting-replay-chapters-spoken`.
 
 - [ ] 4.4 Real app (a person): remove the language models or use a Mac with none, open a meeting over 10 minutes, and check the chapters start where the conversation turns.

@@ -208,6 +208,14 @@ Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel
 - **Type**: titles are `readingMachine` (New York 15/22) in the list and the strip, and `readingHuman` (SF Pro 14/20) for first words; no new token. The hover read-out keeps its 12 pt.
 - **The list has its own chosen row**, apart from the current chapter that only playback moves. Arrow keys announce the row they reach, since VoiceOver's cursor does not follow them. The list is 360 pt wide, rows are 34 pt, and more than ten scroll.
 
+## As built, slice 4 (2026-12-20)
+
+- **The first words are the fallback whenever the topics give none**, also for a summary with one topic or none. The summary's ticks stay. A finished meeting only.
+- **The fallback waits until the summary was read**: the observation's first value, its end with an error, an observation that could not start, or a page without summaries or without a `LocalStore`. Until then the page gives the player no first-words chapters, so a meeting with a summary never shows them (`openingAMeetingThatHasASummaryNeverShowsFirstWords`).
+- **A turn's speaker is its side** (`me` or `others`) until speaker labels merge; then it is the speaker's id, so a change between two people on the far side counts.
+- **The turns are the lines the page shows**, so a redacted line is gone from them. Redacting the cited line of a summary on a call under 5 minutes still leaves no chapters; on a longer call the first words take over.
+- **Only titles and starts made on the Mac**: `fromTranscript` is pure and the chapters live only in the player, like topic chapters.
+
 ## Review
 
 Independent review on 2026-12-19, against `next-base` at 3b5e97e42. Nothing was built or run. The named files, types and stubs hold: the four meeting stubs, `ReadingTextView`, `DictationRetry.wordTimes`, `WordTimeline`, the chapter bands meetings do not use yet, the `heading` column, and the `v39` triggers that clear journaled values are all there as described. The scope stays: chapters from topics, the no-model fallback and Rename are all in the owner's chapter rule of 2026-12-13.
