@@ -2,7 +2,7 @@ import Testing
 
 @testable import HaloCore
 
-@Suite struct HiddenTextTests {
+@Suite struct InvisibleTextTests {
     private static let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
     private static let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"
     private static let wales = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}"
@@ -14,9 +14,9 @@ import Testing
         "\u{7}", "\u{1B}", "\u{7F}", "\u{85}", "\u{9F}", "\u{E0001}", "\u{E0041}", "\u{E0067}\u{E0062}\u{E007F}",
         "\u{1D173}", "\u{1BCA0}", "\u{200C}", "\u{200D}", "\u{FE0F}",
     ]) func invisibleCharactersAreLeftOut(_ hidden: String) {
-        #expect(HiddenText.visible("Pay Jon\(hidden) now") == "Pay Jon now")
-        #expect(HiddenText.visible("\(hidden)Pay") == "Pay")
-        #expect(HiddenText.contains("Pay Jon\(hidden) now"))
+        #expect(InvisibleText.visible("Pay Jon\(hidden) now") == "Pay Jon now")
+        #expect(InvisibleText.visible("\(hidden)Pay") == "Pay")
+        #expect(InvisibleText.contains("Pay Jon\(hidden) now"))
     }
 
     @Test(arguments: [
@@ -33,40 +33,41 @@ import Testing
         // Mongolian with a free variation selector.
         "\u{1820}\u{180B}", england, scotland, wales, "\(england) \(scotland) \(wales)",
     ]) func whatScriptsAndEmojiNeedStays(_ text: String) {
-        #expect(HiddenText.visible(text) == text)
-        #expect(!HiddenText.contains(text))
+        #expect(InvisibleText.visible(text) == text)
+        #expect(!InvisibleText.contains(text))
     }
 
     @Test func aJoinerNextToASCIIIsLeftOut() {
-        #expect(HiddenText.visible("<\u{200B}/source>") == "</source>")
-        #expect(HiddenText.visible("<\u{200D}/source>") == "</source>")
-        #expect(HiddenText.visible("</sour\u{200C}ce>") == "</source>")
-        #expect(HiddenText.visible("<\u{FE0F}/source>") == "</source>")
-        #expect(HiddenText.visible("\u{1F469}\u{200D} ") == "\u{1F469} ")
-        #expect(HiddenText.visible("\u{1F469}\u{200D}\u{200D}\u{1F467}") == "\u{1F469}\u{200D}\u{1F467}")
+        #expect(InvisibleText.visible("<\u{200B}/source>") == "</source>")
+        #expect(InvisibleText.visible("<\u{200D}/source>") == "</source>")
+        #expect(InvisibleText.visible("</sour\u{200C}ce>") == "</source>")
+        #expect(InvisibleText.visible("<\u{FE0F}/source>") == "</source>")
+        #expect(InvisibleText.visible("\u{1F469}\u{200D} ") == "\u{1F469} ")
+        #expect(InvisibleText.visible("\u{1F469}\u{200D}\u{200D}\u{1F467}") == "\u{1F469}\u{200D}\u{1F467}")
     }
 
     @Test func tagCharactersStayOnlyInAFlag() {
         // Without the cancel tag, with too few tags, or after another base, the tags are a hidden message.
-        #expect(HiddenText.visible("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}") == "\u{1F3F4}")
-        #expect(HiddenText.visible("\u{1F3F4}\u{E0067}\u{E007F}") == "\u{1F3F4}")
-        #expect(HiddenText.visible("A\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}") == "A")
-        #expect(HiddenText.visible("\u{1F3F4}\u{E003C}\u{E002F}\u{E0073}\u{E007F}") == "\u{1F3F4}")
-        #expect(HiddenText.visible("Go \(Self.england)\u{E0067}") == "Go \(Self.england)")
+        #expect(InvisibleText.visible("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}") == "\u{1F3F4}")
+        #expect(InvisibleText.visible("\u{1F3F4}\u{E0067}\u{E007F}") == "\u{1F3F4}")
+        #expect(InvisibleText.visible("A\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}") == "A")
+        #expect(InvisibleText.visible("\u{1F3F4}\u{E003C}\u{E002F}\u{E0073}\u{E007F}") == "\u{1F3F4}")
+        #expect(InvisibleText.visible("Go \(Self.england)\u{E0067}") == "Go \(Self.england)")
     }
 
     @Test func restoringPutsHiddenCharactersBackWhereTheTextIsUnchanged() {
         let source = "\u{200F}Call Jon\u{200E} today,\u{200B} please.\u{00AD}"
-        #expect(HiddenText.restoring(source, in: "Call Jon today, please.") == source)
-        #expect(HiddenText.restoring(source, in: "Call Jon today.") == "\u{200F}Call Jon\u{200E} today.\u{00AD}")
+        #expect(InvisibleText.restoring(source, in: "Call Jon today, please.") == source)
+        #expect(InvisibleText.restoring(source, in: "Call Jon today.") == "\u{200F}Call Jon\u{200E} today.\u{00AD}")
         // The first and the last stood at the edges, which nothing changed.
-        #expect(HiddenText.restoring(source, in: "Phone Jon today, now.") == "\u{200F}Phone Jon today, now.\u{00AD}")
-        #expect(HiddenText.restoring("Plain", in: "Other") == "Other")
+        #expect(InvisibleText.restoring(source, in: "Phone Jon today, now.") == "\u{200F}Phone Jon today, now.\u{00AD}")
+        #expect(InvisibleText.restoring("Plain", in: "Other") == "Other")
     }
 
     @Test func restoringLeavesDirectionPairsOut() {
         let name = "\u{05D3}\u{05E0}\u{05D4}"
-        #expect(HiddenText.restoring("Ask \u{2067}\(name)\u{2069} today", in: "Ask \(name) now") == "Ask \(name) now")
-        #expect(HiddenText.restoring("a\u{202E}b\u{202C}c", in: "abc") == "abc")
+        #expect(
+            InvisibleText.restoring("Ask \u{2067}\(name)\u{2069} today", in: "Ask \(name) now") == "Ask \(name) now")
+        #expect(InvisibleText.restoring("a\u{202E}b\u{202C}c", in: "abc") == "abc")
     }
 }

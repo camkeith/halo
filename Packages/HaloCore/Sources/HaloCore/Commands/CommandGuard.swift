@@ -36,7 +36,7 @@ public enum CommandGuard {
         envelope.append(reply)
         if let failure = envelope.failure { return .rejected(failure) }
         guard let payload = envelope.completedPayload else { return .rejected(.malformedFrame) }
-        let trimmed = CommandPrompt.restore(HiddenText.visible(String(decoding: payload, as: UTF8.self)))
+        let trimmed = CommandPrompt.restore(InvisibleText.visible(String(decoding: payload, as: UTF8.self)))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .rejected(.empty) }
         var text = trimmed
@@ -46,11 +46,13 @@ public enum CommandGuard {
             let core = job.source.trimmingCharacters(in: .whitespacesAndNewlines)
             if let range = job.source.range(of: core, options: .literal), !core.isEmpty {
                 text =
-                    job.source[..<range.lowerBound] + HiddenText.restoring(core, in: trimmed)
+                    job.source[..<range.lowerBound] + InvisibleText.restoring(core, in: trimmed)
                     + job.source[range.upperBound...]
             }
             // An exact echo of the source is not a refusal, whatever it says.
-            if HiddenText.visible(job.source).utf8.elementsEqual(HiddenText.visible(text).utf8) { return .unchanged }
+            if InvisibleText.visible(job.source).utf8.elementsEqual(InvisibleText.visible(text).utf8) {
+                return .unchanged
+            }
         }
         guard matches(refusal, in: trimmed).isEmpty, !isPlaceholderOnly(trimmed) else {
             return .rejected(.refusalOrPlaceholder)
@@ -62,9 +64,9 @@ public enum CommandGuard {
     public static func warnings(_ job: CommandJob, text: String) -> [Warning] {
         // What the model saw, so a hidden character can neither hide a value nor make one up.
         var job = job
-        job.source = HiddenText.visible(job.source)
-        job.instruction = HiddenText.visible(job.instruction)
-        let text = HiddenText.visible(text)
+        job.source = InvisibleText.visible(job.source)
+        job.instruction = InvisibleText.visible(job.instruction)
+        let text = InvisibleText.visible(text)
         var warnings: [Warning] = []
         switch job.kind {
         case .write:

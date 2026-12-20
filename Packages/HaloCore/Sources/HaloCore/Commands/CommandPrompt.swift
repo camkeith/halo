@@ -31,7 +31,7 @@ public enum CommandPrompt {
     /// block. The hidden characters go first, so none of them can split a tag; everything else reaches the model as
     /// written.
     private static func body(_ text: String) -> String {
-        replace("<(?=\(tag))", in: HiddenText.visible(text), with: "&lt;")
+        replace("<(?=\(tag))", in: InvisibleText.visible(text), with: "&lt;")
     }
 
     /// Turns exactly those escapes back, in a reply or a part of one.

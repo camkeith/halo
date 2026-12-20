@@ -2,7 +2,7 @@
 /// other default-ignorable code points. Text from a note goes through `visible(_:)` before a prompt escapes its own
 /// tags, so an invisible character can neither hide words from the person nor split one of those tags; a reply goes
 /// through it before anyone sees it (add-voice-commands build note 40). Ask can use it for its blocks the same way.
-public enum HiddenText {
+public enum InvisibleText {
     /// `text` without the characters nobody sees. Kept are tab, line feed and carriage return, and what scripts and
     /// emoji need:
     /// - a zero-width joiner or non-joiner, or a Mongolian vowel separator, between two letters, marks or symbols of
