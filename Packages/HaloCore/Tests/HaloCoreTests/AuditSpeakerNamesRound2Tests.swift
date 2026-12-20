@@ -13,13 +13,21 @@ import Testing
         #expect(MeetingSpeakerNames.storedName(text) == nil, "\(text.unicodeScalars.map(\.value))")
     }
 
-    /// Reserved words drawn with marks or letters the fold does not know.
-    @Test(arguments: [
-        "M\u{034F}e", "Me\u{FE0F}", "\u{1D0D}\u{1D07}", "\u{041C}\u{0435}\u{3164}", "M\u{0435}\u{2800}",
-        "\u{0555}thers", "Ot\u{0570}ers", "Speaker\u{3164}2", "\u{0405}peaker\u{00A0}\u{0662}",
-    ])
+    /// Reserved words drawn with marks that draw nothing or with blanks.
+    @Test(arguments: ["M\u{034F}e", "Me\u{FE0F}", "Speaker\u{3164}2", "Speaker\u{00A0}\u{0662}"])
     func disguisedReservedWords(_ text: String) {
         #expect(MeetingSpeakerNames.storedName(text) == nil, "\(text.unicodeScalars.map(\.value))")
+    }
+
+    /// Since round 3 (D9) lookalike letters are names: only the owner names speakers, and the rule only keeps a name
+    /// from being one of the transcript's labels. Blanks around them still go.
+    @Test(arguments: [
+        ("\u{1D0D}\u{1D07}", "\u{1D0D}\u{1D07}"), ("\u{041C}\u{0435}\u{3164}", "\u{041C}\u{0435}"),
+        ("M\u{0435}\u{2800}", "M\u{0435}"), ("\u{0555}thers", "\u{0555}thers"), ("Ot\u{0570}ers", "Ot\u{0570}ers"),
+        ("\u{0405}peaker\u{00A0}\u{0662}", "\u{0405}peaker \u{0662}"),
+    ])
+    func lookalikesAreNames(_ text: String, _ stored: String) {
+        #expect(MeetingSpeakerNames.storedName(text) == stored, "\(text.unicodeScalars.map(\.value))")
     }
 
     /// Ordinary names stay as typed.

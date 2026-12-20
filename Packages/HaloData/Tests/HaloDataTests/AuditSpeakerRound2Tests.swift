@@ -163,14 +163,18 @@ import Testing
         }
     }
 
-    /// The store keeps no name that draws nothing, whoever writes.
-    @Test(arguments: ["\u{3164}", "\u{2800}", "\u{FFA0}", "\u{041C}\u{0435}\u{3164}", "\u{1D0D}\u{1D07}"])
-    func theStoreAndBlankLetters(_ name: String) async throws {
+    /// The store keeps no name that draws nothing, whoever writes; a lookalike is a name since round 3 (D9).
+    @Test(
+        arguments: [
+            ("\u{3164}", nil), ("\u{2800}", nil), ("\u{FFA0}", nil), ("\u{041C}\u{0435}\u{3164}", "\u{041C}\u{0435}"),
+            ("\u{1D0D}\u{1D07}", "\u{1D0D}\u{1D07}"),
+        ] as [(String, String?)])
+    func theStoreAndBlankLetters(_ name: String, _ kept: String?) async throws {
         try await withAskStore { store, _ in
             let (id, speakers) = try await namedCall(store, name: "Jon")
             try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[0]: name], at: askEpoch)
             let stored = try await store.meetingSpeakers(id: id).first?.name
-            #expect(stored == nil)
+            #expect(stored == kept)
         }
     }
 }

@@ -9,7 +9,7 @@ import Testing
     typealias S = MeetingSpeakersSheetState
 
     @Test(arguments: [
-        "Me", " me ", "ME", "Mé", "\u{FF2D}\u{FF45}", "Others", "speaker 2", "Speaker\u{00A0}12", "Speaker２",
+        "Me", " me ", "ME", "\u{FF2D}\u{FF45}", "Others", "speaker 2", "Speaker\u{00A0}12", "Speaker２",
     ])
     func reservedWordsClear(_ text: String) {
         #expect(S.storedName(text) == nil)
@@ -31,9 +31,10 @@ import Testing
         #expect(S.storedName("Jon\n\nCameron\t ") == "Jon Cameron")
     }
 
-    /// A Cyrillic "Ме" reads as "Me" in the transcript, so it is reserved too.
-    @Test func aLookalikeOfMeClears() {
-        #expect(S.storedName("\u{041C}\u{0435}") == nil)
+    /// Since round 3 (D9) a Cyrillic "Ме" or an accented "Mé" is a name: only the owner names speakers.
+    @Test func aLookalikeOfMeIsAName() {
+        #expect(S.storedName("\u{041C}\u{0435}") == "\u{041C}\u{0435}")
+        #expect(S.storedName("M\u{00E9}") == "M\u{00E9}")
     }
 
     @Test func aStateWithoutSpeakersSavesNothing() {

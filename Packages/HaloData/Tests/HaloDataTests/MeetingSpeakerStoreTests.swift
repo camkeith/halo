@@ -295,15 +295,16 @@ import Testing
         }
     }
 
-    /// Whoever writes, the store keeps no invisible name and none of the words the summary gives a meaning (D9).
+    /// Whoever writes, the store keeps no invisible name and none of the transcript's own labels (D9); lookalike
+    /// letters are names since round 3.
     @Test func theStoreClearsInvisibleAndReservedNames() async throws {
         try await store { store in
             let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
             try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
             let speaker = try #require(try await store.meetingSpeakers(id: id).first).id
             for name in [
-                "Me", "\u{041C}\u{0435}", "\u{039C}e", "\u{1D40C}\u{1D41E}", "Ｍｅ", "\u{2060}\u{202E}", "\u{200D}",
-                "\u{041E}thers", "Speaker\u{00A0}7", "speaker 12",
+                "Me", "\u{1D40C}\u{1D41E}", "Ｍｅ", "\u{2060}\u{202E}", "\u{200D}", "In the room", "Others",
+                "Speaker\u{00A0}7", "speaker 12",
             ] {
                 try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Jon"], at: start)
                 try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: name], at: start)
@@ -312,6 +313,10 @@ import Testing
             }
             try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Me\u{2060}lanie\u{202E}"], at: start)
             #expect(try await store.meetingSpeakers(id: id).first?.name == "Melanie")
+            for name in ["\u{041C}\u{0435}", "\u{039C}e", "\u{041E}thers", "M\u{1EB9}"] {
+                try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: name], at: start)
+                #expect(try await store.meetingSpeakers(id: id).first?.name == name)
+            }
         }
     }
 

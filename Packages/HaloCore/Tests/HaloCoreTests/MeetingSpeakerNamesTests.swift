@@ -124,31 +124,46 @@ import Testing
         #expect(label("s0", []) == .init(text: "Others", speakerID: nil))
     }
 
-    /// The one rule for stored names (sheet and store): reserved words in any script that reads the same are no name.
-    @Test func reservedWordsAreRecognizedInLookalikeLetters() {
+    /// The one rule for stored names (sheet and store, D9): a name is refused only when it is exactly one of the
+    /// transcript's labels, in compatibility form and without case. Accents and other scripts are never folded, since
+    /// only the owner names their speakers and a lookalike deceives nobody.
+    @Test func onlyTheTranscriptsOwnLabelsAreRefused() {
         for text in [
-            "Me", "ME", "\u{041C}\u{0435}", "\u{039C}\u{03B5}", "M\u{0435}", "\u{1D40C}\u{1D41E}", "\u{FF2D}\u{FF45}",
-            "Mé",
-            "\u{041E}th\u{0435}rs", "Othérs", "\u{0405}peaker 3", "Speaker \u{0663}",
-            "SPEAKER 12",
-            "\u{2060}", "\u{202E}\u{202C}", "\u{200D}\u{200C}", " \n ",
-            "\u{039C}\u{0395}", "\u{13B7}\u{13AC}", "\u{0555}\u{0074}\u{0570}\u{0065}\u{0072}\u{0073}",
-            "\u{1D0D}\u{1D07}", "M\u{FE0F}e", "\u{E0041}", "\u{FE0F}\u{200D}",
+            "Me", "ME", "me", "\u{1D40C}\u{1D41E}", "\u{FF2D}\u{FF45}", "\u{24C2}e", "Others", "OTHERS", "In the room",
+            "in  the\nroom", "Speaker 3", "SPEAKER 12", "Speaker \u{0663}", "Speaker \u{FF12}", "M\u{FE0F}e",
+            "M\u{034F}e", "\u{FE0F} Me", "Me \u{200D}", "Speaker\u{2800}2", "speaker2",
         ] {
+            guard case .label = MeetingSpeakerNames.typedName(text) else {
+                Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
+                continue
+            }
             #expect(MeetingSpeakerNames.storedName(text) == nil, "\(text.unicodeScalars.map(\.value))")
         }
-        // Small mu is not drawn as m, so the Greek word stays a name: a letter folds only in the case it looks Latin in.
         for name in [
-            "Мария", "Μαρία", "Mel", "Meg", "Others team", "Speaker Jon", "Speaker", "Jon (Me)", "قمر",
-            "\u{03BC}\u{03B5}",
-            "\u{2764}\u{FE0F} Ana", "\u{1820}\u{180B}\u{1821}",
+            "M\u{1EB9}", "M\u{1EC7}", "M\u{1EC5}", "M\u{00E9}", "Oth\u{00E9}rs", "\u{041C}\u{0435}", "\u{039C}\u{03B5}",
+            "M\u{0435}", "\u{13B7}\u{13AC}", "\u{0555}thers", "\u{1D0D}\u{1D07}", "\u{0405}peaker 3",
+            "Speaker Two", "Мария", "Μαρία", "Mel", "Meg", "Others team", "Speaker Jon", "Speaker", "Jon (Me)", "قمر",
+            "\u{03BC}\u{03B5}", "\u{2764}\u{FE0F} Ana", "Ana \u{2764}\u{FE0F}", "\u{1820}\u{180B}\u{1821}",
+            "\u{FF2A}on", "\u{3131}\u{314F}",
         ] {
             #expect(MeetingSpeakerNames.storedName(name) == name, "\(name.unicodeScalars.map(\.value))")
         }
-        // What draws as a blank is a space, and what draws nothing is gone.
+        // Nothing that draws, and nothing at all.
+        for text in [
+            "\u{2060}", "\u{202E}\u{202C}", "\u{200D}\u{200C}", "\u{E0041}", "\u{FE0F}\u{200D}", "\u{0301}", "\u{FFFC}",
+        ] {
+            #expect(MeetingSpeakerNames.typedName(text) == .invisible, "\(text.unicodeScalars.map(\.value))")
+        }
+        #expect(MeetingSpeakerNames.typedName(" \n ") == MeetingSpeakerNames.TypedName.none)
+        #expect(MeetingSpeakerNames.typedName("") == MeetingSpeakerNames.TypedName.none)
+        // What draws as a blank is a space, what draws nothing is gone, and the letters are kept as typed.
         #expect(MeetingSpeakerNames.storedName("Jon\u{3164}Rivera\u{2800}") == "Jon Rivera")
         #expect(MeetingSpeakerNames.storedName("Jo\u{034F}n\u{115F}") == "Jon")
-        #expect(MeetingSpeakerNames.storedName("  Jon\u{202E}\n Rivera\u{0007} ") == "Jon Rivera")
+        #expect(MeetingSpeakerNames.storedName("Ana\u{FE0F}") == "Ana")
+        #expect(MeetingSpeakerNames.storedName("Jon\u{200D}") == "Jon")
+        #expect(MeetingSpeakerNames.storedName("Jon\u{E0041}\u{E0042}") == "Jon")
+        #expect(MeetingSpeakerNames.storedName("Jose\u{0301}") == "Jos\u{00E9}")
+        #expect(MeetingSpeakerNames.typedName(" Me\u{3000}") == .label("Me"))
     }
 
     @Test func hostileNamesPassThroughAsText() {
