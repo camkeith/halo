@@ -10,10 +10,11 @@ enum MeetingSpeakerJournal {
     static let lineKind = "meetingLine"
 
     /// Writes each changed name and returns the change set, or nil when nothing changed. Every name goes through
-    /// `MeetingSpeakerNames.storedName`, so an empty or invisible name, "Me", "Others" and "Speaker 2" (lookalikes
-    /// too) clear it, whoever writes. A speaker that no longer exists, because a Redo removed it after the sheet
-    /// opened, is skipped and the other names are saved. Refuses a speaker of another meeting, a linked one, and one
-    /// marked as the owner (`invalidJournal`).
+    /// `MeetingSpeakerNames.storedName`, so an empty or invisible name, and one that reads exactly as "Me", "Others",
+    /// "In the room" or "Speaker 2" in any width or case, clear it, whoever writes; a lookalike in another script is
+    /// a name (D9). A speaker that no longer exists, because a Redo removed it after the sheet opened, is skipped and
+    /// the other names are saved. Refuses a speaker of another meeting, a linked one, and one marked as the owner
+    /// (`invalidJournal`).
     static func name(
         _ db: Database, meeting: String, names: [String: String?], createdAt: String
     ) throws -> String? {
