@@ -226,6 +226,8 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let isForgotten: Bool
     /// What its tools read, changed or offered, in order (add-agent-tools D8).
     public let steps: [AskStepRecord]
+    /// Its change cards with the items as they are now (D14). An observation of the chat follows them.
+    public let changes: [AskChangeRecord]
     /// Nil before add-agent-tools, and for a reply that has not finished: the next message counts it as third-party.
     public let taint: TaintLabel?
 }

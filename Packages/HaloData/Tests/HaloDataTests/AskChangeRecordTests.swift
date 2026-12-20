@@ -84,4 +84,17 @@ import Testing
             #expect(try await store.askChanges(replyID: "nobody").isEmpty)
         }
     }
+
+    /// The chat's details carry the cards, so an open chat sees a rename of the note.
+    @Test func theChatDetailsFollowTheNote() async throws {
+        try await withAskStore { store, _ in
+            let (chat, version, reply) = try await runningReply(store)
+            let (_, note) = try await created(store, reply)
+            #expect(try await store.replyDetails(conversationID: chat)[version]?.changes.first?.title == "Harbor plan")
+            try await store.commitNote(
+                id: note, title: "Harbor", body: "Dock first\nThen lights", author: .owner, at: askEpoch + 60)
+            let card = try #require(try await store.replyDetails(conversationID: chat)[version]?.changes.first)
+            #expect(card.title == "Harbor" && card.editedSince)
+        }
+    }
 }

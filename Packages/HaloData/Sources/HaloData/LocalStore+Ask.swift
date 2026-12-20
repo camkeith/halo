@@ -1635,6 +1635,7 @@ enum AskStore {
                 failure: memoryRefusal == nil ? storedFailure : AskLogLine.FailureReason.notEnoughMemory.rawValue,
                 memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [],
                 preferences: row["preferences"], isForgotten: row["is_forgotten"], steps: steps[replyID] ?? [],
+                changes: try (steps[replyID] ?? []).filter { $0.state != .read }.map { try AskSteps.change(db, $0) },
                 taint: (row["taint"] as String?).flatMap(TaintLabel.init(rawValue:)))
         }
         return details
