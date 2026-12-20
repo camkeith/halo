@@ -33,10 +33,16 @@ import Testing
         #expect(rig.calls.last == "openDictations \(DictationHistory.key(rig.last!.sessionID!))")
         // The meeting's controls (add-notch-meetings D8, D9), each once.
         rig.calls.removeAll()
-        for action in [DialAction.toggleMeeting, .recordOffer, .toggleMeetingPause, .openMeeting] {
-            #expect(rig.tools.perform(action))
-        }
-        #expect(rig.calls == ["recordMeeting", "recordOffer", "toggleMeetingPause", "openMeeting"])
+        let meetingActions: [DialAction] = [
+            .startMeeting, .stopMeeting, .recordOffer(pid: 900, appName: "Zoom"), .pauseMeeting, .resumeMeeting,
+            .openMeeting,
+        ]
+        for action in meetingActions { #expect(rig.tools.perform(action)) }
+        #expect(
+            rig.calls == [
+                "startMeeting", "stopMeeting", "recordOfferedCall 900 Zoom", "pauseMeeting", "resumeMeeting",
+                "openMeeting",
+            ])
     }
 
     /// Paste as Spoken is the Option-click of Paste, Copy as Spoken of Copy (add-notch-meetings D9). The view sends

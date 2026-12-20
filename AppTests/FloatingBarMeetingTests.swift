@@ -62,14 +62,21 @@ import Testing
             #expect(state.elapsed == TimeInterval(rig.coordinator.elapsedMilliseconds) / 1_000)
         }
 
-        feed.togglePause()
+        feed.pause()
         #expect(await eventually { rig.coordinator.activity == .paused(id) })
+        // Pause again, as a double-click's second click: it stays paused.
+        feed.pause()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(rig.coordinator.activity == .paused(id))
         guard case .meeting(.paused) = feed.choice(dictationIdle: true, hideState: .shown) else {
             Issue.record("expected paused meeting mode")
             return
         }
-        feed.togglePause()
+        feed.resume()
         #expect(await eventually { rig.coordinator.activity == .recording(id) })
+        feed.resume()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(rig.coordinator.activity == .recording(id))
         feed.stop()
         #expect(await eventually { rig.coordinator.activity != .recording(id) })
         #expect(feed.choice(dictationIdle: true, hideState: .shown) == .dictation)

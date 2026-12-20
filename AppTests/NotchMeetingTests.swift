@@ -410,7 +410,7 @@
                 let slot = try #require(dial.slots[index])
                 rig.host.perform(slot.action)
             }
-            #expect(performed.actions == [.toggleMeetingPause, .toggleMeeting, .openMeeting])
+            #expect(performed.actions == [.pauseMeeting, .stopMeeting, .openMeeting])
         }
 
         @Test func thePinnedMeetingDialPausesOnReturn() throws {
@@ -422,7 +422,7 @@
             #expect(rig.host.pinned)
             #expect(rig.canvas.commits.last?.content.focus == .slot(0))
             rig.host.dialKey(.activate)
-            #expect(performed.actions == [.toggleMeetingPause], "a stray Return pauses, it never stops")
+            #expect(performed.actions == [.pauseMeeting], "a stray Return pauses, it never stops")
         }
 
         /// The ring was on Paste when Option-Cmd-R started a meeting: Paste's slot is now Stop recording, so the ring
@@ -446,7 +446,7 @@
             #expect(performed.actions.isEmpty, "a Return in the 300 ms after the swap does nothing")
             clock.now = swapAt + 0.301
             rig.host.dialKey(.activate)
-            #expect(performed.actions == [.toggleMeetingPause])
+            #expect(performed.actions == [.pauseMeeting])
             rig.host.setMeeting(MeetingPresence())
             let rest = Self.dial(rig)?.slots ?? []
             #expect(rest.first??.id == .start)
@@ -464,7 +464,7 @@
             rig.host.showControls()
             rig.host.dialKey(.right)
             #expect(rig.canvas.commits.last?.content.focus == .slot(1))
-            #expect(Self.dial(rig)?.slots[1]?.action == .toggleMeeting)
+            #expect(Self.dial(rig)?.slots[1]?.action == .stopMeeting)
             clock.now += 1
             rig.update { $0.increaseContrast = true }
             try #require(rig.canvas.acceptsBodyClicks)
@@ -482,18 +482,19 @@
             #expect(rig.canvas.commits.last?.content.focus == .slot(0))
             #expect(!rig.canvas.acceptsBodyClicks)
 
-            // The old Stop, Pause and Open from the dial drawn a moment ago, inside the guard. (Record meeting now
-            // sits in slot 4, so Stop's action is on the dial again; only the guard keeps it from starting one.)
-            rig.host.perform(.toggleMeeting)
-            rig.host.perform(.toggleMeetingPause)
+            // The old Stop, Pause and Open from the dial drawn a moment ago, and a Return, inside the guard.
+            rig.host.perform(.stopMeeting)
+            rig.host.perform(.pauseMeeting)
             rig.host.perform(.openMeeting)
+            rig.host.dialKey(.activate)
             #expect(performed.actions.isEmpty)
 
-            // After the guard Pause and Open still name nothing on the rest dial.
+            // After the guard Stop, Pause and Open still name nothing on the rest dial: Stop never becomes Record.
             clock.now = stoppedAt + 0.301
-            rig.host.perform(.toggleMeetingPause)
+            rig.host.perform(.stopMeeting)
+            rig.host.perform(.pauseMeeting)
             rig.host.perform(.openMeeting)
-            rig.host.perform(.recordOffer)
+            rig.host.perform(.recordOffer(pid: nil, appName: "Zoom"))
             #expect(performed.actions.isEmpty)
             // Return runs the control the ring shows, Start dictation, never a meeting.
             rig.host.dialKey(.activate)
@@ -507,10 +508,11 @@
             let clock = Clock()
             let performed = Performed()
             let rig = Self.dialRig(clock, performed)
-            rig.host.setMeeting(MeetingPresence(offerAppName: "Zoom"))
+            rig.host.setMeeting(MeetingPresence(offerAppName: "Zoom", offerPID: 900))
             rig.host.showControls()
             let offered = try #require(Self.dial(rig)?.slots[3])
             #expect(offered.label == "Record Zoom call")
+            #expect(offered.action == .recordOffer(pid: 900, appName: "Zoom"))
             rig.host.dialKey(.right)
             #expect(rig.canvas.commits.last?.content.focus == .slot(3), "no last dictation: Right goes to slot 4")
 
@@ -518,18 +520,64 @@
             rig.host.setMeeting(MeetingPresence())
             let plain = try #require(Self.dial(rig)?.slots[3])
             #expect(plain.label == "Record meeting")
-            #expect(plain.action == .toggleMeeting)
+            #expect(plain.action == .startMeeting)
             #expect(rig.canvas.commits.last?.content.focus == .slot(3), "the ring stays on slot 4")
             #expect(!rig.canvas.acceptsBodyClicks)
 
-            rig.host.perform(.recordOffer)
+            rig.host.perform(offered.action)
             rig.host.dialKey(.activate)
             #expect(performed.actions.isEmpty)
             clock.now = goneAt + 0.301
-            rig.host.perform(.recordOffer)
+            rig.host.perform(offered.action)
             #expect(performed.actions.isEmpty, "no offer is left to record")
             rig.host.dialKey(.activate)
-            #expect(performed.actions == [.toggleMeeting])
+            #expect(performed.actions == [.startMeeting])
+        }
+
+        /// The shelf is open (hub) when Option-Cmd-R starts a meeting: the hub closes to the meeting's dial, so neither
+        /// the shelf rows nor the last dictation's words show over the recording (D8).
+        @Test func aHubOpenWhenAMeetingStartsClosesToTheMeetingDial() throws {
+            let clock = Clock()
+            let rig = Self.dialRig(clock, Performed())
+            rig.update {
+                $0.settings.showRecentDictations = true
+                $0.historyOn = true
+                $0.lastTranscript = LastTranscript(
+                    text: "Send it.", rawText: "um send it", language: .en, time: Date(), cancelled: false,
+                    sessionID: UUID())
+            }
+            rig.host.setShelf([
+                NotchShelfRow(
+                    id: "earlier", time: "13:41", app: "Slack", duration: 4, preview: "See you at three.",
+                    outcome: .inserted)
+            ])
+            rig.host.showControls()
+            rig.host.showControls()
+            guard case .hub? = rig.host.committed else {
+                Issue.record("the second press did not open the hub")
+                return
+            }
+            rig.host.setMeeting(Self.recording)
+            #expect(rig.host.committed == .capturingDial)
+            let dial = try #require(Self.dial(rig))
+            #expect(dial.shelf.isEmpty)
+            #expect(dial.text == nil)
+            #expect(dial.slots[0]?.id == .pauseMeeting)
+        }
+
+        /// Stop closes the dial, so the rest dial's Paste never sits under the pointer while the meeting saves.
+        @Test func stopClosesTheDial() throws {
+            let clock = Clock()
+            let performed = Performed()
+            let rig = Self.dialRig(clock, performed)
+            rig.host.setMeeting(Self.recording)
+            rig.host.showControls()
+            clock.now += 1
+            let stop = try #require(Self.dial(rig)?.slots[1])
+            rig.host.perform(stop.action)
+            #expect(performed.actions == [.stopMeeting])
+            #expect(!rig.host.pinned)
+            #expect(rig.host.committed != .capturingDial)
         }
 
         @Test func showHaloControlsTwiceDuringAMeetingNeverOpensTheShelf() {
@@ -586,7 +634,7 @@
             rig.host.setMeeting(MeetingPresence(offerAppName: "Zoom"))
             let offered = try #require(Self.dial(rig)?.slots[3])
             #expect(offered.label == "Record Zoom call")
-            #expect(offered.action == .recordOffer)
+            #expect(offered.action == .recordOffer(pid: nil, appName: "Zoom"))
 
             // Before the library opens there is no Record Meeting.
             let closed = Self.rig(clock)

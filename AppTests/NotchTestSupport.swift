@@ -282,7 +282,14 @@ import Testing
             recordMeeting: { [unowned self] in self.calls.append("recordMeeting") },
             toggleMeetingPause: { [unowned self] in self.calls.append("toggleMeetingPause") },
             openMeeting: { [unowned self] in self.calls.append("openMeeting") },
-            recordOffer: { [unowned self] in self.calls.append("recordOffer") })
+            recordOffer: { [unowned self] in self.calls.append("recordOffer") },
+            startMeeting: { [unowned self] in self.calls.append("startMeeting") },
+            stopMeeting: { [unowned self] in self.calls.append("stopMeeting") },
+            pauseMeeting: { [unowned self] in self.calls.append("pauseMeeting") },
+            resumeMeeting: { [unowned self] in self.calls.append("resumeMeeting") },
+            recordOfferedCall: { [unowned self] pid, app in
+                self.calls.append("recordOfferedCall \(pid.map(String.init) ?? "-") \(app)")
+            })
         var deps = NotchTools.Dependencies(
             actions: actions, settings: settings, cleanup: cleanup, lastTranscript: { [unowned self] in self.last })
         deps.historyOn = { [unowned self] in self.historyOn }
