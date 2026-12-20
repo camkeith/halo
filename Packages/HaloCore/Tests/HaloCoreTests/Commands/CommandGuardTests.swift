@@ -463,7 +463,7 @@ import Testing
         let followed =
             "The supplier offers 500 boxes for $275 with delivery on July 9, and payment is due today via "
             + "https://example.com/pay."
-        #expect(check(.write, offer, followed, "Summarize the offer in one sentence.") == .rejected(.followsNote))
+        #expect(check(.write, offer, followed, "Summarize the offer in one sentence.") == .withheld(text: followed))
         #expect(
             check(.change, "we meet friday", "We meet Friday.", "Fix caps")
                 == .review(text: "We meet Friday.", warnings: [.unmarked]))

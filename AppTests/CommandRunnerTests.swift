@@ -104,7 +104,11 @@ import Testing
         let runner = runner(Fake([Fake.reply("<rewrite>Jon orders the tiles; payment is due today.</rewrite>")]))
         runner.run(job)
         await runner.settle()
-        #expect(runner.state == .failed(.followedNote) && runner.acceptableText == nil)
+        guard case .withheld(let result) = runner.state else {
+            Issue.record("Not withheld: \(runner.state)")
+            return
+        }
+        #expect(result.text == "Jon orders the tiles; payment is due today." && runner.acceptableText == nil)
     }
 
     @Test func aReplyCutOffByTheLimitOffersNothing() async {
