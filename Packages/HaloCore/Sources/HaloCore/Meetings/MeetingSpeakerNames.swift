@@ -53,20 +53,25 @@ public enum MeetingSpeakerNames {
     /// The name stored for typed `text`, the one rule for the Speakers sheet and the store: nil for an empty or
     /// invisible name and for the words the transcript and the summary give their own meaning ("Me", "Others",
     /// "Speaker 2"), also when typed with lookalike letters, another width or accents. Pasted line breaks and runs of
-    /// spaces become one space, and invisible format and control characters (bidi controls among them) are dropped,
-    /// except the joiners emoji and some scripts need, so a name always shows as one visible line.
+    /// spaces become one space. Characters that draw nothing are dropped: format and control characters (bidi controls
+    /// among them) and every other default-ignorable one (the conjoining Hangul fillers, the combining grapheme joiner),
+    /// except the joiners, tags and variation selectors that emoji and some scripts need. The braille blank and the two
+    /// Hangul fillers that draw as a blank are spaces. So a name always shows as one visible line.
     public static func storedName(_ text: String) -> String? {
         let visible = String(
             String.UnicodeScalarView(
-                text.unicodeScalars.filter { scalar in
+                text.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+                    if blanks.contains(scalar.value) { return " " }
+                    if isModifier(scalar) { return scalar }
+                    if scalar.properties.isDefaultIgnorableCodePoint { return nil }
                     switch scalar.properties.generalCategory {
-                    case .format: return isJoiner(scalar)
-                    case .control: return CharacterSet.whitespacesAndNewlines.contains(scalar)
-                    default: return true
+                    case .format: return nil
+                    case .control: return CharacterSet.whitespacesAndNewlines.contains(scalar) ? scalar : nil
+                    default: return scalar
                     }
                 }))
         let name = visible.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-        if name.unicodeScalars.allSatisfy(isJoiner) { return nil }
+        if name.unicodeScalars.allSatisfy(isModifier) { return nil }
         let folded = skeleton(name)
         if folded == "me" || folded == "others" { return nil }
         if folded.hasPrefix("speaker") {
@@ -76,25 +81,48 @@ public enum MeetingSpeakerNames {
         return name
     }
 
-    private static func isJoiner(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.value == 0x200C || scalar.value == 0x200D || (0xE0020...0xE007F).contains(scalar.value)
+    /// The braille blank and the Hangul and half-width Hangul fillers.
+    private static let blanks: Set<UInt32> = [0x2800, 0x3164, 0xFFA0]
+
+    /// A joiner, tag or variation selector: it draws nothing alone and changes the letter or emoji beside it.
+    private static func isModifier(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x200C, 0x200D, 0xE0020...0xE007F, 0xFE00...0xFE0F, 0xE0100...0xE01EF, 0x180B...0x180D, 0x180F: true
+        default: false
+        }
     }
 
-    /// `name` as it reads: compatibility forms (styled and full-width letters) as plain ones, without case or accents,
-    /// and the Cyrillic and Greek letters that look like Latin ones as those, so "Ме" with Cyrillic letters is "me".
+    /// `name` as it reads: without joiners and variation selectors, compatibility forms (styled and full-width letters)
+    /// as plain ones, without accents, each letter that is drawn like a Latin one as that letter, and then without
+    /// case. A letter folds only in the case it was typed in, as Unicode's confusables do: Greek capital mu is drawn as
+    /// M, so "Με" reads "Me" and is refused, but small mu is not drawn as m, so the Greek word "με" stays a name.
     private static func skeleton(_ name: String) -> String {
-        let folded = name.precomposedStringWithCompatibilityMapping.folding(
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-        return String(folded.map { lookalikes[$0] ?? $0 })
+        let plain = String(String.UnicodeScalarView(name.unicodeScalars.filter { !isModifier($0) }))
+            .precomposedStringWithCompatibilityMapping
+            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        return String(plain.map { lookalikes[$0] ?? $0 }).folding(options: .caseInsensitive, locale: nil)
     }
 
     private static let lookalikes: [Character: Character] = [
         // Cyrillic
-        "а": "a", "в": "b", "е": "e", "ё": "e", "һ": "h", "і": "i", "ј": "j", "к": "k", "м": "m", "н": "h", "о": "o",
-        "р": "p", "ԛ": "q", "г": "r", "ѕ": "s", "т": "t", "у": "y", "ԝ": "w", "х": "x", "ԁ": "d", "с": "c",
+        "А": "A", "В": "B", "Е": "E", "Ѕ": "S", "І": "I", "Ј": "J", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P",
+        "С": "C", "Т": "T", "У": "Y", "Х": "X", "Ү": "Y", "Һ": "H", "Ԛ": "Q", "Ԝ": "W",
+        "а": "a", "в": "b", "е": "e", "һ": "h", "і": "i", "ј": "j", "к": "k", "м": "m", "н": "h", "о": "o", "р": "p",
+        "ԛ": "q", "г": "r", "ѕ": "s", "т": "t", "у": "y", "ԝ": "w", "х": "x", "ԁ": "d", "с": "c",
         // Greek
-        "α": "a", "β": "b", "ε": "e", "η": "n", "ι": "i", "κ": "k", "μ": "m", "ν": "v", "ο": "o", "ρ": "p", "τ": "t",
-        "υ": "u", "χ": "x", "ϲ": "c",
+        "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P",
+        "Τ": "T", "Υ": "Y", "Χ": "X",
+        "α": "a", "β": "b", "ε": "e", "η": "n", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p", "τ": "t", "υ": "u",
+        "χ": "x", "ϲ": "c",
+        // Armenian
+        "Օ": "O", "Ս": "U", "օ": "o", "հ": "h", "ս": "u", "ո": "n", "ց": "g",
+        // Cherokee
+        "Ꭺ": "A", "Ᏼ": "B", "Ꮯ": "C", "Ꭼ": "E", "Ꮋ": "H", "Ꮶ": "K", "Ꮇ": "M", "Ꮲ": "P", "Ꭱ": "R", "Ꮪ": "S", "Ꭲ": "T",
+        "Ꮤ": "W", "Ꮓ": "Z",
+        // Latin small capitals and other forms
+        "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k",
+        "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w",
+        "ʏ": "y", "ᴢ": "z", "ı": "i", "ɑ": "a", "ɡ": "g",
     ]
 
     /// The label of a line of `track` that belongs to `speakerID`. Me lines read "Me" whenever the meeting is not in

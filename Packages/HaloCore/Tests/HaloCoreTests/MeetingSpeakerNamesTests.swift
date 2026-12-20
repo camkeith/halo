@@ -132,12 +132,21 @@ import Testing
             "\u{041E}th\u{0435}rs", "Othérs", "\u{0405}peaker 3", "Speaker \u{0663}",
             "SPEAKER 12",
             "\u{2060}", "\u{202E}\u{202C}", "\u{200D}\u{200C}", " \n ",
+            "\u{039C}\u{0395}", "\u{13B7}\u{13AC}", "\u{0555}\u{0074}\u{0570}\u{0065}\u{0072}\u{0073}",
+            "\u{1D0D}\u{1D07}", "M\u{FE0F}e", "\u{E0041}", "\u{FE0F}\u{200D}",
         ] {
             #expect(MeetingSpeakerNames.storedName(text) == nil, "\(text.unicodeScalars.map(\.value))")
         }
-        for name in ["Мария", "Μαρία", "Mel", "Meg", "Others team", "Speaker Jon", "Speaker", "Jon (Me)", "قمر"] {
-            #expect(MeetingSpeakerNames.storedName(name) == name)
+        // Small mu is not drawn as m, so the Greek word stays a name: a letter folds only in the case it looks Latin in.
+        for name in [
+            "Мария", "Μαρία", "Mel", "Meg", "Others team", "Speaker Jon", "Speaker", "Jon (Me)", "قمر", "\u{03BC}\u{03B5}",
+            "\u{2764}\u{FE0F} Ana", "\u{1820}\u{180B}\u{1821}",
+        ] {
+            #expect(MeetingSpeakerNames.storedName(name) == name, "\(name.unicodeScalars.map(\.value))")
         }
+        // What draws as a blank is a space, and what draws nothing is gone.
+        #expect(MeetingSpeakerNames.storedName("Jon\u{3164}Rivera\u{2800}") == "Jon Rivera")
+        #expect(MeetingSpeakerNames.storedName("Jo\u{034F}n\u{115F}") == "Jon")
         #expect(MeetingSpeakerNames.storedName("  Jon\u{202E}\n Rivera\u{0007} ") == "Jon Rivera")
     }
 
