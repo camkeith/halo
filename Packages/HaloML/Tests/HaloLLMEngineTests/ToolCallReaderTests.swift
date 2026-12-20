@@ -1,3 +1,4 @@
+import Foundation
 import HaloCore
 import MLXLMCommon
 import Testing
@@ -100,18 +101,54 @@ import Testing
             name: "lost only its last mark", reply: "a " + item.dropLast(12), text: "a ", calls: ["open_item"]),
         Case(name: "a second closing mark", reply: item + "</tool_call> b", text: " b", calls: ["open_item"]),
         Case(name: "closing marks alone", reply: "a </tool_call> b </function> c", text: "a  b  c", malformed: 1),
-        Case(name: "an opening mark alone", reply: "a <tool_call> b", text: "a b", malformed: 1),
+        Case(name: "an opening mark alone", reply: "a <tool_call> b", text: "a  b", malformed: 1),
         Case(name: "an empty frame", reply: "<tool_call></tool_call> b", text: " b", malformed: 1),
         Case(name: "cut off inside a mark", reply: "a <tool_ca", text: "a ", malformed: 1),
-        // Code that is never closed is no code.
-        Case(name: "a stray backtick", reply: "The ` key. " + item, text: "The ` key. ", calls: ["open_item"]),
+        // A mark in prose takes no text with it.
+        Case(
+            name: "an opening mark in prose",
+            reply: "The mark <tool_call> opens a call. Here is a long answer. `</tool_call>` ends it. Bye.",
+            text: "The mark  opens a call. Here is a long answer. `</tool_call>` ends it. Bye.", malformed: 1),
+        Case(
+            name: "a function in prose", reply: "Use <function=a in it. Here is more. </function> Bye.",
+            text: "Use a in it. Here is more.  Bye.", malformed: 1),
+        // In doubt about code a call does not run.
+        Case(name: "a stray backtick", reply: "The ` key. " + item, text: "The ` key. ", malformed: 1),
+        Case(name: "a stray backtick a line before", reply: "The ` key:\n" + item, text: "The ` key:\n", malformed: 1),
         Case(
             name: "a stray backtick in the paragraph before", reply: "The ` key.\n\n" + item + "\n\nThe ` key.",
             text: "The ` key.\n\n\n\nThe ` key.", calls: ["open_item"]),
         Case(
             name: "an escaped backtick", reply: #"The \` key. "# + item + " and `.", text: #"The \` key.  and `."#,
             calls: ["open_item"]),
-        Case(name: "an open fence", reply: "```\nplan\n\n" + item, text: "```\nplan\n\n", calls: ["open_item"]),
+        Case(name: "an open fence", reply: "```\nplan\n\n" + item, text: "```\nplan\n\n", malformed: 1),
+        Case(
+            name: "an open fence and two calls", reply: "~~~\n" + item + "\n~~\n\n" + note + "\nso",
+            text: "~~~\n\n~~\n\n\nso", malformed: 2),
+        Case(
+            name: "a call before an open fence", reply: item + "\n```\n" + note, text: "\n```\n", calls: ["open_item"],
+            malformed: 1),
+        Case(
+            name: "a fence that its quote ends", reply: "> ```\n> plan\n```\n" + item, text: "> ```\n> plan\n```\n",
+            malformed: 1),
+        Case(
+            name: "a fence that its list may end", reply: "1. So:\n   ```\n" + item + "\n   ```\n" + note,
+            text: "1. So:\n   ```\n\n   ```\n", malformed: 2),
+        Case(
+            name: "a fence in raw HTML", reply: "<div>\n```\n" + item + "\n```\n", text: "<div>\n```\n\n```\n",
+            malformed: 1),
+        Case(name: "a call in a quote", reply: "> " + item, text: "> ", malformed: 1),
+        Case(name: "a call in indented code", reply: "So:\n\n    " + item, text: "So:\n\n    ", malformed: 1),
+        // A span ends with its block.
+        Case(
+            name: "backticks in two list items", reply: "- Press ` to open\n" + item + "\n- Press ` to close",
+            text: "- Press ` to open\n\n- Press ` to close", malformed: 1),
+        Case(
+            name: "a backtick in a heading", reply: "# The ` key\n" + item + "\nUse ` now",
+            text: "# The ` key\n\nUse ` now", malformed: 1),
+        Case(
+            name: "backticks in two table rows", reply: "| a |\n|---|\n| ` |\n" + item + "\n| ` |",
+            text: "| a |\n|---|\n| ` |\n\n| ` |", malformed: 1),
         Case(
             name: "a closed fence before", reply: "```\nplan `\n```\n" + item, text: "```\nplan `\n```\n",
             calls: ["open_item"]),
@@ -135,6 +172,67 @@ import Testing
             name: "a parameter twice in one line",
             reply: "<tool_call>\n<function=open_item>\n<parameter=item>1</parameter><parameter=item>2</parameter>"
                 + "</function></tool_call>", text: "", malformed: 1),
+        Case(
+            name: "a combining mark after a name",
+            reply: note.replacing("<parameter=title>\nPier\n", with: "<parameter=title>\u{301}Pier"), text: "",
+            malformed: 1),
+        // What stands around a block must not become a mark.
+        Case(name: "a mark around a mark", reply: "a <tool_</parameter>call> b", text: "a <tool_ b"),
+        Case(
+            name: "a mark around a call", reply: "a <tool_" + item + "call> b", text: "a <tool_ b", calls: ["open_item"]
+        ),
+        Case(
+            name: "a closing mark around two calls", reply: "a </func" + item + note + "tion> b", text: "a </func b",
+            calls: ["open_item", "create_note"]),
+        Case(
+            name: "a mark in three parts", reply: "<tool</tool_call>_ca</function>ll> b", text: "<tool_ca b",
+            malformed: 1),
+        Case(
+            name: "thinking around a call", reply: "a <thi" + item + "nk> b", text: "a <thi b", calls: ["open_item"]),
+        // Where Markdown reads a line or a backtick in another way than it looks.
+        Case(
+            name: "a backtick in a tag", reply: #"Say <a href="`"> ` "# + item + " `", text: #"Say <a href="`"> `  `"#,
+            malformed: 1),
+        Case(
+            name: "a backtick in a link", reply: "See [a](b`c) and ` " + item + " `", text: "See [a](b`c) and `  `",
+            malformed: 1),
+        Case(
+            name: "backticks in raw HTML", reply: "<pre>\na\n\n` " + item + " `", text: "<pre>\na\n\n`  `", malformed: 1
+        ),
+        Case(
+            name: "a stray backtick and a call in one line", reply: "The ` key. " + item.replacing("\n", with: ""),
+            text: "The ` key. ", malformed: 1),
+        Case(name: "a lone carriage return", reply: "a\r" + item, text: "a\r", malformed: 1),
+        Case(
+            name: "a span over an empty list item", reply: "The ` key\n1.\n" + item + " `", text: "The ` key\n1.\n `",
+            malformed: 1),
+        Case(
+            name: "a quote after a stray backtick", reply: "The ` key\n> " + item + " `", text: "The ` key\n>  `",
+            malformed: 1),
+        Case(
+            name: "an underlined heading after a stray backtick", reply: "The ` key\n===\n" + item + "\n`",
+            text: "The ` key\n===\n\n`", malformed: 1),
+        Case(
+            name: "a table after a stray backtick", reply: "The ` key\na | b\n--|--\n" + item + "\n`",
+            text: "The ` key\na | b\n--|--\n\n`", malformed: 1),
+        Case(
+            name: "raw HTML after a stray backtick", reply: "The ` key\n<div>\n" + item + "\n`",
+            text: "The ` key\n<div>\n\n`", malformed: 1),
+        Case(
+            name: "a fence that is indented code", reply: "-     ```\n  a\n  ```\n" + item,
+            text: "-     ```\n  a\n  ```\n", malformed: 1),
+        Case(
+            name: "a fence that goes on a paragraph", reply: "a\n2. ```\n   b\n   ```\n" + item,
+            text: "a\n2. ```\n   b\n   ```\n", malformed: 1),
+        Case(
+            name: "a closing line too far in", reply: "1. a\n\n   ```\n   b\n     ```\n" + item,
+            text: "1. a\n\n   ```\n   b\n     ```\n", malformed: 1),
+        Case(
+            name: "a closing line after a tab", reply: "> 1. ```\n>    b\n>\t```\n\n" + item,
+            text: "> 1. ```\n>    b\n>\t```\n\n", malformed: 1),
+        Case(
+            name: "a line that opens no fence", reply: "``` a ` b\n\n" + item, text: "``` a ` b\n\n",
+            calls: ["open_item"]),
         // Thinking. A call in it was only considered.
         Case(
             name: "closed thinking", reply: "<think>\nMaybe " + item + ", no.\n</think>\nHi.",
@@ -189,8 +287,12 @@ import Testing
     /// In closed code a call is a quotation: it stays as written, is not run and is not counted.
     @Test(arguments: [
         "Use `\(item)` so.", "Use `` a ` \(item) `` so.", "Write `<tool_call>` first.", "```xml\n\(item)\n```\nok",
-        "~~~\n\(item)\n~~~", "````\n```\n\(item)\n```\n````", "1. So:\n   ```\n   \(item)\n\n   ```\n",
-        "> ```\n> \(bare)\n> ```",
+        "~~~\n\(item)\n~~~", "````\n```\n\(item)\n```\n````",
+        "1. So:\n   ```\n   \(item.replacing("\n", with: "\n   "))\n\n   ```\n",
+        "> ```\n> \(bare.replacing("\n", with: "\n> "))\n> ```",
+        "```\n1. Example:\n    ```\n    \(item)\n    ```\n```",
+        "```\n> ```\n\(item)\n```",
+        "````\n\(item)\n```\n\(item)\n````", "```\n\(item)\n``` so\n```",
     ]) func closedCodeIsAQuotation(reply: String) {
         for tools in [ToolCallTests.tools, []] {
             #expect(Self.readEveryWay(reply, tools: tools) == Reading(text: reply, calls: [], malformed: 0))
@@ -235,30 +337,132 @@ import Testing
         }
     }
 
+    /// Else the call would be read, refused by its tool, and then stop the next request that tells the model so.
+    @Test func argumentsTooDeepForTheNextRequestDoNotRun() throws {
+        let tool = LLMTool(name: "t", description: "", parameters: #"{"properties":{"a":{"type":"array"}}}"#)
+        for (depth, runs) in [(OrderedJSON.maximumDepth - 1, true), (OrderedJSON.maximumDepth, false)] {
+            let value = String(repeating: "[", count: depth) + String(repeating: "]", count: depth)
+            let reading = Self.read([ToolCallTests.call("t", [("a", value)])], tools: [tool])
+            #expect(reading.calls.count == (runs ? 1 : 0) && reading.malformed == (runs ? 0 : 1))
+            _ = try reading.calls.templateValue()
+        }
+    }
+
+    struct Generator: RandomNumberGenerator {
+        var state: UInt64 = 20_261_219
+        mutating func next() -> UInt64 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return state ^ (state >> 29)
+        }
+    }
+
+    /// A reply of random parts, checked to read the same when it is cut at random places.
+    static func random(_ parts: [String], using random: inout Generator) -> (reply: String, reading: Reading) {
+        let reply = (0..<Int.random(in: 1...12, using: &random)).map { _ in parts.randomElement(using: &random)! }
+            .joined()
+        let whole = read([reply])
+        let cuts = (1..<reply.unicodeScalars.count).filter { _ in Int.random(in: 0..<4, using: &random) == 0 }
+        #expect(read(split(reply, at: cuts)) == whole, "\(reply.debugDescription) at \(cuts)")
+        return (reply, whole)
+    }
+
     /// Random replies from the parts of calls. Without backticks and tildes there is no code, so no mark may be left.
     @Test func noMarkIsLeftOutsideCode() {
-        struct Generator: RandomNumberGenerator {
-            var state: UInt64 = 20_261_219
-            mutating func next() -> UInt64 {
-                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-                return state ^ (state >> 29)
-            }
-        }
         var random = Generator()
         let parts =
             Self.marks + ["<think>", "</think>", "open_item>", "title>", "\n", " ", "3", "{", "word"]
+            + ["<tool_", "call>", "</", "<", "<func", "tion", "tion=open_item>", "item>", "<thi", "nk>"]
             + [Self.item, Self.note, Self.bare]
         for code in [[], ["`", "``", "```", "\n```\n", "\n\n", "\\"]] {
-            for _ in 0..<1_500 {
-                let reply = (0..<Int.random(in: 1...12, using: &random))
-                    .map { _ in (parts + code).randomElement(using: &random)! }.joined()
-                let whole = Self.read([reply])
-                let count = reply.unicodeScalars.count
-                let cuts = (1..<count).filter { _ in Int.random(in: 0..<4, using: &random) == 0 }
-                #expect(Self.read(Self.split(reply, at: cuts)) == whole, "\(reply.debugDescription) at \(cuts)")
+            for _ in 0..<3_000 {
+                let (reply, reading) = Self.random(parts + code, using: &random)
                 guard code.isEmpty else { continue }
-                #expect(Self.marks.allSatisfy { !whole.text.contains($0) }, "\(reply.debugDescription)")
+                #expect(Self.marks.allSatisfy { !reading.text.contains($0) }, "\(reply.debugDescription)")
             }
+        }
+    }
+
+    /// Foundation reads the same replies as Markdown. No call that stands in code there may run, and no mark that
+    /// stands outside code there may be left.
+    @Test func noCallRunsThatMarkdownQuotes() throws {
+        var random = Generator()
+        let call = "<tool_call>\n<function=open_item>\n<parameter=item>\n3\n</parameter>\n</function>\n</tool_call>"
+        let parts =
+            ["`", "`", "``", "```", "\n```\n", "\n```\n", "\n~~~\n", "~~~", "````", "\n", "\n", "\n\n", "\\"]
+            + [" ", "   ", "    ", "\t", "> ", "- ", "1. ", "2) ", "# ", "\n# a\n", "| a | b |\n|---|---|\n"]
+            + ["\na | b\n:--|--\n", "| ", "word", "a ` b", "<b>", "\n<div>\n", "</b>", "<!-- ", " -->", "[a](b"]
+            + [")", "\n---\n", "\n===\n", "[a]: ", "<a href=\"", "\">", "\r\n", "\n- ", "\n> ", "\n   ```\n"]
+            + ["\n> ```\n", "- ```\n", "\n  "]
+            + Array(repeating: call, count: 12)
+        var (ran, quoted) = (0, 0)
+        for _ in 0..<6_000 {
+            let (written, _) = Self.random(parts, using: &random)
+            // Each call gets its own number.
+            let pieces = written.components(separatedBy: "\n3\n")
+            let reply = pieces.indices.dropFirst().reduce(pieces[0]) { $0 + "\n\(1_000 + $1)\n" + pieces[$1] }
+            let reading = Self.read([reply])
+            // Its parser takes these lines for raw HTML after a list item, which CommonMark does not.
+            let known = reply.replacing("</function>", with: "</function_>")
+                .replacing("</parameter>", with: "</parameter_>")
+            let markdown = try AttributedString(markdown: known, options: .init(interpretedSyntax: .full))
+            var code: Set<Int> = []
+            var marks = 0
+            for run in markdown.runs {
+                let isCode =
+                    run.inlinePresentationIntent?.contains(.code) == true
+                    || run.presentationIntent?.components.contains {
+                        if case .codeBlock = $0.kind { true } else { false }
+                    } == true
+                let text = String(markdown[run.range].characters)
+                for number in pieces.indices.dropFirst() where isCode && text.contains("\(1_000 + number)") {
+                    code.insert(number)
+                }
+                for _ in text.ranges(of: "<tool_call>") {
+                    marks += 1
+                    if isCode { code.insert(-marks) }
+                }
+            }
+            for call in reading.calls {
+                let number = (1..<pieces.count).first { call.arguments.contains("\(1_000 + $0)") }!
+                ran += 1
+                #expect(
+                    !code.contains(number) && (marks != pieces.count - 1 || !code.contains(-number)),
+                    "runs \(number) of \(reply.debugDescription)")
+            }
+            for number in 1..<max(pieces.count, 1) where reading.text.contains("\(1_000 + number)") {
+                quoted += 1
+                #expect(code.contains(number), "shows \(number) of \(reply.debugDescription)")
+            }
+        }
+        #expect(ran > 1_000 && quoted > 100)
+    }
+
+    /// 112 seconds for 160 KB before the reader remembered what it had searched.
+    @Test(.timeLimit(.minutes(5)), arguments: [64_000, 200_000]) func longRepliesTakeLittleTime(size: Int) {
+        func fill(_ part: String) -> String { String(repeating: part, count: size / part.utf8.count) }
+        let start = "<tool_call>\n<function=create_note>\n<parameter=title>\nT\n</parameter>\n<parameter=text>\n"
+        let end = "\n</parameter>\n</function>\n</tool_call>"
+        let replies = [
+            start + fill("> a\n") + end, start + fill(String(repeating: "word ", count: 12) + ">\n") + end,
+            start + fill("> a\n"), start + fill("</param") + end, fill("1"), fill("-"), fill("> "), fill("- "),
+            fill("<tool_call>"), fill("<tool_call> x "), fill("<function=a "), fill("<function=a>"), fill("<tool_ "),
+            fill("<parameter=a>"), fill("</tool_call>"), fill(Self.item), fill("<think>" + Self.item),
+            "<think>" + fill(Self.item), "<think>" + fill("<tool_call>"), "```\n" + fill("<tool_call> x\n"),
+            "` " + fill("<tool_call> x "), "` " + fill("<b> "), fill("`a` "), fill("`"), "```" + fill("word "),
+            fill("\n"), "`\n" + fill(" "), fill("` \n\n"), fill("```\n"), fill("``` a ` \n"), fill("a\\"),
+            fill("</think>" + Self.item), start + fill("<tool_call>"), "<tool_call>{" + fill("<tool_call>{"),
+            "<tool_call>\n<function=create_note>\n" + fill("<parameter=a>\n1\n</parameter>\n") + end,
+            "<tool_call>\n<function=create_note>\n" + fill("<parameter=a>\n1\n"),
+        ]
+        for reply in replies {
+            let cuts = Array(stride(from: 5, to: reply.unicodeScalars.count, by: 5))
+            let pieces = Self.split(reply, at: cuts)
+            let begin = ContinuousClock.now
+            let parts = Self.read(pieces)
+            let whole = Self.read([reply])
+            let time = ContinuousClock.now - begin
+            #expect(parts == whole, "\(reply.prefix(40).debugDescription)")
+            #expect(time < .seconds(10), "\(reply.prefix(40).debugDescription)")
         }
     }
 }

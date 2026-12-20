@@ -43,7 +43,7 @@ extension LLMTool {
             + #""parameters":\#(parameters)}}"#
         do {
             try OrderedJSON.requireObject(parameters)
-            return try OrderedJSON.parse(Data(tool.utf8))
+            return try OrderedJSON.parse(Data(tool.utf8), wrapping: 2)
         } catch { throw .malformedSpec }
     }
 
@@ -69,7 +69,7 @@ extension [LLMToolCall] {
         }
         do {
             for call in self { try OrderedJSON.requireObject(call.arguments) }
-            return try OrderedJSON.parse(Data("[\(calls.joined(separator: ","))]".utf8))
+            return try OrderedJSON.parse(Data("[\(calls.joined(separator: ","))]".utf8), wrapping: 3)
         } catch { throw .malformedSpec }
     }
 }
@@ -102,8 +102,9 @@ enum OrderedJSON {
         guard case .object = try parse(Data(text.utf8)) else { throw Malformed() }
     }
 
-    static func parse(_ data: Data) throws -> Value {
-        var parser = Parser(bytes: Array(data))
+    /// `levels` are those that Halo wrote around the text from outside. They do not count.
+    static func parse(_ data: Data, wrapping levels: Int = 0) throws -> Value {
+        var parser = Parser(bytes: Array(data), depth: -levels)
         let value = try parser.value()
         parser.skipWhitespace()
         guard parser.index == parser.bytes.count else { throw Malformed() }
@@ -113,10 +114,11 @@ enum OrderedJSON {
     private struct Parser {
         let bytes: [UInt8]
         var index = 0
-        var depth = 0
+        var depth: Int
 
-        init(bytes: [UInt8]) {
+        init(bytes: [UInt8], depth: Int) {
             self.bytes = bytes
+            self.depth = depth
         }
 
         mutating func skipWhitespace() {
