@@ -55,7 +55,8 @@ import Testing
         #expect(state.selectedID == 256_000)
         #expect(state.currentID == 600_000)
         let replaced = [
-            MeetingChapter(startMilliseconds: 0, endMilliseconds: 300_000, title: "so where were we", source: .firstWords),
+            MeetingChapter(
+                startMilliseconds: 0, endMilliseconds: 300_000, title: "so where were we", source: .firstWords),
             MeetingChapter(startMilliseconds: 300_000, endMilliseconds: 900_000, title: "next up", source: .firstWords),
         ]
         state.update(chapters: replaced, currentID: 300_000)
