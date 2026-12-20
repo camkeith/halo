@@ -162,6 +162,11 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** Halo pastes only when it can put the earlier clipboard back, and puts it back afterwards whether or not the paste could be seen
 - **AND** Undo never leaves the original on the clipboard; only Copy Original puts it there
 
+#### Scenario: The clipboard could not be put back
+- **WHEN** the clipboard privacy setting changes, or the pasteboard refuses the copy, before Halo puts the clipboard back after Replace or Undo
+- **THEN** the toast says "Your clipboard wasn't restored."
+- **AND** after Undo, Halo clears the original from the clipboard while the clipboard still holds Halo's write
+
 #### Scenario: App not allowed
 - **WHEN** Halo may not control the frontmost app
 - **THEN** a toast says so and offers to open the permission guide, and no panel opens
