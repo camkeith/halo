@@ -117,6 +117,8 @@ final class FakeRunner: StepRunner {
     let number: Int
     let log: StepLog
     let reply: [Int]
+    /// What the runner has read, a restored start included.
+    private(set) var read: [Int] = []
     private var decoded = 0
 
     init(log: StepLog, reply: [Int]) {
@@ -127,13 +129,23 @@ final class FakeRunner: StepRunner {
 
     func prefill(_ tokens: ArraySlice<Int>) throws {
         log.record(.prefill(runner: number, tokens: tokens.count))
+        read += tokens
     }
 
     func decode(after token: Int) throws -> Int {
         log.record(.decode(runner: number))
+        read.append(token)
         defer { decoded += 1 }
         return decoded < reply.count ? reply[decoded] : FixtureTokenizer.imEnd
     }
+
+    private final class Checkpoint: RunnerCheckpoint {
+        let read: [Int]
+        init(read: [Int]) { self.read = read }
+    }
+
+    func checkpoint() -> (any RunnerCheckpoint)? { Checkpoint(read: read) }
+    func restore(_ checkpoint: any RunnerCheckpoint) { read = (checkpoint as! Checkpoint).read }
 }
 
 /// How many fake models anything still refers to, and the most at one time.
@@ -276,6 +288,11 @@ final class Recorder<Element: Sendable>: Sendable {
     func append(_ item: Element) { items.withLock { $0.append(item) } }
 }
 
+/// Something a test sets later for the fakes to call.
+final class Hook: Sendable {
+    let run = Mutex<@Sendable () -> Void>({})
+}
+
 /// A model spec with one weight file of `bytes` and well-formed hashes; the fake verifier never reads it.
 func fakeSpec(_ name: String, bytes: Int64) -> ModelSpec {
     ModelSpec(
@@ -295,6 +312,8 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
     let exits: Recorder<Int32>
     /// One entry each time the manager cleared MLX's cache.
     let cacheClears: Recorder<Bool>
+    /// Called when the manager clears MLX's cache, so a test can hand out the memory that frees.
+    let onCacheClear: Hook
     let generationDiagnostics = Recorder<String>()
     let manager: ModelManager
 
@@ -326,6 +345,8 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
         self.loader = loader
         let cacheClears = Recorder<Bool>()
         self.cacheClears = cacheClears
+        let onCacheClear = Hook()
+        self.onCacheClear = onCacheClear
         var environment = ModelManager.Environment(
             loader: loader,
             verifier: verifier
@@ -333,7 +354,10 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
                     root: FileManager.default.temporaryDirectory.appending(path: "HaloLLMEngineTests-\(UUID())"),
                     hash: { _, _, _ in }),
             memory: memory, transaction: transaction, gate: gate,
-            mlx: MLXMemoryHooks(clearCache: { cacheClears.append(true) }),
+            mlx: MLXMemoryHooks(clearCache: {
+                cacheClears.append(true)
+                onCacheClear.run.withLock { $0 }()
+            }),
             machine: MachineInfo(chip: "Test", memoryGB: 48),
             defaults: ServiceDefaults(defaults), now: now, sleep: sleep,
             exit: { code in

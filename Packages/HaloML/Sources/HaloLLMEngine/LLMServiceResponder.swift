@@ -147,6 +147,15 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
         }
     }
 
+    /// At once, without a turn or the guard: it frees memory and starts no GPU work.
+    public func textRemoved(count: Int, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let manager = manager
+        Task(priority: .userInitiated) {
+            await manager.textRemoved(count: count)
+            Self.send(LLMReply.value(LLMAck()), to: reply)
+        }
+    }
+
     public func simulatePressure(level: String) {
         #if DEBUG
             guard let level = LLMPressure(rawValue: level) else { return }
@@ -160,6 +169,8 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
     public func connectionEnded() {
         retired.withLock { $0 = true }
         admission.finish()
+        let manager = manager
+        Task { await manager.dropKept() }
     }
 
     private func runModelWork<Value: Codable & Sendable>(
@@ -171,6 +182,8 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
             Task(priority: priority) { [weak self] in
                 guard let self, isOpen else { return Self.send(LLMReply<Value>.failure(.cancelled), to: reply) }
                 Self.send(await Self.reply { try await body(manager) }, to: reply)
+                // It may have waited for its turn while the connection ended.
+                if !isOpen { await manager.dropKept() }
             }
         }
         if case .terminated = admission.yield(.work(dispatch)) { dispatch(false) }

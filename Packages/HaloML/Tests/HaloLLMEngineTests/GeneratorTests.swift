@@ -33,6 +33,108 @@ import Testing
             ])
     }
 
+    /// The next step of a turn continues from the whole last prompt; the next question from what the two before it had
+    /// in common. Whatever it starts from, the model has read exactly the prompt.
+    @Test func aPromptContinuesFromWhatAnEarlierOneAlreadyPrefilled() async throws {
+        let kept = PromptReuse<any RunnerCheckpoint>()
+        let parameters = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512)
+        func run(_ prompt: [Int]) async throws -> GenerationOutput {
+            let runner = FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK"))
+            let output = try await Generator(gate: gate).run(
+                runner: runner, prompt: prompt, parameters: parameters, reuse: (kept, model: 1, removals: 0))
+            #expect(runner.read == prompt)
+            #expect(output.progress.prefilledTokens == prompt.count - 1)
+            return output
+        }
+        /// A question after 1,000 tokens of system prompt and tools.
+        func question(_ first: Int, _ count: Int) -> [Int] { prompt(1_000) + Array(repeating: first, count: count) }
+
+        let first = try await run(question(1, 100))
+        #expect(first.reusedTokens == 0)
+        #expect(first.prefillSteps == [512, 512, 75])
+        let step = try await run(question(1, 800))
+        #expect(step.reusedTokens == 1_099)
+        #expect(step.prefillSteps == [512, 188])
+        #expect(step.promptTokens == 1_800)
+        // The last prompt token is never reused, so the same prompt only decodes.
+        #expect(try await run(question(1, 800)).prefillSteps == [])
+
+        // Another question: its prefill stops once at the common part, the last multiple of 32 before token 1,000.
+        #expect(try await run(question(2, 100)).prefillSteps == [512, 480, 107])
+        let next = try await run(question(3, 100))
+        #expect(next.reusedTokens == 992)
+        #expect(next.prefillSteps == [107])
+    }
+
+    /// The copy belongs to the step it follows: a dictation key press may have to wait for both.
+    @Test func keepingAStateCountsIntoItsStep() async throws {
+        final class CopyingRunner: StepRunner {
+            final class Checkpoint: RunnerCheckpoint {}
+            let clock: ManualClock
+            init(clock: ManualClock) { self.clock = clock }
+            func prefill(_ tokens: ArraySlice<Int>) throws { clock.advance(by: .milliseconds(30)) }
+            func decode(after token: Int) throws -> Int {
+                clock.advance(by: .milliseconds(10))
+                return 7
+            }
+            func checkpoint() throws -> (any RunnerCheckpoint)? {
+                clock.advance(by: .milliseconds(50))
+                return Checkpoint()
+            }
+        }
+        let clock = ManualClock()
+        let parameters = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512)
+        let kept = PromptReuse<any RunnerCheckpoint>()
+        let output = try await Generator(gate: gate, now: clock.now).run(
+            runner: CopyingRunner(clock: clock), prompt: prompt(301), parameters: parameters,
+            reuse: (kept, model: 1, removals: 0))
+        #expect(output.longestStepSeconds == 0.08)
+        #expect(output.prefillSteps == [300])
+        #expect(!kept.isEmpty)
+        let plain = try await Generator(gate: gate, now: clock.now).run(
+            runner: CopyingRunner(clock: clock), prompt: prompt(301), parameters: parameters)
+        #expect(plain.longestStepSeconds == 0.03)
+    }
+
+    /// Dictation that starts during the last prefill step waits for that step and its copy, and for nothing more.
+    @Test func noStepFollowsTheCopyWhileTheGuardIsHeld() async throws {
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        log.onStep.withLock {
+            $0 = { _, count in
+                if count == 2 {
+                    entered.signal()
+                    proceed.wait()
+                }
+            }
+        }
+        let (gate, log) = (gate, log)
+        let task = Task {
+            let reuse = PromptReuse<any RunnerCheckpoint>()
+            let output = try await Generator(gate: gate).run(
+                runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt(600),
+                parameters: GenerationParameters(
+                    maxTokens: 10, stopTokens: [FixtureTokenizer.imEnd], role: .agent, stepTokens: 512),
+                reuse: (reuse, model: 1, removals: 0))
+            #expect(!reuse.isEmpty)
+            return output
+        }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                entered.wait()
+                continuation.resume()
+            }
+        }
+        await gate.setGuard(held: true, sequence: 1)
+        proceed.signal()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(log.all.count == 2)
+        await gate.setGuard(held: false, sequence: 2)
+        let output = try await task.value
+        #expect(output.finish == .stop)
+        #expect(output.guardWaits == 1)
+    }
+
     @Test func maxTokensEndsWithLength() async throws {
         let runner = FakeRunner(log: log, reply: Array(repeating: 120, count: 50))
         let output = try await Generator(gate: gate).run(
@@ -88,6 +190,20 @@ import Testing
             runner: runner, prompt: prompt(600),
             parameters: GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512))
         #expect(runner.steps == ["read 512", "prefill 512", "read 87", "prefill 87"])
+    }
+
+    /// The latency bench reports both; a dictation key press waits for at most the longest step.
+    @Test func recordsTheLongestStepAndTheFirstToken() async throws {
+        let clock = ManualClock()
+        let start = clock.now()
+        // 600 prompt tokens are two prefill steps, then one decode step per token.
+        let milliseconds = [30, 90, 10, 40]
+        log.onStep.withLock { $0 = { _, count in clock.advance(by: .milliseconds(milliseconds[count - 1])) } }
+        let output = try await Generator(gate: gate, now: clock.now).run(
+            runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt(600),
+            parameters: GenerationParameters(maxTokens: 2, stopTokens: [], role: .agent, stepTokens: 512))
+        #expect(output.longestStepSeconds == 0.09)
+        #expect(output.firstTokenAt == start + .milliseconds(130))
     }
 
     @Test func backgroundStepsFollowTheStepSizer() async throws {
@@ -267,6 +383,63 @@ import Testing
                 .text("O"), .text("K"),
             ])
     }
+
+    /// Both layer kinds of the Qwen models, linear and full attention, with Qwen4's key blocks and token history: a prompt
+    /// that continues from the one before gives the tokens of a fresh run, twice, so a kept copy does not change when it
+    /// is used.
+    @Test(
+        .enabled(if: MLXCPUCompile.available, "MLX cannot compile a CPU kernel on this machine"),
+        arguments: tinyModels)
+    func continuingFromTheLastPromptGivesTheTokensOfAFreshRun(type: String, config: String) async throws {
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                MLXRandom.seed(7)
+                let model = try await LLMTypeRegistry.shared.createModel(
+                    configuration: Data(config.utf8), modelType: type)
+                eval(model.parameters().flattened().map(\.1))
+                let kept = PromptReuse<any RunnerCheckpoint>()
+                let parameters = GenerationParameters(maxTokens: 8, stopTokens: [], role: .agent, stepTokens: 16)
+                func run(_ count: Int, _ kept: PromptReuse<any RunnerCheckpoint>?) async throws -> GenerationOutput {
+                    try await Generator(gate: gate).run(
+                        runner: MLXStepRunner(model: model, temperature: 0), prompt: prompt(count),
+                        parameters: parameters, reuse: kept.map { ($0, model: 1, removals: 0) })
+                }
+                _ = try await run(40, kept)
+                for (count, reused) in [(45, 39), (45, 44), (70, 44)] {
+                    let resumed = try await run(count, kept)
+                    #expect(resumed.reusedTokens == reused)
+                    #expect(try await run(count, nil).tokens == resumed.tokens)
+                }
+            }
+        }
+    }
+
+    static let tinyModels = [
+        (
+            "qwen3_5_text",
+            #"""
+            {"model_type": "qwen3_5_text", "hidden_size": 64, "intermediate_size": 64, "num_hidden_layers": 4,
+            "num_attention_heads": 2, "num_key_value_heads": 1, "head_dim": 32, "vocab_size": 128,
+            "full_attention_interval": 2, "linear_num_value_heads": 2, "linear_num_key_heads": 2,
+            "linear_key_head_dim": 32, "linear_value_head_dim": 32, "linear_conv_kernel_dim": 4, "rms_norm_eps": 1e-6,
+            "tie_word_embeddings": true, "max_position_embeddings": 4096}
+            """#
+        ),
+        (
+            "qwen4_exp",
+            #"""
+            {"model_type": "qwen4_exp", "text_config": {"hidden_size": 64, "num_hidden_layers": 4,
+            "num_attention_heads": 4, "num_key_value_heads": 2, "head_dim": 32, "vocab_size": 128, "rms_norm_eps": 1e-6,
+            "full_attention_interval": 4, "num_experts": 8, "num_experts_per_tok": 2, "moe_intermediate_size": 32,
+            "shared_expert_intermediate_size": 32, "linear_num_key_heads": 2, "linear_num_value_heads": 4,
+            "linear_key_head_dim": 16, "linear_value_head_dim": 16, "linear_conv_kernel_dim": 4, "hc_count": 4,
+            "hc_lowrank": 16, "indexer_n_heads": 2, "indexer_kv_heads": 1, "indexer_head_dim": 16, "indexer_budget": 8,
+            "indexer_compress_ratio": 4, "ngram_size": 3, "heads_per_ngram": 2, "ngram_vocab_size_base": 101,
+            "ple_embed_dim": 128, "ple_layer_ids": [1, 2], "eos_token_id": [1, 2],
+            "rope_parameters": {"rope_theta": 10000000, "partial_rotary_factor": 0.25}}}
+            """#
+        ),
+    ]
 
     /// The production runner drives a tiny random `qwen3` model on MLX's CPU device to the same greedy tokens as
     /// mlx-swift-lm's `TokenIterator`. Skipped where MLX cannot build a CPU kernel (`MLXCPUCompile`).
