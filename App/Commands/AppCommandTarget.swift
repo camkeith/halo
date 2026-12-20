@@ -169,7 +169,7 @@ extension AppCommandTarget.Access {
 
 /// The original text behind an Undo toast. Only the toast's own actions hold it, so it goes when the toast closes,
 /// is replaced or is retired.
-final class CommandOriginal: Sendable {
+nonisolated final class CommandOriginal: Sendable {
     /// How many exist now, so a test can prove that none outlives its toast.
     static let live = Atomic<Int>(0)
 

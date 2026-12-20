@@ -1,0 +1,98 @@
+import AppKit
+import ApplicationServices
+import Foundation
+import HaloPlatform
+import Testing
+
+@testable import Halo
+
+/// add-voice-commands task 2.7: a selection in TextEdit and in a Safari text area is replaced and undone through the
+/// live path (the AX client, `CommandSelection`, `AppCommandTarget.apply`, the dictation's `TextInserter`), with no
+/// model. Opt-in on an idle Mac with Accessibility for the test host and nothing typed meanwhile:
+/// `TEST_RUNNER_HALO_COMMAND_APP_RUN=1 make test`. Never in CI. It works on scratch files in a temporary folder and
+/// leaves their windows open, so no other document of TextEdit or Safari is touched.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct CommandAppRunTests {
+    static let enabled = ProcessInfo.processInfo.environment["HALO_COMMAND_APP_RUN"] == "1"
+    static let message = "Hi Jon,\nhey can u send the plan by friday\nThanks"
+    static let selected = "hey can u send the plan by friday"
+    static let rewritten = "Could you send the plan by Friday?"
+
+    @Test func textEditReplacesAndUndoes() async throws {
+        guard Self.enabled, AXIsProcessTrusted() else { return }
+        let file = try Self.scratch("halo-command-run.txt", Self.message)
+        try await run(file: file, bundleID: "com.apple.TextEdit")
+    }
+
+    @Test func aSafariTextAreaReplacesAndUndoes() async throws {
+        guard Self.enabled, AXIsProcessTrusted() else { return }
+        let page =
+            "<!doctype html><title>Halo command run</title><textarea id=t autofocus rows=6 cols=60>"
+            + Self.message + "</textarea><script>document.getElementById('t').focus()</script>"
+        let file = try Self.scratch("halo-command-run.html", page)
+        try await run(file: file, bundleID: "com.apple.Safari")
+    }
+
+    private func run(file: URL, bundleID: String) async throws {
+        let appURL = try #require(NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID))
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        let running = try await NSWorkspace.shared.open(
+            [file], withApplicationAt: appURL, configuration: configuration)
+        let pid = running.processIdentifier
+        #expect(await eventually { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid })
+
+        let client = LiveAccessibilityClient()
+        // Wait for the field to have the focus, then select the words a person would.
+        var element: FocusedElement?
+        for _ in 0..<100 {
+            if case .focused(let focused) = await client.focusedTarget(pid: pid),
+                let state = await client.readBack(token: focused.token), state.value.contains(Self.selected)
+            {
+                element = focused
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let field = try #require(element)
+        let value = try #require(await client.readBack(token: field.token)).value
+        let start = (value as NSString).range(of: Self.selected).location
+        let range = start..<(start + Self.selected.utf16.count)
+        #expect(await client.select(range, token: field.token))
+
+        let inserter = TextInserter.live(
+            sourceBundleID: Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo", accessibility: client)
+        let access = AppCommandTarget.Access.live(
+            accessibility: client,
+            insert: { text, target in await inserter.insert(text, into: target).outcome },
+            typingAllowed: DictationWiring.typingAllowed, dictationBusy: { false })
+        let app = try #require(access.frontmost())
+        guard case .selected(let proof) = await access.read(app) else {
+            Issue.record("the selection was not read in \(bundleID)")
+            return
+        }
+        #expect(proof.text == Self.selected && proof.range == range)
+
+        let target = AppCommandTarget(proof: proof, anchor: .zero)
+        let outcome = await target.apply(Self.rewritten, access: access, hide: {}, isWanted: { true })
+        #expect(outcome == .replaced(undoAt: start), "\(bundleID)")
+        let replaced = Self.message.replacingOccurrences(of: Self.selected, with: Self.rewritten)
+        #expect(await client.readBack(token: field.token)?.value == replaced, "\(bundleID)")
+
+        // Halo's Undo: select Halo's text again, check it, put the original back.
+        let undone = await access.reselect(Self.rewritten, start, proof, access.frontmost())
+        let fresh = try #require(undone, "Undo did not find Halo's text in \(bundleID)")
+        let back = await access.insert(Self.selected, fresh)
+        #expect(back == .inserted(.verified) || back == .inserted(.unverified), "\(bundleID)")
+        let token = try #require(fresh.element?.token)
+        #expect(await client.readBack(token: token)?.value == Self.message, "\(bundleID)")
+    }
+
+    private static func scratch(_ name: String, _ text: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "halo-command-run-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
+}
