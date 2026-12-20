@@ -65,7 +65,7 @@ import Testing
     }
 
     /// Counts what the service did for one summary.
-    private final class Metered: MeetingSummaryService, @unchecked Sendable {
+    private final class Metered: ModelRequestService, @unchecked Sendable {
         let client: LLMServiceClient
         private let lock = NSLock()
         private(set) var stats: [(seconds: Double, stats: LLMStats)] = []

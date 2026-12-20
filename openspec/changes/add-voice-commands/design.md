@@ -204,3 +204,8 @@ Where the code or a closer look changed the plan, and why.
 16. A command never becomes the last outcome, whatever its end. The dial and Paste Last read the last outcome to describe the last dictation, and a cancelled command would have marked that dictation as deleted. The notch knows a command by `lastCommandID`. A failed command shows the notice that a dictation shows for the same failure, through `NoticeCenter.commandFailed`, which leaves the last dictation's own notice actions alone.
 17. A command's log line has codes only. The line for a dictation has the length of its audio, which says something about the length of a command.
 18. If the hold becomes a command during the context read, the record for learning from the last dictation is put back, so the next dictation can still learn from it.
+
+**One request to the model (1.13a)**
+
+19. `ModelRequest` keeps the wait for memory for background work only. For a person, too little memory is an error that names it, and a lost request is sent again once, not twice. Its pause is the one summaries have, 5 seconds.
+20. A phase that arrives after the service lost a request no longer replaces "Waiting for memory" in a summary. The old loop let a late one through until the pause ended. Nothing else about summaries changes.

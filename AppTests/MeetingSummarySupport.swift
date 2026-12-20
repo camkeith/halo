@@ -34,7 +34,7 @@ extension LocalStore {
 }
 
 /// The language model service as a test drives it: each request gets the next scripted step.
-final class FakeSummaryService: MeetingSummaryService {
+final class FakeSummaryService: ModelRequestService {
     enum Step: Sendable {
         case reply(String)
         case phases([LLMPhase], then: String)

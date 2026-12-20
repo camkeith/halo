@@ -57,8 +57,8 @@ Useful alone: "make a table from this note", and rewriting a selection in a note
 
 ### Engine
 
-- [ ] 1.12 Built by `agent-tools`' contract pull request, for `.rewrite` and `.notes`, which must merge first. Check it here: `Packages/HaloML/Sources/HaloLLMEngine/LLMServiceResponder.swift`: `privateDiagnostics` is true for every `.rewrite` request, in `generateStreaming` and in `generate`, which does not pass it today, as well as for the streaming `.agent` requests that have it now (design D4).
-  - Verify: `LLMServiceResponderTests.askStreamDoesNotLogGenerationTokenCounts` covers `.rewrite` and `.notes`, streaming and not: no line or signpost carries a token or event count.
+- [x] 1.12 Built by `agent-tools`' contract pull request, for `.rewrite` and `.notes`, which must merge first. Check it here: `Packages/HaloML/Sources/HaloLLMEngine/LLMServiceResponder.swift`: `privateDiagnostics` is true for every `.rewrite` request, in `generateStreaming` and in `generate`, which does not pass it today, as well as for the streaming `.agent` requests that have it now (design D4).
+  - Verify: `LLMServiceResponderTests.noRoleLogsGenerationTokenCounts` covers `.rewrite` and `.notes`, streaming and not: no line or signpost carries a token or event count.
 
 ### App and panel
 
