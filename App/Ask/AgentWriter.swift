@@ -132,3 +132,37 @@ import HaloData
         }?.id
     }
 }
+
+extension AskRunner.Agent {
+    /// The app's agent (add-agent-tools D7): writes go through the notes on the main actor. Let Ask change your library
+    /// is read again at the moment of each write, so turning it off during a turn refuses the turn's next change, and
+    /// a closed library refuses with nothing written.
+    nonisolated static func app(
+        changes: ChangesSwitch, notes: @escaping @MainActor @Sendable () -> NotesCoordinator?
+    ) -> Self {
+        Self(
+            changesLibrary: { changes.isOn },
+            write: { tool, arguments, replyID, run in
+                await Task { @MainActor in
+                    var run = run
+                    guard changes.isOn else {
+                        return (
+                            AgentWriter.Outcome(
+                                result: .failure(AgentCallError(AgentRules.changesOffText)), refusal: .changesOff),
+                            run
+                        )
+                    }
+                    guard let coordinator = notes() else {
+                        return (
+                            AgentWriter.Outcome(
+                                result: .failure(AgentCallError("the library is not open, so nothing was written")),
+                                refusal: .other), run
+                        )
+                    }
+                    let outcome = await AgentWriter(store: coordinator.store, notes: coordinator)
+                        .write(tool, arguments, replyID: replyID, run: &run)
+                    return (outcome, run)
+                }.value
+            })
+    }
+}

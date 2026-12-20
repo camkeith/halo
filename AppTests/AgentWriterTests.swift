@@ -120,6 +120,33 @@ import Testing
 
     // MARK: Support
 
+    /// The app's write closure reads Let Ask change your library at each write: turned off between two calls of one
+    /// turn, the second is refused and the library keeps only the first change.
+    @Test func changesTurnedOffBetweenTwoWritesRefuseTheSecond() async throws {
+        let rig = try await NotesRig()
+        defer { rig.files.remove() }
+        let changes = ChangesSwitch()
+        let coordinator = rig.coordinator
+        let write = try #require(AskRunner.Agent.app(changes: changes, notes: { coordinator }).write)
+        let reply = try await runningReply(rig)
+        let (first, run) = await write(
+            .createNote, try arguments(.createNote, ["title": "First plan", "text": "Pack"]), reply,
+            AgentRun(passages: []))
+        #expect((try? first.result.get()) != nil && first.stepID != nil)
+        changes.isOn = false
+        let (second, _) = await write(
+            .addToNote, try arguments(.addToNote, ["item": "1", "text": "Move"]), reply, run)
+        #expect(second.refusal == .changesOff && second.stepID == nil)
+        #expect(second.result == .failure(AgentCallError(AgentRules.changesOffText)))
+        let (third, _) = await write(
+            .createNote, try arguments(.createNote, ["title": "Second plan", "text": "Move"]), reply, run)
+        #expect(third.refusal == .changesOff)
+        #expect(try await rig.store.noteID(forTitleKey: TitleKey.make("Second plan")) == nil)
+        let created = try #require(try await rig.store.noteID(forTitleKey: TitleKey.make("First plan")))
+        #expect(try await rig.store.noteBody(id: created) == "Pack")
+        #expect(try await rig.store.askChanges(replyID: reply).count == 1)
+    }
+
     private func writer(_ rig: NotesRig) -> AgentWriter {
         AgentWriter(store: rig.store, notes: rig.coordinator, now: { rig.instant })
     }
