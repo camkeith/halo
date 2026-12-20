@@ -85,20 +85,37 @@ import Testing
     }
 
     /// The title before a rename, which Undo could bring back.
-    @Test func anEarlierTitleOfANote() async throws {
+    @Test(arguments: ["note", "meeting", "ask_conversation"]) func anEarlierTitle(table: String) async throws {
         try await withAskStore { store, fixture in
             let token = memoryToken()
             let words = "Jon leads \(token)"
             let id = try await store.save(words, from: .typed(typed(words)))
-            let note = try await store.createNote(title: words, body: "Crew", at: askEpoch)
-            try await store.commitNote(
-                id: note, title: "Plan", body: "Crew", author: .owner, at: askEpoch.addingTimeInterval(60))
+            let later = askEpoch.addingTimeInterval(60)
+            let item: String
+            var named = ""
+            switch table {
+            case "note":
+                item = try await store.createNote(title: words, body: "Crew", at: askEpoch)
+                named = item
+                try await store.commitNote(id: item, title: "Plan", body: "Crew", author: .owner, at: later)
+            case "meeting":
+                item = try await finishedMeeting(store, at: askEpoch, title: words, state: .done)
+                named = item
+                try await store.renameMeeting(id: item, title: "Plan", at: later)
+            default:
+                let message = AskVersion(
+                    turnID: UUID().uuidString, ordinal: 1, text: "Who?", sentAt: askEpoch, lookIn: askScope())
+                item = try await store.createConversation(firstVersion: message, attachments: [], at: askEpoch)
+                named = message.id
+                try await store.renameConversation(id: item, title: words, at: askEpoch)
+                try await store.renameConversation(id: item, title: "Plan", at: later)
+            }
             let question = try await store.memoryForgetQuestion(id: id)
-            #expect(question.alsoIn.map(\.id) == [note] && question.alsoIn.allSatisfy(\.isEarlier))
+            #expect(question.alsoIn.map(\.id) == [named] && question.alsoIn.allSatisfy(\.isEarlier))
             try await store.forgetMemory(question, eraseDictation: true)
             #expect(try await remains(of: token, store, fixture) == [])
             let title = try await store.withDatabase { db in
-                try String.fetchOne(db, sql: "SELECT title FROM note WHERE id = ?", arguments: [note])
+                try String.fetchOne(db, sql: "SELECT title FROM \(table) WHERE id = ?", arguments: [item])
             }
             #expect(title == "Plan")
         }

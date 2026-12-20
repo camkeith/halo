@@ -264,8 +264,8 @@
             let crew = AskDraftAttachment(
                 data: Data("Crew of five".utf8), kind: "text", extractedText: "Crew of five", lineCount: 1)
             let thread = AskThread.start(
-                text: spoken, attachments: [AskAttachmentRef(blobHash: crew.hash, name: "Crew.txt")],
-                origins: [AskInputSpan(0..<spoken.utf16.count, .dictated, dictationID: dictation)],
+                text: spoken, origins: [AskInputSpan(0..<spoken.utf16.count, .dictated, dictationID: dictation)],
+                attachments: [AskAttachmentRef(blobHash: crew.hash, name: "Crew.txt")],
                 lookIn: AskScope(shipped: [.dictations]), at: at(11, 12))
             guard let sent = thread.selectedPath().first else { return }
             try await store.createConversation(id: thread.id, firstVersion: sent, attachments: [crew], at: at(11, 12))

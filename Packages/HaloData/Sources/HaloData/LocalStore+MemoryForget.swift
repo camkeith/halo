@@ -28,7 +28,7 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public let id: String
         /// Putting it back would bring the words back.
         public let isInTrash: Bool
-        /// The rows to remove when superseded text says it: earlier versions and titles of a note, what a retry replaced in
+        /// The rows to remove when superseded text says it: earlier versions of a note, old titles, what a retry replaced in
         /// a dictation, or earlier summaries of a call. Nil when the item says it now.
         let earlier: [String]?
 
@@ -356,7 +356,7 @@ private struct ForgetScope {
             db, versions: try MemorySources.lost(db, to: [.dictations(dictations)]).filter { !own.contains($0) })
         learnedWords = try LearnedSources.wordsTaught(db, onlyBy: dictations)
         files = try MemoryEraser.files(db, of: plan)
-        earlier = id == nil ? [] : try MemoryEarlierText.places(db, MemoryMentions(plan.words), except: plan.dictations)
+        earlier = id == nil ? [] : try MemoryEarlierText.places(db, MemoryMentions(plan.words), beside: plan)
         replies = ForgetReplies(
             always: try MemoryEraser.answers(db, of: plan), withDictations: try MemoryEraser.answers(db, of: taken),
             withEarlier: try MemoryEarlierText.answers(db, reading: earlier))
@@ -540,10 +540,10 @@ struct MemoryMentions {
 }
 
 /// Text that an item said before and that Halo still keeps: Ask can read a note's earlier versions, and a replaced
-/// transcript or summary can be put back.
+/// transcript, summary or title can be put back.
 enum MemoryEarlierText {
     static func places(
-        _ db: Database, _ mentions: MemoryMentions, except dictations: [String]
+        _ db: Database, _ mentions: MemoryMentions, beside plan: MemoryEraser.Plan
     ) throws -> [MemoryForgetQuestion.Place] {
         var rows: [String: [String]] = [:]
         var order: [(kind: MemorySource.Kind, id: String, isInTrash: Bool)] = []
@@ -581,17 +581,32 @@ enum MemoryEarlierText {
                 add(.note, version, id)
             }
         }
+        // Undo of a rename brings the old title back. A chat is named by its first message, and one that holds the request
+        // loses its old titles with it.
         for field in try Row.fetchAll(
             db,
             sql: """
-                SELECT change_field.id, note.id AS item, note.trashed_at IS NOT NULL AS trashed, note.title,
-                  before_value, after_value FROM change_field JOIN note ON note.id = object_id
-                WHERE object_kind = 'note' AND field_name = 'title'
-                """)
+                SELECT change_field.id, object_kind, owner.item, trashed_at IS NOT NULL AS trashed, title, before_value,
+                  after_value
+                FROM change_field JOIN (
+                  SELECT 'note' AS kind, id, id AS item, title, trashed_at FROM note
+                  UNION ALL SELECT 'meeting', id, id, title, trashed_at FROM meeting
+                  UNION ALL SELECT 'ask_conversation', ask_conversation.id, ask_version.id, title, trashed_at
+                  FROM ask_conversation JOIN ask_version ON ask_version.rowid = (
+                    SELECT min(message.rowid) FROM ask_turn JOIN ask_version AS message ON message.turn_id = ask_turn.id
+                    WHERE conversation_id = ask_conversation.id)
+                  WHERE ask_conversation.id NOT IN (
+                    SELECT conversation_id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                    WHERE ask_version.id IN (SELECT value FROM json_each(?)))
+                ) AS owner ON owner.kind = object_kind AND owner.id = object_id
+                WHERE field_name = 'title'
+                """, arguments: [try MemoryEraser.list(plan.requests)])
         {
             let now: String? = field["title"]
             let values: [String?] = [field["before_value"], field["after_value"]]
-            if values.contains(where: { $0 != now && mentions.matches($0) }) { add(.note, field, field["id"]) }
+            guard values.contains(where: { $0 != now && mentions.matches($0) }) else { continue }
+            let owner: String = field["object_kind"]
+            add(MemorySource.Kind(rawValue: owner) ?? .ask, field, field["id"])
         }
         for dictation in try Row.fetchAll(
             db,
@@ -599,7 +614,7 @@ enum MemoryEarlierText {
                 SELECT id AS item, trashed_at IS NOT NULL AS trashed, previous_text, previous_cleaned_text,
                   previous_corrected_text FROM dictation
                 WHERE previous_text IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))
-                """, arguments: [try MemoryEraser.list(dictations)])
+                """, arguments: [try MemoryEraser.list(plan.dictations)])
         {
             let texts: [String?] = [
                 dictation["previous_text"], dictation["previous_cleaned_text"], dictation["previous_corrected_text"],
@@ -657,12 +672,12 @@ enum MemoryEarlierText {
             sql: """
                 UPDATE change_set SET undo_state = 'tombstone' WHERE id IN (
                   SELECT change_set_id FROM change_field
-                  WHERE object_kind = 'note' AND field_name = 'title' AND id IN (\(listed)))
+                  WHERE field_name = 'title' AND id IN (\(listed)))
                 """, arguments: rows)
         try db.execute(
             sql: """
                 UPDATE change_field SET before_value = NULL, after_value = NULL
-                WHERE object_kind = 'note' AND field_name = 'title' AND id IN (\(listed))
+                WHERE field_name = 'title' AND id IN (\(listed))
                 """, arguments: rows)
         try db.execute(
             sql: "DELETE FROM dictation_previous_replacement WHERE dictation_id IN (\(listed))", arguments: rows)
