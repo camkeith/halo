@@ -257,6 +257,12 @@ import Observation
     /// Mark as My Own Writing is listed only over text from outside Halo.
     func contextMenuItems() -> [NSMenuItem] {
         var items: [NSMenuItem] = []
+        if context.offersMemory, MainWindowController.memorySelection(in: self) != nil {
+            items.append(
+                NSMenuItem(
+                    title: "Remember…", action: #selector(MainWindowController.rememberSelection(_:)), keyEquivalent: ""
+                ))
+        }
         if MainWindowController.foreignSelection(in: self) != nil {
             items.append(
                 NSMenuItem(

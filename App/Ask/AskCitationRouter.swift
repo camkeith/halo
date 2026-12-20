@@ -9,6 +9,7 @@ import HaloUI
 @MainActor final class AskCitationRouter {
     let presenter: AskCitationPresenter
     private var lookup: Task<Void, Never>?
+    private var erasedWords: Task<Void, Never>?
     private let session: AskSession
     private weak var dictations: DictationsModel?
     private let openDictation: (String) -> Void
@@ -24,12 +25,21 @@ import HaloUI
         self.presenter = presenter
         self.openDictation = openDictation
         self.openIndexed = openIndexed
+        // An open card closes: it can quote what was just forgotten, and it reads the library when it opens again.
+        erasedWords = Task { [weak self, store = session.store] in
+            await followErasedWords(in: store) { self?.close() }
+        }
     }
+
+    isolated deinit { erasedWords?.cancel() }
 
     func show(
         _ record: AskSourceRecord, source: AskSourceInput, replyID: String?, anchor: NSView,
         isCurrent: @escaping @MainActor () -> Bool
     ) {
+        if record.kind == "memory" {
+            return showMemory(record, source: source, anchor: anchor, isCurrent: isCurrent)
+        }
         guard let kind = ItemKind(rawValue: record.kind), isCurrent(), kind != .chat else { return }
         lookup?.cancel()
         if record.excerptRemoved {
@@ -99,6 +109,25 @@ import HaloUI
                         openDictation(record.itemID)
                     }
                 })
+        }
+    }
+
+    /// A cited memory: the sentence, how and when Halo learned it, and Open in Halo (add-agent-memory D5).
+    private func showMemory(
+        _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, isCurrent: @escaping @MainActor () -> Bool
+    ) {
+        guard isCurrent() else { return }
+        lookup?.cancel()
+        lookup = Task { [weak self, weak anchor] in
+            guard let session = self?.session else { return }
+            let memory = record.excerptRemoved ? nil : try? await session.memory(version: record.itemID)
+            guard let self, !Task.isCancelled, isCurrent(), let anchor, anchor.window != nil else { return }
+            guard let memory else {
+                return presenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
+            }
+            presenter.show(
+                .available(source: source, words: .init(cited: memory.words), recordingDuration: nil), at: anchor,
+                play: {}, openInHalo: { [weak session] in session?.openMemory?(memory.memoryID) })
         }
     }
 

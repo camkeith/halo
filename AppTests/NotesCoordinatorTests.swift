@@ -187,6 +187,38 @@ import Testing
         #expect(try await rig.store.noteID(forTitleKey: TitleKey.make("2026-12-08 2")) == nil)
     }
 
+    /// A daily note has words from its template. One that the owner remembered is not deleted at once, with its memory.
+    @Test func undoOfADailyLinkKeepsWhatWasRemembered() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let title = "2026-12-08"
+        rig.settings.dailyTemplateID = try await rig.store.createNote(
+            title: "Daily", body: "The standup is at nine.\n", isTemplate: true, at: rig.instant)
+        let source = try await rig.store.createNote(title: "Source", at: rig.instant)
+        let session = try await rig.open(source)
+        rig.undo.groupsByEvent = false
+        rig.undo.beginUndoGrouping()
+        session.view.insert("[[\(title)]]", runs: [])
+        let creation = rig.coordinator.createFromLink(title)
+        rig.undo.endUndoGrouping()
+        let id = try await creation.value
+        try await rig.store.saveMemory(
+            "The standup is at nine.", kind: .fact, from: .taken(MemoryItem(.note, id: id)), confirmed: true,
+            at: rig.instant)
+
+        for _ in 0..<2 {
+            rig.tick()
+            rig.undo.undo()
+            try await waitUntil { try await rig.store.noteRecord(id: id)?.isTrashed == true }
+            #expect(try await rig.store.memories().map(\.words) == ["The standup is at nine."])
+
+            rig.tick()
+            rig.undo.redo()
+            try await waitUntil { try await rig.store.dailyNoteID(for: title) == id }
+            #expect(try await rig.store.memories().map(\.isUsable) == [true])
+        }
+    }
+
     @Test func blockLink() async throws {
         let rig = try await NotesRig()
         defer { rig.close() }

@@ -256,7 +256,8 @@ struct RetrievalLexicalPlan: Sendable {
         scopeSQL = "(" + scopes.joined(separator: " OR ") + ")"
 
         let current = "(c.valid_until IS NULL AND n.current_version_id = c.revision)"
-        let retained = "(c.valid_until IS NOT NULL AND \(NoteHistory.visibleVersionSQL))"
+        let retained =
+            "(c.valid_until IS NOT NULL AND note_version.kept_from_ask = 0 AND \(NoteHistory.visibleVersionSQL))"
         switch query.history {
         case .current:
             noteHistorySQL = "(c.kind = 'meeting' OR \(current))"

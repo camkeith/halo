@@ -44,8 +44,10 @@ enum StoreTime {
     }
 
     static func retrievalDate(from stamp: String) -> Date? {
-        try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(stamp)
+        try? retrievalParser.parse(stamp)
     }
+
+    private static let retrievalParser = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
     /// `yyyy-MM-dd'T'HH:mm:ss'Z'` in UTC, the form `string(from:)` writes.
     private static let parser = Date.ISO8601FormatStyle()

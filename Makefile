@@ -27,7 +27,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog llm-latency site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check bench-publish bench-latency design-contrast-check \
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check memory-check bench-publish bench-latency design-contrast-check \
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
@@ -327,6 +327,10 @@ bench-check:
 # Offline retrieval evaluator and deterministic synthetic corpus checks.
 brain-check:
 	$(PYTHON) -I -B -m unittest discover -s Evals/brain
+
+# The memory questions' checker, scorer and gate simulation on invented replies; no network, no model (add-agent-memory D9).
+memory-check:
+	$(PYTHON) -I -B -m unittest discover -s Evals/memory
 
 # Writes docs/benchmarks/results.json from a complete default run: make bench-publish RUN=<run> [LATENCY=<file>]
 # [WER_ONLY=1] (D8).
