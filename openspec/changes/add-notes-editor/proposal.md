@@ -23,7 +23,7 @@ Wispr Flow has a notes surface, Scratchpad (docs/research/01-wispr-flow.md secti
 
 ## Out of scope (deferred, with the owner change)
 
-- Live preview (syntax hidden off the caret line): `add-notes-live-preview` (15c), behind its own spike; nothing here depends on it.
+- Live preview (syntax hidden off the caret line): `add-notes-live-editing` (15c, formerly `add-notes-live-preview`), behind its own spike; nothing here depends on it.
 - Import of Markdown folders and Obsidian vaults, Export with the git checkbox, Export everything, the vault path policy and the "Build your brain" sheet: `add-notes-vault` (15b).
 - Row 15a "should" items not built here: hover preview, Smart collections, bookmarks (pinning), window tabs, Open in New Window and the note-beside-note split. They need no schema from this change and move to a new named row, 15e `add-notes-workspace` (depends on 15a), added to synthesis section 10 by task 18.3; design.md D1 records why.
 - One row 15a must moves: checkbox to action item sync goes to `add-meeting-notes` (17), because 17 creates the `action_item` table and the Action items section it syncs with; transcript-span embeds (a should) go there too, because 17 creates transcript block ids. This change parses and toggles checkboxes and keeps them in the body.

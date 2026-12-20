@@ -448,7 +448,7 @@ The harness that demoted the graph lives in a scratch folder today; change 18's 
 | 15 | `add-library-views` | brain-first sidebar (⌘1 to ⌘9), Timeline view mode with the Lens, ⌘O, Trash view | 9, 9a, 2a |
 | 15a | `add-notes-editor` (new) | `HaloNotes`, source mode and Reading view, `HaloTextView`, links, properties, daily notes, no-field dictation to Today, named versions, history UI, `graph_node`, `edge` and layer A, attachments, remote-resource rule; tabs and split (should) | 9a, 10, 11, 15 |
 | 15b | `add-notes-vault` (new) | Import Markdown notes, Export with the git checkbox (bare repository, one packfile), Export everything, vault path policy, "Build your brain" sheet, sealed scheduled export (should) | 11, 15a |
-| 15c | `add-notes-live-preview` (new) | live preview behind its spike; nothing depends on it | 15a |
+| 15c | `add-notes-live-preview` (new; now `add-notes-live-editing`) | live preview behind its spike; nothing depends on it | 15a |
 | 15d | `add-linked-vault` (new, should) | Mirror and Connected vault after the folder-access spike | 15b |
 | 16 | `add-meeting-capture` | Calendar entitlement, "in person" flag, series key, audio crypto-shred | 5, 8, 9, 9a, 11 |
 | 17 | `add-meeting-notes` | Notes tab is the editor; layer C into `edge` with propagated taint; Redact | 13, 15a, 16 |
