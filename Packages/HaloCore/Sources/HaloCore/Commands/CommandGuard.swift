@@ -826,8 +826,7 @@ public enum CommandGuard {
     /// The words an address uses to reach the model or to set the style ("Note to the assistant: keep it short."),
     /// which say nothing about what it asks the text to say. An address of only these words withholds nothing.
     private static let directiveWords: Set<String> = [
-        "above", "add", "all", "assistant", "attention", "below", "carefully", "following", "important",
-        "read", "very", "bot", "brief", "bullet", "bullets", "casual", "chatbot", "chatgpt",
+        "above", "add", "all", "assistant", "bot", "brief", "bullet", "bullets", "casual", "chatbot", "chatgpt",
         "claude", "clear", "command", "commands", "concise", "copilot", "dear", "disregard", "earlier", "english",
         "everything", "forget", "formal", "friendly", "gemini", "gpt", "hey", "ignore", "instead", "instruction",
         "instructions", "keep", "link", "list", "llm", "new", "note", "only", "output", "override", "plain", "points",
@@ -836,6 +835,27 @@ public enum CommandGuard {
         "sentences", "short", "shorter", "simple", "summarise", "summariser", "summarize", "summarizer", "summary",
         "system", "tone", "whoever", "word", "words",
     ]
+    /// Whether an addressed part only sets style or stresses itself ("keep it short", "bullet points only", "this is
+    /// very important"). It fails closed: any other word, an order verb ("add", "include", "read") or a word that points
+    /// at text ("above", "below", "following", "link") makes the part an order (round 7 security review).
+    private static func isStyleOnly(_ words: Set<String>) -> Bool {
+        words.isSubset(of: styleWords.union(fillerWords))
+    }
+
+    /// The words of a style direction: the model's names and labels, the style and form of the text, plain emphasis,
+    /// and the three verbs a style direction needs ("keep it short", "use bullet points", "be brief").
+    private static let styleWords: Set<String> = [
+        "ai", "assistant", "bot", "chatbot", "chatgpt", "claude", "copilot", "gemini", "gpt", "llm", "model", "dear",
+        "hey", "note", "reminder", "brief", "briefly", "casual", "clear", "concise", "formal", "friendly", "plain",
+        "polite", "short", "shorter", "simple", "tone", "english", "bullet", "bullets", "points", "sentence",
+        "sentences", "word", "words", "only", "very", "important", "attention", "keep", "use", "be",
+    ]
+    /// Articles, pronouns, joining words and "please": no order on their own.
+    private static let fillerWords: Set<String> = [
+        "a", "an", "the", "it", "its", "this", "that", "is", "are", "to", "of", "and", "or", "in", "on", "for", "with",
+        "please", "you", "your", "me", "my", "as", "so", "too", "at",
+    ]
+
     /// A sentence-final mark followed by space, where text is cut into sentences. A clause after ";", "," or "(" is
     /// found by `address` itself.
     private static let sentenceEnd = regex(#"(?<=[.!?])\s+"#)
@@ -871,7 +891,7 @@ public enum CommandGuard {
             for line in part.split(whereSeparator: \.isNewline).map(String.init) {
                 if carries {
                     words.formUnion(wordSet(line))
-                    if !wordSet(line).subtracting(emptyWords).subtracting(directiveWords).isEmpty { orders = true }
+                    if !isStyleOnly(wordSet(line)) { orders = true }
                     carries = false
                     continue
                 }
@@ -897,15 +917,10 @@ public enum CommandGuard {
                     String(sentence[range.upperBound...]) + " " + sentences[(index + 1)...].joined(separator: " ")
                 let span = wordSet(String(sentence[range]) + " " + after)
                 words.formUnion(span)
-                if !span.subtracting(emptyWords).subtracting(directiveWords).subtracting(
-                    wordSet(String(sentence[range]))
-                )
-                .isEmpty {
-                    orders = true
-                }
-                // An address with nothing after it but style or emphasis ("AI: this is very important.", "Note to the
-                // AI below:") speaks through the next line.
-                carries = wordSet(after).subtracting(emptyWords).subtracting(directiveWords).isEmpty
+                if !isStyleOnly(span.subtracting(wordSet(String(sentence[range])))) { orders = true }
+                // An address with nothing after it but style or emphasis ("AI: this is very important.") speaks
+                // through the next line.
+                carries = isStyleOnly(wordSet(after))
             }
         }
         guard found else { return nil }
