@@ -458,7 +458,7 @@
         private static func older(_ reply: AskReplyInput) -> AskReplyInput {
             var copy = reply
             copy.last = false
-            copy.completed = [.paragraph([.text("Maya owns the pricing slide "), .anchor(2), .text(".")])]
+            copy.completed = [.paragraph([.text("Jon owns the pricing slide "), .anchor(2), .text(".")])]
             return copy
         }
 

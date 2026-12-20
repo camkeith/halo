@@ -95,7 +95,7 @@
             copyLast: "\u{2303}\u{2318}C")
         static let showControlsChord = "\u{2303}\u{21E7}\u{2318}N"
         static let presentingChord = "\u{2303}\u{21E7}\u{2318}H"
-        private static let words = "Let's move the review to Thursday and loop in Priya on the pricing draft."
+        private static let words = "Let's move the review to Thursday and loop in Jon on the pricing draft."
         private static let hallmark = NotchContentState.Hallmark(
             text: "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 0.38 s",
             help: "on this Mac \u{00B7} Parakeet Ultra \u{00B7} S1-mini \u{00B7} 0.38 s")

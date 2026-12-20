@@ -128,7 +128,7 @@ struct MeetingCommitments: Sendable {
         }
     }
 
-    /// "Raj, you were there", "Omar." and "Priya will check": the word may be a name although every sentence starts with
+    /// "Cameron, you were there", "Jon." and "Cameron will check": the word may be a name although every sentence starts with
     /// a capital.
     private static func opening(_ words: [MeetingTalk.Word]) -> String? {
         guard let first = words.first, first.text.first?.isUppercase == true, first.text.contains(where: \.isLowercase),
@@ -516,7 +516,7 @@ struct MeetingCommitments: Sendable {
             && undoes(work, turns[last + 2].text))
     }
 
-    /// "Priya sent the deck already" takes it back. "The deck looks much better now" does not.
+    /// "Cameron sent the deck already" takes it back. "The deck looks much better now" does not.
     private func undoes(_ work: Work, _ text: String) -> Bool {
         let plain = MeetingSummaryWords.plain(text)
         return MeetingAnswer.withdraws(plain)
@@ -585,7 +585,7 @@ extension MeetingCommitments {
         return true
     }
 
-    /// "Priya's assistant", and "her assistant" after Priya: somebody said so in one breath, or Priya said "my
+    /// "Cameron's assistant", and "her assistant" after Cameron: somebody said so in one breath, or Cameron said "my
     /// assistant".
     func relationsHold(_ text: String, cited: [Int]) -> Bool {
         let near = Set(cited.flatMap { ($0 - 1)...($0 + 1) }).filter(turns.indices.contains)
@@ -730,7 +730,7 @@ extension MeetingCommitments {
         return (name.map(\.text).joined(separator: " "), rest)
     }
 
-    /// "The release was handled by Priya", "the talk is assigned to Marcus".
+    /// "The release was handled by Cameron", "the talk is assigned to Jon".
     private func agent(_ piece: [MeetingTalk.Word]) -> (name: String, word: MeetingTalk.Word)? {
         for index in piece.indices.dropLast() {
             let next = piece[index + 1]
@@ -816,7 +816,7 @@ extension MeetingCommitments {
         return false
     }
 
-    /// "Jon liked the deck that Priya made": Priya made it. "Jon should leave" is not "Jon left".
+    /// "Jon liked the deck that Cameron made": Cameron made it. "Jon should leave" is not "Jon left".
     private func doesIt(
         _ name: String, _ claim: [MeetingTalk.Word], from start: Int, in sentence: MeetingTalk
     ) -> Bool {
@@ -836,7 +836,7 @@ extension MeetingCommitments {
         }
     }
 
-    /// "Priya finished it", not "Hi Priya," nor "to Priya".
+    /// "Cameron finished it", not "Hi Cameron," nor "to Cameron".
     private func subjectIndex(_ name: String, in sentence: MeetingTalk) -> Int? {
         let wanted = Set(MeetingSummaryWords.tokens(name))
         let words = sentence.words
@@ -853,7 +853,7 @@ extension MeetingCommitments {
             }
             if previous == "by" { return index < 2 || words[index - 2].plain != "not" }
             guard !Self.notVerbs.contains(next), !Self.calendarWords.contains(next) else { return false }
-            // "We pay Priya forty dollars": she is paid.
+            // "We pay Cameron forty dollars": she is paid.
             let opens =
                 index == 0 || words[index - 1].endsClause
                 || [

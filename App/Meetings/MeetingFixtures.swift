@@ -89,7 +89,7 @@
 
         private static let lines: [(MeetingSpeaker, Int, String)] = [
             (.others, 3, "Thanks for joining. The goal today is to decide whether the export work ships this week."),
-            (.others, 11, "Priya finished the last two fixes on Tuesday, so the build is ready for a final pass."),
+            (.others, 11, "Jon finished the last two fixes on Tuesday, so the build is ready for a final pass."),
             (.me, 19, "I ran it on the old laptop this morning and the large exports finished without a stall."),
             (.me, 27, "One thing I noticed is that the progress label still says preparing after it starts."),
             (.others, 36, "That's a copy change. We can fix it today without touching the export code."),

@@ -256,7 +256,7 @@ import Testing
     }
 
     @Test func ordinaryWordsStayOffUntilThePersonDecides() async throws {
-        let rig = try await rig(word: "Priya", dictionary: ["Priya"])
+        let rig = try await rig(word: "Jon", dictionary: ["Jon"])
         defer { rig.library.remove() }
         #expect(rig.read?.count == 2)
         await rig.say("pre")
@@ -276,7 +276,7 @@ import Testing
     }
 
     @Test func doneWithAnOrdinaryWordOffSavesNothing() async throws {
-        let rig = try await rig(word: "Priya", dictionary: ["Priya"])
+        let rig = try await rig(word: "Jon", dictionary: ["Jon"])
         defer { rig.library.remove() }
         await rig.say("pre")
         await rig.say("pre")
@@ -297,9 +297,9 @@ import Testing
         _ = try await rig.store.learnCorrection([LearnedPair(wrong: "Saffeer", right: "Szaphir")], from: dictation)
         let form = path == "heard right" ? "Szaphir" : "Saffeer"
         if path == "with a new word" {
-            rig.enter("Szaphir", "Priya")
-            await rig.say(form, "Priya")
-            await rig.say("Priya", form)
+            rig.enter("Szaphir", "Jon")
+            await rig.say(form, "Jon")
+            await rig.say("Jon", form)
         } else {
             rig.enter("Szaphir")
             await rig.say(form)
