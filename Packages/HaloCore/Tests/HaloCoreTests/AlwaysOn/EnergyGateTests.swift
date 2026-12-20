@@ -106,4 +106,61 @@ import Testing
         events += gate.process(Self.tone(16_000, amplitude: 0.2))
         #expect(events == [.opened(keepFrom: Int64(quiet) - 32_000)])
     }
+
+    // MARK: Pinned numbers
+
+    /// Frames whose RMS is exactly `rms`: alternating plus and minus `rms`.
+    static func level(frames: Int, rms: Float) -> [Float] {
+        (0..<(frames * frame)).map { $0 % 2 == 0 ? rms : -rms }
+    }
+
+    /// The gate after 10 s at a floor of 0.01 RMS.
+    static func settledGate() -> EnergyGate {
+        var gate = EnergyGate()
+        _ = gate.process(level(frames: 312, rms: 0.01))
+        return gate
+    }
+
+    static func decibels(_ value: Float) -> Float { 0.01 * Float(pow(10, Double(value) / 20)) }
+
+    @Test func sevenAndAHalfDecibelsAboveTheFloorDoesNotOpen() {
+        var gate = Self.settledGate()
+        #expect(gate.process(Self.level(frames: 60, rms: Self.decibels(7.5))).isEmpty)
+        #expect(!gate.isOpen)
+    }
+
+    @Test func tenDecibelsAboveTheFloorOpensOnTheSecondFrame() {
+        var gate = Self.settledGate()
+        let start = Int64(312 * Self.frame)
+        #expect(gate.process(Self.level(frames: 1, rms: Self.decibels(10))).isEmpty)
+        #expect(gate.process(Self.level(frames: 1, rms: Self.decibels(10))) == [.opened(keepFrom: start - 32_000)])
+    }
+
+    @Test func theGateClosesOnTheSixtyThirdQuietFrame() {
+        var gate = Self.settledGate()
+        let opened = gate.process(Self.level(frames: 2, rms: Self.decibels(20)))
+        #expect(opened.count == 1)
+        #expect(gate.process(Self.level(frames: 62, rms: 0.01)).isEmpty)
+        #expect(gate.isOpen)
+        let end = Int64((312 + 2 + 63) * Self.frame)
+        #expect(gate.process(Self.level(frames: 1, rms: 0.01)) == [.closed(at: end)])
+    }
+
+    @Test func theFirstFrameIsNeverLoud() {
+        // The first frame sets the floor; a louder second frame is the first loud one, so it does not open alone.
+        var gate = EnergyGate()
+        #expect(gate.process(Self.level(frames: 1, rms: 0.01)).isEmpty)
+        #expect(gate.process(Self.level(frames: 1, rms: 0.1)).isEmpty)
+        #expect(!gate.isOpen)
+    }
+
+    @Test func digitalSilenceHasAFloorOfOneHundredThousandth() {
+        // After silence the floor is 1e-5: 2e-5 (6 dB above) stays shut, 4e-5 (12 dB above) opens.
+        var gate = EnergyGate()
+        _ = gate.process([Float](repeating: 0, count: 312 * Self.frame))
+        #expect(gate.process(Self.level(frames: 31, rms: 2e-5)).isEmpty)
+        var other = EnergyGate()
+        _ = other.process([Float](repeating: 0, count: 312 * Self.frame))
+        #expect(other.process(Self.level(frames: 2, rms: 4e-5)).count == 1)
+    }
 }
