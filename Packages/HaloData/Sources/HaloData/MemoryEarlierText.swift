@@ -143,7 +143,7 @@ struct MemoryEarlierText {
             add(.meeting, meeting, .own) { earlier in
                 earlier.hiddenCallLabel = true
                 for field in fields where !earlier.speakerNames.contains(field["id"]) {
-                    earlier.speakerNames.append(field["id"])
+                    earlier.callLabelFields.append(field["id"])
                 }
             }
         }
@@ -295,7 +295,8 @@ struct MemoryEarlierText {
                   previous_word_count = NULL
                 WHERE id IN (\(listed))
                 """, arguments: dictations)
-        try forgetValues(db, earlier.flatMap { $0.titles + $0.speakerNames }, ["before_value", "after_value"])
+        try forgetValues(
+            db, earlier.flatMap { $0.titles + $0.speakerNames + $0.callLabelFields }, ["before_value", "after_value"])
         let stamp = StoreTime.string(from: Date())
         for place in places where place.earlier?.hiddenCallLabel == true {
             guard

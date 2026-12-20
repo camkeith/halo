@@ -158,6 +158,8 @@ import Testing
             let question = try await store.memoryForgetQuestion(id: memory)
             #expect(Set(question.alsoIn.map(\.id)) == [id])
             #expect(question.alsoIn.contains { $0.earlier?.hiddenCallLabel == true })
+            // It is the meeting's current name, so it is not listed as an old speaker name (round 4).
+            #expect(question.alsoIn.allSatisfy { $0.earlier?.speakerNames.isEmpty ?? true })
             try await store.forgetMemory(question, eraseDictation: true, removeEarlier: true)
             #expect(try await store.meeting(id: id)?.speakerOthers == nil)
             #expect(try await remains(of: token, store, fixture) == [])
