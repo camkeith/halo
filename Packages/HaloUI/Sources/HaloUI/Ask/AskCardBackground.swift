@@ -1,30 +1,38 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// The fill of Ask's change and memory cards (`ask-card`). They are `surface` on the main window's `ground`; a
-    /// panel that is `surface` itself (Quick Ask) sets the next fill step, `sunken`, so a card keeps its edge without
-    /// an outline.
-    @Entry public var askCardFill: ColorToken = HaloTokens.Color.surface
+    /// True under Ask's cards (change and memory, `ask-card`) on a panel that is `surface` itself (Quick Ask). There a
+    /// card is raised one fill step to `sunken` and drawn with a 1 pt `rule` hairline; on the main window's `ground`
+    /// it stays `surface` with no edge.
+    @Entry public var askCardOnPanel = false
 }
 
 extension View {
-    /// The shape of an Ask card: its fill from `askCardFill`, radius `xl`, no edge at rest, and Increase Contrast's
-    /// 1 pt `border-hc` edge.
+    /// The shape of an Ask card: its fill, radius `xl`, the panel's hairline, and Increase Contrast's 1 pt
+    /// `border-hc` edge in place of the hairline.
     func askCardBackground(_ appearance: AskAppearance) -> some View {
         modifier(AskCardBackground(appearance: appearance))
     }
 }
 
-private struct AskCardBackground: ViewModifier {
+struct AskCardBackground: ViewModifier {
     let appearance: AskAppearance
-    @Environment(\.askCardFill) private var fill
+    @Environment(\.askCardOnPanel) private var onPanel
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl)
         content
-            .background(fill.color, in: shape)
+            .background((onPanel ? HaloTokens.Color.sunken : HaloTokens.Color.surface).color, in: shape)
             .overlay {
-                if appearance.increaseContrast { shape.strokeBorder(AskAppearance.borderHC.color, lineWidth: 1) }
+                if let edge = AskCardBackground.edge(onPanel: onPanel, appearance: appearance) {
+                    shape.strokeBorder(edge.color, lineWidth: 1)
+                }
             }
+    }
+
+    /// Increase Contrast's `border-hc` everywhere, else the `rule` hairline on a panel, else none.
+    static func edge(onPanel: Bool, appearance: AskAppearance) -> ColorToken? {
+        if appearance.increaseContrast { return AskAppearance.borderHC }
+        return onPanel ? HaloTokens.Color.rule : nil
     }
 }

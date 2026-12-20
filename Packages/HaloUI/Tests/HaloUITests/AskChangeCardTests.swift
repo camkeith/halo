@@ -131,13 +131,14 @@ import Testing
         return element.perform(selector)?.takeUnretainedValue()
     }
 
-    /// On a `surface` panel (Quick Ask) the card steps to `sunken`, so it keeps an edge without an outline; in the main
-    /// window it stays `surface` on `ground`. Checked in both appearances.
+    /// On a `surface` panel (Quick Ask) the card is raised to `sunken` with a 1 pt `rule` hairline, so it keeps an edge;
+    /// in the main window it stays `surface` on `ground` with no edge. Checked in both appearances.
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
-    func theCardStepsItsFillOnAPanel(_ name: NSAppearance.Name) throws {
-        func fill(panel: Bool) throws -> NSColor {
+    func theCardIsRaisedWithAHairlineOnAPanel(_ name: NSAppearance.Name) throws {
+        /// The card's fill 4 pt inside its leading edge, and its edge pixel, at mid height.
+        func samples(panel: Bool) throws -> (fill: NSColor, edge: NSColor) {
             let view = AskChangeCardView(card: card(.done), appearance: .init(), perform: { _ in })
-                .environment(\.askCardFill, panel ? HaloTokens.Color.sunken : HaloTokens.Color.surface)
+                .environment(\.askCardOnPanel, panel)
                 .frame(width: 320)
                 .padding(20)
                 .background(HaloTokens.Color.surface.color)
@@ -147,27 +148,39 @@ import Testing
             host.layoutSubtreeIfNeeded()
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            // Inside the card's padding, below its rounded corner, where no text or control is drawn.
-            let x = Int(24 * CGFloat(bitmap.pixelsWide) / host.bounds.width)
+            let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
             let y = bitmap.pixelsHigh / 2
-            return try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            func color(_ x: CGFloat) throws -> NSColor {
+                try #require(bitmap.colorAt(x: Int(x * scale), y: y)?.usingColorSpace(.sRGB))
+            }
+            return (try color(24), try color(20.25))
         }
         let dark = name == .darkAqua
-        func hex(_ value: Int) -> (Int, Int, Int) { ((value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff) }
-        func rgb(_ color: NSColor) -> (Int, Int, Int) {
-            (
-                Int((color.redComponent * 255).rounded()), Int((color.greenComponent * 255).rounded()),
-                Int((color.blueComponent * 255).rounded())
-            )
+        func rgb(_ color: NSColor) -> [Int] {
+            [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
         }
-        func value(_ token: ColorToken) -> (Int, Int, Int) { hex(Int(dark ? token.dark : token.light)) }
-        let sunken = value(HaloTokens.Color.sunken)
-        let surface = value(HaloTokens.Color.surface)
-        func near(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Bool {
-            abs(a.0 - b.0) <= 2 && abs(a.1 - b.1) <= 2 && abs(a.2 - b.2) <= 2
+        func value(_ token: ColorToken) -> [Int] {
+            let hex = Int(dark ? token.dark : token.light)
+            return [(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff]
         }
-        #expect(near(rgb(try fill(panel: true)), sunken), "\(name.rawValue)")
-        #expect(near(rgb(try fill(panel: false)), surface), "\(name.rawValue)")
-        #expect(EnvironmentValues().askCardFill == HaloTokens.Color.surface)
+        func near(_ color: NSColor, _ token: ColorToken) -> Bool {
+            zip(rgb(color), value(token)).allSatisfy { abs($0 - $1) <= 2 }
+        }
+        let panel = try samples(panel: true)
+        #expect(near(panel.fill, HaloTokens.Color.sunken), "\(name.rawValue)")
+        #expect(near(panel.edge, HaloTokens.Color.rule), "\(name.rawValue)")
+        let main = try samples(panel: false)
+        #expect(near(main.fill, HaloTokens.Color.surface), "\(name.rawValue)")
+        #expect(near(main.edge, HaloTokens.Color.surface), "\(name.rawValue)")
+        #expect(EnvironmentValues().askCardOnPanel == false)
+    }
+
+    /// Increase Contrast draws `border-hc` on and off a panel; otherwise only a panel draws the `rule` hairline.
+    @Test func increaseContrastReplacesTheHairline() {
+        let contrast = AskAppearance(increaseContrast: true)
+        #expect(AskCardBackground.edge(onPanel: true, appearance: contrast) == AskAppearance.borderHC)
+        #expect(AskCardBackground.edge(onPanel: false, appearance: contrast) == AskAppearance.borderHC)
+        #expect(AskCardBackground.edge(onPanel: true, appearance: .init()) == HaloTokens.Color.rule)
+        #expect(AskCardBackground.edge(onPanel: false, appearance: .init()) == nil)
     }
 }

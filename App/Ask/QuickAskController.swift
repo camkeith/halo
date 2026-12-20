@@ -456,8 +456,8 @@ private struct QuickAskContent: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            // The panel is `surface`, so its change and memory cards take the next fill step.
-            .environment(\.askCardFill, HaloTokens.Color.sunken)
+            // The panel is `surface`, so its change and memory cards are raised with a hairline.
+            .environment(\.askCardOnPanel, true)
             .background(HaloTokens.Color.surface.color)
             .clipShape(RoundedRectangle(cornerRadius: Self.popoverRadius, style: .continuous))
             .animation(nil, value: id)

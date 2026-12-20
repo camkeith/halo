@@ -803,7 +803,7 @@
                 .padding(HaloTokens.Spacing.lg)
             }
             .frame(width: width)
-            .environment(\.askCardFill, HaloTokens.Color.sunken)
+            .environment(\.askCardOnPanel, true)
             .background(
                 RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble, style: .continuous)
                     .fill(HaloTokens.Color.surface.color))
