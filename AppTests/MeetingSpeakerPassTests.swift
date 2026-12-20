@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import HaloData
+import HaloPlatform
 import HaloUI
 import Testing
 
@@ -12,12 +13,31 @@ import Testing
     private func call(_ rig: MeetingRig) async throws -> String {
         rig.coordinator.callActivityChanged(MeetingRig.zoom(output: true))
         await rig.coordinator.perform(.record)
-        return try #require(rig.coordinator.currentMeetingID)
+        let id = try #require(rig.coordinator.currentMeetingID)
+        try await speak(rig, callAudio: true)
+        return id
     }
 
     private func room(_ rig: MeetingRig) async throws -> String {
         await rig.coordinator.toggle()
-        return try #require(rig.coordinator.currentMeetingID)
+        let id = try #require(rig.coordinator.currentMeetingID)
+        try await speak(rig, callAudio: false)
+        return id
+    }
+
+    /// Two seconds on the microphone, and on the call audio for a call, so every track has frames: the final pass
+    /// reads only a track with audio, and the Speakers sheet offers a rerun only while that audio is kept.
+    private func speak(_ rig: MeetingRig, callAudio: Bool) async throws {
+        let mic = try #require(rig.mics.first)
+        mic.yield(TimedChunk(samples: Array(repeating: 0.25, count: 32_000), hostTime: rig.host.value))
+        try #require(await rig.until { rig.coordinator.level > MicrophoneCapture.floor })
+        if callAudio {
+            let system = try #require(rig.systems.first)
+            let micLevel = rig.coordinator.level
+            system.yield(TimedChunk(samples: Array(repeating: 0.5, count: 32_000), hostTime: rig.host.value))
+            try #require(await rig.until { rig.coordinator.level > micLevel })
+        }
+        await rig.tick(2)
     }
 
     private func settle(_ rig: MeetingRig) async {
