@@ -34,7 +34,7 @@ public struct CommandJob: Sendable, Equatable {
 
     public static func refusal(for job: CommandJob, contextTokens: Int) -> CommandRefusal? {
         let instruction = tokens(job.instruction)
-        guard !job.instruction.allSatisfy(\.isWhitespace) else { return .noInstruction }
+        guard !InvisibleText.visible(job.instruction).allSatisfy(\.isWhitespace) else { return .noInstruction }
         guard CleanupRouting.wordCount(job.instruction) <= instructionWords, instruction <= instructionTokens else {
             return .instructionTooLong
         }

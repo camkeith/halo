@@ -13,6 +13,7 @@ import Testing
 
     @Test func instructionLimits() {
         #expect(refusal(.change, "a", " \n") == .noInstruction)
+        #expect(refusal(.change, "a", " \u{200B}\u{2060} \u{E0041}") == .noInstruction)
         #expect(refusal(.change, "a", "x") == nil)
         #expect(refusal(.change, "a", words(300)) == nil)
         #expect(refusal(.change, "a", words(301)) == .instructionTooLong)

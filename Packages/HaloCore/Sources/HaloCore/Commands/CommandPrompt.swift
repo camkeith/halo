@@ -31,11 +31,15 @@ public enum CommandPrompt {
     /// block. The hidden characters go first, so none of them can split a tag; everything else reaches the model as
     /// written.
     private static func body(_ text: String) -> String {
-        replace("<(?=\(tag))", in: InvisibleText.visible(text), with: "&lt;")
+        // An `&lt;` that the text already has before a tag name gains an `amp;`, so it comes back as written.
+        let kept = replace("&(?=(?:amp;)*lt;\(tag))", in: InvisibleText.visible(text), with: "&amp;")
+        return replace("<(?=\(tag))", in: kept, with: "&lt;")
     }
 
     /// Turns exactly those escapes back, in a reply or a part of one.
-    public static func restore(_ text: String) -> String { replace("&lt;(?=\(tag))", in: text, with: "<") }
+    public static func restore(_ text: String) -> String {
+        replace("&amp;(?=(?:amp;)*lt;\(tag))", in: replace("&lt;(?=\(tag))", in: text, with: "<"), with: "&")
+    }
 
     private static let tag = #"\s*/?\s*(?:source|instruction|rewrite)\b"#
 

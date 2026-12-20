@@ -50,7 +50,7 @@
                     return window(
                         write(
                             .result(.blocks([.table(header: header, rows: total)])),
-                            warnings: [.notInSource(["$1,540"]), .repeatsSource]))
+                            warnings: [.notInSource(["$1,540"])]))
                 }
             ),
             (

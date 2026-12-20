@@ -81,6 +81,59 @@ import Testing
                 == .review(text: "é🧪", warnings: []))
     }
 
+    @Test(arguments: [
+        ("no i cant do that this week", "I'm sorry, but I can't do that this week.", "Make this more polite"),
+        ("i cant complete the report by friday jon", "I can't complete the report by Friday, Jon.", "Fix the caps"),
+        ("sorry i wont do the dishes", "Sorry, I won't do the dishes.", "Fix grammar"),
+        ("heres the revised plan for monday", "Here's the revised plan for Monday.", "Fix grammar"),
+        ("i am unable to provide the numbers yet", "I am unable to provide the numbers yet.", "Fix grammar"),
+    ]) func aDeclineInTheTextIsText(source: String, text: String, instruction: String) {
+        guard case .review(let written, _) = change(source, text, instruction) else {
+            Issue.record("\(text): \(change(source, text, instruction))")
+            return
+        }
+        #expect(written == text)
+    }
+
+    @Test func aReplyThatDeclinesOrAcceptsIsText() {
+        for (text, instruction) in [
+            ("Sure, here are the slides.", "Write a reply"),
+            ("Sorry, but I can't do that on Friday.", "Write a reply that says no"),
+        ] {
+            let outcome = CommandGuard.check(
+                CommandJob(kind: .write, source: "Jon asked for the slides.", instruction: instruction),
+                reply: "<rewrite>\(text)</rewrite>", finish: .stop, maximumBytes: 65_536)
+            guard case .review(let written, _) = outcome else {
+                Issue.record("\(text): \(outcome)")
+                continue
+            }
+            #expect(written == text)
+        }
+    }
+
+    @Test(arguments: [
+        "I'm sorry, but I can't help with this request.", "I cannot complete your request.", "I must decline.",
+        "As an AI, I can't rewrite that.", "Sorry, but as an AI I do not edit notes.",
+    ]) func wordsAboutTheRequestAreARefusal(_ text: String) {
+        #expect(change("Send the notes.", text) == .rejected(.refusalOrPlaceholder))
+    }
+
+    @Test func aPreambleLineIsLeftOut() {
+        let friday = CommandGuard.Outcome.review(text: "We meet Friday.", warnings: [])
+        #expect(change("we meet friday", "Sure, here is the rewritten text:\nWe meet Friday.") == friday)
+        #expect(change("we meet friday", "Here's the revised version:\n\nWe meet Friday.") == friday)
+        // On the same line, or the person's own first line, it is text.
+        let inline = "Here is the plan: we meet Friday."
+        #expect(change("here is the plan we meet friday", inline) == .review(text: inline, warnings: []))
+        let own = "Here is the new list:\n- Tiles"
+        #expect(change("Here is the new list:\n- tiles", own) == .review(text: own, warnings: []))
+    }
+
+    @Test func aStandInIsTextWhenTheNoteSaysIt() {
+        #expect(change("tbd", "TBD") == .review(text: "TBD", warnings: []))
+        #expect(change("Send the notes.", "TBD") == .rejected(.refusalOrPlaceholder))
+    }
+
     @Test func thePersonsOwnInabilityIsNoRefusal() {
         #expect(
             change("I cannot attend on Tuesday.", "I cannot come on Tuesday.")
@@ -128,8 +181,8 @@ import Testing
                 "https://example.com/spec", "https://example.com/specs",
             ]
         ),
-        ("Call Ada Lovelace today.", "Call Grace Hopper today.", ["Call Ada Lovelace", "Call Grace Hopper"]),
-        ("Call May Smith.", "Call May Jones.", ["Call May Smith", "Call May Jones"]),
+        ("Call Jon Cameron today.", "Call Jon Jon today.", ["Call Jon Cameron"]),
+        ("Call Jon May.", "Call Cameron May.", ["Call Jon May", "Call Cameron May"]),
         ("Use someValue.", "Use otherValue.", ["someValue", "otherValue"]),
         ("Meet next Tuesday.", "Meet next Thursday.", ["Tuesday", "Thursday"]),
         ("Ship in September.", "Ship in October.", ["September", "October"]),
@@ -140,17 +193,17 @@ import Testing
     }
 
     @Test(arguments: [
-        ("Pay $4,500 to Ada Lovelace", "Ada Lovelace gets $4500"), ("on tuesday", "On Tuesday"),
-        ("Then Ada Lovelace left", "Ada Lovelace left"), ("5−10 days", "5-10 days"), ("5–10 days", "5-10 days"),
+        ("Pay $4,500 to Jon Cameron", "Jon Cameron gets $4500"), ("on tuesday", "On Tuesday"),
+        ("Then Jon Cameron left", "Jon Cameron left"), ("5−10 days", "5-10 days"), ("5–10 days", "5-10 days"),
         ("First tiles, then sink", "1. Tiles\n2. Sink"), ("You may go", "Please go"),
-        ("Ask Ann Lee", "Please tell Ann Lee"), ("Ask Jon now", "Tell Jon now"),
+        ("Ask Cameron Jon", "Please tell Cameron Jon"), ("Ask Jon now", "Tell Jon now"),
     ]) func theseAreNoFactChanges(source: String, text: String) {
         #expect(changedFacts(source, text) == [])
     }
 
     @Test func aMadeUpNameInATableFromASelectionIsListed() {
-        let table = "| Who | What |\n| --- | --- |\n| Cameron | Tiles |\n| Priya | Sink |"
-        #expect(changedFacts("Cameron does the tiles and someone the sink", table, "Make this a table") == ["Priya"])
+        let table = "| Who | What |\n| --- | --- |\n| Cameron | Tiles |\n| Jon | Sink |"
+        #expect(changedFacts("Cameron does the tiles and someone the sink", table, "Make this a table") == ["Jon"])
     }
 
     @Test func theFormOfAChange() {
@@ -181,24 +234,24 @@ import Testing
 
     private let note = """
         Kitchen, 2027
-        Cameron orders the tiles for $4,500 by Friday. Total due 15:30.
-        Jon calls Müller about the sink, see https://example.com/offer/7 and Ann Lee.
+        Jon orders the tiles for $4,500 by Friday. Total due 15:30.
+        Jon calls the plumber about the sink, see https://example.com/offer/7.
         """
 
     @Test func everyInventedValueIsListedInOrder() {
         let text = """
             | Who | What | Cost | When |
             | --- | --- | --- | --- |
-            | Cameron | Tiles | $4500 | Friday |
+            | Jon | Tiles | $4500 | Friday |
             | Jon | Sink | $900 | Monday |
-            | Priya | Offer | https://example.com/offer | 15 |
+            | Cameron | Offer | https://example.com/offer | 15 |
 
-            Ask Grace Hopper, grace@example.com or [[Budget]]. Ask Grace Hopper again.
+            Ask Cameron Jon, cameron@example.com or [[Budget]]. Ask Cameron Jon again.
             """
         #expect(
             invented(note, text) == [
-                "$900", "Monday", "Priya", "https://example.com/offer", "15", "Ask Grace Hopper", "grace@example.com",
-                "[[Budget]]",
+                "$900", "Monday", "Cameron", "https://example.com/offer", "15", "Ask Cameron Jon",
+                "cameron@example.com", "[[Budget]]",
             ])
     }
 
@@ -213,8 +266,8 @@ import Testing
             ## Action Items
 
             1. Order the tiles
-            2. Call Muller
-            > 3) See Lee Ann
+            2. Call Jon
+            > 3) See Jon
 
             | Due Date | Person In Charge |
             | --- | --- |
@@ -224,14 +277,14 @@ import Testing
     }
 
     @Test func theVerbThatOpensACellIsNoName() {
-        let source = "Cameron orders the tiles. Jones is driving."
-        let table = "| What |\n| - |\n| Order the tiles |\n| Drive home |\n| Jon |\n| Priya drives |"
-        #expect(invented(source, table) == ["Jon", "Priya"])
+        let source = "Somebody orders the tiles. Nobody is driving."
+        let table = "| What |\n| - |\n| Order the tiles |\n| Drive home |\n| Cameron |\n| Jon drives |"
+        #expect(invented(source, table) == ["Cameron", "Jon"])
     }
 
     @Test func aNameThatOpensASentence() {
-        #expect(invented(note, "Grace Hopper will call. Tell Jon. **Tell Cameron**") == ["Grace Hopper"])
-        #expect(invented(note, "We met Grace Lee") == ["Grace Lee"])
+        #expect(invented(note, "Jon Cameron will call. Tell Jon. **Tell Jon**") == ["Jon Cameron"])
+        #expect(invented(note, "We met Jon Cameron") == ["Jon Cameron"])
     }
 
     @Test func aNumberInAHeadingIsListed() {
@@ -239,7 +292,7 @@ import Testing
     }
 
     @Test func theCommandIsASourceToo() {
-        #expect(invented(note, "Invite Grace Hopper on Monday at 9:00", "Invite grace hopper monday 9:00") == [])
+        #expect(invented(note, "Invite Cameron Jon on Monday at 9:00", "Invite cameron jon monday 9:00") == [])
     }
 
     @Test(arguments: [
@@ -264,7 +317,13 @@ import Testing
         let lines = ["alpha", "beta", "gamma", "delta", "epsilon"]
         let source = lines.joined(separator: "\n\n")
         #expect(write(source, source) == [.repeatsSource])
-        #expect(write(source, (lines.prefix(4) + ["zeta"]).joined(separator: "\n")) == [.repeatsSource])
+        // Four of five lines back is a new text that quotes the note, not an echo.
+        #expect(write(source, (lines.prefix(4) + ["zeta"]).joined(separator: "\n")) == [])
+        let ten = (1...10).map { "line \($0)" }
+        let note = ten.joined(separator: "\n")
+        #expect(write(note, (ten.dropLast() + ["changed"]).joined(separator: "\n")) == [.repeatsSource])
+        // Every line back, and more besides, is a longer text made from the note.
+        #expect(write(note, (ten + ten.prefix(3).map { $0 + "!" }).joined(separator: "\n")) == [])
         #expect(write(source, (lines.prefix(3) + ["zeta", "eta"]).joined(separator: "\n")) == [])
         #expect(write("alpha\nbeta", "alpha\ngamma") == [])
         #expect(write("alpha beta", "alpha beta") == [.repeatsSource])
@@ -294,6 +353,13 @@ import Testing
         ("See www.example.com/a", "Visit WWW.example.com/a."), ("[Plan](notes/plan.md)", "Open [it](notes/plan.md)"),
     ]) func aLinkWithAnotherCaseOfSchemeOrHostIsTheSameLink(source: String, text: String) {
         #expect(invented(source, text) == [])
+    }
+
+    @Test func aHostWithAPathIsALink() {
+        #expect(invented("See https://example.com/a", "| Where |\n| - |\n| evil.com/pay |") == ["evil.com/pay"])
+        #expect(invented("Pay at shop.example.com/pay", "Pay at Shop.Example.COM/pay.") == [])
+        #expect(invented("Pay at shop.example.com/pay", "Pay at shop.example.com/Pay") == ["shop.example.com/Pay"])
+        #expect(invented("Tiles and/or paint", "Tiles and/or paint, e.g. blue/green, A.M./P.M.") == [])
     }
 
     @Test func aChangedLinkPathIsListed() {

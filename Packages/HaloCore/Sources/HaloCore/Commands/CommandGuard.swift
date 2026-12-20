@@ -36,9 +36,10 @@ public enum CommandGuard {
         envelope.append(reply)
         if let failure = envelope.failure { return .rejected(failure) }
         guard let payload = envelope.completedPayload else { return .rejected(.malformedFrame) }
-        let trimmed = CommandPrompt.restore(InvisibleText.visible(String(decoding: payload, as: UTF8.self)))
+        let written = CommandPrompt.restore(InvisibleText.visible(String(decoding: payload, as: UTF8.self)))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .rejected(.empty) }
+        guard !written.isEmpty else { return .rejected(.empty) }
+        let trimmed = withoutPreamble(written, source: job.source)
         var text = trimmed
         if job.kind == .change {
             // A model drops the spaces and line ends around a selection, and replacing it would join two lines. The
@@ -54,7 +55,7 @@ public enum CommandGuard {
                 return .unchanged
             }
         }
-        guard matches(refusal, in: trimmed).isEmpty, !isPlaceholderOnly(trimmed) else {
+        guard matches(refusal, in: trimmed).isEmpty, !isPlaceholderOnly(trimmed), !isStandIn(trimmed, job.source) else {
             return .rejected(.refusalOrPlaceholder)
         }
         return .review(text: text, warnings: warnings(job, text: text))
@@ -165,18 +166,20 @@ public enum CommandGuard {
             ].joined(separator: "|"))
     }()
 
-    /// The destination of a Markdown link, image or link definition, and any address with a scheme or `www.`, in
-    /// group 1, 2 or 3.
+    /// The destination of a Markdown link, image or link definition (groups 1 to 4), and any address with a scheme, with
+    /// `www.`, or with a host and a path.
     private static let links = regex(
         [
             #"\]\([ \t]*(?:<([^<>\r\n]+)>|((?:[^\s<>()]|\([^\s<>()]*\))+))"#,
             #"^[ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*(?:<([^<>\r\n]+)>|([^\s<>]+))"#,
             #"(?<![\p{L}\p{N}+.-])(?:[A-Za-z][A-Za-z0-9+.-]+:|(?i:www)\.)[^\s<>|]*[^\s<>|.,;:!?()\[\]{}*_"']"#,
+            // A host with a path and no scheme: "evil.example/pay".
+            #"(?<![\p{L}\p{N}+.@/:-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}/(?:[^\s<>|]*[^\s<>|.,;:!?()\[\]{}*_"'])?"#,
         ].joined(separator: "|"))
 
     /// A link as it is compared: only the scheme and the host lose their case, and nothing else is folded.
     private static func linkKey(_ link: String) -> String {
-        if link.range(of: "^(?i:www)\\.", options: .regularExpression) != nil {
+        if link.range(of: "^(?i:www)\\.|^[^/:@\\s]+\\.\\p{L}{2,}/", options: .regularExpression) != nil {
             let end = link.firstIndex { "/?#".contains($0) } ?? link.endIndex
             return link[..<end].lowercased() + link[end...]
         }
@@ -292,7 +295,7 @@ public enum CommandGuard {
         // Compared by `linkKey`, never folded.
         case .link: return false
         case .name, .cellWord, .openingName:
-            // "Ask Jon" at the start of a sentence is no name; "Grace Hopper" still is, through its second word.
+            // "Ask Jon" at the start of a sentence is no name; "Jon Cameron" still is, through its second word.
             return text.split(whereSeparator: \.isWhitespace).dropFirst(fact.kind == .openingName ? 1 : 0)
                 .allSatisfy { contains(String($0), known) }
         case .openingCellWord:
@@ -329,7 +332,7 @@ public enum CommandGuard {
         return facts.filter { seen.insert($0.key).inserted }.map(\.text)
     }
 
-    /// Most of a note of at least five lines, or all of any note.
+    /// Nearly all of a note of at least five lines, or all of any note.
     private static func repeatsSource(_ source: String, _ text: String) -> Bool {
         func lines(_ text: String) -> [String] {
             CommandBlocks.lines(text).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -338,8 +341,10 @@ public enum CommandGuard {
         guard !before.isEmpty else { return false }
         let after = lines(text)
         if before == after { return true }
+        // Nearly every line of a longer note and little else; a table or list made from the note is not this.
         let returned = Set(after)
-        return before.count >= 5 && before.count(where: returned.contains) * 10 > before.count * 6
+        return before.count >= 5 && before.count(where: returned.contains) * 10 >= before.count * 9
+            && after.count * 10 <= before.count * 12
     }
 
     // MARK: Patterns
@@ -364,9 +369,32 @@ public enum CommandGuard {
     /// "[Your name]" or "{{date}}", but no task box, note link or Markdown link.
     private static let placeholder = regex(
         #"(?<!\[)\[(?![xX]\])[\p{L}][^\[\]\r\n]{0,80}\](?![\](\[])|\{\{[^{}\r\n]{1,80}\}\}"#)
+    /// A reply about the request instead of the text. "Sorry, I can't do that on Friday" is text a person may want, so
+    /// only words about the request itself count.
     private static let refusal = regex(
-        #"^(?:(?:i['’]m sorry|sorry)[,.!]?\s*(?:but\s+)?)?i\s+(?:(?:cannot|can['’]t|won['’]t|am unable to)\s+(?:help(?: with| you with)?|fulfill|assist with|comply with|complete|rewrite|provide|do)\s+(?:that|this|your|the)\b|must decline\b)|^(?:i['’]m sorry|sorry|request declined|no output|n/a|tbd)[.!]?$|^(?:here(?:['’]s| is) (?:the|your) (?:rewrite|revised|edited)|sure[,!:]\s+here)"#,
+        #"^(?:(?:i['’]m sorry|sorry|unfortunately)[,.!]?\s*(?:but\s+)?)?(?:(?:i|we)\s+(?:cannot|can['’]t|won['’]t|will not|am unable to|am not able to)\b[^\n]*\b(?:this|that|your|the)\s+request\b|i\s+must\s+decline\b|as an ai\b)|^(?:request declined|no output)[.!]?$"#,
         [.caseInsensitive])
+    /// A stand-in instead of text, unless the source says it too.
+    private static let standIn = regex(#"^(?:n/a|tbd)[.!]?$"#, [.caseInsensitive])
+    /// "Sure, here is the rewritten text:" on a line of its own before the text.
+    private static let preamble = regex(
+        #"\A(?:(?:sure|certainly|of course|okay|ok)[,!.]?[ \t]*)?here(?:['’]s| is| are)[ \t]+(?:the|your|a)[ \t]+(?:[\p{L}-]+[ \t]+){0,2}(?:text|version|sentence|sentences|paragraph|note|table|list|reply|rewrite|translation)[ \t]*:[ \t]*\r?\n\s*"#,
+        [.caseInsensitive])
+
+    private static func isStandIn(_ text: String, _ source: String) -> Bool {
+        !matches(standIn, in: text).isEmpty && source.range(of: text, options: .caseInsensitive) == nil
+    }
+
+    /// The text without a preamble line, unless the source begins with the same line.
+    private static func withoutPreamble(_ text: String, source: String) -> String {
+        guard let match = preamble.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let range = Range(match.range, in: text), range.upperBound < text.endIndex
+        else { return text }
+        let line = text[..<range.upperBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let opening = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !opening.lowercased().hasPrefix(line.lowercased()) else { return text }
+        return String(text[range.upperBound...])
+    }
     private static let greeting = regex(
         #"^\s*(?:(?:dear|hi|hello)(?:[ \t]+[^\r\n,!:]+)?[,!:]|(?:regards|best regards|kind regards|sincerely|cheers)[,!]?[ \t]*(?:$|\r?$))"#,
         [.caseInsensitive, .anchorsMatchLines])
