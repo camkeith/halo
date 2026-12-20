@@ -1047,7 +1047,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hideState: { controller.hideState }, presentingChord: { nil },
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
                 clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live,
-                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
+                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent },
+                speakerModelReady: { [weak self] in
+                    if case .ready = self?.resourceCoordinator?.readiness[ModelRegistry.speakerSeparation.id] {
+                        true
+                    } else {
+                        false
+                    }
+                }))
         meetings = coordinator
         // Retry's queue, so a Retry and these passes never run at once.
         let words = MeetingWordTimes { [weak self] audio, language in
@@ -1094,7 +1101,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
             onChanged: { [weak self] in Task { await self?.libraryModel.reload() } },
-            playback: playback, summaries: startSummaries(store, coordinator: coordinator))
+            playback: playback,
+            speakerModel: { [weak self] in MeetingModelRows.speakers(coordinator: self?.resourceCoordinator) },
+            downloadSpeakerModel: { [weak self] in
+                _ = self?.resourceCoordinator?.install(ModelRegistry.speakerSeparation.id)
+            },
+            summaries: startSummaries(store, coordinator: coordinator))
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
         // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
         coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }

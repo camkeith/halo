@@ -145,6 +145,7 @@ import Testing
             "v39-meeting-summaries",
             "v41-semantic-index",
             "v43-learned-sources",
+            "v46-meeting-speakers",
         ]
         #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
         #expect(FileManager.default.fileExists(atPath: root.appending(path: "dictation-journal.db").path))

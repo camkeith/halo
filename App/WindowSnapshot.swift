@@ -758,7 +758,14 @@
             ),
             ("notification-toast-meeting-others-silent", { meetingToast(.othersSilent) }),
             ("notification-toast-meeting-others-unavailable", { meetingToast(.othersUnavailable) }),
-            ("notification-toast-meeting-consent-reminder", { meetingToast(.consentReminder) }),
+            (
+                "notification-toast-meeting-consent-reminder",
+                { meetingToast(.consentReminder(tellsSpeakersApart: false)) }
+            ),
+            (
+                "notification-toast-meeting-consent-reminder-speakers",
+                { meetingToast(.consentReminder(tellsSpeakersApart: true)) }
+            ),
             ("notification-toast-meeting-recovered", { meetingToast(.recovered(count: 1)) }),
             ("notification-toast-meeting-disk-low", { meetingToast(.diskLow(freeBytes: 1_540_000_000)) }),
             ("notification-toast-meeting-disk-too-low", { meetingToast(.diskTooLow) }),
@@ -774,6 +781,10 @@
             ("meeting-failed", { M.window(.failed) }),
             ("meeting-language-note", { M.window(.languageNote) }),
             ("meeting-echo-note", { M.window(.echoNote) }),
+            ("meeting-speakers", { M.window(.speakers) }),
+            ("meeting-speakers-in-room", { M.window(.speakersInRoom) }),
+            ("meeting-speakers-sheet", { M.window(.speakers, dialog: .speakers(focus: "b")) }),
+            ("meeting-speakers-sheet-no-model", { M.window(.final, dialog: .speakers(focus: nil)) }),
             ("meeting-replay-ready", { M.replay(.ready) }),
             ("meeting-replay-playing", { M.replay(.playing) }),
             ("meeting-replay-jump", { M.replay(.jump) }),
