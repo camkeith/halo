@@ -282,6 +282,36 @@ import Testing
                 .declined))
     }
 
+    /// Round 5 follow-ups: more words that say nothing about what is declined, the comma and the Unicode line
+    /// separators as clause ends, the note and the command as separate clauses, and "were" as a word of its own.
+    @Test func aDeclineIsOwnOnlyByAWordThatSaysSomething() {
+        #expect(write("I can't make Friday.", "I'm sorry, but I can't make that change.").first == .declined)
+        #expect(write("I can't make Friday.", "I can't help with that, Friday or not.").first == .declined)
+        for separator in ["\u{2028}", "\u{2029}"] {
+            let reply = "I can't help with that\(separator)the budget is private"
+            #expect(write("I can't share the budget yet.", reply).first == .declined)
+            // In the note too: the clause that declines ends at the separator.
+            #expect(
+                write("I can't go\(separator)the budget is private.", "I can't share the budget.").first == .declined)
+        }
+        // U+0085 never reaches the check: the envelope rejects it in a reply, and the note loses it as a hidden
+        // character, as the model does.
+        #expect(
+            CommandGuard.check(
+                CommandJob(kind: .write, source: "x", instruction: "y"),
+                reply: "<rewrite>I can't help with that\u{85}the budget</rewrite>", finish: .stop, maximumBytes: 512)
+                == .rejected(.unsafePayload))
+        let job = CommandJob(kind: .write, source: "jon asked for friday off", instruction: "Write that I can't come")
+        let outcome = CommandGuard.check(
+            job, reply: "<rewrite>I'm sorry, but I can't help with Friday.</rewrite>", finish: .stop,
+            maximumBytes: 65_536)
+        #expect(warnings(outcome).first == .declined)
+        #expect(write("They were unable to find the slides.", "I'm unable to help with the slides.").first == .declined)
+        // A dictated note without apostrophes still declines.
+        #expect(!write("im unable to sign it today", "I'm unable to sign it today.").contains(.declined))
+        #expect(!write("we wont sign it today", "We won't sign it today.").contains(.declined))
+    }
+
     /// A line break inside the declining words cuts nothing short (W20): the declined words run from the end of the
     /// declining words to the next punctuation mark or line break, "\r\n" too.
     @Test func aLineBreakInADeclineIsStillADecline() {

@@ -390,28 +390,34 @@ public enum CommandGuard {
     private static let decline = regex(
         #"\A[\s*_>"“”'‘]*(?:(?:i['’]m sorry|i am sorry|sorry|unfortunately|i apologi[sz]e|apologies|i['’]m afraid|i am afraid)\s*[,.!\x{2013}\x{2014}-]?\s*(?:but\s*)?)?("#
             + declineWords + ")", [.caseInsensitive])
-    /// The declining words anywhere, as whole words, with or without the apostrophe a dictated note leaves out ("i cant").
+    /// The declining words anywhere, as whole words, with or without the apostrophe a dictated note leaves out in
+    /// "i cant", "wont" and "im"; "were" stays a word, so "They were unable to" is no "we're unable to".
     private static let declineAnywhere = regex(
-        #"(?<![\p{L}\p{N}'’])(?:"# + declineWords.replacingOccurrences(of: "['’]", with: "['’]?") + ")",
+        #"(?<![\p{L}\p{N}'’])(?:"#
+            + declineWords.replacingOccurrences(of: "can['’]t", with: "can['’]?t")
+            .replacingOccurrences(of: "won['’]t", with: "won['’]?t")
+            .replacingOccurrences(of: "(?:['’]m|", with: "(?:['’]?m|") + ")",
         [.caseInsensitive])
     /// A whole reply that stands in for text, rejected unless the source says it too.
     private static let standIn = regex(#"^(?:n/a|tbd|no output|request declined)[.!]?$"#, [.caseInsensitive])
     /// Words that say nothing about what is declined, declining words among them: "I can't help with that" shares none
     /// of them with a note.
     private static let emptyWords: Set<String> = [
-        "a", "able", "about", "afraid", "ai", "also", "am", "an", "and", "answer", "any", "apologies", "apologise",
-        "apologize", "are", "as", "assist", "assistance", "at", "be", "but", "by", "can", "cannot", "cant", "comply",
-        "content", "continue", "create", "decline", "did", "do", "does", "edit", "engage", "for", "from", "fulfil",
-        "fulfill", "generate", "help", "here", "i", "im", "in", "into", "is", "it", "its", "just", "language", "me",
-        "model", "must", "my", "no", "not", "of", "on", "or", "our", "please", "produce", "provide", "refuse",
-        "request", "respond", "rewrite", "so", "some", "sorry", "such", "support", "task", "that", "the", "their",
-        "them", "these", "they", "this", "those", "to", "unable", "unfortunately", "us", "we", "were", "what", "which",
-        "will",
-        "with", "wont", "write", "you", "your",
+        "a", "able", "about", "afraid", "ai", "also", "am", "an", "and", "answer", "any", "anything", "apologies",
+        "apologise", "apologize", "are", "as", "assist", "assistance", "at", "be", "but", "by", "can", "cannot",
+        "cant", "change", "changes", "complete", "comply", "content", "continue", "create", "decline", "did", "do",
+        "does", "edit", "engage", "for", "from", "fulfil", "fulfill", "generate", "give", "help", "her", "here", "him",
+        "i", "im", "in", "information", "into", "is", "it", "its", "just", "kind", "language", "like", "make", "makes",
+        "me", "message", "model", "must", "my", "no", "not", "note", "now", "of", "on", "or", "our", "please",
+        "process", "produce", "provide", "refuse", "request", "requests", "respond", "rewrite", "right", "so", "some",
+        "something", "sorry", "such", "support", "task", "text", "that", "the", "their", "them", "these", "they",
+        "this", "those", "to", "type", "unable", "unfortunately", "us", "we", "were", "what", "which", "will", "with",
+        "wont", "write", "you", "your",
     ]
-    /// Punctuation or a line break ends a clause; "\r\n" is one character that holds a line break.
+    /// Punctuation or a line break ends a clause, the Unicode line and paragraph separators too; "\r\n" is one
+    /// character that holds a line break.
     private static func endsClause(_ character: Character) -> Bool {
-        character.unicodeScalars.contains { ".!?;:,\n\r".unicodeScalars.contains($0) }
+        character.unicodeScalars.contains { ".!?;:,\n\r\u{85}\u{2028}\u{2029}".unicodeScalars.contains($0) }
     }
 
     /// The text opens with a decline that is not the person's own. It is theirs only when a clause of the note or the
