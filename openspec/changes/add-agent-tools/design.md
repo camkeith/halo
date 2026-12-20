@@ -410,6 +410,11 @@ Two auditors refused `7fc50e04d`, then `5c00d4c21`, and one refused `76c1599de`.
 - **The `changed-items` tag is escaped only in prompts with tools.** Without tools the prompt is byte for byte today's (`AskPromptToolsTests`).
 - **A model without a tool dialect** gets the same prompt without the tool rules, built from the passages and facts that the prompt with tools kept, so the numbers stay the same.
 - **`AgentOffer.isEnabled` is false** until 1.6c and 1.15a land. With it false, no request carries tools and Settings shows no switch.
+- **The chat's details carry the cards** (`AskReplyDetails.changes`), so the observed chat updates a card when the note is renamed, edited or undone in its History, with no second observation.
+- **Undo All stops a Retry.** Undo and Retry undoes from the newest; when one change could not be undone, its card says why, the note under the cards says "Undid N of M.", and the Retry does not run, so an answer is never replaced while a change it made stands unseen. Edit of the message asks the same question, since its answer is replaced too. Without a window to ask in, Retry keeps the changes, as it did before tools.
+- **A change made before the chat was shown is not announced.** VoiceOver hears a change once, when it lands in an open chat; reopening a chat reads its cards without speaking them.
+- **"Answers only" follows `AgentOffer`.** It shows only while `isEnabled` is on, after the speed on the installed model's resting line. Every registry model teaches Qwen's dialect, so the row asks only about `writers`.
+- **`AskRunner.Agent` carries `enabled` and `writers`,** defaulting to `AgentOffer`'s, so the loop's tests run the rounds while the build keeps tools off.
 
 ## Review
 
