@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var island: IslandLiveLink?
     /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
     private var notices: NoticeCenter?
+    /// The permission guide a command's "Open Settings" shows, held while it is on screen.
+    private var commandGuide: SettingsGuidePanel?
     private lazy var notificationToasts = AppNotificationToasts {
         guard NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow as? ToastContentWindow,
             window.isVisible, !window.isMiniaturized, window.attachedSheet == nil, window.sheetParent == nil,
@@ -349,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.retry = retry
             makeDictations(wiring: wiring, history: history, retry: retry, player: player)
             attachDictation(wiring)
-            installCommands(on: wiring.controller, service: llmClient, languageModels: llm)
+            installCommands(on: wiring, service: llmClient, languageModels: llm)
             observeLibraryInputs()
             observeSpeechStatus()
             // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
@@ -1032,8 +1034,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Voice commands in notes, over the dictation controller and the main model (add-voice-commands D1, D4).
     private func installCommands(
-        on dictation: DictationController, service: LLMServiceClient, languageModels: LanguageModelCoordinator
+        on wiring: DictationWiring, service: LLMServiceClient, languageModels: LanguageModelCoordinator
     ) {
+        let dictation = wiring.controller
         let runner = CommandRunner(
             .init(
                 service: service, model: { languageModels.commandModel },
@@ -1046,9 +1049,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NoteCommandTarget.capture(NSApp.keyWindow?.firstResponder, coordinator: self?.notesCoordinator)
                 },
                 postNotice: { [weak self] title, detail in
-                    self?.notices?.postToast(.init(key: "commands.notice", title: title, detail: detail))
+                    self?.notices?.postToast(.init(key: CommandController.noticeKey, title: title, detail: detail))
                 },
-                openModels: { [weak self] in self?.showSettings(tab: "Models") }))
+                openModels: { [weak self] in self?.showSettings(tab: "Models") },
+                apps: Self.commandApps(wiring),
+                postToast: { [weak self] in self?.notices?.postToast($0) },
+                retireToast: { [weak self] in self?.notices?.retireToast(key: $0) },
+                openTypingGuide: { [weak self] in self?.openTypingGuide() }))
         #if HALO_APP_STORE
             commands.observe(workspace: NSWorkspace.shared.notificationCenter, distributed: nil)
         #else
@@ -1059,6 +1066,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation.onCommand = { [weak commands] in commands?.heard($0) }
         dictation.onCommandEnded = { [weak commands] id, _ in commands?.ended(id) }
         self.commands = commands
+    }
+
+    /// Commands on text selected in other apps (add-voice-commands slice 2) go through dictation's AX client and
+    /// inserter. The store edition has no Accessibility API, so its commands stay in notes.
+    private static func commandApps(_ wiring: DictationWiring) -> AppCommandTarget.Access {
+        #if HALO_APP_STORE
+            return AppCommandTarget.Access()
+        #else
+            let inserter = wiring.inserter
+            let controller = wiring.controller
+            // Replace and Undo hold it while they write; a dictation finished meanwhile waits for them.
+            let gate = InsertionGate()
+            controller.insertionGate = gate
+            return .live(
+                accessibility: wiring.accessibility,
+                insert: { text, target, borrow in
+                    let result = await inserter.insert(text, into: target, returnsClipboard: borrow)
+                    return .init(outcome: result.outcome, clipboardNotRestored: result.clipboardNotRestored)
+                },
+                typingAllowed: { DictationWiring.typingAllowed($0) },
+                dictationBusy: { AppCommandTarget.dictationBusy(controller.state) }, gate: gate)
+        #endif
+    }
+
+    /// The guide to the typing permission over System Settings, as Diagnostics opens it (lead decision 1).
+    private func openTypingGuide() {
+        let guide = commandGuide ?? SettingsGuidePanel(anchorWindow: nil)
+        commandGuide = guide
+        guide.show(pane: .typing, regime: healthMonitor?.report.regime ?? .current)
+        SystemSettingsPane.typing.open()
     }
 
     /// The one meeting coordinator over the live seams (add-meeting-capture D2, D3, D5, D12, D13): the Me track is a
