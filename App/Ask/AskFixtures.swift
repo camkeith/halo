@@ -327,6 +327,56 @@
                     { citation(.available(source: memorySource, words: memoryWords, recordingDuration: nil)) }
                 ),
                 ("ask-citation-deleted", { citation(.deleted(number: 2)) }),
+                ("ask-change-created", { thread(changed(madeNote, [created(.done)], generated: generated)) }),
+                (
+                    "ask-change-working",
+                    { thread(changed(madeNote, [created(.working)], generated: .working), sendSlot: .stop) }
+                ),
+                (
+                    "ask-change-difference",
+                    {
+                        thread(
+                            changed(addedLine, [], generated: generated),
+                            below: AnyView(
+                                AskChangeCardView(card: added(.done), appearance: .init(), showsDifference: true) {
+                                    _ in
+                                }))
+                    }
+                ),
+                (
+                    "ask-change-undo-all",
+                    { thread(changed(bothLine, [created(.done), added(.done)], generated: generated)) }
+                ),
+                (
+                    "ask-change-undid-some",
+                    {
+                        var undone = created(.undone)
+                        undone.canUndo = false
+                        var stuck = added(.done)
+                        stuck.problem = AskSession.undoProblem
+                        return thread(
+                            changed(bothLine, [undone, stuck], note: "Undid 1 of 2.", generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-undone-kept-edits",
+                    {
+                        var card = added(.undoneKeptEdits)
+                        card.canUndo = false
+                        return thread(changed(addedLine, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-gone",
+                    {
+                        let card = AskChangeCard(
+                            id: "gone", kind: .createdNote, sentence: "Created a note that was deleted", state: .done,
+                            canOpen: false,
+                            canUndo: false)
+                        return thread(changed(madeNote, [card], generated: generated))
+                    }
+                ),
+                ("ask-change-retry-question", { retryQuestion(changes: 2) }),
                 ("ask-all-chats-states", { allChats() }),
                 ("quick-ask-empty", { quickAsk(chat: false, placeholder: nil) }),
                 (
@@ -342,6 +392,16 @@
                             reply: reply(Array(answer.prefix(1)), result: .working), sendSlot: .stop)
                     }
                 ),
+                (
+                    "quick-ask-change",
+                    {
+                        quickAsk(
+                            chat: true, placeholder: nil,
+                            reply: changed(
+                                "I put the harbor plan in a new note.", [created(.done)],
+                                generated: generated))
+                    }
+                ),
                 ("quick-ask-at-cap", { quickAsk(chat: true, placeholder: nil, cards: allCards, height: 720) }),
                 ("quick-ask-width-360", { quickAsk(chat: true, placeholder: nil, width: 360) }),
                 (
@@ -352,6 +412,48 @@
         }
 
         // MARK: Builders
+
+        private static let madeNote = "I made a note with the harbor plan so you can find it later."
+        private static let addedLine = "I added today's dock times to Harbor plan."
+        private static let bothLine = "I made a note for the lights and added the dock times to Harbor plan."
+
+        /// A reply whose answer changed the library, with its cards (add-agent-tools D14).
+        private static func changed(
+            _ text: String, _ cards: [AskChangeCard], note: String? = nil, generated: AskReplyResult
+        ) -> AskReplyInput {
+            var input = reply(
+                generated == .working ? [] : [.paragraph([.text(text)])],
+                open: generated == .working ? .paragraph([.text("I made a note")]) : nil, result: generated,
+                line: "Looked in your notes · 2 passages in 1 note")
+            input.sources = []
+            input.changes = cards
+            input.changesNote = note
+            return input
+        }
+
+        private static func created(_ state: AskChangeCard.State) -> AskChangeCard {
+            AskChangeCard(
+                id: "created", kind: .createdNote, sentence: "Created Harbor lights in Harbor work",
+                difference: [
+                    DiffLine(.added, "# Harbor lights"), DiffLine(.added, "Order the dock lamps by Friday."),
+                ], state: state, canOpen: state != .working, canUndo: state == .done)
+        }
+
+        private static func added(_ state: AskChangeCard.State) -> AskChangeCard {
+            AskChangeCard(
+                id: "added", kind: .addedToNote, sentence: "Added to Harbor plan",
+                difference: [
+                    DiffLine(.unchanged, "## Dock times"), DiffLine(.unchanged, "Monday 7:00"),
+                    DiffLine(.added, "Wednesday 6:30, the ferry moved"),
+                ], state: state, canOpen: true, canUndo: state == .done)
+        }
+
+        /// The Retry question as its alert draws it, in the alert's own window.
+        private static func retryQuestion(changes: Int) -> NSWindow {
+            let alert = AskRetryQuestion.makeAlert(changes: changes)
+            alert.layout()
+            return alert.window
+        }
 
         private static var words: AskCitationWords {
             .init(before: "Before the call, ", cited: "Send it Thursday evening.", after: " Dev agreed.")
@@ -565,7 +667,7 @@
             micPopover: AskComposerState.MicPopover? = nil, lookIn: AskComposerState.LookIn? = nil,
             notice: AskComposerState.Notice? = nil, width: CGFloat? = nil, earlier: Bool = false,
             web: AskComposerState.Web? = nil, alert: LibraryAlert? = nil, asked: String? = nil,
-            memory: AskMemoryCard? = nil
+            memory: AskMemoryCard? = nil, below: AnyView? = nil
         ) -> NSWindow {
             var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
             state.select(.section(.ask))
@@ -590,6 +692,7 @@
                                     card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
                                     perform: { _ in })
                             }
+                            if let below { below }
                             if let queued { ownerRow(queued, appearance: appearance) }
                         }
                     }

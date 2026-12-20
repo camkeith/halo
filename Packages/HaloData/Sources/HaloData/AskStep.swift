@@ -36,6 +36,27 @@ public struct AskStepRecord: Equatable, Sendable, Identifiable {
     /// `available` while any of its change sets can be undone, `undone` once none can and one was undone. Nil when the
     /// step wrote nothing.
     public let undoState: UndoState?
+
+    /// For the App's tests and fixtures; the store reads steps itself.
+    public init(
+        id: String, replyID: String, ordinal: Int, turnID: String, tool: String, serverID: String?,
+        state: AskStepState, itemKind: String?, itemID: String?, itemCount: Int, arguments: String?, createdAt: Date,
+        undoState: UndoState?
+    ) {
+        self.id = id
+        self.replyID = replyID
+        self.ordinal = ordinal
+        self.turnID = turnID
+        self.tool = tool
+        self.serverID = serverID
+        self.state = state
+        self.itemKind = itemKind
+        self.itemID = itemID
+        self.itemCount = itemCount
+        self.arguments = arguments
+        self.createdAt = createdAt
+        self.undoState = undoState
+    }
 }
 
 /// One store call of one tool, marked as Halo's (add-agent-tools D7). The store reads it from the task-local value
@@ -171,6 +192,20 @@ public struct AskChangeRecord: Equatable, Sendable, Identifiable {
     public let editedSince: Bool
 
     public var id: String { step.id }
+
+    /// For the App's tests and fixtures; the store builds cards itself.
+    public init(
+        step: AskStepRecord, title: String?, folder: String?, isTrashed: Bool, before: String?, after: String?,
+        editedSince: Bool
+    ) {
+        self.step = step
+        self.title = title
+        self.folder = folder
+        self.isTrashed = isTrashed
+        self.before = before
+        self.after = after
+        self.editedSince = editedSince
+    }
 }
 
 enum AskSteps {

@@ -128,8 +128,9 @@ extension AskViewInputs {
         let sentence: String =
             switch kind {
             case .createdNote:
-                title.map { "Created \($0)" + (record.folder.map { " in \($0)" } ?? "") } ?? "Created a note"
-            case .addedToNote: title.map { "Added to \($0)" } ?? "Added to a note"
+                title.map { "Created \($0)" + (record.folder.map { " in \($0)" } ?? "") }
+                    ?? "Created a note that was deleted"
+            case .addedToNote: title.map { "Added to \($0)" } ?? "Added to a note that was deleted"
             }
         let state: AskChangeCard.State =
             switch step.state {
