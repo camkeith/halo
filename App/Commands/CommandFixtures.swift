@@ -50,7 +50,22 @@
                     return window(
                         write(
                             .result(.blocks([.table(header: header, rows: total)])),
-                            warnings: [.notInSource(["$1,540", "March 8"]), .repeatsSource]))
+                            warnings: [.notInSource(["$1,540"]), .repeatsSource]))
+                }
+            ),
+            (
+                "command-panel-text-changed",
+                {
+                    var state = change(
+                        "Make this shorter",
+                        .result(
+                            .difference([
+                                .init(kind: .unchanged, text: "We meet on Friday"),
+                                .init(kind: .removed, text: " to plan the garden together"),
+                                .init(kind: .unchanged, text: "."),
+                            ])))
+                    state.refusal = .textChanged
+                    return window(state)
                 }
             ),
             ("command-panel-failed", { window(write(.message(.unusable))) }),

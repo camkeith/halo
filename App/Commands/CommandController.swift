@@ -53,7 +53,7 @@ import SwiftUI
     init(runner: CommandRunner, dependencies: Dependencies) {
         self.runner = runner
         self.dependencies = dependencies
-        panel.onReturn = { [weak self] in self?.accept() }
+        panel.onReturn = { [weak self] in self?.pressReturn() }
         panel.onRunAgain = { [weak self] in self?.runAgain() }
         panel.onEscape = { [weak self] in self?.close() }
         panel.onStop = { [weak self] in self?.stop() }
@@ -138,6 +138,9 @@ import SwiftUI
     func edit() { isEditing = true }
 
     func stop() { if isPresented { runner.stop() } }
+
+    /// Return accepts, or copies a result that its changed text can no longer take.
+    func pressReturn() { state.returnCopies ? copyResult() : accept() }
 
     func accept() {
         guard isPresented, state.canAccept, let target, let text = runner.acceptableText else { return }

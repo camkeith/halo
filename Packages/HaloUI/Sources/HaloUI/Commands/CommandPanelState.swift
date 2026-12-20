@@ -110,8 +110,12 @@ public struct CommandPanelState: Equatable {
         self.isEditing = isEditing
     }
 
-    /// In the order they are drawn, the one for Return first.
+    /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied.
     public var buttons: [Button] {
+        refusal == .textChanged ? shownButtons.filter { $0 != .accept } : shownButtons
+    }
+
+    private var shownButtons: [Button] {
         switch content {
         case .working: [.stop]
         case .result: [.accept, .copy, .retry, .discard]
@@ -136,6 +140,14 @@ public struct CommandPanelState: Equatable {
 
     /// Return accepts a finished result and nothing else.
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
+
+    /// Return copies a result that can no longer be accepted because its text changed.
+    public var returnCopies: Bool { refusal == .textChanged && buttons.first == .copy }
+
+    /// The button drawn filled: Return's, or the one way on.
+    public func isPrimary(_ button: Button) -> Bool {
+        button == .accept || button == .openSettings || (button == .copy && returnCopies)
+    }
 
     /// What VoiceOver says when this replaces `previous`.
     public func announcement(after previous: CommandPanelState?) -> String? {
@@ -163,7 +175,10 @@ public struct CommandPanelState: Equatable {
     private static func line(_ warning: CommandGuard.Warning) -> String {
         switch warning {
         case .factsChanged(let values): "Check these changed facts: \(list(values))"
-        case .notInSource(let values): "Not in your note: \(list(values))"
+        case .notInSource(let values) where values.count == 1:
+            "Check \(values[0]): Halo added it, and it isn't in your note."
+        case .notInSource(let values):
+            "Check \(list(values, and: true)): Halo added them, and they aren't in your note."
         case .repeatsSource: "This repeats your note. To change text, select it first."
         case .languageChanged: "The language changed."
         case .longer: "This is much longer than your text."
@@ -175,7 +190,11 @@ public struct CommandPanelState: Equatable {
         }
     }
 
-    private static func list(_ values: [String]) -> String {
+    /// Five values and a count of the rest. With `and`, the last of up to five values follows "and".
+    private static func list(_ values: [String], and: Bool = false) -> String {
+        if and, values.count > 1, values.count <= listed {
+            return values.dropLast().joined(separator: ", ") + " and " + values[values.count - 1]
+        }
         let shown = values.prefix(listed).joined(separator: ", ")
         return values.count > listed ? "\(shown) and \(values.count - listed) more" : shown
     }

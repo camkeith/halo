@@ -43,9 +43,27 @@ import Testing
         ])
         #expect(
             lines == [
-                "Not in your note: 1, 2, 3, 4, 5 and 2 more", "Check these changed facts: Friday",
-                "This repeats your note. To change text, select it first.",
+                "Check 1, 2, 3, 4, 5 and 2 more: Halo added them, and they aren't in your note.",
+                "Check these changed facts: Friday", "This repeats your note. To change text, select it first.",
             ])
+        #expect(
+            CommandPanelState.lines([.notInSource(["$2,400", "March 3"]), .notInSource(["$1,540"])]) == [
+                "Check $2,400 and March 3: Halo added them, and they aren't in your note.",
+                "Check $1,540: Halo added it, and it isn't in your note.",
+            ])
+    }
+
+    @Test func afterTheTextChangedReturnCopies() {
+        var refused = state(.result(text))
+        #expect(!refused.returnCopies && refused.isPrimary(.accept) && !refused.isPrimary(.copy))
+        refused.refusal = .textChanged
+        #expect(refused.buttons == [.copy, .retry, .discard] && !refused.canAccept)
+        #expect(refused.returnCopies && refused.isPrimary(.copy))
+        refused.refusal = .noteUnavailable
+        #expect(refused.buttons.first == .accept && !refused.returnCopies)
+        var stopped = state(.stopped(text))
+        stopped.refusal = .textChanged
+        #expect(stopped.buttons == [.copy, .retry, .discard] && stopped.returnCopies)
     }
 
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {

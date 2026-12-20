@@ -243,15 +243,13 @@ public struct CommandPanelView: View {
             HStack(spacing: HaloTokens.Spacing.xs) {
                 ForEach(state.buttons, id: \.self) { button in
                     SwiftUI.Button(state.title(button)) { actions.perform(button) }
-                        .buttonStyle(
-                            HaloButtonStyle(button == .accept || button == .openSettings ? .primary : .plain)
-                        )
+                        .buttonStyle(HaloButtonStyle(state.isPrimary(button) ? .primary : .plain))
                         .disabled(button == .accept && !state.canAccept)
-                        .help(Self.help(button, title: state.title(button)))
+                        .help(Self.help(button, in: state))
                 }
             }
             // A plain button has no edge, so its words line up with the text above.
-            .padding(.leading, [.accept, .openSettings].contains(state.buttons.first) ? 0 : -HaloTokens.Spacing.md)
+            .padding(.leading, state.buttons.first.map(state.isPrimary) == true ? 0 : -HaloTokens.Spacing.md)
         }
         .padding(.horizontal, HaloTokens.Spacing.lg)
         .padding(.top, HaloTokens.Spacing.md)
@@ -271,10 +269,11 @@ public struct CommandPanelView: View {
         .haloTextStyle(HaloTokens.Typography.callout)
     }
 
-    private static func help(_ button: CommandPanelState.Button, title: String) -> String {
-        switch button {
+    private static func help(_ button: CommandPanelState.Button, in state: CommandPanelState) -> String {
+        let title = state.title(button)
+        return switch button {
         case .accept: "\(title) (Return)"
-        case .copy: "\(title) (⌘C)"
+        case .copy: state.returnCopies ? "\(title) (Return)" : "\(title) (⌘C)"
         case .discard: "\(title) (Esc)"
         case .stop: "\(title) (⌘.)"
         case .retry, .openSettings: title
