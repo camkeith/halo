@@ -1471,6 +1471,9 @@ struct MenuTrackingObserver {
             return
         case .activate:
             pinnedFocus = focus
+            // Return waits out the same 300 ms as a click after the controls swap under the ring: a Return meant for
+            // Stop, pressed as the meeting stops, must not start a dictation (add-notch-meetings D8).
+            if let swappedAt = clickGate.swappedAt, now < swappedAt + BodyClickGate.swapDelay { return }
             switch focus.position {
             case .slot(let index)?:
                 if dial.slots.indices.contains(index), let slot = dial.slots[index], slot.enabled {
@@ -1560,7 +1563,7 @@ struct MenuTrackingObserver {
                     copyConfirmation = nil
                 }
             }
-        case .toggleMeeting, .recordOffer, .toggleMeetingPause, .openMeeting:
+        case .startMeeting, .stopMeeting, .recordOffer, .pauseMeeting, .resumeMeeting, .openMeeting:
             // A click or Return from a dial drawn before a meeting started or stopped, or before the offered call
             // went away, must not act on what replaced it: Stop must never start a meeting, and nothing records in
             // the 300 ms after the controls swapped (add-notch-meetings D8, D9).
@@ -1569,6 +1572,9 @@ struct MenuTrackingObserver {
             else { return }
             if let swappedAt = clickGate.swappedAt, now < swappedAt + BodyClickGate.swapDelay { return }
             _ = deps.perform(action)
+            // Stop closes the dial, as Start dictation does: the rest dial would put Paste under the pointer while
+            // the meeting saves.
+            if action == .stopMeeting { hover.dismiss(at: now) }
         case .showMore, .chooseMicrophone:
             // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
             trackingNotchMenu = true
@@ -2534,7 +2540,9 @@ struct MenuTrackingObserver {
         // Record Meeting at rest, or the offered call while no meeting is open (D9).
         let record =
             snapshot.meetingsAvailable
-            ? DialInputs.Record(offerAppName: meeting.isOpen ? nil : meeting.offerAppName) : nil
+            ? DialInputs.Record(
+                offerAppName: meeting.isOpen ? nil : meeting.offerAppName,
+                offerPID: meeting.isOpen ? nil : meeting.offerPID) : nil
         return DialInputs(
             layout: layout, lastDictation: lastDictation(now: now), historyOn: snapshot.historyOn,
             showRecent: snapshot.settings.showRecentDictations,

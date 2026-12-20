@@ -1261,6 +1261,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openMeeting(id)
     }
 
+    /// The dial's one-way meeting commands (add-notch-meetings D8, D9).
+    private func meetingCommand(_ command: @escaping @MainActor @Sendable (MeetingCoordinator) async -> Void) {
+        guard let meetings else { return }
+        Task { await command(meetings) }
+    }
+
     /// "Record Zoom call": Record on the offer, as the bar's Record does.
     private func recordOfferedCall() {
         guard let meetings else { return }
@@ -2302,7 +2308,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             recordMeeting: { [weak self] in self?.toggleMeeting() },
             toggleMeetingPause: { [weak self] in self?.toggleMeetingPause() },
             openMeeting: { [weak self] in self?.openCurrentMeeting() },
-            recordOffer: { [weak self] in self?.recordOfferedCall() })
+            recordOffer: { [weak self] in self?.recordOfferedCall() },
+            startMeeting: { [weak self] in self?.meetingCommand { await $0.start(source: .manual) } },
+            stopMeeting: { [weak self] in self?.meetingCommand { await $0.stop(reason: .owner) } },
+            pauseMeeting: { [weak self] in self?.meetingCommand { await $0.pause() } },
+            resumeMeeting: { [weak self] in self?.meetingCommand { await $0.resume() } },
+            recordOfferedCall: { [weak self] pid, appName in
+                self?.meetingCommand { meetings in
+                    // The call the dial showed, or nothing: a click for Zoom never records the Teams call that
+                    // replaced it.
+                    guard let offer = meetings.offer, offer.name == appName, pid.map({ $0 == offer.pid }) ?? true
+                    else { return }
+                    await meetings.perform(.record)
+                }
+            })
         statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
         let tools = makeNotchTools(wiring, actions: actions, keeps: keeps)

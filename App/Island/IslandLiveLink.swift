@@ -463,7 +463,7 @@ struct IslandFullScreenState {
     static func presence(_ coordinator: MeetingCoordinator) -> MeetingPresence {
         MeetingPresence(
             phase: phase(coordinator.activity), elapsedSeconds: coordinator.elapsedMilliseconds / 1_000,
-            offerAppName: coordinator.offer?.name)
+            offerAppName: coordinator.offer?.name, offerPID: coordinator.offer?.pid)
     }
 
     /// A meeting being processed after Stop is closed, as on the bar.

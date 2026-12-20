@@ -74,11 +74,13 @@ import HaloUI
         case .chooseMicrophone: showMicrophone()
         case .showMore: showMore()
         case .toggleAIEdit: undoAIEditFromShortcut()
-        // The meeting's controls run the status menu's own actions (add-notch-meetings D8, D9); only Open Meeting
-        // brings Halo forward.
-        case .toggleMeeting: actions.recordMeeting()
-        case .recordOffer: actions.recordOffer()
-        case .toggleMeetingPause: actions.toggleMeetingPause()
+        // The meeting's controls each do one thing (add-notch-meetings D8, D9): Stop never starts a meeting, Pause
+        // never resumes, and Record Zoom call records only that call. Only Open Meeting brings Halo forward.
+        case .startMeeting: actions.startMeeting()
+        case .stopMeeting: actions.stopMeeting()
+        case .recordOffer(let pid, let appName): actions.recordOfferedCall(pid, appName)
+        case .pauseMeeting: actions.pauseMeeting()
+        case .resumeMeeting: actions.resumeMeeting()
         case .openMeeting: actions.openMeeting()
         case .toggleRecent, .closeNotice, .notice, .showNoticeFigure: return false
         }

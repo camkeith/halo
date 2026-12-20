@@ -422,7 +422,9 @@ enum FloatingBarStateMap {
     private var level: Double { showsMeeting ? meetings.level : dictation.level }
 
     private func pauseTapped() {
-        if showsMeeting { meetings.togglePause() } else { dictation.togglePause() }
+        guard case .meeting(let state) = model.kind else { return dictation.togglePause() }
+        // The button the bar showed decides, so a second click on Pause does not resume (add-notch-meetings D8).
+        if case .paused = state { meetings.resume() } else { meetings.pause() }
     }
 }
 

@@ -175,6 +175,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openMeeting: () -> Void = {}
         /// Record on the offered call ("Record Zoom call").
         var recordOffer: () -> Void = {}
+        /// The dial's one-way meeting commands (add-notch-meetings D8, D9): each is a no-op in the wrong state, so a
+        /// second click or a stale Return never undoes the first. `recordOfferedCall` records only while that
+        /// process (or, without one, that app) is still the call offered.
+        var startMeeting: () -> Void = {}
+        var stopMeeting: () -> Void = {}
+        var pauseMeeting: () -> Void = {}
+        var resumeMeeting: () -> Void = {}
+        var recordOfferedCall: (_ pid: Int32?, _ appName: String) -> Void = { _, _ in }
     }
 
     /// The notch's tools the status menu shares with the dial and More (improve-notch-island D21), read when the

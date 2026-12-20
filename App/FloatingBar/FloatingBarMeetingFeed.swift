@@ -114,16 +114,16 @@ enum FloatingBarMeetingChoice: Equatable {
         Task { await coordinator.perform(action) }
     }
 
-    /// The bar's Pause or Resume.
-    func togglePause() {
+    /// The bar's Pause and Resume, one way each (add-notch-meetings D8): the control the bar showed decides, so a
+    /// double-click on Pause never resumes.
+    func pause() {
         guard let coordinator else { return }
-        Task {
-            if case .paused = coordinator.activity {
-                await coordinator.resume()
-            } else {
-                await coordinator.pause()
-            }
-        }
+        Task { await coordinator.pause() }
+    }
+
+    func resume() {
+        guard let coordinator else { return }
+        Task { await coordinator.resume() }
     }
 
     /// The bar's Stop.
