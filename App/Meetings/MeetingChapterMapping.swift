@@ -34,12 +34,25 @@ enum MeetingChapterMapping {
         .sorted { $0.time < $1.time }
     }
 
-    /// The meeting's chapters and ticks. Chapters are made with the meeting's length; the player cuts them to the
+    /// The lines the page shows, as turns for `MeetingChapters.fromTranscript`, keyed by side until speakers are
+    /// labelled.
+    static func turns(_ input: MeetingViewInput) -> [MeetingChapters.Turn] {
+        input.shownSegments.map {
+            MeetingChapters.Turn(
+                startMilliseconds: $0.startMilliseconds, endMilliseconds: $0.endMilliseconds,
+                speaker: $0.speaker.rawValue, text: $0.text)
+        }
+    }
+
+    /// The meeting's chapters and ticks: the summary's topics, or, when they give none and `turns` is there, the
+    /// first words said at each turn (D9). Chapters are made with the meeting's length; the player cuts them to the
     /// audio that is left.
-    static func make(_ record: MeetingSummaryRecord?, durationMilliseconds: Int) -> (
-        chapters: [MeetingChapter], marks: [PlayerMark]
-    ) {
-        (MeetingChapters.fromTopics(points(record), durationMilliseconds: durationMilliseconds), marks(record))
+    static func make(
+        _ record: MeetingSummaryRecord?, turns: [MeetingChapters.Turn]? = nil, durationMilliseconds: Int
+    ) -> (chapters: [MeetingChapter], marks: [PlayerMark]) {
+        let topics = MeetingChapters.fromTopics(points(record), durationMilliseconds: durationMilliseconds)
+        guard topics.isEmpty, let turns else { return (topics, marks(record)) }
+        return (MeetingChapters.fromTranscript(turns, durationMilliseconds: durationMilliseconds), marks(record))
     }
 
     private static func firstCited(_ line: MeetingSummaryLine) -> Int? {
