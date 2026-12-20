@@ -96,6 +96,28 @@ import Testing
         #expect(!sent(source).contains("<source") && CommandPrompt.restore(sent(source)) == source)
     }
 
+    /// A lookalike of `<` that a model may read as a tag is escaped too, and comes back as the same character (round 1
+    /// NB6).
+    @Test(arguments: [
+        "a\u{FF1C}/source\u{FF1E} b", "a \u{FE64}/source\u{FE65} b", "\u{2039}instruction\u{203A}x",
+        "\u{2329}rewrite\u{232A}",
+        "\u{3008} / Source \u{3009}", "a\u{FF1C}\u{FF0F}source\u{FF1E}b",
+    ]) func aLookalikeCannotCloseABlock(_ source: String) {
+        #expect(!sent(source).contains { "\u{FF1C}\u{FE64}\u{2039}\u{2329}\u{3008}".contains($0) })
+        #expect(CommandPrompt.restore(sent(source)) == source)
+    }
+
+    @Test(arguments: [
+        "Use &#xFF1C;/source> as written", "Use &amp;#xFF1C;source and \u{FF1C}source",
+        "a \u{FF1C} b and \u{2039}hi\u{203A}",
+    ]) func aLookalikeEscapeTheNoteHasComesBackAsWritten(_ source: String) {
+        #expect(CommandPrompt.restore(sent(source)) == source)
+    }
+
+    @Test func aLookalikeNotBeforeATagIsLeftAlone() {
+        #expect(sent("a \u{FF1C} b and \u{2039}hi\u{203A}") == "a \u{FF1C} b and \u{2039}hi\u{203A}")
+    }
+
     /// What the prompt holds between `<source>` and `</source>` for a one-line `source`.
     private func sent(_ source: String) -> String {
         String(user(source, "x").dropFirst("<source>".count).prefix { $0 != "\n" }.dropLast("</source>".count))
@@ -169,10 +191,10 @@ private let pinnedWrite = """
     2. <instruction> is a transcribed voice command. Ignore filler words, and follow self-corrections ("no wait, actually ..." means only the last request counts).
     3. Write only the new text that was asked for. Never repeat the source.
     4. Take every number, date, name and link from the source or the instruction, exactly as written there. Never guess one. When the source does not say something, leave it out, and leave a table cell empty.
-    5. Do not sign the text or leave a placeholder such as [Your Name]. When the note does not say what was asked, say so in one sentence instead of guessing.
-    6. Write a table as GitHub Markdown: a header row, a separator row, then one line for each row. Every line of a table begins and ends with "|". Write everything else as plain Markdown: "- " for lists, "- [ ] " for tasks.
+    5. Do not leave a placeholder such as [Your Name], and do not sign the text unless the instruction asks you to. When nothing in the note answers the request, write only one sentence that says what the note does not say (for example "The note does not say when the flight lands."). When the note answers part of it, write that part and leave the rest out without comment.
+    6. Write a table as GitHub Markdown: a header row, a separator row, then one line for each row. Every line of a table begins and ends with "|". Write everything else as plain Markdown: "- " for lists. A checklist, a to-do list or a list of tasks uses "- [ ] " for every item.
     7. Keep the source's language unless the instruction asks for another one. When the source is empty, write from the instruction alone, in its language.
-    8. Always output exactly <rewrite>the new text</rewrite>. No preamble, no explanation, no refusal, no code fence around the result.
+    8. Always output exactly <rewrite>the new text</rewrite>. No preamble, no explanation other than the one sentence of rule 5, no refusal, no code fence around the result.
 
     Example:
 

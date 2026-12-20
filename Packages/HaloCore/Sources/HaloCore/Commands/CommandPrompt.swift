@@ -28,20 +28,34 @@ public enum CommandPrompt {
     }
 
     /// Any `<` that would start one of the prompt's own tags becomes `&lt;`, so the text cannot open or close a
-    /// block. The hidden characters go first, so none of them can split a tag; everything else reaches the model as
-    /// written.
+    /// block, and so does a lookalike of `<` that a model may read as one ("＜/source＞" becomes "&#xFF1C;/source＞").
+    /// The hidden characters go first, so none of them can split a tag; everything else reaches the model as written.
     private static func body(_ text: String) -> String {
-        // An `&lt;` that the text already has before a tag name gains an `amp;`, so it comes back as written.
-        let kept = replace("&(?=(?:amp;)*lt;\(tag))", in: InvisibleText.visible(text), with: "&amp;")
-        return replace("<(?=\(tag))", in: kept, with: "&lt;")
+        // An escape that the text already has before a tag name gains an `amp;`, so it comes back as written.
+        var sent = replace("&(?=(?:amp;)*\(escape)\(tag))", in: InvisibleText.visible(text), with: "&amp;")
+        sent = replace("<(?=\(tag))", in: sent, with: "&lt;")
+        for scalar in lookalikes {
+            sent = replace("\\x{\(hex(scalar))}(?=\(tag))", in: sent, with: "&#x\(hex(scalar));")
+        }
+        return sent
     }
 
     /// Turns exactly those escapes back, in a reply or a part of one.
     public static func restore(_ text: String) -> String {
-        replace("&amp;(?=(?:amp;)*lt;\(tag))", in: replace("&lt;(?=\(tag))", in: text, with: "<"), with: "&")
+        var restored = replace("&lt;(?=\(tag))", in: text, with: "<")
+        for scalar in lookalikes {
+            restored = replace("&#x\(hex(scalar));(?=\(tag))", in: restored, with: String(Character(scalar)))
+        }
+        return replace("&amp;(?=(?:amp;)*\(escape)\(tag))", in: restored, with: "&")
     }
 
-    private static let tag = #"\s*/?\s*(?:source|instruction|rewrite)\b"#
+    private static let tag = #"\s*[/／]?\s*(?:source|instruction|rewrite)\b"#
+    /// The lookalikes of `<` that `CommandGuard` reads as marks: fullwidth, small, angle quotation and the two angle
+    /// brackets.
+    private static let lookalikes: [Unicode.Scalar] = ["\u{FF1C}", "\u{FE64}", "\u{2039}", "\u{2329}", "\u{3008}"]
+    private static let escape = "(?:lt|#x(?:" + lookalikes.map(hex).joined(separator: "|") + "));"
+
+    private static func hex(_ scalar: Unicode.Scalar) -> String { String(scalar.value, radix: 16, uppercase: true) }
 
     private static func replace(_ pattern: String, in text: String, with replacement: String) -> String {
         text.replacingOccurrences(of: pattern, with: replacement, options: [.regularExpression, .caseInsensitive])
@@ -83,10 +97,10 @@ public enum CommandPrompt {
         2. <instruction> is a transcribed voice command. Ignore filler words, and follow self-corrections ("no wait, actually ..." means only the last request counts).
         3. Write only the new text that was asked for. Never repeat the source.
         4. Take every number, date, name and link from the source or the instruction, exactly as written there. Never guess one. When the source does not say something, leave it out, and leave a table cell empty.
-        5. Do not sign the text or leave a placeholder such as [Your Name]. When the note does not say what was asked, say so in one sentence instead of guessing.
-        6. Write a table as GitHub Markdown: a header row, a separator row, then one line for each row. Every line of a table begins and ends with "|". Write everything else as plain Markdown: "- " for lists, "- [ ] " for tasks.
+        5. Do not leave a placeholder such as [Your Name], and do not sign the text unless the instruction asks you to. When nothing in the note answers the request, write only one sentence that says what the note does not say (for example "The note does not say when the flight lands."). When the note answers part of it, write that part and leave the rest out without comment.
+        6. Write a table as GitHub Markdown: a header row, a separator row, then one line for each row. Every line of a table begins and ends with "|". Write everything else as plain Markdown: "- " for lists. A checklist, a to-do list or a list of tasks uses "- [ ] " for every item.
         7. Keep the source's language unless the instruction asks for another one. When the source is empty, write from the instruction alone, in its language.
-        8. Always output exactly <rewrite>the new text</rewrite>. No preamble, no explanation, no refusal, no code fence around the result.
+        8. Always output exactly <rewrite>the new text</rewrite>. No preamble, no explanation other than the one sentence of rule 5, no refusal, no code fence around the result.
 
         Example:
 
