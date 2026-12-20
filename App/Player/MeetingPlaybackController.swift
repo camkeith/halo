@@ -275,10 +275,11 @@ import Observation
         noteChapter(at: playbackPosition)
     }
 
-    /// Plays from a chapter's start; the transcript follows the seek.
+    /// Plays from a chapter's start; the transcript follows the seek. A chapter is found by its start, because the
+    /// one on the timeline can end earlier than the one that was set (cut to the audio that is left).
     func playChapter(_ chapter: MeetingChapter) {
-        guard ready, shownChapters.contains(chapter) else { return }
-        seek(to: Double(chapter.startMilliseconds) / 1_000)
+        guard ready, let shown = shownChapters.first(where: { $0.id == chapter.id }) else { return }
+        seek(to: Double(shown.startMilliseconds) / 1_000)
         if !isPlaying { play() }
     }
 

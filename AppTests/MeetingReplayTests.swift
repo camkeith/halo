@@ -545,14 +545,16 @@ import Testing
         // Not engaged: none.
         #expect(playback.currentChapter == nil && changes.count == 0)
         playback.play()
-        #expect(await eventually { playback.currentChapter == Self.chapters[0] })
+        #expect(await eventually { playback.currentChapter?.title == "Mornings" })
         await Self.settle()
         #expect(changes.count == 1)
         // Frames come inside SwiftUI updates: the change waits for the next turn.
         for seconds in [0.5, 0.9, 1.01, 1.2, 1.5] { playback.frame(seconds) }
-        #expect(playback.currentChapter == Self.chapters[0])
+        #expect(playback.currentChapter?.title == "Mornings")
         await Self.settle()
-        #expect(playback.currentChapter == Self.chapters[1] && changes.count == 2)
+        #expect(playback.currentChapter?.title == "Shipping" && changes.count == 2)
+        // The current chapter is the one on the timeline, cut to the 2 s of audio.
+        #expect(playback.currentChapter?.endMilliseconds == 2_000)
         for seconds in [1.6, 1.7, 1.9] { playback.frame(seconds) }
         await Self.settle()
         #expect(changes.count == 2)
@@ -561,7 +563,7 @@ import Testing
         playback.pause()
         call.output.playedFrames = nil
         await Self.settle()
-        #expect(playback.currentChapter == Self.chapters[1] && playback.playbackPosition == 1.9)
+        #expect(playback.currentChapter?.title == "Shipping" && playback.playbackPosition == 1.9)
         playback.play()
         try #require(await eventually { !call.output.finish.isEmpty })
         for finish in call.output.finish { for track in MeetingTrack.allCases { finish(track) } }
@@ -575,20 +577,20 @@ import Testing
         let playback = call.playback
         playback.setChapters(Self.chapters, marks: [], owner: owner)
         playback.play()
-        #expect(await eventually { playback.currentChapter == Self.chapters[0] })
+        #expect(await eventually { playback.currentChapter?.title == "Mornings" })
         await Self.settle()
         let changes = Changes()
         Self.watch({ _ = playback.currentChapter }, changes)
         for seconds in [1.5, 0.2, 1.7, 0.1, 1.2, 0.4, 1.9, 0.3, 1.1] { playback.seek(to: seconds) }
         await Self.settle()
-        #expect(playback.currentChapter == Self.chapters[1] && changes.count == 1)
+        #expect(playback.currentChapter?.title == "Shipping" && changes.count == 1)
         for seconds in [1.5, 0.2, 1.7, 0.1] { playback.seek(to: seconds) }
         await Self.settle()
-        #expect(playback.currentChapter == Self.chapters[0] && changes.count == 2)
+        #expect(playback.currentChapter?.title == "Mornings" && changes.count == 2)
         // A seek that is not a number moves nothing.
         playback.seek(to: .nan)
         await Self.settle()
-        #expect(playback.currentChapter == Self.chapters[0])
+        #expect(playback.currentChapter?.title == "Mornings")
     }
 
     @Test func choosingAChapterPlaysFromItsStart() async throws {
@@ -599,7 +601,7 @@ import Testing
         playback.setChapters(Self.chapters, marks: [], owner: owner)
         playback.playChapter(Self.chapters[1])
         #expect(playback.isPlaying && playback.playbackPosition == 1)
-        #expect(await eventually { playback.currentChapter == Self.chapters[1] })
+        #expect(await eventually { playback.currentChapter?.title == "Shipping" })
         // A chapter past the audio that is left is not on the timeline, so it does not play.
         playback.playChapter(Self.chapters[2])
         #expect(playback.playbackPosition == 1)
@@ -609,7 +611,7 @@ import Testing
             MeetingChapter(startMilliseconds: 500, endMilliseconds: 2_000, title: "We ship", source: .firstWords),
         ]
         playback.setChapters(later, marks: [], owner: owner)
-        #expect(await eventually { playback.currentChapter == later[1] })
+        #expect(await eventually { playback.currentChapter?.title == "We ship" })
         #expect(playback.state?.segments.allSatisfy(\.isSpoken) == true)
     }
 
