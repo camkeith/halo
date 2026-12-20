@@ -218,9 +218,16 @@ public struct MeetingSpeakersSheet: View {
         }
         .frame(width: 380)
         .padding(HaloTokens.Spacing.xl2)
+        // The fill and the edge are the sheet window's own, edge to edge, even while its size catches up.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: .all)
         .overlay { edge }
-        .onAppear { focused = focus ?? firstEditable }
+        // The sheet grows when Save adds a reason line, so the line is never clipped.
+        .presentationSizing(.fitted)
+        .onAppear {
+            // A fixture's refused field reads as it does after Save: the reason shown, focused and announced.
+            if problems.isEmpty { focused = focus ?? firstEditable } else { refuse(problems) }
+        }
     }
 
     /// DESIGN.md `sheet`: a raised `surface` fill and a 1pt hairline inside the sheet's own edge (`border` under
@@ -334,8 +341,10 @@ public struct MeetingSpeakersSheet: View {
     private func binding(_ id: String) -> Binding<String> {
         Binding(
             get: { fields[id] ?? "" },
-            set: {
-                fields[id] = $0
+            set: { text in
+                // A field that takes the focus can write its text back unchanged; only an edit clears the reason.
+                guard text != fields[id] else { return }
+                fields[id] = text
                 problems[id] = nil
             })
     }
@@ -360,14 +369,16 @@ public struct MeetingSpeakersSheet: View {
     /// Saves the names, or keeps the sheet open with the reason under each field that cannot be a name.
     private func save() {
         let found = state.problems(fields)
-        guard found.isEmpty else {
-            problems = found
-            if case .speakers(let rows) = state.content, let first = rows.first(where: { found[$0.id] != nil }) {
-                focused = first.id
-                AccessibilityNotification.Announcement(found[first.id] ?? "").post()
-            }
-            return
-        }
+        guard found.isEmpty else { return refuse(found) }
         finish(state.changes(fields))
+    }
+
+    /// Shows each reason under its field, focuses the first and announces it.
+    private func refuse(_ found: [String: String]) {
+        problems = found
+        if case .speakers(let rows) = state.content, let first = rows.first(where: { found[$0.id] != nil }) {
+            focused = first.id
+            AccessibilityNotification.Announcement(found[first.id] ?? "").post()
+        }
     }
 }

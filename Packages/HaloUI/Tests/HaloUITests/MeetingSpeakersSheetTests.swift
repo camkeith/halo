@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import HaloCore
+import SwiftUI
 import Testing
 
 @testable import HaloUI
@@ -210,5 +212,34 @@ import Testing
     @Test func renameCallAudioAndSpeakersTogether() {
         let state = MeetingViewState.make(input(speakers: [Speaker(id: "a", track: .others, ordinal: 1)]))
         #expect(!state.renameShown && state.speakersShown)
+    }
+}
+
+/// The Speakers sheet in a key window (snapshot review at 5250f27c6): a refused field keeps its reason once it takes
+/// the focus, which writes its text back unchanged, so the line is drawn and the sheet is sized for it.
+@MainActor @Suite struct MeetingSpeakersSheetWindowTests {
+    private let state = MeetingSpeakersSheetState(
+        content: .speakers([
+            .init(id: "a", placeholder: "Speaker 1", name: "", timeSpoken: "1 minute", longestLineID: nil),
+            .init(id: "b", placeholder: "Speaker 2", name: "Jon", timeSpoken: "1 minute", longestLineID: nil),
+        ]), audioKept: true)
+
+    private func settledHeight(typed: String?) async throws -> CGFloat {
+        let host = NSHostingView(rootView: MeetingSpeakersSheet(state: state, focus: "b", typed: typed) { _ in })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .seconds(1))
+        return host.fittingSize.height
+    }
+
+    @Test func aFocusedRefusedFieldKeepsItsReason() async throws {
+        let plain = try await settledHeight(typed: nil)
+        let refused = try await settledHeight(typed: "Me")
+        #expect(refused > plain, "the reason line is gone: \(plain) and \(refused)")
     }
 }
