@@ -287,6 +287,10 @@
                 ("ask-memory-health", { memory("Remember that Jon has diabetes") }),
                 ("ask-memory-editor", { memoryEditor(nil) }),
                 (
+                    "ask-memory-editor-health",
+                    { memoryEditor(nil, MemoryRequest("Jon has diabetes", in: MemoryItem(.meeting, id: "fixture"))) }
+                ),
+                (
                     "ask-memory-editor-problem",
                     { memoryEditor(AskMemory.reason(StoreError.invalidText)) }
                 ),
@@ -687,11 +691,14 @@
             id: 1, sourceID: "memory", title: "You told Halo on November 12, 2026", symbol: "brain", time: "",
             excerpt: memoryWords.cited)
 
-        private static func memoryEditor(_ problem: String?) -> NSWindow {
-            let request = MemoryRequest("Jon leads the Harbor project", in: MemoryItem(.note, id: "fixture"))
+        private static func memoryEditor(
+            _ problem: String?,
+            _ request: MemoryRequest = MemoryRequest(
+                "Jon leads the Harbor project", in: MemoryItem(.note, id: "fixture"))
+        ) -> NSWindow {
             let sheet = NSHostingView(
                 rootView: MemoryEditorSheet(
-                    input: request.input, caption: request.caption,
+                    input: request.input, caption: request.caption, reason: request.why,
                     step: problem.map(MemorySaveStep.problem), save: { _, _ in .saved }, close: {}))
             let window = NSWindow(
                 contentRect: NSRect(origin: .zero, size: sheet.fittingSize), styleMask: [.titled, .closable],

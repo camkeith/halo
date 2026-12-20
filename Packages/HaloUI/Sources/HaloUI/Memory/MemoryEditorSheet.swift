@@ -27,6 +27,8 @@ public struct MemoryEditorSheet: View {
 
     let title: String
     let caption: String
+    /// Why Save is the owner's choice for these words, read again as they change (D2), or nil.
+    let reason: @MainActor (AskInput) -> String?
     let save: @MainActor (AskInput, Kind?) async -> MemorySaveStep
     /// Says why nothing was changed, or nil when it was.
     let change: @MainActor (AskInput, Kind?, MemoryChange) async -> String?
@@ -45,8 +47,9 @@ public struct MemoryEditorSheet: View {
 
     /// `kind` is nil when the owner has no choice. `step` and `isWrong` open the sheet on that step, for fixtures.
     public init(
-        title: String = "Remember", input: AskInput, caption: String, kind: Kind? = nil, step: MemorySaveStep? = nil,
-        isWrong: Bool? = nil,
+        title: String = "Remember", input: AskInput, caption: String,
+        reason: @escaping @MainActor (AskInput) -> String? = { _ in nil }, kind: Kind? = nil,
+        step: MemorySaveStep? = nil, isWrong: Bool? = nil,
         save: @escaping @MainActor (AskInput, Kind?) async -> MemorySaveStep,
         change: @escaping @MainActor (AskInput, Kind?, MemoryChange) async -> String? = { _, _, _ in nil },
         replace: @escaping @MainActor () async -> Void = {},
@@ -55,6 +58,7 @@ public struct MemoryEditorSheet: View {
     ) {
         self.title = title
         self.caption = caption
+        self.reason = reason
         self.save = save
         self.change = change
         self.replace = replace
@@ -109,6 +113,7 @@ public struct MemoryEditorSheet: View {
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
             MemorySheetCaption(text: problem ?? caption)
+            if let why = reason(input) { MemorySheetCaption(text: why) }
         }
         HStack(spacing: HaloTokens.Spacing.sm) {
             Spacer()

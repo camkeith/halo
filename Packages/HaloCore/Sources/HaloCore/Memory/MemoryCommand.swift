@@ -163,8 +163,7 @@ public enum MemoryPlan: Equatable, Sendable {
         return .card(
             Card(
                 words: command.words, isWholeMessage: isWhole, isOwn: isOwn, isAboutAnswers: isAboutAnswers,
-                caution: MemoryRefusal.caution(words)
-                    ?? (!isOwn && MemoryRefusal.isOwnHealth(words) ? .health : nil)))
+                caution: MemoryRefusal.caution(words, isOwn: isOwn)))
     }
 
     /// The whole message is a request, so Ask answers it without a model.

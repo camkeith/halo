@@ -53,6 +53,19 @@ struct MemoryRequest {
         }
     }
 
+    /// Why the sheet asks, for the words as the owner has them now (D2). Words from an item are never the owner's own.
+    func why(_ input: AskInput) -> String? {
+        if case .item = source { return Self.why(input, isOwnSource: false) }
+        return Self.why(input, isOwnSource: true)
+    }
+
+    /// The same for Edit, where `isOwnSource` says whether the old words were the owner's own.
+    static func why(_ input: AskInput, isOwnSource: Bool) -> String? {
+        let words = input.trimmed
+        let isOwn = isOwnSource && words.origins.areOwn(in: 0..<words.text.utf16.count)
+        return MemoryRefusal.caution(words.text, isOwn: isOwn).map(AskMemory.why)
+    }
+
     func save(_ edited: AskInput, as kind: MemoryKind? = nil, in store: LocalStore) async throws -> MemorySaveResult {
         let trimmed = edited.trimmed
         // A part of the words is that part, with its own marks. Anything else was changed in the sheet.

@@ -403,7 +403,7 @@ nonisolated enum AskMemory {
     static func why(_ caution: MemoryCaution) -> String {
         switch caution {
         case .health: "This may be about somebody's health."
-        case .privateTrait: "This may be about somebody's beliefs, sexuality, origin or union."
+        case .privateTrait: "This may be about somebody's beliefs, sexuality, origin or union membership."
         }
     }
 

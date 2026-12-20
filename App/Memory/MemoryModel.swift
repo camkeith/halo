@@ -155,7 +155,7 @@ final class MemoryModel {
         _ = host.present { [weak self, store] close in
             AnyView(
                 MemoryEditorSheet(
-                    title: title, input: request.input, caption: request.caption, kind: kind,
+                    title: title, input: request.input, caption: request.caption, reason: request.why, kind: kind,
                     save: { [weak self] input, kind in
                         guard let self else { return .saved }
                         do {
@@ -213,6 +213,7 @@ final class MemoryModel {
                     caption: canChoose
                         ? "Halo keeps the old sentence in this memory’s history."
                         : "Halo keeps this as a fact, and the old sentence in this memory’s history.",
+                    reason: { MemoryRequest.why($0, isOwnSource: canChoose) },
                     kind: canChoose ? old.kind.title : nil,
                     save: { [weak self] input, kind in
                         let input = input.trimmed

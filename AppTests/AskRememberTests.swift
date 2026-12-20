@@ -84,7 +84,10 @@ import Testing
     /// owner's choice (D2).
     @Test(arguments: [
         ("Remember that Jon has diabetes", "This may be about somebody's health."),
-        ("Remember that Jon is Catholic", "This may be about somebody's beliefs, sexuality, origin or union."),
+        (
+            "Remember that Jon is Catholic",
+            "This may be about somebody's beliefs, sexuality, origin or union membership."
+        ),
     ])
     func somebodysHealthOrTraitAsksWhy(text: String, why: String) async throws {
         let ask = try await AskMemoryRig()

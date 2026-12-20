@@ -58,6 +58,12 @@ public enum MemoryRefusal: Equatable, Sendable {
         return holdsCardNumber(text) && !(numberedThing.matches(text) && !cardWords.matches(text)) ? .cardNumber : nil
     }
 
+    /// `caution`, and for words that are not all the owner's own also health in the first person, which is then somebody
+    /// else's. The Ask card and the Remember sheet both say it.
+    public static func caution(_ words: String, isOwn: Bool) -> MemoryCaution? {
+        caution(words) ?? (!isOwn && isOwnHealth(words) ? .health : nil)
+    }
+
     /// A health fact in the first person about nobody else, which is saved only after Save on a card.
     public static func isOwnHealth(_ words: String) -> Bool { ownHealth.matches(words) && !otherPeople.matches(words) }
 

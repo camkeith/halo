@@ -141,6 +141,50 @@ import Testing
         #expect(try await rig.store.memories().isEmpty)
     }
 
+    /// The sheet says why it asks, as the Ask card does (D2). Words from a note, a dictation or a call line are never the
+    /// owner's own, so their first-person health is somebody else's.
+    @Test(arguments: [MemoryItem.Kind.note, .dictation, .meeting])
+    func theSheetSaysWhyForWordsFromAnItem(kind: MemoryItem.Kind) {
+        let item = MemoryItem(kind, id: "item")
+        #expect(MemoryRequest("Jon has diabetes", in: item).why(input("Jon has diabetes")) == Self.health)
+        #expect(MemoryRequest("I have asthma", in: item).why(input("I have asthma")) == Self.health)
+        #expect(MemoryRequest("Jon is Catholic", in: item).why(input("Jon is Catholic")) == Self.trait)
+        #expect(MemoryRequest("Jon leads Harbor", in: item).why(input("Jon leads Harbor")) == nil)
+    }
+
+    /// In a message and in New Memory, the owner's own health asks without a reason, and a pasted part makes it
+    /// somebody's.
+    @Test func theSheetSaysWhyForAMessageAndNewMemory() {
+        let text = "I have asthma"
+        let version = AskVersion(
+            turnID: "turn", ordinal: 1, text: text, origins: [AskInputSpan(0..<13, .typed)], sentAt: .distantPast,
+            lookIn: AskScope(shipped: []))
+        for request in [MemoryRequest(version), MemoryRequest.new] {
+            #expect(request.why(input(text)) == nil)
+            #expect(request.why(input(text, pastedFrom: 2)) == Self.health)
+            #expect(request.why(input("Jon has diabetes")) == Self.health)
+        }
+    }
+
+    /// Edit reads it again for the new words, and words that were taken from an item stay somebody's.
+    @Test func theSheetReadsTheReasonAgainAsTheWordsChange() {
+        #expect(MemoryRequest.why(input("Jon leads Harbor"), isOwnSource: true) == nil)
+        #expect(MemoryRequest.why(input("Jon leads Harbor and has diabetes"), isOwnSource: true) == Self.health)
+        #expect(MemoryRequest.why(input("I have asthma"), isOwnSource: true) == nil)
+        #expect(MemoryRequest.why(input("I have asthma"), isOwnSource: false) == Self.health)
+        #expect(MemoryRequest.why(input("Jon is a union member"), isOwnSource: true) == Self.trait)
+    }
+
+    private static let health = "This may be about somebody's health."
+    private static let trait = "This may be about somebody's beliefs, sexuality, origin or union membership."
+
+    /// Typed words, pasted from `pastedFrom` on.
+    private func input(_ text: String, pastedFrom start: Int? = nil) -> AskInput {
+        let end = text.utf16.count
+        guard let start else { return AskInput(text, origins: [AskInputSpan(0..<end, .typed)]) }
+        return AskInput(text, origins: [AskInputSpan(0..<start, .typed), AskInputSpan(start..<end, .outside)])
+    }
+
     @Test func aPictureInTheReadingViewIsNotAWord() {
         #expect(MemoryRequest("Harbor\u{FFFC} opens", in: MemoryItem(.note, id: "note")).input.text == "Harbor opens")
     }
