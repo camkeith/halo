@@ -243,3 +243,111 @@ import Testing
         #expect(refused > plain, "the reason line is gone: \(plain) and \(refused)")
     }
 }
+
+/// The sheet as a page presents it (round 4, U5 and U6). Under `swift test` no application runs, so AppKit never
+/// applies a sheet window's new size; `MeetingSpeakersSheetPresentationTests` in AppTests checks the growth in Halo.
+@MainActor @Suite(.serialized) struct MeetingSpeakersSheetPresentedTests {
+    private let state = MeetingSpeakersSheetState(
+        content: .speakers([
+            .init(id: "a", placeholder: "Speaker 1", name: "", timeSpoken: "1 minute", longestLineID: nil),
+            .init(id: "b", placeholder: "Speaker 2", name: "Jon", timeSpoken: "1 minute", longestLineID: nil),
+        ]), audioKept: true)
+
+    private struct Page: View {
+        let sheet: MeetingSpeakersSheet
+        @State var shown = true
+        var body: some View {
+            Color.clear.frame(width: 640, height: 560).sheet(isPresented: $shown) { sheet }
+        }
+    }
+
+    /// Runs the main run loop, which lays out windows; a task sleep alone leaves it idle under `swift test`.
+    private func settle(_ seconds: Double = 0.5) async throws {
+        spin(seconds)
+        try await Task.sleep(for: .milliseconds(10))
+    }
+
+    private func spin(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+
+    private func window(_ size: NSSize) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    private func firstField(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        let fields = view.subviews.compactMap(firstField)
+        return fields.max { $0.convert($0.bounds, to: nil).maxY < $1.convert($1.bounds, to: nil).maxY }
+    }
+
+    /// The colour drawn at the middle of `view`'s bottom band, 8 points inside its edge.
+    private func bottomBand(_ view: NSView) throws -> NSColor {
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsHigh) / view.bounds.height
+        let pixel = rep.colorAt(x: Int(view.bounds.midX * scale), y: rep.pixelsHigh - 1 - Int(8 * scale))
+        return try #require(pixel?.usingColorSpace(.sRGB))
+    }
+
+    private func isSurface(_ color: NSColor, in appearance: NSAppearance) -> Bool {
+        var expected: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            expected = NSColor(HaloTokens.Color.surface.color).usingColorSpace(.sRGB)
+        }
+        guard let expected else { return false }
+        return abs(color.redComponent - expected.redComponent) < 0.02
+            && abs(color.greenComponent - expected.greenComponent) < 0.02
+            && abs(color.blueComponent - expected.blueComponent) < 0.02
+    }
+
+    /// Fitted sizing (U5): after Save refuses a name, the sheet asks its window for its whole height, reason line
+    /// included, so AppKit grows the window instead of clipping the line.
+    @Test func aRefusedNameAsksTheSheetWindowForItsWholeHeight() async throws {
+        let window = window(NSSize(width: 640, height: 560))
+        defer { window.orderOut(nil) }
+        window.contentView = NSHostingView(
+            rootView: Page(sheet: MeetingSpeakersSheet(state: state, focus: "a") { _ in }))
+        window.makeKeyAndOrderFront(nil)
+        for _ in 0..<20 where window.attachedSheet == nil { try await settle(0.2) }
+        let sheet = try #require(window.attachedSheet, "no sheet presented")
+        let content = try #require(sheet.contentView)
+        try await settle()
+        let plain = content.fittingSize.height
+        let field = try #require(firstField(in: content), "no name field")
+        sheet.makeFirstResponder(field)
+        try await settle(0.2)
+        if let editor = field.currentEditor() as? NSTextView {
+            editor.insertText("Me", replacementRange: editor.selectedRange())
+            editor.insertNewline(nil)
+        } else {
+            // Another test's window has the focus: type as AppKit reports a keystroke, then press Return.
+            field.stringValue = "Me"
+            field.delegate?.controlTextDidChange?(
+                Notification(name: NSControl.textDidChangeNotification, object: field))
+            field.sendAction(field.action, to: field.target)
+        }
+        try await settle(1)
+        #expect(window.attachedSheet === sheet, "Save closed the sheet with a refused name")
+        #expect(content.fittingSize.height > plain, "no reason line: \(plain) and \(content.fittingSize.height)")
+        #expect(
+            sheet.contentMinSize.height >= content.fittingSize.height,
+            "the window may clip the reason: \(sheet.contentMinSize) for \(content.fittingSize)")
+    }
+
+    /// The fill and edge are the window's own (U6): while a sheet window is taller than the sheet, as it is for a
+    /// moment while its size catches up, the bottom band is still `surface`.
+    @Test func theFillReachesTheBottomOfATallerWindow() async throws {
+        let window = window(NSSize(width: 440, height: 420))
+        defer { window.orderOut(nil) }
+        let host = NSHostingView(rootView: MeetingSpeakersSheet(state: state, focus: "a") { _ in })
+        host.sizingOptions = []
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        try await settle()
+        #expect(host.fittingSize.height < host.bounds.height - 40, "the window is not taller: \(host.bounds)")
+        let band = try bottomBand(host)
+        #expect(isSurface(band, in: host.effectiveAppearance), "bottom band: \(band)")
+    }
+}
