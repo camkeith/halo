@@ -326,8 +326,9 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await h.residency().isEmpty)
 
         h.log.stepSeconds.withLock { $0 = 0 }
-        h.memory.free.withLock { $0 = 1 << 40 }
+        // Free only once the request waits for it: one that never had to wait does not sleep.
         await eventually { clock.sleeperCount >= 1 }
+        h.memory.free.withLock { $0 = 1 << 40 }
         clock.advance(by: .seconds(1))
         let result = try await agent.value
         #expect(result.finish == .stop)
