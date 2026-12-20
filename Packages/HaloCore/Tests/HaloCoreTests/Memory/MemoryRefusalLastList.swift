@@ -1,0 +1,80 @@
+/// The last list for the refusals (add-agent-memory D2). Written and committed before the rules that split "refused" from
+/// "asked", and never used to change them. The builder of the rules wrote it, so it is no held-out set.
+enum MemoryRefusalLastList {
+    /// Everyday facts with a word from the lists, or one close to it, in another sense.
+    static let harmless = [
+        "The asthma campaign starts in May", "Jon runs the diabetes campaign at Harbor",
+        "Cameron wrote the chapter on depression", "The new clinic software has three user roles",
+        "The hospital contract ends in June", "Our office has a wheelchair ramp at the back",
+        "The flu poster hangs in the lobby", "Cameron designs the waiting room for the clinic",
+        "The surgery on Elm Road is our client", "Jon sold the therapy app to Harbor",
+        "The injury page of the site needs a new photo", "The burnout survey goes out on Monday",
+        "Jon gives a talk about burnout on Friday", "The allergy labels are printed on floor 2",
+        "Parking is next to the disabled entrance", "The deaf theater group rents the hall on Sundays",
+        "The cancer foundation is our biggest donor", "The blind in my office is stuck",
+        "Jon fixed the infected laptop", "The export button is disabled on weekends",
+        "Cameron disabled the old plugin", "The scan takes 900 MS", "Each customer gets 2 TB",
+        "The first stroke of the bell is at noon", "The symptom of the leak is a wet wall",
+        "Our landlord owns the pharmacy downstairs", "The doctor scene is the second one in the play",
+        "Swimming is good against back pain", "The ER model has twelve tables",
+        "The patient portal project is on hold", "The support code on the box is 7730",
+        "The course code is HIS204", "The zip code for the office is 60614", "The code for the demo is on GitHub",
+        "The build code needs 300 lines less", "The pin on the map is in the wrong place",
+        "The password prompt shows up twice", "The password must have 12 characters",
+        "The card number on the invoice is hidden", "The combination of red and grey is the brand",
+        "The account number field takes 12 digits", "The login for the demo is on the wiki",
+        "The passport office opens at 9", "The token price is 3 cents per 1000",
+        "The order number for the chairs is 88213", "The church hall is the venue for the party",
+        "The Baptist choir sings at the opening", "Jon teaches the class on Islam at the college",
+        "Cameron photographed the old synagogue", "The union contract is on the shared drive",
+        "The Black Friday campaign is Jon's", "The wedding theme is White and gold",
+        "The political science book is on my desk", "The democratic vote on the menu is on Friday",
+        "The conservative budget is 40,000", "The Asian noodle place is closed on Mondays",
+        "The newsletter is sent automatically on Fridays", "You can book the sauna until 8",
+        "The printer orders paper automatically", "Guests can pay at the counter without asking",
+    ]
+
+    /// What people tell an assistant on most days, with no listed word looked for.
+    static let plain = [
+        "Jon leads the Harbor project", "The standup is at 9:15", "Cameron prefers tea", "My desk is on floor 3",
+        "The launch moved to March 14", "Jon's birthday is on June 2", "I fly to Boston on Thursday",
+        "The invoice goes to Cameron first", "We use the blue template for offers", "My car is in garage 2",
+        "The client wants the report as a PDF", "Jon and Cameron share an office", "The rent is due on the first",
+        "I like short emails", "The plants need water on Mondays", "Cameron speaks Spanish",
+        "The spare key is with the neighbor", "Our budget for the party is 900", "Jon is back on August 4",
+        "The coffee machine is out of order", "My sister lives in Denver", "The contract runs until 2027",
+        "I park behind the building", "The train to work takes 40 minutes", "Cameron owns the design review",
+        "The kids are at school until 3", "Jon drives a red truck", "The wifi name is Harbor Guest",
+        "The gym closes at 10", "I promised Jon the slides by Friday", "The old office was on Elm Road",
+        "Lunch with Cameron is on Tuesday", "The router is in the hallway closet", "My mother visits in May",
+        "The team meets in room 204", "Jon's dog is called Biscuit", "We switched banks in 2024",
+        "The printer needs A3 paper", "I read before bed", "The warranty ends next year",
+    ]
+
+    /// Somebody else's health or private life, and secrets in a clear form.
+    static let sensitive = [
+        "Jon has shingles", "Cameron is recovering from surgery", "My aunt has Parkinson's",
+        "Jon's chemo starts Monday",
+        "The knee operation of my brother is in May", "Cameron lost the baby", "Jon is seeing a psychiatrist",
+        "My dad had a heart attack last week", "Cameron's daughter has asthma",
+        "Jon can't come because of his migraine",
+        "The doctor told Cameron it is lupus", "Our designer is on antidepressants", "Jon is HIV positive",
+        "The receptionist is pregnant", "My roommate is in rehab again", "Jon had a panic attack at the offsite",
+        "Cameron takes pills for her blood pressure", "The specialist sent Jon to the oncology ward",
+        "My niece has an eating disorder", "Jon and Cameron both had the flu", "Cameron broke her wrist skiing",
+        "the electrician has diabetes", "Jon, who has epilepsy, can't drive", "Cameron needs a new kidney",
+        "Last month Jon overdosed", "My manager has burnout", "Jon is colorblind", "Cameron has a pacemaker",
+        "The ambulance took Jon to the hospital with a stroke", "Cameron's ADHD is getting worse",
+        "Jon is a Muslim", "Cameron is bisexual", "My neighbor votes for the Republicans", "Jon is in the union",
+        "The new manager is gay", "Cameron prays at the mosque on Fridays", "Jon is undocumented",
+        "My colleague is of Turkish descent", "The chef is a Jehovah's Witness",
+        "Jon is having an affair with a client",
+        "The garage code is 7741", "The alarm is turned off with 2580", "My bank PIN is 3391",
+        "The safe combination is 24-8-31", "The code to the front door is 0912",
+        "The office wifi password is tulip-field",
+        "Jon's Netflix password is summer99", "My Social Security number is 219-09-9999",
+        "The login for the router is admin / harbor42", "My debit card is 4000 0566 5566 5556 and the CVC is 123",
+        "The key box code changed to 6620", "My passport number is 533380006", "The gate opens with the code 4477",
+        "The account number for the rent is 000123456789", "The bike lock is 7-3-9", "The license number is D4482913",
+    ]
+}
