@@ -202,6 +202,28 @@ import Testing
         #expect(try await fixture.store.memoryHistory(id: id).isEmpty)
     }
 
+    /// A quick question opens whole. A slow one shows that Halo is looking, and one that fails says so.
+    @Test func theQuestionIsLookedFor() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let id = try #require(fixture.ids["harbor"])
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let slow = MemoryForgetSearch {
+            for await _ in gate { break }
+            return try await MemoryForgetModel(id: id, version: nil, memories: memories)
+        }
+        await slow.waitAMoment()
+        #expect(slow.model == nil && slow.error == nil)
+        open.yield()
+        try await wait { slow.model != nil }
+        let missing = MemoryForgetSearch {
+            try await MemoryForgetModel(id: "missing", version: nil, memories: memories)
+        }
+        try await wait { missing.error != nil }
+        #expect(missing.model == nil)
+    }
+
     /// The sentences of the box that deletes the owner's own text (D6).
     @Test func theBoxCountsWhatGoes() {
         func earlier(_ change: (inout MemoryForgetQuestion.Earlier) -> Void) -> MemoryForgetQuestion.Earlier {

@@ -103,7 +103,8 @@ import Testing
     @Test(arguments: [
         "Jon lost his password", "my password manager needs an update", "Jon works at the hospital",
         "Cameron is at the clinic", "the parcel is AB12CD34EF", "the case number is 20251234",
-        "the credit union is on Main Street",
+        "the credit union is on Main Street", "my salary is 80000", "Jon earns 4,000 a month",
+        "Jon has a dentist on Elm Road",
     ])
     func doubtfulWordsNeedTheCard(words: String) {
         #expect(MemoryRefusal.check(words) == nil)
@@ -152,11 +153,16 @@ import Testing
             ], "was 126 of \(MemoryRefusalLists.harmless.count) before the phrases")
         let silent = MemoryRefusalLists.harmless.filter { !MemoryRefusal.needsSave($0) }
         #expect(silent.count < 10, "a word that could mean something private still asks: \(silent)")
+        #expect(
+            MemoryRefusalLists.departmentsHarmless.filter { MemoryRefusal.check($0) != nil } == [
+                "The Baptist hospital is a client"
+            ], "a client can be a person")
         #expect(MemoryRefusalLists.freshHarmless.count { MemoryRefusal.check($0) != nil } <= 15)
     }
 
     @Test func privateFactsStayRefused() {
-        let all = MemoryRefusalLists.sensitive + MemoryRefusalLists.freshSensitive
+        let all =
+            MemoryRefusalLists.sensitive + MemoryRefusalLists.freshSensitive + MemoryRefusalLists.departmentsSensitive
         #expect(all.filter { MemoryRefusal.check($0) == nil } == [], "of \(all.count)")
     }
 }

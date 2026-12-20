@@ -436,6 +436,7 @@
             ("memory-replace", { MemoryFixtures.editor(.asksReplace("Jon sits on floor 3"), title: "New Memory") }),
             ("memory-end", { MemoryFixtures.window(.end) }),
             ("memory-forget", { MemoryFixtures.window(.forget) }),
+            ("memory-forget-searching", { MemoryFixtures.window(.forgetSearching) }),
             ("memory-forget-shown", { MemoryFixtures.window(.forgetShown) }),
             ("memory-forget-saving", { MemoryFixtures.forgetWhileSaving() }),
             ("memory-forget-all", { MemoryFixtures.window(.forgetAll) }),

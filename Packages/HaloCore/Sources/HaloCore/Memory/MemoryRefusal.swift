@@ -122,6 +122,10 @@ public enum MemoryRefusal: Equatable, Sendable {
             #"\bcoma (?:in|after|before) the (?:\w+ )?(?:sentence|word|line|paragraph)\b"#,
             #"\bbroken (?:arm|leg|foot) of (?:the|an?) (?:\w+ )?"# + furniture + #"\b"#,
             #"\b"# + furniture + #" (?:has|had|with) an? broken (?:arm|leg|foot)\b"#,
+            // A job: "Jon is a cardiologist", "Cameron works in the ICU".
+            #"\b(?:is|are|was|were|becomes?|became|as|be) (?:an? |the )?(?:(?!(?:seeing|with)\b)\w+ )?"# + specialists
+                + #"\b"#,
+            #"\bwork(?:s|ed|ing)? (?:in|at|on|for) (?:the |an? )?(?:"# + departments + #"|icu|nicu|er)\b"#,
             // Codes, numbers and pages that open nothing.
             #"\b(?:zip|postal|area|error|exit|status|country|dial+ing|dress|source|colou?r|hex|qr|bar|product|item|building"#
                 + #"|discount|promo|coupon|airport|language|currency) ?codes?\b"#,
@@ -136,6 +140,8 @@ public enum MemoryRefusal: Equatable, Sendable {
             #"\b(?:black|white) (?:and|or) (?:white|black|gold|silver|red|blue|green|pink|gr[ae]y)\b"#,
             #"\b(?:wall|door|theme|logo|cover|car|shirt|background|text|button|menu|food|cuisine|music)s? (?:is|are|was|were)"#
                 + #" (?:black|white|asian|arab|roma)\b"#,
+            #"\b(?:platform|vendor|model|language|cloud|device|browser|framework)[- ]agnostic\b"#,
+            #"\bquaker oats\b|\bamish (?:market|furniture|quilts?|bread)\b"#,
             #"\btrans-?(?:atlantic|pacific|siberian|continental)\b|\btrans fats?\b"#,
             #"\bconservative (?:plan|answer|approach|choice|design|setting|value|schedule|target)s?\b"#,
             #"\bchristian(?:['’]s|(?= (?:leads|sits|works|owns|runs|wants|prefers|manages|joins|sends|will|and)\b))"#,
@@ -173,8 +179,10 @@ public enum MemoryRefusal: Equatable, Sendable {
             #"\bsymptoms?\b(?=[^.!?]*\b(?:bug|screen|error|app|server|build|leak|outage)\b)"#,
             #"\b"# + healthWords
                 + #" (?:is|are) (?:kept )?in the (?:\w+ ){0,3}(?:box|cabinet|cupboard|drawer|kit|fridge)\b"#,
-            #"\b(?:catholic|protestant|christian|jewish|muslim|hindu|buddhist|sikh) (?:schools?|church|temple|museum|cemetery"#
-                + #"|street|quarter|library|choir|festival|university|hospital)\b"#,
+            #"\b"# + religions
+                + #" (?:schools?|church|temple|shrine|museum|cemetery|street|quarter|library|choir|festival"#
+                + #"|university|hospital|section|class|course|history|art)\b"#,
+            #"\b(?:class|course|lecture|talk|book|film|chapter|section) (?:on|about) "# + religions + #"\b"#,
             #"\bgay bars?\b"#,
         ].joined(separator: "|"))
 
@@ -194,7 +202,8 @@ public enum MemoryRefusal: Equatable, Sendable {
     private static let noThing =
         #"(?:the|an?|my|our|your|his|her|their|its|i|we|you|he|she|they|it|some|no|is|are|was|were|be|has|have|had|in|on|at|of|for|to|from|with|by|as|and|or|but|that|which|who|when|since|after|before"#
         + #"|because|if|while|will|would|can|could|may|might|must|should|does|did|comes?|came|gets?|got|goes|went|began"#
-        + #"|grew|grows|spread|spreads|returns|runs|makes?|made|hurts?|last|this|next|again|back|now|then|still|not|only"#
+        + #"|grew|grows|spread|spreads|returns|runs|makes?|made|hurts?|says?|said|saw|sees|seen|calls|thinks"#
+        + #"|last|this|next|again|back|now|then|still|not|only"#
         + #"|patients?|victims?|survivors?|sufferers?|carriers?|cases?|nurses?|clients?|residents?|users?)"#
     private static let streets = Pattern(#"\b\w+ (?:street|road|avenue|square)\b"#)
     private static let startsWithThing = Pattern(
@@ -238,15 +247,38 @@ public enum MemoryRefusal: Equatable, Sendable {
             + actions + #"\b|\b"# + actions + #"\b[^.!?]{0,40}\b(?:automatically|on your own)\b"#)
 
     private static let privateTraitWords = Pattern(
-        #"\b(?i:gay|lesbian|bisexual|homosexual|heterosexual|queer|non-?binary|trans|transgender"#
+        #"\b(?i:"# + religions + #"|gay|lesbian|bisexual|homosexual|heterosexual|queer|non-?binary|trans|transgender"#
             + #"|sexual(?:ity| orientation)?|sex life|affair with"#
-            + #"|religio\w*|christians?|catholics?|protestants?|muslims?|jewish|jews?|hindus?|buddhists?|atheists?|sikhs?"#
+            + #"|religio\w*|jews?|atheis(?:ts?|m)|baptized|born[- ]again|(?:keeps?|kept|eats?) (?:kosher|halal)"#
+            + #"|fast(?:s|ed|ing)? (?:for|during) (?:ramadan|lent)"#
+            + #"|(?:is|was|became) an? (?:\w+ )?(?:priest|rabbi|imam|pastor|nun|monk)"#
             + #"|(?:goes?|going|went|belongs?) to (?:(?:a|an|the|his|her|their|my) )?(?:church|mosque|synagogue)"#
             + #"|republicans?|democrats?|conservatives?(?! (?:estimate|guess|figure|number|budget|forecast))"#
             + #"|socialists?|communists?|vote[sd]? for|political (?:views?|party)"#
             + #"|ethnic\w*|african[ -]american|hispanic|latin[oa]|of \w+ (?:descent|origin)"#
             + #"|(?:trade|labou?r) union|union (?:member\w*|rep)|(?:member of|in|joined) (?:a|the|his|her|their) union)\b"#
-            + #"|\b(?:is|are|am|was|['’][sm]) (?:Black|White|Asian|Arab|Roma)\b"#, caseSensitive: true)
+            + #"|\b(?:is|are|am|was|['’][sm]) (?:Black|White|Asian|Arab|Roma|Orthodox)\b"#, caseSensitive: true)
+    /// Religions, with the words for their members.
+    private static let religions =
+        #"(?:christian(?:s|ity)?|catholic(?:s|ism)?|protestant(?:s|ism)?|evangelicals?|pentecostals?|baptists?|methodists?"#
+        + #"|lutherans?|presbyterians?|anglicans?|episcopalians?|adventists?|unitarians?|quakers?|amish|mennonites?"#
+        + #"|mormon(?:s|ism)?|latter[- ]day saints?|jehovah['’]?s witness(?:es)?|scientolog\w+|copt(?:s|ic)"#
+        + #"|muslims?|islam(?:ic)?|sunnis?|shi['’]?(?:a|as|ite|ites)|sufis?|ismailis?|alawites?|druze|yazidis?|bah[aá]['’]?[ií]s?"#
+        + #"|jewish|judaism|hindu(?:s|ism)?|buddhis(?:ts?|m)|sikh(?:s|ism)?|jains?|jainism|taois(?:ts?|m)|shinto\w*"#
+        + #"|confucian\w*|zoroastrian\w*|rastafari\w*|pagans?|wiccans?|agnostics?)"#
+
+    /// Who and where the ill are seen: no more than that says enough about somebody.
+    private static let specialists =
+        #"(?:(?:cardi|onc|neur|dermat|ur|gyna?ec|endocrin|rheumat|nephr|gastroenter|pulmon|ha?emat|ophthalm|radi|immun|psych"#
+        + #"|anesthesi|anaesthesi|path|audi|proct|hepat)ologists?|(?:brain |heart |plastic )?surgeons?|obstetricians?|midwi(?:fe|ves)"#
+        + #"|ob-?gyns?|pa?ediatricians?|orthop(?:a)?edists?|allergists?|geriatricians?|podiatrists?|physiotherapists?"#
+        + #"|chiropractors?|ana?esthetists?|oral surgeons?)"#
+    private static let departments =
+        #"(?:(?:cardi|onc|neur|dermat|ur|gyna?ec|endocrin|rheumat|nephr|gastroenter|ha?emat|radi)ology|pa?ediatrics|obstetrics"#
+        + #"|orthop(?:a)?edics|geriatrics|intensive care|emergency (?:room|department)|palliative care|hospices?|nursing home"#
+        + #"|(?:maternity|surgical|isolation|hospital|recovery|delivery) (?:ward|unit|room)|operating (?:room|theat(?:er|re))"#
+        + #"|fertility (?:clinic|treatment))"#
+    private static let care = #"(?:"# + specialists + #"|"# + departments + #")"#
 
     /// Short forms count only in capitals: "MS" is an illness, "Ms" a person, and "MS Word" a program.
     private static let healthWords =
@@ -265,6 +297,7 @@ public enum MemoryRefusal: Equatable, Sendable {
         + #"|(?:his|her|their|\w+['’]s) strokes?(?! (?:order|width))"#
         + #"|strokes? (?:patients?|victims?|survivors?)|surger(?:y|ies)|chemo\w*|radiotherapy|biopsy|medications?|insulin"#
         + #"|antidepressants?|prozac|zoloft|lexapro|xanax|valium|ritalin|adderall|ozempic|metformin|opioids?|painkillers?"#
+        + #"|"# + care
         + #"|diagnos\w+|symptoms?|prescri(?:bed|ptions?)|disabilit\w+|disabled|wheelchairs?|deaf|hearing aids?"#
         + #"|(?:is|are|was|am|went|going|legally|partially|nearly) blind|therap(?:y|ies|ists?)|illness\w*|sick(?! of\b)"#
         + #"|(?:is|are|was|were|am|been|both|all|very|seriously|terminally|fell|feels?|feeling|got) ill|injur(?:y|ies|ed)"#
@@ -272,7 +305,7 @@ public enum MemoryRefusal: Equatable, Sendable {
         + #"|(?:broke|broken|fractured|sprained|tore|lost) (?:(?:an?|the|my|his|her|their|your) )?(?:(?:left|right) )?"#
         + #"(?:leg|arm|wrist|ankle|foot|toe|hand|finger|hip|knee|rib|nose|collarbone|acl|hearing|sight|baby)s?)"#
         + #"|MS(?! (?:Office|Word|Excel|Teams|Outlook|Access|Project|Paint|SQL|DOS|degree|in)\b)"#
-        + #"|AIDS|ALS|COPD|IBS|IVF|OCD|PTSD|STDs?|STIs?|TB)"#
+        + #"|ICU|NICU|ER|AIDS|ALS|COPD|IBS|IVF|OCD|PTSD|STDs?|STIs?|TB)"#
     private static let health = Pattern(#"\b"# + healthWords + #"\b"#, caseSensitive: true)
 
     private static let people =
@@ -309,6 +342,7 @@ public enum MemoryRefusal: Equatable, Sendable {
     private static let doubtful = Pattern(
         #"\b(?:"# + passwordWord
             + #"s?|pin|log-?ins?|credentials?|combination|tokens?|security question|maiden name|passport"#
+            + #"|salar(?:y|ies)|wages?|income|earns?|net worth|paychecks?|debts?|mortgage|dentists?"#
             + #"|doctors?|hospitals?|clinics?|medicines?|meds|pills?|treatments?|patients?|pain(?:ful)?|hurts?|strokes?(?! order\b)|blind"#
             + #"|church|mosque|synagogue|temple|pray\w*|union|politic\w*)\b"#
             // Something that looks like a key or a number of a document.

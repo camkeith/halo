@@ -68,14 +68,16 @@ struct MemoryEarlierText {
                 wasCut = piece.isCut
             }
             guard isCut || mentions.canMatch(words) else { continue }
-            let body = MemoryPhrases.tokens(try SectionManifest.body(db, versionID: id))
-            if mentions.isSaid(in: body) {
+            let text = try SectionManifest.body(db, versionID: id)
+            let body = MemoryPhrases.tokens(text)
+            let isSaid = mentions.isSaid(in: body)
+            if isSaid, mentions.isSaid(inNote: text) {
                 let name = try NoteHistory.name(db, versionID: id)
                 add(.note, version, .own) {
                     $0.versions.append(id)
                     if let name { $0.names.append(name) }
                 }
-            } else if mentions.isNear(in: title + body) {
+            } else if isSaid || mentions.isNear(in: title + body) {
                 add(.note, version, .near)
             }
         }

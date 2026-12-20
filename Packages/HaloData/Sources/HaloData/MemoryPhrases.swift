@@ -26,6 +26,41 @@ struct MemoryPhrases {
         }
     }
 
+    /// As `isSaid`, and not across a heading of a note: words above it and in it are two statements.
+    func isSaid(inNote body: String) -> Bool {
+        var section: [Substring] = []
+        func isSaidInSection() -> Bool { isSaid(in: section.joined(separator: "\n")) }
+        for line in body.split(whereSeparator: \.isNewline) {
+            guard line.firstMatch(of: /^ {0,3}#{1,6}(?:\s|$)/) != nil else {
+                section.append(line)
+                continue
+            }
+            if isSaidInSection() || isSaid(in: String(line)) { return true }
+            section = []
+        }
+        return isSaidInSection()
+    }
+
+    /// True when a text that was cut at its start or end holds the words as far as they go, and at least two of them and
+    /// half. The cut can be inside a word, and an excerpt has no mark where it was cut.
+    func isCutOff(in text: String?) -> Bool {
+        guard let text else { return false }
+        let tokens = Self.tokens(text)
+        return phrases.values.joined().contains { phrase in
+            let least = max(2, (phrase.count + 1) / 2)
+            guard least <= min(phrase.count, tokens.count) else { return false }
+            if tokens.count <= phrase.count, phrase.joined(separator: " ").contains(tokens.joined(separator: " ")) {
+                return true
+            }
+            return (least...min(phrase.count, tokens.count)).contains { count in
+                let (start, end) = (tokens.prefix(count), tokens.suffix(count))
+                return end.dropLast() == phrase.prefix(count - 1) && phrase[count - 1].hasPrefix(end[end.endIndex - 1])
+                    || start.dropFirst() == phrase.suffix(count - 1)
+                        && phrase[phrase.count - count].hasSuffix(start[0])
+            }
+        }
+    }
+
     static func tokens(_ text: String) -> [String] {
         let isPlain = text.utf8.allSatisfy { $0 < 0x80 }
         let folded =

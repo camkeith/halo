@@ -12,7 +12,7 @@
             case empty, full, past, search, noMatch, limit, off, notPassed
             case detail, taken, inTrash, history
             case new, edit, end
-            case forget, forgetShown, forgetAll, removeVersion
+            case forget, forgetSearching, forgetShown, forgetAll, removeVersion
             case keepQuestion, trashNotice, forgetSource
         }
 
@@ -163,6 +163,15 @@
             case .edit: memories.edit(id("floor"))
             case .end: memories.end(id("harbor"))
             case .forget: try await present(id("harbor"))
+            case .forgetSearching:
+                controller.presentMemorySheet { close in
+                    AnyView(
+                        MemoryForgetSearchRoot(
+                            search: MemoryForgetSearch {
+                                try await Task.sleep(for: .seconds(3_600))
+                                throw CancellationError()
+                            }, close: close))
+                }
             case .forgetShown: try await present(id("harbor"), shown: true)
             case .forgetAll: try await present(nil)
             case .removeVersion:

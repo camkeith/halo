@@ -72,6 +72,43 @@ public struct MemoryForgetState: Equatable, Sendable {
     }
 }
 
+/// Shown instead of the question while Halo looks for everything that says the words, which takes seconds in a library
+/// with thousands of earlier versions.
+public struct MemoryForgetSearchingView: View {
+    private let cancel: @MainActor () -> Void
+
+    public init(cancel: @escaping @MainActor () -> Void) { self.cancel = cancel }
+
+    public var body: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            MemoryLooking()
+            Spacer()
+            Button("Cancel", role: .cancel, action: cancel)
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(HaloButtonStyle(.secondary))
+        }
+        .padding(HaloTokens.Spacing.xl2)
+        .frame(width: 480)
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+    }
+}
+
+private struct MemoryLooking: View {
+    static let words = "Looking through your library…"
+
+    var body: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            ProgressView().controlSize(.small)
+            Text(verbatim: Self.words)
+                .haloTextStyle(HaloTokens.Typography.body)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.words)
+        .onAppear { AccessibilityNotification.Announcement(Self.words).post() }
+    }
+}
+
 public struct MemoryForgetSheet: View {
     private let state: MemoryForgetState
     @Binding private var chosen: Set<MemoryForgetState.Choice>
@@ -128,6 +165,7 @@ public struct MemoryForgetSheet: View {
                 }
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
+                if isBusy { MemoryLooking() }
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)

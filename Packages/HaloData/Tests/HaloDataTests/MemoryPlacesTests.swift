@@ -286,6 +286,43 @@ import Testing
         }
     }
 
+    /// Words on both sides of a heading, or in the title and the text, are two statements: named, never removed.
+    @Test(arguments: [
+        ("Plan", "Jon leads\n# Harbor\nDocks\n"), ("Plan", "# Harbor\nThe docks\n# Crew\nJon leads it\n"),
+        ("Harbor", "Jon leads it"),
+    ])
+    func wordsInTwoPlacesOfAnEarlierVersion(title: String, body: String) async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let now = try await store.createNote(title: title, body: body, at: askEpoch)
+            let past = try await store.createNote(title: "\(title) 2", body: body, at: askEpoch)
+            try await store.commitNote(
+                id: past, title: "\(title) 2", body: "Other", author: .owner, at: askEpoch.addingTimeInterval(60))
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.filter { !$0.isEarlier }.map(\.id) == [now])
+            let earlier = question.alsoIn.filter(\.isEarlier)
+            #expect(earlier.map(\.id) == [past] && earlier.map(\.earlier?.form) == [.near])
+            try await store.forgetMemory(question, choices: Set(MemoryForgetChoice.allCases))
+            #expect(try await store.noteVersions(id: past).count == 2)
+        }
+    }
+
+    /// The end of an excerpt has no mark, and can be inside a word.
+    @Test func theCutEndOfACard() {
+        let phrases = MemoryPhrases(["Jon leads Harbor", "The crew meets in the north hall on Fridays"])
+        for text in [
+            "Jon leads Har…", "So Jon leads", "…leads Harbor, they said", "eads harbor",
+            "we know the crew meets in the n",
+            "leads Har",
+        ] { #expect(phrases.isCutOff(in: text), "\(text)") }
+        for text in [
+            "Harbor is what Jon leads the", "Jon", "The docks", "the crew", "", "Leads are for Jon", "hall on Fridays",
+        ] {
+            #expect(!phrases.isCutOff(in: text), "\(text)")
+        }
+    }
+
     /// A picture that only a deleted version shows goes with it, so the question counts it. One that the note still shows
     /// is not named.
     @Test(arguments: [true, false]) func aPictureOfAnEarlierVersion(ticks: Bool) async throws {

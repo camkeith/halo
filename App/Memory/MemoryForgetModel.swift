@@ -281,6 +281,50 @@ final class MemoryForgetModel {
     }
 }
 
+/// Finds the question. It reads every earlier version, which takes seconds in a large library, so the sheet opens after a
+/// moment and shows that Halo is looking. The reading is not on the main thread.
+@MainActor @Observable
+final class MemoryForgetSearch {
+    private(set) var model: MemoryForgetModel?
+    private(set) var error: (any Error)?
+    private let pause = Task { try? await Task.sleep(for: .milliseconds(300)) }
+    private var task: Task<Void, Never>?
+
+    init(_ find: @escaping @MainActor () async throws -> MemoryForgetModel) {
+        task = Task {
+            do { model = try await find() } catch { self.error = error }
+            pause.cancel()
+        }
+    }
+
+    /// Until it is found, and at most 300 ms.
+    func waitAMoment() async { await pause.value }
+
+    func cancel() { task?.cancel() }
+}
+
+struct MemoryForgetSearchRoot: View {
+    let search: MemoryForgetSearch
+    var failed: @MainActor (any Error) -> Void = { _ in }
+    let close: @MainActor () -> Void
+
+    var body: some View {
+        if let model = search.model {
+            MemoryForgetRoot(model: model, close: close)
+        } else {
+            MemoryForgetSearchingView {
+                search.cancel()
+                close()
+            }
+            .onChange(of: search.error != nil, initial: true) {
+                guard let error = search.error, !(error is CancellationError) else { return }
+                failed(error)
+                close()
+            }
+        }
+    }
+}
+
 struct MemoryForgetRoot: View {
     let model: MemoryForgetModel
     var shown: Set<String> = []

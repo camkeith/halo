@@ -477,6 +477,7 @@ struct MemoryMentions {
 
     func isSaid(in text: String?) -> Bool { phrases.isSaid(in: text) }
     func isSaid(in tokens: [String]) -> Bool { phrases.isSaid(in: tokens) }
+    func isSaid(inNote body: String) -> Bool { phrases.isSaid(inNote: body) }
     func isNear(in text: String?) -> Bool { text.map { isNear(in: MemoryPhrases.tokens($0)) } ?? false }
     func isNear(in tokens: [String]) -> Bool { terms.contains { Self.areNear($0, in: tokens) } }
 
@@ -577,15 +578,18 @@ struct MemoryMentions {
             }
             for (words, terms) in zip(words, terms) {
                 var query = Self.quoted(words)
-                if !terms.isEmpty {
-                    let near = terms.map { term in term.prefix.map { "\(Self.quoted($0)) *" } ?? Self.quoted(term.text)
-                    }
+                let near = terms.map { term in term.prefix.map { "\(Self.quoted($0)) *" } ?? Self.quoted(term.text) }
+                if !near.isEmpty {
                     query += " OR NEAR(\(near.joined(separator: " ")), \(Self.near))"
                 }
-                add(
-                    try Row.fetchAll(
-                        db, sql: "\(index.sql) \(index.text) WHERE \(index.fts) MATCH ?",
-                        arguments: ["\(index.column)(\(query))"]), index.kind)
+                let sql = "\(index.sql) \(index.text) WHERE \(index.fts) MATCH ?"
+                add(try Row.fetchAll(db, sql: sql, arguments: ["\(index.column)(\(query))"]), index.kind)
+                // NEAR looks at the title or at the body, and a note can say it with both.
+                if index.kind == .note, !near.isEmpty {
+                    add(
+                        try Row.fetchAll(db, sql: sql, arguments: [near.joined(separator: " AND ")])
+                            .filter { matches($0["said"]) }, index.kind)
+                }
             }
         }
         // A call's title, and the lines of its summary, are in no index.

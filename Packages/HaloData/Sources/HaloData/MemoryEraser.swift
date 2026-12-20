@@ -218,8 +218,12 @@ enum MemoryEraser {
                 SELECT reply_id, number, excerpt, title FROM ask_source
                 WHERE excerpt IS NOT NULL OR title IS NOT NULL
                 """
-        ).filter { phrases.isSaid(in: $0["excerpt"]) || phrases.isSaid(in: $0["title"]) }
-            .map { ($0["reply_id"], $0["number"]) }
+        ).filter { card in
+            let title: String? = card["title"]
+            return phrases.isSaid(in: card["excerpt"]) || phrases.isCutOff(in: card["excerpt"])
+                || phrases.isSaid(in: title) || title?.contains("…") == true && phrases.isCutOff(in: title)
+        }
+        .map { ($0["reply_id"], $0["number"]) }
     }
 
     /// The source cards that quote a request message, in any chat, and those of a dictation that spoke one.

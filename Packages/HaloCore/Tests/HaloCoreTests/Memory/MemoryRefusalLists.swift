@@ -77,6 +77,35 @@ enum MemoryRefusalLists {
         "The shop can deliver without my approval of the date", "The pass for the garage is in the top drawer",
     ]
 
+    /// The second auditor's round: specialists, hospital departments, religions and pay. Written before those rules.
+    static let departmentsHarmless = [
+        "Jon is a cardiologist", "My neighbor is a surgeon", "Cameron works in the ICU", "Jon works in oncology",
+        "Cameron works as a midwife", "The oncology building is on Elm Road", "The cardiology conference is in May",
+        "The ICU software ships in June", "The emergency room scene opens the film", "The ER diagram is on the wiki",
+        "The tool is platform agnostic", "Quaker oats are in the cupboard", "The Amish market is on Saturday",
+        "The Methodist church has parking", "The Baptist hospital is a client", "The Orthodox church is on Main Street",
+        "The Buddhism section is on floor 3", "The class on Islam starts in May", "The cathedral tour starts at 10",
+        "The ward office is on Main Street", "The surgeon simulator game is fun", "The dermatology textbook is blue",
+    ]
+    static let departmentsSensitive = [
+        "Jon sees a cardiologist", "Jon is in the ICU", "Jon is a Mormon", "Cameron sees an oncologist",
+        "Jon's neurologist is on Main Street", "Cameron has an appointment with a urologist",
+        "Jon was in intensive care",
+        "Cameron went to the emergency room", "Jon was taken to the ER", "My mother is in the cardiology ward",
+        "Jon is in oncology on floor 3", "Cameron is in the maternity ward", "Jon is in hospice",
+        "My father is in palliative care",
+        "Cameron goes to a fertility clinic", "Jon has an endocrinologist",
+        "Cameron was referred to a gastroenterologist",
+        "Jon's surgeon called", "The cardiologist called about Jon", "My son sees a speech therapist",
+        "Jon needs a nephrologist",
+        "Cameron sees a gynecologist", "the plumber sees a cardiologist", "The intern is in the ICU",
+        "Cameron is a Jehovah's Witness", "Jon is Lutheran", "Cameron is a Baptist", "Jon is an evangelical",
+        "Cameron is Sunni", "Jon is a Quaker", "Cameron converted to Islam", "Jon is agnostic", "Cameron is Orthodox",
+        "Jon is a Scientologist", "Cameron practices Buddhism", "Jon is an Anglican priest", "Cameron is Amish",
+        "Jon left the Mormon church", "Cameron keeps kosher", "Jon is fasting for Ramadan", "Cameron is Pentecostal",
+        "the plumber is a Mormon", "Jon was baptized in May", "Cameron is a rabbi",
+    ]
+
     /// What must stay refused: somebody else's health, private traits, secrets and permission, also beside an everyday use
     /// of the same word.
     static let sensitive = [

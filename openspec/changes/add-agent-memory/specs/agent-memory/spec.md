@@ -209,7 +209,7 @@ Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the w
 - **THEN** the question offers, already ticked, to remove what Halo wrote before, and Undo does not bring it back
 
 #### Scenario: Earlier text that only comes close
-- **WHEN** an earlier version has the main words of the fact near each other but does not say it
+- **WHEN** an earlier version has the main words of the fact near each other, or on both sides of a heading, but does not say it
 - **THEN** the question names it, and Forget removes it in no case
 
 #### Scenario: The note still says it
@@ -280,6 +280,10 @@ After Forget, nothing that Halo derived or kept on its own SHALL hold the words:
 
 ### Requirement: Earlier text of the owner goes only when they choose it
 Forget SHALL remove earlier text that the owner wrote or said only when the owner ticks a choice that starts unticked, counts what goes, names the versions that have a name, counts the pictures and files that only those versions show, and says that everything else in them goes too. It SHALL remove only text with the exact words. Ask SHALL NOT read an earlier version that holds the exact words of a forgotten fact, also when the owner keeps it.
+
+#### Scenario: A large library
+- **WHEN** finding everything that says the fact takes longer than a moment
+- **THEN** the sheet says that Halo is looking through the library and can be cancelled
 
 #### Scenario: A picture in an earlier version
 - **WHEN** only an earlier version that says the fact shows a picture, and the owner chooses to delete that version

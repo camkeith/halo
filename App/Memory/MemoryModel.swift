@@ -315,14 +315,18 @@ final class MemoryModel {
 
     /// Asks once, with everything that will happen. A nil id is Forget All Memories.
     func forget(_ id: String?, version: String? = nil) {
+        let search = MemoryForgetSearch { try await MemoryForgetModel(id: id, version: version, memories: self) }
         Task {
-            do {
-                let question = try await MemoryForgetModel(id: id, version: version, memories: self)
-                host.present { close in AnyView(MemoryForgetRoot(model: question, close: close)) }
-            } catch {
-                host.post(.init(key: Self.toast, title: AskMemory.notForgotten(error), role: .warning))
+            await search.waitAMoment()
+            if let error = search.error { return notForgotten(error) }
+            host.present { close in
+                AnyView(MemoryForgetSearchRoot(search: search, failed: { self.notForgotten($0) }, close: close))
             }
         }
+    }
+
+    private func notForgotten(_ error: any Error) {
+        host.post(.init(key: Self.toast, title: AskMemory.notForgotten(error), role: .warning))
     }
 
     /// Forget committed.
