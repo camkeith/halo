@@ -16,9 +16,12 @@ public protocol AlwaysOnSink: Sendable {
     func dictation(from start: Int, to end: Int) async throws
     /// Samples `start..<end` of conversation `number` (0 for the first this recorder began; it may have ended) were
     /// already written and must be zero: a key-down or Halo's own sound whose signal came after they were written.
-    /// The store seals those frames again with zeros and, if words were already made from them, removes those words
-    /// as Redact does. With `dictation` the range is also a `dictation` span.
-    func zero(conversation number: Int, from start: Int, to end: Int, dictation: Bool) async throws
+    /// It may come after the recorder stopped, with no conversation open (D6.8). The store's contract for it is task
+    /// 2.2's: the range is written again as silence under a new key, and words made from it are removed.
+    func zero(conversation number: Int, from start: Int, to end: Int) async throws
+    /// Samples `start..<end` of conversation `number`, already zeroed by `zero`, are a `dictation` span: a late
+    /// key-down's range up to the instant its dictation settled.
+    func dictation(conversation number: Int, from start: Int, to end: Int) async throws
     /// The ends come after a failed call too, so the store can close what it opened; one with nothing open is
     /// ignored.
     func endPiece() async throws
@@ -60,15 +63,16 @@ public enum AlwaysOnRecorderEvent: Sendable, Equatable {
 /// Each second is anchored to the host time of its first sample (its chunk's `hostTime` plus its offset in the
 /// chunk), so mutes and cuts follow the hub's clock, not a sample count; a chunk more than 100 ms off where the last
 /// one ended starts a new run, as a discontinuity does. Each second is held back from the gate, the detector and the
-/// sink until the input is `holdback` (1 s) past its end, so a key-down, Pause or Off that reaches the actor within
-/// that time applies before any of it is sent or written. Inside a second, host times map through the anchor of the
-/// chunk that holds them, so a gap between chunks moves nothing. A key-down or own sound that comes later still
-/// zeroes what was written in the last `rewriteWindow` (5 minutes) through the sink's `zero` (D6.8).
+/// sink until the input is `holdback` (1 s) past the end of its last chunk, so a key-down, Pause or Off that reaches
+/// the actor within that time applies before any of it is sent or written. Inside a second, host times map through
+/// the chunks (`AlwaysOnClock`), so a gap or a small backward step between chunks moves nothing. A key-down or own
+/// sound that comes later still zeroes what was written, through the owner's `AlwaysOnRewrites`, also after this
+/// recorder stopped (D6.8).
 ///
 /// A dictation zeroes the input from its `keyDown` to its `settled`, in what goes to the detector and the sink, and
-/// is written as a `dictation` span; Halo's own sound is zeroed the same way without a span. Pause, Off and quit end
-/// the open conversation at once with `stop(at:)`. A failed detector or sink ends it and stops the recorder, which
-/// is used once: the owner makes a new one to record again.
+/// is written as a `dictation` span; Halo's own sound is zeroed the same way without a span, to its stop plus the
+/// output latency and 100 ms (D6.9). Pause, Off and quit end the open conversation at once with `stop(at:)`. A failed
+/// detector or sink ends it and stops the recorder, which is used once: the owner makes a new one to record again.
 public actor AlwaysOnRecorder {
     public struct Dependencies: Sendable {
         public var source: any MeetingMicSource
@@ -77,17 +81,26 @@ public actor AlwaysOnRecorder {
         public var timebase: MachTimebase
         /// Begins the App Nap activity while recording and returns its end.
         public var beginActivity: @Sendable () -> @Sendable () -> Void
+        /// The owner's late zeroing, shared by every recorder it makes (D6.8).
+        public var rewrites: AlwaysOnRewrites
+        /// The output device's latency in seconds, read when Halo's own sound stops (D6.9).
+        public var outputLatency: @Sendable () -> Double
 
+        /// With no `rewrites`, the recorder gets its own, which cannot zero after it for a later recorder.
         public init(
             source: any MeetingMicSource, detector: any AlwaysOnDetector, sink: any AlwaysOnSink,
             timebase: MachTimebase,
-            beginActivity: @escaping @Sendable () -> @Sendable () -> Void = AlwaysOnRecorder.liveActivity
+            beginActivity: @escaping @Sendable () -> @Sendable () -> Void = AlwaysOnRecorder.liveActivity,
+            rewrites: AlwaysOnRewrites? = nil,
+            outputLatency: @escaping @Sendable () -> Double = OutputRoute.outputLatencySeconds
         ) {
             self.source = source
             self.detector = detector
             self.sink = sink
             self.timebase = timebase
             self.beginActivity = beginActivity
+            self.rewrites = rewrites ?? AlwaysOnRewrites(timebase: timebase)
+            self.outputLatency = outputLatency
         }
     }
 
@@ -103,7 +116,11 @@ public actor AlwaysOnRecorder {
     static let jumpLimit = 0.1
     /// How far back, in seconds of host time behind the newest written second, a late key-down or own sound can still
     /// zero what was written.
-    static let rewriteWindow = 300.0
+    static let rewriteWindow = AlwaysOnRewrites.rewriteWindow
+    /// Added to the output latency after Halo's own sound stops, for the room's echo (D6.9).
+    static let ownSoundPadding = 0.1
+    /// Closes that came before their opens, kept at most.
+    static let earlyCloseLimit = 8
 
     /// Holds App Nap off without keeping the Mac awake (D6). The returned end runs once.
     public static let liveActivity: @Sendable () -> @Sendable () -> Void = {
@@ -141,7 +158,7 @@ public actor AlwaysOnRecorder {
         var host: UInt64
         /// The offset and host time of each chunk start inside it, the first at 0; a host time maps through the
         /// anchor of the chunk that holds it. Empty means only `host` at 0.
-        var anchors: [(offset: Int, host: UInt64)] = []
+        var anchors: [AlwaysOnClock.Mark] = []
         /// A speech flag whose middle sample is in this second came.
         var heard = false
         /// Known once every flag whose middle is in it came, or false when it was not sent.
@@ -192,18 +209,11 @@ public actor AlwaysOnRecorder {
         case beginPiece(Int)
         case append([Float])
         case dictation(Int, Int)
-        case zero(Int, Int, Int, Bool)
+        case zero(conversation: Int, from: Int, to: Int)
+        case lateDictation(conversation: Int, from: Int, to: Int)
         case endPiece
         case endConversation
         case barrier(CheckedContinuation<Void, Never>)
-    }
-
-    /// A second written to the sink, kept to zero it if a signal comes late: no samples.
-    private struct Written {
-        let conversation: Int
-        /// Its first sample, from its conversation's start.
-        let offset: Int
-        let second: Second
     }
 
     public nonisolated let events: AsyncStream<AlwaysOnRecorderEvent>
@@ -217,6 +227,9 @@ public actor AlwaysOnRecorder {
     private var detectorOps: AsyncStream<DetectorOp>.Continuation?
     private var sinkTask: Task<Void, Never>?
     private var sinkOps: AsyncStream<SinkOp>.Continuation?
+    private let clock: AlwaysOnClock
+    /// This recorder's number in `rewrites`, once it runs.
+    private var writer: Int?
 
     // One run: the stream from the start or from a discontinuity.
     private var hasRun = false
@@ -230,8 +243,6 @@ public actor AlwaysOnRecorder {
     private var held: [(index: Int, second: Second)] = []
     /// The host time past the last second released to the gate.
     private var releasedEnd: UInt64?
-    /// The host time past the last second written to the sink.
-    private var writtenEnd: UInt64?
     private var gate = EnergyGate()
     private var cutter = ConversationCutter()
     private var buffer: [Int: Second] = [:]
@@ -242,16 +253,19 @@ public actor AlwaysOnRecorder {
     private var rotateSession = false
     private var conversation: Conversation?
     private var conversationsBegun = 0
-    /// Seconds written in the last `rewriteWindow`, oldest first.
-    private var written: [Written] = []
-    /// The host time past the newest second dropped from `written`.
-    private var forgottenEnd: UInt64?
 
     private var mutes: [Mute] = []
     private var activeDictations: Set<UUID> = []
+    /// The key-down that opened the current dictation mute; its settle ends the mute and its late spans.
+    private var dictationKey: UUID?
+    /// Settles that came before their key-down (D6.10), newest last.
+    private var earlySettles: [(id: UUID, at: UInt64)] = []
+    /// An own sound's padded stop that came before its start (D6.10).
+    private var earlyOwnSoundStop: UInt64?
 
     public init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
+        clock = AlwaysOnClock(timebase: dependencies.timebase)
         (events, eventContinuation) = AsyncStream.makeStream(of: AlwaysOnRecorderEvent.self)
     }
 
@@ -262,7 +276,7 @@ public actor AlwaysOnRecorder {
     var bufferedSeconds: Int { buffer.count }
 
     /// Written seconds kept to zero them after a late signal, for tests.
-    var rememberedSeconds: Int { written.count }
+    var rememberedSeconds: Int { dependencies.rewrites.rememberedSeconds }
 
     /// Seconds of silence waiting after the open piece's last journaled second, for tests.
     var waitingSeconds: Int {
@@ -290,6 +304,7 @@ public actor AlwaysOnRecorder {
         endActivity = dependencies.beginActivity()
         startDetector()
         startSink()
+        if let sinkTask { writer = dependencies.rewrites.register(sink: dependencies.sink, drained: sinkTask) }
         let chunks = source.timedChunks()
         consumeTask = Task { [weak self] in
             for await chunk in chunks {
@@ -325,29 +340,69 @@ public actor AlwaysOnRecorder {
 
     /// Mutes the input for a dictation, from its key-down until it settled (D6). `hostTime` is when the owner saw
     /// `signal`: a key-down's mute starts at the earlier of it and the key-down's own instant, and a settled
-    /// dictation's mute ends at it.
+    /// dictation's mute ends at it. A settle that comes before its key-down is kept, so the mute it ends still ends
+    /// (D6.10). After the recorder stopped, the signal goes to the owner's `rewrites`, which still zeroes what this
+    /// recorder wrote.
     public func dictation(_ signal: DictationSignal, at hostTime: UInt64) {
+        guard phase != .finished else {
+            dependencies.rewrites.dictation(signal, at: hostTime)
+            return
+        }
         switch signal {
         case .keyDown(let id, let uptimeNanoseconds):
+            let start = min(clock.ticks(uptimeNanoseconds: uptimeNanoseconds), hostTime)
+            if let early = earlySettles.firstIndex(where: { $0.id == id }) {
+                let end = max(earlySettles.remove(at: early).at, start)
+                mutes.append(Mute(kind: .dictation, start: start, end: end))
+                zeroLate(from: start, to: end, kind: .dictation, key: id)
+                return
+            }
             guard activeDictations.insert(id).inserted, activeDictations.count == 1 else { return }
-            let start = min(ticks(uptimeNanoseconds: uptimeNanoseconds), hostTime)
+            dictationKey = id
             mutes.append(Mute(kind: .dictation, start: start))
-            zeroLate(from: start, kind: .dictation)
+            zeroLate(from: start, to: nil, kind: .dictation, key: id)
         case .settled(let id, _, _, _, _):
-            guard activeDictations.remove(id) != nil, activeDictations.isEmpty else { return }
+            guard activeDictations.remove(id) != nil else {
+                earlySettles.append((id, hostTime))
+                if earlySettles.count > Self.earlyCloseLimit { earlySettles.removeFirst() }
+                return
+            }
+            guard activeDictations.isEmpty else { return }
             close(.dictation, at: hostTime)
+            if let key = dictationKey {
+                dictationKey = nil
+                send(dependencies.rewrites.settled(key: key, at: hostTime, caller: writer))
+            }
         }
     }
 
     /// Mutes the input while Halo plays sound on the speakers (D6), with no span, from the instant playback started
-    /// to the instant it stopped.
+    /// to the instant it stopped plus the output latency and 100 ms (D6.9). A stop that comes before its start is
+    /// kept and ends the mute its start opens (D6.10).
     public func ownSound(playing: Bool, at hostTime: UInt64) {
+        guard phase != .finished else {
+            dependencies.rewrites.ownSound(playing: playing, at: hostTime)
+            return
+        }
         if playing {
+            let early = earlyOwnSoundStop
+            earlyOwnSoundStop = nil
             guard !mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) else { return }
+            if let early, early > hostTime {
+                mutes.append(Mute(kind: .ownSound, start: hostTime, end: early))
+                zeroLate(from: hostTime, to: early, kind: .ownSound, key: nil)
+                return
+            }
             mutes.append(Mute(kind: .ownSound, start: hostTime))
-            zeroLate(from: hostTime, kind: .ownSound)
+            zeroLate(from: hostTime, to: nil, kind: .ownSound, key: nil)
         } else {
-            close(.ownSound, at: hostTime)
+            let padding = max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
+            let end = hostTime &+ clock.ticks(seconds: padding)
+            if mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) {
+                close(.ownSound, at: end)
+            } else {
+                earlyOwnSoundStop = end
+            }
         }
     }
 
@@ -362,17 +417,20 @@ public actor AlwaysOnRecorder {
             await sinkTask?.value
         }
         await stopInputTask?.value
+        await dependencies.rewrites.idle()
     }
 
     // MARK: Input
 
     func ingest(_ chunk: TimedChunk) {
         guard phase == .running else { return }
-        if !hasRun || chunk.discontinuity || jumped(chunk) { newRun(at: chunk.hostTime) }
+        if !hasRun || chunk.discontinuity || jumped(chunk) {
+            newRun(at: chunk.hostTime, deviceChanged: chunk.deviceChanged)
+        }
         guard phase == .running else { return }
         anchors.append((nextSecond * Self.sampleRate + partial.count, chunk.hostTime))
         partial += chunk.samples
-        streamEnd = chunk.hostTime &+ ticks(samples: chunk.samples.count)
+        streamEnd = chunk.hostTime &+ clock.ticks(samples: chunk.samples.count)
         while partial.count >= Self.sampleRate {
             let samples = Array(partial.prefix(Self.sampleRate))
             partial.removeFirst(Self.sampleRate)
@@ -386,12 +444,13 @@ public actor AlwaysOnRecorder {
     /// True when `chunk` starts more than `jumpLimit` from where the last one ended.
     private func jumped(_ chunk: TimedChunk) -> Bool {
         guard hasRun else { return false }
-        return abs(offset(of: chunk.hostTime, from: streamEnd)) > Int(Self.jumpLimit * Double(Self.sampleRate))
+        return abs(clock.samples(from: streamEnd, to: chunk.hostTime)) > Int(Self.jumpLimit * Double(Self.sampleRate))
     }
 
     /// A discontinuity: the open conversation ends, since it never spans a hole, and everything starts again. Held
-    /// seconds whose holdback ended by `hostTime` go through first; the rest are dropped.
-    private func newRun(at hostTime: UInt64) {
+    /// seconds whose holdback ended by `hostTime` go through first; the rest are dropped. The gate keeps its floor,
+    /// except after a device change, when it learns the new room (D6.7).
+    private func newRun(at hostTime: UInt64, deviceChanged: Bool) {
         if hasRun {
             release(through: hostTime)
             held = []
@@ -405,23 +464,26 @@ public actor AlwaysOnRecorder {
         streamEnd = hostTime
         partial = []
         nextSecond = 0
-        // The floor carries over, so a run that starts in speech does not take the speech for its floor.
-        gate = gate.restarted()
+        // The floor carries over, so a run that starts in speech does not take the speech for its floor; a new
+        // device's room is learned again.
+        gate = deviceChanged ? EnergyGate() : gate.restarted()
         cutter = ConversationCutter()
         buffer = [:]
         nextFeed = 0
     }
 
-    /// Releases, in order, each held second whose end plus the holdback is at or before `limit`, with its mutes.
+    /// Releases, in order, each held second whose end, on its own chunks' host times, plus the holdback is at or
+    /// before `limit`, with its mutes.
     private func release(through limit: UInt64) {
-        let wait = ticks(samples: Self.sampleRate + Int(Self.holdback * Double(Self.sampleRate)))
-        while phase == .running, let first = held.first, first.second.host &+ wait <= limit {
+        let wait = clock.ticks(seconds: Self.holdback)
+        while phase == .running, let first = held.first, end(of: first.second) &+ wait <= limit {
             held.removeFirst()
             var second = first.second
             applyMutes(to: &second)
             releasedEnd = end(of: second)
             process(first.index, second)
         }
+        pruneMutes()
     }
 
     private func process(_ index: Int, _ second: Second) {
@@ -594,8 +656,10 @@ public actor AlwaysOnRecorder {
                 var samples: [Float] = []
                 samples.reserveCapacity((through - open.written) * Self.sampleRate)
                 for index in (open.written + 1)...through {
-                    let second =
+                    var second =
                         buffer[index] ?? Second(index: index, samples: [], dictation: [], host: host(ofSecond: index))
+                    // A mute whose signal came after the second was released is applied now, as far as it is known.
+                    applyMutes(to: &second)
                     let offset = (index - open.start) * Self.sampleRate
                     var whole = second.samples
                     if whole.count < Self.sampleRate {
@@ -608,6 +672,7 @@ public actor AlwaysOnRecorder {
                 open.written = through
                 conversation = open
                 sinkOps?.yield(.append(samples))
+                pruneMutes()
             case .endPiece:
                 guard var open = conversation else { continue }
                 flushSpan(&open)
@@ -671,14 +736,13 @@ public actor AlwaysOnRecorder {
                 second = released
             } else if includingHeld, let waiting = held.first(where: { $0.index == index }) {
                 second = waiting.second
-                applyMutes(to: &second)
             } else if includingHeld, index == nextSecond, !partial.isEmpty {
                 second = placed(index, samples: partial + [Float](repeating: 0, count: Self.sampleRate - partial.count))
-                applyMutes(to: &second)
             } else {
                 break
             }
-            let keep = min(Self.sampleRate, offset(of: cut, in: second))
+            applyMutes(to: &second)
+            let keep = clock.first(atOrAfter: cut, in: marks(of: second), count: Self.sampleRate)
             guard keep > 0 else { break }
             if second.samples.count < Self.sampleRate {
                 second.samples += [Float](repeating: 0, count: Self.sampleRate - second.samples.count)
@@ -712,10 +776,11 @@ public actor AlwaysOnRecorder {
                     case .beginPiece(let offset): if writing { try await sink.beginPiece(at: offset) }
                     case .append(let samples): if writing { try await sink.append(samples) }
                     case .dictation(let start, let end): if writing { try await sink.dictation(from: start, to: end) }
-                    case .zero(let number, let start, let end, let dictation):
-                        if writing {
-                            try await sink.zero(conversation: number, from: start, to: end, dictation: dictation)
-                        }
+                    // A late zero is tried after a failure too: what was written must not stay (D6.8).
+                    case .zero(let number, let start, let end):
+                        try await sink.zero(conversation: number, from: start, to: end)
+                    case .lateDictation(let number, let start, let end):
+                        try await sink.dictation(conversation: number, from: start, to: end)
                     // Ends are tried after a failure too, so the store seals and closes what it opened.
                     case .endPiece: try await sink.endPiece()
                     case .endConversation: try await sink.endConversation()
@@ -781,112 +846,89 @@ public actor AlwaysOnRecorder {
     /// zeroed. Mutes that ended within it are done.
     private func applyMutes(to second: inout Second) {
         let count = second.samples.count
-        var dictation: [Range<Int>] = []
-        var muted: [Range<Int>] = []
+        let marks = marks(of: second)
+        var dictation = second.dictation
+        var muted = second.muted
         for mute in mutes {
-            let lower = max(0, offset(of: mute.start, in: second))
-            let upper = min(count, mute.end.map { offset(of: $0, in: second) } ?? count)
+            // The earliest sample any chunk maps at or after the start, the latest before the end (D6.7).
+            let lower = clock.first(atOrAfter: mute.start, in: marks, count: count)
+            let upper = mute.end.map { clock.pastLast(before: $0, in: marks, count: count) } ?? count
             guard lower < upper else { continue }
             for sample in lower..<upper { second.samples[sample] = 0 }
             muted.append(lower..<upper)
             if mute.kind == .dictation { dictation.append(lower..<upper) }
         }
-        let end = end(of: second)
-        mutes.removeAll { mute in mute.end.map { $0 <= end } ?? false }
         second.dictation = Self.merged(dictation)
         second.muted = Self.merged(muted)
+    }
+
+    /// Drops the ended mutes that no second still in memory can need: those that ended before the oldest released
+    /// second not yet written (or the oldest held one), less the jump limit for a backward step.
+    private func pruneMutes() {
+        guard let oldest = buffer.values.map(\.host).min() ?? held.first?.second.host ?? releasedEnd else { return }
+        let margin = clock.ticks(seconds: Self.jumpLimit)
+        guard oldest > margin else { return }
+        mutes.removeAll { mute in mute.end.map { $0 <= oldest - margin } ?? false }
     }
 
     /// Second `index` of the run with `samples`, anchored to the chunks that hold them.
     private func placed(_ index: Int, samples: [Float]) -> Second {
         let start = index * Self.sampleRate
         let host = host(ofSample: start)
-        var marks: [(offset: Int, host: UInt64)] = [(0, host)]
+        var marks: [AlwaysOnClock.Mark] = [(0, host)]
         for anchor in anchors where anchor.sample > start && anchor.sample < start + Self.sampleRate {
             marks.append((anchor.sample - start, anchor.host))
         }
         return Second(index: index, samples: samples, dictation: [], host: host, anchors: marks)
     }
 
-    private func marks(of second: Second) -> [(offset: Int, host: UInt64)] {
+    private func marks(of second: Second) -> [AlwaysOnClock.Mark] {
         second.anchors.isEmpty ? [(0, second.host)] : second.anchors
     }
 
-    /// The host time just past `second`'s last sample, from the anchor of its last chunk.
-    private func end(of second: Second) -> UInt64 {
-        let last = marks(of: second).last ?? (0, second.host)
-        return last.host &+ ticks(samples: Self.sampleRate - last.offset)
-    }
+    /// The host time just past `second`'s last sample, on its chunks' host times.
+    private func end(of second: Second) -> UInt64 { clock.end(of: marks(of: second), count: Self.sampleRate) }
 
-    /// The sample of `second` at `hostTime` (negative before it), through the anchor of the chunk that holds it. A
-    /// host time in a gap before a chunk maps to that chunk's first sample.
-    private func offset(of hostTime: UInt64, in second: Second) -> Int {
-        let marks = marks(of: second)
-        var index = marks.count - 1
-        while index > 0, Int64(bitPattern: hostTime &- marks[index].host) < 0 { index -= 1 }
-        let value = marks[index].offset + offset(of: hostTime, from: marks[index].host)
-        return index + 1 < marks.count ? min(value, marks[index + 1].offset) : value
-    }
-
-    /// Keeps a written second's place, so a late signal can still zero it, for `rewriteWindow`.
+    /// Keeps a written second's place in the owner's `rewrites`, so a late signal can still zero it (D6.8).
     private func remember(_ second: Second, at offset: Int, in open: Conversation) {
-        var bare = second
-        bare.samples = []
-        bare.dictation = []
-        bare.muted = []
-        written.append(Written(conversation: open.number, offset: offset, second: bare))
-        let newest = end(of: second)
-        writtenEnd = newest
-        let window = ticks(samples: Int(Self.rewriteWindow * Double(Self.sampleRate)))
-        while let oldest = written.first, end(of: oldest.second) &+ window < newest {
-            forgottenEnd = end(of: oldest.second)
-            written.removeFirst()
-        }
+        guard let writer else { return }
+        dependencies.rewrites.remember(
+            writer: writer, conversation: open.number, offset: offset, marks: marks(of: second))
     }
 
-    /// A key-down or own sound whose instant is before the end of a second already released (sent to the detector,
-    /// and perhaps written): the released seconds not yet written are zeroed from it to their end, so the sink never
-    /// gets them, and the written ones of the last `rewriteWindow` are zeroed through the sink's `zero`. Held seconds
-    /// and the partial second take the mute when they are released. A late one is logged with how late it was,
-    /// whether a written second held it, and whether written audio older than the window did (`beyond`).
-    private func zeroLate(from start: UInt64, kind: MuteKind) {
+    /// A key-down or own sound whose mute starts before seconds already written: the owner's `rewrites` zeroes them
+    /// from `start` (to `end` when known), returning this recorder's own zeroes to send in order with its writes.
+    /// Released seconds not yet written take the mute when they are written; held seconds and the partial second
+    /// when they are released. One whose instant is before the end of a released second is logged with how late it
+    /// was, whether a written second held it, and whether written audio older than the window did (`beyond`).
+    private func zeroLate(from start: UInt64, to end: UInt64?, kind: MuteKind, key: UUID?) {
+        let result = dependencies.rewrites.late(
+            from: start, to: end, cause: kind == .dictation ? .dictation : .ownSound, key: key,
+            caller: phase == .running ? writer : nil)
+        send(result.rewrites)
         guard hasRun, phase == .running, let releasedEnd, start < releasedEnd else { return }
-        let late = dependencies.timebase.nanoseconds(releasedEnd &- start) / 1_000_000
-        let wasWritten = writtenEnd.map { start < $0 } ?? false
-        let beyond = forgottenEnd.map { start < $0 } ?? false
+        let late = clock.milliseconds(from: start, to: releasedEnd)
         switch kind {
         case .dictation:
             HaloLog.app.notice(
-                "alwaysOn keyDown late ms=\(late, privacy: .public) written=\(wasWritten ? 1 : 0, privacy: .public) beyond=\(beyond ? 1 : 0, privacy: .public)"
+                "alwaysOn keyDown late ms=\(late, privacy: .public) written=\(result.written ? 1 : 0, privacy: .public) beyond=\(result.beyond ? 1 : 0, privacy: .public)"
             )
         case .ownSound:
             HaloLog.app.notice(
-                "alwaysOn ownSound late ms=\(late, privacy: .public) written=\(wasWritten ? 1 : 0, privacy: .public) beyond=\(beyond ? 1 : 0, privacy: .public)"
+                "alwaysOn ownSound late ms=\(late, privacy: .public) written=\(result.written ? 1 : 0, privacy: .public) beyond=\(result.beyond ? 1 : 0, privacy: .public)"
             )
         }
-        let isDictation = kind == .dictation
-        var ranges: [(conversation: Int, range: Range<Int>)] = []
-        for entry in written where start < end(of: entry.second) {
-            let lower = entry.offset + max(0, offset(of: start, in: entry.second))
-            let upper = entry.offset + Self.sampleRate
-            guard lower < upper else { continue }
-            if let last = ranges.last, last.conversation == entry.conversation, last.range.upperBound >= lower {
-                ranges[ranges.count - 1].range = last.range.lowerBound..<max(last.range.upperBound, upper)
-            } else {
-                ranges.append((entry.conversation, lower..<upper))
+    }
+
+    /// Sends this recorder's own late zeroes and spans, in order with its writes.
+    private func send(_ rewrites: [AlwaysOnRewrites.Rewrite]) {
+        for rewrite in rewrites {
+            switch rewrite {
+            case .zero(let number, let start, let end):
+                sinkOps?.yield(.zero(conversation: number, from: start, to: end))
+            case .dictation(let number, let start, let end):
+                sinkOps?.yield(.lateDictation(conversation: number, from: start, to: end))
             }
-        }
-        for zeroed in ranges {
-            sinkOps?.yield(.zero(zeroed.conversation, zeroed.range.lowerBound, zeroed.range.upperBound, isDictation))
-        }
-        let writtenSecond = conversation?.written ?? Int.min
-        for key in buffer.keys.sorted() where key > writtenSecond {
-            guard var second = buffer[key] else { continue }
-            let lower = max(0, offset(of: start, in: second))
-            guard lower < second.samples.count else { continue }
-            for sample in lower..<second.samples.count { second.samples[sample] = 0 }
-            if isDictation { second.dictation = Self.merged(second.dictation + [lower..<Self.sampleRate]) }
-            buffer[key] = second
         }
     }
 
@@ -908,7 +950,7 @@ public actor AlwaysOnRecorder {
     private func host(ofSample sample: Int) -> UInt64 {
         while anchors.count > 1, anchors[1].sample <= sample { anchors.removeFirst() }
         guard let anchor = anchors.first else { return streamEnd }
-        return anchor.host &+ ticks(samples: sample - anchor.sample)
+        return anchor.host &+ clock.ticks(samples: sample - anchor.sample)
     }
 
     /// The host time of second `index`'s first sample: its own anchor when it is in memory, else counted from the
@@ -917,29 +959,7 @@ public actor AlwaysOnRecorder {
         if let second = buffer[index] { return second.host }
         guard let nearest = buffer.keys.min(by: { abs($0 - index) < abs($1 - index) }), let base = buffer[nearest]
         else { return streamEnd }
-        let distance = ticks(samples: abs(index - nearest) * Self.sampleRate)
+        let distance = clock.ticks(samples: abs(index - nearest) * Self.sampleRate)
         return index >= nearest ? base.host &+ distance : base.host &- distance
-    }
-
-    /// Mach ticks for `count` samples (at least 0).
-    private func ticks(samples count: Int) -> UInt64 {
-        let timebase = dependencies.timebase
-        let nanoseconds = Double(max(count, 0)) / Double(Self.sampleRate) * 1e9
-        return UInt64((nanoseconds * Double(timebase.denom) / Double(max(timebase.numer, 1))).rounded())
-    }
-
-    /// Samples from host time `origin` to `hostTime`, negative before it.
-    private func offset(of hostTime: UInt64, from origin: UInt64) -> Int {
-        let ticks = Double(Int64(bitPattern: hostTime &- origin))
-        let timebase = dependencies.timebase
-        let seconds = ticks * Double(timebase.numer) / Double(max(timebase.denom, 1)) / 1e9
-        return Int((seconds * Double(Self.sampleRate)).rounded())
-    }
-
-    /// Uptime nanoseconds (`DispatchTime`) as mach host ticks through the timebase.
-    private func ticks(uptimeNanoseconds: UInt64) -> UInt64 {
-        let numer = UInt64(max(dependencies.timebase.numer, 1))
-        let denom = UInt64(max(dependencies.timebase.denom, 1))
-        return uptimeNanoseconds / numer * denom + uptimeNanoseconds % numer * denom / numer
     }
 }

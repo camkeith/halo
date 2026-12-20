@@ -168,8 +168,8 @@ import Testing
 
     // MARK: Signals later than the holdback
 
-    /// A key-down 3 s late, with a prompt detector: the seconds already written are zeroed through the sink, with a
-    /// span, and the rest never reach it, so nothing dictated is kept.
+    /// A key-down 3 s late, with a prompt detector: the seconds already written are zeroed through the sink, the rest
+    /// never reach it, so nothing dictated is kept, and the zeroed range becomes a span once the dictation settles.
     @Test func aKeyDownThreeSecondsLateZeroesWhatWasWritten() async throws {
         var rig = T.Rig()
         rig.tape.quiet(10)
@@ -185,13 +185,57 @@ import Testing
         await feeder.play(to: 60)
         #expect(await Self.loudWritten(rig, tape: Self.sample(14)..<Self.sample(18)) == 0)
         #expect(await Self.loudWritten(rig, tape: Self.sample(18)..<Self.sample(20)) > 0)
-        let zeroed = await rig.sink.ops.compactMap { op -> T.FakeSink.Op? in
-            if case .zeroed = op { op } else { nil }
-        }
-        #expect(zeroed.count == 1)
-        if case .zeroed(let number, let lower, _, let dictation) = zeroed.first {
-            #expect(number == 0 && lower == Self.sample(14 - 8) && dictation)
-        }
+        let ops = await rig.sink.ops
+        let zeroed = ops.compactMap { op -> T.FakeSink.Op? in if case .zeroed = op { op } else { nil } }
+        #expect(zeroed == [.zeroed(conversation: 0, Self.sample(14 - 8), Self.sample(16 - 8))])
+        // The late part's span comes at the settle, after the key-down's zero; the rest is an ordinary span.
+        let late = try #require(ops.firstIndex(of: .lateDictation(conversation: 0, Self.sample(6), Self.sample(8))))
+        #expect(late > (ops.firstIndex(of: zeroed[0]) ?? Int.max))
+        #expect(ops.contains(.dictation(Self.sample(8), Self.sample(10))))
+    }
+
+    /// A key-down whose instant is inside a written second (mutant Z5): the zero starts at the instant, and the
+    /// part of that second before it stays written.
+    @Test func aLateZeroStartsAtTheInstantInsideASecond() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(10)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 17)
+        let id = UUID()
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(14.4)), at: T.host(17))
+        await rig.recorder.dictation(Self.cancelled(id), at: T.host(17))
+        await feeder.play(to: 60)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(14.4)..<Self.sample(17)) == 0)
+        let before = await Self.loudWritten(rig, tape: Self.sample(14)..<Self.sample(14.4))
+        #expect(before >= Self.loud(rig.tape.samples(Self.sample(14)..<Self.sample(14.4))) - 1)
+        #expect(await rig.sink.ops.contains(.zeroed(conversation: 0, Self.sample(6.4), Self.sample(8))))
+    }
+
+    /// A late key-down and its settle 0.5 s later (code audit N4): written audio from the key-down is zeroed to the
+    /// written end, as the settle is not known yet, but the span ends at the settle, and seconds written after the
+    /// settle arrived keep what follows it.
+    @Test func aLateKeyDownSpanEndsAtItsSettle() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(12)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 17.5)
+        let id = UUID()
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(14.0)), at: T.host(14.0))
+        await rig.recorder.dictation(Self.cancelled(id), at: T.host(14.5))
+        await feeder.play(to: 70)
+        let shape = await rig.sink.shape
+        #expect(shape.contains(.zeroed(conversation: 0, Self.sample(6), Self.sample(8))), "\(shape)")
+        #expect(shape.contains(.lateDictation(conversation: 0, Self.sample(6), Self.sample(6.5))), "\(shape)")
+        #expect(!shape.contains { if case .dictation = $0 { true } else { false } }, "\(shape)")
+        // Tape 16 on was not written when the signals came: it is kept.
+        let kept = await Self.loudWritten(rig, tape: Self.sample(16)..<Self.sample(17.5))
+        #expect(kept == Self.loud(rig.tape.samples(Self.sample(16)..<Self.sample(17.5))))
     }
 
     /// A key-down whose signal comes after its conversation ended at a break and the next one began: both are
@@ -215,7 +259,7 @@ import Testing
         #expect(await Self.loudWritten(rig, tape: Self.sample(13)..<Self.sample(16)) == 0)
         #expect(await Self.loudWritten(rig, tape: Self.sample(16)..<Self.sample(22), shift: 0.5) == 0)
         let numbers = await rig.sink.ops.compactMap { op -> Int? in
-            if case .zeroed(let number, _, _, _) = op { number } else { nil }
+            if case .zeroed(let number, _, _) = op { number } else { nil }
         }
         #expect(numbers == [0, 1])
     }
@@ -232,16 +276,40 @@ import Testing
         await rig.recorder.ownSound(playing: true, at: T.host(14))
         await rig.recorder.ownSound(playing: false, at: T.host(15))
         await feeder.play(to: 60)
-        // When the late start arrived the end was not known, so what was released by then is zero to its end; the
-        // seconds released after the end are kept.
+        // When the late start arrived the end was not known, so what was written by then is zero to its end; the
+        // seconds written after the end are kept.
         #expect(await Self.loudWritten(rig, tape: Self.sample(14)..<Self.sample(15)) == 0)
         #expect(await Self.loudWritten(rig, tape: Self.sample(17)..<Self.sample(18)) > 0)
         let ops = await rig.sink.ops
-        let zeroed = ops.compactMap { op -> (Int, Bool)? in
-            if case .zeroed(_, let lower, _, let dictation) = op { (lower, dictation) } else { nil }
-        }
-        #expect(zeroed.count == 1 && zeroed.first?.0 == Self.sample(14 - 8) && zeroed.first?.1 == false)
+        let zeroed = ops.compactMap { op -> Int? in if case .zeroed(_, let lower, _) = op { lower } else { nil } }
+        #expect(zeroed == [Self.sample(14 - 8)])
         #expect(!ops.contains { if case .dictation = $0 { true } else { false } })
+        #expect(!ops.contains { if case .lateDictation = $0 { true } else { false } })
+    }
+
+    /// Halo's own sound whose start comes late while released seconds wait for flags (mutant Z11): those seconds are
+    /// zeroed from the start to the padded stop when they are written, with no span, and what follows is kept.
+    @Test func aLateOwnSoundOnUnwrittenSecondsMakesNoSpan() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(12)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 13)
+        await rig.detector.hold()
+        await feeder.play(to: 17, settle: false)
+        await rig.recorder.ownSound(playing: true, at: T.host(14.25))
+        await rig.recorder.ownSound(playing: false, at: T.host(14.5))
+        await rig.detector.release()
+        await rig.recorder.settled()
+        await feeder.play(to: 70)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(14.25)..<Self.sample(14.6)) == 0)
+        let kept = await Self.loudWritten(rig, tape: Self.sample(14.6)..<Self.sample(16))
+        #expect(kept == Self.loud(rig.tape.samples(Self.sample(14.6)..<Self.sample(16))))
+        let shape = await rig.sink.shape
+        #expect(!shape.contains { if case .dictation = $0 { true } else { false } }, "\(shape)")
+        #expect(!shape.contains { if case .lateDictation = $0 { true } else { false } }, "\(shape)")
     }
 
     /// The written seconds kept for late signals stay within the five-minute window during a long talk.
@@ -279,10 +347,11 @@ import Testing
         #expect(
             Array(samples[Self.sample(8.25)..<Self.sample(9)]) == rig.tape.samples(Self.sample(16.25)..<Self.sample(17))
         )
-        #expect(Self.loud(samples[Self.sample(9)..<Self.sample(9.25)]) == 0)
+        // The own sound's mute ends 100 ms after its stop (no output latency in the rig).
+        #expect(Self.loud(samples[Self.sample(9)..<Self.sample(9.35)]) == 0)
         #expect(
-            Array(samples[Self.sample(9.25)..<Self.sample(10)])
-                == rig.tape.samples(Self.sample(17.25)..<Self.sample(18)))
+            Array(samples[Self.sample(9.35)..<Self.sample(10)])
+                == rig.tape.samples(Self.sample(17.35)..<Self.sample(18)))
         #expect(await rig.sink.shape.contains(.dictation(Self.sample(6.5), Self.sample(8.25))))
     }
 
@@ -394,6 +463,126 @@ import Testing
     }
 
     // MARK: Late Off
+
+    // MARK: After the recorder ends
+
+    /// Pause, then Resume with a new recorder and a new sink sharing the owner's rewrites: a key-down from before the
+    /// Pause that reaches the new recorder zeroes what the first one wrote, in the first one's sink, and its settle
+    /// makes that a span there. The new recorder's sink gets nothing for it.
+    @Test func aLateKeyDownAfterResumeZeroesWhatTheLastRecorderWrote() async throws {
+        let rewrites = AlwaysOnRewrites(timebase: MachTimebase(numer: 1, denom: 1))
+        var first = T.Rig(rewrites: rewrites)
+        first.tape.quiet(10)
+        first.tape.speech(12)
+        first.tape.quiet(40)
+        var feeder = Feeder(first)
+        try await first.recorder.start()
+        await feeder.play(to: 20)
+        await first.recorder.stop(at: T.host(20))
+        var second = T.Rig(rewrites: rewrites)
+        second.tape.quiet(60)
+        try await second.recorder.start()
+        let id = UUID()
+        await second.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(15.5)), at: T.host(21))
+        await second.recorder.dictation(Self.cancelled(id), at: T.host(21))
+        await second.recorder.settled()
+        #expect(await Self.loudWritten(first, tape: Self.sample(15.5)..<Self.sample(20)) == 0)
+        #expect(await Self.loudWritten(first, tape: Self.sample(14)..<Self.sample(15.5)) > Self.sample(1.4))
+        let shape = await first.sink.shape
+        #expect(shape.contains { if case .zeroed(0, Self.sample(7.5), _) = $0 { true } else { false } }, "\(shape)")
+        #expect(shape.contains { if case .lateDictation(0, Self.sample(7.5), _) = $0 { true } else { false } })
+        #expect(await second.sink.ops.isEmpty)
+    }
+
+    /// With no recorder running, the owner gives the signals to its rewrites itself: they zero what the last
+    /// recorder wrote, and a key-down from before anything was written zeroes nothing.
+    @Test func theOwnerZeroesWithNoRecorderRunning() async throws {
+        let rewrites = AlwaysOnRewrites(timebase: MachTimebase(numer: 1, denom: 1))
+        var rig = T.Rig(rewrites: rewrites)
+        rig.tape.quiet(10)
+        rig.tape.speech(12)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 20)
+        await rig.recorder.stop(at: T.host(20))
+        let ops = await rig.sink.ops
+        rewrites.dictation(.keyDown(sessionID: UUID(), uptimeNanoseconds: T.host(60)), at: T.host(60))
+        await rewrites.idle()
+        #expect(await rig.sink.ops == ops)
+        rewrites.ownSound(playing: true, at: T.host(16))
+        await rewrites.idle()
+        #expect(await Self.loudWritten(rig, tape: Self.sample(16)..<Self.sample(20)) == 0)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(14)..<Self.sample(16)) > Self.sample(1.9))
+        #expect(!(await rig.sink.ops.contains { if case .lateDictation = $0 { true } else { false } }))
+    }
+
+    /// The written seconds stay zeroable after a stop for as long as nothing newer is written: 5 minutes of quiet
+    /// later the owner still zeroes them.
+    @Test func zeroingStaysPossibleFiveMinutesAfterAStop() async throws {
+        let rewrites = AlwaysOnRewrites(timebase: MachTimebase(numer: 1, denom: 1))
+        var rig = T.Rig(rewrites: rewrites)
+        rig.tape.quiet(10)
+        rig.tape.speech(12)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 20)
+        await rig.recorder.stop(at: T.host(20))
+        let id = UUID()
+        rewrites.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(15)), at: T.host(320))
+        rewrites.dictation(Self.cancelled(id), at: T.host(320))
+        await rewrites.idle()
+        #expect(await Self.loudWritten(rig, tape: Self.sample(15)..<Self.sample(20)) == 0)
+        let shape = await rig.sink.shape
+        #expect(
+            shape.contains { if case .lateDictation(0, Self.sample(7), _) = $0 { true } else { false } }, "\(shape)")
+    }
+
+    /// A written second stretched by gaps under the jump limit (mutant A3): its end is its last chunk's end, so a
+    /// late key-down in its tail still zeroes it.
+    @Test func aLateKeyDownInTheTailOfAGappedSecondZeroesIt() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(12)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        // A 90 ms gap after each chunk from tape 14.5 to 14.9: second 14 ends at host 15.36.
+        feeder.host = { position in
+            let t = Double(position) / Double(AlwaysOnRecorderTimingTests.rate)
+            let gaps = t < 14.55 ? 0 : min(0.45, 0.09 * ((t - 14.5) * 10).rounded())
+            return T.host(t + gaps)
+        }
+        try await rig.recorder.start()
+        await feeder.play(to: 18)
+        let id = UUID()
+        // Host 15.3 is tape 14.94, in the last chunk of second 14.
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(15.3)), at: T.host(18.45))
+        await rig.recorder.dictation(Self.cancelled(id), at: T.host(18.45))
+        await feeder.play(to: 70)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(14.94)..<Self.sample(18)) == 0)
+        let before = await Self.loudWritten(rig, tape: Self.sample(14)..<Self.sample(14.9))
+        #expect(before == Self.loud(rig.tape.samples(Self.sample(14)..<Self.sample(14.9))))
+    }
+
+    /// A break during a dictation (mutant G4): the new run's gate already heard the room, so the dictation's zeros
+    /// stay out of its floor and the room after the dictation sends nothing to the detector.
+    @Test func aNewRunUnderADictationKeepsTheRoomOutOfTheDetector() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(100)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 10)
+        let id = UUID()
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(10)), at: T.host(10))
+        await feeder.play(to: 15)
+        feeder.host = { T.host(Double($0) / Double(AlwaysOnRecorderTimingTests.rate) + 1) }
+        await feeder.play(to: 45)
+        await rig.recorder.dictation(Self.cancelled(id), at: T.host(46))
+        await feeder.play(to: 100)
+        #expect(await rig.detector.sentSamples == 0)
+        #expect(await rig.sink.ops.isEmpty)
+    }
 
     /// Off reaches the recorder before a key-down that happened 0.75 s before the click (an auditor's test): with no
     /// promise that every signal was delivered, the stop writes no second still in the holdback, so nothing dictated

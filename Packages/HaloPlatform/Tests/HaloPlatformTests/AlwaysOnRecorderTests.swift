@@ -181,7 +181,9 @@ import Testing
             case piece(Int)
             case audio(Int)
             case dictation(Int, Int)
-            case zeroed(conversation: Int, Int, Int, dictation: Bool)
+            case zeroed(conversation: Int, Int, Int)
+            /// A late dictation span in conversation `conversation`.
+            case lateDictation(conversation: Int, Int, Int)
             case endPiece
             case endConversation
         }
@@ -236,14 +238,18 @@ import Testing
         }
 
         /// Zeroes the written samples `start..<end` of conversation `number`, wherever its pieces hold them.
-        func zero(conversation number: Int, from start: Int, to end: Int, dictation: Bool) async throws {
-            ops.append(.zeroed(conversation: number, start, end, dictation: dictation))
+        func zero(conversation number: Int, from start: Int, to end: Int) async throws {
+            ops.append(.zeroed(conversation: number, start, end))
             for index in pieces.indices where pieces[index].conversation == number {
                 let lower = max(start - pieces[index].offset, 0)
                 let upper = min(end - pieces[index].offset, pieces[index].samples.count)
                 guard lower < upper else { continue }
                 for sample in lower..<upper { pieces[index].samples[sample] = 0 }
             }
+        }
+
+        func dictation(conversation number: Int, from start: Int, to end: Int) async throws {
+            ops.append(.lateDictation(conversation: number, start, end))
         }
 
         func endPiece() async throws { ops.append(.endPiece) }
@@ -271,8 +277,12 @@ import Testing
         let activity = Activity()
         var tape = Tape()
 
-        /// `detector` replaces the fake detector, for a test of another one.
-        init(detector other: (any AlwaysOnDetector)? = nil) {
+        /// `detector` replaces the fake detector, for a test of another one. `rewrites` is the owner's late
+        /// zeroing, shared by a test's recorders; `outputLatency` is the output device's, in seconds.
+        init(
+            detector other: (any AlwaysOnDetector)? = nil, rewrites: AlwaysOnRewrites? = nil,
+            outputLatency: Double = 0
+        ) {
             let activity = activity
             recorder = AlwaysOnRecorder(
                 .init(
@@ -280,7 +290,9 @@ import Testing
                     beginActivity: {
                         activity.counts.withLock { $0.begun += 1 }
                         return { activity.counts.withLock { $0.ended += 1 } }
-                    }))
+                    },
+                    rewrites: rewrites ?? AlwaysOnRewrites(timebase: MachTimebase(numer: 1, denom: 1)),
+                    outputLatency: { outputLatency }))
         }
 
         /// Plays the tape's seconds `range` in chunks of `chunk` samples, settling after each second unless the
@@ -629,8 +641,9 @@ import Testing
         #expect(await rig.sink.shape.contains(.dictation(start, start + 2 * Self.rate)))
     }
 
+    /// The mute ends 100 ms plus the output latency after the stop instant (D6.9): 13.14 s with 40 ms of latency.
     @Test func halosOwnSoundIsZeroWithoutASpan() async throws {
-        var rig = Rig()
+        var rig = Rig(outputLatency: 0.04)
         rig.tape.quiet(10)
         rig.tape.speech(10)
         rig.tape.quiet(40)
@@ -642,8 +655,10 @@ import Testing
         await rig.play(12..<60)
         let samples = await rig.sink.pieces.first?.samples ?? []
         let start = (12 - 8) * Self.rate
-        #expect(samples[start..<(start + Self.rate)].allSatisfy { $0 == 0 })
-        #expect(samples[start + Self.rate] == rig.tape.sample(13 * Self.rate))
+        let end = start + Self.rate + 2_240
+        #expect(samples[start..<end].allSatisfy { $0 == 0 })
+        #expect(samples[end] == rig.tape.sample(13 * Self.rate + 2_240))
+        #expect(samples[end] != 0)
         #expect(!(await rig.sink.shape.contains { if case .dictation = $0 { true } else { false } }))
     }
 
