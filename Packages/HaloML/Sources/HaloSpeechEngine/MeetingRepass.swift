@@ -62,8 +62,12 @@ actor MeetingRepass: MeetingSessionHandling {
     private var decodeDuration: Duration = .zero
     private var failure: MeetingPassFailure?
     private let separation: Separation?
-    /// Every placed word and its segment's gated state, kept while `separation` is set (segments are cut at the end).
-    private var words: [(word: TimedWord, gated: Bool)] = []
+    /// Every placed word, its segment's gated state, and whether its time is its own (false for a block decoded as one
+    /// span, which gets no speaker), kept while `separation` is set (segments are cut at the end).
+    private var words: [(word: TimedWord, gated: Bool, timed: Bool)] = []
+    /// The segments the pass would write without separation, cut block by block as that path cuts them: written when
+    /// separation cannot run, so the transcript is the one it would have been.
+    private var plainSegments: [LiveTranscriptSegment] = []
     /// The decoded audio as 16-bit samples, kept for separation until the track passes the limit.
     private var kept: [Int16] = []
     private var keepsAudio: Bool
@@ -139,6 +143,7 @@ actor MeetingRepass: MeetingSessionHandling {
         pending = []
         kept = []
         words = []
+        plainSegments = []
         keepsAudio = false
     }
 
@@ -149,7 +154,9 @@ actor MeetingRepass: MeetingSessionHandling {
     ) async -> (segments: [LiveTranscriptSegment], speakers: [SeparatedSpeaker]?)? {
         if separation.gate.isCancelled { return nil }
         let placed = words.map(\.word)
-        let plain = cut(speakers: nil)
+        let placedTimed = words.map(\.timed)
+        let plain = plainSegments
+        plainSegments = []
         let audio = kept
         kept = []
         let clock = ContinuousClock()
@@ -173,7 +180,10 @@ actor MeetingRepass: MeetingSessionHandling {
         do {
             let turns = try await separator.turns(in: audio, gate: separation.gate)
             if separation.gate.isCancelled { return nil }
-            let placedSpeakers = SpeakerAlignment.speakers(for: placed, turns: turns)
+            // A block decoded as one span has no word times, so it is left without a speaker rather than guessed.
+            let placedSpeakers = zip(SpeakerAlignment.speakers(for: placed, turns: turns), placedTimed).map {
+                $1 ? $0 : nil
+            }
             let (segments, speakers) = Self.label(cut(speakers: placedSpeakers), turns: turns)
             let ms = Int((clock.now - began) / .milliseconds(1))
             HaloLog.speech.notice(
@@ -191,8 +201,8 @@ actor MeetingRepass: MeetingSessionHandling {
         }
     }
 
-    /// The kept words as segments, broken where the gated state changes and, with `speakers`, where the speaker does.
-    private func cut(speakers: [Int?]?) -> [LiveTranscriptSegment] {
+    /// The kept words as segments, broken where the gated state or the speaker changes.
+    private func cut(speakers: [Int?]) -> [LiveTranscriptSegment] {
         var segments: [LiveTranscriptSegment] = []
         var start = 0
         while start < words.count {
@@ -200,7 +210,7 @@ actor MeetingRepass: MeetingSessionHandling {
             while end < words.count, words[end].gated == words[start].gated { end += 1 }
             segments += MeetingSegmenter.segments(
                 words[start..<end].map(\.word), gated: words[start].gated,
-                speakers: speakers.map { Array($0[start..<end]) })
+                speakers: Array(speakers[start..<end]))
             start = end
         }
         return segments
@@ -302,36 +312,50 @@ actor MeetingRepass: MeetingSessionHandling {
         let (decoder, language, timed) = (decoder, language, separation != nil)
         let clock = ContinuousClock()
         let began = clock.now
-        let words = try await scheduler.run(.meetingRepass, engine: engine) { [slices, pieceStarts] in
+        let (words, wordsTimed) = try await scheduler.run(.meetingRepass, engine: engine) {
+            [slices, pieceStarts] () async throws -> ([TimedWord], Bool) in
             let signposter = HaloLog.signposter
             let interval = signposter.beginInterval("meetingRepassBlock", id: signposter.makeSignpostID())
             defer { signposter.endInterval("meetingRepassBlock", interval) }
             switch decoder {
             case .parakeet(let runner):
                 let decoded = try await runner.transcribePieces(slices, language: language)
-                return zip(decoded, pieceStarts).flatMap { words, pieceStart in
+                let words = zip(decoded, pieceStarts).flatMap { words, pieceStart in
                     words.map {
                         TimedWord(
                             text: $0.text, startMilliseconds: $0.startMilliseconds + pieceStart,
                             endMilliseconds: $0.endMilliseconds + pieceStart)
                     }
                 }
+                return (words, true)
             case .apple(let backend):
-                // Telling speakers apart needs word times; without them, or when Apple cannot give them, the block is
-                // one span.
+                let end = block.count * 1_000 / SpeechAudioFormat.sampleRate
+                let span = { (text: String) -> [TimedWord] in
+                    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return text.isEmpty ? [] : [TimedWord(text: text, startMilliseconds: 0, endMilliseconds: end)]
+                }
+                // Telling speakers apart needs word times. When Apple gives none, times only part of its text (an
+                // untimed `。`, say), or its timed finish fails, the block is one span without a speaker, as before.
                 if timed, let session = try? await backend.makeTimedSession(language: language) {
                     await session.append(block)
-                    let (_, words) = try await session.finishWithWords(isCancelled: { false })
-                    return words.map {
-                        TimedWord(
-                            text: $0.text, startMilliseconds: $0.startMilliseconds, endMilliseconds: $0.endMilliseconds)
+                    do {
+                        let (text, words) = try await session.finishWithWords(isCancelled: { false })
+                        guard Self.covers(words.map(\.text), text) else { return (span(text), false) }
+                        let timedWords = words.map {
+                            TimedWord(
+                                text: $0.text, startMilliseconds: $0.startMilliseconds,
+                                endMilliseconds: $0.endMilliseconds)
+                        }
+                        return (timedWords, true)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        HaloLog.speech.notice("meeting speakers timed failed reason=finish")
                     }
                 }
                 let session = try await backend.makeSession(language: language)
                 await session.append(block)
-                let text = try await session.finish().text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let end = block.count * 1_000 / SpeechAudioFormat.sampleRate
-                return text.isEmpty ? [] : [TimedWord(text: text, startMilliseconds: 0, endMilliseconds: end)]
+                return (span(try await session.finish().text), false)
             }
         }
         decodeDuration += clock.now - began
@@ -340,23 +364,31 @@ actor MeetingRepass: MeetingSessionHandling {
                 text: $0.text, startMilliseconds: $0.startMilliseconds + offset,
                 endMilliseconds: $0.endMilliseconds + offset)
         }
+        let plain = MeetingSegmenter.segments(placed, gated: false).map { segment in
+            var segment = segment
+            segment.gated = isGated(segment.startMilliseconds)
+            return segment
+        }
         if separation != nil {
+            plainSegments += plain
             // Cut at the end, once the speakers are known. A word is gated as its segment would be today: by where
             // the segment of words decoded with it starts.
             for range in MeetingSegmenter.groups(placed) {
                 let gated = isGated(placed[range.lowerBound].startMilliseconds)
-                self.words += placed[range].map { ($0, gated) }
+                self.words += placed[range].map { ($0, gated, wordsTimed) }
             }
             keep(block)
         } else {
-            segments += MeetingSegmenter.segments(placed, gated: false).map { segment in
-                var segment = segment
-                segment.gated = isGated(segment.startMilliseconds)
-                return segment
-            }
+            segments += plain
         }
         pending.removeFirst(count)
         blockStart += count
+    }
+
+    /// True when the timed words hold every character of the text apart from whitespace, in order.
+    static func covers(_ words: [String], _ text: String) -> Bool {
+        let visible = { (text: String) in text.unicodeScalars.filter { !$0.properties.isWhitespace } }
+        return Array(visible(words.joined())) == Array(visible(text))
     }
 
     private func isGated(_ millisecond: Int) -> Bool {

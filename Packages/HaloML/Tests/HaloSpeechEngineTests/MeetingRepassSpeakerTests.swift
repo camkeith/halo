@@ -101,6 +101,27 @@ import Testing
         #expect(transcript.segments.allSatisfy { $0.speaker == nil })
     }
 
+    /// When separation cannot run, the transcript is exactly the one the pass writes without it: cut block by block,
+    /// so a line that runs on into the next block is not joined to it there.
+    @Test func aFailedSeparationWritesTheUnseparatedCut() async throws {
+        let words: @Sendable (Int, [Float]) -> [TimedWord] = { call, _ in
+            call % 2 == 0
+                ? [TimedWord(text: "so on.", startMilliseconds: 100, endMilliseconds: 600)]
+                : [TimedWord(text: "and", startMilliseconds: 10_000, endMilliseconds: 10_400)]
+        }
+        let samples = MeetingRepassTests.audio(seconds: 75, silences: MeetingRepassTests.silences)
+        let plain = await Self.repass(FakeRunner(words: words), separation: nil)
+        await MeetingRepassTests.feed(plain, samples)
+        let expected = try MeetingRepassTests.transcript(await plain.finish()).segments
+        let failing = await Self.repass(
+            FakeRunner(words: words), separation: Self.separation(FakeSeparation { _ in throw FakeError() }))
+        await MeetingRepassTests.feed(failing, samples)
+        let transcript = try MeetingRepassTests.transcript(await failing.finish())
+        #expect(transcript.speakers == nil)
+        #expect(transcript.segments == expected)
+        #expect(expected.map(\.text).contains("and"))
+    }
+
     @Test func aMissingModelGivesThePlainTranscript() async throws {
         let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
         let session = await Self.repass(runner, separation: Self.separation(nil))
@@ -207,9 +228,12 @@ import Testing
     }
 
     /// Japanese and Chinese decode with Apple; with separation, Apple gives word times (and Japanese joins them without
-    /// spaces); when it cannot, the block stays one span without a speaker.
-    @Test(arguments: [true, false]) func appleDecodesWithWordTimesWhenSeparating(timed: Bool) async throws {
-        let apple = TimedAppleBackend(timed: timed)
+    /// spaces). When it gives none, times only part of its text or its timed finish fails, the block is one span with
+    /// all of Apple's text and no speaker.
+    @Test(arguments: TimedAppleBackend.Mode.allCases) func appleDecodesWithWordTimesWhenSeparating(
+        mode: TimedAppleBackend.Mode
+    ) async throws {
+        let apple = TimedAppleBackend(mode: mode)
         let fake = FakeSeparation { _ in
             [SpeakerTurn(speaker: 0, start: 0, end: 900), SpeakerTurn(speaker: 1, start: 1_000, end: 2_000)]
         }
@@ -218,24 +242,43 @@ import Testing
             voice: nil, gatedRanges: [], echoNotRemoved: false, separation: Self.separation(fake))
         await MeetingRepassTests.feed(session, [Float](repeating: 0.25, count: 2 * Self.second))
         let transcript = try MeetingRepassTests.transcript(await session.finish())
-        if timed {
+        switch mode {
+        case .timed:
             #expect(transcript.segments.map(\.text) == ["こんにちは。", "はい。"])
             #expect(transcript.segments.map(\.speaker) == [0, 1])
-        } else {
+            #expect(transcript.speakers?.count == 2)
+        case .partial:
+            // Apple's own text, every character of it, rather than only the timed runs.
+            #expect(transcript.segments.map(\.text) == ["こんにちは。はい。"])
+            #expect(transcript.segments.map(\.speaker) == [nil])
+            #expect(transcript.speakers == [])
+        case .none, .finishFails:
             #expect(transcript.segments.map(\.text) == ["apple text"])
-            // The one span, 0 to 2,000 ms, overlaps FluidAudio's second speaker most; renumbered, it is speaker 0.
-            #expect(transcript.segments.map(\.speaker) == [0])
-            #expect(transcript.speakers?.count == 1)
+            #expect(transcript.segments.map(\.speaker) == [nil])
+            #expect(transcript.speakers == [])
         }
+    }
+
+    @Test func coverageIgnoresWhitespaceButNotText() {
+        #expect(MeetingRepass.covers(["Hi", "there."], "Hi there."))
+        #expect(MeetingRepass.covers(["こんにちは", "。"], "こんにちは。\n"))
+        #expect(!MeetingRepass.covers(["こんにちは"], "こんにちは。"))
+        #expect(!MeetingRepass.covers(["there", "Hi"], "Hi there"))
+        #expect(MeetingRepass.covers([], " "))
     }
 }
 
-/// An Apple backend whose timed sessions return two Japanese sentences, or that has no timed session.
+/// An Apple backend whose timed sessions return two Japanese sentences with every character timed, leave the full
+/// stops untimed, fail to finish, or that has no timed session.
 final class TimedAppleBackend: SpeechRecognizerBackend {
-    let timed: Bool
+    enum Mode: CaseIterable, Sendable {
+        case timed, partial, finishFails, none
+    }
 
-    init(timed: Bool) {
-        self.timed = timed
+    let mode: Mode
+
+    init(mode: Mode) {
+        self.mode = mode
     }
 
     func installedLanguages() async -> Set<DictationLanguage> { [.ja] }
@@ -245,11 +288,17 @@ final class TimedAppleBackend: SpeechRecognizerBackend {
     }
 
     func makeTimedSession(language: DictationLanguage) async throws -> any WordTimedSession {
-        guard timed else { throw SpeechServiceError.noEngine(language) }
-        return Session()
+        guard mode != .none else { throw SpeechServiceError.noEngine(language) }
+        return Session(mode: mode)
     }
 
     final class Session: WordTimedSession {
+        let mode: Mode
+
+        init(mode: Mode) {
+            self.mode = mode
+        }
+
         func append(_ samples: [Float]) async {}
         func finish() async throws -> (
             text: String, mode: TranscriptionMode, boost: BoostOutcome?, speechMilliseconds: Int?
@@ -258,15 +307,14 @@ final class TimedAppleBackend: SpeechRecognizerBackend {
         func finishWithWords(isCancelled: @escaping @Sendable () -> Bool) async throws -> (
             text: String, words: [TranscriptWord]
         ) {
-            (
-                "こんにちは。はい。",
-                [
-                    TranscriptWord(text: "こんにちは", startMilliseconds: 0, endMilliseconds: 500),
-                    TranscriptWord(text: "。", startMilliseconds: 500, endMilliseconds: 600),
-                    TranscriptWord(text: "はい", startMilliseconds: 1_100, endMilliseconds: 1_500),
-                    TranscriptWord(text: "。", startMilliseconds: 1_500, endMilliseconds: 1_600),
-                ]
-            )
+            if mode == .finishFails { throw SpeechServiceError.noEngine(.ja) }
+            let words = [
+                TranscriptWord(text: "こんにちは", startMilliseconds: 0, endMilliseconds: 500),
+                TranscriptWord(text: "。", startMilliseconds: 500, endMilliseconds: 600),
+                TranscriptWord(text: "はい", startMilliseconds: 1_100, endMilliseconds: 1_500),
+                TranscriptWord(text: "。", startMilliseconds: 1_500, endMilliseconds: 1_600),
+            ]
+            return ("こんにちは。はい。", mode == .partial ? words.filter { $0.text != "。" } : words)
         }
     }
 }
