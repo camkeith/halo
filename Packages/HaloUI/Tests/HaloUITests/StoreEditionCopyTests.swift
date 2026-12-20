@@ -41,6 +41,12 @@ import Testing
             DictationSettingsViewState.learnFootnote, PrivacySettingsViewState.personalizationLine,
             DictionarySettingsViewState.learnedEmptySentence, SnippetsSettingsViewState.headerLine,
         ] { check(text) }
+        // Voice commands stay in notes: no Accessibility API reads another app's selection here.
+        let footnote = DictationSettingsViewState(key: .fn).commandsFootnote
+        #expect(footnote.hasPrefix("In a note, hold"))
+        #expect(footnote.contains("In this edition voice commands work in Halo's notes."))
+        #expect(!footnote.contains("any app"))
+        check(footnote)
         let copied = NoticeCatalog.d4()
         #expect(copied.title == "Copied.")
         #expect(copied.detail == "Press \u{2318}V to paste.")
