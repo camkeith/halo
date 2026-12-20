@@ -105,7 +105,7 @@
                 id: "r1", time: "1:41 PM", app: "Slack", duration: 12, preview: "Ship notes for the 1.2 build",
                 outcome: .inserted),
             NotchShelfRow(
-                id: "r2", time: "11:07 AM", app: "Mail", duration: 9, preview: "Can you send the deck to Mara",
+                id: "r2", time: "11:07 AM", app: "Mail", duration: 9, preview: "Can you send the deck to Jon",
                 outcome: .inserted),
             NotchShelfRow(
                 id: "r3", time: "9:52 AM", app: "Notes", duration: 4, preview: "Remind me to call the dentist",
