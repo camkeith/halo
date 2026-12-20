@@ -35,9 +35,9 @@ import Testing
         let playback: MeetingPlaybackController
         let page: MeetingPageModel
 
-        @MainActor init(final: [LiveTranscriptSegment], live: [MeetingTrack: [MeetingSegmentDraft]] = [:])
-            async throws
-        {
+        @MainActor init(
+            final: [LiveTranscriptSegment], live: [MeetingTrack: [MeetingSegmentDraft]] = [:], speech: Speech? = nil
+        ) async throws {
             temporary = try await TemporaryStore()
             let store = temporary.store
             let created = Date()
@@ -60,7 +60,10 @@ import Testing
                 id: id, .processing, endedAt: created, durationMs: 2_000, autoStopReason: nil)
             try await Self.commit(final, id: id, store: store)
             playback = MeetingPlaybackController(
-                queue: MeetingPlaybackQueue(output: output), defaults: LibraryTestStore.defaults())
+                queue: MeetingPlaybackQueue(output: output),
+                words: speech.map { speech in
+                    MeetingWordTimes { audio, _ in await speech.transcribe(audio) }
+                }, defaults: LibraryTestStore.defaults())
             var context = MeetingPageContext(
                 store: store, coordinator: nil, languageSupport: { _ in .live }, echoModel: { .notDownloaded },
                 downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {})
@@ -85,6 +88,34 @@ import Testing
         @MainActor func close() {
             page.stop()
             temporary.remove()
+        }
+    }
+
+    /// Recognizes a line's own words, 100 ms each, when the test lets it.
+    private actor Speech {
+        private(set) var passes = 0
+        private(set) var cancelled = 0
+        private var isOpen: Bool
+        private let words: [String]
+
+        init(_ words: String, isOpen: Bool = true) {
+            self.words = words.split(separator: " ").map(String.init)
+            self.isOpen = isOpen
+        }
+
+        func open() { isOpen = true }
+
+        func transcribe(_ audio: DecryptedAudio) async -> [TranscriptWord]? {
+            passes += 1
+            while !isOpen, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
+            if Task.isCancelled {
+                cancelled += 1
+                return nil
+            }
+            return words.enumerated().map { index, word in
+                TranscriptWord(
+                    text: word, startMilliseconds: 200 + index * 100, endMilliseconds: 300 + index * 100)
+            }
         }
     }
 
@@ -155,6 +186,125 @@ import Testing
         #expect(reader.line(old) == nil && reader.line(new) != nil)
         call.playback.invalidate([call.id])
         #expect(reader.line(new) == nil && !reader.isAvailable)
+    }
+
+    // MARK: Words
+
+    private static func words(_ speech: Speech) async throws -> (call: Recorded, first: String, second: String) {
+        let call = try await Recorded(
+            final: [final(0, 800, "Good morning"), final(1_000, 1_900, "We ship on Monday")], speech: speech)
+        return (call, try #require(call.shown.first), try #require(call.shown.last))
+    }
+
+    @Test func theLineBeingSpokenDarkensWordByWordOnceItHasTimes() async throws {
+        let speech = Speech("We ship on Monday", isOpen: false)
+        let (call, _, second) = try await Self.words(speech)
+        defer { call.close() }
+        let view = ReadingTextView(usingTextLayoutManager: true)
+        view.string = "We ship on Monday"
+        call.playback.reader.register(view, lineID: second)
+        call.playback.seek(to: 1.15)
+        call.playback.play()
+        call.playback.frame(1.15)
+        // Until then the whole line is spoken.
+        #expect(view.appliedBound == 17)
+        await speech.open()
+        // The clip starts at 0.8 s, so "ship" runs from 1.1 s to 1.2 s.
+        #expect(await eventually { view.appliedBound == 7 })
+        call.playback.frame(1.25)
+        #expect(view.appliedBound == 10)
+        #expect(call.playback.spokenWords(near: 1.15).contains("ship"))
+        #expect(call.playback.wordStart(from: 1.15, forward: true) == 1.2)
+    }
+
+    @Test func aClickOnAWordPlaysOnFromItAndWhilePausedMovesOnlyThePlayhead() async throws {
+        let speech = Speech("We ship on Monday")
+        let (call, first, second) = try await Self.words(speech)
+        defer { call.close() }
+        let (playback, reader) = (call.playback, call.playback.reader)
+        // Location 4 is in "ship", which is said at 1.1 s.
+        reader.play(second, 4, false)
+        #expect(await eventually { playback.playbackPosition == 1.1 })
+        #expect(!playback.isPlaying && playback.state?.armedFromWord == true)
+        playback.play()
+        #expect(playback.isPlaying && playback.playbackPosition == 1.1 && playback.state?.armedFromWord == false)
+        // A known time is used at once.
+        reader.play(second, 12, true)
+        #expect(playback.isPlaying && playback.playbackPosition == 1.3)
+        playback.pause()
+        reader.play(second, 4, false)
+        #expect(playback.state?.armedFromWord == true)
+        playback.seek(to: 0.5)
+        #expect(playback.state?.armedFromWord == false)
+        // "Good morning" does not match what was heard, so its line starts.
+        reader.play(first, 7, true)
+        #expect(await eventually { playback.isPlaying })
+        #expect(playback.playbackPosition == 0)
+    }
+
+    @Test func theLastClickWinsAndPauseDropsIt() async throws {
+        let speech = Speech("We ship on Monday", isOpen: false)
+        let (call, first, second) = try await Self.words(speech)
+        defer { call.close() }
+        let (playback, reader) = (call.playback, call.playback.reader)
+        playback.play()
+        reader.play(first, 7, true)
+        reader.play(second, 4, true)
+        await speech.open()
+        #expect(await eventually { playback.playbackPosition == 1.1 })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(playback.playbackPosition == 1.1 && playback.isPlaying)
+
+        let held = Speech("We ship on Monday", isOpen: false)
+        let (paused, _, line) = try await Self.words(held)
+        defer { paused.close() }
+        paused.playback.play()
+        paused.playback.reader.play(line, 4, true)
+        paused.playback.pause()
+        await held.open()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(paused.playback.playbackPosition == 0 && !paused.playback.isPlaying)
+    }
+
+    /// Pointing at the player and clicking a word time words while nothing plays, and a dictation that starts then
+    /// reaches this player through `pause` only.
+    @Test func noWordIsTimedWhileADictationCaptures() async throws {
+        let speech = Speech("We ship on Monday", isOpen: false)
+        let (call, _, second) = try await Self.words(speech)
+        defer { call.close() }
+        let playback = call.playback
+        playback.canPlay = { false }
+        playback.actions.engage()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await speech.passes == 0)
+
+        playback.canPlay = { true }
+        playback.actions.engage()
+        #expect(await eventuallyAsync { await speech.passes == 1 })
+        playback.canPlay = { false }
+        playback.pause()
+        #expect(await eventuallyAsync { await speech.cancelled == 1 })
+        playback.actions.engage()
+        playback.frame(1.2)
+        playback.reader.play(second, 4, false)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await speech.passes == 1)
+
+        playback.canPlay = { true }
+        playback.play()
+        #expect(await eventuallyAsync { await speech.passes == 2 })
+        playback.pause()
+        #expect(await eventuallyAsync { await speech.cancelled == 2 })
+    }
+
+    @Test func redactionAndALeftPageDropTheTimes() async throws {
+        let (call, _, second) = try await Self.words(Speech("We ship on Monday"))
+        defer { call.close() }
+        call.playback.reader.play(second, 4, false)
+        #expect(await eventually { call.playback.playbackPosition == 1.1 })
+        #expect(!call.playback.spokenWords(near: 1.15).isEmpty)
+        call.playback.invalidate([call.id])
+        #expect(call.playback.spokenWords(near: 1.15).isEmpty)
     }
 
     // MARK: The page

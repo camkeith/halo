@@ -129,10 +129,24 @@ import Observation
         self.lines = sorted
         indexes = Dictionary(zip(sorted.map(\.id), sorted.indices), uniquingKeysWith: { first, _ in first })
         place()
+        for (id, views) in rows { for row in views { row.view?.timed = line(id) != nil } }
         showEveryRow()
     }
 
     public func line(_ id: String) -> Line? { indexes[id].map { lines[$0] } }
+
+    /// When the line after or before a moment starts, in seconds.
+    public func lineStart(from seconds: Double, forward: Bool) -> Double? {
+        let time = Self.milliseconds(seconds)
+        // Lines that started before the moment, and then also the ones that start at it.
+        var index = startedLines(at: time - 1)
+        if forward {
+            while index < lines.count, lines[index].startMilliseconds <= time { index += 1 }
+        } else {
+            index -= 1
+        }
+        return lines.indices.contains(index) ? Double(lines[index].startMilliseconds) / 1_000 : nil
+    }
 
     public func update(isAvailable: Bool, isEngaged: Bool, isPlaying: Bool, rate: Double, seeks: Int) {
         self.rate = rate
@@ -142,7 +156,11 @@ import Observation
             self.seeks = seeks
             isStale = true
         }
-        if self.isPlaying != isPlaying { self.isPlaying = isPlaying }
+        if self.isPlaying != isPlaying {
+            self.isPlaying = isPlaying
+            // What a click on a word does depends on it.
+            for row in rows.values.joined() { row.view?.isPlaying = isPlaying }
+        }
         guard self.isEngaged != isEngaged else { return }
         self.isEngaged = isEngaged
         isStale = true
@@ -263,6 +281,9 @@ import Observation
                 self?.focusRequests += 1
             }
         }
+        view.isPlaying = isPlaying
+        view.timed = line(lineID) != nil
+        view.wordAction = { [weak self] location, plays in self?.play(lineID, location, plays) }
         show(lineID, fades: false)
     }
 
@@ -280,14 +301,18 @@ import Observation
     /// Finds the lines that started and the ones being spoken from nothing.
     private func place() {
         let time = Self.milliseconds(seconds)
+        started = startedLines(at: time)
+        spoken = lines.indices.prefix(started).filter { lines[$0].endMilliseconds > time }
+    }
+
+    private func startedLines(at time: Int) -> Int {
         var low = 0
         var high = lines.count
         while low < high {
             let middle = (low + high) / 2
             if lines[middle].startMilliseconds <= time { low = middle + 1 } else { high = middle }
         }
-        started = low
-        spoken = lines.indices.prefix(low).filter { lines[$0].endMilliseconds > time }
+        return low
     }
 
     private func showEveryRow() {

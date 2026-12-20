@@ -36,29 +36,55 @@
             /// The person scrolled back to the top while a later line plays.
             case jump, jumpNarrow
             case narrow
+            /// Both sides speak at once, each line part way through its words.
+            case words, wordsContrast, wordsCited
+
+            var showsWords: Bool { self == .words || self == .wordsContrast || self == .wordsCited }
         }
 
         static func replay(_ replay: Replay) -> NSWindow {
             let long = replay == .jump || replay == .jumpNarrow
+            var segments = segments(final: true, repeats: long ? 4 : 1)
+            if replay.showsWords { segments[4].endMilliseconds = segments[5].endMilliseconds }
             let input = make(
-                phase: .done, duration: long ? 360_000 : 90_000,
-                segments: segments(final: true, repeats: long ? 4 : 1), gaps: [dictation])
+                phase: .done, duration: long ? 360_000 : 90_000, segments: segments, gaps: [dictation])
             let playback: MeetingPlaybackController =
                 switch replay {
+                case .words, .wordsContrast, .wordsCited:
+                    .fixture(input, at: 47, highlight: spokenEvenly(segments))
                 case .ready: .fixture(input)
                 case .playing, .narrow: .fixture(input, at: 47)
                 case .jump, .jumpNarrow: .fixture(input, at: 317, isScrolledAway: true)
                 }
             var state = LibraryFixtures.shipped(.section(.meetings))
             state.path = [.item(.meeting, input.id)]
+            // Each window is captured before the next is made, so the override holds for this one only.
+            PlayerMotion.contrastOverride = replay == .wordsContrast ? true : nil
             let owners = LibraryOwnerViews.fixed(
-                DictationsFixtures.state(.list), meeting: MeetingViewState.make(input), playback: playback)
+                DictationsFixtures.state(.list), meeting: MeetingViewState.make(input),
+                cited: replay == .wordsCited ? segments[5].id : nil, playback: playback)
             let window = LibraryFixtures.window(state, ownerView: owners)
             if replay == .narrow || replay == .jumpNarrow {
                 window.setContentSize(
                     NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
             }
             return window
+        }
+
+        /// Every word of a line takes the same time.
+        private static func spokenEvenly(
+            _ segments: [MeetingSegmentInput]
+        ) -> (_ lineID: String, _ seconds: Double) -> ReadingHighlight? {
+            { id, seconds in
+                guard let line = segments.first(where: { $0.id == id }) else { return nil }
+                let words = line.text.split(separator: " ")
+                let length = (line.endMilliseconds - line.startMilliseconds) / words.count
+                let index = min((Int(seconds * 1_000) - line.startMilliseconds) / length, words.count - 1)
+                let word = words[index]
+                let range = NSRange(word.startIndex..<word.endIndex, in: line.text)
+                return ReadingHighlight(
+                    playedUpperBound: NSMaxRange(range), current: range, currentMilliseconds: length)
+            }
         }
 
         static func window(_ step: Step) -> NSWindow {

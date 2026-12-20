@@ -34,8 +34,16 @@ import Observation
     @ObservationIgnored var canPlay: @MainActor () -> Bool = { true }
     @ObservationIgnored var willPlay: @MainActor () -> Void = {}
     @ObservationIgnored private var speech: [Range<Int>] = []
-    /// The lines the page shows.
-    @ObservationIgnored private var lines: [MeetingReplayReader.Line] = []
+    /// The segments the page shows, and the language they are in.
+    @ObservationIgnored private var shown: [MeetingSegment] = []
+    @ObservationIgnored private var language = DictationLanguage.en
+    /// The words' times; nil where nothing can make them (fixtures), and then whole lines light.
+    @ObservationIgnored private let words: MeetingWordTimes?
+    /// Where the words ahead were last asked for.
+    @ObservationIgnored private var preparedAt = -Double.infinity
+    /// The last word click. Only that one acts once its line has times.
+    @ObservationIgnored private var click = 0
+    private var armedFromWord = false
     private(set) var silences = MeetingSilences()
     private(set) var skipSilences = false
     private var duration = 0.0
@@ -47,10 +55,12 @@ import Observation
     private static let sampleRate = Double(SpeechAudioFormat.sampleRate)
 
     init(
-        queue: MeetingPlaybackQueue = MeetingPlaybackQueue(), defaults: UserDefaults = .standard,
+        queue: MeetingPlaybackQueue = MeetingPlaybackQueue(), words: MeetingWordTimes? = nil,
+        defaults: UserDefaults = .standard,
         sleepCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
     ) {
         self.queue = queue
+        self.words = words
         self.defaults = defaults
         self.sleepCenter = sleepCenter
         speed = PlaybackSpeed(storedValue: defaults.object(forKey: PlaybackKind.meeting.speedDefaultsKey) as? Double)
@@ -72,10 +82,11 @@ import Observation
             self?.syncReader()
         }
         reader.toggle = { [weak self] in self?.toggle() }
-        reader.play = { [weak self] id, _, plays in
-            guard let self, let line = reader.line(id) else { return }
-            seek(to: Double(line.startMilliseconds) / 1_000)
-            if plays { play() }
+        reader.play = { [weak self] id, location, plays in self?.play(line: id, at: location, plays: plays) }
+        reader.highlight = { [weak self] id, seconds in self?.words?.highlight(id: id, at: seconds) }
+        words?.onReady = { [weak self] _ in
+            guard let self else { return }
+            reader.advance(to: playbackPosition)
         }
         sleepObserver = sleepCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
@@ -146,11 +157,11 @@ import Observation
             else { return nil }
             return (max(0, segment.startMs) * framesPerMs)..<(segment.endMs * framesPerMs)
         }
-        let lines = segments.filter { shown.contains($0.id) }.map {
-            MeetingReplayReader.Line(id: $0.id, startMilliseconds: $0.startMs, endMilliseconds: $0.endMs)
-        }
+        let shown = segments.filter { shown.contains($0.id) }
+        let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
         if generation == record.redactionGeneration, recordings == record.recordings {
-            self.lines = lines
+            self.shown = shown
+            self.language = language
             giveLines()
             guard speech != spans else { return }
             speech = spans
@@ -167,7 +178,8 @@ import Observation
         }
         clear()
         speech = spans
-        self.lines = lines
+        self.shown = shown
+        self.language = language
         generation = record.redactionGeneration
         recordings = record.recordings
         loading = true
@@ -216,14 +228,19 @@ import Observation
         position = 0
         envelopes = [:]
         version += 1
-        lines = []
+        shown = []
+        click += 1
+        armedFromWord = false
         giveLines()
         syncReader()
     }
 
     /// Nothing plays from a line that starts where the audio that is left has ended, so the reader does not get it.
     private func giveLines() {
-        reader.setLines(lines.filter { Double($0.startMilliseconds) < duration * 1_000 })
+        let playable = shown.filter { Double($0.startMs) < duration * 1_000 }
+        reader.setLines(
+            playable.map { .init(id: $0.id, startMilliseconds: $0.startMs, endMilliseconds: $0.endMs) })
+        words?.use(source, segments: playable, language: language)
     }
 
     /// Tells the reader what plays, after every change of it.
@@ -233,7 +250,41 @@ import Observation
     }
 
     /// The player's position on one frame.
-    func frame(_ seconds: Double) { reader.advance(to: seconds) }
+    func frame(_ seconds: Double) {
+        reader.advance(to: seconds)
+        // Once for each second of audio, so the words are ready when their line starts.
+        if isPlaying, abs(seconds - preparedAt) >= 1 { prepareWords(from: seconds) }
+    }
+
+    /// Never while a dictation or a meeting captures.
+    private func prepareWords(from seconds: Double) {
+        guard let words, ready, canPlay() else { return }
+        preparedAt = seconds
+        words.prepare(from: seconds)
+    }
+
+    /// Plays from a line, or from the word at `location` in it; without `plays` only the playhead moves.
+    private func play(line id: String, at location: Int?, plays: Bool) {
+        guard let line = reader.line(id) else { return }
+        click += 1
+        let start = Double(line.startMilliseconds) / 1_000
+        guard let words, let location, canPlay() else { return go(to: start, plays: plays) }
+        if let word = words.wordStart(id: id, location: location) {
+            return go(to: word, plays: plays, isWord: true)
+        }
+        let click = click
+        Task { [weak self] in
+            _ = await words.timeline(for: id)
+            guard let self, self.click == click else { return }
+            let word = words.wordStart(id: id, location: location)
+            go(to: word ?? start, plays: plays, isWord: word != nil)
+        }
+    }
+
+    private func go(to seconds: Double, plays: Bool, isWord: Bool = false) {
+        seek(to: seconds)
+        if plays { play() } else if !isPlaying { armedFromWord = isWord }
+    }
 
     func retry() {
         guard unavailable else { return }
@@ -249,7 +300,8 @@ import Observation
             id: meetingID, availability: loading ? .loading : .ready, duration: duration, isPlaying: isPlaying,
             isEngaged: isEngaged, speedNotch: speed.notch, speedLabels: PlaybackSpeed.allCases.map { $0.label() },
             speedValues: PlaybackSpeed.allCases.map { $0.accessibilityValue() }, version: version,
-            playLabel: "Play meeting", pauseLabel: "Pause meeting", seeks: seeks, meetingTracks: true)
+            playLabel: "Play meeting", pauseLabel: "Pause meeting", armedFromWord: armedFromWord, seeks: seeks,
+            meetingTracks: true)
     }
 
     var actions: TranscriptPlayerActions {
@@ -258,7 +310,11 @@ import Observation
             pause: { [weak self] in self?.pause() },
             seek: { [weak self] in self?.seek(to: $0) },
             setSpeedNotch: { [weak self] in self?.setSpeed(PlaybackSpeed(notch: $0)) },
-            scrubbing: { [weak self] in self?.scrub($0) })
+            scrubbing: { [weak self] in self?.scrub($0) },
+            engage: { [weak self] in
+                guard let self else { return }
+                prepareWords(from: playbackPosition)
+            })
     }
 
     func play() {
@@ -270,7 +326,9 @@ import Observation
         queue.play(source, from: frame, skipping: skipSilences ? silences : MeetingSilences())
         isPlaying = true
         isEngaged = true
+        armedFromWord = false
         syncReader()
+        prepareWords(from: position)
     }
 
     func setSkipSilences(_ enabled: Bool) {
@@ -281,6 +339,10 @@ import Observation
 
     func pause() {
         resumeAfterScrub = false
+        // Also while nothing plays: pointing at the player or a click on a word times words too, and this is all a
+        // dictation that starts tells this player.
+        click += 1
+        words?.cancel()
         guard isPlaying else { return }
         position = playbackPosition
         queue.stop()
@@ -295,6 +357,8 @@ import Observation
         let wasPlaying = isPlaying
         if wasPlaying { pause() }
         position = min(max(seconds, 0), duration)
+        click += 1
+        armedFromWord = false
         seeks += 1
         syncReader()
         if wasPlaying, position < duration { play() }
@@ -351,10 +415,19 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
         }
     }
 
-    func spokenWords(near seconds: Double) -> [String] { [] }
+    func spokenWords(near seconds: Double) -> [String] { words?.spokenWords(near: seconds) ?? [] }
+
+    // A place in the text needs its line, so the rows ask through `reader`.
     func readingHighlight(at seconds: Double) -> ReadingHighlight? { nil }
     func wordStart(at location: Int) -> Double? { nil }
-    func wordStart(from seconds: Double, forward: Bool) -> Double? { nil }
+
+    /// The next or previous word of the line being spoken, and past its ends the next or previous line.
+    func wordStart(from seconds: Double, forward: Bool) -> Double? {
+        if let word = words?.wordStart(from: seconds, forward: forward), forward ? word > seconds : word < seconds {
+            return word
+        }
+        return reader.lineStart(from: seconds, forward: forward)
+    }
 }
 
 #if DEBUG
@@ -363,7 +436,8 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
         /// never played; with one it plays there and stays there. `isScrolledAway` is the page after the person
         /// scrolled.
         static func fixture(
-            _ input: MeetingViewInput, at position: Double? = nil, isScrolledAway: Bool = false
+            _ input: MeetingViewInput, at position: Double? = nil, isScrolledAway: Bool = false,
+            highlight: ((_ lineID: String, _ seconds: Double) -> ReadingHighlight?)? = nil
         ) -> MeetingPlaybackController {
             let playback = MeetingPlaybackController(
                 defaults: UserDefaults(suiteName: "io.github.camkeith.halo.meeting-replay-fixture") ?? .standard)
@@ -374,15 +448,16 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
                     input.shownSegments.filter { ($0.speaker == .me) == (track == .me) },
                     milliseconds: input.durationMilliseconds, phase: index)
             }
-            playback.lines = input.shownSegments.map {
-                .init(id: $0.id, startMilliseconds: $0.startMilliseconds, endMilliseconds: $0.endMilliseconds)
-            }
             if let position {
                 playback.position = position
                 playback.isEngaged = true
                 playback.isPlaying = true
             }
-            playback.giveLines()
+            playback.reader.setLines(
+                input.shownSegments.map {
+                    .init(id: $0.id, startMilliseconds: $0.startMilliseconds, endMilliseconds: $0.endMilliseconds)
+                })
+            if let highlight { playback.reader.highlight = highlight }
             playback.syncReader()
             if isScrolledAway {
                 playback.reader.showsTranscript = true

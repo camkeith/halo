@@ -67,6 +67,47 @@ import Testing
         #expect(views[1].currentRange == nil)
     }
 
+    /// A click on a word plays on from it. While paused it moves only the playhead, and not when a second click follows.
+    @Test func aClickOnAWordGoesToItsLine() throws {
+        let (reader, views) = Self.playing([Self.line("a", 0, 1_000), Self.line("b", 2_000, 3_000)])
+        var plays: [String] = []
+        reader.play = { id, location, play in plays.append("\(id) \(location ?? -1) \(play)") }
+        views[1].clicked(at: 4, clickCount: 1, plain: true)
+        #expect(plays == ["b 4 true"])
+
+        reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 0)
+        var waiting: [DispatchWorkItem] = []
+        views[0].schedule = { _, work in waiting.append(work) }
+        views[0].clicked(at: 1, clickCount: 1, plain: true)
+        #expect(plays.count == 1)
+        waiting.removeLast().perform()
+        #expect(plays.last == "a 1 false")
+        views[0].clicked(at: 1, clickCount: 1, plain: true)
+        views[0].cancelPendingClick()
+        views[0].clicked(at: 1, clickCount: 2, plain: true)
+        for work in waiting { work.perform() }
+        #expect(plays.count == 2)
+
+        // A line that the audio no longer reaches has no words to click.
+        reader.setLines([Self.line("b", 2_000, 3_000)])
+        #expect(!views[0].timed && views[1].timed)
+    }
+
+    @Test func theNextAndPreviousLineStart() {
+        let (reader, _) = Self.playing([
+            Self.line("a", 1_000, 2_000), Self.line("b", 2_000, 4_000), Self.line("c", 2_000, 3_000),
+            Self.line("d", 5_000, 6_000),
+        ])
+        #expect(reader.lineStart(from: 0, forward: true) == 1)
+        #expect(reader.lineStart(from: 1, forward: true) == 2)
+        #expect(reader.lineStart(from: 2, forward: true) == 5)
+        #expect(reader.lineStart(from: 5, forward: true) == nil)
+        #expect(reader.lineStart(from: 6, forward: false) == 5)
+        #expect(reader.lineStart(from: 5, forward: false) == 2)
+        #expect(reader.lineStart(from: 2, forward: false) == 1)
+        #expect(reader.lineStart(from: 1, forward: false) == nil)
+    }
+
     @Test func theEndOfPlaybackAndALostRecordingReturnToRest() {
         let (reader, views) = Self.playing([Self.line("a", 0, 1_000), Self.line("b", 2_000, 3_000)])
         reader.advance(to: 2.5)

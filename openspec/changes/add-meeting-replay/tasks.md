@@ -98,10 +98,11 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
 
 ## 2. Words follow the audio
 
-- [ ] 2.1 `Packages/HaloData/Sources/HaloData/MeetingPlaybackAudio.swift`: add `public func samples(track: MeetingTrack, in range: Range<Int>) async throws -> DecryptedSamples`. Clamp to the meeting, fill one buffer with `read(track:at:count:)` one second at a time, zero each chunk, and zero the buffer before throwing.
+- [x] 2.1 `Packages/HaloData/Sources/HaloData/MeetingPlaybackAudio.swift`: add `public func samples(track: MeetingTrack, in range: Range<Int>) async throws -> DecryptedSamples`. Clamp to the meeting, fill one buffer with `read(track:at:count:)` one second at a time, zero each chunk, and zero the buffer before throwing.
   Verify: a HaloData test next to the existing playback audio tests: a range over a frame edge and a gap equals the same samples from `read`; a redaction during the read throws.
+  Done: `MeetingPlaybackAudioTests`, three ranges on both tracks over frame edges, gaps and the meeting's end, and a redacted line. Passed.
 
-- [ ] 2.2 New `App/Player/MeetingWordTimes.swift`, `@MainActor final class`:
+- [x] 2.2 New `App/Player/MeetingWordTimes.swift`, `@MainActor final class`:
 
   ```swift
   init(transcribe: @escaping @Sendable (DecryptedAudio, DictationLanguage) async -> [TranscriptWord]?)
@@ -117,25 +118,32 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
   `Timed` is a `WordTimeline` and the clip's start in milliseconds. The clip is the segment with 200 ms on each side, clamped to the meeting. Skip segments over 60 s, of a track with `hasTrack` false, or with an earlier failed or unusable result (remember that too, so it is not tried again). One pass at a time. Build `WordTimeline` off the main actor. Call `DecryptedAudio.unload()` after every pass, also on cancel. `use` with another source, or with a segment whose id or words changed, clears everything, and a pass that was running then stores nothing when it ends (compare a generation number). Use the segment's stored text and only the shown segments (task 1.7).
   Log one line per pass: `meeting word times ms= ok=`. Nothing else.
   Verify: new `AppTests/MeetingWordTimesTests.swift` with a fake `transcribe`: times are shifted to the meeting; a half match lights no word; `cancel` starts nothing more; a click goes first; `use(nil, ...)` empties it; samples are zeroed after success, failure and cancel (check `isUnloaded` on the audio the fake received); the same ids with other words clear the times; a pass that ends after `use(nil, ...)` leaves no words in memory.
+  Done: `MeetingWordTimesTests`, 7 cases. Compiled, not yet run (the app tests run on the GitHub Mac).
 
-- [ ] 2.3 `MeetingPlaybackController`: take an optional `MeetingWordTimes` in `init`. `present` calls `use` with the record's language (English when the record has none, the rule `MeetingPageModel.makeInput` already uses). `play`, `seek` while playing and crossing into a new line call `prepare`, only when `canPlay()`. `pause` and `clear` call `cancel`, and `clear` also `use(nil, ...)`. In `pause`, cancel **before** its `guard isPlaying`: pointing at the bar or clicking a word starts a pass while nothing plays, and a dictation that starts then reaches this player only through `pause()`. `seek` pauses and plays inside itself; it prepares again after. `reader.highlight` goes to `highlight`. `onReady` advances the reader at the present position. Replace the four stubs at the end of the file: `readingHighlight` and `wordStart(at:)` stay nil for a meeting, because a location needs a line; `spokenWords(near:)` returns up to six words of the timed line at that time; `wordStart(from:forward:)` moves by word when the line is timed.
+- [x] 2.3 `MeetingPlaybackController`: take an optional `MeetingWordTimes` in `init`. `present` calls `use` with the record's language (English when the record has none, the rule `MeetingPageModel.makeInput` already uses). `play`, `seek` while playing and crossing into a new line call `prepare`, only when `canPlay()`. `pause` and `clear` call `cancel`, and `clear` also `use(nil, ...)`. In `pause`, cancel **before** its `guard isPlaying`: pointing at the bar or clicking a word starts a pass while nothing plays, and a dictation that starts then reaches this player only through `pause()`. `seek` pauses and plays inside itself; it prepares again after. `reader.highlight` goes to `highlight`. `onReady` advances the reader at the present position. Replace the four stubs at the end of the file: `readingHighlight` and `wordStart(at:)` stay nil for a meeting, because a location needs a line; `spokenWords(near:)` returns up to six words of the timed line at that time; `wordStart(from:forward:)` moves by word when the line is timed.
   Verify: `MeetingReplayTests`: pausing for a dictation starts no pass until Play; with nothing playing, a pass started by hovering is cancelled by `pause()` (this fails if the cancel sits after the guard).
+  Done: `noWordIsTimedWhileADictationCaptures`, `theLineBeingSpokenDarkensWordByWordOnceItHasTimes`, `redactionAndALeftPageDropTheTimes`. Compiled, not yet run. Words ahead are asked for once a second instead of on each new line (design.md, As built, slice 2).
 
-- [ ] 2.4 Word clicks. In `MeetingRowText`, set `timed = true`, `isPlaying` and `engaged` from the reader, and `wordAction = { location, plays in reader.play(id, location, plays) }`. In the controller: with a known time, seek there at once. Without one, ask `timeline(for:)`, then seek, or use the line's start when it returns nil. Keep a serial so only the last click acts, and drop it on pause, seek or page change. While the time is being worked out nothing is shown for 300 ms, as with other loads.
+- [x] 2.4 Word clicks. In `MeetingRowText`, set `timed = true`, `isPlaying` and `engaged` from the reader, and `wordAction = { location, plays in reader.play(id, location, plays) }`. In the controller: with a known time, seek there at once. Without one, ask `timeline(for:)`, then seek, or use the line's start when it returns nil. Keep a serial so only the last click acts, and drop it on pause, seek or page change. While the time is being worked out nothing is shown for 300 ms, as with other loads.
   `armedFromWord` in `state` is true after a click that only moved the playhead, until Play or another seek, so the Play tooltip says where it will start.
   Verify: `MeetingReplayTests`: click while playing, click while paused, double-click selects and does not seek, two fast clicks, an untimed line goes to its start.
+  Done: `aClickOnAWordGoesToItsLine` in `MeetingReplayReaderTests` (playing, paused, double-click) passed; `aClickOnAWordPlaysOnFromItAndWhilePausedMovesOnlyThePlayhead` and `theLastClickWinsAndPauseDropsIt` in `MeetingReplayTests` compiled, not yet run.
 
-- [ ] 2.5 `App/AppDelegate.swift` (near `MeetingPlaybackController()`): create `MeetingWordTimes` with a closure over the existing `retry` actor's `wordTimes(audio:language:)`. Do not create a second `DictationRetry`: its queue keeps Retry and these passes one at a time.
+- [x] 2.5 `App/AppDelegate.swift` (near `MeetingPlaybackController()`): create `MeetingWordTimes` with a closure over the existing `retry` actor's `wordTimes(audio:language:)`. Do not create a second `DictationRetry`: its queue keeps Retry and these passes one at a time.
   Verify: `make test`; with the app launched in Debug, playing a meeting writes `meeting word times` lines and no words.
+  Wired and built. Not yet seen in the running app.
 
-- [ ] 2.6 Pointing at the contour calls `actions.engage` (the Play button does not, and needs no change). Wire it to `prepare(from: playbackPosition)` only when `canPlay()`, so the first line is often ready on Play.
+- [x] 2.6 Pointing at the contour calls `actions.engage` (the Play button does not, and needs no change). Wire it to `prepare(from: playbackPosition)` only when `canPlay()`, so the first line is often ready on Play.
   Verify: `MeetingReplayTests`: `engage` starts a pass for the line at the playhead, and none while `canPlay()` is false.
+  Done: in `noWordIsTimedWhileADictationCaptures`. Compiled, not yet run.
 
 - [ ] 2.7 Snapshots: `meeting-replay-words` (a line half spoken with the current word on its fill, one Me and one Others line), `meeting-replay-words-contrast` (Increase Contrast underline through `PlayerMotion.contrastOverride`), `meeting-replay-words-cited` (the same on a cited line's gold wash).
   Verify: PNGs read in light and dark; the fill is neutral.
+  The three entries are registered (774 entries, 1548 PNGs). Not yet rendered or read.
 
-- [ ] 2.8 Docs: `README.md` and `CLAUDE.md` bullets, `Packages/HaloData/CLAUDE.md` (the new read). Read the "Meetings" part of `docs/legal/privacy.md` and confirm it stays true: times are in memory only, made by the speech service on the Mac. Change it only if a sentence became false.
+- [x] 2.8 Docs: `README.md` and `CLAUDE.md` bullets, `Packages/HaloData/CLAUDE.md` (the new read). Read the "Meetings" part of `docs/legal/privacy.md` and confirm it stays true: times are in memory only, made by the speech service on the Mac. Change it only if a sentence became false.
   Verify: `make docs-check`.
+  Done: `make docs-check` passes. The README has no line about replay, so none changed. The Meetings part of the privacy policy stays true: word times are made on the Mac and not stored.
 
 - [ ] 2.9 Real app (a person, about 15 minutes), on two real calls, one with headphones and one on speakers. Note for each, at 1x and 3x: do words darken with the voice; roughly how many of your own lines light as a whole on speakers; does a clicked word play that word. Dictate while a meeting plays: the meeting pauses and the dictation is as fast as usual.
 

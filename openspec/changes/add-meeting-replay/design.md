@@ -164,6 +164,16 @@ After the first audit (2026-12-20):
 
 Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel event, its `contentInsets` include the player below it, and VoiceOver reads a row as one element with Play from Here and does not see the text view in it. All three are tests. A trackpad and a scroller drag are for task 1.12.
 
+## As built, slice 2 (2026-12-20)
+
+- **Words ahead are asked for once for each second of audio**, not when a new line starts. Both find the same lines, and this needs no signal from the reader. It also finds a line that comes within 20 seconds while a long one is still being spoken. The search starts 60 seconds before the playhead, the longest line that is timed, so its cost does not grow with the meeting (`askingAheadInALongCallCostsTheSame`).
+- **A pass waits for the one before it to end, also a cancelled one**, so two clips are never in memory at once.
+- **Nothing shows while a clicked word's time is worked out**, also after 300 ms. A clip is at most a minute and goes first; the click acts when the time is there, or at the line's start when there is none.
+- **Option and an arrow key on the contour** move by word in a timed line, and by line past its ends and everywhere else. The plan gave a line without times no step at all.
+- **While a dictation or a meeting captures**, a click on a word without a known time moves the playhead to its line, because no pass may start.
+- **The Play tooltip** says it plays from the word you clicked only after a click that moved to a word. After one that went to a line's start it stays "Play (Space)".
+- **A line that failed is not tried again** until the page opens again or the transcript changes, as planned. This includes a pass the speech service could not run, for example while its model loads.
+
 ## Review
 
 Independent review on 2026-12-19, against `next-base` at 3b5e97e42. Nothing was built or run. The named files, types and stubs hold: the four meeting stubs, `ReadingTextView`, `DictationRetry.wordTimes`, `WordTimeline`, the chapter bands meetings do not use yet, the `heading` column, and the `v39` triggers that clear journaled values are all there as described. The scope stays: chapters from topics, the no-model fallback and Rename are all in the owner's chapter rule of 2026-12-13.
