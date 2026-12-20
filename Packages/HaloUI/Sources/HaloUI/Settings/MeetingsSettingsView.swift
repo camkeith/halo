@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// Settings › Meetings (add-meeting-capture D17, DESIGN.md Settings "Meetings"): the record shortcut, the three
@@ -34,6 +35,8 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public var askWhenCallStarts: Bool
     public var autoStopSilence: Bool
     public var consentReminder: Bool
+    /// Tell speakers apart in new meetings (add-meeting-speakers D11).
+    public var separateSpeakers: Bool
     public var summarizes: Bool
     /// What the summaries switch needs, when this Mac writes none now.
     public var summaryNote: String?
@@ -44,7 +47,8 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public var models: [MeetingModelRow]
 
     public init(
-        askWhenCallStarts: Bool, autoStopSilence: Bool, consentReminder: Bool, summarizes: Bool = true,
+        askWhenCallStarts: Bool, autoStopSilence: Bool, consentReminder: Bool, separateSpeakers: Bool = true,
+        summarizes: Bool = true,
         summaryNote: String? = nil,
         template: String = "general", templates: [MeetingSummaryViewState.Template] = [], meetingAudio: Permission,
         calendar: Permission, models: [MeetingModelRow]
@@ -56,6 +60,7 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
         self.askWhenCallStarts = askWhenCallStarts
         self.autoStopSilence = autoStopSilence
         self.consentReminder = consentReminder
+        self.separateSpeakers = separateSpeakers
         self.meetingAudio = meetingAudio
         self.calendar = calendar
         self.models = models
@@ -69,6 +74,12 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public static let silenceTitle = "Stop after 15 minutes without speech"
     public static let silenceNeedsModel = "Needs the voice detector (1 MB)."
     public static let reminderTitle = "Remind me to tell people I'm recording"
+    public static let speakersTitle = "Tell speakers apart"
+    public static let speakersFooter =
+        "In new meetings, Halo compares the voices on this Mac and keeps nothing it compared."
+    public static let speakersNeedsModel = "Needs the speaker model (22 MB)."
+    /// The speaker model's id in the ledger.
+    public static let speakerModelID = ModelRegistry.speakerSeparation.id
     public static let summariesTitle = "Summaries"
     public static let summarizesTitle = "Summarize meetings when they end"
     public static let summarizesFooter =
@@ -90,12 +101,20 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
 
     /// The footnote as VoiceOver and the spec read it: "Needs the voice detector (1 MB). Download".
     public var silenceFootnoteLine: String? { silenceFootnote.map { "\($0) \(MeetingModelRow.download)" } }
+
+    /// While the speaker model is missing, the speakers switch says what it waits for.
+    public var speakersFootnote: String? {
+        models.first { $0.id == Self.speakerModelID }.flatMap { $0.isReady ? nil : Self.speakersNeedsModel }
+    }
+
+    public var speakersFootnoteLine: String? { speakersFootnote.map { "\($0) \(MeetingModelRow.download)" } }
 }
 
 public struct MeetingsSettingsActions: Sendable {
     public var setAskWhenCallStarts: @MainActor @Sendable (Bool) -> Void
     public var setAutoStopSilence: @MainActor @Sendable (Bool) -> Void
     public var setConsentReminder: @MainActor @Sendable (Bool) -> Void
+    public var setSeparateSpeakers: @MainActor @Sendable (Bool) -> Void
     public var setSummarizes: @MainActor @Sendable (Bool) -> Void
     public var setTemplate: @MainActor @Sendable (String) -> Void
     public var meetingAudio: @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void
@@ -107,6 +126,7 @@ public struct MeetingsSettingsActions: Sendable {
         setAskWhenCallStarts: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setAutoStopSilence: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setConsentReminder: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setSeparateSpeakers: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setSummarizes: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setTemplate: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         meetingAudio: @escaping @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void = { _ in },
@@ -117,6 +137,7 @@ public struct MeetingsSettingsActions: Sendable {
         self.setAskWhenCallStarts = setAskWhenCallStarts
         self.setAutoStopSilence = setAutoStopSilence
         self.setConsentReminder = setConsentReminder
+        self.setSeparateSpeakers = setSeparateSpeakers
         self.setSummarizes = setSummarizes
         self.setTemplate = setTemplate
         self.meetingAudio = meetingAudio
@@ -161,6 +182,18 @@ public struct MeetingsSettingsView: View {
                     .accessibilityHint(MeetingModelRow.source)
                 }
                 Toggle(S.reminderTitle, isOn: binding(state.consentReminder, actions.setConsentReminder))
+                Toggle(isOn: binding(state.separateSpeakers, actions.setSeparateSpeakers)) {
+                    Text(S.speakersTitle)
+                    Text(S.speakersFooter).foregroundStyle(HaloTokens.Color.ink2.color)
+                }
+                if let footnote = state.speakersFootnote {
+                    SettingsActionLine(text: footnote, title: MeetingModelRow.download) {
+                        actions.download(S.speakerModelID)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(state.speakersFootnoteLine ?? MeetingModelRow.download)
+                    .accessibilityHint(MeetingModelRow.source)
+                }
             } header: {
                 Text(S.recordingTitle)
             }

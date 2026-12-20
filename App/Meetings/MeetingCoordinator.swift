@@ -579,7 +579,9 @@ enum MeetingStartSource: Sendable, Equatable {
         live.calendarEnd = link?.end
         HaloLog.app.notice("meeting others=\((captured ?? .unknown).rawValue, privacy: .public)")
         if let free, free < Self.warnBelowBytes { notify(.diskLow(freeBytes: free)) }
-        if !firstUse, dependencies.settings.consentReminder { notify(.consentReminder) }
+        if !firstUse, dependencies.settings.consentReminder {
+            notify(.consentReminder(tellsSpeakersApart: comparesVoices))
+        }
         if !inPerson, !dependencies.settings.presentingHintShown {
             dependencies.settings.presentingHintShown = true
             notify(.presentingHint(chord: dependencies.presentingChord()))
@@ -848,7 +850,7 @@ enum MeetingStartSource: Sendable, Equatable {
     /// notice as a toast, which the notice center announces once. `perform` runs the toast's buttons; by default the
     /// ones that need no meeting (Open Settings, Copy Message). Internal so tests can route every notice.
     func notify(_ notice: MeetingNotice, perform: (@MainActor (MeetingNoticeAction) -> Bool)? = nil) {
-        let perform = perform ?? { [weak self] action in self?.standardAction(action) ?? false }
+        let perform = perform ?? { [weak self] action in self?.standardAction(action, for: notice) ?? false }
         guard let toast = MeetingToasts.toast(for: notice, perform: perform) else {
             onNotice?(notice)
             dependencies.announcer.announce(notice)
@@ -857,13 +859,15 @@ enum MeetingStartSource: Sendable, Equatable {
         _ = onToast?(notice, toast)
     }
 
-    private func standardAction(_ action: MeetingNoticeAction) -> Bool {
+    private func standardAction(_ action: MeetingNoticeAction, for notice: MeetingNotice) -> Bool {
         switch action {
         case .openSettings:
             onOpenSettings?()
             return true
         case .copyMessage:
-            guard dependencies.pasteboard.copyPlain(MeetingNotice.consentMessage) else { return false }
+            let speakers = if case .consentReminder(true) = notice { true } else { false }
+            let message = MeetingNotice.consentMessage(tellsSpeakersApart: speakers)
+            guard dependencies.pasteboard.copyPlain(message) else { return false }
             dependencies.announcer.announceCopied()
             return true
         case .record, .notNow, .resume, .delete, .open:
