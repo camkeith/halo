@@ -1,10 +1,68 @@
 import Foundation
 import HaloCore
 
+/// The exact library item a local Graph is opened from.
+public enum GraphFocus: Hashable, Sendable {
+    case note(String)
+    case meeting(String)
+    case person(String)
+    case company(String)
+
+    public var origin: LibraryRoute {
+        switch self {
+        case .note(let id): .item(.note, id)
+        case .meeting(let id): .item(.meeting, id)
+        case .person(let id), .company(let id): .graphIdentity(id)
+        }
+    }
+}
+
+/// One navigation push keeps its identity when Graph replaces its protected view.
+public struct LocalGraphRoute: Hashable, Sendable {
+    public let id = UUID()
+    public let focus: GraphFocus
+    public let time: GraphTimeFilter
+    /// A local route opened under the window’s During Lens follows its later changes.
+    public let followsLens: Bool
+
+    public init(focus: GraphFocus, time: GraphTimeFilter, followsLens: Bool = false) {
+        self.focus = focus
+        self.time = time
+        self.followsLens = followsLens
+    }
+
+    public func isCurrent(in path: some BidirectionalCollection<LibraryRoute>) -> Bool {
+        path.suffix(2).elementsEqual([focus.origin, .localGraph(self)])
+    }
+}
+
+public struct LocalGraphCitation: Hashable, Sendable {
+    public let route: LocalGraphRoute
+    public let depth: Int
+    public let evidenceID: String
+    public let scope: GraphEvidenceScope
+    public let time: GraphTimeFilter
+
+    public init(
+        route: LocalGraphRoute, depth: Int, evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter
+    ) {
+        self.route = route
+        self.depth = depth
+        self.evidenceID = evidenceID
+        self.scope = scope
+        self.time = time
+    }
+}
+
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
     case askChatList
+    case localGraph(LocalGraphRoute)
+    case localGraphCitation(LocalGraphCitation)
+    case graphIdentity(String)
+    case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
+    case askCitation(replyID: String, number: Int)
 }
 
 /// What the App may supply a view for (D3): an item, or a section's collection root. HaloUI never imports another
@@ -12,6 +70,11 @@ public enum LibraryRoute: Hashable, Sendable {
 public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
+    case localGraph(LocalGraphRoute)
+    case localGraphCitation(LocalGraphCitation)
+    case graphIdentity(String)
+    case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
+    case askCitation(replyID: String, number: Int)
 }
 
 /// A sidebar row: a section, one folder, or one tag path.
@@ -84,17 +147,58 @@ public struct HomeHeader: Equatable, Sendable {
     }
 }
 
+public enum LibraryTrashTarget: Hashable, Sendable {
+    case item(ItemKind)
+    case person(revision: String)
+    case company(revision: String)
+
+    public var itemKind: ItemKind? {
+        if case .item(let kind) = self { return kind }
+        return nil
+    }
+
+    public var ownerRevision: String? {
+        switch self {
+        case .item: nil
+        case .person(let revision), .company(let revision): revision
+        }
+    }
+
+    public var usesPutBack: Bool { itemKind?.usesPutBack ?? true }
+
+    public var title: String {
+        switch self {
+        case .item(let kind): kind.title
+        case .person: "Person"
+        case .company: "Company"
+        }
+    }
+
+    public func rowID(_ id: String) -> String {
+        switch self {
+        case .item(let kind): LibraryWindowState.rowID(kind, id)
+        case .person(let revision): "graph:person:\(revision.utf8.count):\(revision):\(id)"
+        case .company(let revision): "graph:company:\(revision.utf8.count):\(revision):\(id)"
+        }
+    }
+}
+
 /// A trashed item as the Trash view lists it (mirrors `HaloData.TrashRow`).
 public struct LibraryTrashItem: Equatable, Sendable {
     public var id: String
-    public var kind: ItemKind
+    public var target: LibraryTrashTarget
+    public var kind: ItemKind? { target.itemKind }
     public var title: String
     public var trashedAt: Date
     public var eraseAt: Date
 
     public init(id: String, title: String, trashedAt: Date, eraseAt: Date, kind: ItemKind = .note) {
+        self.init(id: id, title: title, trashedAt: trashedAt, eraseAt: eraseAt, target: .item(kind))
+    }
+
+    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, target: LibraryTrashTarget) {
         self.id = id
-        self.kind = kind
+        self.target = target
         self.title = title
         self.trashedAt = trashedAt
         self.eraseAt = eraseAt
@@ -112,15 +216,44 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
     public var id: Self { self }
 }
 
+/// The notice after a Move to Trash (add-trash-everywhere D7): "Moved to Trash" with Undo at the bottom of the
+/// detail column for 8 seconds. `serial` tells one notice from the next with the same words, so a new delete
+/// restarts the timer.
+public struct LibraryUndoNotice: Equatable, Sendable {
+    public static let duration: TimeInterval = 8
+    public static let spoken = "Moved to Trash. Command-Z undoes it."
+
+    public let text: String
+    public let serial: Int
+
+    public init(text: String, serial: Int) {
+        self.text = text
+        self.serial = serial
+    }
+
+    /// "Moved to Trash" for one item, "Moved 3 dictations to Trash" or "Moved 4 items to Trash" for more.
+    public static func movedToTrash(_ kinds: [ItemKind], serial: Int) -> LibraryUndoNotice {
+        guard kinds.count > 1 else { return LibraryUndoNotice(text: "Moved to Trash", serial: serial) }
+        let count = Set(kinds).count == 1 ? kinds[0].count(kinds.count) : "\(kinds.count) items"
+        return LibraryUndoNotice(text: "Moved \(count) to Trash", serial: serial)
+    }
+}
+
 /// A confirmation on the main window (D6, D13).
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
     case deleteNow(id: String, kind: ItemKind = .note)
+    case deleteGraphIdentityNow(rowID: String)
     case emptyTrash
     /// Delete Immediately…: the open chat, without Trash.
     case deleteChat(id: String, title: String)
+    /// Delete Immediately… on library rows (kind-prefixed ids), wherever they are (add-trash-everywhere D5).
+    case deleteImmediately(rowIDs: [String])
     public var id: Self { self }
+
+    /// Confirmations ask first. This build's alerts are all confirmations.
+    public var isNotice: Bool { false }
 }
 
 /// The words and buttons of a `LibraryAlert`. Undoable changes are not destructive-styled; Delete Now and Empty
@@ -194,6 +327,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var trash: [LibraryTrashItem]
     /// Number of Ask chats writing or waiting, supplied by the Ask owner.
     public var askWorkingCount = 0
+    /// Names in notes and meetings that could mean two people and wait in the Inbox, supplied by its owner.
+    public var inboxCount = 0
     public var load: LibraryLoadState
     /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
     public var outOfSpace = false
@@ -235,6 +370,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var footer: LibraryFooter
     /// The key available for instruction, if VoiceOver does not reserve the configured chord.
     public var dictationKeyName: String?
+    /// Home offers to teach Halo the person's words until they close it or do it (add-word-calibration D15).
+    public var offersWordCalibration = false
     /// Dictation text by id (cleaned, else raw) for the read-only item view.
     public var texts: [String: String]
     /// Row ids whose time glyph shows the copied checkmark right now.
@@ -247,6 +384,25 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var quickAskHint: String?
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
+    /// The Undo notice after a Move to Trash, or nil (add-trash-everywhere D7).
+    public var trashNotice: LibraryUndoNotice? = nil
+
+    /// The sidebar's Trash row: while Trash holds something, or while Trash itself is open so emptying it still
+    /// shows "Trash is empty" until you leave (add-trash-everywhere D6).
+    public var showsTrash: Bool {
+        guard registry.shipped.contains(.trash) else { return false }
+        if case .section(.trash) = destination { return true }
+        return !trash.isEmpty
+    }
+
+    /// Selected notes and dictations in the library, as kind-prefixed row ids. Empty in Trash.
+    public var selectedDeletableRowIDs: [String] {
+        guard destination != .section(.trash) else { return [] }
+        return orderedSelection.compactMap { route in
+            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation else { return nil }
+            return Self.rowID(kind, id)
+        }
+    }
     public var calendar: Calendar { didSet { refreshTimelineRail() } }
     /// A fixed instant for fixtures and tests; nil is the clock.
     public var fixedNow: Date? { didSet { refreshTimelineRail() } }
@@ -453,12 +609,27 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
-        if case .item(let kind, _) = route, ownedSections.contains(kind.section),
-            destination != .section(kind.section)
+        if case .graphIdentity = route, !ownedSections.contains(.people) { return }
+        if case .localGraph(let local) = route,
+            !ownedSections.contains(.graph) || path.last != local.focus.origin
         {
+            return
+        }
+        if case .localGraphCitation(let citation) = route,
+            !ownedSections.contains(.graph) || !citation.route.isCurrent(in: path)
+        {
+            return
+        }
+        let ownerSection: LibrarySection? =
+            switch route {
+            case .item(let kind, _): kind.section
+            case .graphIdentity: .people
+            case .askChatList, .askCitation, .graphCitation, .localGraph, .localGraphCitation: nil
+            }
+        if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {
             // The rail position the view recorded before opening survives the section change (D2).
             let top = timelineTopID
-            select(.section(kind.section))
+            select(.section(ownerSection))
             timelineTopID = top
         }
         path.append(route)
@@ -659,21 +830,49 @@ public struct LibraryWindowState: Equatable, Sendable {
             .map {
                 TrashRowState(
                     id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt, now: now,
-                    calendar: calendar, kind: $0.kind)
+                    calendar: calendar, target: $0.target)
             }
     }
 
-    /// Empty Trash erases every trashed note and chat (add-ask D58), so it is offered whenever Trash holds anything.
+    func canConfirm(_ captured: LibraryAlert) -> Bool {
+        switch captured {
+        case .deleteGraphIdentityNow(let rowID): alert == captured && graphTrashItem(rowID: rowID) != nil
+        case .emptyTrash: alert == captured && allowsEmptyTrash
+        default: true
+        }
+    }
+
+    func graphTrashItem(rowID: String) -> LibraryTrashItem? {
+        trash.first { $0.target.ownerRevision != nil && $0.target.rowID($0.id) == rowID }
+    }
+
+    /// Empty Trash is offered whenever Trash holds anything.
     public var allowsEmptyTrash: Bool { !trash.isEmpty }
 
     /// Trash counted by kind in sidebar order: "3 chats", "1 note and 2 chats", "2 chats, 1 note and 4 dictations".
     var trashCount: String {
-        let parts = ItemKind.allCases.compactMap { kind -> String? in
+        let parts = Self.trashCounts(trash)
+        guard let last = parts.last else { return "0 items" }
+        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    private static func trashCounts(_ trash: [LibraryTrashItem]) -> [String] {
+        var parts = ItemKind.allCases.compactMap { kind -> String? in
             let count = trash.filter { $0.kind == kind }.count
             return count > 0 ? kind.count(count) : nil
         }
-        guard let last = parts.last else { return "0 items" }
-        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        var people = 0
+        var companies = 0
+        for row in trash {
+            switch row.target {
+            case .item: continue
+            case .person: people += 1
+            case .company: companies += 1
+            }
+        }
+        if people > 0 { parts.append(people == 1 ? "1 person" : "\(people) people") }
+        if companies > 0 { parts.append(companies == 1 ? "1 company" : "\(companies) companies") }
+        return parts
     }
 
     func restorableTrashRows(in selection: Set<String>) -> [TrashRowState] {
@@ -693,9 +892,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"), or while a query is
-    /// active how many matches it found ("2 results"). Nothing while the library loads, cannot be read, or the query
-    /// waits for its first answer, when there is no count to give, and nothing over an empty collection, whose
-    /// heading already says so. An owner's root counts the rows the owner reports, inside the Lens range.
+    /// active how many matches it found ("2 results", "2 results, 3 similar", "No matches, 3 similar"; short enough for
+    /// the narrowest window). Nothing while the library loads, cannot be read, or the query waits for its first answer,
+    /// when there is no count to give, and nothing over an empty collection, whose heading already says so. An owner's
+    /// root counts the rows the owner reports, inside the Lens range.
     public var subtitle: String {
         // An owner that counts its own period (Calendar: "14 events this week") reports the whole line.
         if path.isEmpty, !isSearching, ownedSections.contains(section), let text = ownerSubtitles[section] {
@@ -705,8 +905,12 @@ public struct LibraryWindowState: Equatable, Sendable {
         guard load == .ready else { return "" }
         if isSearching {
             guard let search else { return "" }
-            let count = search.total.formatted(.number.locale(calendar.locale ?? .current))
-            return search.total == 1 ? "1 result" : "\(count) results"
+            let locale = calendar.locale ?? .current
+            let count = search.total.formatted(.number.locale(locale))
+            let results = search.total == 1 ? "1 result" : "\(count) results"
+            guard !search.similar.isEmpty else { return results }
+            let similar = "\(search.similar.count.formatted(.number.locale(locale))) similar"
+            return search.total == 0 ? "No matches, \(similar)" : "\(results), \(similar)"
         }
         let kinds = currentKinds
         let count: Int
@@ -721,9 +925,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         }
         guard count > 0 else { return "" }
         if case .section(.trash) = destination {
-            let kinds = Set(trash.map(\.kind))
-            if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
-            return "\(count) \(count == 1 ? "item" : "items")"
+            return Self.trashCount(trash)
         }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
@@ -779,8 +981,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// "3 notes", "1 meeting", or "4 items" when Trash holds both kinds.
     static func trashCount(_ trash: [LibraryTrashItem]) -> String {
-        let kinds = Set(trash.map(\.kind))
-        if kinds.count == 1, let kind = kinds.first { return kind.count(trash.count) }
+        let parts = trashCounts(trash)
+        if parts.count == 1, let part = parts.first { return part }
         return "\(trash.count) \(trash.count == 1 ? "item" : "items")"
     }
 
@@ -813,9 +1015,11 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var visibleRowIDs: [String] {
         if isSearching {
             guard let search else { return [] }
-            return mode == .timeline
+            let found =
+                mode == .timeline
                 ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
                 : search.groups.flatMap { $0.rows.map(\.id) }
+            return found + search.similar.map(\.id)
         }
         switch mode {
         case .list: return listRows.map(\.id)
@@ -905,14 +1109,20 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
                 confirm: "Remove", isDestructive: false)
+        case .deleteGraphIdentityNow(let rowID):
+            let noun = graphTrashItem(rowID: rowID)?.target.title.lowercased() ?? "item"
+            return LibraryAlertCopy(
+                title: "Delete this \(noun) now?",
+                message: "This can't be undone.", confirm: "Delete Now", isDestructive: true)
         case .deleteNow(let id, let kind):
             let title = trash.first { $0.id == id && $0.kind == kind }?.title ?? ""
+            let heading = kind == .dictation ? "Delete this dictation now?" : "Delete '\(title)' now?"
             let message =
                 kind == .chat
                 ? "This deletes the chat, its messages, replies and unshared attachments. This can't be undone."
                 : "This can't be undone."
             return LibraryAlertCopy(
-                title: "Delete '\(title)' now?", message: message, confirm: "Delete Now",
+                title: heading, message: message, confirm: "Delete Now",
                 isDestructive: true)
         case .emptyTrash:
             let chats = trash.filter { $0.kind == .chat }.count
@@ -931,6 +1141,39 @@ public struct LibraryWindowState: Equatable, Sendable {
                 message: "All messages, versions, replies, and attachments in this chat will be removed. "
                     + "This cannot be undone.",
                 confirm: "Delete Immediately", isDestructive: true)
+        case .deleteImmediately(let rowIDs):
+            return Self.deleteImmediatelyCopy(rowIDs: rowIDs, snapshot: snapshot)
         }
+    }
+
+    /// Delete Immediately… (add-trash-everywhere D5): it never goes to Trash, so the words say what is erased.
+    static func deleteImmediatelyCopy(rowIDs: [String], snapshot: LibrarySnapshot) -> LibraryAlertCopy {
+        let routes = rowIDs.compactMap(route(rowID:))
+        let kinds = routes.map { route -> ItemKind in
+            if case .item(let kind, _) = route { return kind }
+            return .note
+        }
+        let title: String
+        let message: String
+        if !kinds.isEmpty, kinds.allSatisfy({ $0 == .dictation }) {
+            title =
+                kinds.count == 1
+                ? "Delete this dictation immediately?" : "Delete \(kinds.count) dictations immediately?"
+            message =
+                kinds.count == 1
+                ? "Its text, its audio and its search entries are erased from this Mac now. This can't be undone."
+                : "Their text, their audio and their search entries are erased from this Mac now. This can't be undone."
+        } else if kinds.count == 1, case .item(.note, let id) = routes[0] {
+            let name = snapshot.notes.first { $0.id == id }?.title ?? "Note"
+            title = "Delete '\(name)' immediately?"
+            message = "The note and its history are erased from this Mac now. This can't be undone."
+        } else if kinds.allSatisfy({ $0 == .note }) {
+            title = "Delete \(kinds.count) notes immediately?"
+            message = "The notes and their history are erased from this Mac now. This can't be undone."
+        } else {
+            title = "Delete \(kinds.count) items immediately?"
+            message = "They are erased from this Mac now, with their audio and history. This can't be undone."
+        }
+        return LibraryAlertCopy(title: title, message: message, confirm: "Delete Immediately", isDestructive: true)
     }
 }

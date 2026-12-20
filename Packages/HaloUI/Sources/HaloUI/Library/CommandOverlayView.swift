@@ -26,16 +26,19 @@ public struct CommandOverlay: View {
                 Image(systemName: model.mode == .palette ? "command" : "magnifyingglass")
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .accessibilityHidden(true)
-                TextField(model.prompt, text: Binding(get: { model.text }, set: { model.setText($0) }))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15))
-                    .foregroundStyle(HaloTokens.Color.ink.color)
-                    .focused($fieldFocused)
-                    .accessibilityLabel(model.mode == .palette ? "Command palette" : "Open quickly")
-                    .onKeyPress(.upArrow) { send(.up) }
-                    .onKeyPress(.downArrow) { send(.down) }
-                    .onKeyPress(.return) { send(.returnKey) }
-                    .onKeyPress(.escape) { send(.escape) }
+                TextField(
+                    model.prompt, text: Binding(get: { model.text }, set: { model.setText($0) }),
+                    prompt: Text(model.prompt).foregroundStyle(HaloTokens.Color.ink3.color)
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .focused($fieldFocused)
+                .accessibilityLabel(model.mode == .palette ? "Command palette" : "Open quickly")
+                .onKeyPress(.upArrow) { send(.up) }
+                .onKeyPress(.downArrow) { send(.down) }
+                .onKeyPress(.return) { send(.returnKey) }
+                .onKeyPress(.escape) { send(.escape) }
             }
             .padding(.horizontal, HaloTokens.Spacing.lg)
             .padding(.vertical, HaloTokens.Spacing.md)

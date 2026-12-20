@@ -37,18 +37,13 @@ extension LocalStore {
         guard data.count <= Self.attachmentByteLimit else { throw StoreError.attachmentTooLarge }
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
+            try await self.requireNotesWriteAccess()
             let id = Self.newID()
             var keyData = try randomBytes(32)
             defer { keyData.resetBytes(in: 0..<keyData.count) }
-            let sealed: Data
-            do {
-                let box = try AES.GCM.seal(
-                    data, using: SymmetricKey(data: keyData), authenticating: Self.attachmentAAD(id))
-                guard let combined = box.combined else { throw StoreError.fileSystem }
-                sealed = combined
-            } catch {
-                throw StoreError.fileSystem
-            }
+            let sealed = try Self.sealAttachment(data, id: id, key: keyData)
+            let lease = try await self.attachmentPublicationLease()
+            defer { AskAttachmentCleanup.release(lease) }
             let staging = try self.fileURL("Staging/\(id).haloattach")
             try self.ensureAttachmentsDirectory()
             try self.writePrivate(sealed, to: staging)
@@ -67,7 +62,7 @@ extension LocalStore {
             let key = keyData
             let count = data.count
             do {
-                let stored = try await self.write { db -> String in
+                let stored = try await self.writeNote { db -> String in
                     guard
                         try Bool.fetchOne(
                             db, sql: "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?)", arguments: [noteID]) == true
@@ -121,9 +116,7 @@ extension LocalStore {
                 throw StoreError.fileSystem
             }
             do {
-                let box = try AES.GCM.SealedBox(combined: sealed)
-                let data = try AES.GCM.open(
-                    box, using: SymmetricKey(data: row.key), authenticating: Self.attachmentAAD(row.id))
+                let data = try Self.openAttachment(sealed, id: row.id, key: row.key)
                 return AttachmentContent(name: row.name, contentType: row.type, data: data)
             } catch {
                 throw StoreError.fileSystem
@@ -136,6 +129,12 @@ extension LocalStore {
         let key = TitleKey.make(name)
         try await exclusive {
             try await self.write { db in
+                if let id = try String.fetchOne(
+                    db, sql: "SELECT id FROM attachment WHERE note_id = ? AND name_key = ?", arguments: [noteID, key]),
+                    try NoteGraph.hasSidecar(db, id: id)
+                {
+                    return
+                }
                 try db.execute(
                     sql: """
                         DELETE FROM attachment WHERE note_id = ? AND name_key = ?
@@ -147,14 +146,23 @@ extension LocalStore {
         }
     }
 
-    /// Unlinks every note attachment file under `Attachments/` that no row names, after a full TRUNCATE checkpoint so
+    /// Unlinks every note or source asset file under `Attachments/` that no row names, after a full TRUNCATE checkpoint so
     /// a deleted row's key is not left in a freed page or the WAL. Does nothing, and checkpoints nothing, when none is
-    /// left. Only a note attachment's own name (a lowercase UUID with no extension) is a candidate: Ask's chat files
+    /// left. Only a lowercase UUID with no extension is a candidate. Ask's chat files
     /// (`<id>.haloatt`) share the folder and are swept only by `sweepAttachments()`, so this never deletes them.
-    func sweepAttachmentFiles() async throws {
+    func sweepAttachmentFiles(requireLease: Bool = false) async throws {
         guard attachmentsDirectoryExists() else { return }
+        guard let lease = try attachmentSweepLease() else {
+            if requireLease { throw StoreError.conflict }
+            return
+        }
+        defer { AskAttachmentCleanup.release(lease) }
         let paths = try await read { db in
-            try String.fetchSet(db, sql: "SELECT relative_path FROM attachment")
+            guard try db.tableExists("source_asset") else {
+                return try String.fetchSet(db, sql: "SELECT relative_path FROM attachment")
+            }
+            return try String.fetchSet(
+                db, sql: "SELECT relative_path FROM attachment UNION SELECT 'Attachments/' || id FROM source_asset")
         }
         let children = try fileManager.contentsOfDirectory(at: attachmentsURL, includingPropertiesForKeys: nil)
         let orphans = children.filter { child in
@@ -163,9 +171,12 @@ extension LocalStore {
         }
         guard !orphans.isEmpty else { return }
         try await requireFullTruncate()
+        // One stuck file does not keep the rest.
+        var failure: (any Error)?
         for orphan in orphans {
-            try fileManager.removeItem(at: orphan)
+            do { try fileManager.removeItem(at: orphan) } catch { failure = error }
         }
+        if let failure { throw failure }
     }
 
     var attachmentsURL: URL { root.appending(path: "Attachments", directoryHint: .isDirectory) }
@@ -203,6 +214,21 @@ extension LocalStore {
     static func isNoteAttachmentName(_ name: String) -> Bool {
         guard let uuid = UUID(uuidString: name) else { return false }
         return uuid.uuidString.lowercased() == name
+    }
+
+    static func sealAttachment(_ data: Data, id: String, key: Data) throws -> Data {
+        do {
+            let box = try AES.GCM.seal(data, using: SymmetricKey(data: key), authenticating: attachmentAAD(id))
+            guard let combined = box.combined else { throw StoreError.fileSystem }
+            return combined
+        } catch {
+            throw StoreError.fileSystem
+        }
+    }
+
+    static func openAttachment(_ sealed: Data, id: String, key: Data) throws -> Data {
+        let box = try AES.GCM.SealedBox(combined: sealed)
+        return try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: attachmentAAD(id))
     }
 
     /// Binds a sealed file to its row, so swapping two files fails to open.

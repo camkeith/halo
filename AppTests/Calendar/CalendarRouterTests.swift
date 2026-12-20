@@ -38,11 +38,11 @@ import Testing
         CalendarDefaultRouter(workspace: workspace, pasteboard: pasteboard, library: library)
     }
 
-    @Test func defaultRouterHidesWhatDevelopCannotServe() {
+    @Test func defaultRouterHidesWhatHaloCannotServe() {
         let router = router
         for action in [
-            CalendarAction.openMeeting("m"), .openRecording("r"), .openNote("n"), .recordIntent(key),
-            .setRecordIntent(key, true), .forgetRecordIntent(key),
+            CalendarAction.openRecording("r"), .recordIntent(key), .setRecordIntent(key, true),
+            .forgetRecordIntent(key),
         ] {
             #expect(router.availability(action) == .hidden, "\(action)")
         }
@@ -91,7 +91,7 @@ import Testing
         #expect(workspace.browserOpens.map(\.url) == [URL(string: "https://example.com/agenda")!])
         #expect(workspace.launched == [FakeCalendarWorkspace.calendarApp])
         // A hidden action does nothing.
-        await router.perform(.openMeeting("m"))
+        await router.perform(.openRecording("r"))
         await router.perform(.join(URL(string: "unknownscheme://x")!))
         #expect(workspace.opened == [zoom])
     }
@@ -150,6 +150,18 @@ import Testing
         await router.perform(.openDictation("d42"))
         #expect(library.state.destination == .section(.dictations))
         #expect(library.state.path == [.item(.dictation, "d42")])
+    }
+
+    @Test func openMeetingAndOpenNotePushTheItemInItsSection() async {
+        let router = router
+        #expect(router.availability(.openMeeting("m1")) == .shown(help: "Opens in Meetings"))
+        #expect(router.availability(.openNote("n1")) == .shown(help: "Opens in Notes"))
+        await router.perform(.openMeeting("m1"))
+        #expect(library.state.destination == .section(.meetings))
+        #expect(library.state.path == [.item(.meeting, "m1")])
+        await router.perform(.openNote("n1"))
+        #expect(library.state.destination == .section(.notes))
+        #expect(library.state.path == [.item(.note, "n1")])
     }
 
     @Test func fixtureRouterServesEverythingAndRecordsCalls() async {

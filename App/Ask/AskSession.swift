@@ -232,7 +232,7 @@ import Observation
         return result
     }
 
-    private func currentReply(_ version: AskVersion, in chatID: String, revealing versionID: String?) -> AskVersion? {
+    func currentReply(_ version: AskVersion, in chatID: String, revealing versionID: String?) -> AskVersion? {
         guard transcript(in: chatID, revealing: versionID) != nil, let current = visibleVersion(version.id),
             current.reply?.id == version.reply?.id
         else { return nil }
@@ -284,6 +284,14 @@ import Observation
         try await store.dictation(id: id)
     }
 
+    func indexedCitation(replyID: String, number: Int) async throws -> AskBoundRetrievalCitation? {
+        try await store.askRetrievalCitation(replyID: replyID, number: number)
+    }
+
+    func citedLocation(replyID: String, number: Int) async throws -> AsyncThrowingStream<AskCitedLocation?, Error> {
+        try await store.observeAskCitedLocation(replyID: replyID, number: number)
+    }
+
     private func modelForNextReply() -> AskRunner.Model? {
         if let languageModels { return languageModels.askModel() }
         return resolveModel()
@@ -306,7 +314,7 @@ import Observation
 
     var missingModelRecommendation: String? {
         guard openModels != nil, modelID == nil, languageModels?.hasNoAskModelFiles != false else { return nil }
-        return ModelRegistry.languageModels.first { $0.id == tierModelID }?.name
+        return ModelRegistry.languageModels.first { $0.id == tierModelID }?.displayName
     }
 
     func getModel() { openModels?(tierModelID) }
@@ -317,7 +325,7 @@ import Observation
 
     func chooseModel(_ id: ModelSpec.ID?) {
         guard let model = languageModels?.chooseAskModel(id) else { return }
-        notice = "Next replies use \(model.name)"
+        notice = "Next replies use \(model.displayName)"
     }
 
     var canSend: Bool {

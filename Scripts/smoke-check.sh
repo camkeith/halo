@@ -205,39 +205,41 @@ grep -qF 'com.apple.security.device.audio-input' <<< "$ents" || p+="entitlement 
 [ -n "$(plist "$APP" NSMicrophoneUsageDescription)" ] || p+="NSMicrophoneUsageDescription empty; "
 report 14 microphone "$p"
 
-# 15. SQLCipher is linked statically into the app (add-local-store D11). Debug symbols live in
-#     Halo.debug.dylib, so that image is the one nm reads when it exists.
-p=""
-app_macho=$(executable "$APP")
-if [ -f "$APP/Contents/MacOS/Halo.debug.dylib" ]; then
-    app_macho="$APP/Contents/MacOS/Halo.debug.dylib"
-fi
-if [ ! -f "$app_macho" ]; then
-    p+="missing app binary; "
-else
-    defined=$(nm -m "$app_macho" 2>/dev/null | grep '_sqlite3_open_v2' | grep -v 'undefined' | grep -v 'libsqlite3' || true)
-    [ -n "$defined" ] || p+="no defined _sqlite3_open_v2 in $(basename "$app_macho"); "
-fi
-for s in HaloSpeech HaloLLM; do
-    bin="$XPC/$s.xpc/Contents/MacOS/$s"
-    if [ ! -f "$bin" ]; then
-        p+="missing $s; "
-    elif nm "$bin" 2>/dev/null | grep -q '_sqlite3_open_v2'; then
-        p+="$s defines sqlite3_open_v2; "
-    fi
+# 15. SQLCipher is linked statically into the app and into neither service (add-local-store D11). Debug symbols live
+#     in <name>.debug.dylib, so each executable and that image are both read.
+p="" app_open=0 app_key=0
+DB_SYMBOLS='^_sqlite3_(open_v2|key(_v2)?|rekey(_v2)?)$'
+for bundle in "$APP" "$SPEECH" "$LLM"; do
+    main_image=$(executable "$bundle")
+    debug_image="$main_image.debug.dylib"
+    images=("$main_image")
+    [ ! -e "$debug_image" ] || images+=("$debug_image")
+    for b in "${images[@]}"; do
+        relative=${b#"$APP"/}
+        if [ ! -f "$b" ]; then
+            p+="missing $relative; "
+            continue
+        fi
+        if ! symbols=$(/usr/bin/nm -U -j "$b" 2>/dev/null); then
+            p+="cannot read defined symbols in $relative; "
+        else
+            if [ "$bundle" = "$APP" ]; then
+                if grep -qx '_sqlite3_open_v2' <<< "$symbols"; then app_open=1; fi
+                if grep -qx '_sqlite3_key' <<< "$symbols"; then app_key=1; fi
+            else
+                defined=$(grep -E "$DB_SYMBOLS" <<< "$symbols" | tr '\n' ' ')
+                [ -z "$defined" ] || p+="$relative defines ${defined% }; "
+            fi
+        fi
+        if ! linked=$(/usr/bin/otool -L "$b" 2>/dev/null); then
+            p+="cannot read library dependencies in $relative; "
+        elif grep -qE 'libsqlite3|SQLCipher\.framework' <<< "$linked"; then
+            p+="$relative links libsqlite3 or SQLCipher.framework; "
+        fi
+    done
 done
-otool_bins=("$app_macho" "$(executable "$APP")" "$(executable "$SPEECH")" "$(executable "$LLM")")
-seen=""
-for b in "${otool_bins[@]}"; do
-    [ -f "$b" ] || continue
-    case " $seen " in
-        *" $b "*) continue ;;
-    esac
-    seen+=" $b"
-    if otool -L "$b" 2>/dev/null | grep -E 'libsqlite3|SQLCipher\.framework' >/dev/null; then
-        p+="$(basename "$b") links libsqlite3 or SQLCipher.framework; "
-    fi
-done
+[ "$app_open" = 1 ] || p+="no defined _sqlite3_open_v2 in app; "
+[ "$app_key" = 1 ] || p+="no defined _sqlite3_key in app; "
 if [ -n "$(find "$APP" -name 'SQLCipher.framework' -print 2>/dev/null)" ]; then
     p+="SQLCipher.framework in the bundle; "
 fi

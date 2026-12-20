@@ -1,0 +1,114 @@
+{
+  "title": "Clinic opening hours",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Thanks for making time. Three things today, the Saturday hours, the phone system and the flu shots.",
+    "Helen: Can we start with the phones? Two patients complained again yesterday.",
+    "Cameron: Sure, what happened?",
+    "Helen: They were in the queue for twenty minutes and then the line dropped.",
+    "Cameron: That's not acceptable. I'll open a ticket with the phone company right after this.",
+    "Helen: Thank you. They usually answer within a day.",
+    "Victor: I could also put a callback form on the website.",
+    "Cameron: How long would that take you?",
+    "Victor: Half a day, maybe. I'd do it next week.",
+    "Cameron: Yes, please do that.",
+    "Helen: And someone should record a new greeting, the old one still mentions the summer hours.",
+    "Victor: That was me last time, and everybody laughed. Not again.",
+    "Helen: Ha. Fine, I'll record it myself.",
+    "Cameron: Great. Saturday hours. Do we open or not?",
+    "Helen: The nurses are split. Amara would work every other Saturday, Louis wouldn't.",
+    "Cameron: And the cost?",
+    "Victor: About nine hundred a month for the extra staff, and the building charges nothing.",
+    "Cameron: Then let's open every other Saturday, starting in February.",
+    "Helen: Okay. I'll change the rota for February.",
+    "Victor: Do you want me to print new signs for the door?",
+    "Cameron: Not yet. Wait until the rota is fixed.",
+    "Victor: Alright.",
+    "Cameron: Flu shots. How many are left?",
+    "Helen: Sixty. Amara was supposed to order more last Monday, but the supplier is out until January.",
+    "Cameron: Is there another supplier?",
+    "Helen: There's one in Oakland. I haven't called them.",
+    "Cameron: Could you call them today?",
+    "Helen: I'm with patients until six. Victor, can you?",
+    "Victor: Sure, I'll call them this afternoon.",
+    "Cameron: Thanks, Victor. If they have any, take a hundred.",
+    "Victor: Got it.",
+    "Helen: The insurance audit, is that still happening in January?",
+    "Cameron: It moved to March. I told them we need more time.",
+    "Helen: Oh good.",
+    "Cameron: I think that's everything. I'll write up the Saturday plan for the nurses tonight.",
+    "Helen: They'll appreciate that. Bye."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Cameron",
+      "match": [
+        "ticket",
+        "phone company"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Victor",
+      "match": [
+        "callback"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Helen",
+      "match": [
+        "greeting"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Helen",
+      "match": [
+        "rota"
+      ]
+    },
+    {
+      "id": "A5",
+      "owner": "Victor",
+      "due": "2026-12-15",
+      "match": [
+        "supplier",
+        "Oakland",
+        "flu shots"
+      ]
+    },
+    {
+      "id": "A6",
+      "owner": "Cameron",
+      "due": "2026-12-15",
+      "match": [
+        "Saturday plan"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "sign"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "audit"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "every other Saturday"
+      ]
+    }
+  ]
+}

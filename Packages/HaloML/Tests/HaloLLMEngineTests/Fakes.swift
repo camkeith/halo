@@ -134,6 +134,18 @@ final class FakeRunner: StepRunner {
     }
 }
 
+/// How many fake models anything still refers to, and the most at one time.
+final class ModelsInMemory: Sendable {
+    private let state = Mutex((now: 0, most: 0))
+    var most: Int { state.withLock { $0.most } }
+    func change(by count: Int) {
+        state.withLock {
+            $0.now += count
+            $0.most = max($0.most, $0.now)
+        }
+    }
+}
+
 final class FakeResidentModel: ResidentModel {
     let spec: ModelSpec
     let bytes: Int64
@@ -142,14 +154,21 @@ final class FakeResidentModel: ResidentModel {
     let stopTokens: Set<Int> = [FixtureTokenizer.imEnd]
     let log: StepLog
     let reply: [Int]
+    let inMemory: ModelsInMemory
 
-    init(spec: ModelSpec, tokenizer: any ChatTemplateTokenizer, log: StepLog, reply: [Int]) {
+    init(
+        spec: ModelSpec, tokenizer: any ChatTemplateTokenizer, log: StepLog, reply: [Int], inMemory: ModelsInMemory
+    ) {
+        self.inMemory = inMemory
+        inMemory.change(by: 1)
         self.spec = spec
         self.tokenizer = tokenizer
         self.log = log
         self.reply = reply
         bytes = spec.files.reduce(0) { $0 + $1.size }
     }
+
+    deinit { inMemory.change(by: -1) }
 
     func makeRunner(temperature: Double) -> any StepRunner { FakeRunner(log: log, reply: reply) }
 
@@ -163,7 +182,12 @@ final class FakeLoader: ModelLoading {
     let reply = Mutex(FixtureTokenizer.tokens("OK"))
     let failing = Mutex<Set<String>>([])
     let loads = Mutex<[String]>([])
+    let inMemory = ModelsInMemory()
+    /// Called when a load starts, with the model's id.
+    let willLoad = Mutex<@Sendable (String) async -> Void>({ _ in })
     let architectureChecks = Recorder<String>()
+    let embedSteps = Recorder<[Int]>()
+    let willEmbedStep = Mutex<@Sendable () -> Void>({})
 
     init(tokenizer: TokenizerBridge, log: StepLog) {
         self.tokenizer = tokenizer
@@ -186,7 +210,34 @@ final class FakeLoader: ModelLoading {
     ) async throws -> any ResidentModel {
         if failing.withLock({ $0.contains(spec.id) }) { throw LLMServiceError.loadFailed(spec.id) }
         loads.withLock { $0.append(spec.id) }
-        return FakeResidentModel(spec: spec, tokenizer: tokenizer, log: log, reply: reply.withLock { $0 })
+        await willLoad.withLock { $0 }(spec.id)
+        return FakeResidentModel(
+            spec: spec, tokenizer: tokenizer, log: log, reply: reply.withLock { $0 }, inMemory: inMemory)
+    }
+
+    func loadEmbedder(
+        spec: ModelSpec, directory: URL, initiator: LoadInitiator, isolation: isolated (any Actor)?
+    ) async throws -> any ResidentEmbedder {
+        if failing.withLock({ $0.contains(spec.id) }) { throw LLMServiceError.loadFailed(spec.id) }
+        loads.withLock { $0.append(spec.id) }
+        return FakeEmbedder { [weak self] lengths in
+            self?.willEmbedStep.withLock { $0 }()
+            self?.embedSteps.append(lengths)
+        }
+    }
+}
+
+/// Each text's vector is its UTF-8 length, then zeros. `onStep` sees every step's input lengths.
+final class FakeEmbedder: ResidentEmbedder {
+    private let onStep: @Sendable ([Int]) -> Void
+
+    init(onStep: @escaping @Sendable ([Int]) -> Void) { self.onStep = onStep }
+
+    func tokens(_ text: String, purpose: EmbeddingPurpose) -> [Int] { FixtureTokenizer.tokens(text) }
+
+    func embed(_ inputs: [[Int]], dimensions: Int) throws -> [[Float]] {
+        onStep(inputs.map(\.count))
+        return inputs.map { [Float($0.count)] + [Float](repeating: 0, count: dimensions - 1) }
     }
 }
 
@@ -297,7 +348,7 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
 func eventually(
     _ message: String = "condition never became true", _ condition: @Sendable () async -> Bool
 ) async {
-    let deadline = ContinuousClock.now + .seconds(10)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(10))
     while ContinuousClock.now < deadline {
         if await condition() { return }
         try? await Task.sleep(for: .milliseconds(5))

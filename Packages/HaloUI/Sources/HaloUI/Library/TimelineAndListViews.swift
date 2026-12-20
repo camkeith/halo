@@ -76,6 +76,39 @@ struct HomeHeaderRow: View {
     }
 }
 
+/// Home's one quiet offer to teach Halo the person's words (add-word-calibration D15). Its close button retires it
+/// for good; the session stays in Settings › Dictionary.
+struct TeachWordsOfferRow: View {
+    static let line = "Halo can learn how you say names and work terms."
+    static let dismissTitle = "Don't Show Again"
+
+    let actions: LibraryActions
+
+    var body: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            Text(Self.line)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Teach Halo Your Words", action: actions.teachWords)
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .fixedSize()
+            Spacer(minLength: HaloTokens.Spacing.sm)
+            Button(action: actions.dismissTeachWords) {
+                Image(systemName: "xmark")
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .frame(width: TimelineRowView.trailingSlot, height: TimelineRowView.trailingSlot)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(Self.dismissTitle)
+            .accessibilityLabel(Self.dismissTitle)
+        }
+        .padding(.vertical, HaloTokens.Spacing.xs)
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
+    }
+}
+
 /// A key as the keyboard shows it: its name in Martian Mono on `sunken`, inside a `border` stroke.
 struct Keycap: View {
     let name: String
@@ -513,8 +546,9 @@ extension View {
     }
 }
 
-/// The row context menu (D3, D6): Open and Copy, then the note actions only when Notes ship. A note action is
-/// disabled for a selection with no note, which is a transient state.
+/// The row context menu (D3, D6): Open and Copy, the note actions only when Notes ship (a note action is disabled
+/// for a selection with no note, which is a transient state), then Move to Trash and Delete Immediately… for the
+/// notes and dictations (add-trash-everywhere D9).
 struct RowMenu: View {
     let ids: Set<String>
     @Binding var state: LibraryWindowState
@@ -540,9 +574,15 @@ struct RowMenu: View {
                 .disabled(notes.isEmpty)
             Button("Tags…") { state.sheet = .tags(noteIDs: notes) }
                 .disabled(notes.isEmpty)
+        }
+        let deletable = ordered.compactMap { route -> String? in
+            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation else { return nil }
+            return LibraryWindowState.rowID(kind, id)
+        }
+        if state.registry.showsTrashActions, !deletable.isEmpty {
             Divider()
-            Button("Move to Trash") { actions.moveToTrash(notes) }
-                .disabled(notes.isEmpty)
+            Button("Move to Trash") { actions.moveToTrash(deletable) }
+            Button("Delete Immediately…") { state.alert = .deleteImmediately(rowIDs: deletable) }
         }
     }
 }
@@ -589,21 +629,22 @@ struct LibraryTableView: View {
                         .haloTextStyle(HaloTokens.Typography.headline)
                         .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                         .lineLimit(1)
+                        .help(row.title)
                         .accessibilityLabel(row.accessibilityLabel)
                 }
             }
-            .width(min: 120, ideal: 196)
+            .width(min: 120, ideal: 240)
             if kinds.count > 1 {
                 TableColumn("Kind") { row in
                     cell(row) { descriptionCell(row.kindTitle) }
                 }
-                .width(min: 56, ideal: 64)
+                .width(min: 56, ideal: 72, max: 80)
             }
             if kinds.contains(.dictation) {
                 TableColumn("Details") { row in
-                    cell(row) { descriptionCell(row.details).lineLimit(1) }
+                    cell(row) { descriptionCell(row.details).lineLimit(1).help(row.details) }
                 }
-                .width(min: 90, ideal: 120)
+                .width(min: 132, ideal: 160, max: 220)
             }
             TableColumn("Created", value: \.createdAt) { row in
                 cell(row) {
@@ -622,16 +663,16 @@ struct LibraryTableView: View {
                     }
                 }
             }
-            .width(min: createdWidth, ideal: createdWidth)
+            .width(min: createdWidth, ideal: createdWidth, max: createdWidth)
             if showsNotes {
                 TableColumn("Folder") { row in
-                    cell(row) { descriptionCell(row.folder).lineLimit(1) }
+                    cell(row) { descriptionCell(row.folder).lineLimit(1).help(row.folder) }
                 }
-                .width(min: 64, ideal: 72)
+                .width(min: 64, ideal: 80, max: 160)
                 TableColumn("Tags") { row in
-                    cell(row) { descriptionCell(row.tags).lineLimit(1) }
+                    cell(row) { descriptionCell(row.tags).lineLimit(1).help(row.tags) }
                 }
-                .width(min: 64, ideal: 88)
+                .width(min: 64, ideal: 96, max: 200)
             }
         } rows: {
             ForEach(rows) { row in

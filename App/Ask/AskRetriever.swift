@@ -11,10 +11,19 @@ nonisolated struct AskRetriever: Sendable {
         var attachments: [AskPrompt.AttachmentChunk] = []
         var evidence: AskEvidenceRecord
         var evidenceLine: String
+        var snapshot: AskQuery.Snapshot?
+        /// Added to the system text when the passages are not from the question's dates.
+        var datesNote = ""
+        /// Notes, meetings or messages that matched had no place left.
+        fileprivate var leftOut = false
     }
 
     let store: LocalStore
     var tier: HardwareTier = .essentials
+    /// Nil without the search model: word search alone.
+    var embedder: (any PassageEmbedder)?
+    /// Covers loading the model. Past it, Ask answers from word search.
+    private static let meaningDeadline: Duration = .milliseconds(1_500)
     private var passageLimit: Int { tier == .gigabytes48 ? 16 : 12 }
     private static let searchLimit = 40
 
@@ -35,7 +44,7 @@ nonisolated struct AskRetriever: Sendable {
         var grounded: [String] = []
         for question in AskStarters.starters(candidates) {
             let result = try await retrieve(question, scope: scope, now: now, calendar: calendar)
-            if !result.passages.isEmpty { grounded.append(question) }
+            if !result.passages.isEmpty, result.evidence.dates?.widened != true { grounded.append(question) }
         }
         return grounded
     }
@@ -45,37 +54,120 @@ nonisolated struct AskRetriever: Sendable {
         attachments: [AskPrompt.AttachmentChunk] = [], attachmentBudget: Int = 0,
         now: Date, calendar: Calendar, locale: Locale = .autoupdatingCurrent
     ) async throws -> Result {
-        let query = AskQueryTerms.parse(question, now: now, calendar: calendar)
+        var query = AskQueryTerms.parse(question, now: now, calendar: calendar)
         var kinds = Set(scope.orderedKinds)
         if scope.shipped.contains(.notes), !scope.items.isEmpty { kinds.insert(.notes) }
+        if query.snapshot != nil { kinds.formIntersection([.notes, .meetings]) }
         let ordered = AskScope.Kind.displayOrder.filter(kinds.contains)
         var result = Result(
-            attachments: Self.attachmentChunks(attachments, terms: query.terms, budget: attachmentBudget),
+            attachments: query.snapshot == nil
+                ? Self.attachmentChunks(attachments, terms: query.terms, budget: attachmentBudget) : [],
             evidence: AskEvidenceRecord(kinds: ordered.map(\.rawValue), passages: 0, items: 0),
-            evidenceLine: AskPassages.noWordsLine)
-        guard !query.isEmpty else { return result }
+            evidenceLine: AskPassages.noWordsLine, snapshot: query.snapshot)
+        guard !query.isEmpty, query.snapshot != .needsDate else { return result }
 
         let time = AskTimeFormat(locale: locale, calendar: calendar)
+        // Only current text has vectors, so a question about past versions uses word search alone.
+        let byMeaning = query.snapshot == nil && !query.includesEarlierVersions && !query.terms.isEmpty
+        async let vector = byMeaning ? embedder?.queryVector(question, within: Self.meaningDeadline) : nil
         var items: Set<Item> = []
-        if query.dateOnly, let range = query.range, kinds.contains(.dictations) {
-            var cursor: DictationSummary?
-            while result.passages.count < passageLimit {
-                try Task.checkCancellation()
-                let page = try await store.dictationSummaries(before: cursor, limit: Self.searchLimit, range: range)
-                let hits = page.map {
-                    SearchHit(id: $0.id, kind: .dictation, title: "Dictation", createdAt: $0.createdAt, excerpt: nil)
+        result.evidence.dates = AskSearchedDates(query, calendar: calendar)
+        while true {
+            // The newest dictations of a time, up to `limit` passages. Nil once there are no more.
+            func appendDictations(
+                after cursor: DictationSummary?, range: DateInterval, limit: Int
+            ) async throws -> DictationSummary? {
+                var cursor = cursor
+                while result.passages.count < limit {
+                    try Task.checkCancellation()
+                    let size = limit - result.passages.count
+                    let page = try await store.dictationSummaries(before: cursor, limit: size, range: range)
+                    let hits = page.map {
+                        SearchHit(
+                            id: $0.id, kind: .dictation, title: "Dictation", createdAt: $0.createdAt, excerpt: nil)
+                    }
+                    try await append(hits, terms: [], time: time, now: now, to: &result, items: &items)
+                    guard page.count == size else { return nil }
+                    cursor = page.last
                 }
-                try await append(hits, terms: [], time: time, now: now, to: &result, items: &items)
-                guard page.count == Self.searchLimit else { break }
-                cursor = page.last
+                return try await store.dictationSummaries(before: cursor, limit: 1, range: range).isEmpty ? nil : cursor
             }
+            let dictationRange = query.dateOnly && kinds.contains(.dictations) ? query.range : nil
+            var moreDictations: DictationSummary?
+            if let dictationRange {
+                // Half the places stay free for the other kinds, and go to dictations when those do not fill them.
+                moreDictations = try await appendDictations(
+                    after: nil, range: dictationRange, limit: kinds.count > 1 ? passageLimit / 2 : passageLimit)
+            }
+            let indexed = try await appendIndexed(query, scope: scope, time: time, now: now, to: &result)
+            items.formUnion(indexed)
+            if query.snapshot == nil {
+                var hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
+                    .filter { !indexed.contains(Item(kind: $0.kind, id: $0.id)) }
+                if query.range != nil {
+                    for kind: SearchScope in [.note, .meeting] {
+                        let covered = try await store.completeRetrievalSources(
+                            kind: kind, ids: hits.filter { $0.kind == kind }.map(\.id))
+                        hits.removeAll { $0.kind == kind && covered.contains($0.id) }
+                    }
+                }
+                try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
+            }
+            if let dictationRange, let cursor = moreDictations {
+                moreDictations = try await appendDictations(after: cursor, range: dictationRange, limit: passageLimit)
+            }
+            if query.dateOnly {
+                let more = result.leftOut || moreDictations != nil
+                result.evidence.dates?.newestOnly = more
+            }
+            if let vector = await vector, let space = embedder?.space {
+                func near(_ query: AskQuery, limit: Int) async throws -> [SemanticHit] {
+                    let request =
+                        indexedQuery(query, scope: scope)
+                        ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
+                    return try await store.semanticPassages(
+                        near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
+                        limit: limit)
+                }
+                let found = try await near(query, limit: Self.searchLimit)
+                let best = found.first?.score ?? 0
+                let close = found.filter { $0.score >= best - SemanticSearch.askMargin }
+                // No word matches in those dates, so a much closer passage from another date may be the answer.
+                var elsewhere: [SemanticHit] = []
+                if query.range != nil, result.passages.isEmpty, !found.isEmpty {
+                    let all = try await near(query.withoutDates, limit: Self.searchLimit)
+                    let closest = all.first?.score ?? best
+                    elsewhere = all.filter {
+                        $0.score > best + SemanticSearch.askMargin && $0.score >= closest - SemanticSearch.askMargin
+                    }
+                }
+                if !close.isEmpty { fuse(close, query: query, time: time, now: now, into: &result) }
+                if !elsewhere.isEmpty {
+                    var others = Result(evidence: result.evidence, evidenceLine: "")
+                    fuse(elsewhere, query: query.withoutDates, time: time, now: now, into: &others)
+                    add(others, to: &result)
+                    result.evidence.dates?.weak = true
+                }
+                items = Set(result.sources.compactMap { Item(source: $0) })
+            }
+            // Halo may have misread the dates, and a wrong date must not hide the answer: look once more without them.
+            guard result.passages.isEmpty, query.range != nil, query.snapshot == nil, !query.terms.isEmpty
+            else { break }
+            query = query.withoutDates
+            result.evidence.dates?.widened = true
         }
-        let hits = try await search(query, scope: scope, excluding: conversationID, calendar: calendar)
-        try await append(hits, terms: query.terms, time: time, now: now, to: &result, items: &items)
+        if let dates = result.evidence.dates, dates.widened, !result.passages.isEmpty {
+            result.datesNote = AskPrompt.otherDatesText(dates.label(calendar: calendar, locale: locale))
+        }
+        if let dates = result.evidence.dates, dates.weak {
+            result.datesNote = AskPrompt.weakDatesText(dates.label(calendar: calendar, locale: locale))
+        }
+        if result.evidence.dates?.newestOnly == true { result.datesNote = AskPrompt.newestOnlyText }
         result.evidence.passages = result.passages.count
         result.evidence.items = items.count
         result.evidenceLine = AskPassages.evidenceLine(
-            kinds: ordered, passages: result.evidence.passages, items: result.evidence.items)
+            kinds: ordered, passages: result.evidence.passages, items: result.evidence.items,
+            dates: result.evidence.dates, calendar: calendar, locale: locale)
         return result
     }
 
@@ -128,61 +220,255 @@ nonisolated struct AskRetriever: Sendable {
     private struct Item: Hashable {
         let kind: SearchScope
         let id: String
+
+        init(kind: SearchScope, id: String) {
+            self.kind = kind
+            self.id = id
+        }
+
+        init?(source: AskSourceRecord) {
+            guard let kind = SearchScope(rawValue: source.kind) else { return nil }
+            self.init(kind: kind, id: source.itemID)
+        }
+    }
+
+    /// Orders the word search's passages and the ones close in meaning as one list, best first, within the same
+    /// limits: two per item, and the tokens word search may use.
+    private func fuse(
+        _ close: [SemanticHit], query: AskQuery, time: AskTimeFormat, now: Date, into result: inout Result
+    ) {
+        struct Entry {
+            var passage: AskPrompt.Passage
+            var source: AskSourceRecord
+            var wordRank: Int?
+            var meaningRank: Int?
+        }
+        var entries = zip(result.passages, result.sources).enumerated().map { index, pair in
+            Entry(passage: pair.0, source: pair.1, wordRank: index + 1)
+        }
+        for (index, hit) in close.enumerated() {
+            let found: (passage: AskPrompt.Passage, source: AskSourceRecord)
+            if let excerpt = hit.passage {
+                found = indexedEvidence(excerpt, time: time, now: now)
+            } else {
+                found = (
+                    .init(source: "Dictation · \(time.time(hit.date, now: now))", text: hit.text),
+                    AskSourceRecord(
+                        number: 0, kind: hit.kind.rawValue, itemID: hit.id, spanStart: hit.range.lowerBound,
+                        spanEnd: hit.range.upperBound, excerpt: hit.text, title: "Dictation", itemDate: hit.date)
+                )
+            }
+            if let same = entries.firstIndex(where: {
+                $0.meaningRank == nil && $0.source.kind == hit.kind.rawValue && $0.source.itemID == hit.id
+                    && PassageFusion.isSamePassage($0.passage.text, hit.text)
+            }) {
+                entries[same].meaningRank = index + 1
+                // A note that word search found by its title comes without a trust label; this copy has it.
+                if let excerpt = hit.passage, excerpt.taintWithTitle != .firstParty {
+                    entries[same].passage = found.passage
+                    entries[same].source = found.source
+                }
+            } else {
+                entries.append(Entry(passage: found.passage, source: found.source, meaningRank: index + 1))
+            }
+        }
+        let scored = entries.enumerated().map { index, entry in
+            let text = (entry.source.title ?? "") + "\n" + entry.passage.text
+            // A question about a time already chose its dates, so newer is not better there.
+            let age = query.range == nil ? entry.source.itemDate.map { now.timeIntervalSince($0) } : nil
+            let score = PassageFusion.score(
+                wordRank: entry.wordRank, coverage: PassageFusion.coverage(of: query.terms, in: text),
+                meaningRank: entry.meaningRank, age: age)
+            return (score: score, index: index)
+        }
+        var tokens = max(result.passages.reduce(0) { $0 + Self.cost($1) }, indexedTokens)
+        var count: [Item: Int] = [:]
+        result.passages = []
+        result.sources = []
+        for (_, index) in scored.sorted(by: { ($0.score, -$0.index) > ($1.score, -$1.index) })
+        where result.passages.count < passageLimit {
+            var entry = entries[index]
+            guard let item = Item(source: entry.source), count[item, default: 0] < 2,
+                Self.cost(entry.passage) <= tokens
+            else { continue }
+            tokens -= Self.cost(entry.passage)
+            count[item, default: 0] += 1
+            entry.source.number = result.passages.count + 1
+            result.passages.append(entry.passage)
+            result.sources.append(entry.source)
+        }
+    }
+
+    /// Puts the passages from other dates after the ones from the asked dates, within the same limits. The closest of
+    /// them always has a place.
+    private func add(_ others: Result, to result: inout Result) {
+        guard let closest = others.passages.first else { return }
+        let asked = Array(zip(result.passages, result.sources))
+        var tokens = indexedTokens - Self.cost(closest)
+        (result.passages, result.sources) = ([], [])
+        func take(_ pair: (AskPrompt.Passage, AskSourceRecord), limit: Int) {
+            guard result.passages.count < limit, Self.cost(pair.0) <= tokens else { return }
+            tokens -= Self.cost(pair.0)
+            var source = pair.1
+            source.number = result.passages.count + 1
+            result.passages.append(pair.0)
+            result.sources.append(source)
+        }
+        for pair in asked { take(pair, limit: passageLimit - 1) }
+        tokens += Self.cost(closest)
+        for pair in zip(others.passages, others.sources) { take(pair, limit: passageLimit) }
+    }
+
+    private static func cost(_ passage: AskPrompt.Passage) -> Int {
+        AskPrompt.tokens(passage.source) + AskPrompt.tokens(passage.text)
+    }
+
+    private var indexedTokens: Int { tier == .gigabytes48 ? 1_500 : 1_000 }
+
+    private func indexedEvidence(
+        _ excerpt: RetrievalPassage, time: AskTimeFormat, now: Date, number: Int = 0
+    ) -> (passage: AskPrompt.Passage, source: AskSourceRecord) {
+        let label = excerpt.kind == .meeting ? "Meeting" : (excerpt.title ?? "Note")
+        let source = excerpt.askSource(number: number)
+        let dateLabel =
+            source.earlierVersionDate.map { "Earlier version, \(time.long($0))" }
+            ?? time.time(excerpt.observedAt, now: now)
+        return (
+            .init(source: "\(label) · \(dateLabel)\(Self.suffix(excerpt.taintWithTitle))", text: excerpt.text), source
+        )
+    }
+
+    private static func suffix(_ taint: TaintLabel) -> String {
+        taint == .firstParty ? "" : " · \(taint.rawValue) evidence"
+    }
+
+    private func indexedQuery(_ query: AskQuery, scope: AskScope) -> RetrievalLexicalQuery? {
+        let notes: RetrievalLexicalQuery.Notes
+        if scope.kinds.contains(.notes) {
+            notes = .all
+        } else if scope.shipped.contains(.notes) && !scope.items.isEmpty {
+            notes = .folders(Set(scope.items.map(\.id)))
+        } else {
+            notes = .none
+        }
+        let meetings = scope.kinds.contains(.meetings)
+        guard notes != .none || meetings else { return nil }
+        let history: RetrievalLexicalQuery.History =
+            if case .at(let date) = query.snapshot { .asOf(date) } else {
+                query.includesEarlierVersions ? .includeEarlier : .current
+            }
+        return RetrievalLexicalQuery(query: query, notes: notes, meetings: meetings, history: history)
+    }
+
+    private func appendIndexed(
+        _ query: AskQuery, scope: AskScope, time: AskTimeFormat, now: Date, to result: inout Result
+    ) async throws -> Set<Item> {
+        guard let request = indexedQuery(query, scope: scope), result.passages.count < passageLimit else { return [] }
+        var cursor: RetrievalLexicalCursor?
+        var count: [Item: Int] = [:]
+        var tokens = indexedTokens
+        for _ in 0..<2 {
+            let page = try await store.retrievalLexicalPage(request, after: cursor, limit: Self.searchLimit)
+            for passage in page.passages {
+                guard result.passages.count < passageLimit else {
+                    result.leftOut = true
+                    break
+                }
+                let item = Item(kind: passage.kind, id: passage.sourceID)
+                guard count[item, default: 0] < 2 else { continue }
+                let matches = AskPassages.matches(in: passage.text, terms: query.terms)
+                let windows = AskPassages.windows(text: passage.text, matches: matches.isEmpty ? [0..<0] : matches)
+                guard let window = windows.first, let excerpt = passage.excerpt(in: window.range) else { continue }
+                let (prompt, source) = indexedEvidence(
+                    excerpt, time: time, now: now, number: result.passages.count + 1)
+                let cost = Self.cost(prompt)
+                guard cost <= tokens else {
+                    result.leftOut = true
+                    continue
+                }
+                tokens -= cost
+                count[item, default: 0] += 1
+                result.passages.append(prompt)
+                result.sources.append(source)
+            }
+            guard result.passages.count < passageLimit, let next = page.next else { break }
+            cursor = next
+        }
+        return Set(count.keys)
     }
 
     private func append(
         _ hits: [SearchHit], terms: [AskQuery.Term], time: AskTimeFormat, now: Date,
         to result: inout Result, items: inout Set<Item>
     ) async throws {
-        guard !hits.isEmpty, result.passages.count < passageLimit else { return }
+        guard !hits.isEmpty else { return }
         let dictationIDs = hits.filter { $0.kind == .dictation }.map(\.id)
         let dictations = dictationIDs.isEmpty ? [:] : try await store.dictationTexts(ids: dictationIDs)
-        for hit in hits where result.passages.count < passageLimit {
+        for hit in hits {
+            guard result.passages.count < passageLimit else {
+                result.leftOut = true
+                break
+            }
             try Task.checkCancellation()
             let text: String?
             let label: String
+            var meetingGeneration: Int?
+            var title = hit.title
+            // Dictations and the owner's chat messages are the owner's words.
+            var taint: (Range<Int>) -> TaintLabel = { _ in .firstParty }
             switch hit.kind {
             case .dictation:
                 text = dictations[hit.id]
                 label = "Dictation"
+                title = label
             case .chat:
                 guard let versionID = hit.versionID else { continue }
                 text = try await store.askOwnMessage(conversationID: hit.id, versionID: versionID)
                 label = "You in Ask"
             case .note:
-                text = try await store.noteBody(id: hit.id)
+                guard let note = try await store.askNoteText(id: hit.id) else { continue }
+                text = note.body
+                taint = note.taint
                 label = hit.title
             case .meeting:
-                text = try await meetingText(hit.id)
+                guard let snapshot = try await store.askMeetingTranscript(id: hit.id) else { continue }
+                text = Self.meetingText(snapshot)
+                meetingGeneration = snapshot.redactionGeneration
+                taint = { _ in snapshot.taint }
                 label = "Meeting"
+                title =
+                    snapshot.title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                    ?? label
             }
             guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             let matches = AskPassages.matches(in: text, terms: terms)
             // A date-only result or a hit on the title has no in-body match, so show the opening words.
-            let titleHit = hit.kind != .dictation && !AskPassages.matches(in: hit.title, terms: terms).isEmpty
+            let titleHit = hit.kind != .dictation && !AskPassages.matches(in: title, terms: terms).isEmpty
             guard terms.isEmpty || titleHit || !matches.isEmpty else { continue }
             let windows = AskPassages.windows(text: text, matches: matches.isEmpty ? [0..<0] : matches)
             for window in windows.prefix(passageLimit - result.passages.count) where !window.text.isEmpty {
                 items.insert(Item(kind: hit.kind, id: hit.id))
                 result.passages.append(
-                    .init(source: "\(label) · \(time.time(hit.createdAt, now: now))", text: window.text))
+                    .init(
+                        source: "\(label) · \(time.time(hit.createdAt, now: now))\(Self.suffix(taint(window.range)))",
+                        text: window.text))
                 result.sources.append(
                     AskSourceRecord(
                         number: result.passages.count, kind: hit.kind.rawValue, itemID: hit.id,
                         spanStart: window.range.lowerBound, spanEnd: window.range.upperBound, excerpt: window.text,
-                        title: hit.kind == .dictation ? label : hit.title, itemDate: hit.createdAt))
+                        title: title, itemDate: hit.createdAt,
+                        meetingGeneration: meetingGeneration))
             }
         }
     }
 
     /// A meeting's transcript as its page shows it, one speaker turn per line, so a hit on the transcript grounds
     /// a passage (add-ask D26). A meeting with no transcript yet falls back to its title.
-    private func meetingText(_ id: String) async throws -> String? {
-        guard let record = try await store.meeting(id: id) else { return nil }
+    private static func meetingText(_ record: AskMeetingTranscript) -> String? {
         let me = record.inPerson ? MeetingViewState.inTheRoomLabel : MeetingViewState.meLabel
         let others = record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
         var turns: [(track: MeetingTrack, text: String)] = []
-        for segment in try await store.meetingSegments(id: id) {
+        for segment in record.segments {
             let words = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty else { continue }
             if let last = turns.last, last.track == segment.track {

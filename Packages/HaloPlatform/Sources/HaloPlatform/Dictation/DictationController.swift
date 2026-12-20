@@ -472,6 +472,10 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var captureEventsTask: Task<Void, Never>?
     @ObservationIgnored private var subscribers: [UUID: AsyncStream<DictationSignal>.Continuation] = [:]
+    /// Lets the app close background-work admission before handing the session to the journal.
+    @ObservationIgnored public var onBackgroundWorkSignal: (@MainActor (DictationSignal) -> Void)?
+    /// Recheck waiting work after the last possible modifier press was mapped or ignored.
+    @ObservationIgnored public var onBackgroundInputDrained: (@MainActor () -> Void)?
     /// Last measured transcription real-time factor; seeds the processing estimate (D3 input 6).
     @ObservationIgnored private var measuredRealtimeFactor = 0.4
 
@@ -510,6 +514,7 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     isolated deinit {
+        if source.workAdmission?.finishListening() == true { onBackgroundInputDrained?() }
         for task in [eventsTask, captureEventsTask, reconcileTask, capTimer, pauseTimer, outcomeTimer] {
             task?.cancel()
         }
@@ -524,8 +529,12 @@ public struct InputEnvironment: Sendable, Equatable {
     public func startListening() {
         guard termsAccepted() else { return }
         if eventsTask == nil {
-            eventsTask = Task { [weak self, events = source.events] in
-                for await event in events { self?.handle(event) }
+            eventsTask = Task { [weak self, events = source.events, admission = source.workAdmission] in
+                for await event in events {
+                    self?.handle(event)
+                    if admission?.finishHandling(event) == true { self?.onBackgroundInputDrained?() }
+                }
+                if admission?.finishListening() == true { self?.onBackgroundInputDrained?() }
             }
         }
         if captureEventsTask == nil {
@@ -1003,6 +1012,7 @@ public struct InputEnvironment: Sendable, Equatable {
             number: number, mode: mode, language: settings.language,
             keyMachTime: pendingKeyMachTime ?? mach_absolute_time())
         sessions[number] = session
+        onBackgroundWorkSignal?(keyDownSignal(for: session))
         HaloLog.app.notice(
             "dictation start mode=\(mode.rawValue, privacy: .public) language=\(session.language.rawValue, privacy: .public)"
         )
@@ -1629,7 +1639,7 @@ public struct InputEnvironment: Sendable, Equatable {
         let pairs = LearnRules.pairs(
             inserted: record.text.inserted, edited: edited, commonWords: answers,
             tombstones: session.glossary.tombstones)
-        if !pairs.isEmpty { learned(session.id, pairs) }
+        if !pairs.isEmpty { learned(record.dictationID, pairs) }
     }
 
     /// Keeps the one insertion record after a verified insertion into the element the context read read, with the
@@ -1646,7 +1656,7 @@ public struct InputEnvironment: Sendable, Equatable {
         let after = ContextReadWalker.whole(
             Array(units[caretAt..<min(units.count, caretAt + Self.anchorLength)]), caretAt: 0)
         insertionRecord = InsertionRecord(
-            pid: target.app.pid, token: token,
+            dictationID: session.id, pid: target.app.pid, token: token,
             text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now)
     }
 
@@ -1839,10 +1849,11 @@ public struct InputEnvironment: Sendable, Equatable {
             }
         }
         let endToInsert = endToInsertMilliseconds(session)
-        publish(
-            .settled(
-                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
-                cleanupModel: session.cleaned?.modelID))
+        let signal = DictationSignal.settled(
+            sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
+            cleanupModel: session.cleaned?.modelID)
+        onBackgroundWorkSignal?(signal)
+        publish(signal)
         recordOutcome(outcome, session: session.id)
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))

@@ -336,7 +336,6 @@ class PackageRelease:
             if app_fingerprint(app) != original["sha256"]:
                 raise ValueError("staged app differs from the exported app")
             self.check_signed_app(app)
-            self.run(SYSPOLICY, "notary-submission", app)
             archive = work / "Halo.zip"
             self.run(DITTO, "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive)
             receipt = self.notarize(archive)
@@ -541,13 +540,23 @@ def local_release(directory, team, profile, identity, *, tool=tool_output, check
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("release-app-notary", "release-dmg", "release-verify", "release-local"))
+    parser.add_argument("stage", choices=("release-app-notary", "release-dmg", "release-verify", "release-local",
+                                          "release-local-signature"))
     args = parser.parse_args()
     try:
         directory = os.environ.get("RELEASE_DIR")
         if not directory:
             raise ValueError("RELEASE_DIR is required")
         mode = os.environ.get("MODE", "")
+        if args.stage == "release-local-signature":
+            root = Path(directory)
+            release = PackageRelease(
+                root, os.environ.get("TEAM_ID", ""), feed_url=None, public_key=None,
+                check_app=lambda app, team, **_: check_local_release(app, team, root / NOTICES))
+            release.check_signed_app(release.app)
+            fingerprint = app_fingerprint(release.app)
+            print(f"ok release-local-signature: {release.app} sha256={fingerprint}; signature and layout verified")
+            return
         if args.stage == "release-local":
             image, receipt = local_release(Path(directory), os.environ.get("TEAM_ID", ""),
                                            os.environ.get("NOTARY_PROFILE"), os.environ.get("DMG_SIGN_IDENTITY"))

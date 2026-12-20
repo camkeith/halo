@@ -1,0 +1,57 @@
+---
+// Privacy (redesign-website D6, D24): a switch that turns Wi-Fi off, what keeps working, and everything
+// that can leave the Mac with who gets it. The lists follow "What leaves your Mac" in the Privacy Policy;
+// when docs/legal/privacy.md changes, they change with it. The switch is a checkbox and CSS, so it works
+// without JavaScript. Each row shows its state as a word, never as a color alone.
+import Link from './Link.astro';
+
+const stays = [
+  ['Dictation and cleanup', 'Your voice becomes text on this Mac.'],
+  ['Meetings', 'The audio, the transcript and the summary are made and kept here.'],
+  ['Notes and search', 'They are in an encrypted library on this Mac.'],
+  ['Ask', 'A model on this Mac reads your question and writes the answer.'],
+];
+const goes = [
+  ['Model downloads', 'From Hugging Face, for the models you choose. An unfinished one resumes when Halo opens.', 'Waits'],
+  ['Web search in Ask', 'Off until you set up a provider. You see each query, and it is sent only if you approve it.', 'Off'],
+  ['Images a note links to', 'From the site that hosts them, only when you click Load.', 'Not loaded'],
+];
+---
+<section id="privacy" tabindex="-1" class="band band-sunken privacy" aria-labelledby="privacy-title">
+  <div class="frame">
+    <div class="section-head">
+      <h2 id="privacy-title">Turn Wi‑Fi off. Halo keeps working.</h2>
+      <p>Once its models are on your Mac, Halo hears, writes and answers without the internet. There is no account, no telemetry and no crash report. What you say, record, write or ask is never sent to us.</p>
+    </div>
+    <div class="wifi">
+      <label class="wifi-switch">
+        <svg class="ic" aria-hidden="true"><use href="#i-wifi" /></svg>
+        <span>Wi‑Fi</span>
+        <input type="checkbox" role="switch" checked aria-describedby="wifi-note" />
+        <span class="vh" id="wifi-note">An example. It changes the list below, not your Mac.</span>
+      </label>
+      <div class="wifi-cols">
+        <div>
+          <h3>On your Mac</h3>
+          <ul class="wifi-list">
+            {stays.map(([name, text]) => <li><strong>{name}</strong><span class="state">Works</span><p>{text}</p></li>)}
+          </ul>
+        </div>
+        <div>
+          <h3>Uses the internet</h3>
+          <ul class="wifi-list wifi-net">
+            {goes.map(([name, text, off]) => (
+              <li>
+                <strong>{name}</strong>
+                <span class="state"><span class="when-on">Your choice</span><span class="when-off">{off}</span></span>
+                <p>{text}</p>
+              </li>
+            ))}
+          </ul>
+          <p class="wifi-more">These are the only requests Halo makes by itself or for you. Each shows its receiver your IP address and standard details such as your macOS version. <strong>Offline</strong> in <span class="nowrap">Settings › Privacy</span> stops all three.</p>
+        </div>
+      </div>
+      <p class="wifi-out">Your words also go where you put them: into the app you type in, onto the clipboard when you copy, or into a file you export. A link opens in your browser. Apple’s Writing Tools and Look Up are off in notes until you allow them. <Link href="/privacy/#what-leaves-your-mac">Read the Privacy Policy</Link> or see <Link href="#q-permissions">what Halo can read on your Mac</Link>.</p>
+    </div>
+  </div>
+</section>

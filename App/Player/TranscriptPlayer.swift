@@ -61,6 +61,7 @@ import Observation
     /// The drag that is running paused the audio, so its end plays on; any other pause clears it.
     @ObservationIgnored private var resumeAfterScrub = false
     /// Called after playback stopped by itself or by a pause, so the owner can let go of audio nobody is looking at.
+    @ObservationIgnored var prepareToPlay: @MainActor () -> Bool = { true }
     @ObservationIgnored var stopped: @MainActor () -> Void = {}
     /// Positions of recently shown recordings, for this app session only (50 entries).
     @ObservationIgnored private var memory: [(id: String, position: Double)] = []
@@ -147,7 +148,7 @@ import Observation
     // MARK: Transport
 
     func play() {
-        guard let audio, !isPlaying else { return }
+        guard let audio, !isPlaying, prepareToPlay() else { return }
         if position >= duration - 0.01 { position = 0 }
         guard schedule(from: position, audio: audio) else { return }
         isPlaying = true

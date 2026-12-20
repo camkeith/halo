@@ -40,11 +40,13 @@ public final class KeyEventTap: KeyEventSource {
     private static let keyMask =
         CGEventMask(1 << CGEventType.keyDown.rawValue) | CGEventMask(1 << CGEventType.keyUp.rawValue)
 
+    public let workAdmission: DictationWorkAdmission?
     public let events: AsyncStream<KeyEvent>
     private let continuation: AsyncStream<KeyEvent>.Continuation
     private let state = Mutex(State())
 
-    public init() {
+    public init(workAdmission: DictationWorkAdmission? = nil) {
+        self.workAdmission = workAdmission
         (events, continuation) = AsyncStream.makeStream(of: KeyEvent.self)
     }
 
@@ -202,7 +204,10 @@ public final class KeyEventTap: KeyEventSource {
             let machTime = event.timestamp
             switch type {
             case .flagsChanged:
-                continuation.yield(.flags(keyCode: keyCode, flags: event.flags, machTime: machTime))
+                let flags = event.flags
+                workAdmission?.willDeliverModifier(flags)
+                let input = KeyEvent.flags(keyCode: keyCode, flags: flags, machTime: machTime)
+                if case .terminated = continuation.yield(input) { workAdmission?.finishHandling(input) }
             case .keyDown:
                 let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
                 continuation.yield(

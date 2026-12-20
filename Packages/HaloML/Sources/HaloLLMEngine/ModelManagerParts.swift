@@ -12,9 +12,17 @@ public protocol ResidentModel: AnyObject {
     /// Token ids that end a turn.
     var stopTokens: Set<Int> { get }
     /// A runner over a new, empty cache.
-    func makeRunner(temperature: Double) -> any StepRunner
+    func makeRunner(temperature: Double) throws -> any StepRunner
     /// `count` tokens of neutral text for calibration, the warm-up and the speed check.
     func fillerTokens(count: Int) -> [Int]
+}
+
+/// A loaded embedding model. It holds MLX state, so it never leaves the `ModelManager` actor.
+public protocol ResidentEmbedder: AnyObject {
+    /// The text as the model was trained to see it, cut to its window.
+    func tokens(_ text: String, purpose: EmbeddingPurpose) -> [Int]
+    /// One unit vector of `dimensions` per input, in order.
+    func embed(_ inputs: [[Int]], dimensions: Int) throws -> [[Float]]
 }
 
 /// Loads verified models (D7). The production loader is Halo's bounded loader over MLX.
@@ -28,6 +36,9 @@ public protocol ModelLoading: Sendable {
     func load(
         spec: ModelSpec, directory: URL, initiator: LoadInitiator, isolation: isolated (any Actor)?
     ) async throws -> any ResidentModel
+    func loadEmbedder(
+        spec: ModelSpec, directory: URL, initiator: LoadInitiator, isolation: isolated (any Actor)?
+    ) async throws -> any ResidentEmbedder
 }
 
 /// Free memory for admission (D6): free plus inactive pages in production.

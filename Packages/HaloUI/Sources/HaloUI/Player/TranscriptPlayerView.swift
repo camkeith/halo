@@ -9,6 +9,8 @@ import SwiftUI
 @MainActor public final class TranscriptPlayerView: NSView {
     public static let height: CGFloat = WaveformView.contourHeight + WaveformView.rulerHeight
 
+    public static let meetingHeight: CGFloat = 2 * WaveformView.meetingLaneHeight + WaveformView.rulerHeight
+
     public let waveform = WaveformView()
     public let speedChip = SpeedChip()
     let playButton = PlayerPlayButton()
@@ -23,9 +25,13 @@ import SwiftUI
     private var displayLink: CADisplayLink?
     private var stepTimer: Timer?
     private var shownSecond = -1
+    private let meLabel = NSTextField(labelWithString: "Me")
+    private let othersLabel = NSTextField(labelWithString: "Others")
 
     public override var isFlipped: Bool { true }
-    public override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
+    public override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: waveform.intrinsicContentSize.height)
+    }
 
     public override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,6 +40,13 @@ import SwiftUI
         positionField.alignment = .right
         positionField.setAccessibilityElement(false)
         for view in [playButton, waveform, positionField, speedChip] as [NSView] { addSubview(view) }
+        for label in [meLabel, othersLabel] {
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.textColor = HaloTokens.Color.ink2.nsColor
+            label.isHidden = true
+            label.setAccessibilityElement(false)
+            addSubview(label)
+        }
         playButton.target = self
         playButton.action = #selector(togglePlay)
         waveform.seek = { [weak self] in self?.actions.seek($0) }
@@ -59,7 +72,14 @@ import SwiftUI
         if state.armedFromWord { playButton.setAccessibilityHelp("Plays from the word you clicked.") }
         speedChip.update(notch: state.speedNotch, labels: state.speedLabels, values: state.speedValues)
         waveform.update(state: state)
+        if previous?.meetingTracks != state.meetingTracks {
+            meLabel.isHidden = !state.meetingTracks
+            othersLabel.isHidden = !state.meetingTracks
+            invalidateIntrinsicContentSize()
+            needsLayout = true
+        }
         if previous?.id != state.id { speedChip.closePopover() }
+        if previous?.id != state.id || previous?.duration != state.duration { shownSecond = -1 }
         refreshPosition()
         updateClock()
     }
@@ -79,7 +99,9 @@ import SwiftUI
         let second = Int(position.rounded(.down))
         if second != shownSecond || positionField.stringValue.isEmpty {
             shownSecond = second
+            let width = positionField.intrinsicContentSize.width
             positionField.stringValue = PlayerTime.position(position, of: duration)
+            if positionField.intrinsicContentSize.width != width { needsLayout = true }
             playButton.setAccessibilityValue(TranscriptPlayerState.spokenPosition(position, of: duration))
         }
         onFrame(position)
@@ -147,7 +169,7 @@ import SwiftUI
     public override func layout() {
         super.layout()
         let button: CGFloat = 28
-        let contour = WaveformView.contourHeight
+        let contour = waveform.contourHeight
         playButton.frame = CGRect(x: 0, y: (contour - button) / 2, width: button, height: button)
         speedChip.frame = CGRect(x: bounds.width - 52, y: (contour - 24) / 2, width: 52, height: 24)
         positionField.sizeToFit()
@@ -155,15 +177,28 @@ import SwiftUI
         positionField.frame = CGRect(
             x: speedChip.frame.minX - 8 - positionWidth, y: (contour - positionField.frame.height) / 2,
             width: positionWidth, height: positionField.frame.height)
-        let waveX = playButton.frame.maxX + HaloTokens.Spacing.md
+        var waveX = playButton.frame.maxX + HaloTokens.Spacing.md
+        if state?.meetingTracks == true {
+            let lane = WaveformView.meetingLaneHeight
+            let labels = [meLabel, othersLabel]
+            for (index, label) in labels.enumerated() {
+                label.sizeToFit()
+                label.frame.origin = CGPoint(
+                    x: waveX, y: CGFloat(index) * lane + (lane - label.frame.height) / 2)
+            }
+            waveX += labels.map { $0.frame.width }.max() ?? 0
+            waveX += HaloTokens.Spacing.sm
+        }
         waveform.frame = CGRect(
             x: waveX, y: 0, width: max(positionField.frame.minX - HaloTokens.Spacing.md - waveX, 40),
-            height: Self.height)
+            height: waveform.intrinsicContentSize.height)
     }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         positionField.textColor = HaloTokens.Color.ink2.nsColor
+        meLabel.textColor = HaloTokens.Color.ink2.nsColor
+        othersLabel.textColor = HaloTokens.Color.ink2.nsColor
     }
 }
 

@@ -279,6 +279,8 @@ public struct MeetingViewState: Equatable, Sendable {
     public var redoTitle: String
     public var redoEnabled: Bool
     public var deleteEnabled: Bool
+    /// Redact waits for the final transcript: a pass that is still writing would be refused.
+    public var redactEnabled: Bool
 
     public static let defaultTitle = "Meeting"
     public static let meLabel = "Me"
@@ -294,6 +296,13 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let deleteMessage =
         "It stays in Trash for 30 days with its audio and transcript, and Restore puts it back."
     public static let deleteButton = "Delete Meeting"
+    public static let redact = "Redact\u{2026}"
+    public static let redactQuestion = "Redact what was said here?"
+    public static let redactMessage =
+        "Halo erases these words and silences the call for as long as they lasted, on both sides. The meeting's "
+        + "summary and action items go too, because they may repeat them, and so do answers in Ask that used this "
+        + "meeting. This can't be undone. Files you exported are not changed."
+    public static let redactButton = "Redact"
     public static let nothingSaid = "Nothing said yet."
     public static let jumpToLive = "Jump to live"
     public static let readLatestCaption = "Read latest caption"
@@ -397,7 +406,7 @@ public struct MeetingViewState: Equatable, Sendable {
             items: items(input, me: me, others: others), isLive: isLive, notes: notes(input, canRedo: canRedo),
             progress: input.phase == .writing ? writing : nil, hallmark: hallmark(input),
             renameEnabled: !input.inPerson, othersLabel: others, redoTitle: redo(in: input.redoLanguage),
-            redoEnabled: canRedo, deleteEnabled: !isLive)
+            redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)
     }
 
     /// Rows and gap rows in time order. A track that has final segments shows only those; a gap ends a turn.

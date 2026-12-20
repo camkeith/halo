@@ -36,7 +36,9 @@ import Observation
     /// Today" is on and the library is open, unless the append already failed.
     func destinations() -> NoFieldDestinations {
         var destinations: NoFieldDestinations = keepsDictations() ? .dictations : []
-        if settings.dictationToToday, coordinator() != nil, !appendFailed { destinations.insert(.today) }
+        if settings.dictationToToday, coordinator()?.canWriteNotes() == true, !appendFailed {
+            destinations.insert(.today)
+        }
         return destinations
     }
 
@@ -76,6 +78,11 @@ import Observation
         else { return }
         guard let coordinator = coordinator() else {
             HaloLog.notes.notice("today append failed reason=locked")
+            return
+        }
+        guard coordinator.canWriteNotes() else {
+            appendFailed = true
+            destinationsChanged()
             return
         }
         do {

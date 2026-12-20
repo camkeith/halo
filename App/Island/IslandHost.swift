@@ -106,30 +106,38 @@ struct MenuTrackingObserver {
     var add: @MainActor (DistributedNotificationCenter.SuspensionBehavior, @escaping @MainActor () -> Void) -> Any
     var remove: @MainActor (Any) -> Void
 
-    static let beginTracking = Notification.Name("com.apple.HIToolbox.beginMenuTrackingNotification")
+    #if HALO_APP_STORE
+        /// The name is undocumented, so the store edition does not observe it (add-macos-testflight D10): there the
+        /// swell can stay while another app's menu is open.
+        static var live: MenuTrackingObserver { MenuTrackingObserver(add: { _, _ in NSNull() }, remove: { _ in }) }
+    #else
+        static let beginTracking = Notification.Name("com.apple.HIToolbox.beginMenuTrackingNotification")
 
-    static var live: MenuTrackingObserver {
-        MenuTrackingObserver(
-            add: { behavior, onBegin in
-                let receiver = MenuTrackingReceiver(onBegin)
-                DistributedNotificationCenter.default().addObserver(
-                    receiver, selector: #selector(MenuTrackingReceiver.began(_:)), name: beginTracking, object: nil,
-                    suspensionBehavior: behavior)
-                return receiver
-            },
-            remove: { token in DistributedNotificationCenter.default().removeObserver(token) })
-    }
+        static var live: MenuTrackingObserver {
+            MenuTrackingObserver(
+                add: { behavior, onBegin in
+                    let receiver = MenuTrackingReceiver(onBegin)
+                    DistributedNotificationCenter.default().addObserver(
+                        receiver, selector: #selector(MenuTrackingReceiver.began(_:)), name: beginTracking, object: nil,
+                        suspensionBehavior: behavior)
+                    return receiver
+                },
+                remove: { token in DistributedNotificationCenter.default().removeObserver(token) })
+        }
+    #endif
 }
 
-private final class MenuTrackingReceiver: NSObject {
-    private let onBegin: @MainActor () -> Void
+#if !HALO_APP_STORE
+    private final class MenuTrackingReceiver: NSObject {
+        private let onBegin: @MainActor () -> Void
 
-    init(_ onBegin: @escaping @MainActor () -> Void) { self.onBegin = onBegin }
+        init(_ onBegin: @escaping @MainActor () -> Void) { self.onBegin = onBegin }
 
-    @objc func began(_ note: Notification) {
-        MainActor.assumeIsolated { onBegin() }
+        @objc func began(_ note: Notification) {
+            MainActor.assumeIsolated { onBegin() }
+        }
     }
-}
+#endif
 
 // MARK: - Renderer
 

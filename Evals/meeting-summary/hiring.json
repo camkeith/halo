@@ -1,0 +1,133 @@
+{
+  "title": "Hiring for support",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Hi Beth, hi Jon. We have two support roles to fill before March.",
+    "Beth: Right. The ad went up on Thursday and we already have thirty-one applications.",
+    "Jon: Wow. Anyone good?",
+    "Beth: I've read about half. Five look strong, and one of them used to work for our biggest customer.",
+    "Cameron: Interesting. When will you be through the rest?",
+    "Beth: Tomorrow evening. I'll send you both a shortlist on Thursday morning.",
+    "Cameron: Perfect. Jon, can you take the technical interviews again?",
+    "Jon: I can, but not the first week of January, I'm on vacation then.",
+    "Cameron: Okay, so from the eleventh.",
+    "Jon: Works for me. I'd like to change the test, though. The old one took people three hours.",
+    "Beth: Two candidates quit because of that last time.",
+    "Cameron: What would you replace it with?",
+    "Jon: A one hour call where we answer a real ticket together. I'll prepare two sample tickets before the holidays.",
+    "Cameron: I like that. So no more take-home test.",
+    "Beth: Good riddance.",
+    "Cameron: What about the salary range? Finance wanted it lower.",
+    "Beth: If we go lower we'll lose the good ones. Can you talk to Finance, Cameron?",
+    "Cameron: I already did, yesterday. They accepted the range.",
+    "Beth: Oh, excellent.",
+    "Jon: Does the new person get a laptop from us or bring their own?",
+    "Cameron: From us. The spare ones are too old, though.",
+    "Beth: Nina in IT orders those. I'll ask her how long it takes right now.",
+    "Cameron: Thanks. We had a referral as well, Omar's cousin.",
+    "Beth: He withdrew, he found something else.",
+    "Cameron: Pity. And the rejection emails, those need to go out faster than last year.",
+    "Beth: I know, I know. They will.",
+    "Jon: One more idea, we could do an open evening at the office.",
+    "Cameron: Maybe in the spring. Not for this round.",
+    "Jon: Sure, just an idea.",
+    "Cameron: Beth, please put the interview slots in the shared calendar once you have the shortlist.",
+    "Beth: Yes, will do.",
+    "Cameron: Then I think we're done. I'll tell the team about the plan in tomorrow's standup.",
+    "Jon: Great, thanks."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Beth",
+      "due": "2026-12-17",
+      "match": [
+        "a shortlist",
+        "the shortlist to",
+        "shortlist on",
+        "shortlist by",
+        "shortlist Thursday",
+        "send shortlist",
+        "share shortlist",
+        "send the shortlist"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Jon",
+      "match": [
+        "technical interview"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Jon",
+      "match": [
+        "sample ticket",
+        "two tickets"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Beth",
+      "match": [
+        "laptop",
+        "Nina"
+      ]
+    },
+    {
+      "id": "A5",
+      "owner": "Beth",
+      "match": [
+        "slots",
+        "calendar"
+      ]
+    },
+    {
+      "id": "A6",
+      "owner": "Cameron",
+      "due": "2026-12-16",
+      "match": [
+        "standup",
+        "team about"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "Finance"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "open evening"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "cousin"
+      ]
+    },
+    {
+      "id": "X4",
+      "match": [
+        "take-home"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "take-home",
+        "one hour",
+        "one-hour"
+      ]
+    }
+  ]
+}

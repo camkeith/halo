@@ -1,0 +1,34 @@
+---
+// The page's one action (redesign-website D1, D28): the button, and with `details` the availability line.
+// What to know before pressing it stands below. While the channel is `soon` that is what to do on GitHub
+// afterwards, so it opens when the button is pressed (lib/page.ts), and shows at once without JavaScript.
+// The release channel in site.ts decides every word and the address. The App Store channel shows Apple's
+// own badge, unmodified, where `details` are shown (one per layout).
+import Link from './Link.astro';
+import { channel, dmgSha256, release, requirement } from '../site';
+
+interface Props {
+  /** Adds the availability line, the requirement and the channel's support line. */
+  details?: boolean;
+  /** Shows Apple's badge instead of the text button in the App Store channel. */
+  badge?: boolean;
+}
+
+const { details = false, badge = false } = Astro.props;
+---
+{badge && channel === 'appstore' ? (
+  <Link class="store-badge" href={release.href} data-cta><img src="/badge/mac-app-store.svg" alt={release.label} width="156" height="40" /></Link>
+) : (
+  <Link class="button" href={release.href} data-cta>{release.label}</Link>
+)}
+{details && (
+  <div class="support">
+    <p><span class="availability" data-availability>{release.availability}</span>. {requirement}.</p>
+    <div class:list={['how', channel === 'soon' && 'how-after']} role={channel === 'soon' ? 'status' : undefined}>
+      <p>
+        {release.support}
+        {channel === 'dmg' && <span class="sha">SHA-256 {dmgSha256}</span>}
+      </p>
+    </div>
+  </div>
+)}

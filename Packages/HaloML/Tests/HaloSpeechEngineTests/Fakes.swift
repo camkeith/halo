@@ -66,7 +66,7 @@ final class Permits: Sendable {
 func eventually(
     _ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ condition: @Sendable () async -> Bool
 ) async {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
     while ContinuousClock.now < deadline {
         if await condition() { return }
         try? await Task.sleep(for: .milliseconds(5))
@@ -84,7 +84,7 @@ func atLowPriority<T: Sendable>(
         return try await operation()
     }
     defer { job.cancel() }
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
     while !finished.withLock({ $0 }), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(5))
     }

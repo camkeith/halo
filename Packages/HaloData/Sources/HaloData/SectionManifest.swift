@@ -51,28 +51,32 @@ enum SectionManifest {
     /// Concatenates the version's pieces. Each piece must be valid UTF-8.
     static func body(_ db: Database, versionID: String) throws -> String {
         let versionCount =
-            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM note_version WHERE id = ?", arguments: [versionID]) ?? 0
+            try Int.fetchOne(
+                db.cachedStatement(sql: "SELECT COUNT(*) FROM note_version WHERE id = ?"), arguments: [versionID]) ?? 0
         guard versionCount == 1 else { throw StoreError.invalidJournal }
         let hashes = try String.fetchAll(
-            db,
-            sql: """
-                SELECT section_hash FROM note_version_section
-                WHERE version_id = ?
-                ORDER BY ordinal
-                """,
+            db.cachedStatement(
+                sql: """
+                    SELECT section_hash FROM note_version_section
+                    WHERE version_id = +?
+                    ORDER BY ordinal
+                    """),
             arguments: [versionID]
         )
-        var bytes = Data()
+        var text = ""
         for hash in hashes {
-            guard
-                let compressed = try Data.fetchOne(
-                    db, sql: "SELECT compressed FROM section_blob WHERE hash = ?", arguments: [hash])
-            else { throw StoreError.invalidJournal }
-            let piece = try decompress(compressed, hash: hash)
-            guard String(bytes: piece, encoding: .utf8) != nil else { throw StoreError.invalidJournal }
-            bytes.append(piece)
+            text.append(try pieceText(db, hash: hash))
         }
-        // Not `String(bytes:encoding:)`, which drops a leading byte order mark: a body keeps every byte.
+        return text
+    }
+
+    static func pieceText(_ db: Database, hash: String) throws -> String {
+        guard
+            let compressed = try Data.fetchOne(
+                db.cachedStatement(sql: "SELECT compressed FROM section_blob WHERE hash = ?"), arguments: [hash])
+        else { throw StoreError.invalidJournal }
+        let bytes = try decompress(compressed, hash: hash)
+        // Keep leading byte order marks, including at piece boundaries.
         guard let text = String(validating: bytes, as: UTF8.self) else { throw StoreError.invalidJournal }
         return text
     }

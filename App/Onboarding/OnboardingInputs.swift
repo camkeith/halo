@@ -60,6 +60,8 @@ struct OnboardingInputs: Equatable {
     var sheet: ShortcutSheet?
     /// The Shortcuts step's live values; nil off the step.
     var shortcuts: ShortcutsInputs?
+    /// Complete's "Open Halo at login" checkbox (add-startup-setting D2).
+    var openAtLogin = false
 
     var dictationKeyBlockedByVoiceOver: Bool { voiceOver && dictationKey == .controlOption }
 }
@@ -121,7 +123,8 @@ extension OnboardingModel {
             guideLines: guideLines(inputs),
             animateTurn: inputs.animateTurn,
             shortcuts: shortcutsState(inputs),
-            completionSheet: inputs.sheet
+            completionSheet: inputs.sheet,
+            openAtLogin: inputs.openAtLogin
         )
     }
 
@@ -284,6 +287,10 @@ extension OnboardingModel {
         let typingOff: HealthStatus = inputs.skipped.contains(.typing) ? .info : .attention
         let typing: CompletionRow =
             switch report.scope {
+            case .full where HaloEdition.isAppStore:
+                CompletionRow(name: "Pasting", value: PermissionPhase.granted.valueText, kind: .status(.ready))
+            case .notGranted where HaloEdition.isAppStore:
+                CompletionRow(name: "Pasting", value: "Clipboard only", kind: .status(.info))
             case .full: CompletionRow(name: "Typing", value: "Every app", kind: .status(.ready))
             case .chosenAppsOnly: CompletionRow(name: "Typing", value: "Chosen apps only", kind: .status(.attention))
             case .notGranted: CompletionRow(name: "Typing", value: "Clipboard only", kind: .status(typingOff))
@@ -307,7 +314,10 @@ extension OnboardingModel {
                 CompletionRow(
                     name: "Any app", value: "Tested · \(String(format: "%.2f", seconds)) s", kind: .status(.ready))
             case .tested(nil): CompletionRow(name: "Any app", value: "Tested", kind: .status(.ready))
-            case .copied: CompletionRow(name: "Any app", value: "Copied, not typed", kind: .status(.info))
+            case .copied:
+                CompletionRow(
+                    name: "Any app", value: HaloEdition.isAppStore ? "Copied" : "Copied, not typed",
+                    kind: .status(.info))
             case nil: CompletionRow(name: "Any app", value: "Not tried", kind: .status(.info))
             }
         return [microphone, typing, shortcuts]

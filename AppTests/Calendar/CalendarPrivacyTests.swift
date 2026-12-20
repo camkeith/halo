@@ -180,7 +180,7 @@ import Testing
         let probe = Logger(subsystem: HaloLog.subsystem, category: "calendar-privacy-test")
         func observedBoundary() async throws -> Bool {
             let token = UUID().uuidString
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(5))
             while stream.isRunning, ContinuousClock.now < deadline {
                 probe.info("calendar privacy probe \(token, privacy: .public)")
                 try await Task.sleep(for: .milliseconds(50))

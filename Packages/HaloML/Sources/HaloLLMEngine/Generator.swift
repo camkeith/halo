@@ -4,10 +4,17 @@ import HaloCore
 /// One model's forward passes over one KV cache (add-llm-service D8). Production runs the model and evaluates the
 /// cache on the GPU; tests use a fake. It holds MLX state, so it never leaves the actor that made it.
 public protocol StepRunner: AnyObject {
+    /// Reads from disk what `prefill` of these tokens needs, before that step submits its GPU work. Returns whether
+    /// it read anything, so the caller can look at the guard again. `prefill` of the same tokens must follow.
+    func prepare(_ tokens: ArraySlice<Int>) throws -> Bool
     /// Feeds prompt tokens into the cache and evaluates it (one prefill step).
     func prefill(_ tokens: ArraySlice<Int>) throws
     /// Feeds one token and returns the next one (one decode step).
     func decode(after token: Int) throws -> Int
+}
+
+extension StepRunner {
+    public func prepare(_ tokens: ArraySlice<Int>) throws -> Bool { false }
 }
 
 /// What a generation needs besides its runner and prompt.
@@ -146,8 +153,14 @@ public struct Generator: Sendable {
         while position < body.count {
             guard await boundary(&output, phase: .prefill, send: send) else { return output }
             let count = min(parameters.stepTokens ?? sizer.nextTokens(), body.count - position)
+            let chunk = body[position..<(position + count)]
+            let readStart = now()
+            if try runner.prepare(chunk) {
+                output.prefillSeconds += (now() - readStart).seconds
+                guard await boundary(&output, phase: .prefill, send: send) else { return output }
+            }
             let stepStart = now()
-            try step(tokens: count) { try runner.prefill(body[position..<(position + count)]) }
+            try step(tokens: count) { try runner.prefill(chunk) }
             let seconds = (now() - stepStart).seconds
             output.prefillSeconds += seconds
             output.prefillSteps.append(count)
@@ -208,6 +221,8 @@ public struct Generator: Sendable {
                 }
             } catch { break }
             if Task.isCancelled { break }
+            // The scheduler callback can suspend even when it reports no preemption.
+            if gate.flag.isHeld { continue }
             return true
         }
         output.finish = .cancelled

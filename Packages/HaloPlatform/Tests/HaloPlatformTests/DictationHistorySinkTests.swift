@@ -136,9 +136,13 @@ struct DictationHistorySinkTests {
     private func dictate(hold: Duration = .milliseconds(300)) async {
         rig.fnDown()
         #expect(await rig.waitForListening())
-        #expect(await eventually { rig.clock.sleepers == 3 })
+        #expect(await waitForSnapshotTimer())
         rig.advance(hold)
         rig.fnUp()
+    }
+
+    private func waitForSnapshotTimer() async -> Bool {
+        await eventually { rig.clock.hasPendingSleep(dueIn: .milliseconds(300)) }
     }
 
     private func waitForTerminals(_ count: Int) async -> Bool {
@@ -363,9 +367,14 @@ struct DictationHistorySinkTests {
         let before = try #require(recorder.settledGroups.first ?? nil)
 
         rig.advance(.seconds(1))
+        let unrelatedTimer = Task { await rig.clock.sleep(for: .seconds(30)) }
+        defer { unrelatedTimer.cancel() }
+        try #require(await eventually { rig.clock.hasPendingSleep(dueIn: .seconds(30)) })
+        let priorFocusReads = rig.ax.targetReads
         rig.fnDown()
         try #require(await rig.waitForListening())
-        try #require(await eventually { rig.clock.sleepers == 3 })
+        try #require(await waitForSnapshotTimer())
+        try #require(await eventually { rig.ax.targetReads > priorFocusReads })
         rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
         rig.advance(.milliseconds(300))
         rig.fnUp()

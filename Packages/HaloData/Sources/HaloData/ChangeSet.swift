@@ -37,7 +37,8 @@ enum ChangeJournal {
     /// ordinary note (add-notes-editor D16).
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
-        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
+        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil,
+        noteID: String = LocalStore.newID()
     ) throws -> String {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
         try Folders.requireFolder(db, id: folderID)
@@ -58,7 +59,6 @@ enum ChangeJournal {
                     try TaintRuns.stored(
                         previousBody: "", previousRuns: [], nextBody: body, claimed: $0, author: .owner))
             } ?? "[]"
-        let noteID = UUID().uuidString.lowercased()
         try db.execute(
             sql: """
                 INSERT INTO note (
@@ -136,11 +136,10 @@ enum ChangeJournal {
     /// Several notes' titles and bodies as one change set and one Undo (add-notes-editor D15). Every note must
     /// still be at its expected version, or `StoreError.conflict` is thrown before anything is written. Returns the
     /// fields to record; the caller indexes the bodies and records the set with `record`.
-    /// `exactRuns` stores each edit's runs as given (a restored version's own runs, D14) instead of merging them
-    /// with the current labels, so a restore can bring back first-party text.
+    /// With a restored version ID, preserve that version's exact runs and imported link decisions.
     static func applyEdits(
         _ db: Database, _ edits: [NoteEdit], author: ChangeAuthor, createdAt: String, indexedAt: String?,
-        exactRuns: Bool = false
+        restoringVersionID: String? = nil
     ) throws -> [Field] {
         guard !edits.isEmpty, Set(edits.map(\.id)).count == edits.count else { throw StoreError.invalidJournal }
         for edit in edits {
@@ -155,7 +154,7 @@ enum ChangeJournal {
         for edit in edits {
             fields += try applyEdit(
                 db, noteID: edit.id, title: edit.title, body: edit.body, author: author, runs: edit.runs,
-                createdAt: createdAt, indexedAt: indexedAt, exactRuns: exactRuns)
+                createdAt: createdAt, indexedAt: indexedAt, restoringVersionID: restoringVersionID)
         }
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         return fields
@@ -183,7 +182,7 @@ enum ChangeJournal {
     /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
     private static func applyEdit(
         _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
-        createdAt: String, indexedAt: String?, exactRuns: Bool = false
+        createdAt: String, indexedAt: String?, restoringVersionID: String? = nil
     ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
@@ -204,7 +203,7 @@ enum ChangeJournal {
         let bodyChanged = !currentBody.utf8.elementsEqual(body.utf8)
         let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
         let nextRuns: [TaintRun]
-        if exactRuns {
+        if restoringVersionID != nil {
             // A restored version's own stored runs (D14), checked against its text, not merged with the current ones.
             _ = try TaintRuns.labels(for: body, runs: runs ?? [])
             nextRuns = runs ?? []
@@ -214,7 +213,9 @@ enum ChangeJournal {
                 previousRuns: previousRuns,
                 nextBody: body,
                 claimed: runs,
-                author: author
+                author: author,
+                preservingClippedLines: try bodyChanged && !previousRuns.isEmpty
+                    && VaultImportProvenance.isClipping(db, noteID: noteID)
             )
         }
         let taintChanged = nextRuns != previousRuns
@@ -241,6 +242,9 @@ enum ChangeJournal {
                 createdAt: createdAt,
                 taintRuns: TaintRuns.encode(nextRuns)
             )
+            try VaultImportProvenance.carry(
+                db, noteID: noteID, from: restoringVersionID ?? currentVersion,
+                oldBody: restoringVersionID == nil ? currentBody : body, to: afterID, newBody: body)
             fields.append(
                 Field(objectID: noteID, name: "body", beforeVersionID: beforeID, afterVersionID: afterID)
             )
@@ -261,7 +265,9 @@ enum ChangeJournal {
     static func markOwn(
         _ db: Database, noteID: String, start: Int, end: Int, author: ChangeAuthor, createdAt: String
     ) throws -> String {
-        guard author == .owner else { throw StoreError.invalidJournal }
+        guard author == .owner, try !VaultImportProvenance.isClipping(db, noteID: noteID) else {
+            throw StoreError.invalidJournal
+        }
         guard
             let row = try Row.fetchOne(
                 db, sql: "SELECT body, current_version_id FROM note WHERE id = ?", arguments: [noteID])
@@ -278,6 +284,8 @@ enum ChangeJournal {
             createdAt: createdAt,
             taintRuns: TaintRuns.encode(nextRuns)
         )
+        try VaultImportProvenance.carry(
+            db, noteID: noteID, from: currentVersion, oldBody: body, to: afterID, newBody: body)
         return try insertSet(
             db,
             refs: noteRefs(noteID),
@@ -343,6 +351,56 @@ enum ChangeJournal {
         )
     }
 
+    /// Sets `trashed_at` on every listed dictation that is settled (not `recording`) and not in Trash yet, in one
+    /// owner `trashed-dictations` set whose refs hold the count only (add-trash-everywhere D2). Nil, with nothing
+    /// written, when no dictation changed. Text and audio stay.
+    static func trashDictations(_ db: Database, ids: [String], createdAt: String) throws -> (setID: String, count: Int)?
+    {
+        var fields: [Field] = []
+        var seen: Set<String> = []
+        for id in ids where seen.insert(id).inserted {
+            guard
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT state, trashed_at FROM dictation WHERE id = ?", arguments: [id])
+            else { continue }
+            let state: String = row["state"]
+            let existing: String? = row["trashed_at"]
+            guard state != "recording", existing == nil else { continue }
+            try db.execute(sql: "UPDATE dictation SET trashed_at = ? WHERE id = ?", arguments: [createdAt, id])
+            fields.append(Field(kind: "dictation", objectID: id, name: "trashed_at", afterValue: createdAt))
+        }
+        guard !fields.isEmpty else { return nil }
+        try LearnedSources.follow(db, dictationIDs: fields.map(\.objectID), at: createdAt)
+        let setID = try insertSet(
+            db, refs: objectRefs([], count: fields.count), author: .owner, turnID: nil,
+            messageKey: "trashed-dictations", createdAt: createdAt, fields: fields)
+        return (setID, fields.count)
+    }
+
+    /// Clears `trashed_at` on every listed dictation in Trash, in one owner `restored-dictations` set. Nil when none
+    /// was in Trash.
+    static func restoreDictations(_ db: Database, ids: [String], createdAt: String) throws -> (
+        setID: String, count: Int
+    )? {
+        var fields: [Field] = []
+        var seen: Set<String> = []
+        for id in ids where seen.insert(id).inserted {
+            guard
+                let existing = try String.fetchOne(
+                    db, sql: "SELECT trashed_at FROM dictation WHERE id = ? AND trashed_at IS NOT NULL",
+                    arguments: [id])
+            else { continue }
+            try db.execute(sql: "UPDATE dictation SET trashed_at = NULL WHERE id = ?", arguments: [id])
+            fields.append(Field(kind: "dictation", objectID: id, name: "trashed_at", beforeValue: existing))
+        }
+        guard !fields.isEmpty else { return nil }
+        try LearnedSources.follow(db, dictationIDs: fields.map(\.objectID), at: createdAt)
+        let setID = try insertSet(
+            db, refs: objectRefs([], count: fields.count), author: .owner, turnID: nil,
+            messageKey: "restored-dictations", createdAt: createdAt, fields: fields)
+        return (setID, fields.count)
+    }
+
     /// Purges the note immediately. Does not set `trashed_at`. Handlers run before the note row is deleted.
     static func deleteNow(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
         guard try Row.fetchOne(db, sql: "SELECT id FROM note WHERE id = ?", arguments: [noteID]) != nil else {
@@ -354,8 +412,28 @@ enum ChangeJournal {
     /// Calls every handler with `purge`, then deletes the note. The journal handler drops the versions.
     /// `pin_until` does not keep a version. The note delete tombstones change sets and clears stored titles.
     static func purge(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
-        try walk(db, event: .purge, noteID: noteID, handlers: handlers)
-        try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+        try purgeNotes(db, noteIDs: [noteID], handlers: handlers)
+    }
+
+    static func purgeNotes(_ db: Database, noteIDs: [String], handlers: [any DerivedDataHandler]) throws {
+        guard !noteIDs.isEmpty else { return }
+        let doomed = Set(noteIDs)
+        var touchedAttachments = Set<String>()
+        let hasSourceOccurrences = try db.tableExists("source_occurrence")
+        for noteID in noteIDs {
+            touchedAttachments.formUnion(try NoteGraph.referencedAttachments(db, noteID: noteID))
+            try NoteGraph.rehomeAttachments(db, noteID: noteID, excluding: doomed)
+        }
+        for noteID in noteIDs {
+            if hasSourceOccurrences {
+                try db.execute(
+                    sql: "UPDATE source_occurrence SET pending_note_id = NULL WHERE pending_note_id = ?",
+                    arguments: [noteID])
+            }
+            try walk(db, event: .purge, noteID: noteID, handlers: handlers)
+            try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+        }
+        try NoteGraph.deleteUnusedAttachments(db, ids: touchedAttachments)
     }
 
     /// Drops non-current versions through the handlers, then tombstones change sets whose body fields pointed at one.
@@ -413,9 +491,11 @@ enum ChangeJournal {
     /// Fields are grouped by object. `title` and `body` merge against the note's versions. Every other field is
     /// reverted only while its current value is the value the change wrote; otherwise it is kept and reported.
     /// The recorded `undone` set covers the same objects, so undoing it is Redo. A note that ends outside Trash keeps
-    /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update.
+    /// titles unique, as a restore does. `indexedAt` is stored with each reverted note's row update. `again` also
+    /// reverts an undone graph edit whose result stands once more, because undoing a later edit restored it.
     static func undo(
-        _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
+        _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false,
+        graphCreatedAt: String? = nil, again: Bool = false
     ) throws
         -> UndoResult
     {
@@ -425,23 +505,60 @@ enum ChangeJournal {
         else { throw StoreError.invalidJournal }
         let raw: String = row["undo_state"]
         let refs: String = row["message_refs"]
-        let isChatSet =
-            (try? JSONDecoder().decode([ObjectRef].self, from: Data(refs.utf8)))?.contains {
-                $0.kind == AskJournal.objectKind
-            } == true
+        let objects = try? JSONDecoder().decode([ObjectRef].self, from: Data(refs.utf8))
+        let isChatSet = objects?.contains { $0.kind == AskJournal.objectKind } == true
         if isChatSet && !includesAsk { throw StoreError.invalidChat }
         guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
-        guard state == .available else {
+        guard state == .available || (again && state == .undone) else {
+            if state == .undone, objects?.contains(where: { $0.kind == GraphBundleJournal.objectKind }) == true,
+                let merge = try GraphBundleJournal.standing(db, for: changeSetID)
+            {
+                return try GraphBundleJournal.undo(
+                    db, set: merge, createdAt: createdAt, graphCreatedAt: graphCreatedAt)
+            }
             // Chat sets and their inverse sets retain typed refs after the purge clears their field values.
             return UndoResult(
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
                 isChatTombstone: state == .tombstone && isChatSet)
         }
+        if objects?.contains(where: { $0.kind == GraphPinJournal.objectKind }) == true {
+            return try GraphPinJournal.undo(db, set: changeSetID, stamp: createdAt)
+        }
+        if objects?.contains(where: { $0.kind == GraphNamedViewJournal.objectKind }) == true {
+            return try GraphNamedViewJournal.undo(db, set: changeSetID, stamp: createdAt)
+        }
+        if objects?.contains(where: { $0.kind == GraphBundleJournal.objectKind }) == true {
+            return try GraphBundleJournal.undo(
+                db, set: changeSetID, createdAt: createdAt, graphCreatedAt: graphCreatedAt)
+        }
+        if objects?.contains(where: { $0.kind == GraphSuggestionJournal.objectKind }) == true {
+            return try GraphSuggestionJournal.undo(db, set: changeSetID, stamp: createdAt)
+        }
+        let relationship = objects?.contains { $0.kind == GraphRelationshipJournal.objectKind } == true
+        let inbox = objects?.contains { $0.kind == GraphInboxJournal.objectKind } == true
+        let alias = objects?.contains { $0.kind == GraphAliasJournal.objectKind } == true
+        if inbox || alias || relationship
+            || objects?.contains(where: { $0.kind == GraphIdentityJournal.objectKind }) == true
+        {
+            guard
+                let stamp = graphCreatedAt
+                    ?? StoreTime.date(from: createdAt).map({
+                        StoreTime.retrievalStamp(from: $0)
+                    })
+            else { throw StoreError.invalidJournal }
+            if inbox { return try GraphInboxJournal.undo(db, set: changeSetID, stamp: stamp) }
+            if alias { return try GraphAliasJournal.undo(db, set: changeSetID, stamp: stamp) }
+            if relationship { return try GraphRelationshipJournal.undo(db, set: changeSetID, stamp: stamp) }
+            return try GraphIdentityJournal.undo(db, set: changeSetID, stamp: stamp)
+        }
         if try MeetingJournal.isMeetingSet(db, changeSetID: changeSetID) {
             return try MeetingJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
         }
+        if try MeetingSummaryJournal.isSummarySet(db, changeSetID: changeSetID) {
+            return try MeetingSummaryJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
+        }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
-            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
+            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID, at: createdAt)
             try db.execute(
                 sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
             return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: nil)
@@ -475,6 +592,9 @@ enum ChangeJournal {
         for group in groups where group.kind == AskJournal.objectKind {
             guard includesAsk else { throw StoreError.invalidChat }
             try reversal.revertChat(id: group.id, fields: group.fields)
+        }
+        for group in groups where group.kind == "dictation" {
+            try reversal.revertDictation(id: group.id, fields: group.fields)
         }
         for group in groups where group.kind == "folder" {
             try reversal.deleteFolder(id: group.id, fields: group.fields)
@@ -770,6 +890,7 @@ enum ChangeJournal {
         "tag": ["path"],
         "property": ["type"],
         AskJournal.objectKind: ["title", "trashed_at"],
+        "dictation": ["trashed_at"],
     ]
 
     private static func storedFields(_ db: Database, changeSetID: String) throws -> [Field] {
@@ -1204,6 +1325,27 @@ extension ChangeJournal {
             }
         }
 
+        /// A dictation's `trashed_at`, compare-and-swap like a note's (add-trash-everywhere D2). A purged dictation
+        /// never gets here: its delete trigger tombstoned the set.
+        mutating func revertDictation(id: String, fields: [Field]) throws {
+            guard let row = try Row.fetchOne(db, sql: "SELECT trashed_at FROM dictation WHERE id = ?", arguments: [id])
+            else { throw StoreError.invalidJournal }
+            let trashedAt: String? = row["trashed_at"]
+            for field in fields where field.name == "trashed_at" {
+                guard field.afterValue == trashedAt else {
+                    keep("trashed_at")
+                    continue
+                }
+                try db.execute(
+                    sql: "UPDATE dictation SET trashed_at = ? WHERE id = ?", arguments: [field.beforeValue, id])
+                try LearnedSources.follow(db, dictationIDs: [id], at: createdAt)
+                inverse.append(
+                    Field(
+                        kind: "dictation", objectID: id, name: "trashed_at", beforeValue: trashedAt,
+                        afterValue: field.beforeValue))
+            }
+        }
+
         /// The three-way merge against the versions. A kept title is not copied into the recorded set. A note that
         /// ends outside Trash gets " 2" (then " 3") when a note not in Trash holds the title (add-notes-editor D7).
         private mutating func revertText(noteID: String, fields: [Field], note: Row, endsInTrash: Bool) throws {
@@ -1222,6 +1364,21 @@ extension ChangeJournal {
                 let afterID = try SectionManifest.insertVersion(
                     db, noteID: noteID, body: merged.body, createdAt: createdAt,
                     taintRuns: TaintRuns.encode(merged.runs))
+                var originVersion = version
+                var originBody = body
+                if let restored = fields.first(where: { $0.name == "body" })?.beforeVersionID,
+                    restored != version,
+                    try db.tableExists("source_version"),
+                    try Bool.fetchOne(
+                        db, sql: "SELECT EXISTS (SELECT 1 FROM source_version WHERE version_id = ?)",
+                        arguments: [restored]) == true,
+                    try SectionManifest.body(db, versionID: restored).utf8.elementsEqual(merged.body.utf8)
+                {
+                    originVersion = restored
+                    originBody = merged.body
+                }
+                try VaultImportProvenance.carry(
+                    db, noteID: noteID, from: originVersion, oldBody: originBody, to: afterID, newBody: merged.body)
                 inverse.append(
                     Field(objectID: noteID, name: "body", beforeVersionID: version, afterVersionID: afterID))
             }
@@ -1308,6 +1465,7 @@ public enum ChangeMessage {
     /// The message keys of journaled dictionary, alias and snippet writes.
     public static let personalizationKeys: [String] = [
         "added-word", "edited-word", "starred-word", "removed-word", "learned-words", "taught-word",
+        "taught-words",
         "imported-words", "cleared-learned-words", "deleted-all-words", "added-snippet", "edited-snippet",
         "removed-snippet", "trashed-snippets", "imported-snippets", "restored-word", "restored-spelling",
         "restored-suggestion", "restored-snippet",
@@ -1322,6 +1480,7 @@ public enum ChangeMessage {
         case "removed-word": "Remove Word"
         case "learned-words": "Learn Words"
         case "taught-word": "Teach Word"
+        case "taught-words": "Teach Words"
         case "imported-words": "Import Words"
         case "cleared-learned-words": "Clear Learned Words"
         case "deleted-all-words": "Delete All Words"
@@ -1338,6 +1497,22 @@ public enum ChangeMessage {
         case "restored-chat": "Put Back Chat"
         case "renamed-chat": "Rename Chat"
         case "branched-chat": "Branch into New Chat"
+        case "graph.pin": "Pin Node"
+        case "graph.unpin": "Unpin Node"
+        case "graph.alias.edit": "Edit Alias"
+        case "graph.inbox.confirm": "Confirm Name"
+        case "graph.inbox.ignore": "Leave Name Unlinked"
+        case "graph.suggestion.add": "Add Suggested Name"
+        case "graph.suggestion.dismiss": "Dismiss Suggestion"
+        case "graph.merge": "Merge"
+        case "graph.separate": "Separate"
+        case "graph.relationship.create": "Add Workplace"
+        case "graph.relationship.end": "End Workplace"
+        case "graph.relationship.remove": "Remove Workplace"
+        case "graph.identity.create": "Add Person or Company"
+        case "graph.identity.rename": "Rename Person or Company"
+        case "graph.identity.trash": "Move Person or Company to Trash"
+        case "graph.identity.restore": "Restore Person or Company"
         default: nil
         }
     }
@@ -1383,6 +1558,9 @@ public enum ChangeMessage {
         case "created-tag": return name.map { "Created the tag #\($0)" } ?? "Created a tag"
         case "renamed-tag": return name.map { "Renamed a tag to #\($0)" } ?? "Renamed a tag"
         case "deleted-tag": return name.map { "Deleted the tag #\($0)" } ?? "Deleted a tag"
+        case "trashed-dictations":
+            return count == 1 ? "Moved a dictation to Trash" : "Moved \(count) dictations to Trash"
+        case "restored-dictations": return count == 1 ? "Put back a dictation" : "Put back \(count) dictations"
         case "undone": return "Undid a change"
         default: throw StoreError.invalidJournal
         }
@@ -1404,12 +1582,22 @@ public enum ChangeMessage {
         case "meeting.trash": "Deleted a meeting"
         case "meeting.restore": "Restored a meeting"
         case "meeting.undone": "Undid a meeting change"
+        case "meeting.summarize": "Summarized a meeting again"
+        case "meeting.editSummary": "Edited a meeting summary"
+        case "meeting.removeSummaryLine": "Removed a line from a meeting summary"
+        case "meeting.actionOwner": "Changed who has an action item"
+        case "meeting.actionDue": "Changed when an action item is due"
+        case "meeting.actionStatus": "Changed an action item's status"
+        case "meeting.addAction": "Added a suggested action item"
+        case "meeting.dismissAction": "Dismissed a suggested action item"
+        case "meeting.summaryUndone": "Undid a meeting summary change"
         case "added-word": "Added a word"
         case "edited-word": "Edited a word"
         case "starred-word": "Starred a word"
         case "removed-word": "Removed a word"
         case "learned-words": "Learned words"
         case "taught-word": "Taught a word"
+        case "taught-words": "Taught words"
         case "imported-words": "Imported words"
         case "cleared-learned-words": "Moved learned words to Trash"
         case "deleted-all-words": "Moved every word to Trash"
@@ -1429,6 +1617,27 @@ public enum ChangeMessage {
         case "renamed-chat": "Renamed a chat"
         case "branched-chat": "Branched a chat into a new chat"
         case "undone-chat": "Undid a chat change"
+        case "graph.pin": "Pinned a graph node"
+        case "graph.unpin": "Unpinned a graph node"
+        case "graph.alias.edit": "Edited an alias"
+        case "graph.inbox.confirm": "Confirmed who a name means"
+        case "graph.inbox.ignore": "Left a shared name unlinked"
+        case "graph.inbox.undo": "Undid an answer about a name"
+        case "graph.suggestion.add": "Added a suggested name"
+        case "graph.suggestion.dismiss": "Dismissed a suggested name"
+        case "graph.suggestion.undo": "Undid a dismissed name"
+        case "graph.merge": "Merged two records"
+        case "graph.separate": "Separated two records"
+        case "graph.relationship.create": "Added a workplace"
+        case "graph.relationship.end": "Ended a workplace"
+        case "graph.relationship.remove": "Removed a workplace"
+        case "graph.relationship.undo": "Undid a workplace change"
+        case "graph.identity.create": "Added a person or company"
+        case "graph.identity.rename": "Renamed a person or company"
+        case "graph.identity.trash": "Moved a person or company to Trash"
+        case "graph.identity.restore": "Restored a person or company"
+        case "graph.identity.merge": "Merged a person or company"
+        case "graph.identity.undo": "Undid a People change"
         default: throw StoreError.invalidJournal
         }
     }

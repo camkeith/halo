@@ -37,6 +37,60 @@ nonisolated enum CalendarEventMapper {
             isFloatingOrAllDay: fields.isAllDay || fields.timeZone == nil, fetchZone: fetchZone)
     }
 
+    /// The graph groups occurrences by a provider item in one account and calendar. An external identifier
+    /// alone cannot prove continuity after a provider changes its local item identifier.
+    struct GraphIdentity: Hashable, Sendable {
+        struct EventID: Hashable, Sendable {
+            let sourceID: String
+            let calendarID: String
+            let itemID: String
+        }
+
+        let event: EventID
+        let instance: OccurrenceKey.Instance
+
+        /// Resolve a link only when one record in the provider's scoped result proves this identity.
+        func uniqueMatch(in records: [EventKitEventFields], calendar: CalendarInfo) -> EventKitEventFields? {
+            var match: EventKitEventFields?
+            for record in records where CalendarEventMapper.graphIdentity(record, calendar: calendar) == self {
+                guard match == nil else { return nil }
+                match = record
+            }
+            return match
+        }
+    }
+
+    /// Keep the original instant even for floating events. The grid's wall-clock and start fallbacks are lossy.
+    static func graphIdentity(_ fields: EventKitEventFields, calendar: CalendarInfo) -> GraphIdentity? {
+        guard calendar.id == fields.calendarID else { return nil }
+        return graphIdentity(
+            scope: CalendarGraphScope(sourceID: calendar.sourceID, calendarID: calendar.id),
+            itemID: fields.itemID, repeating: fields.hasRecurrenceRules || fields.isDetached,
+            original: fields.occurrenceDate)
+    }
+
+    static func graphIdentity(scope: CalendarGraphScope, itemID: String, repeating: Bool, original: Date?)
+        -> GraphIdentity?
+    {
+        guard scope.isValid, !itemID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let event = GraphIdentity.EventID(sourceID: scope.sourceID, calendarID: scope.calendarID, itemID: itemID)
+        guard repeating else { return GraphIdentity(event: event, instance: .single) }
+        guard let original else { return nil }
+        return GraphIdentity(event: event, instance: .occurrence(original))
+    }
+
+    static func graphInvitation(
+        identity: GraphIdentity, title: String, start: Date, end: Date, timeZone: TimeZone?, names: [String]
+    ) -> CalendarGraphInvitation? {
+        // EventKit can supply the address as the display name.
+        let names = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.contains("@") }
+        guard !names.isEmpty, end >= start else { return nil }
+        return CalendarGraphInvitation(
+            identity: identity, title: title, interval: DateInterval(start: start, end: end),
+            timeZone: timeZone, inviteeNames: names)
+    }
+
     /// One occurrence. A light read skips the participant summary and notes. The notes are used only to find the
     /// call link and are not kept (review E8).
     static func occurrence(

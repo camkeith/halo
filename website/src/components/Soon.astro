@@ -1,0 +1,12 @@
+---
+// The one label for what a standard build does not have yet (redesign-website D20). `next` in site.ts
+// decides whether it shows.
+import { next } from '../site';
+
+interface Props {
+  feature: keyof typeof next;
+}
+
+const { feature } = Astro.props;
+---
+{next[feature] && <span class="soon" data-next={feature}>Coming next</span>}

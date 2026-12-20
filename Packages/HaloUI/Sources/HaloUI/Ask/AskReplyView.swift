@@ -240,7 +240,11 @@ private struct VersionReplyView: View {
             DisclosureGroup(reply.workLine, isExpanded: $expanded) {
                 ForEach(reply.evidence.indices, id: \.self) { Text(reply.evidence[$0]) }
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
-            }.askRowFocus(fills: true).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink3.color)
+            }
+            .disclosureGroupStyle(
+                HaloDisclosureStyle(ink: HaloTokens.Color.ink3, reduceMotion: appearance.reduceMotion)
+            )
+            .askRowFocus(fills: true).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink3.color)
             if reply.canCancelWait {
                 let title = AskReplyRecovery.cancelWait.title
                 Text(title)

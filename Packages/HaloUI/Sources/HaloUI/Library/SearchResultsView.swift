@@ -11,8 +11,10 @@ struct SearchResultsView: View {
     let canOpen: (LibraryRoute) -> Bool
     let asTimeline: Bool
 
+    @State private var width = HaloTokens.Layout.mainWindowWidthMin / 2
+
     var body: some View {
-        if let noResult = results.noResult {
+        if let noResult = results.noResult, results.similar.isEmpty {
             NoResultView(problems: results.problems, noResult: noResult) { action in
                 switch action {
                 case .searchAllTime: state.lens.range = nil
@@ -25,6 +27,9 @@ struct SearchResultsView: View {
                 ForEach(results.problems, id: \.self) { problem in
                     ProblemLine(problem: problem)
                 }
+                if let noResult = results.noResult {
+                    ProblemLine(problem: noResult.sentence)
+                }
                 if asTimeline {
                     ForEach(results.days(calendar: state.calendar, now: state.now)) { day in
                         DayHeaderRow(header: day.header, date: day.date)
@@ -36,8 +41,13 @@ struct SearchResultsView: View {
                         rows(group.rows, gutter: width)
                     }
                 }
+                if !results.similar.isEmpty {
+                    GroupHeaderRow(title: SearchResultGroup.similarTitle, capped: nil, note: nil)
+                    rows(results.similar, gutter: width, dated: true)
+                }
             }
             .libraryListChrome()
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { self.width = $0 }
             .contextMenu(forSelectionType: String.self) { ids in
                 RowMenu(ids: ids, state: $state, actions: actions, canOpen: canOpen)
             } primaryAction: { ids in
@@ -50,27 +60,43 @@ struct SearchResultsView: View {
     /// A dictation's title is its first line, so its excerpt would repeat it: the marked excerpt is the row's one
     /// line instead. Kinds with real titles keep the title and the excerpt under it. A dictation keeps its length and
     /// state on the right, as in every other ledger.
-    private func rows(_ rows: [SearchResultRow], gutter width: CGFloat) -> some View {
+    /// `dated` rows mix days, so each shows its date even in Timeline, and kinds, so each says which it is.
+    private func rows(_ rows: [SearchResultRow], gutter width: CGFloat, dated: Bool = false) -> some View {
         ForEach(rows) { row in
             let excerptIsTitle = row.kind == .dictation && row.excerpt != nil
             let item = state.item(row.kind, row.itemID)
+            let ledger =
+                item.map { LibraryViewState.dictationLedger($0, showFineness: state.showFineness) } ?? DictationLedger()
+            let excerpt = row.excerpt.map {
+                Excerpt.drawn($0, line: lineLength(gutter: width, hasLedger: !ledger.isEmpty))
+            }
             let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
             TimelineRowView(
-                time: gutter(row),
+                time: gutter(row, dated: dated),
                 title: excerptIsTitle
-                    ? Self.styled(row.excerpt ?? [], style: HaloTokens.Typography.body) : AttributedString(row.title),
-                caption: excerptIsTitle ? nil : row.excerpt.map { .excerpt(Self.styled($0)) },
-                ledger: item.map { LibraryViewState.dictationLedger($0, showFineness: state.showFineness) }
-                    ?? DictationLedger(),
+                    ? Self.styled(excerpt ?? [], style: HaloTokens.Typography.body) : AttributedString(row.title),
+                caption: excerptIsTitle
+                    ? nil : caption(excerpt, kind: row.kind, dated: dated).map { .excerpt(Self.styled($0)) },
+                ledger: ledger,
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle,
                 gutter: width,
                 copy: copyAction(item?.hasCopyText == true, id: row.itemID, actions: actions),
                 open: open
             )
             .ledgerRow(selected: state.selection.contains(row.id), open: open)
+            // The whole excerpt: the row draws at most two lines of it.
+            .help(row.excerpt?.map(\.text).joined() ?? "")
             .tag(row.id)
             .draggable(row.id)
         }
+    }
+
+    /// About how many characters of body text fit beside the time and the ledger column, on the low side.
+    private func lineLength(gutter: CGFloat, hasLedger: Bool) -> Int {
+        let taken =
+            gutter + HaloTokens.Layout.contentInset * 2 + TimelineRowView.trailingInset + HaloTokens.Spacing.xl
+            + (hasLedger ? 90 : 0)
+        return max(24, Int((width - taken) / 7))
     }
 
     /// Wide enough for a date with its year ("Nov 27, 2025") in Martian Mono 11.
@@ -81,17 +107,24 @@ struct SearchResultsView: View {
         let year = state.calendar.component(.year, from: state.now)
         let showsYear =
             !asTimeline
-            && results.groups.contains { group in
-                group.rows.contains { state.calendar.component(.year, from: $0.createdAt) != year }
+            && (results.groups.flatMap(\.rows) + results.similar).contains {
+                state.calendar.component(.year, from: $0.createdAt) != year
             }
         return showsYear ? Self.dateGutter : HaloTokens.Layout.transcriptTimestampGutter
+    }
+
+    private func caption(_ excerpt: [ExcerptRun]?, kind: ItemKind, dated: Bool) -> [ExcerptRun]? {
+        guard dated else { return excerpt }
+        let kind = kind.singular.capitalized
+        guard let excerpt else { return [ExcerptRun(text: kind, isMatch: false)] }
+        return [ExcerptRun(text: kind + " \u{00B7} ", isMatch: false)] + excerpt
     }
 
     /// Timeline's day headers carry the day, so its rows show the time. Grouped results are the best matches across
     /// days, so every row shows its date ("Dec 3", "Nov 27, 2025"), never a time alone, and the order reads as
     /// relevance rather than a broken sort.
-    private func gutter(_ row: SearchResultRow) -> String {
-        asTimeline ? row.time : LibraryFormat.rowDate(row.createdAt, calendar: state.calendar, now: state.now)
+    private func gutter(_ row: SearchResultRow, dated: Bool) -> String {
+        asTimeline && !dated ? row.time : LibraryFormat.rowDate(row.createdAt, calendar: state.calendar, now: state.now)
     }
 
     /// The excerpt with its matched runs in semibold ink at `style`'s size and the accessibility attribute "match"
@@ -118,6 +151,7 @@ struct SearchResultsView: View {
 private struct GroupHeaderRow: View {
     let title: String
     let capped: String?
+    var note: String? = SearchResultGroup.orderTitle
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -125,12 +159,16 @@ private struct GroupHeaderRow: View {
                 .haloTextStyle(HaloTokens.Typography.headline)
                 .foregroundStyle(HaloTokens.Color.ink.color)
             Spacer(minLength: HaloTokens.Spacing.sm)
-            Text(SearchResultGroup.orderTitle + (capped.map { " \u{00B7} " + $0 } ?? ""))
-                .haloTextStyle(HaloTokens.Typography.monoMeta)
-                .monospacedDigit()
-                .foregroundStyle(HaloTokens.Color.ink3.color)
-                .lineLimit(1)
-                .padding(.trailing, TimelineRowView.trailingInset)
+            let trailing = [note, capped].compactMap(\.self).joined(separator: " \u{00B7} ")
+            // An empty text still takes a line below the title's baseline, which made the heading taller.
+            if !trailing.isEmpty {
+                Text(trailing)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+                    .lineLimit(1)
+                    .padding(.trailing, TimelineRowView.trailingInset)
+            }
         }
         .padding(.top, HaloTokens.Spacing.lg)
         .padding(.bottom, HaloTokens.Spacing.xs)

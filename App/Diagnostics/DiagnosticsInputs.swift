@@ -94,7 +94,6 @@ struct DiagnosticsInputs: Equatable {
         DiagnosticsViewState.Fix(id: fix.id, title: title)
     }
 
-    private static let openSettings = "Open System Settings"
     private static let cannotHear = "Halo can't hear you."
 
     private var microphoneRow: Row {
@@ -116,17 +115,33 @@ struct DiagnosticsInputs: Equatable {
         case .denied, .restricted:
             return Row(
                 id: "microphone", name: name, status: .problem, words: PermissionPhase.denied.valueText,
-                consequence: Self.cannotHear, fix: Self.fix(.open(.microphone), Self.openSettings))
+                consequence: Self.cannotHear, fix: Self.fix(.open(.microphone), "Open Microphone Settings"))
         }
     }
 
-    /// Open System Settings, or Quit and Reopen once the pane was opened and the check still reads off.
+    /// The pane's button, named as Settings › Privacy names it, or Quit and Reopen once the pane was opened and the
+    /// check still reads off.
     private func settingsFix(_ pane: SystemSettingsPane) -> DiagnosticsViewState.Fix {
-        stale.contains(pane) ? Self.fix(.quitAndReopen, "Quit and Reopen") : Self.fix(.open(pane), Self.openSettings)
+        if stale.contains(pane) { return Self.fix(.quitAndReopen, "Quit and Reopen") }
+        let title =
+            switch pane {
+            case .inputMonitoring: "Open Input Monitoring Settings"
+            case .typing where !HaloEdition.isAppStore: "Open \(report.regime.typingListName) Settings"
+            default: "Open System Settings"
+            }
+        return Self.fix(.open(pane), title)
     }
 
     private var typingRow: Row {
         let list = report.regime.typingListName
+        if HaloEdition.isAppStore {
+            let allowed = report.scope == .full
+            return Row(
+                id: "typing", name: "Pasting into apps", status: allowed ? .ready : .info,
+                words: "\(allowed ? "Allowed" : "Clipboard only") · \(list)",
+                consequence: allowed ? nil : "Halo copies your words; you press ⌘V.",
+                fix: allowed ? nil : settingsFix(.typing))
+        }
         let words =
             switch report.scope {
             case .full: "Every app"
@@ -193,12 +208,15 @@ struct DiagnosticsInputs: Equatable {
             case .emojiAndSymbols: "Show Emoji & Symbols"
             case .startDictation: "Start Dictation"
             case .systemDefault: "System default"
+            case .notRead: "Not checked"
             }
         guard key == .fn else {
             return Row(id: "globe", name: "Globe key", status: .ready, words: "\(words) · Not used by Halo")
         }
-        guard report.globe != .doNothing else {
-            return Row(id: "globe", name: "Globe key", status: .ready, words: words)
+        // The store edition does not read this setting (add-macos-testflight D10), so it has nothing to warn about.
+        guard report.globe.acts else {
+            return Row(
+                id: "globe", name: "Globe key", status: report.globe == .doNothing ? .ready : .info, words: words)
         }
         let action = report.globe == .systemDefault ? "its default action" : words
         return Row(
@@ -215,9 +233,12 @@ struct DiagnosticsInputs: Equatable {
         // hotkeys. Only the focused password field is refused (add-dictation D13).
         let holder = report.secureInputApp ?? "An app"
         let holding = key.map { "Holding \($0.displayName) still works; " } ?? ""
+        let effect =
+            HaloEdition.isAppStore
+            ? "Halo copies your words and doesn't paste until it's off." : "Halo won't type into password fields."
         return Row(
             id: "secureInput", name: "Secure input", status: .attention, words: "On",
-            consequence: "\(holder) has secure input on. \(holding)Halo won't type into password fields.")
+            consequence: "\(holder) has secure input on. \(holding)\(effect)")
     }
 
     private func modelRow(_ spec: ModelSpec) -> Row {
@@ -231,9 +252,10 @@ struct DiagnosticsInputs: Equatable {
                 case .loading:
                     return Row(id: id, name: spec.displayName, status: .pending, words: "Starting", hallmark: hallmark)
                 case .failed:
+                    // No hallmark: the row has room for the words and the way out, not for the file's proof too.
                     return Row(
-                        id: id, name: spec.displayName, status: .problem, words: "Couldn't start", hallmark: hallmark,
-                        consequence: "Dictation uses rules.")
+                        id: id, name: spec.displayName, status: .problem, words: "Couldn't start",
+                        consequence: "Dictation uses rules.", fix: Self.fix(.quitAndReopen, "Quit and Reopen"))
                 case .ready, .notInstalled:
                     break
                 }
@@ -286,12 +308,15 @@ struct DiagnosticsInputs: Equatable {
             case .failed: "Parakeet Ultra couldn't start."
             case .notInstalled, .ready: "Parakeet Ultra isn't installed"
             }
+        var restart: DiagnosticsViewState.Fix?
+        if case .failed = ultra { restart = Self.fix(.quitAndReopen, "Quit and Reopen") }
         guard let fallback = serving else {
-            return Row(id: "speech", name: name, status: ultra == .loading ? .pending : .problem, words: words)
+            return Row(
+                id: "speech", name: name, status: ultra == .loading ? .pending : .problem, words: words, fix: restart)
         }
         return Row(
             id: "speech", name: name, status: .attention, words: words,
-            consequence: "Dictation uses \(fallback.displayName) until Parakeet Ultra is ready.")
+            consequence: "Dictation uses \(fallback.displayName) until Parakeet Ultra is ready.", fix: restart)
     }
 
     private var macOSRow: Row {

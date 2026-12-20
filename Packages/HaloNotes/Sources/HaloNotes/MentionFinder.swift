@@ -11,9 +11,24 @@ public enum MentionFinder {
     }
 
     /// The same pass over an existing parse of `text`.
-    public static func mentions(of terms: [String], in text: String, document: NoteDocument) -> [NSRange] {
+    public static func mentions(
+        of terms: [String], in text: String, document: NoteDocument,
+        options: String.CompareOptions = [.caseInsensitive]
+    ) -> [NSRange] {
+        find(terms, in: text, excluding: excludedRanges(document), options: options)
+    }
+
+    /// Whole-word matches in plain prose, such as an original transcript block.
+    public static func literalMentions(
+        of terms: [String], in text: String, options: String.CompareOptions = [.caseInsensitive]
+    ) -> [NSRange] {
+        find(terms, in: text, excluding: [], options: options)
+    }
+
+    private static func find(
+        _ terms: [String], in text: String, excluding excluded: [NSRange], options: String.CompareOptions
+    ) -> [NSRange] {
         let source = text as NSString
-        let excluded = excludedRanges(document)
         var hits: [NSRange] = []
         for term in Set(terms) {
             let needle = term.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,7 +36,7 @@ public enum MentionFinder {
             var searchStart = 0
             while searchStart < source.length {
                 let found = source.range(
-                    of: needle, options: [.caseInsensitive],
+                    of: needle, options: options,
                     range: NSRange(location: searchStart, length: source.length - searchStart))
                 guard found.location != NSNotFound, found.length > 0 else { break }
                 searchStart = found.location + 1
@@ -39,7 +54,8 @@ public enum MentionFinder {
         return result
     }
 
-    private static func excludedRanges(_ document: NoteDocument) -> [NSRange] {
+    /// Front matter, code, links and tags: text that is not prose.
+    public static func excludedRanges(_ document: NoteDocument) -> [NSRange] {
         var ranges: [NSRange] = []
         if let frontMatter = document.frontMatter { ranges.append(frontMatter.range) }
         for block in document.blocks {

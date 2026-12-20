@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
+    private var retrievalBackfill: RetrievalBackfillRunner?
+    private var retrievalBackfillTask: Task<Void, Never>?
+    private var semanticLibrary: SemanticLibrary?
+    private var nameSuggestionsTask: Task<Void, Never>?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
@@ -32,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var damagedAtLaunch: Set<ModelSpec.ID>?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
+    private var llmClient: LLMServiceClient?
     /// Ask runs over the open library in every launch except a test host's own launch (add-ask D23).
     private var asksEnabled = false
     private var libraryDefaults = UserDefaults.standard
@@ -78,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show. Internal so a test can attach
     /// one.
     var shortcutSheetController: ShortcutSheetWindowController?
+    private var wordCalibration: WordCalibrationWindowController?
     private var voiceOverObservation: NSKeyValueObservation?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
@@ -96,11 +102,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let historySettings = DictationHistorySettings(defaults: .standard)
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
-        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed })
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
+        trashAll: { [weak self] in await self?.dictations?.trashAll() ?? .failed },
+        undoTrash: { [weak self] id in await self?.dictations?.undoTrash(changeSetID: id) ?? false })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
     private var player: TranscriptPlayer?
+    private var meetingPlayback: MeetingPlaybackController?
     private var retry: DictationRetry?
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
@@ -117,6 +126,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notesGate = NotesWorkGate()
     /// Every note write the App makes (D15); created when the library opens, never for a test host.
     private(set) var notesCoordinator: NotesCoordinator?
+    private(set) var vaultRecovery: VaultRecovery?
+    private var vaultImports: VaultImportCoordinator?
+    private var vaultGraphSources: VaultGraphSources?
+    private let vaultExports = VaultExportPanel()
+    private(set) var needsLibraryRecovery = false
+    private var notesBackfillStarted = false
     private var noteTermination: NoteTermination?
     /// No-field dictation into today's note (D17); created with dictation.
     private var today: TodayDictation?
@@ -141,6 +156,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
+    #if DEBUG
+        private var graphRendererSpikeWindow: NSWindow?
+        private var isGraphRendererSpike = false
+        private var isG0Run = false
+    #endif
 
     init(
         networkDefaults: UserDefaults = .standard, localStore: LocalStore? = nil, notices: NoticeCenter? = nil
@@ -173,6 +193,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
             }
             #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains(GraphRendererSpikeFixture.flag) {
+                    isGraphRendererSpike = true
+                    guard let count = GraphRendererSpikeFixture.requestedCount(ProcessInfo.processInfo.arguments) else {
+                        HaloLog.ui.error("graph renderer spike requires a valid node count")
+                        NSApp.terminate(nil)
+                        return
+                    }
+                    do {
+                        let canvas = try GraphRendererSpikeView(scene: GraphRendererSpikeScene(count: count))
+                        let window = GraphRendererSpikeFixture.makeWindow(canvas: canvas)
+                        graphRendererSpikeWindow = window
+                        if let output = GraphRendererSpikeReceipt.requestedURL(ProcessInfo.processInfo.arguments) {
+                            GraphRendererSpikeReceipt.run(canvas: canvas, window: window, output: output)
+                        }
+                        NSApp.activate()
+                        window.makeKeyAndOrderFront(nil)
+                    } catch {
+                        HaloLog.ui.error("graph renderer spike setup failed")
+                        NSApp.terminate(nil)
+                    }
+                    return
+                }
                 // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
                 if WindowSnapshot.runIfRequested() { return }
                 if NotchFixtures.runIfRequested() { return }
@@ -181,8 +223,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Debug self-test probe (`-HaloSelfTestProbe <absolute file>`): checks every installed model, writes
                 // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
                 if SelfTestProbe.runIfRequested() { return }
+                #if HALO_APP_STORE
+                    // Debug store probe: vault work on a granted folder, written to JSON (add-macos-testflight D9).
+                    if StoreSandboxProbe.runIfRequested() { return }
+                #endif
                 // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
-                if G0Runner.runIfRequested() { return }
+                if G0Runner.runIfRequested() {
+                    isG0Run = true
+                    return
+                }
                 // Debug Meeting audio probe: runs the tap self-probe, writes its verdict to JSON and exits (add-meeting-capture D3).
                 if TapProbeLaunch.runIfRequested() { return }
             #endif
@@ -222,12 +271,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let coordinator = producers.resources
             resourceCoordinator = coordinator
             let llmClient = LLMServiceClient.embedded()
+            self.llmClient = llmClient
             let llm = LanguageModelCoordinator(
                 client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
                 defaults: .standard)
             let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
+            let semantic = SemanticLibrary(
+                client: llmClient, resources: coordinator,
+                isRecording: { [weak self] in
+                    switch self?.meetings?.activity {
+                    case .recording, .paused: true
+                    case .idle, .processing, nil: false
+                    }
+                },
+                wasRemoved: { [progress] in progress.removedModels.contains(SemanticSearch.model.id) })
+            semanticLibrary = semantic
             configureLibrary(
-                service: llmClient, tier: tier, languageModels: llm,
+                service: llmClient, tier: tier, embedder: semantic.embedder, languageModels: llm,
                 quickAskRegistration: DictationShortcuts.live.quickAskRegistration,
                 quickAskLookup: DictationShortcuts.live.lookup)
             if asksEnabled {
@@ -250,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let history = DictationHistory(
                 settings: historySettings,
                 pausePlayback: { [weak self, weak player] in
+                    self?.meetingPlayback?.pause()
                     if let dictations = self?.dictations { dictations.captureWillStart() } else { player?.pause() }
                 })
             self.history = history
@@ -259,12 +320,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let cleanupGate = OSAllocatedUnfairLock(initialState: true)
             let wiring = DictationWiring(
                 monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
+                workAdmission: notesGate.workAdmission,
                 allowsModel: { cleanupGate.withLock { $0 } },
                 engineRoute: { [weak self] pin in
                     guard let selfTests = self?.selfTests else { return pin }
                     return selfTests.preferredEngine(pin: pin)
                 })
             dictation = wiring
+            wiring.vocabulary.history = history
             // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
             // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
             let selfTests = ModelSelfTests(
@@ -307,9 +370,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             // Onboarding replaces the main window until it is complete, at the saved step (D12).
-            switch producers.launch.route {
+            let route = producers.launch.route
+            let showsWindow = route.showsWindow(
+                openedAtLogin: LaunchRoute.openedAtLogin(NSAppleEventManager.shared().currentAppleEvent),
+                termsNeeded: TermsAssent(defaults: .standard).needsAcceptance)
+            switch route {
             case .mainWindow:
-                showMainWindow()
+                // Opened at login: the Dock icon, the menu bar item and the dictation keys are enough (D3).
+                if showsWindow { showMainWindow() } else { HaloLog.app.notice("launch at login window=0") }
             case .onboarding:
                 let onboarding = makeOnboarding(
                     monitor: monitor, installs: installs, speech: speech, selfTests: selfTests, dictation: wiring)
@@ -381,13 +449,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         identifier: String = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo",
         keys: (String) -> any KeyStore = { LoginKeychainStore(bundleIdentifier: $0) }
     ) -> LocalStore {
-        LocalStore(root: root, keys: keys(identifier))
+        LocalStore(
+            root: root, keys: keys(identifier), requiresNotesRecovery: true, independentDictationJournal: true)
     }
 
     /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated
     /// store and a fake service to this same launch path, without starting onboarding or the capture pipeline.
     func configureLibrary(
-        service: any AskStreamingService, tier: HardwareTier,
+        service: any AskStreamingService, tier: HardwareTier, embedder: (any PassageEmbedder)? = nil,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
         quickAskRegistration: QuickAskRegistration? = nil, quickAskLookup: ShortcutLookup = .fixed(),
         askVisibility: (() -> AskNotices.Visibility)? = nil,
@@ -399,6 +468,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.languageModels = languageModels
         let store = makeStore()
         localStore = store
+        vaultRecovery = VaultRecovery(store: store)
+        let imports = VaultImportCoordinator(store: store, gate: notesGate)
+        imports.libraryChanged = { [weak self] in await self?.libraryModel.reload() }
+        vaultImports = imports
         let settings = AskSettings(defaults: defaults)
         askSettings = settings
         let notices = AskNotices(
@@ -410,7 +483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let configuredSearch = makeWebSearch?(policy)
         let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
         let runner = AskRunner(
-            store: store, service: service, tier: tier, webSearch: webSearch,
+            store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
             replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
         askRunner = runner
@@ -429,6 +502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         askQuit = AskQuit(runner: runner)
         libraryModel.askRunner = runner
+        libraryModel.embedder = embedder
         libraryModel.askNotices = notices
         askSession = AskSession(
             store: store, runner: runner, liveWebConfiguration: liveWebConfiguration,
@@ -458,11 +532,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
+            needsLibraryRecovery = (error as? StoreError) == .recoveryRequired
+            stopRetrievalBackfill()
+            await vaultRecovery?.refresh()
             libraryModel.storeOpenFailed(outOfSpace: store.isLowOnSpace)
             notices?.storeOpened(false)
             await dictations?.attach(nil)
             return
         }
+        needsLibraryRecovery = false
+        await vaultRecovery?.refresh()
         #if DEBUG
             do {
                 try await seedStoreIfRequested(store)
@@ -474,6 +553,186 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The library first, so Home draws without waiting for the Dictations model's full reload.
         await libraryModel.storeOpened()
         await storeDidOpen(store)
+        offerRecoveryOnHome()
+    }
+
+    @discardableResult
+    func verifyVaultRecovery(in window: NSWindow? = nil) async -> Bool {
+        guard let vaultRecovery, let parent = window ?? mainWindowController?.window else { return false }
+        let wasLocked = needsLibraryRecovery
+        let verified = await vaultRecovery.verify(in: parent, locked: wasLocked)
+        if verified, wasLocked, needsLibraryRecovery {
+            needsLibraryRecovery = false
+            await openStore()
+        } else if verified, let store = localStore {
+            startNotesBackfill(store)
+        }
+        return verified
+    }
+
+    private func offerRecoveryOnHome() {
+        let seen = "vault.recoveryHomeOfferSeen"
+        guard !libraryDefaults.bool(forKey: seen), let recovery = vaultRecovery,
+            let window = mainWindowController?.window, window.isKeyWindow, window.attachedSheet == nil,
+            libraryModel.state.destination == .section(.home), libraryModel.state.path.isEmpty,
+            libraryModel.state.load == .ready
+        else { return }
+        libraryDefaults.set(true, forKey: seen)
+        let offer = NSAlert()
+        offer.messageText = "Build your brain"
+        offer.informativeText =
+            vaultGraphSources == nil
+            ? "Save a recovery key and bring your notes into your library."
+            : "Save a recovery key, bring in notes, or choose whether to connect Calendar and Contacts."
+        var actions: [@MainActor () -> Void] = []
+        if !recovery.canWriteNotes {
+            offer.addButton(withTitle: "Verify Recovery Key…")
+            actions.append { [weak self, weak window] in Task { await self?.verifyVaultRecovery(in: window) } }
+        }
+        offer.addButton(withTitle: "Import Markdown Notes…")
+        actions.append { [weak self] in self?.importMarkdownNotes(nil) }
+        offer.addButton(withTitle: "Bring in Apple Notes…")
+        actions.append { [weak self] in self?.showAppleNotesHelp() }
+        if vaultGraphSources != nil, libraryModel.state.registry.shipped.contains(.sources) {
+            offer.addButton(withTitle: "Review Sources…")
+            actions.append { [weak self] in self?.libraryModel.state.select(.section(.sources)) }
+        }
+        offer.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
+        offer.beginSheetModal(for: window) { answer in
+            let index = answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            if actions.indices.contains(index) { actions[index]() }
+        }
+    }
+
+    @objc func importMarkdownNotes(_ sender: Any?) {
+        guard let store = localStore, let imports = vaultImports, libraryModel.state.load == .ready,
+            imports.phase != .scanning, imports.phase != .importing
+        else { return }
+        showMainWindow()
+        guard let window = mainWindowController?.window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Markdown Folder"
+        panel.message = "Choose an Obsidian vault or a folder of Markdown notes. Halo copies the reviewed files."
+        panel.prompt = "Review"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        Task {
+            guard await panel.beginSheetModal(for: window) == .OK, let picked = panel.url else { return }
+            libraryModel.state.select(.section(.sources))
+            imports.prepare(picked: picked, protecting: vaultProtectedRoots(store))
+        }
+    }
+
+    @objc func exportObsidianVault(_ sender: Any?) {
+        showVaultExport(.markdown)
+    }
+
+    @objc func exportEverything(_ sender: Any?) {
+        showVaultExport(.jsonl)
+    }
+
+    private func showVaultExport(_ kind: VaultExportKind, in parent: NSWindow? = nil) {
+        guard vaultImports != nil, let store = localStore, libraryModel.state.load == .ready else { return }
+        if parent == nil { showMainWindow() }
+        guard let window = parent ?? mainWindowController?.window else { return }
+        vaultExports.present(
+            kind, in: window, using: store, protecting: vaultProtectedRoots(store), gate: notesGate,
+            meetingIsRecording: { [weak self] in self?.meetingIsRecording ?? false })
+    }
+
+    private var meetingIsRecording: Bool {
+        if case .recording? = meetings?.activity { return true }
+        return false
+    }
+
+    private func vaultProtectedRoots(_ store: LocalStore) -> [URL] {
+        let library = store.storageRoot
+        let storage = [library.lastPathComponent == "HaloData.noindex" ? library.deletingLastPathComponent() : library]
+        let models = ModelStoreLocation.defaultRoot()
+        return FileManager.default.fileExists(atPath: models.path) ? storage + [models] : storage
+    }
+
+    private func showAppleNotesHelp() {
+        guard let window = mainWindowController?.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Bring in Apple Notes"
+        alert.informativeText = """
+            For one note, open it in Apple Notes and choose File › Export as Markdown. Save the note and any adjacent attachment folder together. Import their parent folder in Halo.
+
+            For a bulk conversion, install the Importer plugin in Obsidian and choose Apple Notes in the plugin. After conversion, choose the resulting Obsidian vault in Halo.
+            """
+        alert.addButton(withTitle: "Done")
+        alert.beginSheetModal(for: window)
+    }
+
+    private func forgetVaultSource(_ sourceID: String) {
+        guard let store = localStore, let imports = vaultImports, let window = mainWindowController?.window,
+            window.attachedSheet == nil
+        else { return }
+        Task {
+            do {
+                var preview = try await store.vaultForgetPreview(sourceID: sourceID)
+                var message = "Forget this source?"
+                while let current = preview {
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = message
+                    alert.informativeText =
+                        "Halo will permanently remove \(current.noteCount) imported notes, including later edits, "
+                        + "\(current.versionCount) retained versions, and \(current.opaqueAssetCount) Canvas or Base files. "
+                        + "Your original files stay where they are."
+                    alert.addButton(withTitle: "Cancel")
+                    alert.addButton(withTitle: "Forget Source").hasDestructiveAction = true
+                    guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
+                    switch try await store.forgetVaultSource(confirming: current) {
+                    case .changed(let updated):
+                        preview = updated
+                        message = "This source changed. Review before forgetting."
+                    case .missing:
+                        preview = nil
+                    case .forgotten(let ids, let cleanupPending):
+                        preview = nil
+                        let doomed = Set(ids)
+                        libraryModel.state.path.removeAll { route in
+                            guard case .item(.note, let id) = route else { return false }
+                            return doomed.contains(id)
+                        }
+                        await libraryModel.reload()
+                        if cleanupPending {
+                            await showVaultMessage(
+                                "Source removed",
+                                detail: "Halo will finish cleaning up its files when the library reopens.",
+                                in: window)
+                        }
+                    }
+                }
+                await imports.refreshSources()
+            } catch {
+                await showVaultMessage("Couldn’t forget this source", detail: "Try again from Sources.", in: window)
+            }
+        }
+    }
+
+    private func showVaultMessage(_ title: String, detail: String, in window: NSWindow) async {
+        guard window.isVisible, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        _ = await alert.beginSheetModal(for: window)
+    }
+
+    private func vaultSourcesView() -> AnyView? {
+        guard let imports = vaultImports else { return nil }
+        let sourcesVisible = libraryModel.state.registry.shipped.isSuperset(of: [.graph, .people])
+        return AnyView(
+            VaultSourcesView(
+                coordinator: imports, pick: { [weak self] in self?.importMarkdownNotes(nil) },
+                appleNotesHelp: { [weak self] in self?.showAppleNotesHelp() },
+                verifyRecovery: { [weak self] in await self?.verifyVaultRecovery() == true },
+                forget: { [weak self] in self?.forgetVaultSource($0) },
+                graphSources: sourcesVisible ? vaultGraphSources : nil))
     }
 
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
@@ -482,11 +741,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startHistory(store)
         startPersonalization(store)
         historySettingsModel.store = store
-        startMeetings(store, root: StoreLocation.defaultRoot())
+        await startMeetings(store, root: StoreLocation.defaultRoot())
         await dictations?.attach(store)
         await calendarSection?.model.reloadHaloItems()
         startNotes(store)
+        await vaultGraphSources?.open()
         await startAsk(store)
+        startRetrievalBackfill(store)
+    }
+
+    private func startRetrievalBackfill(_ store: LocalStore) {
+        semanticLibrary?.open(store)
+        guard retrievalBackfillTask == nil, let resources = resourceCoordinator else { return }
+        let mentionIndexer = GraphMentionAdapter()
+        let runner = RetrievalBackfillRunner(
+            store: store,
+            mayRun: { [weak self] in
+                guard let self else { return false }
+                switch meetings?.activity {
+                case .recording, .paused: return false
+                case .idle, .processing, nil:
+                    return VaultExchange.historyPowerAndIdleReady()
+                }
+            },
+            mayRunForOwner: { [weak self] in
+                guard let self, !GraphSectionModel.isReading else { return false }
+                switch meetings?.activity {
+                case .recording, .paused: return false
+                case .idle, .processing, nil: return true
+                }
+            },
+            shouldPause: resources.shouldPause, graphNoteIndexer: mentionIndexer, graphMeetingIndexer: mentionIndexer,
+            onError: { error in
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("library projection failed reason=\(reason, privacy: .public)")
+            })
+        retrievalBackfill = runner
+        notesSettings.suggestsNamesChanged = { [weak self] in self?.applyNameSuggestions(store) }
+        applyNameSuggestions(store)
+        libraryModel.readNames = { [weak self] in self?.retrievalBackfill?.ownerIsWaiting(steps: $0) }
+        retrievalBackfillTask = Task(priority: .background) { [weak self] in
+            await runner.run()
+            guard let self, retrievalBackfill === runner else { return }
+            retrievalBackfill = nil
+            retrievalBackfillTask = nil
+        }
+    }
+
+    private func applyNameSuggestions(_ store: LocalStore) {
+        let on = notesSettings.suggestsNames
+        let previous = nameSuggestionsTask
+        nameSuggestionsTask = Task {
+            await previous?.value
+            do {
+                try await store.setFindsGraphNames(on)
+            } catch {
+                let reason = DictationHistory.reason(error)
+                HaloLog.store.notice("name suggestions failed reason=\(reason, privacy: .public)")
+            }
+        }
+    }
+
+    private func stopRetrievalBackfill() {
+        semanticLibrary?.close()
+        retrievalBackfillTask?.cancel()
+        retrievalBackfillTask = nil
+        retrievalBackfill = nil
     }
 
     /// The notes coordinator over the open library, and the launch backfill of notes never indexed (D6, D15). Runs
@@ -494,6 +814,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startNotes(_ store: LocalStore) {
         guard notesCoordinator == nil else { return }
         let coordinator = NotesCoordinator(store: store, settings: notesSettings, gate: notesGate)
+        coordinator.canWriteNotes = { [weak self] in self?.vaultRecovery?.canWriteNotes == true }
+        coordinator.verifyRecovery = { [weak self] in await self?.verifyVaultRecovery() == true }
         coordinator.undoManager = { [weak self] in self?.mainWindowController?.window.undoManager }
         coordinator.notesChanged = { [weak self] in
             guard let self else { return }
@@ -507,6 +829,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if LibrarySectionRegistry.shipping.showsNoteActions {
             statusItemController?.menu.openToday = { [weak self] in self?.openToday() }
         }
+        startNotesBackfill(store)
+    }
+
+    private func startNotesBackfill(_ store: LocalStore) {
+        guard !notesBackfillStarted, vaultRecovery?.canWriteNotes == true else { return }
+        notesBackfillStarted = true
         NotesBackfill(store: store, gate: notesGate).start()
     }
 
@@ -517,6 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.modelEgressSettings.isOffline ?? false
         }
         context.openNote = { [weak self] id in self?.libraryModel.state.open(.item(.note, id)) }
+        context.links.openInHalo = { [weak self] in self?.libraryModel.openHaloLink($0) ?? false }
         context.isOpenInWindow = { [weak self] id in
             self?.libraryModel.state.path.contains(.item(.note, id)) ?? false
         }
@@ -678,6 +1007,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.libraryModel.showDictations(selecting: id)
             self?.showMainWindow()
         }
+        quickAsk?.openIndexedCitation = { [weak self] kind, replyID, number in
+            self?.libraryModel.openIndexedCitation(kind: kind, replyID: replyID, number: number)
+            self?.showMainWindow()
+        }
         quickAskShortcut?.apply()
         askSession?.quickAskShortcut = quickAskShortcut
         applyLibraryInputs()
@@ -694,7 +1027,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `.standard` client of the dictation hub, the Others track a process tap, and the call detector, the output
     /// route and the dictation signals feed it. Launch recovery then runs the waiting final passes. Runs once: a
     /// second open report (Try Again racing the launch open) starts nothing again.
-    private func startMeetings(_ store: LocalStore, root: URL) {
+    private func startMeetings(_ store: LocalStore, root: URL) async {
         guard meetings == nil, let dictation, let speechClient else { return }
         let hub = dictation.hub
         let controller = dictation.controller
@@ -715,6 +1048,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
                 clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live))
         meetings = coordinator
+        let playback = MeetingPlaybackController()
+        meetingPlayback = playback
+        await store.setMeetingPlaybackInvalidationHandler { [weak playback] ids in playback?.invalidate(ids) }
+        playback.willPlay = { [weak self] in self?.player?.pause() }
+        playback.canPlay = { [weak coordinator, weak controller] in
+            if case .recording = coordinator?.activity { return false }
+            switch controller?.state {
+            case .listening, .paused, .finalizing, nil: return false
+            case .idle, .inserted, .failed: return true
+            }
+        }
+        player?.prepareToPlay = { [weak coordinator, weak playback] in
+            if case .recording = coordinator?.activity { return false }
+            playback?.pause()
+            return true
+        }
+        coordinator.willCapture = { [weak self, weak playback] in
+            // Before the meeting's microphone opens, so none of the take is in it (add-word-calibration D18).
+            self?.wordCalibration?.meetingStarted()
+            self?.retrievalBackfill?.captureWillStart()
+            self?.semanticLibrary?.captureWillStart()
+            playback?.pause()
+            self?.player?.pause()
+        }
         // The palette's Record Meeting shows the recorded chord once meetings exist.
         applyLibraryInputs()
         coordinator.activate()
@@ -731,7 +1088,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             echoModel: { [weak self] in MeetingModelRows.echo(coordinator: self?.resourceCoordinator) },
             downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
-            onChanged: { [weak self] in Task { await self?.libraryModel.reload() } })
+            onChanged: { [weak self] in Task { await self?.libraryModel.reload() } },
+            playback: playback, summaries: startSummaries(store, coordinator: coordinator))
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
         // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
         coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }
@@ -763,11 +1121,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { [weak self] in
                 await recovery.run()
                 await self?.libraryModel.reload()
+                await self?.libraryModel.meetingPages?.summaries?.summarizer.recover()
             },
         ]
         observeMeetingActivity()
         observeMeetingStatus()
         updateDictationStatus()
+    }
+
+    /// Summaries of finished meetings over the one language model service (add-meeting-notes).
+    private func startSummaries(_ store: LocalStore, coordinator: MeetingCoordinator) -> MeetingSummaries? {
+        guard let languageModels, let llmClient else { return nil }
+        let summarizer = MeetingSummarizer(
+            .init(
+                store: store, service: llmClient, model: { languageModels.summaryModel },
+                isRecording: { [weak coordinator] in coordinator?.currentMeetingID != nil }, settings: meetingSettings))
+        coordinator.onTranscript = { [weak summarizer] id in Task { await summarizer?.transcriptWritten(id) } }
+        return MeetingSummaries(
+            summarizer: summarizer,
+            editor: MeetingSummaryEditor(
+                store: store, undoManager: { [weak self] in self?.libraryModel.undoManager() }),
+            machine: {
+                .init(
+                    model: languageModels.summaryModel, choices: languageModels.summaryChoices,
+                    memoryBytes: HardwareMemory.bytes ?? 0,
+                    freeBytes: languageModels.freeBytes())
+            },
+            openModels: { [weak self] in self?.showSettings(tab: "Models") },
+            window: { [weak self] in self?.mainWindowController?.window })
     }
 
     /// The status item's meeting header and items follow the meeting's state, timer and offer (D18).
@@ -860,7 +1241,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
+        libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
@@ -876,7 +1259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             environment: DictationsModel.Environment(
                 chord: { [weak monitor = healthMonitor] voiceOverRunning in
                     DictationsModel.chordName(
-                        key: settings.key, globeFree: (monitor?.report.globe ?? .doNothing) == .doNothing,
+                        key: settings.key, globeFree: monitor?.report.globe.acts != true,
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
@@ -908,7 +1291,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 snippets: { wiring.vocabulary.snippets },
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
                 learnFromCorrections: { wiring.personalization.learn },
-                personalization: { [weak self] in self?.personalizationStore }),
+                personalization: { [weak self] in self?.personalizationStore },
+                movedToTrash: { [weak self] result in self?.libraryModel.dictationsMovedToTrash(result) }),
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
@@ -941,10 +1325,106 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         vocabulary.store = personal
         teachHalo?.store = personal
         settingsWindowController?.reloadLibrary()
+        wordCalibration?.libraryOpened()
+        libraryModel.state.offersWordCalibration = !libraryDefaults.bool(forKey: Self.calibrationOfferDone)
         Task {
             await personal.rebuild()
             observeBoostingModel()
         }
+        if let history { Task { await personal.follow(history.changes()) } }
+    }
+
+    /// Set once the person closed Home's offer, saved words or finished a session (add-word-calibration D15).
+    private static let calibrationOfferDone = "calibration.homeOfferDone"
+
+    private static func isDictating(_ state: HaloPlatform.DictationState) -> Bool {
+        switch state {
+        case .listening, .paused, .finalizing: true
+        case .idle, .inserted, .failed: false
+        }
+    }
+
+    private func retireCalibrationOffer() {
+        libraryDefaults.set(true, forKey: Self.calibrationOfferDone)
+        libraryModel.state.offersWordCalibration = false
+    }
+
+    /// Teach Halo Your Words, or Say It for one dictionary word (add-word-calibration D2).
+    private func showWordCalibration(word: String? = nil) {
+        // A take listens as a dictation does, so it needs the same agreement to the terms.
+        guard TermsAssent(defaults: .standard).acceptsCurrent else {
+            showMainWindow()
+            return presentTermsAssentIfNeeded()
+        }
+        guard let controller = wordCalibration ?? makeWordCalibration() else { return }
+        wordCalibration = controller
+        controller.show(word: word)
+    }
+
+    private func makeWordCalibration() -> WordCalibrationWindowController? {
+        guard let dictation, let speechClient, let healthMonitor else { return nil }
+        let controller = dictation.controller
+        let settings = dictation.settings
+        let vocabulary = dictation.vocabulary
+        let commonWords = dictation.commonWords
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        let window = WordCalibrationWindowController(
+            environment: WordCalibrationSession.Environment(
+                capture: { [hub = dictation.hub] in InputDevice.current() == nil ? nil : hub.client() },
+                transcriber: .live(speechClient),
+                block: { [weak self] in
+                    WordCalibrationWindowController.block(
+                        libraryOpen: self?.personalizationStore != nil, microphone: healthMonitor.report.microphone,
+                        route: self?.selfTests?.speechRoute(pin: settings.speechPin).engine,
+                        status: self?.selfTests?.speechStatus, dictating: Self.isDictating(controller.state),
+                        meeting: self?.meetingIsRecording ?? false)
+                },
+                language: { settings.language },
+                preferredEngine: { [weak self] in
+                    self?.selfTests?.preferredEngine(pin: settings.speechPin) ?? settings.speechPin
+                },
+                glossary: { vocabulary.glossary },
+                commonWords: WordCalibrationSession.commonWords(commonWords),
+                removed: { [weak self] in await self?.personalizationStore?.removedSpellings(term: $0) ?? [] },
+                finalText: { transcript in
+                    await DictationRetryCleanup.fields(
+                        transcript, bundleID: nil, cleanup: dictation.retryCleanup,
+                        vocabulary: RetryVocabulary(
+                            glossary: vocabulary.glossary, snippets: vocabulary.snippets,
+                            commonWords: { commonWords.answers(for: $0, language: $1) })
+                    ).cleanedText ?? ""
+                },
+                save: { [weak self] in
+                    guard let store = self?.personalizationStore else { throw StoreError.notOpen }
+                    return try await store.teachWords($0, known: $1)
+                },
+                undo: { [weak self] in await self?.personalizationStore?.undoTeachWords($0, words: $1) ?? false },
+                boostingMissing: { [weak self] in
+                    guard settings.language == .en else { return false }
+                    if case .ready = self?.resourceCoordinator?.readiness[boosting] { return false }
+                    return true
+                },
+                fixBlock: { [weak self] block in
+                    switch block {
+                    case .microphone(denied: false):
+                        Task {
+                            _ = await PermissionRequests.microphone()
+                            healthMonitor.refresh()
+                        }
+                    case .microphone(denied: true): SystemSettingsPane.microphone.open()
+                    case .modelMissing: self?.showSettings(tab: "Models")
+                    case .modelLoading, .libraryClosed, .dictating, .meeting: break
+                    }
+                },
+                showDictionary: { [weak self] in self?.showSettings(tab: "Dictionary") },
+                completed: { [weak self] in self?.retireCalibrationOffer() },
+                log: { [weak self] in self?.personalizationStore?.logTake($0, words: $1) }))
+        Task { [weak window] in
+            for await signal in controller.signals() {
+                if case .keyDown = signal { window?.dictationStarted() }
+            }
+        }
+        return window
     }
 
     /// Tells the store when the boosting model's readiness changes, so a download starts boosting at once (D6).
@@ -1121,8 +1601,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let chatsTrashedToast = "ask.chats-trashed"
 
     private func makeLibraryModel() -> LibraryWindowModel {
-        let registry: LibrarySectionRegistry =
-            asksEnabled && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
+        var sections = LibrarySectionRegistry.shipping.shipped
+        if localStore == nil { sections = LibraryOwnerViews.liveRegistry.shipped }
+        if !asksEnabled { sections.remove(.ask) }
+        if vaultImports == nil { sections.remove(.sources) }
+        let registry = LibrarySectionRegistry(shipped: sections)
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
         model.observeCalendar()
         model.host = LibraryWindowModel.Host(
@@ -1155,11 +1638,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
                 self.notices?.storeOpened(true)
-                Task { await self.storeDidOpen(store) }
+                Task {
+                    self.needsLibraryRecovery = false
+                    await self.vaultRecovery?.refresh()
+                    await self.storeDidOpen(store)
+                    self.offerRecoveryOnHome()
+                }
+            },
+            dictationsSelection: { [weak self] range in self?.dictations?.state.within(range).selection },
+            eraseDictation: { [weak self] id in _ = await self?.dictations?.erase(id: id) },
+            dictationsChanged: { [weak self] in
+                guard let history = self?.history else { return }
+                Task { await history.post(.reloaded) }
             },
             personalizationChanged: { [weak self] in
                 Task { await self?.personalizationStore?.rebuild() }
-            })
+            },
+            teachWords: { [weak self] in self?.showWordCalibration() },
+            dismissTeachWords: { [weak self] in self?.retireCalibrationOffer() })
         return model
     }
 
@@ -1232,9 +1728,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
         private func seedStoreIfRequested(_ store: LocalStore) async throws {
             let arguments = ProcessInfo.processInfo.arguments
-            guard let index = arguments.firstIndex(of: "-HaloSeedStore"), arguments.indices.contains(index + 1),
-                arguments[index + 1] == "YES"
+            guard let index = arguments.firstIndex(of: "-HaloSeedStore"), arguments.indices.contains(index + 1)
             else { return }
+            // A number adds that many short dictations, to watch background work over a larger library.
+            if let count = Int(arguments[index + 1]) {
+                for number in 0..<count {
+                    _ = try await store.insertDictation(
+                        rawText: "halo-seed-marker \(number)", cleanedText: nil, bundleID: nil, createdAt: Date())
+                }
+                HaloLog.store.notice("store seeded")
+                return
+            }
+            guard arguments[index + 1] == "YES" else { return }
             let id = try await store.insertDictation(
                 rawText: "halo-seed-marker", cleanedText: nil, bundleID: nil, createdAt: Date())
             _ = try await store.writeRecording(
@@ -1258,11 +1763,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
     }
 
+    #if DEBUG && HALO_APP_STORE
+        /// Only the store probe opens folders; Launch Services grants them to the sandbox as it delivers them.
+        func application(_ application: NSApplication, open urls: [URL]) { StoreSandboxProbe.picked = urls.first }
+    #endif
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
+        #if DEBUG
+            if isGraphRendererSpike { return true }
+        #endif
+        return false
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        #if DEBUG
+            // The G0 runner owns its only editor. Reopening Halo must never create a competing library window.
+            if isG0Run { return false }
+            if isGraphRendererSpike {
+                graphRendererSpikeWindow?.makeKeyAndOrderFront(nil)
+                return true
+            }
+        #endif
         if let onboardingWindowController {
             onboardingWindowController.show()
         } else {
@@ -1283,7 +1804,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { hub.client() }, installs: installs,
             selfTests: selfTests, transcriber: .live(speech), dictation: .live(dictation),
-            practiceNote: PracticeNote(), choice: downloadChoice)
+            practiceNote: PracticeNote(), choice: downloadChoice,
+            openAtLogin: GeneralSettingsViewState(loginItem: LoginItem.live.status()).openAtLogin)
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }
@@ -1296,8 +1818,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishOnboarding() {
-        // Open at login is on by default: registered once, the first time onboarding completes (add-dictation D11).
-        if let dictation { LoginItem.live.offerOnce(dictation.settings) }
+        // Only a changed checkbox on Complete touches the login item (add-startup-setting D2).
+        if let choice = onboardingModel?.openAtLoginChoice { LoginItem.live.set(choice) }
         onboardingWindowController?.close()
         onboardingWindowController = nil
         onboardingModel = nil
@@ -1347,7 +1869,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let dictation else { return nil }
         let globe = healthMonitor?.report.globe ?? .doNothing
         return ShortcutSheetInputs.make(
-            settings: dictation.settings, globeActs: globe != .doNothing, lookup: DictationShortcuts.live.lookup,
+            settings: dictation.settings, globeActs: globe.acts, lookup: DictationShortcuts.live.lookup,
             registry: .shipping, voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled,
             quickAskRegistered: quickAskShortcut?.isRegistered == true)
     }
@@ -1389,6 +1911,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cleanup: dictation.cleanupSettings,
                 personalization: dictation.personalization,
                 personalStore: { [weak self] in self?.personalizationStore },
+                teachWords: { [weak self] in self?.showWordCalibration(word: $0) },
                 postPaneOutcome: { [weak self] in self?.notices?.post($0.notice) },
                 postTrashNotice: { [weak self] key, title, undo in
                     self?.notices?.postToast(
@@ -1401,6 +1924,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 commonWords: dictation.commonWords,
                 history: historySettingsModel,
                 notes: notesSettings,
+                recovery: vaultRecovery,
+                verifyRecovery: { [weak self] in
+                    guard let self else { return }
+                    Task { await self.verifyVaultRecovery(in: self.settingsWindowController?.window) }
+                },
+                exportVault: { [weak self] kind in
+                    self?.showVaultExport(kind, in: self?.settingsWindowController?.window)
+                },
                 templates: { [weak self] in
                     guard let store = self?.notesCoordinator?.store, let rows = try? await store.templates() else {
                         return []
@@ -1472,6 +2003,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 selfTests: selfTests,
                 languageModels: languageModels,
+                semanticLibrary: semanticLibrary,
                 onboardingInstalls: onboardingInstalls,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
@@ -1481,7 +2013,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
                             player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
-                            notes: notes)
+                            notes: notes, meetingPlayback: self?.meetingPlayback)
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -1504,7 +2036,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             })
                     },
                     models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
-                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) }),
+                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) },
+                    summaryNote: { [weak self] in
+                        self?.languageModels.flatMap {
+                            MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
+                        }
+                    }),
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 
@@ -1557,9 +2094,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
         alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, player: TranscriptPlayer?,
-        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil
+        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil, meetingPlayback: MeetingPlaybackController? = nil
     ) async {
         player?.resetSpeeds()
+        meetingPlayback?.resetSpeed()
         dictation.resetDictation()
         shortcuts()
         cleanup.resetCleanup()
@@ -1685,6 +2223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// D11).
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
+        controller.onBackgroundWorkSignal = { [gate = notesGate] in gate.receive($0) }
+        controller.onBackgroundInputDrained = { [gate = notesGate] in gate.inputDrained() }
         wiring.openToday = { [weak self] in self?.openToday() }
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)
@@ -1751,6 +2291,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hasCommittedTranscript: { [weak self] session in
                     await self?.history?.hasCommittedTranscript(session: session) ?? false
                 },
+                saveResult: { [weak self] session in
+                    await self?.history?.saveResult(session: session) ?? .failed(reported: false)
+                },
+                showNotSaved: { [weak self] session in
+                    guard let self else { return }
+                    showNotSaved(id: DictationHistory.key(session), outOfSpace: localStore?.isLowOnSpace ?? false)
+                },
                 quickAsk: { [weak self] in self?.dialQuickAsk },
                 gettingReady: gettingReady,
                 savesToToday: { today.destinations().contains(.today) }
@@ -1771,9 +2318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         askRing.attach(island.host)
         bar.start()
         island.start()
-        // Notes work waits while a dictation runs (D22); a no-field dictation goes into Today after its outcome (D17).
-        let gate = notesGate
-        Task { await gate.follow(controller.signals()) }
+        // A no-field dictation goes into Today after its published outcome (D17).
         Task {
             await today.follow(controller.signals()) { id in
                 controller.lastTranscript?.sessionID == id ? controller.lastTranscript?.text : nil
@@ -2079,9 +2624,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func makeMainWindowController() -> MainWindowController {
-        MainWindowController(
-            model: libraryModel, dictations: dictations, calendar: makeCalendarSection(), ask: askSession,
-            notes: { [weak self] in self?.noteViews },
+        let calendar = makeCalendarSection()
+        if vaultGraphSources == nil, let localStore, vaultImports != nil {
+            let graphSources = VaultGraphSources(
+                store: localStore, calendar: calendar.model.service, gate: notesGate,
+                verifyRecovery: { [weak self] in await self?.verifyVaultRecovery() == true },
+                civilCalendar: { [weak self] in self?.libraryModel.state.calendar ?? .autoupdatingCurrent })
+            vaultGraphSources = graphSources
+            Task { await graphSources.open() }
+        }
+        let sources: (@MainActor () -> AnyView?)?
+        if vaultImports != nil {
+            sources = { @MainActor [weak self] in self?.vaultSourcesView() }
+        } else {
+            sources = nil
+        }
+        return MainWindowController(
+            model: libraryModel, dictations: dictations, calendar: calendar, ask: askSession,
+            notes: { [weak self] in self?.noteViews }, sources: sources, graphStore: localStore,
+            graphAdmission: resourceCoordinator.map {
+                GraphCanvasAdmission(gate: notesGate, resources: $0, shouldPause: $0.shouldPause)
+            },
+            calendarSource: { [weak self] in self?.vaultGraphSources?.calendarReadAccess },
+            contactsSource: { [weak self] in self?.vaultGraphSources?.contactsReadAccess },
+            homeShown: { [weak self] in self?.offerRecoveryOnHome() },
+            needsRecovery: { [weak self] in self?.needsLibraryRecovery == true },
+            enterRecovery: { [weak self] in Task { await self?.verifyVaultRecovery() } },
             savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
     }
 
@@ -2160,6 +2728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             service: service,
             period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
             haloSources: dictationSource.map { [$0] } ?? [])
+        model.readEventLinks = localStore.map(CalendarEventLinks.reader)
         let section = CalendarSection(
             model: model, settingsStore: settingsStore, clock: clock,
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),
@@ -2253,9 +2822,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         performLibrary(.newFolder)
     }
 
-    @objc func moveLibraryItemsToTrash(_ sender: Any?) {
-        performLibrary(.moveToTrash)
-    }
+    /// File › Move to Trash and Delete Immediately… act only on what the key main window shows or selects
+    /// (add-trash-everywhere D15): `MainWindowController` answers them there. With the main window closed or another
+    /// window key they are disabled, so this fallback does nothing.
+    @objc func moveLibraryItemsToTrash(_ sender: Any?) {}
 
     // MARK: Note commands (add-notes-editor D7, D16)
 
@@ -2303,6 +2873,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleMeeting()
     }
 
+    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {}
+
     /// Edit › Correct Dictation… while the main window is not in the responder chain: the dictation it last showed.
     @objc func correctDictation(_ sender: Any?) {
         guard mainWindowController?.correctableDictation != nil else { return }
@@ -2330,6 +2902,9 @@ extension AppDelegate: NSMenuItemValidation {
             return noteViews != nil
         case #selector(correctDictation(_:)):
             return mainWindowController?.correctableDictation != nil
+        case #selector(moveLibraryItemsToTrash(_:)), #selector(deleteLibraryItemsImmediately(_:)):
+            // Never the main window's item from another window, such as a Settings table row (D15).
+            return mainWindowController?.validateMenuItem(menuItem) == true
         case #selector(checkForUpdates(_:)):
             return updates.policy.canCheckNow
         default:

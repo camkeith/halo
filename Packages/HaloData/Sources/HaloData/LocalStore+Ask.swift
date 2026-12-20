@@ -4,6 +4,11 @@ import GRDB
 import HaloCore
 import Synchronization
 
+/// An admitted input to this Ask reply was invalidated. The name preserves the original meeting error API.
+public enum AskMeetingInputError: Error, Equatable {
+    case erased
+}
+
 /// Refusal leaves the reply writable so Ask can finish the same turn with local evidence.
 public enum AskSearchOnlyCommitError: Error, Equatable {
     case approvalRevoked
@@ -222,14 +227,58 @@ extension LocalStore {
     public func setReplyEvidence(id: String, evidence: AskEvidenceRecord) async throws {
         try await exclusive {
             try await self.write { db in
+                try AskStore.requireMeetingInputs(id, db)
                 try db.execute(
                     sql: """
-                        UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?
+                        UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?,
+                          evidence_dates = ?
                         WHERE id = ?
                         """,
                     arguments: [
-                        evidence.kinds.joined(separator: ","), evidence.passages, evidence.items, id,
+                        evidence.kinds.joined(separator: ","), evidence.passages, evidence.items,
+                        evidence.dates?.stored, id,
                     ])
+            }
+        }
+    }
+
+    /// Bind meeting and indexed prompt inputs before inference, while the source revisions can still be checked.
+    public func registerAskMeetingInputs(
+        replyID: String, sources: [AskSourceRecord], previousReplies: [AskReply]
+    ) async throws {
+        let meetings = sources.filter { $0.kind == "meeting" }
+        guard !meetings.isEmpty || !previousReplies.isEmpty || sources.contains(where: { $0.indexedCitation != nil })
+        else { return }
+        try await exclusive {
+            let session = self.vaultExportSession
+            try await self.write { db in
+                try AskStore.requireMeetingInputs(replyID, db)
+                guard
+                    try Bool.fetchOne(
+                        db,
+                        sql: """
+                            SELECT EXISTS(SELECT 1 FROM ask_reply WHERE id = ? AND state IN ('waiting', 'writing'))
+                            """, arguments: [replyID]) == true
+                else { throw StoreError.invalidChat }
+                try AskRetrievalBindings.register(db, replyID: replyID, sources: sources, session: session)
+                for source in meetings {
+                    guard try !AskStore.checkedSource(db, source).excerptRemoved else { throw StoreError.conflict }
+                    try db.execute(
+                        sql: "INSERT OR IGNORE INTO ask_reply_meeting_input VALUES (?, ?, ?)",
+                        arguments: [replyID, source.itemID, source.meetingGeneration ?? 0])
+                }
+                for previous in previousReplies {
+                    guard previous.state.isFinal, !previous.text.isEmpty,
+                        try Bool.fetchOne(
+                            db,
+                            sql: """
+                                SELECT EXISTS(SELECT 1 FROM ask_reply WHERE id = ? AND text = ? AND state = ?
+                                    AND meeting_inputs_erased = 0)
+                                """, arguments: [previous.id, previous.text, previous.state.rawValue]) == true
+                    else { throw StoreError.conflict }
+                    try AskStore.copyMeetingInputs(db, from: previous.id, to: replyID)
+                    try AskRetrievalBindings.copyInputs(db, from: previous.id, to: replyID)
+                }
             }
         }
     }
@@ -239,6 +288,7 @@ extension LocalStore {
     public func updateReplyText(id: String, text: String) async throws {
         try await exclusive {
             try await self.write { db in
+                try AskStore.requireMeetingInputs(id, db)
                 try db.execute(
                     sql: """
                         UPDATE ask_reply SET text = ?, state = 'writing'
@@ -267,7 +317,9 @@ extension LocalStore {
         let storedFailure = failure == failureCode ? memoryRefusal?.storedFailure ?? failure : failure
         let stamp = StoreTime.string(from: time)
         try await exclusive {
+            let session = self.vaultExportSession
             let writeReply: @Sendable (Database) throws -> Void = { db in
+                try AskStore.requireMeetingInputs(id, db)
                 guard
                     let chat = try String.fetchOne(
                         db,
@@ -279,24 +331,34 @@ extension LocalStore {
                             """,
                         arguments: [id])
                 else { throw StoreError.invalidChat }
+                let proposed: [AskSourceRecord]
+                if state == .searchOnly {
+                    proposed = try sources.map { try AskStore.checkedSource(db, $0) }
+                    try AskRetrievalBindings.register(db, replyID: id, sources: proposed, session: session)
+                } else {
+                    proposed = sources
+                }
+                let committedSources = try AskRetrievalBindings.checkedSources(db, replyID: id, sources: proposed)
                 try db.execute(
                     sql: """
                         UPDATE ask_reply
                         SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?,
                             evidence_kinds = COALESCE(?, evidence_kinds), evidence_passages = COALESCE(?, evidence_passages),
-                            evidence_items = COALESCE(?, evidence_items)
+                            evidence_items = COALESCE(?, evidence_items), evidence_dates = COALESCE(?, evidence_dates)
                         WHERE id = ? AND state IN ('waiting', 'writing')
                         """,
                     arguments: [
                         text, state.rawValue, stamp, modelID, durationMs, storedFailure,
-                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items, id,
+                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items,
+                        evidence?.dates?.stored, id,
                     ]
                 )
                 guard db.changesCount == 1 else { throw StoreError.invalidChat }
                 try db.execute(sql: "DELETE FROM ask_source WHERE reply_id = ?", arguments: [id])
-                for source in sources {
-                    try AskStore.insertSource(db, replyID: id, AskStore.checkedSource(db, source))
+                for source in committedSources {
+                    try AskStore.insertSource(db, replyID: id, source)
                 }
+                try AskRetrievalBindings.pruneUncited(db, replyID: id)
                 try db.execute(
                     sql: """
                         UPDATE ask_conversation SET updated_at = max(updated_at, ?),
@@ -341,6 +403,44 @@ extension LocalStore {
 
     // MARK: Reads
 
+    /// Read the captions and their redaction generation together so a saved excerpt can be checked later.
+    public func askMeetingTranscript(id: String) async throws -> AskMeetingTranscript? {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let meeting = try Row.fetchOne(
+                        db,
+                        sql: """
+                            SELECT title, in_person, speaker_others, redaction_generation,
+                              in_person = 1 OR calendar_series_key IS NOT NULL OR occurrence_date IS NOT NULL
+                                AS outside
+                            FROM meeting WHERE id = ? AND trashed_at IS NULL
+                            """, arguments: [id])
+                else { return nil }
+                let segments = try Self.storedMeetingSegments(db, id: id)
+                let mixed = meeting["outside"] || segments.contains { $0.taint != .firstParty }
+                return AskMeetingTranscript(
+                    title: meeting["title"], inPerson: meeting["in_person"], speakerOthers: meeting["speaker_others"],
+                    redactionGeneration: meeting["redaction_generation"],
+                    segments: segments, taint: mixed ? .mixed : .firstParty)
+            }
+        }
+    }
+
+    public func askNoteText(id: String) async throws -> AskNoteText? {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let note = try Row.fetchOne(
+                        db, sql: "SELECT body, current_version_id FROM note WHERE id = ?", arguments: [id])
+                else { return nil }
+                return AskNoteText(
+                    body: note["body"], runs: try? TaintRuns.load(db, versionID: note["current_version_id"]),
+                    titleTaint: try TaintRuns.title(db, noteID: id))
+            }
+        }
+    }
+
     /// The whole chat tree, trashed or not; nil when no chat has the id.
     public func conversation(id: String) async throws -> AskThread? {
         try await exclusive {
@@ -358,12 +458,18 @@ extension LocalStore {
     /// Observe whether the sources held by a running reply still exist, including the initial snapshot.
     public func observeAskSources(_ sources: [AskSourceRecord]) throws -> AsyncThrowingStream<[AskSourceRecord], Error>
     {
-        try observeAsk { db in try sources.map { try AskStore.checkedSource(db, $0) } }
+        try observeLibrary { db in try sources.map { try AskStore.checkedSource(db, $0) } }
+    }
+
+    public func observeErasedAskMeetingReplies() throws -> AsyncThrowingStream<Set<String>, Error> {
+        try observeLibrary { db in
+            try String.fetchSet(db, sql: "SELECT id FROM ask_reply WHERE meeting_inputs_erased = 1")
+        }
     }
 
     /// Read the thread and its source cards from the same snapshot, then follow committed changes.
     public func observeAskConversation(id: String) throws -> AsyncThrowingStream<AskConversationSnapshot?, Error> {
-        try observeAsk { db in
+        try observeLibrary { db in
             guard let thread = try AskStore.thread(db, id: id) else { return nil }
             let blobs = try Row.fetchAll(
                 db,
@@ -391,11 +497,11 @@ extension LocalStore {
         }
     }
 
-    private func observeAsk<Value: Equatable & Sendable>(
+    func observeLibrary<Value: Equatable & Sendable>(
         _ fetch: @escaping @Sendable (Database) throws -> Value
     ) throws -> AsyncThrowingStream<Value, Error> {
         guard let pool, !closingPool else { throw StoreError.notOpen }
-        let observations = askObservations
+        let observations = libraryObservations
         return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { sink in
             let observation = ValueObservation.tracking(fetch).removeDuplicates().start(
                 in: pool, scheduling: .task,
@@ -406,12 +512,12 @@ extension LocalStore {
         }
     }
 
-    /// Stops every Ask observation before the pool closes (issue #220), and ends each stream with `notOpen`.
+    /// Stops every store observation before the pool closes (issue #220), and ends each stream with `notOpen`.
     /// GRDB queues an observation's first reader request on the reader pool's serial queue, and a cancelled
     /// observation still opens a reader when that request runs. One more request on the same queue waits for every
     /// request before it, so after this returns no observation opens a reader or reaches the writer.
-    func stopAskObservations() async {
-        let started = askObservations.stopAll()
+    func stopLibraryObservations() async {
+        let started = libraryObservations.stopAll()
         guard let pool, started else { return }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             pool.asyncRead { _ in done.resume() }
@@ -420,7 +526,7 @@ extension LocalStore {
 
     /// Recall only sent user text from kept conversations. Prefer this chat before deduplicating messages.
     public func observeAskHistory(chatID: String?) throws -> AsyncThrowingStream<[AskHistory.Entry], Error> {
-        try observeAsk { db in
+        try observeLibrary { db in
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -795,7 +901,7 @@ extension LocalStore {
         rows: @escaping @Sendable (Database) throws -> Int
     ) async throws {
         let (pending, lease) = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
-        defer { try? lease?.close() }
+        defer { lease.map(AskAttachmentCleanup.release) }
         let created = StoreTime.string(from: version.sentAt)
         let replyID = startsReply ? Self.newID() : nil
         let commitAttempted = Mutex(false)
@@ -877,7 +983,7 @@ extension LocalStore {
             }
         } catch {
             try? removePurgedAskAttachments(pending.map(\.relativePath), parent: lease)
-            try? lease.close()
+            AskAttachmentCleanup.release(lease)
             throw error
         }
         return (pending, lease)
@@ -887,12 +993,12 @@ extension LocalStore {
     /// library's only writer, and `exclusive` already orders its sends and sweeps. BSD locks on two open file
     /// descriptions conflict within one process too, so the shared and exclusive attachment locks would wait on, or be
     /// refused by, this store's own lease. Such a store publishes and sweeps through a plain root handle instead.
-    private func attachmentPublicationLease() async throws -> FileHandle {
+    func attachmentPublicationLease() async throws -> FileHandle {
         if holdsWriterLease { return try AskAttachmentCleanup.openRoot(at: root) }
         return try await AskAttachmentCleanup.publicationLease(at: root)
     }
 
-    private func attachmentSweepLease() throws -> FileHandle? {
+    func attachmentSweepLease() throws -> FileHandle? {
         if holdsWriterLease { return try AskAttachmentCleanup.openRoot(at: root) }
         return try AskAttachmentCleanup.sweepLease(at: root)
     }
@@ -914,7 +1020,7 @@ extension LocalStore {
     func sweepAttachments() async throws {
         askDeleteCleanupPending = true
         guard let lease = try attachmentSweepLease() else { return }
-        defer { try? lease.close() }
+        defer { AskAttachmentCleanup.release(lease) }
         let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
         let candidates =
             try AskAttachmentCleanup.withDirectory(parent: lease) { directory in
@@ -972,6 +1078,23 @@ enum AskJournal {
 
 /// Ask's statements, run inside a caller's transaction.
 enum AskStore {
+    static func requireMeetingInputs(_ replyID: String, _ db: Database) throws {
+        if try Bool.fetchOne(
+            db, sql: "SELECT meeting_inputs_erased FROM ask_reply WHERE id = ?",
+            arguments: [replyID]) == true
+        {
+            throw AskMeetingInputError.erased
+        }
+    }
+
+    static func copyMeetingInputs(_ db: Database, from original: String, to copy: String) throws {
+        try db.execute(
+            sql: """
+                INSERT OR IGNORE INTO ask_reply_meeting_input
+                SELECT ?, meeting_id, generation FROM ask_reply_meeting_input WHERE reply_id = ?
+                """, arguments: [copy, original])
+    }
+
     static let directoryName = "Attachments"
 
     static func blob(_ row: Row) -> AskBlob {
@@ -1085,16 +1208,29 @@ enum AskStore {
     }
 
     static func checkedSource(_ db: Database, _ source: AskSourceRecord) throws -> AskSourceRecord {
+        if let token = source.indexedCitation {
+            if !source.excerptRemoved, let passage = try token.resolve(in: db),
+                passage.sourceID == source.itemID, passage.kind.rawValue == source.kind, passage.text == source.excerpt
+            {
+                return source
+            }
+            return AskSourceRecord(
+                number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
+        }
         let query: String
+        let expected: Int
         switch source.kind {
-        case "dictation": query = "SELECT 1 FROM dictation WHERE id = ?"
-        case "note": query = "SELECT 1 FROM note WHERE id = ?"
-        case "meeting": query = "SELECT 1 FROM meeting WHERE id = ?"
-        case "chat": query = "SELECT 1 FROM ask_conversation WHERE id = ?"
+        case "dictation": (query, expected) = ("SELECT 1 FROM dictation WHERE id = ?", 1)
+        case "note": (query, expected) = ("SELECT 1 FROM note WHERE id = ?", 1)
+        case "meeting":
+            (query, expected) = ("SELECT redaction_generation FROM meeting WHERE id = ?", source.meetingGeneration ?? 0)
+        case "chat": (query, expected) = ("SELECT 1 FROM ask_conversation WHERE id = ?", 1)
         default: return source
         }
-        // Check within the terminal write transaction: a purge may have run before this source had a row.
-        if !source.excerptRemoved, try Int.fetchOne(db, sql: query, arguments: [source.itemID]) != nil { return source }
+        // A purge or redaction may have run before this source had a row.
+        if !source.excerptRemoved, try Int.fetchOne(db, sql: query, arguments: [source.itemID]) == expected {
+            return source
+        }
         return AskSourceRecord(number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
     }
 
@@ -1102,13 +1238,24 @@ enum AskStore {
         try db.execute(
             sql: """
                 INSERT INTO ask_source (
-                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date,
+                  meeting_generation
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 replyID, source.number, source.kind, source.itemID, source.spanStart, source.spanEnd, source.excerpt,
                 source.excerptRemoved ? 1 : 0, source.title, source.itemDate.map(StoreTime.string(from:)),
+                source.meetingGeneration,
             ])
+    }
+
+    static func source(_ row: Row) -> AskSourceRecord {
+        let date: String? = row["item_date"]
+        return AskSourceRecord(
+            number: row["number"], kind: row["kind"], itemID: row["item_id"], spanStart: row["span_start"],
+            spanEnd: row["span_end"], excerpt: row["excerpt"], excerptRemoved: (row["excerpt_removed"] as Int) == 1,
+            title: row["title"], itemDate: date.flatMap(StoreTime.date(from:)),
+            meetingGeneration: row["meeting_generation"])
     }
 
     /// Copies a reply and its sources with a new id. The branch has no run, so an active reply is copied as stopped.
@@ -1122,23 +1269,29 @@ enum AskStore {
             sql: """
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, failure)
+                  evidence_passages, evidence_items, evidence_dates, failure, meeting_inputs_erased)
                 SELECT ?, ?, text,
                   CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
                   started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
-                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items,
-                  CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END
+                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items, evidence_dates,
+                  CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END,
+                  meeting_inputs_erased
                 FROM ask_reply WHERE id = ?
                 """,
             arguments: [copyID, toVersionID, branchedAt, replyID])
         try db.execute(
             sql: """
                 INSERT INTO ask_source (
-                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date)
-                SELECT ?, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date
+                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date,
+                  meeting_generation)
+                SELECT ?, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date,
+                  meeting_generation
                 FROM ask_source WHERE reply_id = ?
                 """,
             arguments: [copyID, replyID])
+        try copyMeetingInputs(db, from: replyID, to: copyID)
+        try AskRetrievalBindings.copyInputs(db, from: replyID, to: copyID)
+        try AskRetrievalBindings.copyCitations(db, from: replyID, to: copyID)
     }
 
     /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references
@@ -1297,7 +1450,8 @@ enum AskStore {
         for row in try Row.fetchAll(
             db,
             sql: """
-                SELECT ask_source.* FROM ask_source
+                SELECT ask_source.*, b.number AS retrieval_number FROM ask_source
+                LEFT JOIN ask_retrieval_citation b ON b.reply_id = ask_source.reply_id AND b.number = ask_source.number
                 JOIN ask_reply ON ask_reply.id = ask_source.reply_id
                 JOIN ask_version ON ask_version.id = ask_reply.version_id
                 JOIN ask_turn ON ask_turn.id = ask_version.turn_id
@@ -1306,20 +1460,22 @@ enum AskStore {
                 """,
             arguments: [conversationID])
         {
-            let removed: Int = row["excerpt_removed"]
-            let date: String? = row["item_date"]
-            sources[row["reply_id"], default: []].append(
-                AskSourceRecord(
-                    number: row["number"], kind: row["kind"], itemID: row["item_id"], spanStart: row["span_start"],
-                    spanEnd: row["span_end"], excerpt: row["excerpt"], excerptRemoved: removed == 1,
-                    title: row["title"], itemDate: date.flatMap(StoreTime.date(from:))))
+            let replyID: String = row["reply_id"]
+            var source = Self.source(row)
+            if let number: Int = row["retrieval_number"] {
+                source =
+                    try AskRetrievalBindings.citation(db, replyID: replyID, number: number)?.source
+                    ?? AskSourceRecord(
+                        number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
+            }
+            sources[replyID, default: []].append(source)
         }
         var details: [String: AskReplyDetails] = [:]
         for row in try Row.fetchAll(
             db,
             sql: """
                 SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
-                  evidence_items
+                  evidence_items, evidence_dates
                 FROM ask_reply
                 JOIN ask_version ON ask_version.id = ask_reply.version_id
                 JOIN ask_turn ON ask_turn.id = ask_version.turn_id
@@ -1334,7 +1490,8 @@ enum AskStore {
             let items: Int? = row["evidence_items"]
             let evidence = kinds.map { text in
                 AskEvidenceRecord(
-                    kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0)
+                    kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0,
+                    dates: (row["evidence_dates"] as String?).flatMap(AskSearchedDates.init(stored:)))
             }
             let storedFailure: String? = row["failure"]
             let memoryRefusal = AskMemoryRefusal(storedFailure: storedFailure)
@@ -1348,7 +1505,7 @@ enum AskStore {
 }
 
 /// The Ask observations a store started, kept until their streams end so closing the store can stop them first.
-final class AskObservations: Sendable {
+final class StoreObservations: Sendable {
     private struct Live: Sendable {
         let cancellable: AnyDatabaseCancellable
         let end: @Sendable () -> Void

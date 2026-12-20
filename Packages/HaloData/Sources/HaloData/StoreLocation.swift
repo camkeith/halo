@@ -17,3 +17,8 @@ public enum StoreLocation {
         return root(applicationSupport: support, bundleIdentifier: identifier)
     }
 }
+
+extension LocalStore {
+    /// The actual library root, including injected stores. App-owned file pickers exclude this directory.
+    public nonisolated var storageRoot: URL { root }
+}

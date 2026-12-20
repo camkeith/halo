@@ -1,5 +1,20 @@
 import Foundation
 
+/// One calendar as qualified by its provider account. Titles and external event IDs cannot identify it.
+public struct CalendarGraphScope: Hashable, Sendable {
+    public let sourceID: String
+    public let calendarID: String
+
+    public init(sourceID: String, calendarID: String) {
+        self.sourceID = sourceID
+        self.calendarID = calendarID
+    }
+
+    public var isValid: Bool {
+        [sourceID, calendarID].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+}
+
 /// The wall-clock date and time of a moment in one time zone, to the minute: the date part of a floating or all-day
 /// occurrence's key, which EventKit resolves in the default time zone (add-calendar-views D9, review E4).
 public struct CalendarWallClock: Hashable, Sendable {

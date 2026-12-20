@@ -166,7 +166,7 @@ import Testing
         let resources = ResourceCoordinator(store: modelStore, models: [])
         let models = LanguageModelCoordinator(
             client: UnusedService(), installs: resources,
-            probes: LanguageModelCoordinatorTests().probes(memory: 32 * HardwareModelTiers.gibibyte),
+            probes: LanguageModelCoordinatorTests().probes(memory: 24 * HardwareModelTiers.gibibyte),
             defaults: LibraryTestStore.defaults())
         let settingsWorld = SettingsWindowTests.FakeWorld()
         var sources = SettingsWindowTests.sources(settingsWorld)
@@ -305,7 +305,7 @@ import Testing
     private func waitFor(
         _ condition: () async throws -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while try await !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         let ready = try await condition()
         try #require(ready, sourceLocation: sourceLocation)
@@ -445,7 +445,7 @@ import Testing
         }
 
         func waitUntilBothStarted() async -> Bool {
-            let deadline = ContinuousClock.now + .seconds(4)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(4))
             while held.count != 2, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(10))
             }
@@ -1347,7 +1347,7 @@ import Testing
 
         func waitForCancellation() async throws {
             entered = true
-            try await Task.sleep(for: .seconds(30))
+            try await Task.sleep(for: waitLimit(.seconds(30)))
         }
     }
 
@@ -1820,7 +1820,7 @@ import Testing
             role = generation.role
             request = generation
             handler = onEvent
-            let deadline = ContinuousClock.now + .seconds(10)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(10))
             while final == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
             guard let final else { throw LLMServiceError.cancelled }
             return LLMResult(text: final, finish: .length, stats: LLMStats(modelID: Self.model.id))
@@ -1842,7 +1842,7 @@ import Testing
         _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(10)
+        let deadline = clock.now + waitLimit(.seconds(10))
         while !(await condition()), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         let ready = await condition()
         try #require(ready, sourceLocation: sourceLocation)
@@ -1867,7 +1867,7 @@ import Testing
     /// returns as soon as the condition holds.
     private static func askIsReady(_ condition: () -> Bool) async throws -> Bool {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(10)
+        let deadline = clock.now + waitLimit(.seconds(10))
         while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         return condition()
     }

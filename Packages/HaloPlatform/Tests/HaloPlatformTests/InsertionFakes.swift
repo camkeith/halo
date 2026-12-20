@@ -293,7 +293,7 @@ final class FakeSnapshotter: ClipboardSnapshotting {
             pending.finish(nil)
         case .slow:
             queue.async { [self] in
-                _ = gate.wait(timeout: .now() + 5)
+                _ = gate.wait(timeout: .now() + waitLimit(.seconds(5)) / .seconds(1))
                 released.withLock { $0 = true }
                 pending.finish(ClipboardSnapshot(changeCount: 0, items: []))
             }

@@ -29,7 +29,8 @@ struct LibrarySidebar: View {
             ForEach(state.registry.visibleSections(in: .primary), id: \.self) { section in
                 SidebarRow(
                     title: section.title, systemImage: section.systemImage,
-                    count: section == .ask ? state.askWorkingCount : nil, countKind: .chat
+                    count: section == .ask ? state.askWorkingCount : section == .inbox ? state.inboxCount : nil,
+                    countKind: section == .ask ? .chat : nil
                 )
                 .sidebarHover(selected: state.destination == .section(section))
                 .help(help(for: section))
@@ -40,7 +41,7 @@ struct LibrarySidebar: View {
                 Section("Library") {
                     if library.contains(.folders) { folders }
                     if library.contains(.tags) { tags }
-                    if library.contains(.trash) {
+                    if library.contains(.trash), state.showsTrash {
                         SidebarRow(
                             title: LibrarySection.trash.title, systemImage: LibrarySection.trash.systemImage,
                             count: state.trash.count, countKind: nil
@@ -49,6 +50,11 @@ struct LibrarySidebar: View {
                         .tag(LibraryDestination.section(.trash))
                     }
                 }
+            }
+            ForEach(state.registry.visibleSections(in: .sources), id: \.self) { section in
+                SidebarRow(title: section.title, systemImage: section.systemImage, count: nil)
+                    .sidebarHover(selected: state.destination == .section(section))
+                    .tag(LibraryDestination.section(section))
             }
             if let accessory { accessory }
         }
@@ -103,6 +109,13 @@ struct LibrarySidebar: View {
     }
 }
 
+/// A sidebar count: ink-2, or on-graphite while the row draws the prominent selection.
+struct SidebarCountInk: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        (environment.backgroundProminence == .increased ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink2).color
+    }
+}
+
 /// A sidebar row with an optional ink-2 count on the trailing edge.
 private struct SidebarRow: View {
     let title: String
@@ -118,7 +131,7 @@ private struct SidebarRow: View {
                 Text(count.formatted())
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .monospacedDigit()
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .foregroundStyle(SidebarCountInk())
                     .accessibilityLabel(countKind?.count(count) ?? "\(count) \(count == 1 ? "item" : "items")")
             }
         }
@@ -151,21 +164,23 @@ private struct FolderRow: View {
     }
 
     private var row: some View {
-        SidebarRow(title: folder.name, systemImage: "folder", count: folder.noteCount)
-            .sidebarHover(selected: state.destination == .folder(folder.id))
-            .tag(LibraryDestination.folder(folder.id))
-            .contextMenu {
-                Button("New Folder…") { state.sheet = .newFolder(parentID: folder.id) }
-                Button("Rename Folder…") { state.sheet = .renameFolder(id: folder.id) }
-                Divider()
-                Button("Delete Folder…") { state.alert = .deleteFolder(id: folder.id) }
-            }
-            .dropDestination(for: String.self) { rowIDs, _ in
-                let notes = NoteDrag.noteIDs(rowIDs)
-                guard !notes.isEmpty else { return false }
-                actions.fileNotes(notes, folder.id)
-                return true
-            }
+        SidebarRow(
+            title: folder.name, systemImage: "folder", count: folder.noteCount
+        )
+        .sidebarHover(selected: state.destination == .folder(folder.id))
+        .tag(LibraryDestination.folder(folder.id))
+        .contextMenu {
+            Button("New Folder…") { state.sheet = .newFolder(parentID: folder.id) }
+            Button("Rename Folder…") { state.sheet = .renameFolder(id: folder.id) }
+            Divider()
+            Button("Delete Folder…") { state.alert = .deleteFolder(id: folder.id) }
+        }
+        .dropDestination(for: String.self) { rowIDs, _ in
+            let notes = NoteDrag.noteIDs(rowIDs)
+            guard !notes.isEmpty else { return false }
+            actions.fileNotes(notes, folder.id)
+            return true
+        }
     }
 }
 

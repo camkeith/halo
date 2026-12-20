@@ -37,7 +37,7 @@ import Testing
         func composer() -> AskComposerTextView? {
             allViews(in: root).compactMap { $0 as? AskComposerTextView }.first
         }
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while composer() == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -87,7 +87,7 @@ import Testing
             main?.window.close()
         }
         let root = try #require(window.contentView)
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while !allViews(in: root).contains(where: { $0 is AskComposerTextView }) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -137,7 +137,7 @@ import Testing
         defer { window.close() }
         let root = try #require(window.contentView)
         library.state.open(.item(.chat, chat.id))
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while session.transcript?.thread.selectedPath().first?.id != second.id && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -261,7 +261,7 @@ import Testing
         _ condition: () throws -> Bool, _ comment: @autoclosure () -> String = "",
         sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if (try? condition()) == true { return }
             try await Task.sleep(for: .milliseconds(20))
@@ -290,7 +290,7 @@ import Testing
             id = request.id
             handler = onEvent
             onEvent(.init(requestID: request.id, sequence: 0, kind: .text("Partial")))
-            let deadline = ContinuousClock.now + .seconds(10)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(10))
             while ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -306,7 +306,7 @@ import Testing
     }
 
     private func expectSettledBubble(_ probe: BubbleFrames) async throws {
-        let sampleDeadline = ContinuousClock.now + .seconds(4)
+        let sampleDeadline = ContinuousClock.now + waitLimit(.seconds(4))
         while !probe.finished && ContinuousClock.now < sampleDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }

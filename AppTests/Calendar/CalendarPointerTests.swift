@@ -55,30 +55,24 @@ import Testing
 @MainActor @Suite struct CalendarSlotPointerTests {
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func clickingAnEmptyWeekSlotClosesDetailsAndPlacesTheCursorAtTheClickedDayAndMinute() async throws {
-        let harness = CalendarModelHarness(events: [CalendarModelHarness.event("review", day: 9, hour: 12)])
-        try #require(await harness.drawn(["review"]))
-        harness.setAccessibility(reduceMotion: true)
-        let model = harness.model
-        model.scrollAnchor.minute = 11 * 60
-        let settings = CalendarSettings()
-        let router = CalendarFixtureRouter()
-        let popovers = CalendarPopoverCoordinator(router: router)
-        let window = show(
-            CalendarDayWeekView(
-                model: model, settings: settings, calendar: .current, now: FakeCalendar.date(9, 11),
-                isFocused: true, popovers: popovers),
-            size: CGSize(width: 910, height: 480))
-        defer {
-            popovers.dismissEventImmediately()
-            window.close()
-        }
+        let rig = try CalendarGridRig(events: [CalendarModelHarness.event("review", day: 9, hour: 12)])
+        defer { rig.close() }
+        let model = rig.model
+        let settings = rig.section.settings
+        let popovers = rig.section.popovers
+        let window = rig.window
+        let strip = try await rig.ready(["review"])
+        strip.contentView.scroll(to: NSPoint(x: 0, y: 11 * settings.hourHeight))
+        strip.reflectScrolledClipView(strip.contentView)
         let key = CalendarModelHarness.key("review")
         model.selection = .event(key)
         try #require(await eventually { popovers.canOpenSelectedWeekEvent(in: model) })
-        try #require(popovers.openSelectedWeekEvent(in: model, calendar: .current, beforeOpen: {}))
+        var foundVisibleAnchor = false
+        let opened = popovers.openSelectedWeekEvent(in: model, calendar: .current) { foundVisibleAnchor = true }
+        try #require(foundVisibleAnchor, "The selected event must be visible in the scrolled grid.")
+        try #require(opened, "The event popover must open before clicking the empty slot.")
         let visibleChild = window.childWindows?.first(where: \.isVisible)
         let child = try #require(visibleChild)
-        let strip = try #require(popovers.weekGrid)
         let document = try #require(strip.documentView)
         #expect(strip.contentView.bounds.minY > 0)
 
@@ -107,7 +101,7 @@ import Testing
         #expect(await eventually { !child.isVisible })
         #expect(model.openPopover == nil)
         #expect(model.slotCursor == FakeCalendar.date(10, 16))
-        #expect(router.performed.isEmpty)
+        #expect(rig.fixture.router.performed.isEmpty)
     }
 }
 

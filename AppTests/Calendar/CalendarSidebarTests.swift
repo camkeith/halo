@@ -157,9 +157,10 @@ import Testing
         window.level = .floating
         window.makeKeyAndOrderFront(nil)
 
+        // These events are sent inside the hosted app, which TestHostFocus activates for AppKit.
         func ownsWindow() -> Bool {
-            NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
-                && NSApp.keyWindow === window && window.isKeyWindow && window.isVisible
+            NSApp.isActive && NSApp.keyWindow === window && window.isKeyWindow && window.isVisible
+                && window.isOnActiveSpace
         }
         try #require(await eventually { ownsWindow() }, "The fixture must own its key window.")
         try #require(
@@ -215,7 +216,6 @@ import Testing
         let monitor = try #require(
             NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
                 let expectedPadding = event.type == .leftMouseDown ? workPadding : releasePadding
-                // AppKit may adjust the posted coordinates before delivering the event.
                 if event.window === window && event.eventNumber == eventNumber
                     && paddingHit(at: event.locationInWindow) === expectedPadding
                     && event.clickCount == 1
@@ -240,10 +240,10 @@ import Testing
                     timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1,
                     pressure: type == .leftMouseDown ? 1 : 0))
-            NSApp.postEvent(event, atStart: false)
+            NSApp.sendEvent(event)
         }
         try #require(
-            await eventually { !downFlags.isEmpty && !upFlags.isEmpty }, "The posted pair must reach the window.")
+            await eventually { !downFlags.isEmpty && !upFlags.isEmpty }, "The event pair must reach the window.")
         #expect(downFlags == [modifiers.rawValue])
         #expect(upFlags == [modifiers.rawValue])
         let mode = releaseOutside ? "outside" : String(describing: click)

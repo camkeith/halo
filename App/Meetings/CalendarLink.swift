@@ -1,5 +1,7 @@
 import EventKit
 import Foundation
+import HaloCore
+import HaloData
 
 /// One calendar event as `CalendarLink` needs it. Attendees are never read (add-meeting-capture D13).
 struct CalendarEvent: Sendable, Equatable {
@@ -14,6 +16,7 @@ struct CalendarEvent: Sendable, Equatable {
     var url: URL?
     var location: String?
     var notes: String?
+    var graphIdentity: CalendarEventMapper.GraphIdentity?
 }
 
 /// Where calendar events come from: EventKit in the app, `FakeCalendar` in tests. Reads only on demand (D13).
@@ -23,7 +26,7 @@ struct CalendarEvent: Sendable, Equatable {
     /// Asks for full access (the first-use window and Settings › Meetings only); returns whether it was granted.
     func requestFullAccess() async -> Bool
     /// The events that overlap `start` to `end`, as `EKEventStore.events(matching:)` returns them.
-    func events(from start: Date, to end: Date) -> [CalendarEvent]
+    func events(from start: Date, to end: Date, permit: MeetingCalendarPermit?) -> [CalendarEvent]
 }
 
 /// The EventKit calendar.
@@ -38,14 +41,26 @@ struct CalendarEvent: Sendable, Equatable {
         }
     }
 
-    func events(from start: Date, to end: Date) -> [CalendarEvent] {
+    func events(from start: Date, to end: Date, permit: MeetingCalendarPermit?) -> [CalendarEvent] {
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
         return store.events(matching: predicate).map { event in
             CalendarEvent(
                 title: event.title ?? "", seriesKey: event.calendarItemExternalIdentifier,
                 occurrenceDate: event.occurrenceDate ?? event.startDate, start: event.startDate, end: event.endDate,
-                isAllDay: event.isAllDay, url: event.url, location: event.location, notes: event.notes)
+                isAllDay: event.isAllDay, url: event.url, location: event.location, notes: event.notes,
+                graphIdentity: permit.flatMap { Self.identity(event, permit: $0) })
         }
+    }
+
+    private static func identity(_ event: EKEvent, permit: MeetingCalendarPermit)
+        -> CalendarEventMapper.GraphIdentity?
+    {
+        guard let calendar = event.calendar, let source = calendar.source else { return nil }
+        let scope = CalendarGraphScope(sourceID: source.sourceIdentifier, calendarID: calendar.calendarIdentifier)
+        guard permit.allows(scope) else { return nil }
+        return CalendarEventMapper.graphIdentity(
+            scope: scope, itemID: event.calendarItemIdentifier, repeating: event.hasRecurrenceRules || event.isDetached,
+            original: event.occurrenceDate)
     }
 }
 
@@ -56,6 +71,7 @@ struct MeetingCalendarLink: Sendable, Equatable {
     var seriesKey: String?
     var occurrenceDate: Date
     var end: Date
+    var proof: MeetingCalendarProof?
 }
 
 /// Links meetings to the calendar (add-meeting-capture D13). Reads only on demand: at a meeting's start and when
@@ -80,10 +96,34 @@ struct MeetingCalendarLink: Sendable, Equatable {
     func requestAccess() async -> Bool { await source.requestFullAccess() }
 
     /// The event for a meeting starting now, or nil without access or without a qualifying event.
-    func linkAtStart() -> MeetingCalendarLink? {
-        guard let event = currentEvent() else { return nil }
+    func linkAtStart(permit: MeetingCalendarPermit? = nil) -> MeetingCalendarLink? {
+        guard source.hasFullAccess else { return nil }
+        let time = now()
+        let events = source.events(from: time, to: time.addingTimeInterval(Self.lookAhead), permit: permit)
+        guard let event = Self.choose(events, at: time) else { return nil }
+        let proof = permit.flatMap { Self.proof(for: event, in: events, at: time, permit: $0) }
         return MeetingCalendarLink(
-            title: event.title, seriesKey: event.seriesKey, occurrenceDate: event.occurrenceDate, end: event.end)
+            title: event.title, seriesKey: event.seriesKey, occurrenceDate: event.occurrenceDate, end: event.end,
+            proof: source.hasFullAccess ? proof : nil)
+    }
+
+    private static func proof(
+        for event: CalendarEvent, in events: [CalendarEvent], at time: Date, permit: MeetingCalendarPermit
+    ) -> MeetingCalendarProof? {
+        guard let identity = event.graphIdentity,
+            events.filter({ $0.graphIdentity == identity }).count == 1,
+            candidates(events, at: time).count == 1
+        else { return nil }
+        let original: Date?
+        switch identity.instance {
+        case .single: original = nil
+        case .occurrence(let date): original = date
+        case .wallClock: return nil
+        }
+        let key = identity.event
+        return MeetingCalendarProof(
+            permit: permit, scope: CalendarGraphScope(sourceID: key.sourceID, calendarID: key.calendarID),
+            itemID: key.itemID, original: original)
     }
 
     /// Whether an event with a meeting link is in progress (or starts within 10 minutes): the call detector's
@@ -95,19 +135,24 @@ struct MeetingCalendarLink: Sendable, Equatable {
     private func currentEvent() -> CalendarEvent? {
         guard source.hasFullAccess else { return nil }
         let time = now()
-        return Self.choose(source.events(from: time, to: time.addingTimeInterval(Self.lookAhead)), at: time)
+        return Self.choose(
+            source.events(from: time, to: time.addingTimeInterval(Self.lookAhead), permit: nil), at: time)
     }
 
     /// The event in progress at `now`: started or starting within 10 minutes, not ended, not all-day; one with a
     /// meeting link wins, then the one whose start is nearest to `now`.
     static func choose(_ events: [CalendarEvent], at now: Date) -> CalendarEvent? {
+        candidates(events, at: now).min { lhs, rhs in
+            abs(lhs.start.timeIntervalSince(now)) < abs(rhs.start.timeIntervalSince(now))
+        }
+    }
+
+    private static func candidates(_ events: [CalendarEvent], at now: Date) -> [CalendarEvent] {
         let qualifying = events.filter { event in
             !event.isAllDay && event.end > now && event.start <= now.addingTimeInterval(lookAhead)
         }
         let linked = qualifying.filter(hasMeetingLink)
-        return (linked.isEmpty ? qualifying : linked).min { lhs, rhs in
-            abs(lhs.start.timeIntervalSince(now)) < abs(rhs.start.timeIntervalSince(now))
-        }
+        return linked.isEmpty ? qualifying : linked
     }
 
     static func hasMeetingLink(_ event: CalendarEvent) -> Bool {

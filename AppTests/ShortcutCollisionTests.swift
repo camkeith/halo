@@ -102,12 +102,14 @@ import Testing
     @Test func notesBindTheirChordsOnlyWithNotes() {
         let withoutNotes = Set(menuItems(registry: Self.withoutNotes).compactMap(ShortcutCollisions.chord))
         let fixture = Set(menuItems(registry: LibraryFixtures.registry).compactMap(ShortcutCollisions.chord))
-        for chord in [LibraryShortcuts.openQuickly, LibraryShortcuts.moveToTrash] {
-            #expect(!withoutNotes.contains(chord), "\(chord) is bound without Notes")
-            #expect(fixture.contains(chord), "\(chord) is not bound with Notes")
-        }
+        #expect(!withoutNotes.contains(LibraryShortcuts.openQuickly), "⌘O is bound without Notes")
+        #expect(fixture.contains(LibraryShortcuts.openQuickly), "⌘O is not bound with Notes")
+        // Move to Trash ships with Dictations as well as Notes (add-trash-everywhere D9).
+        #expect(withoutNotes.contains(LibraryShortcuts.moveToTrash))
+        #expect(fixture.contains(LibraryShortcuts.moveToTrash))
         // Command-digits follow the visible primary sections.
-        // withoutNotes is Home and Dictations. Shipping is Home, Calendar, Ask, Notes, Meetings, Dictations.
+        // withoutNotes is Home and Dictations. Shipping adds People, Graph and Inbox after Dictations, so digits 1 to
+        // 6 keep their sections.
         // The notes fixture has no Calendar: Home, Notes, Meetings, Dictations.
         #expect(Self.withoutNotes.section(forDigit: 2) == .dictations)
         #expect(withoutNotes.contains(LibraryShortcuts.section(digit: 2)))
@@ -115,6 +117,10 @@ import Testing
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 2) == .calendar)
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 4) == .notes)
         #expect(LibrarySectionRegistry.shipping.section(forDigit: 6) == .dictations)
+        #expect(LibrarySectionRegistry.shipping.section(forDigit: 7) == .people)
+        #expect(LibrarySectionRegistry.shipping.section(forDigit: 8) == .graph)
+        #expect(LibrarySectionRegistry.shipping.section(forDigit: 9) == .actionItems)
+        #expect(LibrarySectionRegistry.shipping.primaryShortcutDigit(for: .sources) == nil)
         #expect(LibraryFixtures.registry.section(forDigit: 2) == .notes)
         #expect(LibraryFixtures.registry.section(forDigit: 4) == .dictations)
         #expect(fixture.contains(LibraryShortcuts.section(digit: 4)))

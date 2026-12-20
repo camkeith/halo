@@ -1,5 +1,6 @@
 #if DEBUG
     import AppKit
+    import CryptoKit
     import HaloCore
     import HaloPlatform
 
@@ -18,17 +19,22 @@
         }
 
         enum Failure: Error {
-            case modelsNotReady, signalsEnded, output
+            case modelsNotReady, signalsEnded, output, fixtureMismatch
         }
 
         private let plan: G0Plan
         private let speech = SpeechServiceClient.embedded()
         private let target = G0TargetWindow()
-        private let keys = FixtureKeySource()
+        private let keys: FixtureKeySource
+        private let vaultGate: NotesWorkGate
         private let capture = FixtureCapture()
+        private var vaultMeter: VaultG0Meter?
 
         private init(plan: G0Plan) {
             self.plan = plan
+            let gate = NotesWorkGate()
+            vaultGate = gate
+            keys = FixtureKeySource(workAdmission: plan.vaultMode == nil ? nil : gate.workAdmission)
         }
 
         static func runIfRequested() -> Bool {
@@ -55,12 +61,9 @@
         }
 
         private func run() async throws {
-            let fixtures = try plan.fixtures.map { path in
-                Fixture(
-                    name: URL(filePath: path).deletingPathExtension().lastPathComponent,
-                    samples: try SpeechDebugTrigger.readSamples(path: path))
-            }
+            let fixtures = try fixturesForPlan()
             let trials = plan.trials
+            if plan.vaultMode != nil { try await target.waitForVaultStart() }
             // A stuck trial never hangs the run: every trial gets its fixture, the lead-in, the gap and 30 s.
             let longest = fixtures.map { Double($0.samples.count) / Double(SpeechAudioFormat.sampleRate) }.max() ?? 0
             let budget = 180 + Double(trials.count) * (longest + Double(plan.gapMilliseconds) / 1_000 + 30.5)
@@ -80,6 +83,20 @@
             let defaults = UserDefaults(suiteName: suite) ?? .standard
             defaults.removePersistentDomain(forName: suite)
             defer { defaults.removePersistentDomain(forName: suite) }
+            if let mode = plan.vaultMode {
+                let vault = try VaultG0Load(mode: mode, gate: vaultGate)
+                do {
+                    try await vault.prepare()
+                    try await runVaultTrials(
+                        mode: mode, load: vault, defaults: defaults, fixtures: fixtures, output: output)
+                    await vault.close()
+                } catch {
+                    await vault.close()
+                    throw error
+                }
+                return
+            }
+
             let controller = makeController(defaults: defaults)
             target.show()
             controller.startListening()
@@ -98,7 +115,7 @@
                 try await Self.hold(
                     keys, for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate)
                 ) {
-                    target.refusal(frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                    target.trialRefusal()
                 }
                 let settled = try await Self.nextSettled(&signals)
                 await condition.stop()
@@ -115,6 +132,184 @@
                 try output.write(contentsOf: Data(text.utf8))
                 try await Task.sleep(for: .milliseconds(plan.gapMilliseconds))
             }
+        }
+
+        private func fixturesForPlan() throws -> [Fixture] {
+            if plan.vaultMode != nil {
+                guard let manifest = plan.manifest, let digest = plan.manifestSHA256,
+                    try Self.digest(manifest) == digest
+                else { throw Failure.fixtureMismatch }
+            }
+            return try plan.fixtures.enumerated().map { index, path in
+                let samples = try SpeechDebugTrigger.readSamples(path: path)
+                if plan.vaultMode != nil, let expected = plan.fixtureSHA256 {
+                    guard try Self.digest(path) == expected[index], samples.count == [48_000, 104_000][index],
+                        samples.contains(where: { $0 != 0 })
+                    else {
+                        throw Failure.fixtureMismatch
+                    }
+                }
+                return Fixture(
+                    name: URL(filePath: path).deletingPathExtension().lastPathComponent, samples: samples)
+            }
+        }
+
+        private static func digest(_ path: String) throws -> String {
+            SHA256.hash(data: try Data(contentsOf: URL(filePath: path))).map { String(format: "%02x", $0) }.joined()
+        }
+
+        private func runVaultTrials(
+            mode: G0VaultMode, load: VaultG0Load, defaults: UserDefaults, fixtures: [Fixture], output: FileHandle
+        ) async throws {
+            let history = DictationHistory(settings: DictationHistorySettings(defaults: defaults), pausePlayback: {})
+            await history.attach(load.store)
+            var sink = history.sink
+            let transcribed = sink.transcribed
+            var transcriptCheck: (session: UUID, responses: AsyncStream<Bool>)?
+            sink.transcribed = { [weak self] session, text in
+                self?.vaultMeter?.cleanup(session: session, milliseconds: text.cleanupMilliseconds)
+                transcribed(session, text)
+                // Insertion can signal before or after settlement queues. Register the exact
+                // session here so the journal read precedes the background publication claim.
+                transcriptCheck = (
+                    session, history.requestCommittedTranscript(session: session, requiringOutcome: true)
+                )
+            }
+            let controller = makeController(defaults: defaults, history: sink)
+            try await target.waitForVaultStart()
+            var guardTransition: (session: UUID, before: ContinuousClock.Instant, after: ContinuousClock.Instant)?
+            controller.onBackgroundWorkSignal = { [weak self, gate = load.gate] signal in
+                if case .keyDown(let session, _) = signal {
+                    // The next trial can be preparing before an idle release callback arrives.
+                    let sessionMeter = self?.vaultMeter
+                    gate.onFixtureWorkReleased = { [weak sessionMeter] in sessionMeter?.workReleased(at: .now) }
+                    let before = ContinuousClock.now
+                    gate.receive(signal)
+                    guardTransition = (session, before, .now)
+                } else {
+                    gate.receive(signal)
+                }
+            }
+            controller.onBackgroundInputDrained = { [gate = load.gate] in gate.inputDrained() }
+            controller.startListening()
+            defer {
+                controller.stopListening()
+                load.gate.onFixtureWorkReleased = nil
+                vaultMeter = nil
+            }
+            var signals = controller.signals().makeAsyncIterator()
+            let start = ContinuousClock.now
+
+            for trial in plan.trials {
+                let fixture = fixtures[trial.fixture]
+                let meter = VaultG0Meter(start: start)
+                vaultMeter = meter
+                await load.store.observeVaultJournal { stage, wait in
+                    meter.writer(stage: stage, wait: wait)
+                }
+                target.reset()
+                capture.samples = fixture.samples
+                if trial.underLoad { try await load.start(meter: meter) }
+                let leadEnd = ContinuousClock.now + .milliseconds(500)
+                try await Task.sleep(until: leadEnd, clock: .continuous)
+                if trial.underLoad && mode.exportLeadIn != nil {
+                    try await load.waitForExportLoad(meter: meter, deadline: leadEnd + .seconds(30)) {
+                        target.trialRefusal()
+                    }
+                }
+                try await Self.hold(
+                    keys, for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate)
+                ) {
+                    target.trialRefusal()
+                }
+                let pulse = try await Self.nextVaultPulse(&signals)
+                let settled = ContinuousClock.now
+                let gapEnd = settled + .milliseconds(plan.gapMilliseconds)
+                // Drain the measured journal before cancellation and fixture cleanup can contend with it.
+                var proof =
+                    transcriptCheck?.session == pulse.session ? transcriptCheck?.responses.makeAsyncIterator() : nil
+                transcriptCheck = nil
+                let committed = await proof?.next(isolation: #isolation) == true
+                await load.store.observeVaultJournal(nil)
+                if trial.underLoad { try await load.stop() }
+                let codes = DictationController.codes(pulse.outcome)
+                let insertion = codes.reason == "none" ? codes.outcome : "\(codes.outcome):\(codes.reason)"
+                let outcome = committed ? insertion : "journal-not-committed:\(insertion)"
+                let result = meter.trial(
+                    plan: plan, mode: mode, trial: trial, session: pulse.session,
+                    keyDown: meter.milliseconds(at: pulse.keyDown), settled: meter.milliseconds(at: settled),
+                    outcome: outcome, insertionMs: pulse.insertionMs)
+                try output.write(contentsOf: Data(G0Line.encode(result).utf8))
+                try output.synchronize()
+                let resumed = meter.resumedSteps()
+                if resumed > 0 {
+                    let line = "g0 vault resumed pair=\(trial.pair) steps=\(resumed)\n"
+                    try FileHandle.standardOutput.write(contentsOf: Data(line.utf8))
+                }
+                if let transition = guardTransition, transition.session == pulse.session,
+                    result.steps.contains(where: { $0.startMs >= result.keyDownMs })
+                {
+                    let before = meter.milliseconds(at: transition.before)
+                    let after = meter.milliseconds(at: transition.after)
+                    let beforeGuard = result.steps.filter { $0.startMs >= result.keyDownMs && $0.startMs < before }
+                        .count
+                    let afterGuard = result.steps.filter { $0.startMs >= after }.count
+                    let duringGuard = result.steps.filter { $0.startMs >= before && $0.startMs < after }.count
+                    let message =
+                        "g0 vault guard pair=\(trial.pair) keyDownMs=\(result.keyDownMs) "
+                        + "startedClosingMs=\(before) closedMs=\(after) "
+                        + "lateBefore=\(beforeGuard) lateDuring=\(duringGuard) lateAfter=\(afterGuard)\n"
+                    try FileHandle.standardOutput.write(contentsOf: Data(message.utf8))
+                }
+                for message in meter.stepDiagnostics(pair: trial.pair, keyDown: result.keyDownMs) {
+                    try FileHandle.standardOutput.write(contentsOf: Data(message.utf8))
+                }
+                for wait in meter.writerWaits() {
+                    let summary = "g0 vault writer wait pair=\(trial.pair) condition=\(result.condition)"
+                    let cause: String
+                    switch wait.cause {
+                    case .storeGate(let owner, let phase, let writing, _, let admission):
+                        let phaseName = phase.map { String(describing: $0) } ?? "none"
+                        let admissionMs = SpinShared.milliseconds(admission)
+                        cause =
+                            "storeGate holder=\(owner) phase=\(phaseName) runningWrite=\(writing)"
+                            + " admissionMs=\(admissionMs)"
+                    case .databaseBusy: cause = "databaseBusy"
+                    }
+                    let detail = "stage=\(wait.stage) cause=\(cause)"
+                    let timing = "fromKeyDownMs=\(Int((wait.timeMs - result.keyDownMs).rounded()))"
+                    let end = "fromSettledMs=\(Int((wait.timeMs - result.settledMs).rounded()))"
+                    let line = "\(summary) \(detail) \(timing) \(end)\n"
+                    try FileHandle.standardOutput.write(contentsOf: Data(line.utf8))
+                }
+                try await load.store.discardDictation(id: pulse.session)
+                try await ContinuousClock().sleep(until: gapEnd)
+            }
+        }
+
+        private struct VaultPulse {
+            let session: UUID
+            let keyDown: ContinuousClock.Instant
+            let outcome: DictationOutcome
+            let insertionMs: Int?
+        }
+
+        private static func nextVaultPulse(
+            _ signals: inout AsyncStream<DictationSignal>.Iterator
+        ) async throws -> VaultPulse {
+            var pressed: (UUID, ContinuousClock.Instant)?
+            while let signal = await signals.next(isolation: #isolation) {
+                switch signal {
+                case .keyDown(let session, let uptime):
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    let elapsed = Int64(clamping: now >= uptime ? now - uptime : 0)
+                    pressed = (session, .now - .nanoseconds(elapsed))
+                case .settled(let session, let outcome, let milliseconds, _, _):
+                    guard let pressed, pressed.0 == session else { throw Failure.signalsEnded }
+                    return VaultPulse(session: session, keyDown: pressed.1, outcome: outcome, insertionMs: milliseconds)
+                }
+            }
+            throw Failure.signalsEnded
         }
 
         /// Holds Fn for `duration`, checking the G0 Target window before the press and again before the release
@@ -148,7 +343,9 @@
         /// The run's only target is the G0 Target window: the frontmost app the controller sees is Halo and its text
         /// view is the field, so no trial types into another app. A trial also runs only while that window really is
         /// the frontmost app's key window (`hold`), so a refused activation stops the run instead (#174).
-        private func makeController(defaults: UserDefaults) -> DictationController {
+        private func makeController(
+            defaults: UserDefaults, history: DictationHistorySink = .none
+        ) -> DictationController {
             let accessibility = LiveAccessibilityClient()
             let clock = SystemInsertionClock()
             let ownWindow = OwnWindowText(pid: ProcessInfo.processInfo.processIdentifier) {
@@ -181,7 +378,7 @@
                     voiceOverRunning: { false },
                     announcer: .silent(clock: clock),
                     clock: clock,
-                    history: .none,
+                    history: history,
                     personalization: PersonalizationSettings(defaults: defaults),
                     commonWords: SpellCheckerCommonWords()))
         }

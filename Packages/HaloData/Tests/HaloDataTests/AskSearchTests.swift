@@ -98,7 +98,9 @@ import Testing
             let dictation = try await store.insertDictation(
                 rawText: "local evidence", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
             let source = AskSourceRecord(number: 1, kind: "dictation", itemID: dictation, excerpt: "local evidence")
-            let evidence = AskEvidenceRecord(kinds: ["dictation"], passages: 1, items: 1)
+            let evidence = AskEvidenceRecord(
+                kinds: ["dictation"], passages: 1, items: 1,
+                dates: AskSearchedDates(first: "2026-03-08", last: "2026-03-08", widened: true))
             let finishTime = askEpoch.addingTimeInterval(60)
             let before = try await store.recentConversations(limit: 1)
 
@@ -126,7 +128,9 @@ import Testing
             let saved = try #require(try await reopened.conversation(id: thread.id)?.selectedPath().first?.reply)
             #expect(saved.state == (approved ? .searchOnly : .done))
             #expect(saved.text == (approved ? "" : "localfallback"))
-            #expect(try await reopened.replyDetails(conversationID: thread.id)[version.id]?.sources == [source])
+            let details = try await reopened.replyDetails(conversationID: thread.id)[version.id]
+            #expect(details?.sources == [source])
+            #expect(details?.evidence == evidence)
             let own = try await reopened.searchLibrary(query("localquestion"), kinds: [.chat], calendar: calendar)
             #expect(own.groups.first?.hits.map(\.id) == [thread.id])
             let local = try await reopened.searchLibrary(query("localfallback"), kinds: [.chat], calendar: calendar)

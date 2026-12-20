@@ -115,6 +115,81 @@ import Testing
         #expect(quiet.boosting == [false])
     }
 
+    /// add-small-requests D2: deleting the dictation in Dictations reaches the published glossary.
+    @Test func deletingTheDictationThatTaughtAWordRepublishesWithoutIt() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        let id = UUID()
+        try await library.store.beginDictationJournal(
+            id: id, createdAt: Date(), language: "en", mode: nil, appName: nil, bundleID: nil, expiresAt: nil,
+            audioExpiresAt: nil)
+        try await library.store.finishDictationJournal(
+            id: id,
+            text: DictationTextFields(
+                rawText: "ask Shivon", engine: "parakeetUltra", language: "en", audioMilliseconds: nil,
+                decodeMilliseconds: nil))
+        let key = DictationHistory.key(id)
+        _ = try await store.learnCorrection([LearnedPair(wrong: "Shivon", right: "Siobhan")], from: key)
+        #expect(record.published.last?.glossary.entries.map(\.canonical) == ["Siobhan"])
+        let (changes, continuation) = AsyncStream.makeStream(of: DictationHistoryChange.self)
+        let moved = try #require(try await library.store.trashDictations(ids: [key], at: Date()))
+        continuation.yield(.removed(id: key))
+        _ = try await library.store.undoChangeSet(id: moved.changeSetID, at: Date())
+        _ = try await library.store.trashDictations(ids: [key], at: Date())
+        continuation.finish()
+        await store.follow(changes)
+        #expect(record.published.last?.glossary.entries.isEmpty == true)
+    }
+
+    /// add-small-requests D2: the snapshot says whether history kept the dictation, so only a kept one can be
+    /// missing because the owner deleted it.
+    @Test(arguments: [DictationKeep.off, .thirtyDays], [false, true])
+    func aLateFieldReadFollowsTheDictation(_ keep: DictationKeep, _ deleted: Bool) async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let record = PersonalizationHookRecord()
+        let settings = temporaryHistorySettings()
+        settings.keep = keep
+        let history = DictationHistory(settings: settings, pausePlayback: {})
+        await history.attach(library.store)
+        let snapshot = PersonalizationSnapshot(commonWords: rareWords(), language: { .en })
+        snapshot.history = history
+        snapshot.store = makeStore(library, record: record)
+        let sink = snapshot.sink(wrapping: history.sink)
+        func dictate() -> UUID {
+            let id = UUID()
+            sink.began(
+                DictationHistoryStart(
+                    id: id, startedAt: Date(), mode: .pushToTalk, language: .en, appName: nil, bundleID: nil))
+            sink.audio(id, [Float](repeating: 0.1, count: 16_000))
+            sink.transcribed(
+                id,
+                DictationHistoryText(
+                    transcript: Transcript(
+                        text: "ask Shivon", engine: .ultra, language: .en, mode: .batch,
+                        audioMilliseconds: 1_000,
+                        decodeMilliseconds: 10)))
+            sink.settledWithFieldGroup(id, .inserted(.verified), nil)
+            return id
+        }
+        let pairs = [LearnedPair(wrong: "Shivon", right: "Siobhan")]
+        for _ in 0..<2 {
+            let id = dictate()
+            if deleted {
+                await history.flush()
+                try await library.store.deleteDictation(id: DictationHistory.key(id))
+            }
+            await snapshot.learned(pairs, from: id)?.value
+        }
+        let kept = keep == .off || !deleted
+        #expect(try await library.store.dictionaryEntries().map(\.term) == (kept ? ["Siobhan"] : []))
+        #expect(try await library.store.learnCandidates().isEmpty)
+        _ = try await library.store.deleteAllDictations()
+        #expect(try await library.store.dictionaryEntries().map(\.term) == (keep == .off ? ["Siobhan"] : []))
+    }
+
     @Test func aCandidateSeenTwiceIsLearnedWithOneNotice() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
@@ -123,12 +198,12 @@ import Testing
         await store.rebuild()
         let pairs = [LearnedPair(wrong: "Owen", right: "Eoin"), LearnedPair(wrong: "Marid", right: "Mairéad")]
 
-        await store.learnedInField(pairs)
+        await store.learnedInField(pairs, from: .notKept)
         #expect(record.learned.isEmpty)
         #expect(try await library.store.dictionaryEntries().isEmpty)
         #expect(try await library.store.learnCandidates().count == 2)
 
-        await store.learnedInField(pairs)
+        await store.learnedInField(pairs, from: .notKept)
         #expect(record.learned.count == 1)
         #expect(record.learned.first?.term == "Eoin Mairéad")
         #expect(record.learned.first?.alias == "Owen Marid")

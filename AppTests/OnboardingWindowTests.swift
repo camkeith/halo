@@ -31,14 +31,30 @@ import Testing
         try await show(window)
 
         let content = try #require(window.contentView)
-        #expect(
-            content.bounds.size
-                == NSSize(
-                    width: HaloTokens.Layout.diagnosticsWindowWidth, height: HaloTokens.Layout.diagnosticsWindowHeight))
+        #expect(content.bounds.width == HaloTokens.Layout.diagnosticsWindowWidth)
+        // macOS shortens the window on a screen that is too small for it, such as a hosted runner's.
+        let available = try #require(window.screen).visibleFrame.height
+        if available >= HaloTokens.Layout.diagnosticsWindowHeight {
+            #expect(content.bounds.height == HaloTokens.Layout.diagnosticsWindowHeight)
+        } else {
+            #expect(content.bounds.height <= available)
+        }
         // Diagnostics shows its title, so its titlebar is not transparent; the ground still runs under it.
         #expect(window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.frameAutosaveName.isEmpty)
+        try expectColumnSpansWindow(window)
+    }
+
+    /// On a small screen the window is shorter than it opens, and its column shrinks with it instead of being cut off.
+    @Test func diagnosticsFitsASmallScreen() async throws {
+        let window = OnboardingFixtures.diagnosticsWindow(OnboardingFixtures.diagnostics)
+        defer { window.close() }
+        let height = HaloTokens.Layout.diagnosticsWindowMinHeight
+        #expect(window.contentMinSize.height == height)
+        window.setContentSize(NSSize(width: HaloTokens.Layout.diagnosticsWindowWidth, height: height))
+        try await show(window)
+        #expect(window.contentView?.bounds.height == height)
         try expectColumnSpansWindow(window)
     }
 

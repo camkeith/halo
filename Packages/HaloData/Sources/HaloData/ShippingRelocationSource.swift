@@ -87,6 +87,8 @@ final class ShippingLibraryLease: Sendable {
 /// exclusive advisory lock even after a rename. The caller must quiesce older writers separately.
 struct ShippingRelocationSource {
     static let audioFolders = ["Audio", "Staging"]
+    private static let pendingFolder = "PendingDictationAudio"
+    var hasDictationJournal: Bool { snapshotInputs[DictationJournalDatabase.filename] != nil }
 
     struct FileGeneration: Encodable, Equatable {
         let device: dev_t
@@ -143,12 +145,21 @@ struct ShippingRelocationSource {
                     files.append(name)
                     snapshotInputs[name] = generation
                 }
-            case "Audio", "Staging":
+            case DictationJournalDatabase.filename:
+                guard let generation = try journalGeneration(in: library) else { throw StoreError.invalidPath }
+                // Included in the source seal, never in the relocated payload.
+                snapshotInputs[name] = generation
+            case "Audio", "Staging", pendingFolder:
                 guard let child = try ShippingLibraryLease.openDirectory(name, in: directory) else {
                     throw StoreError.fileSystem
                 }
                 var entries: [String: FileGeneration] = [:]
-                for audio in try names(in: child.fileDescriptor) {
+                let children = try names(in: child.fileDescriptor)
+                if name == pendingFolder {
+                    try checkPendingFolder(child, in: library)
+                    guard children.isEmpty else { throw StoreError.invalidPath }
+                }
+                for audio in children {
                     guard isAudioFile(audio) else {
                         throw StoreError.invalidPath
                     }
@@ -242,17 +253,22 @@ struct ShippingRelocationSource {
     /// Includes optional inputs that were absent at inventory. Legacy writer quiescence remains required.
     func validateSnapshotInputs() throws {
         try refuseHotJournal()
+        let journal = DictationJournalDatabase.filename
+        guard try Self.journalGeneration(in: lease.library) == snapshotInputs[journal],
+            try !Self.names(in: lease.library.fileDescriptor).contains(where: { $0.hasPrefix(journal + "-") })
+        else { throw StoreError.invalidPath }
         for name in ["halo.db", "halo.db-wal", "recovery.bin"] {
             let current = try Self.fileGeneration(of: name, in: lease.library.fileDescriptor)
             guard current == snapshotInputs[name] else { throw StoreError.invalidPath }
         }
-        for folder in Self.audioFolders {
+        for folder in Self.audioFolders + [Self.pendingFolder] {
             let named = try ShippingLibraryLease.openDirectory(folder, in: lease.library.fileDescriptor)
             guard let directory = audioDirectories[folder] else {
                 guard named == nil else { throw StoreError.invalidPath }
                 continue
             }
             guard let named else { throw StoreError.invalidPath }
+            if folder == Self.pendingFolder { try Self.checkPendingFolder(named, in: lease.library) }
             let descriptor = directory.handle.fileDescriptor
             var expected = stat()
             var actual = stat()
@@ -268,6 +284,21 @@ struct ShippingRelocationSource {
                 }
             }
         }
+    }
+
+    private static func journalGeneration(in root: FileHandle) throws -> FileGeneration? {
+        guard let info = try ShippingStagingWorkspace.named(DictationJournalDatabase.filename, in: root) else {
+            return nil
+        }
+        try ShippingStagingWorkspace.checkPrivate(
+            info, directory: false, device: ShippingStagingWorkspace.status(root).st_dev)
+        return FileGeneration(info)
+    }
+
+    private static func checkPendingFolder(_ folder: FileHandle, in root: FileHandle) throws {
+        try ShippingStagingWorkspace.checkPrivate(
+            ShippingStagingWorkspace.status(folder), directory: true,
+            device: ShippingStagingWorkspace.status(root).st_dev)
     }
 
     private static func fileGeneration(of name: String, in directory: Int32) throws -> FileGeneration? {
@@ -312,9 +343,10 @@ struct ShippingRelocationSource {
             switch name {
             case "halo.db-shm":
                 break
-            case "halo.db", "halo.db-wal", "recovery.bin", "Exports.tmp", "halo.db-journal":
+            case "halo.db", "halo.db-wal", "recovery.bin", "Exports.tmp", "halo.db-journal",
+                DictationJournalDatabase.filename:
                 parts.append(name + "\t" + (try fileToken(name, in: directory)))
-            case "Audio", "Staging":
+            case "Audio", "Staging", pendingFolder:
                 guard let child = try ShippingLibraryLease.openDirectory(name, in: directory) else {
                     parts.append(name + "\tmissing")
                     continue

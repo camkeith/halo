@@ -142,11 +142,22 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
+        /// macOS refused the last login item change (add-startup-setting D4).
+        static func generalLoginRefusedWindow() -> NSWindow {
+            let window = SettingsFixtures.window(
+                dictation, general: GeneralSettingsViewState(loginItem: .notRegistered, loginItemFailed: true))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            return window
+        }
+
         /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
         /// The Meetings pane at its model rows, or with `atTop` at its first rows (detection and auto-stop).
-        static func meetingsWindow(installed: Bool, atTop: Bool = false) -> NSWindow {
-            let window = SettingsFixtures.window(
-                dictation, startsAtBottom: !atTop, meetings: meetingsState(installed: installed))
+        static func meetingsWindow(
+            installed: Bool, atTop: Bool = false, summaryNote: String? = nil
+        ) -> NSWindow {
+            var state = meetingsState(installed: installed)
+            state.summaryNote = summaryNote
+            let window = SettingsFixtures.window(dictation, startsAtBottom: !atTop, meetings: state)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
             return window
         }
@@ -351,6 +362,13 @@
             paneWindow(8, advanced: AdvancedSettingsViewState(reportCopied: true))
         }
 
+        /// Privacy after Delete All Dictations moved 12 dictations to Trash, with Undo (add-trash-everywhere D8).
+        static func privacyTrashedWindow() -> NSWindow {
+            var state = privacyState
+            state.history.movedToTrash = 12
+            return paneWindow(6, privacy: state)
+        }
+
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
             paneWindow(8, advanced: AdvancedSettingsViewState(showFineness: false))
@@ -403,6 +421,19 @@
             let state = ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
             return paneWindow(6, models: state, down: installed ? 380 : 300)
+        }
+
+        /// Models scrolled to the Search section: the model not downloaded, or its index partly built and paused.
+        static func modelsSearchWindow(_ index: SearchIndexStatus?) -> NSWindow {
+            let spec = ModelRegistry.qwen3Embedding
+            var input = modelsInput(boosting: boostingModel(phase: .ready))
+            input.searchIndex = index
+            input.models.append(
+                ModelsSettingsInput.Model(
+                    id: spec.id, name: spec.displayName, kind: .search, role: ModelsSettingsViewState.searchRole,
+                    bytes: spec.totalBytes, revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec),
+                    requiredReason: nil, inUse: false, phase: index == nil ? .missing : .ready, checked: false))
+            return paneWindow(6, models: ModelsSettingsViewState.make(input), down: 760)
         }
 
         /// Remove on the installed word-boosting model, the pane's confirmation for a speech or cleanup model.
@@ -584,7 +615,7 @@
         /// The first rows of the dictionary: every source and path, a starred row.
         private static var dictionaryRows: [DictionarySettingsViewState.Row] {
             [
-                dictionaryRow("1", "Siobhan Gallagher", aliases: ["Shivon Gallagher"], starred: true, uses: 31),
+                dictionaryRow("1", "Jon Miller", aliases: ["John Miller"], starred: true, uses: 31),
                 dictionaryRow("2", "pgvector", aliases: ["PG vector"], uses: 24),
                 dictionaryRow("3", "Kubernetes", source: .imported, uses: 18),
                 dictionaryRow(
@@ -623,7 +654,7 @@
             var state = dictionaryState
             state.filter = .learned
             state.suggestions = [
-                .init(id: "s1", wrong: "Nev", right: "Niamh", searchKeys: [TermFold.key("Niamh")]),
+                .init(id: "s1", wrong: "Neal", right: "Neil", searchKeys: [TermFold.key("Neil")]),
                 .init(id: "s2", wrong: "Eefa", right: "Aoife", count: 2),
             ]
             return state
@@ -632,14 +663,14 @@
         /// No entry yet, one suggestion from a first sighting: All points to Learned.
         static var dictionarySuggestionsOnlyState: DictionarySettingsViewState {
             DictionarySettingsViewState(
-                suggestions: [.init(id: "s1", wrong: "Nev", right: "Niamh")], boosting: .ready, now: personalNow)
+                suggestions: [.init(id: "s1", wrong: "Neal", right: "Neil")], boosting: .ready, now: personalNow)
         }
 
-        /// The search "sio": Siobhan by her name.
+        /// The search "jon": Jon Miller by name.
         static var dictionarySearchState: DictionarySettingsViewState {
             var state = dictionaryState
-            state.search = "sio"
-            state.searchKey = TermFold.key("sio")
+            state.search = "jon"
+            state.searchKey = TermFold.key("jon")
             return state
         }
 
@@ -974,7 +1005,7 @@
 
         static let small = ModelRegistry.qwen35_4B
         static let mid = ModelRegistry.qwen35_9B
-        static let large = ModelRegistry.qwen36_35BA3B
+        static let large = ModelRegistry.qwen4_35BA3B
         static let eight = build("mlx-community/Qwen3-8B-4bit", bytes: 4_610_000_000)
         static let two = build("mlx-community/Qwen3.5-2B-MLX-4bit", bytes: 1_230_000_000)
 

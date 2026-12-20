@@ -7,24 +7,28 @@ import Synchronization
 /// The store calls meetings make (add-meeting-capture D6). `LocalStore` conforms; tests wrap a temporary one.
 protocol MeetingStore: Sendable {
     var lastMeetingRecoveryBatch: MeetingRecoveryBatch? { get async }
+    func meetingCalendarPermit() async throws -> MeetingCalendarPermit?
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?
     ) async throws -> String
     func beginMeetingJournal(
         id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?) async throws
     func appendMeetingAudio(id: String, track: MeetingTrack, samples: [Float]) async throws
     func finishMeetingJournal(id: String, track: MeetingTrack) async throws
     func insertLiveSegments(
-        meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool) async throws
+        meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool,
+        redactionGeneration: Int) async throws
     func addSpan(meetingID: String, _ span: MeetingSpan) async throws
-    func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws
+    func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int
     func setMeetingState(
         id: String, _ state: MeetingState, endedAt: Date?, durationMs: Int?, autoStopReason: String?) async throws
     func setMeetingLanguage(id: String, language: String?) async throws
+    func prepareFinalTranscript(id: String, language: String?) async throws
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws
-    func markFinalFailed(id: String, stoppedMs: Int) async throws
-    func commitFinalTranscript(id: String, tracks: [MeetingTrack: MeetingTranscript]) async throws
+    func markFinalFailed(id: String, stoppedMs: Int, redactionGeneration: Int) async throws
+    func commitFinalTranscript(
+        id: String, tracks: [MeetingTrack: MeetingTranscript], redactionGeneration: Int) async throws
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String?
     func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws
     func trashMeeting(id: String, at time: Date) async throws -> String

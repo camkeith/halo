@@ -246,6 +246,8 @@ import Testing
             meetingID: id, track: .others, with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "Ship it")],
             engine: "parakeetUltra", ms: 100)
         try await store.setMeetingState(id: id, .done)
+        let source = try #require(
+            try await store.withDatabase { db in try RetrievalMeetingProjection.read(db, meetingID: id) })
         try await store.applyMeetingRetention(
             audioSeconds: 30 * Self.day, untilTranscribed: false, at: Self.created.addingTimeInterval(29 * Self.day))
         #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
@@ -255,6 +257,7 @@ import Testing
         #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 0)
         #expect(regularFiles(under: fixture.root.appending(path: "Audio")).isEmpty)
         let record = try #require(try await store.meeting(id: id))
+        #expect(try await store.withDatabase { db in try source.isCurrent(db) })
         #expect(record.title == "Retro")
         #expect(!record.hasAudio)
         #expect(try await store.meetingSegments(id: id).map(\.text) == ["Ship it"])

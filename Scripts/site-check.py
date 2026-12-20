@@ -1,4 +1,5 @@
-"""Check the built website and its sources (add-website design.md D36, add-asr-benchmarks D12).
+"""Check the built website and its sources (add-website design.md D36, add-asr-benchmarks D12,
+redesign-website D14).
 
 usage: SITE_URL=<origin>/ python3 -I Scripts/site-check.py      (stdlib only, Python 3.9+)
 
@@ -35,6 +36,33 @@ DEPLOY_SCRIPT = ROOT / "Scripts" / "site-deploy.sh"
 RESULTS = ROOT / "docs" / "benchmarks" / "results.json"
 
 REPOSITORY = "https://github.com/camkeith/halo"
+# The release channels of website/src/site.ts (redesign-website D1): the constant that holds each live
+# channel's address, and the only shape that address may have.
+CHANNELS = {
+    "soon": None,
+    "dmg": ("dmgUrl", re.compile(re.escape(REPOSITORY) + r"/releases/download/[\w.+-]+/[\w.+-]+\.dmg")),
+    "testflight": ("testflightUrl", re.compile("https" + r"://testflight\.apple\.com/join/[A-Za-z0-9]+")),
+    "appstore": ("appStoreUrl", re.compile("https" + r"://apps\.apple\.com/(?:[a-z]{2}/)?app/(?:[\w-]+/)?id\d+")),
+}
+BADGE = "/badge/mac-app-store.svg"
+BADGE_MIN_HEIGHT = 40  # px on screen, Apple's App Store marketing guidelines
+# Two files may run a frame loop: the hero's mark (redesign-website D4) and a link's way to its target (D27).
+PAGE_SCRIPT = SRC / "lib" / "page.ts"
+FRAME_LOOP_FILES = (SRC / "islands" / "lib" / "hourglass.ts", PAGE_SCRIPT)
+FRAME_LOOP = re.compile(r"requestAnimationFrame")
+# Nothing listens to scrolling, the hero included: an observer or a CSS timeline does that work. The one
+# exception is the page script, which lets a visitor's wheel stop a scroll that a link started (D27): it may
+# name "wheel" once, for a passive listener, and never prevents a scroll.
+SCROLL_NAME = re.compile(r"['\"`](?:scroll|wheel)['\"`]")
+SCROLL_LISTENER = re.compile(r"addEventListener\(\s*['\"`](?:scroll|wheel)|\bon(?:scroll|wheel)\w*\s*=", re.IGNORECASE)
+# A duration a visitor could read as a speed claim (rule 9, redesign-website D4).
+DURATION = re.compile(r"(?<![\w.:])\d+(?:\.\d+)?\s?(?:ms|s|milliseconds?)\b|(?<![\w.:])\d+\.\d+\s?seconds?\b")
+ANIMATION_SHORTHAND = re.compile(r"(?<![\w-])(?:-webkit-)?animation\s*:\s*([^;{}]*)")
+STORE_BADGE_SIZE = re.compile(r"\.store-badge\b[^{},]*\bimg\b[^{}]*\{[^{}]*?(?<![\w-])(?:(?:min-|max-)?(?:width|height)|scale|transform|zoom)\s*:")
+# Words only a live channel may use (redesign-website D1), and what Apple asks for beside its badge.
+NOT_WHILE_SOON = ("TestFlight", "App Store", "Download Halo")
+APPLE_CREDIT = "App Store is a trademark of Apple Inc."
+KEYFRAME_PROPERTIES = {"opacity", "transform", "clip-path", "stroke-dashoffset"}  # D7
 SVG_NAMESPACES = {"http" + "://www.w3.org/2000/svg", "http" + "://www.w3.org/1999/xlink"}
 EM_DASH = chr(0x2014)
 BANNED_PHRASE = re.compile("open" + r"[\s-]*" + "source", re.IGNORECASE)
@@ -60,9 +88,24 @@ NOT_LOADED = {"og.png", "apple-touch-icon.png"}  # metadata targets a page never
 
 FOOTER_LINE = (
     "Figures in the demonstrations are examples, not measurements; "
-    "figures under Benchmarks are measurements, explained in How Halo is measured."
+    "How Halo is measured explains the accuracy figures."
 )
 BENCH_PAGE = "benchmarks/index.html"
+# The same, in view on the page itself and not only in the sheet that a button opens (D26).
+BENCH_IN_VIEW = ("word accuracy", "100 minus the word error rate of", "before cleanup", "Your voice, room and microphone will differ")
+# The headline and the error rate it comes from, both in view and both worked out from the results file (D29).
+BENCH_POINTERS = ("accuracy:/short/werRaw", "/short/werRaw", "/short/clips")
+PERCENT = re.compile(r"\d\s?%")
+# What the features page may not promise (D24): dictations are deleted after 30 days unless the person
+# chooses otherwise, and three features use the network.
+ABSOLUTES = re.compile(
+    r"nothing (?:ever )?leaves your Mac|never (?:sends|uses the (?:internet|network))|100\s?% private"
+    r"|completely private|unhackable|hack-?proof|military[- ]grade|\bforever\b|never forgets?\b|remembers everything",
+    re.IGNORECASE,
+)
+# "In any app" stands only on a page that also says where Halo does not type (D23).
+ANY_APP = re.compile(r"\b(?:any|whatever|every) app\b", re.IGNORECASE)
+ANY_APP_LIMITS = ("no text field", "never types into a password field")
 BENCH_PHRASES = ("lower is better", "before cleanup", "no network use")
 SIGNED = re.compile(r"(?<![\w.])[+\-" + chr(0x2212) + r"]\d+\.\d+")
 
@@ -116,6 +159,7 @@ JS_ATTRS = ("component-url", "renderer-url", "before-hydration-url")
 DESCRIPTION_METAS = {"description", "og:description", "twitter:description"}
 
 failures: list[str] = []
+release: dict = {"store": None}  # read from site.ts by main()
 
 
 def fail(path: Path, line: int, reason: str) -> None:
@@ -187,7 +231,7 @@ def check_urls(path: Path, text: str) -> None:
     """Rule 1 for a source or built text file."""
     for m in URL.finditer(text):
         url = m.group(2).rstrip(".,;:")
-        if allowed_repository(url) or (m.group(1) and url in SVG_NAMESPACES):
+        if allowed_url(url) or (m.group(1) and url in SVG_NAMESPACES):
             continue
         # The deploy script builds SITE_URL from a shell variable (the Terraform output), not a fixed address.
         if path == DEPLOY_SCRIPT and url.split("://", 1)[1].startswith("$"):
@@ -197,8 +241,170 @@ def check_urls(path: Path, text: str) -> None:
         fail(path, line_of(text, m.start()), "protocol-relative URL")
 
 
-def allowed_repository(url: str) -> bool:
-    return url == REPOSITORY or (url.startswith(REPOSITORY) and url[len(REPOSITORY)] in "/?#")
+def allowed_url(url: str) -> bool:
+    """The repository, or the exact store address of the live release channel (redesign-website D1). Its
+    releases pages are linked only while the download itself is the live channel."""
+    if url == REPOSITORY or url == release["store"]:
+        return True
+    if not url.startswith(REPOSITORY) or url[len(REPOSITORY)] not in "/?#":
+        return False
+    return release.get("channel") == "dmg" or not re.match(r"/+releases\b", url[len(REPOSITORY):], re.IGNORECASE)
+
+
+def read_release(text: str) -> tuple[dict, list[str]]:
+    """The release channel of site.ts as written, and what is wrong with it."""
+    constants = dict(re.findall(r"^export const (\w+) = ['\"]([^'\"]*)['\"]", text, re.MULTILINE))
+    channel = constants.get("channel", "")
+    labels = dict(re.findall(r"^  (\w+): \{\n    label: ['\"]([^'\"]+)['\"],$", text, re.MULTILINE))
+    lines = dict(
+        re.findall(r"^  (\w+): \{\n(?:    .*\n)*?    availability: ['\"]([^'\"]+)['\"],$", text, re.MULTILINE)
+    )
+    info = {"channel": channel, "availability": lines, "labels": labels, "href": REPOSITORY, "store": None}
+    if channel not in CHANNELS:
+        return info, [f"release channel {channel!r} is not one of {', '.join(CHANNELS)}"]
+    problems = []
+    for name, other in CHANNELS.items():
+        if name not in labels or name not in lines:
+            problems.append(f"the {name} channel needs a label and an availability line, each on one line")
+        if other is None:
+            continue
+        constant, shape = other
+        url = constants.get(constant, "")
+        if name != channel:
+            if url:
+                problems.append(f"{constant} is set but the channel is {channel}; only the live channel has an address")
+        elif not url:
+            problems.append(f"the {name} channel is live but {constant} is empty")
+        elif not shape.fullmatch(url):
+            problems.append(f"{constant} is not a {name} address: {url}")
+        else:
+            info["href"] = url
+            info["store"] = url if name in ("testflight", "appstore") else None
+    if channel == "dmg":
+        if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", constants.get("dmgVersion", "")):
+            problems.append("the dmg channel is live but dmgVersion is not a version number")
+        if not re.fullmatch(r"[0-9a-f]{64}", constants.get("dmgSha256", "")):
+            problems.append("the dmg channel is live but dmgSha256 is not a SHA-256")
+    return info, problems
+
+
+def check_release_rules(text: str) -> None:
+    """Proves on every run that read_release rejects a wrong switch and accepts a right one: each
+    case edits the real site.ts in memory."""
+    dmg = REPOSITORY + "/releases/download/v1.0.0/Halo-1.0.0.dmg"
+    beta = "https" + "://testflight.apple.com/join/AbCd1234"
+    store = "https" + "://apps.apple.com/us/app/halo/id1234567890"
+    digest = "0" * 64
+    cases = [
+        ({"channel": "soon"}, True),
+        ({"channel": "beta"}, False),
+        ({"channel": "dmg"}, False),
+        ({"channel": "testflight"}, False),
+        ({"channel": "appstore"}, False),
+        ({"channel": "dmg", "dmgUrl": dmg}, False),  # no version or SHA-256
+        ({"channel": "dmg", "dmgUrl": dmg, "dmgVersion": "1.0.0", "dmgSha256": digest}, True),
+        ({"channel": "dmg", "dmgUrl": REPOSITORY, "dmgVersion": "1.0.0", "dmgSha256": digest}, False),
+        ({"channel": "testflight", "testflightUrl": beta}, True),
+        ({"channel": "testflight", "testflightUrl": store}, False),
+        ({"channel": "appstore", "appStoreUrl": store}, True),
+        ({"channel": "appstore", "appStoreUrl": store + "?ct=x"}, False),
+        ({"channel": "soon", "testflightUrl": beta}, False),  # an address with no live channel
+    ]
+    for values, good in cases:
+        edited = text
+        for name in ("channel", "dmgUrl", "dmgVersion", "dmgSha256", "testflightUrl", "appStoreUrl"):
+            line = re.compile(rf"^(export const {name} = )['\"][^'\"]*['\"]", re.MULTILINE)
+            edited, count = line.subn(lambda m: f"{m.group(1)}'{values.get(name, '')}'", edited)
+            if count != 1:
+                fail(SRC / "site.ts", 1, f"needs exactly one line `export const {name} = '...'`")
+        if (not read_release(edited)[1]) != good:
+            fail(SRC / "site.ts", 1, f"release self-test: {values} should {'pass' if good else 'fail'}")
+
+
+def check_own_rules() -> None:
+    """Proves on every run that the patterns above catch what they were written for (redesign-website D14)."""
+    live = release.get("channel")
+    try:
+        release["channel"] = "soon"
+        soon = [allowed_url(REPOSITORY), allowed_url(REPOSITORY + "/blob/develop/LICENSING.md"),
+                not allowed_url(REPOSITORY + "/releases"), not allowed_url(REPOSITORY + "/releases/tag/v1")]
+        release["channel"] = "dmg"
+        soon.append(allowed_url(REPOSITORY + "/releases/download/v1.0.0/Halo-1.0.0.dmg"))
+    finally:
+        release["channel"] = live
+    cases = soon + [
+        bool(SCROLL_LISTENER.search("window.addEventListener('scroll', f)")),
+        bool(SCROLL_LISTENER.search("window.onscroll = f")),
+        bool(SCROLL_LISTENER.search("<div onWheel={f}>")),
+        bool(SCROLL_NAME.search("for (const n of ['wheel', 'keydown'])")),
+        bool(ABSOLUTES.search("Nothing ever leaves your Mac")),
+        bool(ABSOLUTES.search("It remembers forever.")),
+        not ABSOLUTES.search("Your voice never leaves your Mac."),
+        bool(DURATION.search("on this Mac \u00b7 Parakeet \u00b7 0.38 s \u00b7 09:02")),
+        bool(DURATION.search("typed in 380 ms")),
+        not DURATION.search("Today 09:02, 30 days, 00:02.3, 12 seconds sealed"),
+        named_timeline("a{animation:wipe linear both --circuit}") is not None,
+        named_timeline("a{animation:stamp var(--dur-stamp) var(--ease-out) both}") is None,
+        bool(STORE_BADGE_SIZE.search(".store-badge img{display:block;height:32px}")),
+        not STORE_BADGE_SIZE.search(".store-badge{display:block}.hero img{height:32px}"),
+    ]
+    for number, good in enumerate(cases, 1):
+        if not good:
+            fail(Path(__file__).resolve(), 1, f"rule self-test {number} failed")
+
+
+def named_timeline(css: str) -> re.Match | None:
+    """An animation shorthand that holds a named timeline. The shorthand resets animation-timeline and
+    accepts no name, so a browser drops the whole declaration; minifiers write it from longhands."""
+    for m in ANIMATION_SHORTHAND.finditer(css):
+        value = m.group(1)
+        while re.search(r"var\([^()]*\)", value):
+            value = re.sub(r"var\([^()]*\)", " ", value)
+        if re.search(r"(?<![\w-])--[\w-]", value):
+            return m
+    return None
+
+
+def check_built_css(path: Path, text: str) -> None:
+    """What the minifier made of the styles: the same keyframe rule, and no dropped animation."""
+    check_keyframes(path, text)
+    m = named_timeline(text)
+    if m:
+        fail(path, line_of(text, m.start()), f"animation shorthand with a named timeline is invalid: {m.group(0)}")
+    m = STORE_BADGE_SIZE.search(text)
+    if m:
+        fail(path, line_of(text, m.start()), "CSS resizes the store badge; its size is the width and height on the img")
+
+
+def check_release_on_page(path: Path, p: "Page", is_index: bool) -> None:
+    """Every action goes where the live channel says, and no page speaks for another channel."""
+    actions = [n for n in p.elements if "data-cta" in n["attrs"]]
+    if len(actions) < (4 if is_index else 2):
+        fail(path, 1, f"{len(actions)} release buttons (nav, hero, closing band and footer expected)")
+    for n in actions:
+        if n["attrs"].get("href") != release["href"]:
+            fail(path, n["line"], f"release button to {n['attrs'].get('href')}, expected {release['href']}")
+    words = visible_text(p.texts) + "".join(
+        " " + n["attrs"].get(key, "") for n in p.elements for key in ("alt", "aria-label", "title")
+    )
+    if release["channel"] == "soon":
+        for phrase in NOT_WHILE_SOON:
+            if phrase.lower() in words.lower():
+                fail(path, 1, f'"{phrase}" while the channel is soon and no such build is public')
+    if release["channel"] == "appstore" and APPLE_CREDIT not in words:
+        fail(path, 1, f'the appstore channel needs the credit line "{APPLE_CREDIT}"')
+    for name in CHANNELS:
+        if name == release["channel"]:
+            continue
+        for phrase in (release["labels"].get(name), release["availability"].get(name)):
+            if phrase and phrase in words:
+                fail(path, 1, f'"{phrase}" belongs to the {name} channel, but the channel is {release["channel"]}')
+    for n in p.elements:
+        if n["tag"] == "img" and n["attrs"].get("src", "").startswith("/badge/"):
+            if release["channel"] != "appstore" or n["attrs"]["src"] != BADGE:
+                fail(path, n["line"], "store badge outside the appstore channel")
+            if int(n["attrs"].get("height", "0") or 0) < BADGE_MIN_HEIGHT:
+                fail(path, n["line"], f"store badge under {BADGE_MIN_HEIGHT} px high")
 
 
 def check_em_dash(path: Path, text: str) -> None:
@@ -217,9 +423,22 @@ def check_phrases(path: Path, text: str, competitors: bool) -> None:
             fail(path, line_of(text, m.start()), f'third-party name "{m.group(0)}" on the features, benchmarks or 404 page')
 
 
+def check_keyframes(path: Path, text: str) -> None:
+    """CSS animations, scroll-driven ones included, move only what never causes layout (D7)."""
+    for m in re.finditer(r"@keyframes\s+[\w-]+\s*\{((?:[^{}]*\{[^{}]*\})*)", text):
+        for d in re.finditer(r"[{;]\s*([\w-]+)\s*:", m.group(1)):
+            if d.group(1) not in KEYFRAME_PROPERTIES:
+                fail(path, line_of(text, m.start(1) + d.start(1)), f"keyframes animate {d.group(1)}")
+
+
 def blank(m: re.Match) -> str:
     """Replaces a match with its newlines only, so line numbers stay right."""
     return "\n" * m.group(0).count("\n")
+
+
+def blank_line(m: re.Match) -> str:
+    """Replaces a comment with spaces, so positions stay right."""
+    return re.sub(r"[^\n]", " ", m.group(0))
 
 
 def named_colors_in(value: str) -> list[str]:
@@ -278,9 +497,21 @@ def check_sources(identical: set[Path]) -> None:
         if own_code:
             for m in NETWORK_APIS.finditer(text):
                 fail(path, line_of(text, m.start()), f"network, cookie or storage API {m.group(0)}")
+            for m in FRAME_LOOP.finditer(text):
+                if path not in FRAME_LOOP_FILES:
+                    fail(path, line_of(text, m.start()), f"{m.group(0)} outside islands/lib/hourglass.ts and lib/page.ts")
+            for m in SCROLL_LISTENER.finditer(text):
+                fail(path, line_of(text, m.start()), f"scroll listener {m.group(0)}")
+            names = [m.group(0)[1:-1] for m in SCROLL_NAME.finditer(text)]
+            if names and (path != PAGE_SCRIPT or names != ["wheel"] or "passive: true" not in text):
+                fail(path, 1, f"names the scroll events {names}; only lib/page.ts may, once, for a passive wheel listener")
+            if path.suffix == ".tsx":
+                for m in DURATION.finditer(re.sub(r"//[^\n]*|/\*.*?\*/", blank_line, text, flags=re.S)):
+                    fail(path, line_of(text, m.start()), f'demonstration states a duration "{m.group(0)}" (only Benchmarks does)')
         if path.is_relative_to(SRC) and path != tokens_css:
             if path.suffix == ".css":
                 check_css_colors(path, text)
+                check_keyframes(path, text)
             elif path.suffix in (".ts", ".tsx", ".astro"):
                 check_markup_colors(path, text)
         if path.is_relative_to(INFRA):
@@ -306,6 +537,8 @@ class Page(HTMLParser):
         self.inline: list[tuple[str, str, int]] = []  # (script or style, content, line)
         self.texts: list[tuple[str, int, bool]] = []  # (text, line, inside data-availability)
         self.bench_texts: list[str] = []  # visible text inside the element with id="benchmarks"
+        self.bench_in_view: list[str] = []  # the same without the text of a closed dialog
+        self.other_texts: list[tuple[str, int]] = []  # visible text outside it and outside data-measured
         self.measured: list[tuple[str, str, int]] = []  # (data-measured pointer, text, line)
         text = path.read_text(encoding="utf-8")
         self.text = text
@@ -331,6 +564,7 @@ class Page(HTMLParser):
             "hidden": bool(parent and parent["hidden"]) or a.get("aria-hidden") == "true",
             "availability": bool(parent and parent["availability"]) or "data-availability" in a,
             "bench": bool(parent and parent["bench"]) or a.get("id") == "benchmarks",
+            "dialog": bool(parent and parent["dialog"]) or tag == "dialog",
             "text": [],
             "named": False,
         }
@@ -356,7 +590,7 @@ class Page(HTMLParser):
             return
         top = self.stack[-1]
         for node in self.stack:
-            if any(k in node["attrs"] for k in ("data-latency-ms", "data-measured")) or (
+            if "data-measured" in node["attrs"] or (
                 node is top and node["tag"] in ("script", "style", "title")
             ):
                 node["text"].append(data)
@@ -364,6 +598,10 @@ class Page(HTMLParser):
             self.texts.append((data, self.getpos()[0], top["availability"]))
             if top["bench"]:
                 self.bench_texts.append(data)
+                if not top["dialog"]:
+                    self.bench_in_view.append(data)
+            elif not any("data-measured" in n["attrs"] for n in self.stack):
+                self.other_texts.append((data, self.getpos()[0]))
 
     def _finish(self, node):
         tag, a, line = node["tag"], node["attrs"], node["line"]
@@ -372,12 +610,6 @@ class Page(HTMLParser):
             self.inline.append((tag, text, line))
         if "data-measured" in a:  # rule (a), checked in check_benchmarks
             self.measured.append((a["data-measured"], text, line))
-        if "data-latency-ms" in a:  # rule 9
-            value = a["data-latency-ms"]
-            shown = re.sub("[" + chr(0xA0) + chr(0x202F) + "]", " ", text)
-            expected = f"{int(value) / 1000:.2f} s" if value.isdigit() else None
-            if expected is None or expected not in shown:
-                fail(self.path, line, f'hallmark data-latency-ms="{value}" does not show {expected or "a number"}')
         if tag == "svg" and not (node["parent"] and self._inside_svg(node["parent"])):  # rule 3
             named = node["named"] or a.get("aria-label") or a.get("aria-labelledby")
             if not (node["hidden"] or named or a.get("role") in ("presentation", "none")):
@@ -554,7 +786,7 @@ def check_page(path: Path, site_url: str, availability: str, ground: dict) -> tu
         for key, value in a.items():
             for m in URL.finditer(value):
                 url = m.group(2)
-                if allowed_repository(url) or (key.startswith("xmlns") and url in SVG_NAMESPACES):
+                if allowed_url(url) or (key.startswith("xmlns") and url in SVG_NAMESPACES):
                     continue
                 site_slot = (tag == "link" and key == "href" and "canonical" in a.get("rel", "").split()) or (
                     tag == "meta" and key == "content" and a.get("property") in ("og:url", "og:image")
@@ -606,18 +838,21 @@ def check_page(path: Path, site_url: str, availability: str, ground: dict) -> tu
     # Rule 1 and 5 over text, including inline code; rule 7; rule 8 over visible text.
     for text, line, inside in p.texts:
         for m in URL.finditer(text):
-            if not allowed_repository(m.group(2)):
+            if not allowed_url(m.group(2)):
                 fail(path, line, f"absolute URL {m.group(2)} in page text")
         if availability in text and not inside:
             fail(path, line, f'"{availability}" outside a data-availability element')
     for _, code, line in p.inline:
         for m in URL.finditer(code):
-            if not allowed_repository(m.group(2)):
+            if not allowed_url(m.group(2)):
                 fail(path, line, f"absolute URL {m.group(2)} in inline code")
     check_em_dash(path, p.text)
     check_phrases(path, p.text, competitors=is_index or is_404 or name == BENCH_PAGE)
     if FOOTER_LINE not in visible_text(p.texts):
         fail(path, 1, f'missing the footer line "{FOOTER_LINE}"')
+
+    if is_index or is_404 or name == BENCH_PAGE:
+        check_release_on_page(path, p, is_index)
 
     # Rule 10: metadata.
     html = next((n for n in p.elements if n["tag"] == "html"), None)
@@ -724,6 +959,17 @@ def format_measured(pointer: str, value) -> str | None:
 
 
 MISSING = object()
+ACCURACY = "accuracy:"  # data-measured="accuracy:<pointer>": 100 minus the word error rate there
+
+
+def expected_figure(results, pointer: str) -> str | None:
+    """What an element with this data-measured must show; None when the results file has no such figure."""
+    value = resolve_pointer(results, pointer.removeprefix(ACCURACY))
+    if pointer.startswith(ACCURACY):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return fixed(100 - value, 1) + "%"
+    return None if value is MISSING else format_measured(pointer, value)
 
 
 def resolve_pointer(document, pointer: str):
@@ -783,6 +1029,49 @@ def check_tables(p: Page, scope, regions: bool, where: str) -> None:
                 fail(p.path, table["line"], "table region's aria-labelledby must name its caption")
 
 
+def check_promises(p: Page) -> None:
+    """What the features page may say about privacy and reach, and that a sheet is also a link (D23 to D26)."""
+    whole = visible_text(p.texts)
+    for m in ABSOLUTES.finditer(whole):
+        fail(p.path, 1, f'promises more than Halo does: "{m.group(0)}"')
+    if ANY_APP.search(whole):
+        for limit in ANY_APP_LIMITS:
+            if limit not in whole:
+                fail(p.path, 1, f'says "any app" without its limit "{limit}"')
+    dialogs = {n["attrs"].get("id") for n in p.elements if n["tag"] == "dialog"}
+    for n in p.elements:
+        sheet = n["attrs"].get("data-sheet")
+        if sheet is not None and (sheet not in dialogs or not n["attrs"].get("href", "").startswith("/")):
+            fail(p.path, n["line"], "a sheet's button must name a dialog on the page and link to the full page")
+
+
+NEXT_LABEL = "Coming next"
+
+
+def check_next() -> None:
+    """Every feature site.ts says is not in a standard build carries its label on the features page, and
+    no shipped one does (redesign-website D20)."""
+    source, index = SRC / "site.ts", DIST / "index.html"
+    text = source.read_text(encoding="utf-8")
+    block = re.search(r"export const next = \{(.*?)\n\};", text, re.DOTALL)
+    flags = dict(re.findall(r"^\s*(\w+):\s*(true|false),", block.group(1), re.MULTILINE)) if block else {}
+    if not flags:
+        fail(source, 1, "no `next` list of the features a standard build does not have yet")
+        return
+    if not index.is_file():
+        return  # reported elsewhere
+    html = index.read_text(encoding="utf-8")
+    shown = re.findall(r'data-next="(\w+)"[^>]*>([^<]*)<', html)
+    for feature, label in shown:
+        if flags.get(feature) != "true":
+            fail(index, 1, f'"{feature}" is labelled but site.ts does not list it as coming')
+        if label.strip() != NEXT_LABEL:
+            fail(index, 1, f'"{feature}" is labelled "{label}", not "{NEXT_LABEL}"')
+    for feature, value in flags.items():
+        if value == "true" and feature not in {name for name, _ in shown}:
+            fail(index, 1, f'"{feature}" is not in a standard build yet and the page does not label it')
+
+
 def check_benchmarks() -> None:
     """Rules (a) to (h) of add-asr-benchmarks D12 over the built features and benchmarks pages."""
     index, bench, served = DIST / "index.html", DIST / BENCH_PAGE, DIST / "benchmarks" / "results.json"
@@ -807,8 +1096,7 @@ def check_benchmarks() -> None:
     # (a) every figure resolves its pointer and shows the formatted value.
     for p in (features, method):
         for pointer, text, line in p.measured:
-            value = resolve_pointer(results, pointer)
-            expected = None if value is MISSING else format_measured(pointer, value)
+            expected = expected_figure(results, pointer)
             shown = re.sub(r"\s+", " ", text).strip()
             if expected is None:
                 fail(p.path, line, f"data-measured {pointer} names no number or text in the results file")
@@ -824,21 +1112,32 @@ def check_benchmarks() -> None:
     for phrase in BENCH_PHRASES:
         if phrase not in section:
             fail(index, 1, f'the Benchmarks section does not say "{phrase}"')
-    # (f) table semantics.
-    check_tables(features, lambda n: n["bench"], regions=False, where="the Benchmarks section")
+    in_view = visible_text(features.bench_in_view)
+    for phrase in BENCH_IN_VIEW:
+        if phrase not in in_view:
+            fail(index, 1, f'"{phrase}" must be in the Benchmarks section itself, not only in its sheet')
+    for pointer in BENCH_POINTERS:
+        figure = expected_figure(results, pointer)
+        if figure not in in_view or not any(shown == pointer for shown, _, _ in features.measured):
+            fail(index, 1, f"the Benchmarks section does not show {pointer} ({figure}) beside its button")
+    check_tables(features, lambda n: n["bench"], regions=False, where="the Benchmarks sheet")
+    check_promises(features)
+    # (f) table semantics. The score after cleanup, with the reason it is higher, is on How Halo is measured
+    # only (redesign-website D14); the sheet says where it is (D26).
+    if any("werCleaned" in pointer for pointer, _, _ in features.measured):
+        fail(index, 1, "the score after cleanup belongs on How Halo is measured, beside its explanation")
     check_tables(method, lambda n: True, regions=True, where="How Halo is measured")
     # (g) differences in words, never a bare signed number.
     for text, line, _ in method.texts:
         for m in SIGNED.finditer(text):
             fail(bench, line, f'bare signed difference "{m.group(0)}" (write it in words)')
-    # (h) no demonstration is faster than the smallest published p50.
-    p50s = [f.get("p50") for f in results.get("latency") or [] if isinstance(f.get("p50"), (int, float))]
-    if p50s:
-        floor = min(p50s)
-        for n in features.elements:
-            value = n["attrs"].get("data-latency-ms")
-            if value is not None and value.isdigit() and int(value) < floor:
-                fail(index, n["line"], f"hallmark data-latency-ms={value} is faster than the smallest published p50 {floor:g} ms")
+    # (h) and rule 9: no demonstration or sentence outside Benchmarks states a speed. The old rule let an
+    # example figure stand if it matched its attribute; the page now has no example figure to match.
+    for text, line in features.other_texts:
+        if PERCENT.search(text):
+            fail(index, line, f'percentage in "{text.strip()[:60]}" without data-measured')
+        for m in DURATION.finditer(text):
+            fail(index, line, f'duration "{m.group(0)}" outside Benchmarks (only a measurement may state one)')
 
 
 def check_csp(html_pages: list[Path]) -> None:
@@ -885,6 +1184,7 @@ def check_dist(site_url: str, availability: str, ground: dict) -> list[str]:
             check_urls(path, text)
             check_em_dash(path, text)
             if path.suffix == ".css":
+                check_built_css(path, text)
                 for ref, line in css_refs(path):
                     if is_external(ref.strip()):
                         fail(path, line, f"loads {ref} from another origin (same-origin loads only)")
@@ -897,6 +1197,7 @@ def check_dist(site_url: str, availability: str, ground: dict) -> list[str]:
         if path.relative_to(DIST).as_posix() == "index.html":
             total_js = js
     check_csp(html_pages)
+    check_next()
     check_benchmarks()
     summaries.append(f"javascript total (features page, gzip -9): {total_js:,} B of {BUDGET_JS_GZIP:,} B")
     return summaries
@@ -908,12 +1209,13 @@ def main() -> int:
         print("FAIL site-check: SITE_URL must be set to an origin with a trailing slash (run make site-check)")
         return 1
     site_ts = (SRC / "site.ts").read_text(encoding="utf-8")
-    m = re.search(r"export const availability = ['\"]([^'\"]+)['\"]", site_ts)
-    if not m:
-        fail(SRC / "site.ts", 1, "no availability constant")
-        availability = "\0"
-    else:
-        availability = m.group(1)
+    info, problems = read_release(site_ts)
+    release.update(info)
+    for reason in problems:
+        fail(SRC / "site.ts", 1, reason)
+    check_release_rules(site_ts)
+    check_own_rules()
+    availability = info["availability"].get(info["channel"], "\0")
     ground = json.loads(TOKENS.read_text(encoding="utf-8"))["color"]["ground"]
 
     identical = check_copies()

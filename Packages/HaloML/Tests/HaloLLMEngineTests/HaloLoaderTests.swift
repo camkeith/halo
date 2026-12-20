@@ -70,7 +70,7 @@ import Testing
                 let reference = try await LLMTypeRegistry.shared.createModel(
                     configuration: Data(Self.config.utf8), modelType: "qwen3")
                 let base = try JSONDecoder.json5().decode(BaseConfiguration.self, from: Data(Self.config.utf8))
-                try loadWeights(
+                try await loadWeights(
                     modelDirectory: directory, model: reference, perLayerQuantization: base.perLayerQuantization)
 
                 let ours = Self.parameters(halo.model)
@@ -127,7 +127,7 @@ import Testing
                 }
             }
         }
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while !gate.isParked, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(gate.isParked)
         try await Task.sleep(for: .milliseconds(200))

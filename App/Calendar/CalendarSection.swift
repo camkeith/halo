@@ -29,6 +29,7 @@ import SwiftUI
     @ObservationIgnored var activatePeriodTitle: (() -> Void)?
     @ObservationIgnored var activateHiddenList: (() -> Void)?
     @ObservationIgnored var revealCalendarSidebar: (() -> Void)?
+    @ObservationIgnored var focusToolbarSearch: (() -> Bool)?
     private(set) var calendarListRevealID = 0
     private(set) var calendarListFlashID = 0
 
@@ -281,7 +282,12 @@ import SwiftUI
         }
     }
 
-    var subtitle: String { CalendarHeaderText.subtitle(count: periodEventCount, view: model.period.view) }
+    /// Empty until the period has been read, so "No events" is never shown for a calendar Halo has not looked at.
+    var subtitle: String {
+        let count = periodEventCount
+        guard count > 0 || model.service.hasRead(model.period.interval) else { return "" }
+        return CalendarHeaderText.subtitle(count: count, view: model.period.view)
+    }
 
     /// The hidden calendars that still exist, by identifier or by source and title (review E12).
     var hiddenCalendarCount: Int { model.service.hiddenCalendarIDs.count }
@@ -748,11 +754,12 @@ import SwiftUI
         return true
     }
 
-    /// D, W, M and Y in the grid show Day, Week, Month and Year; T goes to today (D20). With Command, only T, and
-    /// only while ⌘T is free: it says once where Today is and changes nothing (D36). True when handled.
+    /// D, W, M and Y in the grid show Day, Week, Month and Year; T goes to today (D20). The AppKit strip
+    /// handles ⌘F directly because the enclosing SwiftUI root may never receive it. A free ⌘T offers a tip (D36).
     func handleViewKey(_ key: String, command: Bool = false) -> Bool {
         let key = key.lowercased()
         if command {
+            if key == "f" { return focusToolbarSearch?() == true }
             guard key == "t", commandTIsFree else { return false }
             offerTip(.today)
             return true
@@ -845,7 +852,7 @@ struct CalendarSectionView: View {
             }
             .background(HaloTokens.Color.ground.color)
         }
-        .background { CalendarGround() }
+        .background { ColumnGround() }
         .onAppear { section.viewAppeared(mount) }
         .onDisappear { section.viewDisappeared(mount) }
         .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
@@ -956,10 +963,11 @@ struct CalendarSectionView: View {
     }
 }
 
-/// The section's ground: an empty scroll view that fills the column, so ground runs under the sidebar and the toolbar
+/// A column's ground: an empty scroll view that fills the column, so ground runs under the sidebar and the toolbar
 /// in every view (fix-main-window-chrome D3). Day's grid and ledger share the column and Month's weeks are laid out to
-/// fit it, so neither has a scroll view of its own that reaches the window's top.
-private struct CalendarGround: View {
+/// fit it, so neither has a scroll view of its own that reaches the window's top. The graph pages start below the
+/// toolbar in a native host of their own.
+struct ColumnGround: View {
     var body: some View {
         ScrollView(.vertical) { Color.clear.frame(height: 0) }
             .scrollDisabled(true)

@@ -84,6 +84,7 @@ enum MeetingStartSource: Sendable, Equatable {
         let recorder: MeetingRecorder
         let captions: LiveCaptions
         let offsetMs: Int
+        let redactionGeneration: Int
         var inPerson: Bool
         var candidate: CallCandidate?
         var calendarEnd: Date?
@@ -102,12 +103,13 @@ enum MeetingStartSource: Sendable, Equatable {
 
         init(
             id: String, recorder: MeetingRecorder, captions: LiveCaptions, offsetMs: Int, inPerson: Bool,
-            route: OutputRoute, now: Date
+            route: OutputRoute, now: Date, redactionGeneration: Int
         ) {
             self.id = id
             self.recorder = recorder
             self.captions = captions
             self.offsetMs = offsetMs
+            self.redactionGeneration = redactionGeneration
             self.inPerson = inPerson
             self.route = route
             bleed = BleedDetector(route: route)
@@ -149,6 +151,9 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored var onFirstUse: (@MainActor () -> Void)?
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
     @ObservationIgnored var onOpenSettings: (@MainActor () -> Void)?
+    @ObservationIgnored var willCapture: (@MainActor () -> Void)?
+    /// A final transcript was written, so its summary can start (add-meeting-notes).
+    @ObservationIgnored var onTranscript: (@MainActor (String) -> Void)?
     @ObservationIgnored let postPass: MeetingPostPass
 
     @ObservationIgnored private let dependencies: Dependencies
@@ -181,8 +186,10 @@ enum MeetingStartSource: Sendable, Equatable {
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
         postPass = MeetingPostPass(store: dependencies.store, speech: dependencies.speech)
-        postPass.onFinished = { [weak self] id, _ in
-            guard let self, self.activity == .processing(id) else { return }
+        postPass.onFinished = { [weak self] id, written in
+            guard let self else { return }
+            if written { self.onTranscript?(id) }
+            guard self.activity == .processing(id) else { return }
             self.activity = .idle
         }
     }
@@ -296,6 +303,7 @@ enum MeetingStartSource: Sendable, Equatable {
     /// own stop's toast or its page (`resume(meetingID:)`).
     func resume() async {
         guard let live, live.paused else { return }
+        willCapture?()
         do {
             try live.recorder.resume()
         } catch {
@@ -373,9 +381,11 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Reruns the final pass on the kept audio, in `language` when given (Retry, Redo Final Transcript, D11).
     func redoFinalTranscript(meetingID id: String, language: DictationLanguage? = nil) async {
         guard live?.id != id else { return }
-        let store = dependencies.store
-        if let language { try? await store.setMeetingLanguage(id: id, language: language.rawValue) }
-        try? await store.setMeetingState(id: id, .processing, endedAt: nil, durationMs: nil, autoStopReason: nil)
+        do {
+            try await dependencies.store.prepareFinalTranscript(id: id, language: language?.rawValue)
+        } catch {
+            return
+        }
         // Another meeting recording or paused keeps its activity, so the bar and the menu keep showing it.
         if live == nil { activity = .processing(id) }
         postPass.enqueue(id)
@@ -518,14 +528,16 @@ enum MeetingStartSource: Sendable, Equatable {
             case .offer(let candidate): candidate
             case .manual: inPerson ? nil : latestActivity.candidates.first
             }
-        let link = dependencies.calendar.linkAtStart()
+        let permit = dependencies.calendar.hasAccess ? (try? await dependencies.store.meetingCalendarPermit()) : nil
+        let link = dependencies.calendar.linkAtStart(permit: permit)
         let language = dependencies.language()
         let now = dependencies.now()
         let id: String
         do {
             id = try await dependencies.store.createMeeting(
                 createdAt: now, title: link?.title, sourceApp: candidate?.name, inPerson: inPerson,
-                language: language.rawValue, calendarSeriesKey: link?.seriesKey, occurrenceDate: link?.occurrenceDate)
+                language: language.rawValue, calendarSeriesKey: link?.seriesKey, occurrenceDate: link?.occurrenceDate,
+                calendarProof: link?.proof)
         } catch {
             HaloLog.app.notice("meeting state=notStarted")
             return
@@ -542,7 +554,8 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         guard
             let live = launch(
-                id: id, offsetMs: 0, inPerson: inPerson, language: language, startedAt: now, tap: tap)
+                id: id, offsetMs: 0, inPerson: inPerson, language: language, startedAt: now, tap: tap,
+                redactionGeneration: 0)
         else {
             // Nothing was recorded: the new row goes at once, so no empty meeting is left in the library.
             try? await dependencies.store.setMeetingState(
@@ -571,9 +584,10 @@ enum MeetingStartSource: Sendable, Equatable {
         guard let record = try? await store.meeting(id: stopped.id), record.trashedAt == nil else { return }
         let gap = max(0, Int((now.timeIntervalSince(stopped.stoppedAt) * 1_000).rounded()))
         let offset = stopped.durationMs + gap
+        let generation: Int
         do {
             // The state and the gap commit together, so a failure leaves the meeting stopped with its final pass.
-            try await store.resumeMeeting(id: stopped.id, gapStartMs: stopped.durationMs, gapEndMs: offset)
+            generation = try await store.resumeMeeting(id: stopped.id, gapStartMs: stopped.durationMs, gapEndMs: offset)
         } catch {
             return
         }
@@ -583,7 +597,7 @@ enum MeetingStartSource: Sendable, Equatable {
         guard
             launch(
                 id: stopped.id, offsetMs: offset, inPerson: record.inPerson, language: language, startedAt: now,
-                tap: tap) == nil
+                tap: tap, redactionGeneration: generation) == nil
         else { return }
         // The microphone could not start: the meeting keeps what it had and gets its final pass.
         try? await store.setMeetingState(
@@ -593,7 +607,8 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// Starts the recorder and its live captions for a meeting row already `recording`.
     private func launch(
-        id: String, offsetMs: Int, inPerson: Bool, language: DictationLanguage, startedAt: Date, tap: Bool
+        id: String, offsetMs: Int, inPerson: Bool, language: DictationLanguage, startedAt: Date, tap: Bool,
+        redactionGeneration: Int
     ) -> Live? {
         let store = dependencies.store
         let captions = LiveCaptions(speech: dependencies.speech, language: language)
@@ -610,6 +625,7 @@ enum MeetingStartSource: Sendable, Equatable {
                 candidateRunsOutput: { [weak self] in self?.candidateRunsOutput ?? false }),
             system: tap ? dependencies.makeSystemAudio() : nil)
         // Never two recordings at once; the start and resume guards keep this from happening.
+        if live == nil { willCapture?() }
         if live != nil || (try? recorder.start(mutingDictations: activeDictations)) == nil {
             HaloLog.app.notice("meeting state=notStarted")
             notify(.microphoneUnavailable)
@@ -618,7 +634,7 @@ enum MeetingStartSource: Sendable, Equatable {
         let route = dependencies.route()
         let live = Live(
             id: id, recorder: recorder, captions: captions, offsetMs: offsetMs, inPerson: inPerson, route: route,
-            now: startedAt)
+            now: startedAt, redactionGeneration: redactionGeneration)
         live.speakersSince = route == .speakers ? offsetMs : nil
         recorder.onEvent = { [weak self, weak live] event in
             guard let self, let live else { return }
@@ -745,6 +761,7 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         let id = live.id
         // Captions can confirm after the route changes. Use the audio interval, not the current route.
+        let generation = live.redactionGeneration
         let drafts = placed.map { segment in
             let overlapsClosedSpan = live.speakerRanges.contains {
                 $0.lowerBound < segment.endMilliseconds && segment.startMilliseconds < $0.upperBound
@@ -755,7 +772,8 @@ enum MeetingStartSource: Sendable, Equatable {
                 text: segment.text, gated: segment.gated, capturedOnSpeakers: overlapsClosedSpan || overlapsOpenSpan)
         }
         write { store in
-            try await store.insertLiveSegments(meetingID: id, track: track, segments: drafts, onSpeakers: false)
+            try await store.insertLiveSegments(
+                meetingID: id, track: track, segments: drafts, onSpeakers: false, redactionGeneration: generation)
         }
         guard !live.inPerson else { return }
         for segment in placed {

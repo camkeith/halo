@@ -45,6 +45,9 @@
                     name: "calendar-popover-go-to-date-typed",
                     make: { CalendarSnapshotFixture.makeWindow(typed: true) },
                     afterShow: CalendarSnapshotFixture.openGoToDate),
+                Entry(
+                    name: "library-vault-locked", make: { L.window(L.load(.unavailable)) },
+                    afterShow: L.openLockedVault),
             ] + calendarWindows
 
         /// The Calendar section over the fixture calendar (add-calendar-views D37, tasks 14.2 and 14.3): Monday,
@@ -209,6 +212,11 @@
                 popover("calendar-popover-invited-tentative", open: C.openEvent("lunch")),
                 popover("calendar-popover-canceled", open: C.openEvent("vendor-demo")),
                 popover("calendar-popover-repeating", open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recorded", with { $0.eventLinks = D.eventLinks }, open: C.openEvent("standup")),
+                popover(
+                    "calendar-popover-recording-now", with { $0.eventLinks = D.eventLinks },
+                    open: C.openEvent("customer-call")),
                 popover("calendar-popover-read-only", open: C.openEvent("holiday")),
                 popover("calendar-popover-birthday", open: C.openEvent("mom-birthday")),
                 popover("calendar-popover-long-title", open: C.openEvent("alex-sync")),
@@ -371,7 +379,7 @@
 
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        private static let standaloneWindows = fixed + notch + AskFixtures.entries
+        private static let standaloneWindows = fixed + notch + AskFixtures.entries + WordCalibrationFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
         private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
@@ -402,6 +410,28 @@
             ("ask-all-chats", { askAllChatsWindow() }),
             ("ask-landing", { askLandingWindow(chats: true) }),
             ("ask-landing-first-chat", { askLandingWindow(chats: false) }),
+            ("library-vault-sources", { L.vaultSources(.idle, graphSources: true) }),
+            ("library-vault-review", { L.vaultSources(.review) }),
+            ("library-vault-importing", { L.vaultSources(.importing) }),
+            ("library-vault-interrupted", { L.vaultSources(.interrupted) }),
+            ("library-vault-changed", { L.vaultSources(.changed) }),
+            // ship-graph: the live sections over a temporary library per window (`GraphFixtures`).
+            ("graph-people", { GraphFixtures.window(.people) }),
+            ("graph-people-new", { GraphFixtures.window(.newPeople) }),
+            ("graph-companies", { GraphFixtures.window(.companies) }),
+            ("graph-person", { GraphFixtures.window(.person) }),
+            ("graph-person-new", { GraphFixtures.window(.newPerson) }),
+            ("graph-company", { GraphFixtures.window(.company) }),
+            ("graph-person-merge", { GraphFixtures.window(.merge) }),
+            ("graph-person-forget", { GraphFixtures.window(.forget) }),
+            ("graph-person-split", { GraphFixtures.window(.split) }),
+            ("graph-inbox", { GraphFixtures.window(.inbox) }),
+            ("graph-inbox-empty", { GraphFixtures.window(.emptyInbox) }),
+            ("graph-web", { GraphFixtures.window(.web) }),
+            ("graph-strata", { GraphFixtures.window(.strata) }),
+            ("graph-as-of", { GraphFixtures.window(.asOf) }),
+            ("graph-list", { GraphFixtures.window(.list) }),
+            ("graph-new", { GraphFixtures.window(.newGraph) }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
@@ -412,10 +442,13 @@
             ("library-shipping-home-empty-voiceover", { L.window(L.voiceOver(L.emptyLibrary(.home))) }),
             ("library-shipping-search-results", { L.window(L.searching("call")) }),
             ("library-shipping-search-none", { L.window(L.searching("passport")) }),
+            ("library-shipping-search-similar", { L.window(L.searchSimilar("call")) }),
+            ("library-shipping-search-similar-only", { L.window(L.searchSimilar("passport")) }),
             ("library-shipping-search-none-range", { L.window(L.searching("dentist", range: L.today)) }),
-            ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
+            ("library-shipping-search-problem", { L.window(L.searching("pricing OR call tag:work")) }),
             ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
             ("library-shipping-search-capped", { L.window(L.searchCapped) }),
+            ("library-shipping-search-narrow", { L.searchNarrow }),
             ("library-shipping-lens-empty", { L.window(L.lensEmpty) }),
             ("library-shipping-lens-custom", { L.customRange }),
             ("library-shipping-palette", { L.window(L.overlay(.palette, registry: L.shipping)) }),
@@ -440,7 +473,11 @@
             ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
             ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
             ("library-alert-empty-trash", { L.window(L.emptyingTrash) }),
+            ("library-trash-mixed", { L.window(L.trashMixed) }),
+            ("library-trash-dictations", { L.window(L.trashDictations) }),
+            ("library-delete-immediately", { L.window(L.deletingImmediately) }),
             ("library-rail-now", { L.window(L.railNow) }),
+            ("library-rail-teach-offer", { L.window(L.railTeachOffer) }),
             ("library-rail-past", { L.window(L.railPast) }),
             ("library-rail-gap", { L.window(L.railGap) }),
             ("library-rail-single", { L.window(L.railSingle) }),
@@ -558,6 +595,7 @@
             ("diagnostics-copied", { F.diagnosticsWindow(F.diagnosticsCopied) }),
             ("diagnostics-hidden-icon", { F.tallDiagnosticsWindow(F.diagnosticsHiddenIcon) }),
             ("settings-general", { S.generalWindow() }),
+            ("settings-general-login-refused", { S.generalLoginRefusedWindow() }),
             ("settings-general-updates", { S.generalUpdatesWindow(offline: false) }),
             ("settings-general-updates-offline", { S.generalUpdatesWindow(offline: true) }),
             ("settings-general-notices", { S.generalNoticesWindow() }),
@@ -589,6 +627,11 @@
             ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
+            ("settings-models-search", { S.modelsSearchWindow(nil) }),
+            (
+                "settings-models-search-paused",
+                { S.modelsSearchWindow(SearchIndexStatus(indexed: 1_240, total: 2_000, pause: .battery)) }
+            ),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
             ("settings-models-llm-downloading", { S.modelsWindow(language: LM.downloading) }),
@@ -613,6 +656,7 @@
             ("settings-advanced", { S.advancedWindow() }),
             ("settings-advanced-copied", { S.advancedCopiedWindow() }),
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
+            ("settings-privacy-trashed", { S.privacyTrashedWindow() }),
             ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
             ("settings-about-license", { S.aboutLicenseWindow() }),
@@ -637,6 +681,8 @@
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
+            ("floating-bar-push-to-talk", { FloatingBarFixtures.window(.pushToTalk) }),
+            ("floating-bar-paused-hover", { FloatingBarFixtures.window(.paused, hovered: true) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
@@ -659,6 +705,7 @@
             ("dictations-field-group", { D.window(.fieldGroup) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-list-delete", { D.window(.list, deleting: true) }),
+            ("dictations-moved-to-trash", { D.movedToTrashWindow() }),
             ("dictations-detail", { D.window(.detail) }),
             ("dictations-detail-delete", { D.window(.detail, deleting: true) }),
             ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
@@ -729,6 +776,26 @@
             ("meeting-echo-note", { M.window(.echoNote) }),
             ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),
             ("meeting-rename-call-audio", { M.window(.final, dialog: .renameCallAudio) }),
+            ("meeting-redact-confirmation", { MeetingSummaryFixtures.redact() }),
+            ("meeting-summary", { MeetingSummaryFixtures.window(.written) }),
+            ("meeting-summary-suggestions", { MeetingSummaryFixtures.window(.suggested) }),
+            ("meeting-summary-suggestions-added", { MeetingSummaryFixtures.window(.partlyAdded) }),
+            ("meeting-summary-suggestions-none", { MeetingSummaryFixtures.window(.noTasks) }),
+            ("meeting-summary-empty", { MeetingSummaryFixtures.window(.empty) }),
+            ("meeting-summary-cited", { MeetingSummaryFixtures.cited() }),
+            ("meeting-summary-transcript-changed", { MeetingSummaryFixtures.window(.changed) }),
+            ("meeting-summary-writing", { MeetingSummaryFixtures.window(.writing) }),
+            ("meeting-summary-paused", { MeetingSummaryFixtures.window(.paused) }),
+            ("meeting-summary-memory", { MeetingSummaryFixtures.window(.memory) }),
+            ("meeting-summary-no-model", { MeetingSummaryFixtures.window(.missing) }),
+            ("meeting-summary-8gb", { MeetingSummaryFixtures.window(.missingSmall) }),
+            ("meeting-summary-model-inaccurate", { MeetingSummaryFixtures.window(.inaccurate) }),
+            ("meeting-summary-model-untested", { MeetingSummaryFixtures.window(.untested) }),
+            ("meeting-summary-model-inaccurate-written", { MeetingSummaryFixtures.window(.inaccurateWritten) }),
+            ("meeting-summary-too-short", { MeetingSummaryFixtures.window(.short) }),
+            ("meeting-summary-unsupported", { MeetingSummaryFixtures.window(.unsupported) }),
+            ("meeting-action-items", { MeetingSummaryFixtures.actionItems() }),
+            ("meeting-action-items-empty", { MeetingSummaryFixtures.actionItems(empty: true) }),
             ("meeting-setup-consent", { M.window(.consent) }),
             ("meeting-setup-not-requested", { M.window(.notRequested) }),
             ("meeting-setup-waiting", { M.window(.waiting) }),
@@ -739,6 +806,23 @@
             ("settings-meetings", { S.meetingsWindow(installed: false) }),
             ("settings-meetings-installed", { S.meetingsWindow(installed: true) }),
             ("settings-meetings-top", { S.meetingsWindow(installed: false, atTop: true) }),
+            (
+                "settings-meetings-summary-model",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(
+                            model: .unsuitable(ModelRegistry.qwen35_4B), choices: [ModelRegistry.qwen35_9B]))
+                }
+            ),
+            (
+                "settings-meetings-summary-memory",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(model: .missing, choices: []))
+                }
+            ),
             ("settings-privacy-meetings", { S.privacyMeetingsWindow(shortening: false) }),
             ("settings-privacy-meetings-shorten", { S.privacyMeetingsWindow(shortening: true) }),
             // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,
@@ -846,13 +930,16 @@
             ("dictations-player-contrast", { D.window(.playerContrast) }),
             ("dictations-player-hover", { D.window(.playerHover) }),
             ("dictations-player-jump", { D.window(.playerJump) }),
-            ("notification-toast-learned", { personalToastWindow(.learned(term: "Siobhan", alias: "Shivon")) }),
+            ("notification-toast-learned", { personalToastWindow(.learned(term: "kubectl", alias: "cube cuttle")) }),
             ("notification-toast-teach-confirm", { personalToastWindow(.teachHaloConfirm(text: "Mairéad")) }),
             ("notification-toast-teach-needs-selection", { personalToastWindow(.teachHaloNeedsSelection) }),
             ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
+            ("notification-toast-erasure-incomplete", { erasureToastWindow() }),
+            ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),
+            ("notification-toast-paste-sent-saved", { pasteSentToastWindow(saved: true) }),
             ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
             ("notification-toast-ask-failed", { askToastWindow(.failed) }),
             ("notification-toast-ask-chats-trashed", { askChatsTrashedToastWindow() }),
@@ -886,6 +973,10 @@
             ("notes-templates", { N.window(.templates) }),
             ("notes-template-chooser", { N.window(.templateChooser) }),
             ("notes-insert-template", { N.window(.insertTemplate) }),
+            ("notes-insert-picker", { N.window(.insert) }),
+            ("notes-insert-picker-search", { N.window(.insertSearch) }),
+            ("notes-insert-picker-empty", { N.window(.insertEmpty) }),
+            ("notes-more-menu", { N.window(.moreMenu) }),
             ("notes-today", { N.window(.today) }),
             ("notes-dictate-rest", { N.window(.dictateRest) }),
             ("notes-dictate-listening", { N.window(.dictateListening) }),
@@ -934,6 +1025,17 @@
             return window
         }
 
+        /// Empty Trash stopped partway (add-small-requests D7).
+        private static func erasureToastWindow() -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.library(.erasureIncomplete(.trash))
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.accessibilityDetail, actionTitle: nil, onAction: {}, onDismiss: {}
+            )
+            precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
+            return window
+        }
+
         /// The no-field toast that names today's note (add-notes-editor D17), with its Open Today.
         private static func noFieldToastWindow(_ savedTo: NoFieldDestinations) -> NSWindow {
             let window = MainWindowController.makeWindow()
@@ -973,6 +1075,17 @@
         private static func notSavedToastWindow() -> NSWindow {
             let window = MainWindowController.makeWindow()
             let notice = AppDelegate.notSavedToast(id: "fixture", outOfSpace: true)
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
+
+        /// The store edition's notice after each paste (add-macos-testflight D3).
+        private static func pasteSentToastWindow(saved: Bool) -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = NoticeCatalog.pasteSent(saved: saved)
             let toast = NotificationToast(
                 message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
             let host = WindowNotificationToast()
@@ -1397,6 +1510,7 @@
                     NSApp.appearance = NSAppearance(named: appearance)
                     // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
                     try await NoteFixtures.prepare(window)
+                    try await GraphFixtures.prepare(window)
                     let closePopover = try await show(window, entry: entry, appearance: appearance)
                     defer { closePopover?() }
                     if !isGuide(window) {
@@ -1433,6 +1547,7 @@
                 }
             }
             NoteFixtures.removeStores()
+            GraphFixtures.removeStores()
         }
 
         private static func requiredChildCount(for name: String) -> Int {

@@ -14,7 +14,7 @@ import Testing
         window.makeKeyAndOrderFront(nil)
         window.contentView?.layoutSubtreeIfNeeded()
         let section = try #require(CalendarSectionSnapshot.section(of: window))
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while section.model.occurrences.isEmpty, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }

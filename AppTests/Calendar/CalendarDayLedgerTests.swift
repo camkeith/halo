@@ -44,6 +44,8 @@ import Testing
         let y = window.convertPoint(fromScreen: NSPoint(x: row.frame.midX, y: screen.frame.maxY - row.frame.midY)).y
         let x = host.convert(NSPoint(x: host.bounds.maxX - HaloTokens.Spacing.xl, y: host.bounds.midY), to: nil).x
         #expect(model.selection == nil)
+        // Until the first layout pass the scroll view's content takes no clicks (macOS 27.3), though AX lists it.
+        host.layoutSubtreeIfNeeded()
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(
                 NSEvent.mouseEvent(
@@ -282,7 +284,7 @@ import Testing
 
         func hold() {
             entered.withLock { $0 = true }
-            _ = release.wait(timeout: .now() + 10)
+            _ = release.wait(timeout: .now() + waitLimit(.seconds(10)) / .seconds(1))
         }
     }
 }

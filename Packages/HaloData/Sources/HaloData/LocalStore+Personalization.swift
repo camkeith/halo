@@ -102,7 +102,8 @@ extension LocalStore {
 
     // MARK: Journaled dictionary writes
 
-    /// Adds an entry with manual aliases. A key already in the dictionary throws `duplicate`. The user's own word and
+    /// Adds an entry with manual aliases. A key already in the dictionary throws `duplicate`, after keeping that entry
+    /// and its given spellings for good: the owner asked for them by hand (add-small-requests D2). The user's own word and
     /// sounds-like spellings lift the tombstones a replacement Undo left for those pairs (journaled, so Undo of the
     /// add restores them).
     public func addWord(
@@ -110,7 +111,10 @@ extension LocalStore {
         turnID: String? = nil, at time: Date = Date()
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
+        return try await withWrite { db -> Result<String, StoreError> in
+            if let existing = try Self.keepExisting(db, term: term, spellings: aliases) {
+                return .failure(.duplicate(existingTerm: existing))
+            }
             var journal = PersonalizationJournal()
             let entryID = try Self.insertEntry(
                 db, &journal, term: term, source: .manual, starred: starred, stamp: stamp)
@@ -119,27 +123,24 @@ extension LocalStore {
                     db, &journal, entryID: entryID, text: alias, source: .manual, via: nil, stamp: stamp)
             }
             try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
-            return try journal.commit(
-                db, messageKey: "added-word", author: author, turnID: turnID, createdAt: stamp)
-        }
+            return .success(
+                try journal.commit(db, messageKey: "added-word", author: author, turnID: turnID, createdAt: stamp))
+        }.get()
     }
 
     /// Renames an entry and, when `aliases` is given, makes its aliases exactly that list: an alias with a key already
     /// on the entry keeps its row (and how it was learned) with the new spelling; the others are removed or added as
-    /// manual. Saving the word with its sounds-like spellings lifts their tombstones, as in `addWord`.
+    /// manual. Saving the word with its sounds-like spellings lifts their tombstones, as in `addWord`, and a term
+    /// another entry holds throws `duplicate` as there.
     public func editWord(
         id: String, term: String, aliases: [String]? = nil, author: ChangeAuthor = .owner, turnID: String? = nil,
         at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
+        return try await withWrite { db -> Result<String?, StoreError> in
             let key = try Self.termKey(term)
-            if let existing = try String.fetchOne(
-                db,
-                sql: "SELECT term FROM dictionary_entry WHERE folded = ? AND id != ? AND trashed_at IS NULL",
-                arguments: [key, id])
-            {
-                throw StoreError.duplicate(existingTerm: existing)
+            if let existing = try Self.keepExisting(db, term: term, spellings: aliases ?? [], except: id) {
+                return .failure(.duplicate(existingTerm: existing))
             }
             var journal = PersonalizationJournal()
             try journal.track(db, .dictionaryEntry, id: id) {
@@ -166,8 +167,9 @@ extension LocalStore {
                 }
                 try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
             }
-            return try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp)
-        }
+            try Self.confirmWord(db, id: id, spellings: aliases != nil)
+            return .success(try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp))
+        }.get()
     }
 
     public func setStarred(
@@ -180,6 +182,7 @@ extension LocalStore {
                 try db.execute(
                     sql: "UPDATE dictionary_entry SET starred = ? WHERE id = ?", arguments: [starred ? 1 : 0, id])
             }
+            try Self.confirmWord(db, id: id, spellings: false)
             return try Self.commitIfChanged(db, journal, "starred-word", author, turnID, stamp)
         }
     }
@@ -201,17 +204,62 @@ extension LocalStore {
     /// Applies learned pairs (auto-learn A, B; D11, D12): the right side becomes (or stays) an entry, with source
     /// `learned` when new, and the wrong side a learned alias with `learned_via`, or one more sighting of it. A pair
     /// whose sides share a key (a casing or accent fix) needs only the entry. Matching candidates are removed.
+    /// `origin` is the dictation that taught them: deleting it forgets what only it taught (`LearnedSources`). Nil,
+    /// with nothing learned, when it was already deleted or is in Trash.
     public func learn(
-        pairs: [LearnedPair], via: LearnedVia, author: ChangeAuthor = .owner, turnID: String? = nil,
+        pairs: [LearnedPair], via: LearnedVia, from origin: LearnedOrigin, author: ChangeAuthor = .owner,
+        turnID: String? = nil,
         at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
+        return try await learning(from: origin) { db, source in
             var journal = PersonalizationJournal()
             for pair in pairs {
-                try Self.applyLearned(db, &journal, pair: pair, via: via, stamp: stamp)
+                try Self.applyLearned(db, &journal, pair: pair, via: via, from: source, stamp: stamp)
             }
             return try Self.commitIfChanged(db, journal, "learned-words", author, turnID, stamp)
+        }
+    }
+
+    /// Pairs read in the same field (auto-learn B, D12): one sighting each, and a pair now seen in two dictations
+    /// still kept becomes a learned word and spelling, in the same transaction. Returns the change set and the pairs
+    /// it learned, or nil when none was.
+    public func learnInField(
+        pairs: [LearnedPair], from origin: LearnedOrigin, at time: Date = Date()
+    ) async throws -> (changeSetID: String, pairs: [LearnedPair])? {
+        let stamp = StoreTime.string(from: time)
+        return try await learning(from: origin) { db, source in
+            var journal = PersonalizationJournal()
+            var promoted: [LearnedPair] = []
+            for pair in pairs where try Self.sight(db, pair, from: source, stamp: stamp) >= 2 {
+                try Self.applyLearned(db, &journal, pair: pair, via: .field, from: source, stamp: stamp)
+                promoted.append(pair)
+            }
+            return try Self.commitIfChanged(db, journal, "learned-words", .owner, nil, stamp).map { ($0, promoted) }
+        }
+    }
+
+    /// Runs one learning write, or returns nil without it when the origin's dictation was deleted or is in Trash. The
+    /// dictation's finished journal is published first, under the same gate, so what the write sees is what a later
+    /// delete will find.
+    private func learning<T: Sendable>(
+        from origin: LearnedOrigin, _ body: @Sendable (Database, LearnedSources.Source) throws -> T?
+    ) async throws -> T? {
+        try await exclusive {
+            let pending: Bool
+            if case .dictation(let id) = origin {
+                try await self.reconcileDictationJournals(ids: [id])
+                pending = try await self.isJournaled(id)
+            } else {
+                pending = false
+            }
+            let expired = self.expiredDictations
+            return try await self.write { db in
+                guard let source = try LearnedSources.source(db, of: origin, pending: pending, expired: expired) else {
+                    return nil
+                }
+                return try body(db, source)
+            }
         }
     }
 
@@ -231,28 +279,159 @@ extension LocalStore {
                     arguments: [key])
                 ?? Self.insertEntry(db, &journal, term: term, source: .manual, starred: false, stamp: stamp)
             if let alias, try Self.termKey(alias) != key {
-                _ = try Self.upsertAlias(
+                let aliasID = try Self.upsertAlias(
                     db, &journal, entryID: entryID, text: alias, source: .learned, via: .teach, stamp: stamp,
                     countSighting: false)
+                try LearnedSources.confirm(db, .dictionaryAlias, id: aliasID)
             }
+            try LearnedSources.confirm(db, .dictionaryEntry, id: entryID)
             try Self.liftTombstones(db, &journal, spans: [term] + (alias.map { [$0] } ?? []), term: term)
             return try Self.commitIfChanged(db, journal, "taught-word", author, turnID, stamp)
         }
     }
 
-    /// One import (D15): terms as `imported` entries, and two-column rows as an `imported` alias of the right side
-    /// (its entry is added when missing). Rows whose key is taken are skipped.
-    public func importWords(
-        _ rows: [ImportResult.Row], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    /// One word of "Teach Halo your words" with the mishearings to save (add-word-calibration D7, D8).
+    public struct TaughtWord: Sendable, Equatable {
+        public struct Spelling: Sendable, Equatable {
+            public let text: String
+            /// The person turned on a spelling made only of common words. It is stored as a manual alias, because
+            /// snap ignores a learned one.
+            public let isCommon: Bool
+
+            public init(text: String, isCommon: Bool) {
+                self.text = text
+                self.isCommon = isCommon
+            }
+        }
+
+        public let term: String
+        public let spellings: [Spelling]
+
+        public init(term: String, spellings: [Spelling]) {
+            self.term = term
+            self.spellings = spellings
+        }
+    }
+
+    /// One save of "Teach Halo your words" as one change set: the words that are not in the dictionary yet, and the
+    /// chosen spellings as aliases learned with Teach Halo. Unlike `teach`, it never lifts a tombstone: a pair the
+    /// person undid is skipped. `known` holds the session's other words and spellings, which the dictionary already
+    /// has: they are kept for good and never added. Nil when nothing changed.
+    public func teachWords(
+        _ words: [TaughtWord], known: [TaughtWord] = [], author: ChangeAuthor = .owner, turnID: String? = nil,
+        at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await withWrite { db in
+            for word in known {
+                _ = try Self.keepExisting(db, term: word.term, spellings: word.spellings.map(\.text))
+            }
+            var journal = PersonalizationJournal()
+            for word in words {
+                let key = try Self.termKey(word.term)
+                let entryID =
+                    try Self.entryID(db, key: key)
+                    ?? Self.insertEntry(db, &journal, term: word.term, source: .manual, starred: false, stamp: stamp)
+                try LearnedSources.confirm(db, .dictionaryEntry, id: entryID)
+                for spelling in word.spellings {
+                    let span = try Self.termKey(spelling.text)
+                    guard span != key, try !Self.isTombstoned(db, TombstonePair(spanFold: span, termFold: key)) else {
+                        continue
+                    }
+                    let id = try Self.upsertAlias(
+                        db, &journal, entryID: entryID, text: spelling.text,
+                        source: spelling.isCommon ? .manual : .learned, via: .teach, stamp: stamp, countSighting: false)
+                    try LearnedSources.confirm(db, .dictionaryAlias, id: id)
+                    let source = try String.fetchOne(
+                        db, sql: "SELECT source FROM dictionary_alias WHERE id = ?", arguments: [id])
+                    if spelling.isCommon, source == VocabularySource.learned.rawValue {
+                        try journal.track(db, .dictionaryAlias, id: id) {
+                            try db.execute(
+                                sql: "UPDATE dictionary_alias SET source = 'manual' WHERE id = ?", arguments: [id])
+                        }
+                    }
+                }
+            }
+            return try Self.commitIfChanged(db, journal, "taught-words", author, turnID, stamp)
+        }
+    }
+
+    /// Undoes one `teachWords` change set and remembers its pairs as undone, so no session, dictation or correction
+    /// learns them again (add-word-calibration D9).
+    public func undoTeachWords(changeSetID: String, words: [TaughtWord], at time: Date = Date()) async throws
+        -> UndoResult
+    {
+        let stamp = StoreTime.string(from: time)
+        let includesAsk = includesAsk
+        // One transaction: the save is taken back and its pairs are remembered, or neither happened.
+        return try await withWrite { db in
+            let before = try String.fetchOne(
+                db, sql: "SELECT undo_state FROM change_set WHERE id = ?", arguments: [changeSetID])
+            let result = try ChangeJournal.undo(
+                db, changeSetID: changeSetID, createdAt: stamp, indexedAt: nil, includesAsk: includesAsk,
+                graphCreatedAt: StoreTime.retrievalStamp(from: time))
+            // A set that was already undone changes nothing, so it adds no tombstone either.
+            guard before == UndoState.available.rawValue, result.state == .undone else { return result }
+            for word in words {
+                for spelling in word.spellings {
+                    try Self.insertTombstone(db, span: spelling.text, term: word.term, stamp: stamp)
+                }
+            }
+            return result
+        }
+    }
+
+    /// The folds of the spellings this word once had and no longer has, from the journal: removed in Settings or by
+    /// Clear Learned Words (add-word-calibration D6). "Teach Halo your words" offers them switched off.
+    public func removedSpellings(term: String) async throws -> Set<String> {
+        let key = try Self.termKey(term)
+        return try await withDatabase { db in
+            guard let entryID = try Self.entryID(db, key: key) else { return [] }
+            let rows = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT before_value FROM change_field
+                    WHERE object_kind = ? AND field_name = 'row' AND before_value IS NOT NULL
+                    """,
+                arguments: [PersonalizationKind.dictionaryAlias.rawValue])
+            var removed = Set<String>()
+            for row in rows {
+                let values = try PersonalizationJournal.decode(row)
+                if case .text(entryID) = values["entry_id"], case .text(let folded) = values["folded"] {
+                    removed.insert(folded)
+                }
+            }
+            return removed.subtracting(
+                try String.fetchAll(
+                    db, sql: "SELECT folded FROM dictionary_alias WHERE entry_id = ? AND trashed_at IS NULL",
+                    arguments: [entryID]))
+        }
+    }
+
+    /// One import (D15): terms as `imported` entries, and two-column rows as an `imported` alias of the right side
+    /// (its entry is added when missing). Rows whose key is taken are skipped. `known` holds the file's rows the
+    /// dictionary already has: they are kept for good and never added (add-small-requests D2).
+    public func importWords(
+        _ rows: [ImportResult.Row], known: [ImportResult.Row] = [], author: ChangeAuthor = .owner,
+        turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            for row in known {
+                switch row {
+                case .term(let term): _ = try Self.keepExisting(db, term: term, spellings: [])
+                case .alias(let wrong, let right): _ = try Self.keepExisting(db, term: right, spellings: [wrong])
+                case .snippet: throw StoreError.invalidJournal
+                }
+            }
             var journal = PersonalizationJournal()
             for row in rows {
                 switch row {
                 case .term(let term):
                     let key = try Self.termKey(term)
-                    if try Self.entryID(db, key: key) == nil {
+                    if let existing = try Self.entryID(db, key: key) {
+                        try LearnedSources.confirm(db, .dictionaryEntry, id: existing)
+                    } else {
                         _ = try Self.insertEntry(
                             db, &journal, term: term, source: .imported, starred: false, stamp: stamp)
                     }
@@ -261,10 +440,12 @@ extension LocalStore {
                     let entryID =
                         try Self.entryID(db, key: key)
                         ?? Self.insertEntry(db, &journal, term: right, source: .imported, starred: false, stamp: stamp)
+                    try LearnedSources.confirm(db, .dictionaryEntry, id: entryID)
                     if try Self.termKey(wrong) != key {
-                        _ = try Self.upsertAlias(
+                        let aliasID = try Self.upsertAlias(
                             db, &journal, entryID: entryID, text: wrong, source: .imported, via: nil, stamp: stamp,
                             countSighting: false)
+                        try LearnedSources.confirm(db, .dictionaryAlias, id: aliasID)
                     }
                 case .snippet:
                     throw StoreError.invalidJournal
@@ -286,7 +467,7 @@ extension LocalStore {
                 db,
                 sql: """
                     SELECT id FROM dictionary_alias
-                    WHERE source = 'learned' AND trashed_at IS NULL ORDER BY rowid
+                    WHERE (source = 'learned' OR learned_via IS NOT NULL) AND trashed_at IS NULL ORDER BY rowid
                     """)
             for id in aliasIDs {
                 try journal.trash(db, .dictionaryAlias, id: id, at: stamp)
@@ -333,7 +514,9 @@ extension LocalStore {
             else { throw StoreError.invalidJournal }
             var journal = PersonalizationJournal()
             let pair = LearnedPair(wrong: row["wrong_text"], right: row["right_text"])
-            try Self.applyLearned(db, &journal, pair: pair, via: .field, stamp: stamp)
+            // The owner's Add confirms the word and its spelling. The suggestion's dictations stay recorded under its id:
+            // Undo brings it back, and deleting them first erases its copy in the journal.
+            try Self.applyLearned(db, &journal, pair: pair, via: .field, from: .permanent, stamp: stamp)
             try journal.delete(db, .learnCandidate, id: id)
             return try journal.commit(
                 db, messageKey: "learned-words", author: author, turnID: turnID, createdAt: stamp)
@@ -419,16 +602,19 @@ extension LocalStore {
             case .word:
                 key = "restored-word"
                 try Self.restoreEntry(db, &journal, id: id)
+                try Self.confirmWord(db, id: id, spellings: true)
             case .spelling:
                 key = "restored-spelling"
                 try Self.restoreAlias(db, &journal, id: id)
+                try LearnedSources.confirm(db, .dictionaryAlias, id: id)
             case .suggestion:
                 key = "restored-suggestion"
                 try Self.restoreCandidate(db, &journal, id: id)
+                try LearnedSources.confirm(db, .learnCandidate, id: id)
             case .snippet:
                 key = "restored-snippet"
                 try Self.restoreSnippet(db, &journal, id: id)
-            case .note, .meeting, .chat:
+            case .note, .meeting, .chat, .dictation:
                 throw StoreError.invalidJournal
             }
             guard let set = try Self.commitIfChanged(db, journal, key, .owner, nil, stamp) else {
@@ -485,42 +671,59 @@ extension LocalStore {
         }
     }
 
-    /// One sighting of a pair in the same field (D12). Returns the candidate's count after this sighting, or 0 for a
-    /// dismissed pair, which is never counted or promoted.
-    public func recordCandidate(wrong: String, right: String, at time: Date = Date()) async throws -> Int {
+    /// One sighting of a pair in the same field (D12), without promoting it. Returns the candidate's count after this
+    /// sighting, or 0 for a dismissed pair or a dictation that was deleted, neither of which is counted.
+    public func recordCandidate(
+        wrong: String, right: String, from origin: LearnedOrigin, at time: Date = Date()
+    ) async throws -> Int {
         let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
-            let key = try Self.termKey(wrong)
-            if let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT id, count, dismissed FROM learn_candidate
-                    WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
-                    """,
-                arguments: [key, right])
-            {
-                let dismissed: Int = row["dismissed"]
-                if dismissed != 0 { return 0 }
-                let count: Int = row["count"]
-                let id: String = row["id"]
-                try db.execute(
-                    sql: "UPDATE learn_candidate SET count = ?, last_seen_at = ? WHERE id = ?",
-                    arguments: [count + 1, stamp, id])
-                return count + 1
-            }
-            try db.execute(
-                sql: """
-                    INSERT INTO learn_candidate (id, wrong_folded, wrong_text, right_text, first_seen_at, last_seen_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [Self.newID(), key, wrong, right, stamp, stamp])
-            return 1
-        }
+        return try await learning(from: origin) { db, source in
+            try Self.sight(db, LearnedPair(wrong: wrong, right: right), from: source, stamp: stamp)
+        } ?? 0
     }
 
-    public func dismissCandidate(id: String) async throws {
+    private static func sight(
+        _ db: Database, _ pair: LearnedPair, from source: LearnedSources.Source, stamp: String
+    ) throws -> Int {
+        let key = try termKey(pair.wrong)
+        if let row = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT id, dismissed FROM learn_candidate
+                WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
+                """,
+            arguments: [key, pair.right])
+        {
+            let dismissed: Int = row["dismissed"]
+            if dismissed != 0 { return 0 }
+            return try LearnedSources.sight(db, candidateID: row["id"], from: source, at: stamp)
+        }
+        let id = newID()
+        try db.execute(
+            sql: """
+                INSERT INTO learn_candidate (id, wrong_folded, wrong_text, right_text, first_seen_at, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [id, key, pair.wrong, pair.right, stamp, stamp])
+        try LearnedSources.record(db, .learnCandidate, id: id, isNew: true, from: source)
+        return 1
+    }
+
+    /// The owner doesn't want this pair, whatever happens to the dictations it was heard in, so it stops depending on
+    /// them. Only what blocks the pair stays: the folded heard words, the word they would become, and this moment in
+    /// place of the times it was heard.
+    public func dismissCandidate(id: String, at time: Date = Date()) async throws {
+        let stamp = StoreTime.string(from: time)
         try await withWrite { db in
-            try db.execute(sql: "UPDATE learn_candidate SET dismissed = 1 WHERE id = ?", arguments: [id])
+            try db.execute(
+                sql: """
+                    UPDATE learn_candidate SET dismissed = 1, wrong_text = wrong_folded, count = 0,
+                      first_seen_at = ?, last_seen_at = ?
+                    WHERE id = ? AND trashed_at IS NULL
+                    """,
+                arguments: [stamp, stamp, id])
+            guard db.changesCount > 0 else { return }
+            try LearnedSources.confirm(db, .learnCandidate, id: id)
         }
     }
 
@@ -609,28 +812,81 @@ extension LocalStore {
         return id
     }
 
+    /// Applies one pair. A matching suggestion is removed, and the word and spelling take over its dictations; with a
+    /// suggestion no dictation can take away, they stay too. A dismissed one says nothing about where they came from.
     private static func applyLearned(
-        _ db: Database, _ journal: inout PersonalizationJournal, pair: LearnedPair, via: LearnedVia, stamp: String
+        _ db: Database, _ journal: inout PersonalizationJournal, pair: LearnedPair, via: LearnedVia,
+        from source: LearnedSources.Source, stamp: String
     ) throws {
         let rightKey = try termKey(pair.right)
         let wrongKey = try termKey(pair.wrong)
-        let entryID =
-            try entryID(db, key: rightKey)
-            ?? insertEntry(db, &journal, term: pair.right, source: .learned, starred: false, stamp: stamp)
-        if wrongKey != rightKey {
-            _ = try upsertAlias(
-                db, &journal, entryID: entryID, text: pair.wrong, source: .learned, via: via, stamp: stamp)
-        }
-        let candidates = try String.fetchAll(
+        let candidates = try Row.fetchAll(
             db,
             sql: """
-                SELECT id FROM learn_candidate
+                SELECT id, dismissed FROM learn_candidate
                 WHERE wrong_folded = ? AND right_text = ? AND trashed_at IS NULL
                 """,
-            arguments: [wrongKey, pair.right])
-        for id in candidates {
+            arguments: [wrongKey, pair.right]
+        ).map { (id: $0["id"] as String, isDismissed: $0["dismissed"] as Int != 0) }
+        var sources = [source]
+        for (id, isDismissed) in candidates where !isDismissed {
+            let dictations = try LearnedSources.dictations(db, .learnCandidate, id: id)
+            if dictations.isEmpty { sources = [.permanent] } else { sources += dictations.map { .dictation($0) } }
+        }
+        if case .permanent = source { sources = [.permanent] }
+
+        let knownEntry = try entryID(db, key: rightKey)
+        let entryID =
+            try knownEntry
+            ?? insertEntry(db, &journal, term: pair.right, source: .learned, starred: false, stamp: stamp)
+        var aliasID: String?
+        var knownAlias: String?
+        if wrongKey != rightKey {
+            knownAlias = try String.fetchOne(
+                db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND folded = ? AND trashed_at IS NULL",
+                arguments: [entryID, wrongKey])
+            aliasID = try upsertAlias(
+                db, &journal, entryID: entryID, text: pair.wrong, source: .learned, via: via, stamp: stamp)
+        }
+        for (kind, id, isNew) in [
+            (PersonalizationKind.dictionaryEntry, entryID, knownEntry == nil),
+            (.dictionaryAlias, aliasID ?? "", aliasID != nil && knownAlias == nil),
+        ] where !id.isEmpty {
+            for source in sources {
+                try LearnedSources.record(db, kind, id: id, isNew: isNew, from: source)
+            }
+        }
+        for (id, _) in candidates {
             try journal.delete(db, .learnCandidate, id: id)
         }
+    }
+
+    /// The owner edited or starred a word: it, and with `spellings` its spellings, no longer depend on a dictation.
+    private static func confirmWord(_ db: Database, id: String, spellings: Bool) throws {
+        try LearnedSources.confirm(db, .dictionaryEntry, id: id)
+        guard spellings else { return }
+        for alias in try String.fetchAll(db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ?", arguments: [id])
+        {
+            try LearnedSources.confirm(db, .dictionaryAlias, id: alias)
+        }
+    }
+
+    /// The owner asked by hand for a word the dictionary may already have: that word, and those of the given
+    /// spellings it has, no longer depend on a dictation. Returns the word as written there, or nil without one.
+    private static func keepExisting(
+        _ db: Database, term: String, spellings: [String], except id: String? = nil
+    ) throws -> String? {
+        guard let entry = try entryID(db, key: termKey(term)), entry != id else { return nil }
+        try LearnedSources.confirm(db, .dictionaryEntry, id: entry)
+        for spelling in spellings {
+            if let alias = try String.fetchOne(
+                db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND folded = ? AND trashed_at IS NULL",
+                arguments: [entry, TermFold.key(spelling)])
+            {
+                try LearnedSources.confirm(db, .dictionaryAlias, id: alias)
+            }
+        }
+        return try String.fetchOne(db, sql: "SELECT term FROM dictionary_entry WHERE id = ?", arguments: [entry])
     }
 
     private static func trashEntry(

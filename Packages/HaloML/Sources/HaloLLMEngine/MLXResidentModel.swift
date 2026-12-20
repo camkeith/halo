@@ -21,9 +21,18 @@ public struct MLXModelLoader: ModelLoading {
         return await LLMTypeRegistry.shared.contains(base.modelType) ? nil : base.modelType
     }
 
+    /// The bytes of the vision tower that the other builds carry and Halo never loads. Counting them covers what the
+    /// service needs beyond MLX's own peak, so a build without one adds them (upgrade-llm-engine D7).
+    static let visionTowerBytes: Int64 = 900_000_000
+
     public func predictedBytes(spec: ModelSpec, directory: URL, context: Int) -> Int64 {
-        let weights = spec.files.filter { $0.path.hasSuffix(".safetensors") }.reduce(Int64(0)) { $0 + $1.size }
         let config = try? Data(contentsOf: directory.appending(path: "config.json"))
+        // Lookup tables stay in the file, so they take no memory the Mac cannot have back.
+        let tables = config.map { LookupTable.bytes(spec: spec, directory: directory, config: $0) } ?? 0
+        let cushion = tables > 0 && LookupTable.isTextOnly(spec: spec, directory: directory) ? Self.visionTowerBytes : 0
+        let weights = spec.files.filter { $0.path.hasSuffix(".safetensors") }.reduce(cushion - tables) {
+            $0 + $1.size
+        }
         let geometry = ModelGeometry(
             textWeightBytes: weights, decodeBytesPerToken: weights,
             kvBytesPerToken: config.map(KVGeometry.bytesPerToken) ?? 0, fixedStateBytes: 0, maxContext: context)
@@ -52,9 +61,61 @@ public struct MLXModelLoader: ModelLoading {
     }
 }
 
+extension MLXModelLoader {
+    public func loadEmbedder(
+        spec: ModelSpec, directory: URL, initiator: LoadInitiator, isolation: isolated (any Actor)?
+    ) async throws -> any ResidentEmbedder {
+        let options: LoaderOptions = initiator == .owner ? .ownerInitiated : .background
+        let loaded = try await HaloLoader(options: options, gate: gate).load(spec: spec, from: directory)
+        guard let model = loaded.model as? Qwen3Model else { throw LLMServiceError.unsupportedRole }
+        do {
+            return QwenEmbedder(model: model, tokenizer: try await TokenizerBridge.load(from: directory))
+        } catch { throw LLMServiceError.loadFailed("tokenizer.json") }
+    }
+}
+
+/// Qwen3-Embedding: the text model without its output head. The vector is the last token's final state, where the
+/// last token is the end-of-text mark.
+final class QwenEmbedder: ResidentEmbedder {
+    /// Enough for a 600-character passage in any script.
+    static let window = 640
+    private static let endOfText = 151_643
+    private static let instruction =
+        "Instruct: Given a question, retrieve passages from personal notes that answer it\nQuery:"
+
+    private let model: Qwen3Model
+    private let tokenizer: TokenizerBridge
+
+    init(model: Qwen3Model, tokenizer: TokenizerBridge) {
+        self.model = model
+        self.tokenizer = tokenizer
+    }
+
+    func tokens(_ text: String, purpose: EmbeddingPurpose) -> [Int] {
+        let input = purpose == .query ? Self.instruction + text : text
+        return tokenizer.encode(text: input, addSpecialTokens: false).prefix(Self.window - 1) + [Self.endOfText]
+    }
+
+    func embed(_ inputs: [[Int]], dimensions: Int) throws -> [[Float]] {
+        let length = inputs.map(\.count).max() ?? 0
+        // Attention looks back only, so padding on the right does not change any earlier token.
+        let padded = inputs.flatMap { $0.map(Int32.init) + [Int32](repeating: 0, count: length - $0.count) }
+        return try withError {
+            let states = model.model(MLXArray(padded, [inputs.count, length]))
+            guard states.dim(-1) >= dimensions else { throw LLMServiceError.unsupportedRole }
+            let last = stacked(inputs.indices.map { states[$0, inputs[$0].count - 1, 0..<dimensions] })
+                .asType(.float32)
+            let unit = last / maximum(sqrt((last * last).sum(axis: -1, keepDims: true)), MLXArray(Float(1e-12)))
+            let values = unit.asArray(Float.self)
+            return inputs.indices.map { Array(values[($0 * dimensions)..<(($0 + 1) * dimensions)]) }
+        }
+    }
+}
+
 /// KV cache bytes per token from `config.json` (D5): two float16 tensors per attention layer of
 /// `num_key_value_heads x head_dim`. Hybrid models (Qwen3.5) keep a KV cache only on every
-/// `full_attention_interval`-th layer.
+/// `full_attention_interval`-th layer. Qwen4's sparse attention adds one float16 indexer key per attention layer and
+/// its pooled copy.
 enum KVGeometry {
     struct Text: Decodable {
         var numHiddenLayers: Int?
@@ -63,6 +124,8 @@ enum KVGeometry {
         var headDim: Int?
         var hiddenSize: Int?
         var fullAttentionInterval: Int?
+        var indexerHeadDim: Int?
+        var indexerCompressRatio: Int?
 
         enum CodingKeys: String, CodingKey {
             case numHiddenLayers = "num_hidden_layers"
@@ -71,6 +134,8 @@ enum KVGeometry {
             case headDim = "head_dim"
             case hiddenSize = "hidden_size"
             case fullAttentionInterval = "full_attention_interval"
+            case indexerHeadDim = "indexer_head_dim"
+            case indexerCompressRatio = "indexer_compress_ratio"
         }
     }
 
@@ -89,7 +154,9 @@ enum KVGeometry {
         let kvHeads = text.numKeyValueHeads ?? heads
         let headDim = text.headDim ?? (text.hiddenSize ?? 0) / max(heads, 1)
         let attentionLayers = layers / max(text.fullAttentionInterval ?? 1, 1)
-        return Int64(attentionLayers * 2 * kvHeads * headDim * 2)
+        let indexerKey = text.indexerHeadDim ?? 0
+        let indexer = indexerKey + indexerKey / max(text.indexerCompressRatio ?? 1, 1)
+        return Int64(attentionLayers * 2 * (2 * kvHeads * headDim + indexer))
     }
 }
 
@@ -123,8 +190,8 @@ final class MLXResidentModel: ResidentModel {
 
     var tokenizer: any ChatTemplateTokenizer { bridge }
 
-    func makeRunner(temperature: Double) -> any StepRunner {
-        MLXStepRunner(model: loaded.model, temperature: Float(temperature))
+    func makeRunner(temperature: Double) throws -> any StepRunner {
+        try MLXStepRunner(model: loaded.model, temperature: Float(temperature))
     }
 
     func fillerTokens(count: Int) -> [Int] {
@@ -141,20 +208,38 @@ final class MLXStepRunner: StepRunner {
     let temperature: Float
     var cache: [KVCache]
     var state: LMOutput.State?
+    /// The model looks rows up in its weight file.
+    let readsTables: Bool
+    /// `prepare` built the next step; only its evaluation is left.
+    private var isPrepared = false
 
-    init(model: any LanguageModel, temperature: Float) {
+    init(model: any LanguageModel, temperature: Float) throws {
         self.model = model
+        readsTables = model.modules().contains { $0 is FileBackedEmbedding }
         self.temperature = temperature
-        cache = model.newCache(parameters: nil)
+        cache = try model.newCache(parameters: nil)
+    }
+
+    /// Building the step works out its row numbers and reads those rows (`FileBackedEmbedding`); the model itself runs
+    /// in `prefill`.
+    func prepare(_ tokens: ArraySlice<Int>) throws -> Bool {
+        guard readsTables else { return false }
+        try withError { build(tokens) }
+        isPrepared = true
+        return true
     }
 
     func prefill(_ tokens: ArraySlice<Int>) throws {
         try withError {
-            let input = LMInput.Text(tokens: MLXArray(tokens.map(Int32.init))[.newAxis])
-            let output = model(input, cache: cache.isEmpty ? nil : cache, state: state)
-            state = output.state
+            if !isPrepared { build(tokens) }
+            isPrepared = false
             eval(cache)
         }
+    }
+
+    private func build(_ tokens: ArraySlice<Int>) {
+        let input = LMInput.Text(tokens: MLXArray(tokens.map(Int32.init))[.newAxis])
+        state = model(input, cache: cache.isEmpty ? nil : cache, state: state).state
     }
 
     func decode(after token: Int) throws -> Int {

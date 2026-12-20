@@ -136,12 +136,13 @@ import Testing
     /// tombstones on its own) do not block it: the rows that exist stand, the candidate keeps the higher count.
     @Test func undoingAClearAfterThePairsCameBackSucceeds() async throws {
         try await withJournalStore { store in
-            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
-            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
+            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
+            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
             try await addTombstone(store, span: "Shivon", term: "Siobhan")
-            _ = try await store.learn(pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction)
+            _ = try await store.learn(
+                pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction, from: .notKept)
             let set = try #require(try await store.clearLearned())
-            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
+            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
             try await addTombstone(store, span: "Shivon", term: "Siobhan")
 
             #expect(try await store.undoChangeSet(id: set, at: Date()).state == .undone)
@@ -172,7 +173,8 @@ import Testing
     @Test func undoingALearnKeepsALaterEditOfTheSameWord() async throws {
         try await withJournalStore { store in
             let learned = try #require(
-                try await store.learn(pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction))
+                try await store.learn(
+                    pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept))
             let entry = try #require(try await store.dictionaryEntries().first)
             let edited = try #require(
                 try await store.editWord(id: entry.id, term: "Siobhan", aliases: ["Shivon", "Shiv"]))
@@ -246,7 +248,7 @@ import Testing
     }
 
     @Test func everyMessageKeyHasATemplateAndAnUndoName() throws {
-        #expect(ChangeMessage.personalizationKeys.count == 18)
+        #expect(ChangeMessage.personalizationKeys.count == 19)
         for key in ChangeMessage.personalizationKeys {
             let name = try #require(ChangeMessage.undoName(forKey: key))
             #expect(!name.isEmpty)

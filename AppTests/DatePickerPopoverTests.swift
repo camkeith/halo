@@ -37,7 +37,8 @@ import Testing
         #expect(rig.editedText == "")
     }
 
-    @Test func returnOpensStartAndTypingTomorrowCommitsWithItsTime() async throws {
+    @Test(arguments: [("tomorrow", 0), ("tomorrow 3:07pm", 7)])
+    func returnOpensStartAndTypingTomorrowCommitsWithItsTime(_ text: String, _ minute: Int) async throws {
         let host = PickerHost()
         host.focusStartOnOpen = true
         let rig = try await PickerRig(host: host)
@@ -52,12 +53,13 @@ import Testing
         #expect(field.currentEditor() === picker.firstResponder)
         #expect(field.accessibilityLabel() == "Type a date")
         #expect(field.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
-        for character in "tomorrow" {
+        for character in text {
             picker.sendEvent(Key.character(String(character)).event(in: picker))
         }
+        try #require((field.currentEditor() as? NSTextView)?.string == text)
         #expect(host.startWrites == 0)
         picker.sendEvent(Key.returnKey.event(in: picker))
-        try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, 0) }
+        try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, minute) }
         #expect(host.startWrites == 1)
     }
 
@@ -197,7 +199,7 @@ import Testing
         let message = DatePickerState.unreadableDate
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == message } }
 
-        try await rig.press(.character("s"))
+        try await rig.type("s")
         #expect(rig.editedText == "tomorrow blues")
         #expect(!rig.pickerItems.contains { $0.label == message })
 
@@ -822,7 +824,7 @@ import Testing
         try await rig.clickItem(DatePickerIdentifier.typedLine)
         try await rig.waitForTypedLine()
         for character in "blue moonx" {
-            try await rig.press(.character(String(character)))
+            try await rig.type(String(character))
             #expect(rig.pickerWindow?.frame == frame)
         }
         try await requirePickerCondition {
@@ -905,6 +907,7 @@ import Testing
         try await rig.click("day")
         try await rig.waitForTypedLine()
         let frame = try #require(rig.pickerWindow?.frame)
+        let field = try rig.point("day")
         #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, today, selected, has items" })
 
         rig.host.context = .fixed(now: D.date(2026, 12, 8, 0, 5), calendar: D.calendar)
@@ -912,7 +915,11 @@ import Testing
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Tuesday, December 8, today" } }
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Wednesday, December 9, has items" } }
         #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, selected, has items" })
-        #expect(rig.pickerWindow?.frame == frame)
+        // "Today" became a longer label, so the field's center moved; macOS 27.3 keeps the popover centered on it.
+        let moved = try #require(rig.pickerWindow?.frame)
+        let shift = try rig.point("day").x - field.x
+        #expect(moved.size == frame.size && moved.minY == frame.minY)
+        #expect(moved.minX == frame.minX || abs(moved.minX - frame.minX - shift) <= 1)
     }
 
     @Test func anOpenRangePickerRefreshesItsZoneAndRequestsMarksAfterPaging() async throws {
@@ -1245,7 +1252,7 @@ private enum PickerKeyRoute: String {
     /// again until the window is key.
     static func activate(_ window: NSWindow) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(20))
+        let deadline = clock.now.advanced(by: waitLimit(.seconds(20)))
         while clock.now < deadline {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -1533,6 +1540,12 @@ private enum PickerKeyRoute: String {
         try #require(typedLineIsEditing, "Down Arrow must start on the typed line: \(report)")
         if let route {
             try await pressFocusKey(.down, owner: picker, route: route)
+            // AppKit's application queue can hand the synthetic press to the window behind the popover, which ignores
+            // it. Press again, as a person would.
+            for _ in 0..<3 where typedLineIsEditing {
+                try await Task.sleep(for: .seconds(1))
+                if typedLineIsEditing { try await pressFocusKey(.down, owner: picker, route: route) }
+            }
         } else {
             try await press(.down)
         }
@@ -1571,7 +1584,7 @@ private enum PickerKeyRoute: String {
         try await click(at: point(key), in: window)
         guard opening else { return }
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
+        let deadline = clock.now.advanced(by: waitLimit(.seconds(2)))
         while pickerWindow == nil, clock.now < deadline {
             try clickPaired(at: point(key), in: window)
             try await Task.sleep(for: .milliseconds(150))
@@ -1628,7 +1641,8 @@ private enum PickerKeyRoute: String {
     /// Delivered to the window directly. A posted click is dropped while the test host is not frontmost,
     /// which leaves the time field unfocused and Apply unpressed.
     func clickItem(_ id: String? = nil, label: String? = nil) async throws {
-        let picker = try #require(pickerWindow, "no picker")
+        let picker = try #require(
+            pickerWindow, "No picker before click. Recent focus events:\n\(TestHostFocus.focusTrace)")
         let point: NSPoint
         if !AXIsProcessTrusted(), let content = pickerContent, let id, let field = textField(id, in: content) {
             point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
@@ -1723,7 +1737,13 @@ private enum PickerKeyRoute: String {
     }
 
     func type(_ text: String) async throws {
-        for character in text { try await press(.character(String(character))) }
+        // The host may still be NSApp.keyWindow while its visible child owns the field editor.
+        let picker = try #require(pickerWindow)
+        let editor = try #require(picker.firstResponder as? NSTextView)
+        for character in text {
+            try #require(pickerWindow === picker && picker.firstResponder === editor, "\(focusEvidence)")
+            try await pressFocusKey(.character(String(character)), owner: picker, route: .ownedWindow)
+        }
     }
 
     /// Make the draft visibly different from the fields' initial Friday at 3 PM before testing a close path.
@@ -1745,7 +1765,7 @@ private enum PickerKeyRoute: String {
         let editor = try #require(pickerWindow?.firstResponder as? NSTextView)
         editor.selectAll(nil)
         try await type(text)
-        #expect(editedText == text)
+        #expect(editedText == text, "Recent focus events:\n\(TestHostFocus.focusTrace)")
     }
 
     // MARK: Nested
@@ -1783,15 +1803,13 @@ private enum PickerKeyRoute: String {
     _ condition: () -> Bool
 ) async throws {
     let clock = ContinuousClock()
-    // CI multiplies timingBudget by 1000, so an unmet condition would hold the
-    // runner until the job timeout. Ten seconds still fails a click that never lands.
-    let deadline = clock.now.advanced(by: min(timingBudget(.seconds(5)), .seconds(10)))
+    let deadline = clock.now.advanced(by: waitLimit(.seconds(5)))
     while !condition(), clock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
     let satisfied = condition()
     guard !satisfied else { return }
-    let failure = "Timed out waiting for \(expectation())"
+    let failure = "Timed out waiting for \(expectation())\nRecent focus events:\n\(TestHostFocus.focusTrace)"
     try #require(satisfied, "\(failure)", sourceLocation: sourceLocation)
 }
 

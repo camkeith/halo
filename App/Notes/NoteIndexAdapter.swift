@@ -10,7 +10,8 @@ import os
 struct NoteIndexAdapter: NoteIndexing {
     func index(title: String, body: String) -> NoteIndexInput {
         let start = ContinuousClock.now
-        let input = Self.input(HaloMarkdown.parse(body))
+        let input = VaultWorkTrace.measure { Self.input(HaloMarkdown.parse(body)) }
+        VaultWorkTrace.count(.indexed)
         let elapsed = start.duration(to: .now).components
         let milliseconds = Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
         HaloLog.notes.debug(

@@ -105,6 +105,8 @@ Conventions for every task:
 - [x] 10.3 Hosted CI on the merge head. Verify: `gh pr checks 40` shows `build-test` and `website` passing for the pushed head. Result: `build-test` passed (17m18s) and `website` passed on `37ad28ab`. Develop then gained #150 (rejected clipboard writes, which touches `FloatingBarModel` and `OnboardingViewState`); merged at `31cec22e` with one CLAUDE.md status conflict (both bullets kept). At that head `make lint`, `make docs-check`, strict OpenSpec, the HaloUI suites above plus `IslandV1Tests` (97 tests in 22 suites), the tracker suite and `make build` pass, and hosted `build-test` (17m53s) and `website` pass.
 - [x] 10.4 Dedupe the off-Space `LibraryAccessibilityTests` change against `fix-test-stability` (4ac99883). Verify: `git diff origin/develop...HEAD -- AppTests/LibraryAccessibilityTests.swift` is empty (784cea31 was reverted by 7a395597) and design.md's integration note says `fix-test-stability` owns the fix.
 
+  Release candidate `b1fcf83a9` rendered all eight selected light and dark PNGs with key windows. Microphone and Try it showed the shared fill at their fixture levels. The native motion suites passed, including the wave response to changing input, the flat edge at a steady level and the writing state. The real-microphone and spoken VoiceOver checks below remain open.
+
 ## 11. Owner acceptance
 
 - [ ] 11.1 (owner acceptance) Native Microphone step and Try it walkthrough on a real microphone: Too quiet, Sounds good and Too loud verdicts on real input, including silence after a loud burst.

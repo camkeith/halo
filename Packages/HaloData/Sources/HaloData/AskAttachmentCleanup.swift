@@ -36,6 +36,13 @@ enum AskAttachmentCleanup {
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
+    /// Unlocks before closing. A child process that is starting holds a copy of the descriptor until its exec, and
+    /// closing only this one would leave the lock held through that copy.
+    static func release(_ lease: FileHandle) {
+        _ = flock(lease.fileDescriptor, LOCK_UN)
+        try? lease.close()
+    }
+
     static func withDirectory<T>(
         at root: URL, _ body: (Int32) throws -> T
     ) throws -> T? {

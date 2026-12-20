@@ -212,12 +212,15 @@ struct ShippingActivationReceipt: Sendable {
             guard try FS.named("halo.db", in: library).map(Identity.init) == Identity(opened) else {
                 throw StoreError.invalidPath
             }
-            for name in ["halo.db-wal", "halo.db-shm", "halo.db-journal", "recovery.bin"] {
+            for name in [
+                "halo.db-wal", "halo.db-shm", "halo.db-journal", "recovery.bin",
+                DictationJournalDatabase.filename, DictationJournalDatabase.filename + "-journal",
+            ] {
                 if try FS.named(name, in: library) != nil {
                     _ = try FS.openPrivateFile(name, in: library, device: opened.st_dev)
                 }
             }
-            for folder in ShippingRelocationSource.audioFolders {
+            for folder in ShippingRelocationSource.audioFolders + ["PendingDictationAudio"] {
                 guard let directory = try ShippingLibraryLease.openDirectory(folder, in: library.fileDescriptor)
                 else { continue }
                 try FS.checkPrivate(FS.status(directory), directory: true, device: opened.st_dev)

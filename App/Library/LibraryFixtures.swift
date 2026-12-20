@@ -26,7 +26,8 @@
 
         /// What users get in this build: Home, Calendar, Meetings and Dictations (Ask needs a library, which fixtures
         /// have not).
-        static let shipping = LibraryOwnerViews.liveRegistry
+        static let shipping = LibrarySectionRegistry(
+            shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
 
         static let folders = [
             LibraryFolder(id: "folder-work", parentID: nil, name: "Work", noteCount: 4),
@@ -88,7 +89,7 @@
             trashed("trash-4", "Untitled", day: -25, hour: 14, minute: 0),
             trashed("trash-meeting-1", "Vendor call", day: -2, hour: 11, minute: 10, kind: .meeting),
             trashed("trash-meeting-2", "Meeting", day: -12, hour: 15, minute: 45, kind: .meeting),
-            trashed("trash-word-1", "Siobhan", day: -4, hour: 10, minute: 15, kind: .word),
+            trashed("trash-word-1", "kubectl", day: -4, hour: 10, minute: 15, kind: .word),
             trashed("trash-spelling-1", "Chevonne", day: -4, hour: 10, minute: 16, kind: .spelling),
             trashed("trash-snippet-1", "my address", day: -6, hour: 8, minute: 30, kind: .snippet),
         ]
@@ -103,7 +104,10 @@
             var state = LibraryWindowState(
                 registry: registry, snapshot: snapshot,
                 trash: registry.keepsTrash
-                    ? trash.filter { registry.visibleKinds.contains($0.kind) || $0.kind.isTrashOnly } : [],
+                    ? trash.filter {
+                        if let kind = $0.kind { return registry.visibleKinds.contains(kind) || kind.isTrashOnly }
+                        return registry.shipped.contains(.people)
+                    } : [],
                 destination: destination, modes: [destination.section: mode],
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,
@@ -140,6 +144,61 @@
             _ destination: LibraryDestination = .section(.home), mode: LibraryViewMode = .timeline
         ) -> LibraryWindowState {
             state(registry: shipping, destination: destination, mode: mode)
+        }
+
+        /// Never open this store. The locked form has no pending key and Sources has no folder capability.
+        private static func vaultStore() -> LocalStore {
+            LocalStore(
+                root: FileManager.default.temporaryDirectory.appending(path: "halo-snapshot-\(UUID().uuidString)"),
+                keys: MemoryKeyStore())
+        }
+
+        /// `graphSources` adds the Calendar History and Contacts rows, as the app shows them.
+        @MainActor static func vaultSources(
+            _ phase: VaultImportCoordinator.Phase, graphSources: Bool = false
+        ) -> NSWindow {
+            var state = state(registry: shipping, destination: .section(.sources))
+            state.ownedSections.insert(.sources)
+            let store = vaultStore()
+            let coordinator = VaultImportCoordinator.snapshot(phase, store: store)
+            var connected: VaultGraphSources?
+            if graphSources {
+                let sources = VaultGraphSources(
+                    store: store,
+                    calendar: CalendarService(store: CalendarStore(backend: CalendarFixtureBackend(events: []))),
+                    contacts: .init(access: { .full }, request: {}, enumerate: { _ in }), gate: NotesWorkGate(),
+                    verifyRecovery: { false }, civilCalendar: { LibraryFixtures.calendar },
+                    notifications: NotificationCenter())
+                sources.showSnapshot()
+                connected = sources
+            }
+            return window(state) { [connected] ref in
+                guard ref == .section(.sources) else { return nil }
+                return AnyView(
+                    VaultSourcesView(
+                        coordinator: coordinator, pick: {}, appleNotesHelp: {}, verifyRecovery: { false },
+                        forget: { _ in }, graphSources: connected))
+            }
+        }
+
+        @MainActor static func openLockedVault(in parent: NSWindow) async throws -> @MainActor () -> Void {
+            let recovery = VaultRecovery(store: vaultStore())
+            let presentation = Task { await recovery.verify(in: parent, locked: true) }
+            do {
+                for _ in 0..<100 where parent.attachedSheet == nil {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard let sheet = parent.attachedSheet, recovery.status == .locked else {
+                    throw WindowSnapshot.SnapshotError.missingWindow
+                }
+                return {
+                    presentation.cancel()
+                    if sheet.sheetParent === parent { parent.endSheet(sheet, returnCode: .cancel) }
+                }
+            } catch {
+                presentation.cancel()
+                throw error
+            }
         }
 
         /// The shipping build with a library that loaded with no items.
@@ -218,6 +277,36 @@
             return state
         }
 
+        /// Dictations in Trash (add-trash-everywhere): one with words, one trashed before it was transcribed whose own
+        /// Keep dictations window ends in 3 days, sooner than the purge.
+        static let trashedDictations: [LibraryTrashItem] = {
+            let worded = local(day: -2, hour: 10, minute: 15)
+            let untitled = local(day: -6, hour: 17, minute: 45)
+            return [
+                LibraryTrashItem(
+                    id: "dictation-trash-1", title: "Call the bank about the card before Monday", trashedAt: worded,
+                    eraseAt: worded.addingTimeInterval(30 * 86_400), kind: .dictation),
+                LibraryTrashItem(
+                    id: "dictation-trash-2", title: "", trashedAt: untitled,
+                    eraseAt: now.addingTimeInterval(3 * 86_400), kind: .dictation),
+            ]
+        }()
+
+        /// Trash with notes and dictations, one dictation selected.
+        @MainActor static var trashMixed: LibraryWindowState {
+            var state = Self.state(destination: .section(.trash))
+            state.trash = trash + trashedDictations
+            state.selection = ["dictation:dictation-trash-1"]
+            return state
+        }
+
+        /// The shipping build's Trash: dictations only, its sidebar row shown because it holds them.
+        @MainActor static var trashDictations: LibraryWindowState {
+            var state = shipped(.section(.trash))
+            state.trash = trashedDictations
+            return state
+        }
+
         @MainActor static var emptyTrash: LibraryWindowState {
             var state = Self.state(destination: .section(.trash))
             state.trash = []
@@ -251,6 +340,27 @@
             return searchState(state, text: text, range: range, hits: hits, total: hits.count)
         }
 
+        /// Word results, or none, with the items that mean something close under them (add-context-retrieval D11).
+        @MainActor static func searchSimilar(_ text: String) -> LibraryWindowState {
+            var state = searching(text, mode: .list)
+            state.search?.addSimilar(
+                [
+                    SearchHitValue(
+                        id: "similar-note", kind: .note, title: "Lisbon plans",
+                        createdAt: now.addingTimeInterval(-900_000),
+                        excerpt:
+                            "Renew the travel documents before the flights are booked, the office takes three weeks."),
+                    SearchHitValue(
+                        id: "similar-meeting", kind: .meeting, title: "Trip check-in",
+                        createdAt: now.addingTimeInterval(-400_000),
+                        excerpt: "Jon still needs an appointment at the consulate."),
+                    SearchHitValue(
+                        id: "similar-dictation", kind: .dictation, title: "Ask Jon to ring the embassy on Monday.",
+                        createdAt: now.addingTimeInterval(-200_000), excerpt: nil),
+                ], calendar: calendar)
+            return state
+        }
+
         /// The store's 200-hit cap in grouped results: "Showing 200 of 1,204".
         @MainActor static var searchCapped: LibraryWindowState {
             let hits = (0..<200).map { index in
@@ -261,6 +371,35 @@
                     excerpt: marked(seed.text, "the"))
             }
             return searchState(shipped(mode: .list), text: "the", range: nil, hits: hits, total: 1_204)
+        }
+
+        /// Forty-word excerpts at the narrowest window: the match in the middle, as `snippet()` centers it, and in a
+        /// meeting's or note's second line.
+        @MainActor static var searchNarrow: NSWindow {
+            let words = """
+                Before we close the quarter I want the numbers in one place, so start with the renewals, then the two \
+                new accounts, then pricing for the larger teams, and finish with what Jon needs from finance before \
+                the board sees any of it on Thursday afternoon.
+                """
+            let hits: [(ItemKind, String)] = [(.note, "Quarter close"), (.dictation, preview(dictationSeeds[0]))]
+            let groups = hits.map { kind, title in
+                SearchGroupValue(
+                    kind: kind,
+                    hits: [
+                        SearchHitValue(
+                            id: "narrow", kind: kind, title: title, createdAt: dictationSeeds[0].at,
+                            excerpt: marked(words, "pricing"))
+                    ], total: 1)
+            }
+            var state = shipped(mode: .list)
+            state.lens.query = "pricing"
+            state.search = SearchResultsState(
+                query: "pricing", groups: groups, problems: [], section: state.section, registry: state.registry,
+                kinds: state.currentKinds, range: nil, calendar: calendar, now: now)
+            let window = window(state)
+            window.setContentSize(
+                NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
+            return window
         }
 
         @MainActor private static func searchState(
@@ -279,7 +418,7 @@
             return state
         }
 
-        /// What the store's `snippet()` returns: about 12 words around the first whole-word, case-insensitive
+        /// What the store's `snippet()` returns: about 40 words around the first whole-word, case-insensitive
         /// `word`, the match between the excerpt markers and an ellipsis where the text goes on.
         private static func marked(_ text: String, _ word: String) -> String {
             guard let found = wordRange(word, in: text) else { return text }
@@ -288,8 +427,8 @@
                 + String(Excerpt.matchEnd) + String(text[found.upperBound...])
             let words = marked.split(whereSeparator: \.isWhitespace)
             let hit = words.firstIndex { $0.contains(Excerpt.matchStart) } ?? 0
-            let start = max(0, min(hit - 4, words.count - 12))
-            let end = min(words.count, start + 12)
+            let start = max(0, min(hit - 20, words.count - 40))
+            let end = min(words.count, start + 40)
             return (start > 0 ? "…" : "") + words[start..<end].joined(separator: " ") + (end < words.count ? "…" : "")
         }
 
@@ -314,6 +453,13 @@
         /// three hours between two of today's, and four last week. Already seen, so nothing draws in.
         @MainActor static var railNow: LibraryWindowState {
             railState(shipped(), dictations: railSeeds)
+        }
+
+        /// `railNow` with Home's offer to teach Halo the person's words (add-word-calibration D15).
+        @MainActor static var railTeachOffer: LibraryWindowState {
+            var state = railNow
+            state.offersWordCalibration = true
+            return state
         }
 
         /// `railNow` with Wednesday's 11:04 row at the top, so Wednesday's header has scrolled away and is pinned.
@@ -543,6 +689,14 @@
         /// Renaming `project/halo/launch` to a path another tag has.
         @MainActor static var renameTagErrorSheet: NSWindow {
             panel(RenameTagSheet(tags: tags, id: "tag-launch", initial: "review") { _ in }, title: "Rename Tag")
+        }
+
+        /// Delete Immediately from the library collection uses the same sheet as the Dictations owner.
+        @MainActor static var deletingImmediately: LibraryWindowState {
+            var state = Self.state(mode: .list)
+            state.selection = ["dictation:dictation-1"]
+            state.alert = .deleteImmediately(rowIDs: state.selectedDeletableRowIDs)
+            return state
         }
 
         /// Trash asking before Empty Trash, in the window's own destructive confirmation.

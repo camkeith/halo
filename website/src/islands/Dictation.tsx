@@ -1,18 +1,16 @@
-// Dictation island (add-website D12): Hold, Let go, Lands. From 1024 by 700 with motion the plate
-// is sticky beside the three step blocks and an observer on the blocks plays each step; below
-// that it plays the three steps as one chained timeline on entry. The end frame of each step is
-// CSS on [data-step]; the server renders step 3. The spoken words appear only in the Said lane,
-// outside the window, and the text lands in one piece after release (K2).
-import { useEffect, useRef } from 'react';
+// Dictation island (add-website D12): Hold, Let go, Lands, played as one chained
+// timeline on entry. The end frame of each step is CSS on [data-step]; the server renders step 3. The spoken words appear only in the Said lane,
+// outside the window, and stay there with the cut words struck through; the text lands in the window
+// in one piece after release (K2). The sentence is one the shipped cleanup handles this way.
 import { useDemo } from './lib/useDemo';
-import { Glyph, Hallmark, Keycap, latencyOf } from './lib/marks';
+import { DELAY, Glyph, Hallmark, Keycap } from './lib/marks';
 import { LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
 import { Split } from './lib/Split';
 import { STEP_LEVEL, level, levelPoints } from './lib/meter';
-import { fadeIn, fadeOut, reveal, rise, stamp, wipeIn, wipeOut, type Point, type Timeline } from './lib/timeline';
+import { fadeIn, fadeOut, reveal, rise, stamp, wipeIn, type Point, type Timeline } from './lib/timeline';
 
 const SPEECH = 170; // ms per spoken word (D10)
-const SCENE = '(min-width: 1024px) and (min-height: 700px) and (prefers-reduced-motion: no-preference)';
+const CLEAN = 'Let’s move the pricing review to Friday and send the deck tonight.';
 
 function hold(t: Timeline) {
   const m = t.m;
@@ -34,7 +32,7 @@ function hold(t: Timeline) {
 function letGo(t: Timeline) {
   const m = t.m;
   // Push-to-talk: nothing is typed until release (design.md D12, K2)
-  const latency = latencyOf(t.root);
+  const latency = DELAY;
   t.track('.keycap-down', 'opacity', fadeOut(0, m.quick));
   t.track('.keycap-label', 'transform', [
     [0, 'translateY(1px)'],
@@ -90,20 +88,15 @@ function letGo(t: Timeline) {
     [ready + m.land, 'translateY(2px)'],
   ]);
   stamp(t, '.msg-window .hallmark', latency + 100);
-  // The cleanup, explained on the Said lane: hairlines strike the fillers and the false start,
-  // the struck words clip away, and the lane crossfades to the cleaned sentence.
-  const strikes = t.els('.said-raw .strike');
-  strikes.forEach((el, i) => t.track(el, 'clipPath', wipeIn(720 + i * 60, m.drawOn)));
-  const cut = 720 + strikes.length * 60 + m.drawOn;
-  t.track('.said-raw .cut', 'clipPath', wipeOut(cut, m.quick));
-  t.track('.said-raw', 'opacity', fadeOut(cut + m.quick + 60, m.land));
-  t.track('.said-clean', 'opacity', fadeIn(cut + m.quick + 60, m.land));
+  // The cleanup, explained on the Said lane: hairlines strike the fillers and the corrected day, and
+  // stay, so what was said and what was typed can be compared.
+  t.els('.said-raw .strike').forEach((el, i) => t.track(el, 'clipPath', wipeIn(720 + i * 60, m.drawOn)));
 }
 
 function lands(t: Timeline) {
   const m = t.m;
   t.track('.msg-window', 'opacity', fadeOut(0, m.fade, 'linear'));
-  t.track('.said-clean', 'opacity', fadeOut(120, m.fade, 'linear'));
+  t.track('.said-raw', 'opacity', fadeOut(120, m.fade, 'linear'));
   t.track('.said-list', 'opacity', fadeIn(120, m.fade, 'linear'));
   t.els('.tile').forEach((tile, i) => {
     const at = 120 + i * 90;
@@ -127,54 +120,13 @@ function lands(t: Timeline) {
 const STEPS = [hold, letGo, lands];
 
 export default function Dictation() {
-  const scene = useRef<MediaQueryList | null>(null);
   const demo = useDemo({
     name: 'dictation',
-    // The scroll-driven scene does not loop (useDemo skips loop while driven). The chained
-    // play below that width restarts from Hold.
     loop: true,
     steps: 3,
+    first: 2, // the sentence is said, and the key is about to go up
     build: (t, step) => STEPS[step - 1](t),
-    driven: () => (scene.current ??= window.matchMedia(SCENE)).matches,
   });
-
-  // The sticky scene (D12): an observer on the step blocks picks the active step. Entering a later
-  // step finishes the earlier ones and plays it; going back shows that step's end frame through
-  // the 120 ms opacity transitions of the changed elements; nothing plays in reverse.
-  useEffect(() => {
-    const root = demo.scope.current;
-    const section = root?.closest<HTMLElement>('.dict-scene');
-    if (!root || !section || !demo.hydrated || !demo.motion() || !window.matchMedia(SCENE).matches) return;
-    section.classList.add('is-scene');
-    const blocks = Array.from(section.querySelectorAll<HTMLElement>('.step'));
-    const marker = section.querySelector<HTMLElement>('.rail-marker');
-    const plate = root.closest<HTMLElement>('.plate');
-    const r = plate?.getBoundingClientRect();
-    let landed = Boolean(r && r.bottom > 0 && r.top < window.innerHeight);
-    let current = landed ? 3 : 0;
-    if (!landed) demo.show(0);
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (!e.isIntersecting) continue;
-          const n = blocks.indexOf(e.target as HTMLElement) + 1;
-          blocks.forEach((b, i) => b.classList.toggle('is-active', i === n - 1));
-          if (marker) marker.style.transform = `translateY(${(e.target as HTMLElement).offsetTop}px)`;
-          if (landed) demo.show(n);
-          else if (n > current) demo.playStep(n);
-          else if (n < current) demo.show(n);
-          landed = false;
-          current = n;
-        }
-      },
-      { rootMargin: '-45% 0px -45% 0px' },
-    );
-    blocks.forEach((b) => io.observe(b));
-    return () => {
-      io.disconnect();
-      section.classList.remove('is-scene');
-    };
-  }, [demo.hydrated]);
 
   return (
     <div ref={demo.scope} className="demo dict-demo" data-demo="dictation" data-step="3">
@@ -187,13 +139,9 @@ export default function Dictation() {
               <Split text="um" by="word" />
               <i className="strike" />
             </span>{' '}
+            <Split text="let’s move the pricing review to" by="word" />{' '}
             <span className="cut">
-              <Split text="so" by="word" />
-              <i className="strike" />
-            </span>{' '}
-            <Split text="let's move the pricing review to" by="word" />{' '}
-            <span className="cut">
-              <Split text="Thursday no scratch that" by="word" />
+              <Split text="Thursday no wait" by="word" />
               <i className="strike" />
             </span>{' '}
             <Split text="Friday and" by="word" />{' '}
@@ -203,8 +151,7 @@ export default function Dictation() {
             </span>{' '}
             <Split text="send the deck tonight" by="word" />
           </span>
-          <span className="said-clean">Let's move the pricing review to Friday and send the deck tonight.</span>
-          <span className="said-list">agenda for friday one pricing two launch dates</span>
+          <span className="said-list">Agenda for Friday: one, pricing, two, launch dates, three, press list.</span>
         </p>
       </div>
       <div className="dict-area" aria-hidden="true">
@@ -213,11 +160,11 @@ export default function Dictation() {
           <div className="window-body">
             <p className="composer">
               <span className="caret c0" />
-              <span className="typed">Let's move the pricing review to Friday and send the deck tonight.</span>
+              <span className="typed">{CLEAN}</span>
               <span className="caret c1" />
             </p>
             <p className="hallmark-slot">
-              <Hallmark text="on this Mac · Parakeet · 0.38 s · 09:02" latency={380} />
+              <Hallmark text="on this Mac · Parakeet · 09:02" />
             </p>
           </div>
         </div>
@@ -228,8 +175,9 @@ export default function Dictation() {
               <span className="caret c0" />
               <p className="t-text">Agenda for Friday:</p>
               <p className="t-text">1. Pricing</p>
+              <p className="t-text">2. Launch dates</p>
               <p className="t-text">
-                2. Launch dates
+                3. Press list
                 <span className="caret c1" />
               </p>
             </div>

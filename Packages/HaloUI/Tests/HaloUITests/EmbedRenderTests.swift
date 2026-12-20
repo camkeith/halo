@@ -99,6 +99,33 @@ import Testing
         #expect(plan.text.contains("Week."))
     }
 
+    @Test func reviewedEmbedsUseTheirExactOccurrenceAndNeverFallBack() async throws {
+        let text = "![[Repeated]]\n\n![[Repeated]]\n\n![[photo.png]]\n"
+        let first = (text as NSString).range(of: "![[Repeated]]")
+        let exact = EmbeddedNote(
+            title: "Exact note", text: "Approved target.", document: HaloMarkdown.parse("Approved target."))
+        let wrong = EmbeddedNote(
+            title: "Incorrect fallback", text: "Fallback body.", document: HaloMarkdown.parse("Fallback body."))
+        let png = Self.png()
+        let embeds = EmbedSource(
+            attachmentData: { _ in nil }, note: { _ in wrong },
+            reviewed: { link in
+                if link.range == first { return .note(exact) }
+                if link.target == "photo.png" {
+                    return .attachment(name: "Reviewed.png", contentType: "image/png", bytes: png)
+                }
+                return .unavailable
+            })
+        let input = await ReadingSource(text: text).resolvingEmbeds(using: embeds)
+        let plan = ReadingRenderer.plan(input)
+        #expect(plan.text.contains("Exact note"))
+        #expect(plan.text.contains("Approved target."))
+        #expect(plan.text.contains("Repeated"))
+        #expect(!plan.text.contains("Fallback body."))
+        #expect(plan.attachments.map(\.kind).contains(.image(name: "Reviewed.png")))
+        #expect(plan.files["Reviewed.png"] == png)
+    }
+
     @Test func pdfLink() async throws {
         // A one-page PDF with a file: link and an https link.
         let page = try #require(PDFPage(image: NSImage(data: Self.png())!))

@@ -81,6 +81,54 @@ struct PersonalizationRecallTests {
         print("PersonalizationRecallTests: \(hypotheses.count) clips written")
     }
 
+    /// One speaker's dictionary in one clip with the spellings learned from that speaker's other clips
+    /// (add-word-calibration D16), written by `PersonalizationCalibrationTests.learn`.
+    struct Calibrated: Decodable {
+        let id: Int
+        let speaker: Int
+        let keywords: [String]
+        let spellings: [String: [String]]
+    }
+
+    struct CalibratedHypothesis: Encodable {
+        let id: Int
+        let speaker: Int
+        let ctcCbw1: String
+    }
+
+    static let calibrated = root.appending(path: "build/eval/calibration-spellings.json")
+    static let calibratedOutput = root.appending(path: "build/eval/calibration-hypotheses.json")
+
+    /// The same pass with the learned spellings in the boost vocabulary, as a dictation would send them.
+    @Test(
+        .enabled(
+            "no learned spellings: run PersonalizationCalibrationTests learn first",
+            { FileManager.default.fileExists(atPath: Self.calibrated.path) }),
+        .enabled("Parakeet CTC 110M is not installed", { Self.ctcInstalled }))
+    func calibratedHypotheses() async throws {
+        let items = try JSONDecoder().decode([Calibrated].self, from: Data(contentsOf: Self.calibrated))
+        let preparation = await RealModelTests.prepareTimed(HaloCore.ModelRegistry.parakeetUltra, .ultra)
+        let runner = try RealModelTests.runner(preparation, .ultra)
+        try ModelVerifier.verify(HaloCore.ModelRegistry.parakeetCtc110m, in: Self.ctcDirectory)
+        let model = try await CtcBoostBackend().load(from: Self.ctcDirectory)
+        var hypotheses: [CalibratedHypothesis] = []
+        for item in items {
+            let samples = try Self.samples(Self.data.appending(path: "\(item.id).wav"))
+            let pass = try await runner.transcribe(samples, language: .en)
+            let glossary = Glossary(
+                entries: item.keywords.map { name in
+                    GlossaryEntry(
+                        canonical: name,
+                        aliases: (item.spellings[name] ?? []).map { GlossaryAlias(text: $0, source: .learned) })
+                })
+            let terms = BoostVocabulary.make(glossary: glossary, language: .en)
+            let (text, _) = try await Self.rescore(pass, samples, terms, model, Self.halo)
+            hypotheses.append(CalibratedHypothesis(id: item.id, speaker: item.speaker, ctcCbw1: text))
+        }
+        try JSONEncoder().encode(hypotheses).write(to: Self.calibratedOutput, options: .atomic)
+        #expect(hypotheses.count == items.count)
+    }
+
     /// The live batch path's rescoring (`DictationSession`): the boosted text, or the pass's when nothing changed;
     /// with the session's build time.
     static func rescore(

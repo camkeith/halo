@@ -48,6 +48,26 @@ enum Folders {
             fields: [field(id, "name", nil, name), field(id, "parent", nil, parentID)], createdAt: createdAt)
     }
 
+    static func resolveImportPath(_ db: Database, components: [String], createdAt: String) throws -> String? {
+        var parent: String?
+        for component in components {
+            let name = try validName(component)
+            func existing() throws -> String? {
+                try String.fetchOne(
+                    db, sql: "SELECT id FROM folder WHERE parent_id IS ? AND name_key = ?",
+                    arguments: [parent, key(name)])
+            }
+            if let id = try existing() {
+                parent = id
+            } else {
+                _ = try create(db, name: name, parentID: parent, createdAt: createdAt)
+                guard let id = try existing() else { throw StoreError.invalidFolder }
+                parent = id
+            }
+        }
+        return parent
+    }
+
     static func rename(_ db: Database, id: String, name: String, createdAt: String) throws -> String {
         let name = try validName(name)
         let parentID = try parent(db, of: id)

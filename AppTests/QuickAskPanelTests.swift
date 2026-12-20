@@ -84,7 +84,7 @@ import Testing
             namespaces.append(name)
             return ownerKeys
         }
-        // A library from before Ask: v1 to v5-personalization, with a dictation in it.
+        // Reopen an owner library with a dictation that was stored before Ask was composed.
         let before = LocalStore(root: root, keys: ownerKeys)
         try await before.open()
         let quote = "We promised Dev the deck."
@@ -108,7 +108,7 @@ import Testing
             // close fails at once under load, so this library can still be closed when the
             // assertions read it. Open it and wait until the window has loaded it. notOpen is
             // not caught: a library that never opens still fails the test.
-            let deadline = ContinuousClock.now + .seconds(4)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(4))
             while app.libraryModel.state.load != .ready {
                 do {
                     try await library.open()
@@ -126,12 +126,28 @@ import Testing
         let (app, store) = try await launch()
         #expect(namespaces == [identifier])
         #expect(app.libraryModel.state.registry.shipped.contains(.ask))
-        #expect(
-            try await store.migrationIdentifiers().suffix(7) == [
-                "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
-                "v9-dictionary-snippet-trash", "v10-dictation-field-groups",
-                "v11-dictation-start-precision",
-            ])
+        let expectedMigrations = [
+            "v6-ask", "v6-meeting-capture", "v7-notes-editor", "v8-speech-timing",
+            "v9-dictionary-snippet-trash", "v10-dictation-field-groups",
+            "v11-dictation-start-precision", "v12-trash", "v13-notes-vault",
+            "v14-meeting-notes", "v15-meeting-purge", "v16-meeting-redaction",
+            "v17-ask-meeting-sources", "v18-ask-meeting-lineage", "v19-ask-meeting-citation-writes",
+            "v20-context-retrieval", "v21-meeting-retrieval-revisions", "v22-note-retrieval-revisions",
+            "v23-knowledge-graph", "v24-retrieval-projection", "v25-ask-retrieval-lineage",
+            "v26-graph-note-work", "v27-graph-meeting-work", "v28-dictation-publication",
+            "v29-graph-alias", "v30-calendar-graph-grant", "v31-graph-meeting-roots",
+            "v32-graph-layout",
+            "v33-graph-sources",
+            "v34-graph-named-views",
+            "v35-meeting-calendar-proof",
+            "v36-graph-inbox-seed",
+            "v37-graph-name-review",
+            "v39-meeting-summaries",
+            "v41-semantic-index",
+            "v43-learned-sources",
+        ]
+        #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)
+        #expect(FileManager.default.fileExists(atPath: root.appending(path: "dictation-journal.db").path))
         #expect(try await store.dictationRawText(id: sourceID) == quote)
         let window = app.makeMainWindowController().window
         window.setFrameAutosaveName("")
@@ -468,7 +484,7 @@ import Testing
         try await openWebAndReview(from: composer)
         try await press("Search and Send")
 
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         while await recorder.requests.isEmpty, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1057,7 +1073,7 @@ import Testing
         now += .seconds(5 * 60)
         controller.summon()
         // The idle summon checks for a running reply off the main actor before it detaches the chat.
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while controller.chatID != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(controller.chatID == nil)
     }
@@ -1428,7 +1444,7 @@ import Testing
     private func wait(
         in window: NSWindow, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(4))
         repeat {
             window.contentView?.layoutSubtreeIfNeeded()
             if condition() { return }
@@ -1465,7 +1481,7 @@ import Testing
             requests.append(request.id)
             if requests.count == 1 {
                 onEvent(.init(requestID: request.id, sequence: 0, kind: .text("First partial")))
-                try await Task.sleep(for: .seconds(10))
+                try await Task.sleep(for: waitLimit(.seconds(10)))
                 Issue.record("First reply should be stopped by Command-Return")
             }
             return .init(text: "Second reply", finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))

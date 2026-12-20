@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 
 /// Every notice Halo shows, one factory per row of report 17 §5.2 plus D16's additions (D13, T1, C2).
 ///
@@ -68,6 +69,19 @@ public enum NoticeCatalog {
         case keptLaterChange(Revert)
         case dictationDeleteRefused(session: UUID?)
         case dictationCleanupIncomplete
+        /// Forget on a person or company erased nothing.
+        case forgetRefused
+        /// The record is gone, but the library file could not be cleaned after it.
+        case forgetIncomplete
+        /// An erase that stopped partway, after something was erased for good.
+        case erasureIncomplete(Erasure)
+
+        public enum Erasure: String, Sendable {
+            case item = "The item was erased. Halo will finish cleaning up."
+            case selection = "Some items may already be erased. Anything left was kept. Halo will finish cleaning up."
+            case trash =
+                "Some items may already be erased. Anything left is still in Trash. Halo will finish cleaning up."
+        }
     }
 
     public static func library(_ outcome: LibraryOutcome) -> HaloNotice {
@@ -104,6 +118,15 @@ public enum NoticeCatalog {
             return notice
         case .dictationCleanupIncomplete:
             copy = ("library.erasure", "Erasure incomplete", "Dictation removed. Some data could not be erased.")
+        case .forgetRefused:
+            copy = ("library.forget", "Couldn't forget this record", "Nothing was erased. Try Forget again.")
+        case .forgetIncomplete:
+            copy = ("library.forget", "Erasure incomplete", "Record removed. Some data could not be erased.")
+        case .erasureIncomplete(let erasure):
+            // The bar and the notch have room for one sentence; the toast and VoiceOver get all of it.
+            return make(
+                .operationResult, key: "library.erasure", .p1, .warning, nil, "Erasure incomplete",
+                "Halo will finish cleaning up.", nil, home: .none, fullDetail: erasure.rawValue)
         }
         return operationResult(key: copy.key, title: copy.title, detail: copy.detail)
     }
@@ -206,6 +229,17 @@ public enum NoticeCatalog {
         }
     }
 
+    /// The store edition's paste (add-macos-testflight D3). Nothing there can tell whether a text field took it. The
+    /// words were copied first, so they are still on the clipboard. `saved` is false when Dictations keeps nothing.
+    public static func pasteSent(saved: Bool) -> HaloNotice {
+        make(
+            saved ? .d2 : .d3, key: "outcome", .p1, .info, .symbol("doc.on.clipboard"), "Paste sent.",
+            saved
+                ? "Not there? Press \u{2318}V, or see Dictations."
+                : "Not there? Press \u{2318}V, or use Paste Last Transcript.",
+            nil, home: saved ? .dictations : .menuLine)
+    }
+
     /// The pasteboard rejected the payload before Halo could send the paste shortcut.
     public static func pasteboardRejected() -> HaloNotice {
         make(
@@ -215,7 +249,13 @@ public enum NoticeCatalog {
 
     /// D4: `copiedInstead(.typingOff)`.
     public static func d4() -> HaloNotice {
-        make(
+        if HaloEdition.isAppStore {
+            // Copying is how the store edition works without the paste permission, so nothing is wrong.
+            return make(
+                .d4, key: "outcome", .p1, .info, .symbol("doc.on.clipboard"), "Copied.", "Press \u{2318}V to paste.",
+                nil, home: .menuLine)
+        }
+        return make(
             .d4, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type yet.",
             "Copied. Turn on typing to insert.", openPrivacy, home: .attention)
     }

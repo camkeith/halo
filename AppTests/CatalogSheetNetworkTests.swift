@@ -72,7 +72,8 @@ final class UnusedService: LanguageModelService {
         #expect(source.count == 0)
 
         LanguageModelActions.perform(.download, ModelRegistry.qwen35_4B.id, llm: llm, resources: resources)
-        for _ in 0..<100 where source.count == 0 {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while source.count == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(source.count > 0)

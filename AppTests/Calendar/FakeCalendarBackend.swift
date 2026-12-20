@@ -61,10 +61,15 @@ final class FakeCalendarDatabase: Sendable {
 /// The test double for `EventKitBackend` (CD 7.2): posts changes, deletes or moves events under an open popover, flips
 /// authorization, returns read-only calendars, invitations, floating, all-day, multi-day and detached events, fails
 /// fetches and adds a configurable fetch delay. It counts every read and the queue each ran on.
-final class FakeCalendarBackend: CalendarBackend, Sendable {
+final class FakeCalendarBackend: CalendarGraphBackend, Sendable {
     struct Counters {
         /// `events(in:calendarIDs:)` calls, with their intervals and calendar filters.
         var fetches: [(interval: DateInterval, calendarIDs: [String]?)] = []
+        var authorizationReads = 0
+        var graphScopes: [CalendarGraphScope] = []
+        var graphIdentityReads = 0
+        var graphInvitationReads = 0
+        var afterGraphInvitation: (@Sendable () -> Void)?
         var identifierReads = 0
         var calendarReads = 0
         var attendeeReads = 0
@@ -98,7 +103,8 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
     var fetchCount: Int { counters.withLock { $0.fetches.count } }
 
     func authorizationStatus() -> CalendarAccessState {
-        database.state.withLock { $0.authorization }
+        counters.withLock { $0.authorizationReads += 1 }
+        return database.state.withLock { $0.authorization }
     }
 
     func requestFullAccess() async throws -> Bool {
@@ -139,6 +145,23 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
             }
             .sorted { $0.fields.start < $1.fields.start }
             .map { FakeEventRecord(backend: self, fields: $0.fields) }
+    }
+
+    func graphRecords(in interval: DateInterval, scope: CalendarGraphScope, check: () throws -> Void) throws
+        -> [any CalendarGraphRecord]
+    {
+        noteRead { $0.calendarReads += 1 }
+        let matches = database.state.withLock {
+            $0.calendars.filter { $0.id == scope.calendarID && $0.sourceID == scope.sourceID }
+        }
+        guard matches.count == 1 else { throw CalendarFetchFailed() }
+        try check()
+        noteRead { $0.graphScopes.append(scope) }
+        let events = database.state.withLock {
+            $0.events.filter { $0.fields.calendarID == scope.calendarID && Self.overlaps($0.fields, interval) }
+        }
+        guard events.count <= CalendarStore.graphRecordLimit else { throw CalendarGraphPageTooLarge() }
+        return events.map { FakeGraphRecord(backend: self, event: $0) }
     }
 
     func event(withIdentifier itemID: String) -> (any CalendarEventRecord)? {
@@ -225,6 +248,37 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
             remove?()
             remove = nil
         }
+    }
+}
+
+/// Deliberately lacks the general event fields, notes and participant-detail accessors.
+private final class FakeGraphRecord: CalendarGraphRecord {
+    private let backend: FakeCalendarBackend
+    private let event: FakeCalendarDatabase.Event
+
+    init(backend: FakeCalendarBackend, event: FakeCalendarDatabase.Event) {
+        self.backend = backend
+        self.event = event
+    }
+
+    func graphIdentity(in scope: CalendarGraphScope) -> CalendarEventMapper.GraphIdentity? {
+        backend.noteRead { $0.graphIdentityReads += 1 }
+        let fields = event.fields
+        return CalendarEventMapper.graphIdentity(
+            scope: scope, itemID: fields.itemID, repeating: fields.hasRecurrenceRules || fields.isDetached,
+            original: fields.occurrenceDate)
+    }
+
+    func graphInvitation(for identity: CalendarEventMapper.GraphIdentity) -> CalendarGraphInvitation? {
+        backend.noteRead { $0.graphInvitationReads += 1 }
+        let fields = event.fields
+        guard fields.status != .canceled, fields.hasAttendees, event.currentUserStatus != .declined else { return nil }
+        let invitation = CalendarEventMapper.graphInvitation(
+            identity: identity, title: fields.title, start: fields.start, end: fields.end, timeZone: fields.timeZone,
+            names: event.participants.attendees.compactMap { $0.isCurrentUser ? nil : $0.name })
+        let hook = backend.counters.withLock { $0.afterGraphInvitation }
+        hook?()
+        return invitation
     }
 }
 

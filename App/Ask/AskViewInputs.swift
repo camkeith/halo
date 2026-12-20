@@ -156,7 +156,8 @@ enum AskViewInputs {
         allowsFailedReplyRetry: Bool = false,
         branch: (@MainActor (String) -> Void)? = nil,
         addEditFiles: (@MainActor (UUID) -> Void)? = nil,
-        showCitation: ((AskSourceRecord, AskSourceInput, NSView, @escaping @MainActor () -> Bool) -> Void)? = nil
+        showCitation: ((AskSourceRecord, AskSourceInput, String?, NSView, @escaping @MainActor () -> Bool) -> Void)? =
+            nil
     ) -> [AskThreadRow] {
         let versions = transcript.thread.selectedPath()
         let counts = Dictionary(uniqueKeysWithValues: transcript.thread.turns.map { ($0.id, $0.versions.count) })
@@ -252,11 +253,11 @@ enum AskViewInputs {
                 ?? details?.evidence.map {
                     AskPassages.evidenceLine(
                         kinds: $0.kinds.compactMap(AskScope.Kind.init(rawValue:)), passages: $0.passages,
-                        items: $0.items)
+                        items: $0.items, dates: $0.dates, calendar: format.calendar, locale: format.locale)
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
-            let smallerName: String? = session.smallerModel(than: reply?.modelID)?.name
+            let smallerName: String? = session.smallerModel(than: reply?.modelID)?.displayName
             let result: AskReplyResult
             if live?.saveFailed == true {
                 result = .failed(
@@ -278,7 +279,7 @@ enum AskViewInputs {
             } else {
                 queueStatus = nil
             }
-            let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.name) is ready" }
+            let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.displayName) is ready" }
             let line = status ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
             let completed = blocks.completed
             let readable =
@@ -351,7 +352,10 @@ enum AskViewInputs {
                     },
                     citation: { number, anchor in
                         let isCurrent: @MainActor () -> Bool = {
-                            guard isShowingChat() else { return false }
+                            guard isShowingChat(),
+                                session.currentReply(
+                                    version, in: transcript.thread.id, revealing: transcript.requestedRevealID) != nil
+                            else { return false }
                             if !hasWebAnswer { return true }
                             return isShowingWeb()
                                 && session.currentWebReply(
@@ -359,7 +363,7 @@ enum AskViewInputs {
                                     revealing: transcript.requestedRevealID) != nil
                         }
                         guard isCurrent(), let index = sources.firstIndex(where: { $0.id == number }) else { return }
-                        showCitation?(shown[index], sources[index], anchor, isCurrent)
+                        showCitation?(shown[index], sources[index], reply?.id, anchor, isCurrent)
                     },
                     openWebCitation: { index in
                         guard isShowingChat(), isShowingWeb(), let web, web.citations.indices.contains(index),
@@ -393,6 +397,8 @@ enum AskViewInputs {
             modelCheckFailure(
                 modelID: reply?.modelID,
                 recovery: canOpenModels ? .openModels : nil)
+        case .failed where details?.failure == AskLogLine.FailureReason.modelCheckRunning.rawValue:
+            stillChecking(modelID: reply?.modelID, recovery: canTryAgain ? .tryAgain : nil)
         case .failed where details?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue:
             memoryFailure(
                 modelID: reply?.modelID, refusal: details?.memoryRefusal,
@@ -403,14 +409,19 @@ enum AskViewInputs {
     }
 
     static func modelCheckFailure(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
-        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "The model"
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "The model"
         return .failed("\(name) didn't load because its file check failed.", recovery: recovery)
+    }
+
+    static func stillChecking(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "the model"
+        return .failed("Halo is still checking \(name). Try again in a moment.", recovery: recovery)
     }
 
     static func memoryFailure(
         modelID: ModelSpec.ID?, refusal: AskMemoryRefusal?, recovery: AskReplyRecovery?
     ) -> AskReplyResult {
-        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "this model"
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "this model"
         var message = "Not enough free memory for \(name) right now"
         if let refusal {
             let needed = LanguageModelsViewState.gigabytes(refusal.neededBytes)
@@ -453,11 +464,14 @@ enum AskViewInputs {
         _ source: AskSourceRecord, number: Int, format: AskTimeFormat, now: Date
     ) -> AskSourceInput {
         let kind = ItemKind(rawValue: source.kind)
+        let time =
+            source.earlierVersionDate.map { "Earlier version, \(format.long($0))" }
+            ?? source.itemDate.map { format.time($0, now: now) } ?? ""
         return AskSourceInput(
             id: number, sourceID: "\(source.number):\(source.itemID)",
             title: source.excerptRemoved ? "This source was deleted." : (source.title ?? kind?.title ?? "Source"),
             symbol: kind?.section.systemImage ?? "doc.text",
-            time: source.itemDate.map { format.time($0, now: now) } ?? "",
+            time: time,
             excerpt: source.excerpt ?? "")
     }
 }

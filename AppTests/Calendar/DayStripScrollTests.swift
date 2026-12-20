@@ -38,7 +38,7 @@ import Testing
         }
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        if shift { cg.flags = .maskShift }
+        cg.flags = shift ? .maskShift : []
         return try #require(NSEvent(cgEvent: cg))
     }
 

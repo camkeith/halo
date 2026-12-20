@@ -120,54 +120,16 @@ enum LibrarySearch {
         case .chat:
             title = "ask_conversation.title"
         }
-        var clauses: [String] = []
-        var arguments: [(any DatabaseValueConvertible)?] = []
-        // A meeting matches on its title or on its spoken words (add-meeting-capture D6), so its text test is a set
-        // of meeting ids rather than one FTS table in FROM.
-        let meetings = kind == .meeting
-        if let match = plan.match {
-            if meetings {
-                let (clause, values) = meetingMatch(match)
-                clauses.append("meeting.id IN (\(clause))")
-                arguments += values
-            } else {
-                clauses.append("\(fts) MATCH ?")
-                arguments.append(match)
-            }
-        }
-        // Trashed notes and templates are not library results (add-notes-editor D16).
-        if kind == .note { clauses.append("note.trashed_at IS NULL AND note.is_template = 0") }
-        if meetings { clauses.append("meeting.trashed_at IS NULL") }
-        // A dictation still recording has no text yet (add-dictation-history D2).
-        if kind == .dictation { clauses.append("dictation.state != 'recording'") }
-        for negation in plan.negations {
-            if meetings {
-                let (clause, values) = meetingMatch(negation)
-                clauses.append("meeting.id NOT IN (\(clause))")
-                arguments += values
-                continue
-            }
-            clauses.append("\(table).rowid NOT IN (SELECT rowid FROM \(fts) WHERE \(fts) MATCH ?)")
-            arguments.append(negation)
-        }
-        for filter in plan.filters {
-            guard let (clause, values) = filterSQL(filter, kind: kind, calendar: calendar) else { continue }
-            clauses.append(clause)
-            arguments += values
-        }
-        if let range {
-            clauses.append("\(table).created_at >= ? AND \(table).created_at < ?")
-            arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
-        }
-        let ranked = plan.match != nil && !meetings
-        let from = ranked ? "FROM \(fts) JOIN \(table) ON \(table).rowid = \(fts).rowid" : "FROM \(table)"
+        let (from, clauses, arguments) = sourcePredicates(kind: kind, plan: plan, range: range, calendar: calendar)
         let wherePart = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
-        var excerpt = ranked ? "snippet(\(fts), -1, char(57344), char(57345), '…', 12)" : "NULL"
+        let meetings = kind == .meeting
+        let ranked = plan.match != nil && !meetings
+        var excerpt = ranked ? "snippet(\(fts), -1, char(57344), char(57345), '…', 40)" : "NULL"
         var excerptArguments: [(any DatabaseValueConvertible)?] = []
         if meetings, let match = plan.match, !match.contains("{title}") {
             // The first spoken match, as notes show their body's.
             excerpt = """
-                (SELECT snippet(transcript_fts, -1, char(57344), char(57345), '…', 12) FROM transcript_fts \
+                (SELECT snippet(transcript_fts, -1, char(57344), char(57345), '…', 40) FROM transcript_fts \
                 JOIN transcript_segment AS segment ON segment.rowid = transcript_fts.rowid \
                 WHERE transcript_fts MATCH ? AND segment.meeting_id = meeting.id AND \(shownSegment) \
                 ORDER BY segment.start_ms LIMIT 1)
@@ -188,6 +150,93 @@ enum LibrarySearch {
         )
     }
 
+    /// Graph constrains source membership by search without applying the Lens's evidence-time range to source rows.
+    static func graphSourceIDs(
+        kind: SearchScope, plan: SearchQuery.Plan, calendar: Calendar, after: String?, limit: Int,
+        folder: (id: String, includeDescendants: Bool)? = nil
+    ) -> Statement {
+        let source = sourcePredicates(kind: kind, plan: plan, range: nil, calendar: calendar, finalMeetingsOnly: true)
+        var clauses = source.clauses
+        var arguments = source.arguments
+        let id = "\(kind.rawValue).id"
+        if let folder {
+            if folder.includeDescendants {
+                clauses.append(
+                    """
+                    note.folder_id IN (WITH RECURSIVE descendants(id) AS (
+                        SELECT id FROM folder WHERE id = ?
+                        UNION ALL SELECT f.id FROM folder f JOIN descendants d ON f.parent_id = d.id
+                    ) SELECT id FROM descendants)
+                    """)
+            } else {
+                clauses.append("note.folder_id = ?")
+            }
+            arguments.append(folder.id)
+        }
+        if let after {
+            clauses.append("\(id) > ?")
+            arguments.append(after)
+        }
+        let wherePart = " WHERE " + clauses.joined(separator: " AND ")
+        return Statement(
+            sql: "SELECT \(id) \(source.from)\(wherePart) ORDER BY \(id) LIMIT ?",
+            arguments: StatementArguments(arguments + [limit]))
+    }
+
+    private static func sourcePredicates(
+        kind: SearchScope, plan: SearchQuery.Plan, range: DateInterval?, calendar: Calendar,
+        finalMeetingsOnly: Bool = false
+    ) -> (from: String, clauses: [String], arguments: [(any DatabaseValueConvertible)?]) {
+        let table = kind.rawValue
+        let fts = "\(table)_fts"
+        var clauses: [String] = []
+        var arguments: [(any DatabaseValueConvertible)?] = []
+        // A meeting matches on its title or on its spoken words (add-meeting-capture D6), so its text test is a set
+        // of meeting ids rather than one FTS table in FROM.
+        let meetings = kind == .meeting
+        if let match = plan.match {
+            if meetings {
+                let (clause, values) = meetingMatch(match, finalOnly: finalMeetingsOnly)
+                clauses.append("meeting.id IN (\(clause))")
+                arguments += values
+            } else {
+                clauses.append("\(fts) MATCH ?")
+                arguments.append(match)
+            }
+        }
+        // Trashed notes and templates are not library results (add-notes-editor D16).
+        if kind == .note { clauses.append("note.trashed_at IS NULL AND note.is_template = 0") }
+        if meetings {
+            clauses.append("meeting.trashed_at IS NULL")
+            if finalMeetingsOnly { clauses.append("meeting.state = 'done'") }
+        }
+        // A dictation still recording has no text yet (add-dictation-history D2).
+        // A trashed dictation is not found until it is put back (add-trash-everywhere D3).
+        if kind == .dictation { clauses.append("dictation.state != 'recording' AND dictation.trashed_at IS NULL") }
+        for negation in plan.negations {
+            if meetings {
+                let (clause, values) = meetingMatch(negation, finalOnly: finalMeetingsOnly)
+                clauses.append("meeting.id NOT IN (\(clause))")
+                arguments += values
+                continue
+            }
+            clauses.append("\(table).rowid NOT IN (SELECT rowid FROM \(fts) WHERE \(fts) MATCH ?)")
+            arguments.append(negation)
+        }
+        for filter in plan.filters {
+            guard let (clause, values) = filterSQL(filter, kind: kind, calendar: calendar) else { continue }
+            clauses.append(clause)
+            arguments += values
+        }
+        if let range {
+            clauses.append("\(table).created_at >= ? AND \(table).created_at < ?")
+            arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
+        }
+        let ranked = plan.match != nil && !meetings
+        let from = ranked ? "FROM \(fts) JOIN \(table) ON \(table).rowid = \(fts).rowid" : "FROM \(table)"
+        return (from, clauses, arguments)
+    }
+
     /// A segment search reads: the final pass, or live captions while that track has no final pass.
     private static let shownSegment = """
         (segment.pass = 'final' OR NOT EXISTS (SELECT 1 FROM transcript_segment AS final \
@@ -196,15 +245,16 @@ enum LibrarySearch {
 
     /// The ids of meetings whose title or spoken words match `fts`. A title-only query (`title:`) cannot name the
     /// transcript's column, so it searches titles alone.
-    private static func meetingMatch(_ fts: String) -> (String, [(any DatabaseValueConvertible)?]) {
+    private static func meetingMatch(_ fts: String, finalOnly: Bool) -> (String, [(any DatabaseValueConvertible)?]) {
         let titles =
             "SELECT meeting.id FROM meeting_fts JOIN meeting ON meeting.rowid = meeting_fts.rowid "
             + "WHERE meeting_fts MATCH ?"
         guard !fts.contains("{title}") else { return (titles, [fts]) }
+        let segmentPredicate = finalOnly ? "segment.pass = 'final'" : shownSegment
         let spoken = """
             SELECT segment.meeting_id FROM transcript_fts \
             JOIN transcript_segment AS segment ON segment.rowid = transcript_fts.rowid \
-            WHERE transcript_fts MATCH ? AND \(shownSegment)
+            WHERE transcript_fts MATCH ? AND \(segmentPredicate)
             """
         return ("\(titles) UNION \(spoken)", [fts, fts])
     }
@@ -300,7 +350,7 @@ enum LibrarySearch {
         // MATERIALIZED keeps bm25() and snippet() inside the full-text query: a flattened subquery cannot call them.
         let with = """
             WITH matched AS MATERIALIZED (SELECT rowid, bm25(ask_fts) AS score, \
-            snippet(ask_fts, -1, char(57344), char(57345), '…', 12) AS excerpt \
+            snippet(ask_fts, -1, char(57344), char(57345), '…', 40) AS excerpt \
             FROM ask_fts WHERE ask_fts MATCH ?)
             """
         let from = """

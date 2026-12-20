@@ -1,10 +1,10 @@
 import AppKit
 import HaloCore
-import HaloData
 import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 @testable import HaloModels
 
 @Suite struct AskRunnerTests {
@@ -35,6 +35,246 @@ import Testing
         let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
         #expect(details?.evidence?.passages == 1)
         #expect(details?.sources.map(\.itemID) == [item])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func deletingMeetingInputRetiresALivePreviewAndItsLateEvents() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let meeting = try await store.insertMeeting(title: "Planning", createdAt: date)
+        try await store.replaceSegments(
+            meetingID: meeting, track: .me,
+            with: [.init(startMs: 0, endMs: 5_000, text: "We decided the pricing stays at ten dollars.")],
+            engine: "test", ms: 1)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "What did we decide about pricing?",
+            sentAt: date, lookIn: .init(shipped: [.meetings]), attachments: [])
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        let service = Service(hold: true, finalText: "Late terminal text", withholdCancellation: true)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+        let streamed = try await eventually { await runner.preview(in: chat)?.text == "The deck [1], not [9]." }
+        if !streamed { await service.completeAll() }
+        try #require(streamed)
+        let request = try #require(await service.requests.first)
+        #expect(request.messages.last?.content.contains("pricing stays at ten dollars") == true)
+
+        try await store.deleteMeetingNow(id: meeting)
+        let cancelled = try await eventually { await service.cancellations == [request.id] }
+        await service.emitLateText()
+        let settledBeforeServiceReturned = try await eventually { await !runner.hasPendingReply(in: chat) }
+        await service.completeAll()
+        await runner.waitForReply(in: chat)
+
+        #expect(cancelled && settledBeforeServiceReturned)
+        #expect(await runner.preview(in: chat) == nil)
+        let after = try #require(try await store.conversation(id: chat)?.version(id: version.id))
+        #expect(after.text == version.text && after.reply?.state == .stopped && after.reply?.text == "")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func indexedAskUsesSectionTimeAndClearsTheLiveAnswerAfterPurge() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: date).addingTimeInterval(12 * 3_600)
+        let yesterday = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        let earlier = try #require(calendar.date(byAdding: .day, value: -3, to: today))
+        let note = try await store.createNote(title: "Plan", body: "# Setup\nBaseline", at: earlier)
+        try await store.commitNote(
+            id: note, title: "Plan", body: "# Setup\nBaseline\n\n# Change\nJuniper launched.",
+            author: .owner, at: yesterday)
+        let outside = try await store.createNote(title: "Other", body: "Baseline", at: yesterday)
+        try await store.commitNote(
+            id: outside, title: "Other", body: "Juniper futurequarry.", author: .owner, at: today)
+        try await indexNotes(for: store)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Juniper yesterday", sentAt: today,
+            lookIn: .init(shipped: [.notes]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: today)
+        let service = Service(hold: true, finalText: "Late text", withholdCancellation: true)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+        let started = try await eventually { await runner.preview(in: chat)?.text == "The deck [1], not [9]." }
+        if !started { await service.completeAll() }
+        try #require(started)
+        let request = try #require(await service.requests.first)
+        #expect(request.messages.last?.content.contains("Juniper launched.") == true)
+        #expect(request.messages.last?.content.contains("futurequarry") == false)
+        let replyID = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply?.id)
+        #expect(try await store.askRetrievalCitation(replyID: replyID, number: 1)?.source.itemID == note)
+
+        try await store.deleteNoteNow(id: note)
+        let cancelled = try await eventually { await service.cancellations == [request.id] }
+        await service.emitLateText()
+        await service.completeAll()
+        await runner.waitForReply(in: chat)
+        #expect(cancelled)
+        let reply = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply)
+        #expect(reply.state == .stopped && reply.text.isEmpty)
+        #expect(try await store.askRetrievalCitation(replyID: replyID, number: 1) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func indexedPassagesDroppedFromPromptDoNotBecomeReplyInputs() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let left = try await store.createNote(
+            title: "Left", body: "Juniper glade " + String(repeating: "forest ", count: 72), at: date)
+        let right = try await store.createNote(
+            title: "Right", body: "Juniper park " + String(repeating: "forest ", count: 72), at: date)
+        try await indexNotes(for: store)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Juniper", sentAt: date,
+            lookIn: .init(shipped: [.notes]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let small = AskRunner.Model(id: model.id, contextTokens: 1_450)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: small)
+        await runner.waitForReply(in: chat)
+        let request = try #require(await service.requests.first)
+        #expect(request.messages.last?.content.contains("<passage n=\"1\"") == true)
+        #expect(request.messages.last?.content.contains("<passage n=\"2\"") == false)
+        let replyID = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply?.id)
+        let cited = try #require(try await store.askRetrievalCitation(replyID: replyID, number: 1)?.source.itemID)
+        let dropped = cited == left ? right : left
+        try await store.deleteNoteNow(id: dropped)
+        #expect(try await store.conversation(id: chat)?.version(id: version.id)?.reply?.state == .done)
+        try await store.deleteNoteNow(id: cited)
+        #expect(try await store.conversation(id: chat)?.version(id: version.id)?.reply?.text == "")
+    }
+
+    @Test func indexedSearchOnlySavesTheQuoteWithItsReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let note = try await store.createNote(title: "Plan", body: "Juniper launched.", at: date)
+        try await indexNotes(for: store)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Juniper", sentAt: date, lookIn: .init(shipped: [.notes]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        let runner = AskRunner(store: store, service: Service(), tier: .essentials)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: nil)
+        await runner.waitForReply(in: chat)
+        let reply = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply)
+        #expect(reply.state == .searchOnly)
+        let citation = try #require(try await store.askRetrievalCitation(replyID: reply.id, number: 1))
+        #expect(citation.source.itemID == note && citation.source.excerpt == "Juniper launched.")
+    }
+
+    @Test func historicalAskLabelsSavedEarlierVersionsAndKeepsThemOutOfCurrentSearch() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let earlier = date.addingTimeInterval(-86_400)
+        let note = try await store.createNote(title: "Plan", body: "Send it by rail.", at: earlier)
+        try await store.commitNote(id: note, title: "Plan", body: "Send it by air.", author: .owner, at: date)
+        try await indexNotes(for: store)
+
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        for (question, includeEarlier) in [("Rail", false), ("Rail, include earlier versions", true)] {
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: question, sentAt: date, lookIn: .init(shipped: [.notes]))
+            let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+            try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+            await runner.waitForReply(in: chat)
+
+            let request = try #require(await service.requests.last)
+            let prompt = try #require(request.messages.last?.content)
+            #expect(prompt.contains("Send it by rail.") == includeEarlier)
+            #expect(prompt.contains("Earlier version,") == includeEarlier)
+            let details = try await store.replyDetails(conversationID: chat)[version.id]
+            #expect(details?.sources.map(\.itemID) == (includeEarlier ? [note] : []))
+            #expect(details?.sources.first?.earlierVersionDate == (includeEarlier ? earlier : nil))
+            if includeEarlier {
+                let reply = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply)
+                let updates = try await store.observeAskCitedLocation(replyID: reply.id, number: 1)
+                var locations = updates.makeAsyncIterator()
+                #expect(
+                    try await locations.next()
+                        == .note(
+                            title: "Plan", date: earlier, text: "Send it by rail.", range: 0..<16))
+            }
+        }
+    }
+
+    @Test func asOfAskRejectsCurrentFallbackAndRespectsTheRevisionBoundary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let earlier = date.addingTimeInterval(-86_400)
+        let note = try await store.createNote(title: "Plan", body: "Juniper by rail.", at: earlier)
+        try await store.commitNote(id: note, title: "Plan", body: "Juniper by air.", author: .owner, at: date)
+        try await indexNotes(for: store)
+        _ = try await store.createNote(title: "Unindexed", body: "Juniper unindexed.", at: earlier)
+
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let cutoff = date.addingTimeInterval(-0.001)
+        let queries = [(cutoff, "rail", "air"), (date, "air", "rail")]
+        for (instant, eligible, excluded) in queries {
+            let timestamp = StoreTime.retrievalStamp(from: instant)
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Juniper as of \(timestamp)", sentAt: date,
+                lookIn: .init(shipped: [.notes]))
+            let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+            try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+            await runner.waitForReply(in: chat)
+
+            let request = try #require(await service.requests.last)
+            let prompt = try #require(request.messages.last?.content)
+            #expect(prompt.contains("Juniper by \(eligible)."))
+            #expect(!prompt.contains("Juniper by \(excluded)."))
+            #expect(!prompt.contains("Juniper unindexed."))
+            let details = try await store.replyDetails(conversationID: chat)[version.id]
+            #expect(details?.sources.map(\.itemID) == [note])
+        }
+    }
+
+    @Test func unresolvedAsOfAsksForADateWithoutInvokingTheModel() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Juniper as of the recurring planning meeting",
+            sentAt: date, lookIn: .init(shipped: [.notes]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+        await runner.waitForReply(in: chat)
+
+        #expect(await service.requests.isEmpty)
+        let reply = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply)
+        #expect(reply.state == .searchOnly)
+        #expect(reply.text.contains("What date or time should I use?"))
+    }
+
+    private func indexNotes(for store: LocalStore) async throws {
+        for _ in 0..<24 {
+            if try await store.advanceRetrievalBackfill(mayProceed: { true }) == .idle { return }
+        }
+        Issue.record("Retrieval fixture did not drain")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingTheStoreDropsUnsavedAnswersAndReopenRestartsTheObserver() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let runner = AskRunner(
+            store: store, service: Service(), tier: .essentials,
+            beforeSavingReply: { write in if write == .finish { throw StoreError.fileSystem } })
+        for text in ["First question", "After reopening"] {
+            let (chat, version) = try await savedQuestion(in: store, text: text)
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+            await runner.waitForReply(in: chat)
+            #expect(await runner.preview(in: chat)?.saveFailed == true)
+            await store.close()
+            try #require(try await eventually { await runner.preview(in: chat) == nil })
+            try await store.open()
+        }
     }
 
     /// One message with the same bytes as a file Halo can't read, a text file and a pasted card (add-ask-web-search,
@@ -642,7 +882,7 @@ import Testing
         let timer = Timer(timeInterval: 0.025, repeats: true) { _ in }
         RunLoop.main.add(timer, forMode: mode)
         defer { timer.invalidate() }
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while !done(), ContinuousClock.now < deadline {
             RunLoop.main.run(mode: mode, before: Date(timeIntervalSinceNow: 0.025))
         }
@@ -1351,7 +1591,7 @@ import Testing
     private func eventually(
         isolation: isolated (any Actor)? = #isolation, _ predicate: () async -> Bool
     ) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(3))
         while ContinuousClock.now < deadline {
             if await predicate() { return true }
             try await Task.sleep(for: .milliseconds(5))

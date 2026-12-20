@@ -143,6 +143,7 @@ enum MainMenu {
         if notes {
             items += [
                 .separator(),
+                item("Insert\u{2026}", #selector(MainWindowController.insertInNote(_:))),
                 item("Insert Template\u{2026}", #selector(MainWindowController.insertNoteTemplate(_:))),
                 item(MainWindowController.markAsOwnTitle, #selector(MainWindowController.markAsOwnWriting(_:))),
             ]
@@ -207,6 +208,7 @@ enum MainMenu {
             ])
     }
 
+    /// Open Quickly and New Folder only with Notes. Move to Trash covers notes, chats and dictations.
     private static func fileMenu(registry: LibrarySectionRegistry) -> NSMenu {
         var items: [NSMenuItem] = []
         if registry.showsNoteActions {
@@ -222,18 +224,25 @@ enum MainMenu {
                 chordItem(
                     "Save Version\u{2026}", #selector(MainWindowController.saveNoteVersion(_:)),
                     NoteShortcuts.saveVersion),
+                item(NoteExport.title, #selector(MainWindowController.exportNote(_:))),
+                .separator(),
+            ]
+        }
+        if registry.shipped.contains(.sources) {
+            items += [
+                item("Import Markdown Notes…", #selector(AppDelegate.importMarkdownNotes(_:))),
+                item("Export as Obsidian Vault…", #selector(AppDelegate.exportObsidianVault(_:))),
+                item("Export Everything…", #selector(AppDelegate.exportEverything(_:))),
                 .separator(),
             ]
         }
         items.append(
             chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
         )
-        if registry.shipped.contains(.ask) {
-            items.append(
-                chordItem(
-                    "Delete Immediately…", #selector(MainWindowController.deleteChatImmediately(_:)),
-                    LibraryShortcuts.deleteChatImmediately))
-        }
+        items.append(
+            chordItem(
+                "Delete Immediately…", #selector(AppDelegate.deleteLibraryItemsImmediately(_:)),
+                LibraryShortcuts.deleteImmediately))
         return menu("File", items)
     }
 

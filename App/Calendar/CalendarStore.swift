@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import HaloCore
+import HaloData
 
 /// A calendar the user hid, matched by identifier, or by its account and title after a full sync changed the
 /// identifier (review E12).
@@ -41,6 +42,7 @@ nonisolated struct CalendarFetch: Sendable {
     var calendars: [CalendarInfo] = []
 }
 
+nonisolated struct CalendarGraphPageTooLarge: Error {}
 nonisolated struct CalendarFetchFailed: Error {}
 nonisolated struct CalendarReadNotAuthorized: Error {
     let check: CalendarAccessCheck
@@ -185,8 +187,52 @@ actor CalendarStore {
         return hasReadAccess() ? occurrences : []
     }
 
+    nonisolated static let graphRecordLimit = 512
+
+    func graphPage(using permit: CalendarGraphReadPermit) throws -> [CalendarGraphInvitation] {
+        try graphPage(in: permit.interval, scope: permit.scope) { try permit.check() }
+    }
+
+    /// The caller freezes the authorized history window and supplies a live grant and recovery check for
+    /// this exact scope and interval. Retry a dense page with shorter intervals, never a truncated result.
+    func graphPage(
+        in interval: DateInterval, scope: CalendarGraphScope, admit: @Sendable () throws -> Void
+    ) throws -> [CalendarGraphInvitation] {
+        guard scope.isValid, interval.duration > 0, let provider = backend as? any CalendarGraphBackend else {
+            throw CalendarFetchFailed()
+        }
+        guard interval.duration <= 31 * 86_400 else { throw CalendarGraphPageTooLarge() }
+        func check() throws {
+            try Task.checkCancellation()
+            try admit()
+            try requireReadAccess()
+        }
+        try check()
+        let records = try provider.graphRecords(in: interval, scope: scope, check: check)
+        // Count every identity before eligibility filtering. A canceled duplicate still makes a match ambiguous.
+        var candidates: [(CalendarEventMapper.GraphIdentity, any CalendarGraphRecord)] = []
+        var seen = Set<CalendarEventMapper.GraphIdentity>()
+        var ambiguous = Set<CalendarEventMapper.GraphIdentity>()
+        for record in records {
+            try check()
+            guard let identity = record.graphIdentity(in: scope) else { continue }
+            if seen.insert(identity).inserted {
+                candidates.append((identity, record))
+            } else {
+                ambiguous.insert(identity)
+            }
+        }
+        var page: [CalendarGraphInvitation] = []
+        for (identity, record) in candidates where !ambiguous.contains(identity) {
+            try check()
+            if let invitation = record.graphInvitation(for: identity) { page.append(invitation) }
+        }
+        try check()
+        return page
+    }
+
     /// The popover's extra fields for exactly this occurrence, or nil when it no longer resolves to exactly one
-    /// (review E1). Invitee names are read here and only here (L7); the store keeps the object, never the names.
+    /// (review E1). Calendar views read names only here (L7). The store keeps the object, never the names.
     func detail(for occurrence: CalendarOccurrence, presentation: UUID? = nil, hidden: Set<HiddenCalendar> = [])
         throws(CalendarReadNotAuthorized)
         -> CalendarEventDetail?

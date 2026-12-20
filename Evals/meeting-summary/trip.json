@@ -1,0 +1,85 @@
+{
+  "title": "School trip",
+  "date": "2026-12-15T09:30:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Nora: Hi Cameron, do you have five minutes for the class trip?",
+    "Cameron: Sure, go ahead.",
+    "Nora: We have twenty-six children and only three adults. We need a fourth.",
+    "Cameron: I can come, I have the day off.",
+    "Nora: Really? That's a relief.",
+    "Cameron: What day is it again?",
+    "Nora: January fourteenth. The bus leaves at eight fifteen.",
+    "Cameron: Okay. What should I bring?",
+    "Nora: Nothing. Well, could you bring the first aid kit from the gym?",
+    "Cameron: Of course, I'll pick it up the day before.",
+    "Nora: Great. Then the lunch. The museum cafe is closed that day.",
+    "Cameron: So packed lunches?",
+    "Nora: Yes, everybody brings their own. I'll put that in the letter to the parents.",
+    "Cameron: Two of the kids have allergies, right?",
+    "Nora: Three. Ben's mother sent me a list, I'll forward it to you.",
+    "Cameron: Please do, I don't want to guess.",
+    "Nora: The tickets are paid. I wanted to book the guided tour as well, but it was full.",
+    "Cameron: Shame. The museum has an audio guide, I think.",
+    "Nora: It costs four dollars each. Let's skip it.",
+    "Cameron: Fair enough.",
+    "Nora: Mr. Kessler wanted to come too, but he hurt his back.",
+    "Cameron: Oh no. Tell him to get well soon.",
+    "Nora: I will. That's all from me.",
+    "Cameron: See you on the fourteenth."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Cameron",
+      "match": [
+        "first aid"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Nora",
+      "match": [
+        "letter",
+        "parents"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Nora",
+      "match": [
+        "list",
+        "allerg"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "audio guide"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "tour"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "ticket"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "own lunch",
+        "packed lunch"
+      ]
+    }
+  ]
+}

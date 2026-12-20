@@ -6,6 +6,70 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarEventMetadataTests {
+    @Test func graphIdentitiesQualifyProviderItemsBySourceAndCalendar() throws {
+        var calendar = CalendarEventMapper.calendarInfo(FakeCalendar.work)
+        var fields = FakeCalendar.fields("review", start: Date(timeIntervalSince1970: 1_800_000_000))
+        let single = try #require(CalendarEventMapper.graphIdentity(fields, calendar: calendar))
+        fields.start.addTimeInterval(300)
+        fields.title = "Renamed"
+        #expect(CalendarEventMapper.graphIdentity(fields, calendar: calendar) == single)
+        fields.itemID = "other"
+        #expect(single.uniqueMatch(in: [fields], calendar: calendar) == nil)
+        fields.itemID = "review"
+        calendar.sourceID = "other"
+        let otherAccount = try #require(CalendarEventMapper.graphIdentity(fields, calendar: calendar))
+        #expect(otherAccount.event != single.event)
+        calendar.sourceID = FakeCalendar.work.sourceID
+        fields.calendarID = "home"
+        #expect(CalendarEventMapper.graphIdentity(fields, calendar: calendar) == nil)
+        calendar.id = fields.calendarID
+        let otherCalendar = try #require(CalendarEventMapper.graphIdentity(fields, calendar: calendar))
+        #expect(otherCalendar.event != single.event)
+    }
+
+    @Test func graphSeriesKeepsOriginalInstantAndRefusesAmbiguousRecords() throws {
+        let calendar = CalendarEventMapper.calendarInfo(FakeCalendar.work)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var first = FakeCalendar.fields("series", start: start, timeZone: nil, repeats: true)
+        first.externalID = "shared-external"
+        var moved = FakeCalendar.fields(
+            "series", start: start.addingTimeInterval(3600), timeZone: nil, occurrenceDate: start, detached: true)
+        moved.externalID = first.externalID
+        var next = first
+        next.occurrenceDate = start.addingTimeInterval(1)
+        let key = try #require(CalendarEventMapper.graphIdentity(first, calendar: calendar))
+        let other = try #require(CalendarEventMapper.graphIdentity(next, calendar: calendar))
+        #expect(key.event == other.event)
+        #expect(key != other)
+        #expect(CalendarEventMapper.graphIdentity(moved, calendar: calendar) == key)
+        #expect(key.uniqueMatch(in: [next, moved], calendar: calendar) == moved)
+        #expect(key.uniqueMatch(in: [first, moved], calendar: calendar) == nil)
+        var reidentified = moved
+        reidentified.itemID = "detached"
+        let detached = try #require(CalendarEventMapper.graphIdentity(reidentified, calendar: calendar))
+        #expect(detached.event != key.event)
+        #expect(key.uniqueMatch(in: [reidentified], calendar: calendar) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func graphIdentitiesRequireQualifiedItemsAndOriginalDates(detached: Bool) {
+        var calendar = CalendarEventMapper.calendarInfo(FakeCalendar.work)
+        var fields = FakeCalendar.fields(
+            "series", start: Date(timeIntervalSince1970: 1_800_000_000), repeats: !detached, detached: detached)
+        fields.occurrenceDate = nil
+        #expect(CalendarEventMapper.graphIdentity(fields, calendar: calendar) == nil)
+        fields.occurrenceDate = fields.start
+        fields.itemID = ""
+        #expect(CalendarEventMapper.graphIdentity(fields, calendar: calendar) == nil)
+        fields.itemID = "series"
+        calendar.sourceID = " "
+        #expect(CalendarEventMapper.graphIdentity(fields, calendar: calendar) == nil)
+        calendar.sourceID = FakeCalendar.work.sourceID
+        calendar.id = ""
+        fields.calendarID = ""
+        #expect(CalendarEventMapper.graphIdentity(fields, calendar: calendar) == nil)
+    }
+
     @Test func metadataRowsFollowDetailOrderAndOmitMissingValues() {
         let date = FakeCalendar.date(9, 10)
         let work = CalendarEventMapper.calendarInfo(FakeCalendar.calendar("work", title: "Work", writable: false))

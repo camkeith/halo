@@ -25,6 +25,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var personalization: PersonalizationSettings
         /// The dictionary and snippets once the library is open; nil before, or while it is locked.
         var personalStore: @MainActor () -> PersonalizationStore?
+        /// Teach Halo Your Words, or Say It with that word (add-word-calibration D2).
+        var teachWords: @MainActor (String?) -> Void = { _ in }
         var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         var postTrashNotice:
             @MainActor (_ key: String, _ title: String, _ undo: @escaping @MainActor () -> Bool) ->
@@ -38,6 +40,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// The notes preferences: Settings › Notes, Dictation's "Also add to Today" and Privacy's text services
         /// switch (add-notes-editor D21).
         var notes: NotesSettings
+        var recovery: VaultRecovery? = nil
+        var verifyRecovery: @MainActor () -> Void = {}
+        var exportVault: (@MainActor (VaultExportKind) -> Void)? = nil
         /// The library's templates for "Daily note template"; empty while the library is not open.
         var templates: @MainActor () async -> [NotesSettingsViewState.Template]
         /// The Open Today shortcut's recorder.
@@ -82,6 +87,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var selfTests: ModelSelfTests? = nil
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        /// The index for search by meaning (add-context-retrieval D8).
+        var semanticLibrary: SemanticLibrary? = nil
         var onboardingInstalls: OnboardingInstalls? = nil
         var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
@@ -111,6 +118,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var recorder: @MainActor () -> AnyView
         var models: @MainActor () -> [MeetingModelRow]
         var download: @MainActor (String) -> Void
+        /// Why the main model writes no summaries; nil when it does.
+        var summaryNote: @MainActor () -> String?
     }
 
     struct Tab {
@@ -221,7 +230,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 cancelBoosting: { coordinator?.cancel(boosting) },
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
                 postOutcome: sources.postPaneOutcome, postTrashNotice: sources.postTrashNotice,
-                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary))
+                retireTrashNotice: sources.retireTrashNotice, reloadLibrary: sources.reloadLibrary,
+                teachWords: sources.teachWords))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(
                 store: sources.personalStore,
@@ -314,6 +324,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
+        live.loginItemFailed = false
         if let meetings = sources.meetings { live.calendar = meetings.calendarAccess() }
         refreshSpeech()
         updateMeter()
@@ -408,7 +419,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         GeneralSettingsActions(
             setOpenAtLogin: { [weak self] on in
                 guard let self else { return }
-                sources.loginItem.set(on)
+                live.loginItemFailed = !sources.loginItem.set(on)
                 live.loginItem = sources.loginItem.status()
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
@@ -672,6 +683,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 @Observable final class SettingsLive {
     var environment = InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
+    var loginItemFailed = false
     var level = MicrophoneCapture.floor
     var selectedLanguageModel: ModelSpec.ID?
     /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
@@ -695,11 +707,15 @@ private struct MeetingsHost: View {
     var body: some View {
         let settings = sources.settings
         MeetingsSettingsView(
-            state: MeetingsPaneBuilder.state(settings: settings, calendar: live.calendar, models: sources.models()),
+            state: MeetingsPaneBuilder.state(
+                settings: settings, calendar: live.calendar, models: sources.models(),
+                summaryNote: sources.summaryNote()),
             actions: MeetingsSettingsActions(
                 setAskWhenCallStarts: { settings.askWhenCallStarts = $0 },
                 setAutoStopSilence: { settings.autoStopSilence = $0 },
                 setConsentReminder: { settings.consentReminder = $0 },
+                setSummarizes: { settings.summarizeAutomatically = $0 },
+                setTemplate: { settings.summaryTemplate = MeetingSummaryTemplate(rawValue: $0) ?? .general },
                 meetingAudio: { action in
                     switch action {
                     case .openSettings: openPane(.systemAudio)
@@ -731,7 +747,8 @@ private struct GeneralHost: View {
     var body: some View {
         GeneralSettingsView(
             state: GeneralSettingsViewState(
-                loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden,
+                loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
+                menuBarIconHidden: StatusItemPlacement.current.hidden,
                 notices: Self.notices(settings), updates: updates?.settingsState),
             actions: actions)
     }
@@ -823,7 +840,8 @@ private struct ModelsHost: View {
             state: ModelsPaneBuilder.state(
                 settings: sources.settings, speech: sources.speech(), coordinator: sources.coordinator,
                 selfTests: sources.selfTests, choice: sources.downloadChoice,
-                modelDownloadsOffline: sources.network?.isOffline ?? false),
+                modelDownloadsOffline: sources.network?.isOffline ?? false,
+                searchIndex: sources.semanticLibrary?.status),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
                 download: { id in
@@ -858,6 +876,12 @@ private struct ModelsHost: View {
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
         .onDisappear { sources.languageModels?.setModelsPaneVisible(false) }
+        .task {
+            while !Task.isCancelled {
+                await sources.semanticLibrary?.refresh()
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
     }
 }
 
@@ -897,14 +921,15 @@ struct AskSettingsHost: View {
         guard !qualified.isEmpty || saved != nil else { return [] }
         let main = qualified.first { $0.id == coordinator.mainModelID }
         let title =
-            main.map { "Same as main model (\($0.name))" }
-            ?? qualified.first.map { "Automatic (\($0.name))" } ?? "Automatic"
+            main.map { "Same as main model (\($0.displayName))" }
+            ?? qualified.first.map { "Automatic (\($0.displayName))" } ?? "Automatic"
         var choices: [AskSettingsView.ModelChoice] = [.init(id: nil, title: title)]
         if let saved, !qualified.contains(where: { $0.id == saved.id }) {
-            let fallback = (main ?? qualified.first).map { " (using \($0.name))" } ?? ""
-            choices.append(.init(id: saved.id, title: "\(saved.name) unavailable\(fallback)", isAvailable: false))
+            let fallback = (main ?? qualified.first).map { " (using \($0.displayName))" } ?? ""
+            choices.append(
+                .init(id: saved.id, title: "\(saved.displayName) unavailable\(fallback)", isAvailable: false))
         }
-        choices += qualified.map { .init(id: $0.id, title: $0.name) }
+        choices += qualified.map { .init(id: $0.id, title: $0.displayName) }
         return choices
     }
 
@@ -1020,6 +1045,7 @@ struct PrivacyHost: View {
         let meetings = sources.meetings?.retention
         var state = PrivacyPaneBuilder.state(sources.report(), history: history.state, meetings: meetings?.state)
         state.textServicesAllowed = notes.textServicesAllowed
+        state.suggestsNames = notes.suggestsNames
         return PrivacySettingsView(
             state: state,
             actions: PrivacySettingsActions(
@@ -1060,8 +1086,11 @@ struct PrivacyHost: View {
                 },
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
-                deleteAllDictations: { Task { await history.deleteAll() } },
+                deleteAllDictations: { Task { await history.trashAll() } },
+                eraseAllDictations: { Task { await history.deleteAll() } },
+                undoDeleteAll: { Task { await history.undoTrashAll() } },
                 setTextServices: { notes.textServicesAllowed = $0 },
+                setSuggestsNames: { notes.suggestsNames = $0 },
                 setMeetingAudio: { id in
                     guard let choice = MeetingAudioRetention(rawValue: id) else { return }
                     Task { await meetings?.set(choice, track: .me) }
@@ -1073,7 +1102,39 @@ struct PrivacyHost: View {
                 confirmMeetingChange: { Task { await meetings?.confirm() } },
                 cancelMeetingChange: { meetings?.cancel() },
                 deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }),
-            offline: offline, askWebAvailable: askWebAvailable)
+            offline: offline, askWebAvailable: askWebAvailable, recoverySection: recoverySection)
+    }
+
+    private var recoverySection: AnyView? {
+        guard let recovery = sources.recovery else { return nil }
+        return AnyView(
+            Group {
+                Section {
+                    HStack {
+                        Text("Recovery Key")
+                        Spacer()
+                        switch recovery.status {
+                        case .confirmed:
+                            Text("Verified").foregroundStyle(.secondary)
+                        case .locked:
+                            Button("Enter Key…", action: sources.verifyRecovery)
+                        default:
+                            Button("Verify Key…", action: sources.verifyRecovery)
+                        }
+                    }
+                } header: {
+                    Text("Library Recovery")
+                }
+                if let export = sources.exportVault {
+                    Section {
+                        Button("Export as Obsidian Vault…") { export(.markdown) }
+                        Button("Export Everything…") { export(.jsonl) }
+                    } header: {
+                        Text("Export")
+                    }
+                    .disabled(recovery.status == nil || recovery.status == .locked)
+                }
+            })
     }
 }
 

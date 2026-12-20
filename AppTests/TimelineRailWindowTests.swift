@@ -299,7 +299,8 @@ import Testing
         host.window.setAccessibilityIdentifier(identifier)
         // The first read connects the client; under load the tree can take a few reads to fill in.
         var nows: [AXNode] = []
-        for _ in 0..<12 where nows.isEmpty && host.window.isOnActiveSpace {
+        let nowDeadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while nows.isEmpty && host.window.isOnActiveSpace, ContinuousClock.now < nowDeadline {
             try await Task.sleep(for: .milliseconds(250))
             nows = AXTree.read(windowIdentifier: identifier).filter {
                 $0.label == "Now" && $0.role != "AXRow" && $0.role != "AXCell"
@@ -312,7 +313,8 @@ import Testing
         let shownInView = scrollToNow()
         host.scrollToTop()
         var shown: [AXNode] = []
-        for _ in 0..<12 where shown.isEmpty && host.window.isOnActiveSpace {
+        let shownDeadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while shown.isEmpty && host.window.isOnActiveSpace, ContinuousClock.now < shownDeadline {
             try await Task.sleep(for: .milliseconds(250))
             shown = scrollToNow()
         }

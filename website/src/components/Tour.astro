@@ -1,0 +1,200 @@
+---
+import { askModel } from '../site';
+
+// The app (redesign-website D25): one window with the app's own sidebar. Choosing a section crossfades its
+// view and the line under the window. Radio buttons and CSS, so the arrow keys move between sections and
+// it works without JavaScript. Every section here is on in a standard build (LibrarySectionRegistry.shipping),
+// in the app's order, and each view is drawn from the app's own window with the page's story in it.
+const tabs = [
+  ['home', 'Home', 'What you said, wrote and recorded, in the order it happened.'],
+  ['calendar', 'Calendar', 'Your days, weeks and months, read from the calendars already on your Mac.'],
+  ['ask', 'Ask', 'Keep a conversation going with your own library. It can search the web too, once you set that up, and it asks before each search.'],
+  ['notes', 'Notes', 'Plain Markdown with links that work both ways. Earlier versions are kept, so you can go back to what a note said last week.'],
+  ['meetings', 'Meetings', 'Record a call without a bot in it; the audio stays on your Mac. Then read a summary where each time opens the words behind it. Halo misses many decisions and can miss or misread a task, so you add the tasks. Tell people first; Halo reminds you.'],
+  ['dictations', 'Dictations', 'Find what you said, play it back, fix it, or bring back your exact words. Kept for 30 days unless you choose otherwise.'],
+  ['people', 'People', 'Everyone you add gets a page: where they work, and every note and meeting that names them.'],
+  ['graph', 'Graph', 'What connects your notes, meetings, people and companies, now or on an earlier date. You can try it further down.'],
+  ['actions', 'Action items', 'The tasks you added, from every meeting. Halo only suggests them: nothing is listed here until you add it.'],
+  ['inbox', 'Inbox', 'New names from your notes and meetings wait here, and nothing is linked until you add it. When a name could mean two people, Halo asks which.'],
+] as const;
+const day = [
+  ['9:12 AM', 'dictation', 'Can you send Jon the deck on Friday?', 'Dictation · Mail'],
+  ['10:51 AM', 'note', 'Launch plan', 'Note · Work'],
+  ['2:02 PM', 'meeting', 'Launch review', 'Meeting · with a summary and a transcript'],
+  ['2:31 PM', 'dictation', 'Let’s move the launch to Tuesday and tell the team.', 'Dictation · Mail'],
+] as const;
+// December 2026, from Sunday the 29th of November; the 7th is today.
+const marks: Record<number, string[]> = { 4: ['Kickoff'], 7: ['Standup', 'Launch review'], 8: ['Launch'], 10: ['Dentist'], 11: ['Send the deck'], 16: ['Design review'], 18: ['Team lunch'] };
+const days = Array.from({ length: 35 }, (_, i) => i - 1);
+// The same people and dates as the map (islands/Graph.tsx).
+const places = [
+  ['Launch review', 'Meeting · Dec 7'],
+  ['Launch plan', 'Note · Dec 4'],
+  ['Pricing review', 'Meeting · Nov 16'],
+  ['Kickoff', 'Meeting · Sep 28'],
+];
+// The app's Web layout: a place in percent across and pixels down, and a shape for each kind.
+const shapes = {
+  person: 'M-10 0a10 10 0 1 0 20 0a10 10 0 1 0-20 0z',
+  company: 'M0-11 9.5-5.5v11L0 11-9.5 5.5v-11z',
+  meeting: 'M-6-8H6a8 8 0 0 1 0 16H-6a8 8 0 0 1 0-16z',
+  note: 'M-8-10H3l5 5v15H-8zM3-10v5h5',
+};
+const nodes = {
+  jon: ['Jon', 'person', 50, 150],
+  northwind: ['Northwind', 'company', 16, 92],
+  plan: ['Launch plan', 'note', 79, 72],
+  review: ['Launch review', 'meeting', 46, 40],
+  pricing: ['Pricing review', 'meeting', 84, 176],
+  kickoff: ['Kickoff', 'meeting', 58, 244],
+  cameron: ['Cameron', 'person', 20, 210],
+} as const;
+const edges = [['jon', 'northwind'], ['jon', 'plan'], ['jon', 'review'], ['jon', 'pricing'], ['jon', 'kickoff'], ['cameron', 'review'], ['cameron', 'kickoff']] as const;
+const turns = [
+  ['0:12', 'Me', 'Are we still on for Monday?'],
+  ['0:19', 'Others', 'Support needs one more day. Let’s launch on Tuesday.'],
+  ['0:26', 'Me', 'Tuesday works.'],
+  ['1:10', 'Others', 'Agreed. Ten percent on the first day, then everyone.'],
+  ['1:24', 'Me', 'I’ll send Jon the deck on Friday.'],
+  ['1:31', 'Others', 'I’ll finish the help page tomorrow.'],
+];
+---
+<section id="app" tabindex="-1" class="band band-ground app" aria-labelledby="app-title">
+  <div class="frame">
+    <div class="section-head">
+      <h2 id="app-title">All of it, in one window.</h2>
+      <p>What you dictate, write and record goes into one library, encrypted on your Mac. Choose a section to look around.</p>
+    </div>
+    <fieldset class="win">
+      <legend class="vh">Sections of Halo</legend>
+      <div class="side">
+        {tabs.map(([id, name], i) => (
+          <label><input class="vh" type="radio" name="tour" id={`t-${id}`} checked={i === 0} /><svg class="ic" aria-hidden="true"><use href={`#i-${id === 'dictations' ? 'mic' : id}`} /></svg>{name}</label>
+        ))}
+        <p class="side-more" aria-hidden="true">Library<span><svg class="ic"><use href="#i-folder" /></svg>Folders</span><span><svg class="ic"><use href="#i-tag" /></svg>Tags</span><span><svg class="ic"><use href="#i-sources" /></svg>Sources</span></p>
+      </div>
+      <div class="panes">
+        <div class="pane" id="p-home">
+          <p class="pane-head">Home <span>Today, December 7</span></p>
+          <ol class="ledger">
+            {day.map(([time, kind, title, from]) => (
+              <li><span class="when">{time}</span><i class={`rail-mark rail-${kind}`} aria-hidden="true"></i><span><b>{title}</b><small>{from}</small></span></li>
+            ))}
+            <li class="now"><span class="when">3:04 PM</span></li>
+          </ol>
+        </div>
+        <div class="pane" id="p-calendar">
+          <p class="pane-head">December 2026 <span>Month</span></p>
+          <ol class="month">
+            {days.map((d) => (
+              <li class:list={[d === 7 && 'is-today', (d < 1 || d > 31) && 'is-out']}><span>{d < 1 ? d + 30 : d > 31 ? d - 31 : d}</span>{marks[d]?.map((m) => <small>{m}</small>)}</li>
+            ))}
+          </ol>
+        </div>
+        <div class="pane pane-ask" id="p-ask">
+          <p class="pane-head">Ask <span>On this Mac</span></p>
+          <p class="bubble">What did I say about the drinks?</p>
+          <p class="machine">You said you would bring them on Saturday. <span class="anchor cite">1</span></p>
+          <p class="ask-source"><span class="card-number">1</span> I’ll bring the drinks on Saturday. <small>Dictation · Sun 11:07 AM</small></p>
+          <p class="field">Ask anything <svg class="ic" aria-hidden="true"><use href="#i-mic" /></svg></p>
+        </div>
+        <div class="pane" id="p-notes">
+          <p class="pane-head">Launch plan <span>Edited 10:51 AM</span></p>
+          <div class="note">
+            <p>Launch on <b>Tuesday</b>. The pricing slide goes first in the deck.</p>
+            <p>Ten percent on the first day, then everyone. See <u>Pricing notes</u>.</p>
+          </div>
+          <dl class="facts">
+            <div><dt>Links</dt><dd>Pricing notes</dd></div>
+            <div><dt>Linked from</dt><dd>Weekly review</dd></div>
+            <div><dt>History</dt><dd>Today 10:51 AM</dd><dd>Friday 4:20 PM</dd></div>
+          </dl>
+        </div>
+        <div class="pane" id="p-meetings">
+          <p class="pane-head">Launch review <span>Today 2:02 PM</span></p>
+          <fieldset class="pages">
+            <legend class="vh">This meeting</legend>
+            <label><input class="vh" type="radio" name="meeting" id="m-summary" checked />Summary</label>
+            <label><input class="vh" type="radio" name="meeting" id="m-transcript" />Transcript</label>
+          </fieldset>
+          <div class="faces">
+            <div class="face face-summary">
+              <div>
+                <p><b>Summary</b></p>
+                <p class="machine">The launch moves from Monday to Tuesday, because support needs one more day. <span class="anchor">0:12</span> <span class="anchor">0:19</span></p>
+                <p><b>Decisions</b></p>
+                <p class="machine">Launch on Tuesday, with ten percent on the first day. <span class="anchor">0:26</span> <span class="anchor">1:10</span></p>
+              </div>
+              <div>
+                <p><b>Action items</b></p>
+                <p class="task"><i aria-hidden="true"></i><span class="machine">Send Jon the deck <span class="anchor">1:24</span><small>Me · Fri, Dec 11</small></span></p>
+                <p><b>Suggested action items</b></p>
+                <p class="machine">Finish the help page<small><span class="anchor">1:31</span> Others: I’ll finish the help page tomorrow.</small></p>
+                <p class="found-acts" aria-hidden="true"><span>Add</span><span>Dismiss</span></p>
+              </div>
+              <p class="hallmark-slot"><span class="hallmark"><i class="mk" aria-hidden="true"></i>on this Mac · {askModel}</span></p>
+            </div>
+            <div class="face face-transcript">
+              <ol class="turns">
+                {turns.map(([at, who, text]) => <li><span class="when">{at}</span><b>{who}</b><span>{text}</span></li>)}
+              </ol>
+              <p class="playbar" aria-hidden="true"><svg class="glyph" viewBox="0 0 16 16"><path d="M5.5 3.5l6 4.5-6 4.5z" /></svg><i></i><span class="when">0:19 / 1:36</span></p>
+              <p class="hallmark-slot"><span class="hallmark"><i class="mk" aria-hidden="true"></i>on this Mac · Parakeet Ultra</span></p>
+            </div>
+          </div>
+        </div>
+        <div class="pane" id="p-dictations">
+          <p class="pane-head">Monday, December 7 <span>9:12 AM · Mail</span></p>
+          <p class="said-big">Can you send Jon the deck on Friday?</p>
+          <p class="hallmark-slot"><span class="hallmark"><i class="mk" aria-hidden="true"></i>on this Mac · Parakeet Ultra</span></p>
+          <p class="playbar" aria-hidden="true"><svg class="glyph" viewBox="0 0 16 16"><path d="M5.5 3.5l6 4.5-6 4.5z" /></svg><i></i><span class="when">0:00 / 0:05</span></p>
+          <dl class="facts">
+            <div><dt>As you said it</dt><dd>um can you send Jon the deck on Thursday no wait Friday</dd></div>
+          </dl>
+        </div>
+        <div class="pane" id="p-people">
+          <p class="pane-head">Jon <span>Person</span></p>
+          <dl class="facts">
+            <div><dt>Workplaces</dt><dd>Northwind <small>From Oct 19</small></dd><dd>Fieldhouse <small>Sep 28 to Oct 19</small></dd></div>
+            <div><dt>Connections</dt>{places.map(([title, from]) => <dd>{title} <small>{from}</small></dd>)}</div>
+          </dl>
+        </div>
+        <div class="pane" id="p-graph">
+          <p class="pane-head">Graph <span>Web · All time</span></p>
+          <svg class="web" width="100%" height="280" role="img" aria-label="Jon in the middle, connected to Northwind, Launch review, Launch plan, Pricing review and Kickoff. Cameron is connected to Launch review and Kickoff.">
+            {edges.map(([a, b]) => <line class:list={[a === 'jon' && 'is-near']} x1={`${nodes[a][2]}%`} y1={nodes[a][3]} x2={`${nodes[b][2]}%`} y2={nodes[b][3]} />)}
+            {Object.entries(nodes).map(([id, [title, kind, x, y]]) => (
+              <svg x={`${x}%`} y={y} overflow="visible"><path class:list={[id === 'jon' && 'is-chosen']} d={shapes[kind]} /><text y={id === 'review' ? -15 : 27}>{title}</text></svg>
+            ))}
+          </svg>
+        </div>
+        <div class="pane" id="p-actions">
+          <p class="pane-head">Action items <span>2 to do</span></p>
+          <div class="tasks">
+            <p><b>To do</b></p>
+            <p class="task"><i aria-hidden="true"></i><span class="machine">Send Jon the deck <span class="anchor">1:24</span><small>Me · Fri, Dec 11</small><small>Launch review · Dec 7</small></span></p>
+            <p class="task"><i aria-hidden="true"></i><span class="machine">Compare the two price lists <span class="anchor">4:08</span><small>Me · No date</small><small>Pricing review · Nov 16</small></span></p>
+            <p><b>Waiting</b></p>
+            <p class="task"><i aria-hidden="true"></i><span class="machine">Get the printing costs <span class="anchor">9:40</span><small>Jon · No date</small><small>Pricing review · Nov 16</small></span></p>
+          </div>
+        </div>
+        <div class="pane" id="p-inbox">
+          <p class="pane-head">Inbox <span>1 name</span></p>
+          <div>
+            <p><b>Names Halo found</b></p>
+            <p>From your notes and finished meetings, on this Mac. Nothing links until you add a name.</p>
+          </div>
+          <div class="found">
+            <p><b>Westgate</b></p>
+            <p>“Ask Westgate what printing costs.”</p>
+            <p><small>Pricing notes, Dec 4</small></p>
+            <p class="found-acts" aria-hidden="true"><span>Add Company</span><span>Dismiss</span></p>
+          </div>
+        </div>
+      </div>
+    </fieldset>
+    <div class="win-lines">
+      {tabs.map(([id, name, line]) => <p id={`l-${id}`}><b>{name}.</b> {line}</p>)}
+    </div>
+  </div>
+</section>

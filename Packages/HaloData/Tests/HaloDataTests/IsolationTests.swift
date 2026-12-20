@@ -135,12 +135,16 @@ private actor GateKeyStore: KeyStore {
     func recoverySecret() async throws -> Data? { await memory.recoverySecret() }
     func saveDatabaseKey(_ data: Data) async throws { await memory.saveDatabaseKey(data) }
     func saveAudioKey(_ data: Data) async throws { await memory.saveAudioKey(data) }
+    func installRecoveredKeys(database: Data, audio: Data) async throws {
+        try await memory.installRecoveredKeys(database: database, audio: audio)
+    }
     func saveRecoverySecret(_ data: Data) async throws { await memory.saveRecoverySecret(data) }
+    func retireRecoverySecret(matching secret: Data) async { await memory.retireRecoverySecret(matching: secret) }
     func removeDatabaseKey() async throws { await memory.removeDatabaseKey() }
     func removeAudioKey() async throws { await memory.removeAudioKey() }
 }
 
-private final class ReadHold: @unchecked Sendable {
+final class ReadHold: @unchecked Sendable {
     private let entered = DispatchSemaphore(value: 0)
     private let release = DispatchSemaphore(value: 0)
 

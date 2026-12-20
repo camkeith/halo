@@ -1,4 +1,6 @@
 import Foundation
+import HaloCore
+import HaloData
 import HaloPlatform
 import Synchronization
 import Testing
@@ -24,7 +26,7 @@ import Testing
             return hasFullAccess
         }
 
-        func events(from start: Date, to end: Date) -> [CalendarEvent] {
+        func events(from start: Date, to end: Date, permit: MeetingCalendarPermit?) -> [CalendarEvent] {
             queries += 1
             return events.filter { $0.start < end && $0.end > start }
         }
@@ -50,6 +52,35 @@ import Testing
             title: title, seriesKey: series, occurrenceDate: begin, start: begin,
             end: begin.addingTimeInterval(minutes * 60), isAllDay: allDay, url: url, location: location,
             notes: notes)
+    }
+
+    @Test func proofRequiresUniqueSelectedIdentityAndLiveGrant() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let scope = CalendarGraphScope(sourceID: "A", calendarID: "work")
+        let grant = try await temporary.store.grantCalendarGraphAccess(
+            scopes: [scope], endingAt: Self.now, calendar: .current)
+        let permit = try #require(try await temporary.store.meetingCalendarPermit())
+        let original = Self.now.addingTimeInterval(-3600)
+        var event = Self.event("Moved", start: -60)
+        event.graphIdentity = CalendarEventMapper.graphIdentity(
+            scope: scope, itemID: "item", repeating: true, original: original)
+        let fake = FakeCalendar(events: [event])
+        let link = CalendarLink(source: fake, now: { Self.now })
+        #expect(link.linkAtStart()?.proof == nil)
+        let expected = try #require(
+            MeetingCalendarProof(permit: permit, scope: scope, itemID: "item", original: original))
+        #expect(link.linkAtStart(permit: permit)?.proof == expected)
+        var duplicate = event
+        duplicate.start = Self.now.addingTimeInterval(-120)
+        fake.events.append(duplicate)
+        #expect(link.linkAtStart(permit: permit)?.proof == nil)
+        fake.events = [event, Self.event("Other", start: -60)]
+        #expect(link.linkAtStart(permit: permit)?.proof == nil)
+        fake.events = [event]
+        try await temporary.store.revokeCalendarGraphAccess(revision: grant.revision)
+        #expect(link.linkAtStart(permit: permit)?.proof == nil)
+        await temporary.store.close()
     }
 
     @Test func weeklySync() {

@@ -109,6 +109,11 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     static let statusPollInterval: Duration = .seconds(2)
     /// Checks wait this long after a `.normal` notice that follows `.warning` or `.critical` (D10).
     static let pressureSettle: Duration = .seconds(10)
+    /// A question that memory pressure keeps from its check ends after this, as a checked model's answer does.
+    static let questionMemoryWait: Duration = .seconds(30)
+    /// A question waits this long for an installed model's check, whatever else holds it. Longer than
+    /// `conditionRetry`, so that a check the service ended can run again for the same question.
+    static let questionCheckWait: Duration = .seconds(120)
     /// How often a check held by Low Power Mode or thermal state, or a switch queued for memory, looks again.
     static let conditionRetry: Duration = .seconds(30)
     static let queuedSwitchPoll: Duration = .seconds(2)
@@ -175,6 +180,14 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     @ObservationIgnored private var queuedSwitchTask: Task<Void, Never>?
     /// Checks that ended with an error other than a dropped connection; not retried in this run.
     @ObservationIgnored private var erroredChecks: Set<String> = []
+    /// Checks that found too little memory; the others go first, and these run again after `conditionRetry`.
+    @ObservationIgnored private var memoryRefusedChecks: Set<String> = []
+    /// Why the check that a question waits for could not run, by model id, until the next question waits.
+    private var awaitedErrors: [ModelSpec.ID: LLMServiceError] = [:]
+    /// How long a question has waited for an installed model's check, at the two limits, by question.
+    private var questionWaits: [UUID: Duration] = [:]
+    /// Questions waiting for a model's quick check, by model id.
+    @ObservationIgnored private var askWaits: [ModelSpec.ID: Int] = [:]
 
     init(
         client: any LanguageModelService, installs: any LanguageModelInstalls, catalog: ModelCatalog? = nil,
@@ -331,15 +344,49 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     func askModel(preferred: ModelSpec.ID? = nil) -> AskRunner.Model? {
         let qualified = qualifiedAskModels.map(\.id)
         let candidates = [preferred, preferredAskModelID, mainModelID].compactMap { $0 }
-        if let id = candidates.first(where: qualified.contains) ?? qualified.first {
+        // An engine update makes every installed model due for its check again. Ask then waits for the chosen model
+        // instead of answering with another one that was checked sooner.
+        let unchecked = Set(installedIDs).subtracting(quickChecks.keys)
+        let chosen = candidates.first { qualified.contains($0) || unchecked.contains($0) }
+        if let id = chosen ?? qualified.first, qualified.contains(id) {
             return .init(id: id, contextTokens: FitEstimator.agentContext)
         }
         let pending = ModelRegistry.languageModels.map(\.id).filter { askReadiness($0) == .pending }
-        guard let target = pending.first(where: { $0 == tierDefaultID }) ?? pending.first else { return nil }
+        guard let target = chosen ?? pending.first(where: { $0 == tierDefaultID }) ?? pending.first else { return nil }
         return .init(id: target, contextTokens: FitEstimator.agentContext) { [weak self] in
             guard let self else { return false }
             return try await self.waitForAskModel(target)
         }
+    }
+
+    /// What the test of meeting summaries on unseen meetings said of each model (add-meeting-notes D35). Only a model
+    /// that passed writes summaries; one that is not listed has not been judged.
+    static let summaryVerdicts: [ModelSpec.ID: Bool] = [
+        ModelRegistry.qwen4_35BA3B.id: true, ModelRegistry.qwen35_9B.id: true, ModelRegistry.qwen35_4B.id: false,
+    ]
+
+    /// The model summaries use: the main model once it is ready, if it may write them (add-meeting-notes).
+    var summaryModel: MeetingSummaryModel {
+        func passed(_ id: ModelSpec.ID) -> Bool { Self.summaryVerdicts[id] == true }
+        if let id = mainModelID, let spec = specs.first(where: { $0.id == id }) {
+            return passed(id) ? .ready(spec) : .unsuitable(spec)
+        }
+        let pending = ModelRegistry.languageModels.filter { askReadiness($0.id) == .pending }
+        let next = pending.first { $0.id == selectedModelID } ?? pending.first { passed($0.id) } ?? pending.first
+        guard let next else { return .missing }
+        return passed(next.id) ? .preparing : .unsuitable(next)
+    }
+
+    /// The models that may write summaries and that Halo offers on this Mac; nil when their fit is unknown.
+    var summaryChoices: [ModelSpec]? {
+        guard let memory = probes.memoryBytes else { return nil }
+        // Such a Mac has no budget, and no model that passed was made for it.
+        if HardwareModelTiers.recommend(memoryBytes: memory).tier == .essentials { return [] }
+        guard let catalog, let budgetBytes else { return nil }
+        return catalog.entries.filter {
+            Self.summaryVerdicts[$0.spec.id] == true
+                && CatalogRanking.isOffered($0, memoryBytes: memory, budgetBytes: budgetBytes)
+        }.map(\.spec)
     }
 
     private enum AskReadiness: Sendable { case pending, ready, checkFailed, unavailable }
@@ -356,16 +403,55 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     }
 
     private func waitForAskModel(_ id: ModelSpec.ID) async throws -> Bool {
-        for await readiness in Observations({ self.askReadiness(id) }) {
+        askWaits[id, default: 0] += 1
+        defer { askWaits[id, default: 1] -= 1 }
+        if let spec = specs.first(where: { $0.id == id }) {
+            erroredChecks.remove("quick|\(Self.checkKey(spec))")
+            memoryRefusedChecks.remove("quick|\(Self.checkKey(spec))")
+        }
+        awaitedErrors[id] = nil
+        let question = UUID()
+        var timer: Task<Void, Never>?
+        defer {
+            timer?.cancel()
+            questionWaits[question] = nil
+        }
+        runDueChecks()
+        for await (readiness, error, waited, pressure) in Observations({
+            (
+                self.askReadiness(id), self.awaitedErrors[id], self.questionWaits[question],
+                self.pressureHeld && self.runningCheck != .quick(id)
+            )
+        }) {
             try Task.checkCancellation()
+            if let error { throw error }
             switch readiness {
-            case .pending: continue
+            case .pending:
+                // The memory is named only when it is the known cause: pressure keeps the check from being sent, or
+                // (above) the check was refused for it. A check already sent goes on under pressure.
+                if waited != nil, pressure { throw LLMServiceError.notEnoughMemory(neededBytes: 0, freeBytes: 0) }
+                if waited == Self.questionCheckWait { throw AskRunner.Model.StillChecking() }
+                // A download may take as long as it needs; the time counts from the installed model.
+                guard timer == nil, case .ready = installs.readiness[id] else { continue }
+                timer = questionTimer(question)
             case .ready: return true
             case .unavailable: return false
             case .checkFailed: throw LLMServiceError.quickCheckFailed("modelCheckFailed")
             }
         }
         return false
+    }
+
+    private func questionTimer(_ question: UUID) -> Task<Void, Never> {
+        let sleep = sleep
+        return Task { [weak self] in
+            do {
+                try await sleep(Self.questionMemoryWait)
+                self?.questionWaits[question] = Self.questionMemoryWait
+                try await sleep(Self.questionCheckWait - Self.questionMemoryWait)
+                self?.questionWaits[question] = Self.questionCheckWait
+            } catch {}
+        }
     }
 
     /// The LLM budget for the This Mac line; nil below 16 GiB or without a working set (D5). Never asks the service.
@@ -528,31 +614,43 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     }
 
     /// The next check due: a ready model without a quick check on this engine, then one that passed without a
-    /// speed measurement on this engine.
+    /// speed measurement on this engine. The model a question waits for comes first, then the chosen ones.
     private func nextCheck() -> (ModelSpec, Check)? {
-        for spec in specs {
+        let first =
+            specs.filter { isAwaited($0.id) } + specs.filter { $0.id == preferredAskModelID }
+            + specs.filter { $0.id == selectedModelID }
+        for spec in first + specs {
             guard case .ready = installs.readiness[spec.id] else { continue }
             let key = Self.checkKey(spec)
             guard let result = quickCheckRecords[key] else {
-                if erroredChecks.contains("quick|\(key)") { continue }
+                if isSkipped("quick|\(key)") { continue }
                 return (spec, .quick(spec.id))
             }
-            if result.passed, speeds[spec.id] == nil, !erroredChecks.contains("speed|\(key)") {
+            if result.passed, speeds[spec.id] == nil, !isSkipped("speed|\(key)") {
                 return (spec, .speed(spec.id))
             }
         }
         return nil
     }
 
-    /// Checks wait during pressure (until 10 s of `.normal`), in Low Power Mode and at thermal serious.
-    private var conditionsAllowChecks: Bool {
-        !pressureHeld && !probes.lowPowerMode() && !probes.thermalSerious()
+    private func isSkipped(_ check: String) -> Bool {
+        erroredChecks.contains(check) || memoryRefusedChecks.contains(check)
+    }
+
+    private func isAwaited(_ id: ModelSpec.ID) -> Bool { askWaits[id, default: 0] > 0 }
+
+    /// Checks wait during pressure (until 10 s of `.normal`), in Low Power Mode and at thermal serious. A quick check
+    /// that a question waits for waits only for pressure, as the question itself would.
+    private func conditionsAllow(_ check: Check) -> Bool {
+        if pressureHeld { return false }
+        if case .quick(let id) = check, isAwaited(id) { return true }
+        return !probes.lowPowerMode() && !probes.thermalSerious()
     }
 
     private func runDueChecks() {
-        guard checkTask == nil, nextCheck() != nil else { return }
+        guard checkTask == nil, let next = nextCheck() else { return }
         guard !pressureHeld else { return }
-        guard conditionsAllowChecks else {
+        guard conditionsAllow(next.1) else {
             retryLater()
             return
         }
@@ -566,7 +664,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
             checkTask = nil
             runningCheck = nil
         }
-        while conditionsAllowChecks, let next = nextCheck() {
+        while let next = nextCheck(), conditionsAllow(next.1) {
             let (spec, check) = next
             runningCheck = check
             do {
@@ -581,7 +679,19 @@ private nonisolated final class PressureSource: @unchecked Sendable {
                 return
             } catch {
                 let kind = if case .quick = check { "quick" } else { "speed" }
-                erroredChecks.insert("\(kind)|\(Self.checkKey(spec))")
+                let key = "\(kind)|\(Self.checkKey(spec))"
+                // The question ends with the reason instead of waiting on.
+                if isAwaited(spec.id) { awaitedErrors[spec.id] = error as? LLMServiceError ?? .cancelled }
+                if case LLMServiceError.notEnoughMemory = error {
+                    // Not the model's fault: the other models get their checks, and this one runs again by itself
+                    // after a full pause, so a summary that waits for it is written once there is memory.
+                    memoryRefusedChecks.insert(key)
+                    retryTask?.cancel()
+                    retryTask = nil
+                    retryLater()
+                } else {
+                    erroredChecks.insert(key)
+                }
                 HaloLog.llm.notice("llm check failed model=\(spec.id, privacy: .public) kind=\(kind, privacy: .public)")
             }
             if Task.isCancelled { return }
@@ -596,6 +706,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
             try? await sleep(Self.conditionRetry)
             guard let self, !Task.isCancelled else { return }
             retryTask = nil
+            memoryRefusedChecks = []
             runDueChecks()
         }
     }

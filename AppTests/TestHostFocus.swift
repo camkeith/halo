@@ -16,6 +16,9 @@ import AppKit
 ///
 /// `NSWorkspace.frontmostApplication` still names the real frontmost app, so a test must not wait for Halo there.
 @objc(HaloTestHostFocus) final class TestHostFocus: NSObject {
+    @MainActor private static var focusEvents: [String] = []
+    @MainActor static var focusTrace: String { focusEvents.joined(separator: "\n") }
+
     /// XCTest creates the bundle's principal class on the main thread as it loads the bundle.
     override init() {
         super.init()
@@ -25,20 +28,41 @@ import AppKit
     @MainActor private static func install() {
         NSApp.setActivationPolicy(.accessory)
         _ = NSEvent.addLocalMonitorForEvents(matching: .appKitDefined) { event in
-            event.subtype == .applicationDeactivated ? nil : event
+            guard event.subtype == .applicationDeactivated else { return event }
+            MainActor.assumeIsolated { record("filtered deactivation") }
+            return nil
         }
         // Closing a key nonactivating panel clears the active state without an event or a notification.
-        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
-            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { if !NSApp.isActive { activate() } }
+        for name in [
+            NSWindow.didMoveNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+            NSWindow.willCloseNotification,
+        ] {
+            let repairsActivation = name == NSWindow.didResignKeyNotification || name == NSWindow.willCloseNotification
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { notification in
+                let window = notification.object as? NSWindow
+                MainActor.assumeIsolated { record(name.rawValue, window: window) }
+                if repairsActivation {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { if !NSApp.isActive { activate() } }
+                    }
                 }
             }
         }
+        _ = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { record("active Space changed") } }
         // AppKit clears the active state once, at the app's first event; take that event before activating.
         NSApp.postEvent(event(.applicationDefined), atStart: true)
         _ = NSApp.nextEvent(matching: .applicationDefined, until: .distantPast, inMode: .default, dequeue: true)
         activate()
+    }
+
+    @MainActor private static func record(_ event: String, window: NSWindow? = nil) {
+        let context = window.map { "window=\($0.windowNumber) frame=\($0.frame) onSpace=\($0.isOnActiveSpace)" } ?? ""
+        if focusEvents.count == 24 { focusEvents.removeFirst() }
+        focusEvents.append(
+            "\(ProcessInfo.processInfo.systemUptime) \(event) \(context) key=\(NSApp.keyWindow?.windowNumber ?? -1) active=\(NSApp.isActive)"
+        )
     }
 
     @MainActor private static func activate() {

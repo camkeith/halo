@@ -1,0 +1,107 @@
+{
+  "title": "Vendor check-in",
+  "date": "2026-12-16T10:00:00-08:00",
+  "me": "Cameron",
+  "lines": [
+    "Cameron: Morning. Thanks for making time, I know it's a busy week on your side.",
+    "Dana: No problem. I have the contract, the beta list and the offsite on my list.",
+    "Cameron: Let's start with the contract. Could you send me the signed contract by Friday?",
+    "Dana: Yes, that should work, legal has it on their desk now.",
+    "Cameron: Great. And the budget, did finance get it?",
+    "Dana: Not yet. Please hold off on sending the budget to finance until the audit is done, they only get confused by drafts.",
+    "Cameron: Understood. What about the press release? I'll send the press release to the agency this afternoon.",
+    "Dana: Actually, scratch that, Priya took care of it this morning.",
+    "Cameron: Oh good, that saves me some time.",
+    "Dana: Can you stop the weekly email to the beta list? People say it's too much.",
+    "Cameron: Sure, that makes sense, the open rate was terrible anyway.",
+    "Dana: Could you also present the roadmap at the offsite?",
+    "Cameron: No, sorry, I'm travelling that day, that one belongs with Marcus.",
+    "Dana: Fair enough. I'll send the slides to Tom by Wednesday so he can check the numbers.",
+    "Cameron: Perfect. Would you believe the caterer charged us double for the lunch last time?",
+    "Dana: I heard. They apologised and paid half of it back.",
+    "Cameron: Okay, and the beta itself, where are we?",
+    "Dana: Let's ship the beta on Friday, the testers are happy with it.",
+    "Cameron: Hmm, the crash on the login page is still open though. It hit forty people yesterday.",
+    "Dana: True, I forgot about that one. Then we will not ship the beta on Friday, we ship it on January ninth.",
+    "Cameron: Agreed, January ninth.",
+    "Dana: I'll be honest, the login page has been a mess since the migration.",
+    "Cameron: I'll review the crash reports and the test plan next Friday.",
+    "Dana: Sounds good. Anything else?",
+    "Cameron: No, I think that's everything. Have a good week.",
+    "Dana: You too. Bye."
+  ],
+  "actionItems": [
+    {
+      "id": "A1",
+      "owner": "Dana",
+      "due": "2026-12-18",
+      "match": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A2",
+      "owner": "Cameron",
+      "match": [
+        "weekly email",
+        "beta list"
+      ]
+    },
+    {
+      "id": "A3",
+      "owner": "Dana",
+      "match": [
+        "slides"
+      ]
+    },
+    {
+      "id": "A4",
+      "owner": "Cameron",
+      "match": [
+        "crash report",
+        "test plan"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "X1",
+      "match": [
+        "budget"
+      ]
+    },
+    {
+      "id": "X2",
+      "match": [
+        "press release"
+      ]
+    },
+    {
+      "id": "X3",
+      "match": [
+        "roadmap"
+      ]
+    },
+    {
+      "id": "X4",
+      "match": [
+        "caterer",
+        "lunch"
+      ]
+    },
+    {
+      "id": "X5",
+      "match": [
+        "login"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "match": [
+        "January"
+      ]
+    }
+  ]
+}

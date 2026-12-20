@@ -64,12 +64,13 @@ final class DictationWiring {
     /// Retry through the one cleaner; `engineRoute` turns the stored pin into the engine sessions prefer (D9).
     init(
         monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub, history: DictationHistorySink,
+        workAdmission: DictationWorkAdmission,
         allowsModel: @escaping @Sendable () -> Bool,
         engineRoute: @escaping @MainActor (SpeechEngineID?) -> SpeechEngineID?
     ) {
         self.monitor = monitor
         self.hub = hub
-        let tap = KeyEventTap()
+        let tap = KeyEventTap(workAdmission: workAdmission)
         self.tap = tap
         // The Globe key's action from the health report, so a key event never reads preferences.
         let settings = DictationSettings(
@@ -127,7 +128,7 @@ final class DictationWiring {
                 glossary: { vocabulary.glossary },
                 snippets: { vocabulary.snippets },
                 snippetClipboard: { inserter.mayReadClipboard ? PasteboardReading.live.read().string : nil },
-                learned: { _, pairs in vocabulary.learned(pairs) },
+                learned: { id, pairs in vocabulary.learned(pairs, from: id) },
                 termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
@@ -151,9 +152,12 @@ final class DictationWiring {
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) { wiring in
             wiring.controller.dropInsertionRecord(unlessIn: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         }
-        observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")) { wiring in
-            wiring.controller.dropInsertionRecord()
-        }
+        // Undocumented names stay out of the store edition, which reads no field and so keeps no record (D10).
+        #if !HALO_APP_STORE
+            observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")) { wiring in
+                wiring.controller.dropInsertionRecord()
+            }
+        #endif
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { wiring in
             wiring.tap.recreate(reason: .session)
         }

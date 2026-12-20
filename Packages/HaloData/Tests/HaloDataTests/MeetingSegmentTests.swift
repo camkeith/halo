@@ -33,6 +33,9 @@ import Testing
             #expect(record.state == .processing)
             #expect(record.finalEngine == nil)
             #expect(record.recordings.count == 2)
+            for segment in live {
+                #expect(try await store.transcriptBlockParts(meetingID: id, blockID: segment.id) == [segment.id])
+            }
             #expect(try await store.meetingSegments(id: id) == live)
             #expect(try await store.search(.meeting, query: "pineapple") == [id])
             #expect(try await store.search(.meeting, query: "blueberry").isEmpty)
@@ -247,4 +250,57 @@ private func withMeetingStore(_ body: (LocalStore) async throws -> Void) async t
     let store = fixture.store()
     try await store.open()
     try await body(store)
+}
+
+extension MeetingSegmentTests {
+    @Test func blocksSurviveMigrationSplitMergeAndCompetingRevisions() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v13-notes-vault")
+        try await old.open()
+        let id = try await startMeeting(old)
+        let original = MeetingSegmentDraft(startMs: 0, endMs: 800, text: "café time")
+        try await old.withWrite { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO transcript_segment (id, meeting_id, track, pass, start_ms, end_ms, text, taint)
+                    VALUES (?, ?, 'me', 'live', ?, ?, ?, 'first-party')
+                    """, arguments: [LocalStore.newID(), id, original.startMs, original.endMs, original.text])
+        }
+        let block = try #require(try await old.meetingSegments(id: id).first?.id)
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.transcriptBlockParts(meetingID: id, blockID: block) == [block])
+        let split = [
+            MeetingSegmentDraft(startMs: 0, endMs: 400, text: "café"),
+            MeetingSegmentDraft(startMs: 400, endMs: 800, text: "time"),
+        ]
+        try await store.replaceSegments(meetingID: id, track: .me, with: split, engine: "test", ms: 1)
+        let ids = try await store.meetingSegments(id: id).map(\.id)
+        await store.close()
+        let next = fixture.store()
+        try await next.open()
+        #expect(try await next.transcriptBlockParts(meetingID: id, blockID: block) == ids)
+        async let first: Void = next.replaceSegments(meetingID: id, track: .me, with: [original], engine: "a", ms: 1)
+        async let second: Void = next.replaceSegments(meetingID: id, track: .me, with: [original], engine: "b", ms: 2)
+        _ = try await (first, second)
+        let count = try await next.withDatabase { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM transcript_block")
+        }
+        #expect(count == 4)
+        let merged = try await next.meetingSegments(id: id).map(\.id)
+        for anchor in ids + [block] {
+            #expect(try await next.transcriptBlockParts(meetingID: id, blockID: anchor) == merged)
+        }
+        try await next.replaceSegments(meetingID: id, track: .me, with: [original, original], engine: "a", ms: 1)
+        #expect(try await next.transcriptBlockParts(meetingID: id, blockID: block).isEmpty)
+        let yes = MeetingSegmentDraft(startMs: 0, endMs: 800, text: "yes")
+        let yesterday = MeetingSegmentDraft(startMs: 0, endMs: 800, text: "yesterday")
+        try await next.replaceSegments(meetingID: id, track: .me, with: [yes], engine: "a", ms: 1)
+        let yesID = try #require(try await next.meetingSegments(id: id).first?.id)
+        try await next.replaceSegments(meetingID: id, track: .me, with: [yesterday], engine: "a", ms: 1)
+        #expect(try await next.transcriptBlockParts(meetingID: id, blockID: yesID).isEmpty)
+        await next.close()
+    }
 }

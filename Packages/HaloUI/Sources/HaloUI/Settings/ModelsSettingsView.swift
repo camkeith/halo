@@ -36,7 +36,8 @@ public struct ModelsSettingsView: View {
         self.selectedLanguageModel = selectedLanguageModel
         switch opening {
         case .remove(let id):
-            _removing = State(initialValue: (state.speechRows + state.cleanupRows).first { $0.id == id })
+            _removing = State(
+                initialValue: (state.speechRows + state.cleanupRows + state.searchRows).first { $0.id == id })
         case .removeLanguageModel(let id):
             _removingLanguageModel = State(initialValue: language?.rows.first { $0.id == id })
         case .discard(let id):
@@ -101,6 +102,18 @@ public struct ModelsSettingsView: View {
                 Text(S.cleanupTitle)
             } footer: {
                 LeavesMacCartouche(S.leavesMac)
+            }
+            if !state.searchRows.isEmpty {
+                Section {
+                    if !state.searchLine.isEmpty { SettingsLine(text: state.searchLine) }
+                    ForEach(state.searchRows) { row in
+                        ModelRowView(row: row, actions: actions, removing: $removing, redownloading: $redownloading)
+                    }
+                } header: {
+                    Text(S.searchTitle)
+                } footer: {
+                    LeavesMacCartouche(S.leavesMac)
+                }
             }
             if let title = state.downloadTitle {
                 Section {
@@ -253,7 +266,7 @@ private struct ModelRowView: View {
                     }
                 }
             }
-            Text(row.revision)
+            Text("Revision \(row.revision)")
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .accessibilityLabel("Revision \(row.revisionFull)")
@@ -281,7 +294,7 @@ private struct ModelRowView: View {
         .padding(.vertical, HaloTokens.Spacing.xxs)
     }
 
-    /// "Ready · 0.07 s on this Mac · 0.6 GB" with the time in Martian Mono; a failed check's sentence on its own
+    /// "Ready · 0.07 s on this Mac · 632.2 MB" with the time in Martian Mono; a failed check's sentence on its own
     /// (add-model-self-test D8), with a trailing measured time in Martian Mono.
     private var statusLine: some View {
         let mono = HaloFonts.font(HaloTokens.Typography.monoMeta)

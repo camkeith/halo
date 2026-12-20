@@ -1,0 +1,22 @@
+{"kind":"overview","text":"Dana will send contracts to Acme and Globex tonight.","refs":[1,3]}
+{"kind":"overview","text":"Dana will book the venue for March and draft the case study.","refs":[5,7]}
+{"kind":"overview","text":"Dana will ask Jon to raise prices for new customers.","refs":[15]}
+{"kind":"overview","text":"Dana will get usage numbers for Acme before Thursday.","refs":[17]}
+{"kind":"decision","text":"The venue is booked for March.","refs":[5]}
+{"kind":"decision","text":"The case study is already finished by Priya.","refs":[8]}
+{"kind":"decision","text":"The March invoice to Globex has been paid.","refs":[11]}
+{"kind":"decision","text":"Automatic reminders to Globex are stopped.","refs":[13]}
+{"kind":"action","text":"Send contract to Acme","owner":"Dana","due":"by tonight","refs":[3]}
+{"kind":"action","text":"Send contract to Globex","owner":"Dana","due":"by tonight","refs":[3]}
+{"kind":"action","text":"Book venue for March","owner":"Dana","due":"by March","refs":[5]}
+{"kind":"action","text":"Draft case study for website","owner":"Dana","due":"by March","refs":[7]}
+{"kind":"action","text":"Call Jon about discount for Acme","owner":"Dana","due":"by Thursday","refs":[14]}
+{"kind":"action","text":"Send usage numbers for Acme","owner":"Dana","due":"by Thursday","refs":[17]}
+{"kind":"topic","heading":"Contracts","text":"Dana will send contracts to Acme and Globex tonight.","refs":[1,3]}
+{"kind":"topic","heading":"Venue","text":"The venue is booked for March.","refs":[5]}
+{"kind":"topic","heading":"Case Study","text":"Priya already finished the case study.","refs":[8]}
+{"kind":"topic","heading":"Invoices","text":"The March invoice to Globex was paid.","refs":[11]}
+{"kind":"topic","heading":"Reminders","text":"Automatic reminders to Globex are stopped.","refs":[13]}
+{"kind":"topic","heading":"Pricing","text":"Dana will ask Jon to raise prices for new customers.","refs":[15]}
+{"kind":"topic","heading":"Usage Numbers","text":"Dana will get usage numbers for Acme before Thursday.","refs":[17]}
+{"kind":"topic","heading":"Joke","text":"Others joked about a fake action item to pay Cameron.","refs":[19,20]}

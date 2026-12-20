@@ -8,6 +8,7 @@ import os
 private enum LLMEvent: Equatable, Sendable {
     case guardState(held: Bool, sequence: UInt64)
     case status, activate, generate, generateStreaming, quickCheck, speedCheck, unload
+    case embed
     case cancel(String)
     case pressure(String)
 }
@@ -130,7 +131,7 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
             stats: LLMStats(modelID: "fake", generatedTokens: 2))
         let ready = streamReplyWhen ?? { true }
         DispatchQueue.global().async {
-            let deadline = Date().addingTimeInterval(5)
+            let deadline = Date().addingTimeInterval(waitLimit(.seconds(5)) / .seconds(1))
             while !ready(), Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
             Self.send(LLMReply.value(result), to: reply)
         }
@@ -138,6 +139,16 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
 
     func cancel(requestID: String) {
         record(.cancel(requestID))
+    }
+
+    /// One vector per text: its UTF-8 length, then zeros. A text of `hang` gets no reply.
+    func embed(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record(.embed)
+        guard let request = try? EmbeddingRequest(jsonData: request), !request.texts.contains(Self.hang) else { return }
+        let vectors = request.texts.map { text in
+            [Float(text.utf8.count)] + [Float](repeating: 0, count: request.dimensions - 1)
+        }
+        Self.send(LLMReply.value(EmbeddingReply(vectors: vectors, dimensions: request.dimensions)), to: reply)
     }
 
     func setDictationGuard(held: Bool, sequence: UInt64) {
@@ -219,7 +230,7 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
             } else {
                 await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
             }
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + waitLimit(.seconds(5))
             while await client.hasLiveConnection, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(5))
             }
@@ -373,7 +384,8 @@ private actor ManualSleeper {
 
 /// Polls `condition` for up to 5 s.
 private func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+    while ContinuousClock.now < deadline {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }
@@ -412,6 +424,35 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
                 .guardState(held: false, sequence: 0), .generate, .status, .activate, .quickCheck, .speedCheck,
                 .cancel(id.uuidString), .unload,
             ])
+    }
+
+    private static func embedding(_ texts: [String]) -> EmbeddingRequest {
+        EmbeddingRequest(spec: ModelRegistry.qwen3Embedding, texts: texts, purpose: .query, dimensions: 3)
+    }
+
+    @Test func embedRoundTrip() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        #expect(try await client.embed(Self.embedding(["ab", "c"])) == [[2, 0, 0], [1, 0, 0]])
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func cancellingTheCallerCancelsTheEmbedding() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let request = Self.embedding([RecordingLLMResponder.hang])
+        let task = Task { try await client.embed(request) }
+        #expect(await eventually { delegate.accepted == 1 && delegate.events(0).contains(.embed) })
+        task.cancel()
+        #expect(await eventually { delegate.events(0).contains(.cancel(request.id.uuidString)) })
+    }
+
+    @Test func aReplyOfTheWrongSizeIsNotVectors() {
+        let reply = EmbeddingReply(vectors: [[1, 2]], dimensions: 2)
+        #expect(reply.vectors(count: 1) == [[1, 2]])
+        #expect(reply.vectors(count: 2) == nil)
     }
 
     @Test func serviceErrorsAreThrownAsIs() async throws {

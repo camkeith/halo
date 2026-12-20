@@ -340,6 +340,7 @@ import Testing
         await model.storeOpened()
         model.state.select(.section(.ask))
         model.state.open(.item(.chat, chat))
+        model.host.dictationsSelection = { _ in "stale" }
         let item = NSMenuItem(
             title: "Move to Trash", action: #selector(AppDelegate.moveLibraryItemsToTrash(_:)), keyEquivalent: "")
         #expect(model.validate(item, editingText: false))
@@ -692,7 +693,7 @@ import Testing
         let note = try await store.store.insertNote(title: "Q1 planning", body: "Goals", createdAt: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
 
-        model.moveToTrash([note])
+        model.moveToTrash([LibraryWindowState.rowID(.note, note)])
         try await waitUntil { undo.canUndo }
         #expect(undo.undoActionName == "Move to Trash")
         #expect(try await store.store.trashRows().map(\.id) == [note])
@@ -700,6 +701,128 @@ import Testing
         undo.undo()
         try await waitUntil { try await store.store.trashRows().isEmpty }
         try await waitUntil { model.state.snapshot.notes.map(\.id) == [note] }
+    }
+
+    // MARK: Trash everywhere (add-trash-everywhere)
+
+    /// The shipping build: a dictation moved to Trash leaves the rows, Trash lists it by kind, the notice offers
+    /// Undo, and the notice's Undo puts it back (removing Edit › Undo Move to Trash) and leaves Undo Put Back.
+    @Test func dictationMoveToTrashShowsTheNoticeAndItsUndoPutsItBack() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let id = try await store.store.insertDictation(
+            rawText: "call the bank", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let model = LibraryWindowModel(
+            store: store.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        let undo = UndoManager()
+        model.undoManager = { undo }
+        final class Changes { var count = 0 }
+        let changes = Changes()
+        model.host.dictationsChanged = { changes.count += 1 }
+        await model.storeOpened()
+        #expect(!model.state.showsTrash)
+
+        model.moveToTrash([LibraryWindowState.rowID(.dictation, id)])
+        try await waitUntil { model.state.trash.map(\.id) == [id] && model.state.trashNotice != nil }
+        #expect(model.state.trash.first?.kind == .dictation)
+        #expect(model.state.snapshot.dictations.isEmpty)
+        #expect(model.state.showsTrash)
+        #expect(model.state.trashNotice?.text == "Moved to Trash")
+        #expect(undo.undoActionName == "Move to Trash")
+        #expect(changes.count >= 1)
+
+        model.undoNotice()
+        #expect(model.state.trashNotice == nil)
+        try await waitUntil { model.state.trash.isEmpty && model.state.snapshot.dictations.map(\.id) == [id] }
+        try await waitUntil { undo.canUndo && undo.undoActionName == "Put Back" }
+        undo.undo()
+        try await waitUntil { model.state.trash.map(\.id) == [id] }
+    }
+
+    /// Edit › Undo of a Move to Trash clears the notice, so its button never reverts the change twice.
+    @Test func editUndoClearsTheNotice() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let id = try await store.store.insertDictation(
+            rawText: "draft", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let model = LibraryWindowModel(store: store.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        let undo = UndoManager()
+        model.undoManager = { undo }
+        await model.storeOpened()
+        model.moveToTrash([LibraryWindowState.rowID(.dictation, id)])
+        try await waitUntil { model.state.trashNotice != nil && undo.canUndo }
+        undo.undo()
+        #expect(model.state.trashNotice == nil)
+        try await waitUntil { model.state.trash.isEmpty }
+        model.undoNotice()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.state.alert == nil)
+        #expect(model.state.snapshot.dictations.map(\.id) == [id])
+    }
+
+    /// Put Back, Delete Now and Delete Immediately by row id for dictations; Delete Immediately erases from the
+    /// collection with no Undo.
+    @Test func dictationTrashActionsByRowID() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let now = LibraryFixtures.now
+        let back = try await store.store.insertDictation(
+            rawText: "put back", cleanedText: nil, bundleID: nil, createdAt: now)
+        let gone = try await store.store.insertDictation(
+            rawText: "delete now", cleanedText: nil, bundleID: nil, createdAt: now.addingTimeInterval(1))
+        let erased = try await store.store.insertDictation(
+            rawText: "erase", cleanedText: nil, bundleID: nil, createdAt: now.addingTimeInterval(2))
+        try await store.store.trashDictations(ids: [back, gone], at: now)
+        let model = LibraryWindowModel(store: store.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        let undo = UndoManager()
+        model.undoManager = { undo }
+        await model.storeOpened()
+        #expect(Set(model.state.trash.map(\.id)) == [back, gone])
+
+        model.restore([LibraryWindowState.rowID(.dictation, back)])
+        try await waitUntil { model.state.trash.map(\.id) == [gone] }
+        #expect(undo.undoActionName == "Put Back")
+        model.makeActions().deleteNow(LibraryWindowState.rowID(.dictation, gone))
+        try await waitUntil { model.state.trash.isEmpty }
+        #expect(try await store.store.dictation(id: gone) == nil)
+
+        model.state.select(.section(.dictations))
+        model.state.alert = .deleteImmediately(rowIDs: [LibraryWindowState.rowID(.dictation, erased)])
+        model.makeActions().deleteImmediately([LibraryWindowState.rowID(.dictation, erased)])
+        try await waitUntil { !model.state.snapshot.dictations.contains { $0.id == erased } }
+        #expect(try await store.store.dictation(id: erased) == nil)
+        #expect(try await store.store.trashRows().isEmpty)
+        #expect(undo.undoActionName == "Put Back")
+    }
+
+    /// File › Move to Trash acts on the shown dictation, else the Dictations list's selection.
+    @Test func deletionTargetsFollowTheShownOrSelectedDictation() async throws {
+        let model = LibraryWindowModel(store: nil, registry: .shipping, defaults: LibraryTestStore.defaults())
+        model.state.ownedSections = [.dictations]
+        model.host.dictationsSelection = { range in range == nil ? "picked" : nil }
+        #expect(model.deletionTargets.isEmpty)
+        model.state.select(.section(.dictations))
+        #expect(model.deletionTargets == ["dictation:picked"])
+        model.state.lens.range = DateInterval(start: LibraryFixtures.now, duration: 60)
+        #expect(model.deletionTargets.isEmpty)
+        model.perform(.deleteImmediately)
+        #expect(model.state.alert == nil)
+        model.state.lens.range = nil
+        model.perform(.deleteImmediately)
+        #expect(model.state.alert == .deleteImmediately(rowIDs: ["dictation:picked"]))
+        #expect(model.deletionTargets.isEmpty)
+        model.state.alert = nil
+        model.state.overlay = .palette
+        #expect(model.deletionTargets.isEmpty)
+        model.state.overlay = nil
+        model.state.setMode(.list)
+        #expect(model.deletionTargets.isEmpty)
+        model.state.setMode(.timeline)
+        model.state.open(.item(.dictation, "shown"))
+        #expect(model.deletionTargets == ["dictation:shown"])
+        model.state.path = []
+        model.state.select(.section(.trash))
+        #expect(model.deletionTargets.isEmpty)
     }
 
     @Test(arguments: [false, true], [false, true])
@@ -731,7 +854,8 @@ import Testing
 
         // Undo processes the original group in reverse. Its inverse reverses that order again on Redo.
         let revertOrder = partiallyApplied ? [completed, blocked, untouched] : [blocked, completed, untouched]
-        model.moveToTrash(isRedo ? revertOrder : Array(revertOrder.reversed()))
+        model.moveToTrash(
+            (isRedo ? revertOrder : Array(revertOrder.reversed())).map { LibraryWindowState.rowID(.note, $0) })
         try await waitUntil { undo.canUndo && Set(model.state.trash.map(\.id)) == allNotes }
         if isRedo {
             undo.undo()
@@ -814,7 +938,7 @@ import Testing
         model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
         await model.storeOpened()
 
-        model.moveToTrash([blocked, kept])
+        model.moveToTrash([blocked, kept].map { LibraryWindowState.rowID(.note, $0) })
         try await waitUntil { undo.canUndo && Set(model.state.trash.map(\.id)) == [blocked, kept] }
         try await store.restoreNote(id: kept, at: now)
         await model.reload()
@@ -887,6 +1011,43 @@ import Testing
         undo.undo()
         try await waitUntil { try await store.store.trashRows().map(\.id) == [note] }
         try await waitUntil { model.state.trash.map(\.id) == [note] }
+    }
+
+    @Test func folderWritesPromptForRecoveryButDeletionStaysAvailable() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let note = try await store.store.insertNote(title: "Existing", body: "", createdAt: LibraryFixtures.now)
+        try await store.store.createFolder(name: "Work", parentID: nil, at: LibraryFixtures.now)
+        let folder = try #require(try await store.store.folders().first)
+        let (model, undo) = await notesModel(store)
+        let coordinator = try #require(model.notes)
+        var prompts = 0
+        coordinator.canWriteNotes = { false }
+        coordinator.verifyRecovery = {
+            prompts += 1
+            return false
+        }
+        let actions = model.makeActions()
+        actions.createFolder("New", nil)
+        actions.renameFolder(folder.id, "Changed")
+        actions.fileNotes([note], folder.id)
+        try await waitUntil { prompts == 3 }
+        #expect(try await store.store.folders() == [folder])
+        #expect(try await store.store.libraryRows(.note).first?.folderID == nil)
+        #expect(!undo.canUndo)
+
+        actions.deleteFolder(folder.id)
+        try await waitUntil { try await store.store.folders().isEmpty }
+        #expect(prompts == 3)
+
+        coordinator.verifyRecovery = { [weak coordinator] in
+            prompts += 1
+            coordinator?.canWriteNotes = { true }
+            return true
+        }
+        actions.createFolder("Confirmed", nil)
+        try await waitUntil { try await store.store.folders().first?.name == "Confirmed" }
+        #expect(prompts == 4)
     }
 
     @Test func undoRedoUndoMoveToFolder() async throws {
@@ -1255,14 +1416,14 @@ import Testing
             rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil, createdAt: now)
         await model.reload()
         #expect(model.state.arrivals == [fresh])
-        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+        try await waitUntil(timeout: waitLimit(.milliseconds(500))) { model.state.arrivals.isEmpty }
 
         let long = try await store.store.insertDictation(
             rawText: "A long hands-free dictation.", cleanedText: nil, bundleID: nil,
             createdAt: Date().addingTimeInterval(-300))
         await model.reload()
         #expect(model.state.arrivals == [long])
-        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+        try await waitUntil(timeout: waitLimit(.milliseconds(500))) { model.state.arrivals.isEmpty }
 
         // A dictation cut off by a crash comes back at the next open as recovered: no motion.
         let id = UUID()
@@ -1429,7 +1590,11 @@ actor FailingOnceKeyStore: KeyStore {
     func recoverySecret() async throws -> Data? { await inner.recoverySecret() }
     func saveDatabaseKey(_ data: Data) async throws { await inner.saveDatabaseKey(data) }
     func saveAudioKey(_ data: Data) async throws { await inner.saveAudioKey(data) }
+    func installRecoveredKeys(database: Data, audio: Data) async throws {
+        try await inner.installRecoveredKeys(database: database, audio: audio)
+    }
     func saveRecoverySecret(_ data: Data) async throws { await inner.saveRecoverySecret(data) }
+    func retireRecoverySecret(matching secret: Data) async { await inner.retireRecoverySecret(matching: secret) }
     func removeDatabaseKey() async throws { await inner.removeDatabaseKey() }
     func removeAudioKey() async throws { await inner.removeAudioKey() }
 }
@@ -1472,7 +1637,7 @@ actor SearchStub {
 
 /// Polls `condition` every 20 ms for up to five seconds.
 @MainActor func waitUntil(
-    timeout: Duration = .seconds(5), sourceLocation: SourceLocation = #_sourceLocation,
+    timeout: Duration = waitLimit(.seconds(5)), sourceLocation: SourceLocation = #_sourceLocation,
     _ condition: @MainActor () async throws -> Bool
 ) async throws {
     let clock = ContinuousClock()

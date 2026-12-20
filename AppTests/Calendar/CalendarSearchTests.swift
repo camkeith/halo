@@ -36,6 +36,7 @@ import Testing
         // The time grid lives in a separate AppKit scroll view and hosting hierarchy.
         try #require(window.makeFirstResponder(strip), "\(responderReport(window))")
         let initialRequest = library.state.focusSearchRequest
+        #expect(!calendar.section.handleViewKey("f"))
         sendFind(to: window)
         #expect(library.state.focusSearchRequest == initialRequest + 1, "Calendar did not handle Command-F")
         let calendarFocused = await eventually { toolbarSearchFieldIsEditing(window) }
@@ -64,6 +65,7 @@ import Testing
         try #require(window.makeFirstResponder(detail.textView))
         try #require(!toolbarSearchFieldIsEditing(window))
         let detailRequest = library.state.focusSearchRequest
+        #expect(!calendar.section.handleViewKey("f", command: true))
         sendFind(to: window)
         #expect(library.state.focusSearchRequest == detailRequest)
         #expect(!toolbarSearchFieldIsEditing(window))
@@ -310,6 +312,10 @@ import Testing
         let tracking = try #require(table.trackingAreas.first { $0.owner is LedgerSelectionPainter })
         let owner = try #require(tracking.owner as? LedgerSelectionPainter)
         #expect(tracking.options.contains([.inVisibleRect, .activeInKeyWindow, .mouseMoved]))
+        // The Mac's own pointer may rest over the table, and its moves would replace the ones sent here. The area is
+        // checked above, so take it out while the painter gets its events directly.
+        table.removeTrackingArea(tracking)
+        defer { table.addTrackingArea(tracking) }
 
         func hoverFill(_ view: NSTableRowView) -> CALayer? {
             view.layer?.sublayers?.first { $0.name == LedgerSelectionPainter.layerName && !$0.isHidden }

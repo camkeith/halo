@@ -139,7 +139,10 @@ import Testing
         #expect(rows[0].text == "Holding Fn in other apps won't start dictation.")
         #expect(rows[1].text == "Halo can't use the microphone, so dictation can't start.")
         #expect(rows[2].text == "Typing into apps is off, so Halo copies your words instead.")
-        #expect(rows.compactMap(\.action?.title) == Array(repeating: "Open System Settings", count: 3))
+        #expect(
+            rows.compactMap(\.action?.title) == [
+                "Open Input Monitoring Settings", "Open Microphone Settings", "Open System Settings",
+            ])
     }
 
     @Test func notNoticedFromInactiveTime() {
@@ -933,6 +936,46 @@ import Testing
         #expect(list.summaries.isEmpty)
         #expect(try await fixture.store.dictationCount(createdBefore: .distantFuture) == 0)
         #expect(fixture.audioFiles().isEmpty)
+    }
+
+    /// add-trash-everywhere D8: Move to Trash (the default) keeps every dictation in Trash with its audio, the pane
+    /// says how many with Undo, and Undo puts them back.
+    @Test func deleteAllMovesToTrashAndUndoPutsThemBack() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let dictations = DictationsModelTests()
+        let list = await dictations.makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        try await dictations.dictate(fixture.store, "the first note", minutesAgo: 5)
+        try await dictations.dictate(fixture.store, "the second note", minutesAgo: 2)
+        await list.reload()
+        let model = HistorySettingsModel(
+            settings: temporaryHistorySettings(), deleteAll: { await list.deleteAll() },
+            trashAll: { await list.trashAll() }, undoTrash: { await list.undoTrash(changeSetID: $0) })
+        model.store = fixture.store
+        await model.trashAll()
+        #expect(list.summaries.isEmpty)
+        #expect(model.state.movedToTrash == 2)
+        #expect(model.state.deletion == .finished)
+        #expect(try await fixture.store.trashRows().count == 2)
+        #expect(fixture.audioFiles().count == 2)
+        await model.undoTrashAll()
+        #expect(model.state.movedToTrash == nil)
+        #expect(list.summaries.count == 2)
+        #expect(try await fixture.store.trashRows().isEmpty)
+        // Erase Immediately also erases what is already in Trash.
+        await model.trashAll()
+        await model.deleteAll()
+        #expect(model.state.movedToTrash == nil)
+        #expect(try await fixture.store.trashRows().isEmpty)
+        #expect(fixture.audioFiles().isEmpty)
+    }
+
+    @Test func aFailedMoveToTrashSaysSo() async {
+        let model = HistorySettingsModel(settings: temporaryHistorySettings(), trashAll: { .failed })
+        model.store = FakeHistoryCounts()
+        await model.trashAll()
+        #expect(model.state.deletion == .failed)
+        #expect(model.state.movedToTrash == nil)
     }
 
     @Test func turningTheFinenessLineOffHidesItInDictations() async throws {

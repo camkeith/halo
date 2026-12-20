@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import Foundation
+import HaloCore
 import Security
 
 /// Microphone authorization (design.md D11).
@@ -23,9 +24,15 @@ public enum GlobeKeyAction: String, Sendable, Codable, CaseIterable {
     case doNothing, changeInputSource, emojiAndSymbols, startDictation
     /// The preference is absent or holds an unknown value.
     case systemDefault
+    /// The store edition does not read the preference (add-macos-testflight D10).
+    case notRead
 
-    public init(fnUsageType: Int?) {
+    /// The key is known to do something of its own, so Fn alone may not be enough.
+    public var acts: Bool { self != .doNothing && self != .notRead }
+
+    public init(fnUsageType: Int?, isAppStore: Bool = HaloEdition.isAppStore) {
         switch fnUsageType {
+        case nil where isAppStore: self = .notRead
         case 0: self = .doNothing
         case 1: self = .changeInputSource
         case 2: self = .emojiAndSymbols
@@ -110,8 +117,9 @@ public struct HealthReport: Sendable, Equatable, Codable {
     public var signature: SignatureKind
 
     /// Fn listening is ready with Input Monitoring, or before 27.3 also with full typing trust (D5).
+    /// In the store edition the typing answer covers only Command-V, so Input Monitoring alone counts.
     public static func hotkeyReady(regime: PermissionRegime, scope: ControlScope, inputMonitoring: Bool) -> Bool {
-        inputMonitoring || (regime != .protectionOverride && scope == .full)
+        inputMonitoring || (!HaloEdition.isAppStore && regime != .protectionOverride && scope == .full)
     }
 
     /// Runs the probes once; the facts are a value read earlier.

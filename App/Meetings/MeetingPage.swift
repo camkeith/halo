@@ -7,9 +7,9 @@ import Observation
 
 /// The store calls the meeting page makes (add-meeting-capture D6, D16). `LocalStore` conforms; tests open a
 /// temporary one.
-protocol MeetingPageStore: Sendable {
+nonisolated protocol MeetingPageStore: Sendable {
     func meeting(id: String) async throws -> MeetingRecord?
-    func meetingSegments(id: String) async throws -> [MeetingSegment]
+    func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot?
     func renameMeeting(id: String, title: String?, at time: Date) async throws -> String?
     func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String?
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
@@ -32,9 +32,21 @@ extension LocalStore: MeetingPageStore {}
     var openMeetingAudio: @MainActor () -> Void
     /// A title, a label or the Trash changed: the library lists refresh (D16).
     var onChanged: @MainActor () -> Void
+    var playback: MeetingPlaybackController? = nil
+    /// Nil in a build or a snapshot without a language model service: the page is the transcript alone.
+    var summaries: MeetingSummaries? = nil
     var now: @MainActor () -> Date = { Date() }
     var locale = Locale.current
     var timeZone = TimeZone.current
+}
+
+/// What summaries need beside the store (add-meeting-notes).
+@MainActor struct MeetingSummaries {
+    var summarizer: MeetingSummarizer
+    var editor: MeetingSummaryEditor
+    var machine: @MainActor () -> MeetingSummaryMapping.Machine
+    var openModels: @MainActor () -> Void
+    var window: @MainActor () -> NSWindow?
 }
 
 /// One meeting's page (D16): reads the meeting and its segments, refreshes once a second while it records or its
@@ -45,12 +57,22 @@ extension LocalStore: MeetingPageStore {}
     private(set) var input: MeetingViewInput?
     /// The meeting moved to Trash from this page; its host closes.
     private(set) var deleted = false
+    private(set) var summaryRecord: MeetingSummaryRecord?
+    /// The last Redact did not finish; the page says so once.
+    var redactFailure: RedactFailure?
+    private var tooShort = false
 
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored var onDeleted: (@MainActor (String) -> Void)?
     /// Called as the page builds a transcript row (the long-meeting test counts them).
     @ObservationIgnored var rowAppeared: (@MainActor @Sendable (String) -> Void)?
     @ObservationIgnored private let context: MeetingPageContext
+    @ObservationIgnored private let playbackOwner = UUID()
+    @ObservationIgnored private var mounted = false
+    @ObservationIgnored private var readToken = UUID()
+    @ObservationIgnored private var request = UUID()
+    @ObservationIgnored private var observation: Task<Void, Never>?
+    @ObservationIgnored private var summaryObservation: Task<Void, Never>?
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// The language picked after the transcript was written, until Redo Final Transcript runs.
     @ObservationIgnored private var redoLanguage: DictationLanguage?
@@ -61,9 +83,33 @@ extension LocalStore: MeetingPageStore {}
     }
 
     var state: MeetingViewState? { input.map(MeetingViewState.make) }
+    var playback: MeetingPlaybackController? { context.playback }
+
+    /// The Summary tab; nil until the final transcript is written.
+    var summary: MeetingSummaryViewState? {
+        guard let input, input.phase == .done, let summaries = context.summaries else { return nil }
+        return MeetingSummaryMapping.state(
+            record: summaryRecord, activity: summaries.summarizer.activities[id],
+            failure: summaries.summarizer.failures[id], tooShort: tooShort, machine: summaries.machine(),
+            othersName: input.othersLabel ?? MeetingViewState.othersLabelDefault,
+            defaultTemplate: summaries.summarizer.defaultTemplate, timeZone: context.timeZone, locale: context.locale)
+    }
+
+    /// The page shows how much memory to free, so it reads again while the summary waits for some.
+    var waitsForMemory: Bool { context.summaries?.summarizer.activities[id] == .waitingForMemory }
 
     /// Reads the page now and then once a second while the meeting records, waits for its final pass or can resume.
     func start() {
+        if !mounted {
+            mounted = true
+            playback?.attach(id: id, owner: playbackOwner) { [weak self] in self?.clearSnapshot() }
+            if let store = context.store as? LocalStore, playback != nil { observe(store) }
+            if let store = context.store as? LocalStore, context.summaries != nil { observeSummary(store) }
+        }
+        startTicks()
+    }
+
+    private func startTicks() {
         guard loop == nil else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -79,8 +125,50 @@ extension LocalStore: MeetingPageStore {}
     }
 
     func stop() {
+        mounted = false
+        readToken = UUID()
+        observation?.cancel()
+        observation = nil
+        summaryObservation?.cancel()
+        summaryObservation = nil
         loop?.cancel()
         loop = nil
+        playback?.detach(owner: playbackOwner)
+    }
+
+    private func observeSummary(_ store: LocalStore) {
+        let id = id
+        summaryObservation = Task { [weak self] in
+            guard let updates = try? await store.observeMeetingSummary(id) else { return }
+            do {
+                for try await record in updates {
+                    guard !Task.isCancelled else { return }
+                    self?.summaryRecord = record
+                }
+            } catch {
+                self?.summaryRecord = nil
+            }
+        }
+    }
+
+    private func observe(_ store: LocalStore) {
+        let token = readToken
+        let id = id
+        observation = Task { [weak self] in
+            do {
+                let updates = try await store.observeMeetingPlayback(id)
+                // The observation can have buffered a pre-invalidation value. Read through the store's
+                // exclusive gate so page publication waits for the mutation that stopped playback.
+                for try await _ in updates {
+                    guard let self, readToken == token, !Task.isCancelled else { return }
+                    await refresh()
+                }
+            } catch {
+                guard let self, readToken == token, !Task.isCancelled else { return }
+                clearSnapshot()
+                apply(nil)
+            }
+        }
     }
 
     private var needsTicks: Bool {
@@ -92,11 +180,30 @@ extension LocalStore: MeetingPageStore {}
     }
 
     func refresh() async {
-        let store = context.store
-        guard let record = try? await store.meeting(id: id), let segments = try? await store.meetingSegments(id: id)
-        else { return }
-        input = makeInput(record, segments: segments)
-        if loop == nil, needsTicks { start() }
+        let token = readToken
+        let current = UUID()
+        request = current
+        let snapshot = try? await context.store.meetingPlaybackSnapshot(id: id)
+        guard readToken == token, request == current, !Task.isCancelled else { return }
+        apply(snapshot)
+    }
+
+    private func clearSnapshot() {
+        request = UUID()
+        input = nil
+    }
+
+    private func apply(_ snapshot: MeetingPlaybackSnapshot?) {
+        input = snapshot.map { makeInput($0.record, segments: $0.segments) }
+        tooShort = MeetingSummaryWriter.isTooShort(
+            (snapshot?.segments ?? []).map {
+                MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
+            })
+        if let store = context.store as? LocalStore, mounted {
+            playback?.present(
+                snapshot?.record, segments: snapshot?.segments ?? [], owner: playbackOwner, store: store)
+        }
+        if mounted, needsTicks { startTicks() }
     }
 
     var actions: MeetingViewActions {
@@ -110,6 +217,8 @@ extension LocalStore: MeetingPageStore {}
             perform: { [weak self] action in self?.run { await $0.perform(action) } },
             renameCallAudio: { [weak self] label in self?.run { await $0.renameCallAudio(label) } },
             delete: { [weak self] in self?.run { await $0.delete() } },
+            redact: { [weak self] segment in self?.run { await $0.redact(segment) } },
+            summary: { [weak self] action in self?.run { await $0.perform(action) } },
             rowAppeared: rowAppeared)
     }
 
@@ -169,6 +278,80 @@ extension LocalStore: MeetingPageStore {}
         }
     }
 
+    func perform(_ action: MeetingSummaryAction) async {
+        guard let summaries = context.summaries else { return }
+        switch action {
+        case .summarize(let raw):
+            let editor = summaries.editor
+            summaries.summarizer.summarize(id, template: .init(rawValue: raw) ?? .general) { set in
+                if let set { editor.registerUndo(set, name: "Summarize Again") }
+            }
+        case .cancel: summaries.summarizer.cancelForGood(id)
+        case .openModels: summaries.openModels()
+        case .play(let anchor): play(from: anchor)
+        case .exportMarkdown: await export(.markdown, in: summaries.window())
+        case .exportPDF: await export(.pdf, in: summaries.window())
+        case .edit, .setOwner, .setDueDay, .setStatus, .remove, .add, .dismiss: await summaries.editor.apply(action)
+        }
+    }
+
+    /// Plays both sides from the cited moment. Without audio, or while Halo captures, the page only shows the words.
+    func play(from anchor: MeetingSummaryAnchor) {
+        playback?.seek(to: Double(anchor.startMilliseconds) / 1_000)
+        playback?.play()
+    }
+
+    private func export(_ format: MeetingExport.Format, in window: NSWindow?) async {
+        guard let state else { return }
+        await MeetingExport.save(format, meeting: state, summary: summary?.content, in: window)
+    }
+
+    enum RedactFailure {
+        case nothingErased
+        /// Nothing was erased: a new final transcript replaced the line.
+        case transcriptChanged
+        case inTrash
+        /// The store committed the erasure, and an encrypted copy of the old audio is left.
+        case cleanupLeft
+        case unknown
+
+        init(_ error: any Error) {
+            self =
+                switch error as? MeetingRedactionFailure {
+                case .cleanupLeft: .cleanupLeft
+                case .unknown: .unknown
+                case .inTrash: .inTrash
+                case nil: error as? StoreError == .conflict ? .transcriptChanged : .nothingErased
+                }
+        }
+
+        var title: String {
+            self == .cleanupLeft ? "The words are erased" : "Halo couldn\u{2019}t redact this."
+        }
+        var message: String {
+            switch self {
+            case .nothingErased: "Nothing was erased. Try again in a moment."
+            case .transcriptChanged: "The transcript changed and nothing was erased. Find the words again."
+            case .inTrash: "The meeting is in Trash and nothing was erased. Restore it first."
+            case .cleanupLeft: "Halo finishes clearing the old audio the next time it opens."
+            case .unknown: "Look at the transcript to see whether the words are still there."
+            }
+        }
+    }
+
+    /// Redact…: the words, the audio and everything written from this meeting are erased for good.
+    func redact(_ segmentID: String) async {
+        guard let store = context.store as? LocalStore else { return }
+        context.summaries?.summarizer.cancel(id)
+        do {
+            try await store.redactMeetingSegment(meetingID: id, segmentID: segmentID)
+        } catch {
+            HaloLog.app.notice("meeting redact failed")
+            redactFailure = RedactFailure(error)
+        }
+        context.onChanged()
+    }
+
     /// Delete Meeting…: Trash with its audio kept for Restore (D6); the page's host closes.
     func delete() async {
         let changeSet: String
@@ -180,6 +363,7 @@ extension LocalStore: MeetingPageStore {}
         }
         // Only a meeting that reached Trash loses its pass; Restore queues it again.
         context.coordinator?.postPass.cancel(id)
+        context.summaries?.summarizer.cancel(id)
         // Its stop or recovery toast goes too, so their buttons cannot act on a meeting in Trash (#116).
         context.coordinator?.meetingTrashed(id)
         deleted = true

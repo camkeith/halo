@@ -66,7 +66,7 @@ struct CalendarMonthView: View {
                                 Text("\(calendar.component(.weekOfYear, from: first.date))")
                                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                                     .foregroundStyle(HaloTokens.Color.ink3.color)
-                                    .padding(.top, HaloTokens.Spacing.xs)
+                                    .padding(.top, HaloTokens.Spacing.sm)
                                     .frame(width: weekColumn, height: cell.height, alignment: .top)
                                     .accessibilityLabel(CalendarHeaderText.week(of: first.date, calendar: calendar))
                             }
@@ -95,7 +95,7 @@ struct CalendarMonthView: View {
                 }
                 .accessibilityLabel(section.calendar.dateText(day.date, .dateTime.weekday(.wide).month(.wide).day()))
             }
-            .frame(height: MonthLayout<OccurrenceKey>.dayHeaderHeight)
+            .frame(height: MonthLayout<OccurrenceKey>.dayHeaderHeight, alignment: .bottom)
             ForEach(day.pills, id: \.key) { pill in
                 if let occurrence = model.occurrences[pill.key] {
                     CalendarMonthPill(day: day.date, pill: pill, occurrence: occurrence, width: width, section: section)
@@ -244,7 +244,7 @@ struct CalendarDayNumberButton: View {
             Text("\(day)")
                 .haloTextStyle(style)
                 .foregroundStyle(
-                    (isToday ? HaloTokens.Color.surface : isInMonth ? HaloTokens.Color.ink : HaloTokens.Color.ink3)
+                    (isToday ? HaloTokens.Color.onGraphite : isInMonth ? HaloTokens.Color.ink : HaloTokens.Color.ink3)
                         .color
                 )
                 .frame(minWidth: diameter, minHeight: diameter)
@@ -337,7 +337,10 @@ struct CalendarYearView: View {
                 Text(month.title).haloTextStyle(HaloTokens.Typography.headline)
             }
             .buttonStyle(CalendarMonthTitleStyle())
-            .onKeyPress(.return) {
+            // Focusable with Keyboard navigation off too, as a Month pill is: macOS 27.3 then refuses a plain
+            // button focus, even from an accessibility client.
+            .focusable(interactions: .edit)
+            .onKeyPress(keys: [.return, .space]) { _ in
                 section.openMonth(month.month)
                 return .handled
             }

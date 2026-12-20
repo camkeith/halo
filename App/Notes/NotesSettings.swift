@@ -14,6 +14,7 @@ import Observation
         static let dictationToToday = "notes.dictationToToday"
         static let keepsFormatting = "notes.keepsFormatting"
         static let textServicesAllowed = "notes.textServicesAllowed"
+        static let suggestsNames = "graph.suggestsNames"
     }
 
     /// Obsidian's default daily note title, which also sorts by date.
@@ -48,6 +49,15 @@ import Observation
         }
     }
 
+    /// Settings › Privacy › "Suggest people and companies" (on, add-knowledge-graph).
+    var suggestsNames: Bool {
+        didSet {
+            defaults.set(suggestsNames, forKey: Key.suggestsNames)
+            suggestsNamesChanged()
+        }
+    }
+    @ObservationIgnored var suggestsNamesChanged: @MainActor () -> Void = {}
+
     /// The owner's own choice for "Also add to Today"; nil until they set it.
     private var dictationToTodayChoice: Bool?
 
@@ -60,6 +70,7 @@ import Observation
         keepsFormatting = defaults.object(forKey: Key.keepsFormatting) as? Bool ?? true
         dictationToTodayChoice = defaults.object(forKey: Key.dictationToToday) as? Bool
         textServicesAllowed = defaults.bool(forKey: Key.textServicesAllowed)
+        suggestsNames = defaults.object(forKey: Key.suggestsNames) as? Bool ?? true
         policy.allowed = textServicesAllowed
     }
 
@@ -70,6 +81,7 @@ import Observation
         dailyTemplateID = nil
         keepsFormatting = true
         textServicesAllowed = false
+        suggestsNames = true
         dictationToTodayChoice = nil
         for key in [Key.dailyTitleFormat, Key.dailyTemplateID, Key.keepsFormatting, Key.dictationToToday] {
             defaults.removeObject(forKey: key)

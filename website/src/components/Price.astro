@@ -1,0 +1,15 @@
+---
+// Price and license in plain words (redesign-website D12). The thresholds repeat LICENSE.
+import Link from './Link.astro';
+import { licensing, repository } from '../site';
+---
+<section class="band band-sunken price" aria-labelledby="price-title">
+  <div class="frame">
+    <h2 id="price-title">Free for personal use.</h2>
+    <div class="price-cols">
+      <p>Also free for an organization with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year.</p>
+      <p>At or over either limit, an organization needs a commercial license. Work you do for an employer counts as your employer’s use, even on your own Mac. <Link href={licensing}>See licensing</Link></p>
+      <p>Halo is source-available. You can <Link href={repository}>read the code</Link>, build it and check what this page says.</p>
+    </div>
+  </div>
+</section>

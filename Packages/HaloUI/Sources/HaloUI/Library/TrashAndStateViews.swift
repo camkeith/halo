@@ -12,7 +12,7 @@ struct TrashView: View {
 
     static func restoreTitle(_ rows: [TrashRowState]) -> String {
         guard !rows.isEmpty else { return "Restore" }
-        return rows.allSatisfy(\.kind.usesPutBack) ? "Put Back" : "Restore"
+        return rows.allSatisfy(\.target.usesPutBack) ? "Put Back" : "Restore"
     }
 
     var body: some View {
@@ -39,7 +39,7 @@ struct TrashView: View {
                     Button(Self.restoreTitle(rows)) { actions.restore(rows.map(\.id)) }
                 }
                 if rows.count == 1, let row = rows.first {
-                    Button("Delete Now…") { state.alert = .deleteNow(id: row.itemID, kind: row.kind) }
+                    Button("Delete Now…") { state.alert = row.deleteAlert }
                 }
                 if state.allowsEmptyTrash {
                     Divider()
@@ -54,14 +54,14 @@ struct TrashView: View {
                     let rowID = state.selection.first,
                     let row = state.trashRows.first(where: { $0.id == rowID })
                 else { return .ignored }
-                state.alert = .deleteNow(id: row.itemID, kind: row.kind)
+                state.alert = row.deleteAlert
                 return .handled
             }
         }
     }
 }
 
-/// Trash's toolbar actions: Restore acts on the selection; Empty Trash… on everything, as a text button as in Finder,
+/// Trash's toolbar actions: Put Back acts on the selection; Empty Trash… on everything, as a text button as in Finder,
 /// so it never sits as a second trash glyph beside another. Delete Now… is in the row menu and on the Delete key.
 struct TrashToolbar: ToolbarContent {
     @Binding var state: LibraryWindowState
@@ -100,7 +100,7 @@ private struct TrashRow: View {
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
-                Text(row.kind.title)
+                Text(row.target.title)
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
                     Text("Trashed")
                     Text(row.trashedDate)

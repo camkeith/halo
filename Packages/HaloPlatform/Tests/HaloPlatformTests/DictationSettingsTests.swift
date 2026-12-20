@@ -30,7 +30,6 @@ struct DictationSettingsTests {
         #expect(settings.keySpace)
         #expect(settings.microphone == .automatic)
         #expect(settings.microphoneName == nil)
-        #expect(!settings.loginItemOffered)
         #expect(settings.speechPin == nil)
         #expect(settings.showHaloIn == "automatic")
         #expect(settings.showLatency)
@@ -68,6 +67,15 @@ struct DictationSettingsTests {
     @Test(arguments: [GlobeKeyAction.changeInputSource, .emojiAndSymbols, .startDictation, .systemDefault])
     func controlOptionOnWhenTheGlobeKeyActs(_ globe: GlobeKeyAction) {
         #expect(settings(globe: globe).controlOption)
+    }
+
+    /// The store edition cannot read the Globe key: the fallback chord stays on, but Fn is the key to press.
+    @Test func anUnreadGlobeKeyKeepsFnAsTheInstructedKey() {
+        let unread = settings(globe: .notRead)
+        unread.key = .fn
+        #expect(unread.controlOption)
+        #expect(unread.instructedKey == .fn)
+        #expect(settings(globe: .systemDefault).instructedKey == .controlOption)
     }
 
     @Test func controlOptionOffForDoNothing() {
@@ -123,7 +131,6 @@ struct DictationSettingsTests {
         first.keySpace = false
         first.microphone = .device(uid: "USB-1")
         first.microphoneName = "Desk Mic"
-        first.loginItemOffered = true
         let second = settings()
         #expect(second.language == .de)
         #expect(second.hasStoredLanguage)
@@ -133,7 +140,6 @@ struct DictationSettingsTests {
         #expect(!second.keySpace)
         #expect(second.microphone == .device(uid: "USB-1"))
         #expect(second.microphoneName == "Desk Mic")
-        #expect(second.loginItemOffered)
         second.microphone = .automatic
         #expect(settings().microphone == .automatic)
         #expect(suite.defaults.string(forKey: DictationSettings.Key.microphone) == "automatic")
@@ -215,6 +221,7 @@ struct DictationSettingsTests {
         #expect(!fresh.showRecentDictations)
         #expect(!fresh.presentingHintShown)
         #expect(!fresh.tipShown)
+        #expect(fresh.pasteNoticesShown == 0)
         #expect(fresh.showAttentionNotices)
         #expect(fresh.showBackgroundNotices)
         #expect(fresh.keepNoticesOnScreen == .standard)
@@ -225,6 +232,7 @@ struct DictationSettingsTests {
         fresh.showRecentDictations = true
         fresh.presentingHintShown = true
         fresh.tipShown = true
+        fresh.pasteNoticesShown = 3
         fresh.showAttentionNotices = false
         fresh.showBackgroundNotices = false
         fresh.keepNoticesOnScreen = .untilClosed
@@ -255,6 +263,7 @@ struct DictationSettingsTests {
         #expect(!stored.trackpadFeedback)
         #expect(stored.presentingHintShown)
         #expect(stored.tipShown)
+        #expect(stored.pasteNoticesShown == 3)
         #expect(!stored.showAttentionNotices)
         #expect(!stored.showBackgroundNotices)
         #expect(stored.keepNoticesOnScreen == .untilClosed)
@@ -267,6 +276,7 @@ struct DictationSettingsTests {
         #expect(!reset.showRecentDictations)
         #expect(!reset.presentingHintShown)
         #expect(!reset.tipShown)
+        #expect(reset.pasteNoticesShown == 0)
         #expect(reset.showAttentionNotices)
         #expect(reset.showBackgroundNotices)
         #expect(reset.keepNoticesOnScreen == .standard)

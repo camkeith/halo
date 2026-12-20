@@ -1187,17 +1187,16 @@ class OfflinePreflightTests(unittest.TestCase):
         for module in ("preflight", "inputs", "lanes", "appcast", "plan"):
             name = f"release_{module}.py"
             shutil.copyfile(ROOT / "Scripts" / name, scripts / name)
-        for name in ("mlx_backport.py", "prepare-mlx-build.py"):
+        for name in ("mlx_sources.py", "mlx-sources.json", "prepare-mlx-build.py"):
             shutil.copyfile(ROOT / "Scripts" / name, scripts / name)
-        shutil.copytree(ROOT / "Scripts/patches/mlx-0.31.4", scripts / "patches/mlx-0.31.4")
         lock = checkout / LOCK
         lock.parent.mkdir(parents=True)
         reviewed = b'{"pins": []}\n'
         lock.write_bytes(reviewed)
         git = ["/usr/bin/git", "-c", "core.hooksPath=/dev/null"]
         subprocess.run([*git, "init", "--quiet"], cwd=checkout, check=True)
-        subprocess.run([*git, "add", "--", LOCK, "Scripts/mlx_backport.py", "Scripts/prepare-mlx-build.py",
-                        "Scripts/patches"], cwd=checkout, check=True)
+        subprocess.run([*git, "add", "--", LOCK, "Scripts/mlx_sources.py", "Scripts/mlx-sources.json",
+                        "Scripts/prepare-mlx-build.py"], cwd=checkout, check=True)
         subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                         "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "pin"], cwd=checkout, check=True)
         commit = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
@@ -2097,6 +2096,52 @@ class PackageTests(unittest.TestCase):
                 # Nothing marks the output as a promotable candidate.
                 self.assertFalse((path / "source-receipt.json").exists())
 
+    def test_local_signature_checks_without_notary_or_feed_inputs(self):
+        from release_package import app_fingerprint, main
+
+        release, path, _ = self.fixture()
+        stdout = io.StringIO()
+        with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345"}, clear=True), \
+                patch.object(sys, "argv", ["release_package.py", "release-local-signature"]), \
+                patch("release_package.check_local_release") as verify, \
+                patch("release_package.PackageRelease.run") as run, \
+                patch("release_package.local_release") as package, redirect_stdout(stdout):
+            main()
+        verify.assert_called_once_with(release.app, "ABCDE12345", release.notices)
+        run.assert_called_once_with("/usr/bin/codesign", "--verify", "--deep", "--strict", release.app)
+        package.assert_not_called()
+        self.assertIn(f"sha256={app_fingerprint(release.app)}", stdout.getvalue())
+        self.assertFalse(release.app_receipt.exists())
+        self.assertFalse(release.dmg.exists())
+
+    def test_sign_only_preserves_an_existing_output_directory(self):
+        release, path, _ = self.fixture()
+        before = set(path.iterdir())
+        result = subprocess.run(
+            [ROOT / "Scripts/release-local.sh", "--sign-only", release.app, path],
+            env={"TEAM_ID": "ABCDE12345", "SIGN_IDENTITY": "fixture-identity"}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--sign-only requires a new output directory", result.stderr)
+        self.assertEqual(set(path.iterdir()), before)
+
+    def test_sign_only_rejects_an_empty_or_nested_output(self):
+        release, _, _ = self.fixture()
+        inside = release.app / "Contents" / "nested" / "out"
+        outputs = [("", "requires a built Halo.app and a new output directory"),
+                   (inside, "must be outside the source app")]
+        alias = release.app.with_name(release.app.name.swapcase())
+        if alias.exists() and alias.samefile(release.app):
+            outputs.append((alias / inside.relative_to(release.app), "must be outside the source app"))
+        for output, error in outputs:
+            with self.subTest(output=output):
+                result = subprocess.run(
+                    [ROOT / "Scripts/release-local.sh", "--sign-only", release.app, output],
+                    env={"TEAM_ID": "ABCDE12345", "SIGN_IDENTITY": "fixture-identity"},
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(error, result.stderr)
+        self.assertFalse((release.app / "Contents" / "nested").exists())
+
     def test_local_release_requires_credentials_and_a_version(self):
         release, path, calls = self.fixture()
         with self.assertRaisesRegex(ValueError, "cannot read Info.plist"):
@@ -2532,8 +2577,8 @@ class ReleaseInputTests(unittest.TestCase):
                 patch.object(offline, "compiler_inputs", return_value=lock), \
                 patch.object(offline, "stage_cache"), patch.object(offline, "verify_cache"), \
                 patch.object(offline, "toolchain", return_value={"xcode": "fixture", "metal": "fixture"}), \
-                patch("mlx_backport.check_sources", return_value=False), patch("mlx_backport.apply_backport"), \
-                patch("mlx_backport.build_receipt", return_value={"verified": True}), \
+                patch("mlx_sources.check_sources"), \
+                patch("mlx_sources.build_receipt", return_value={"verified": True}), \
                 patch.object(offline, "stage_source", side_effect=stage_source), \
                 patch.object(offline, "output", side_effect=show_settings), \
                 patch.object(offline, "inspect_lane", return_value=(metadata, {}, {})), \

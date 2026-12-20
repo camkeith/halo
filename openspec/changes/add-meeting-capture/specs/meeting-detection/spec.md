@@ -81,7 +81,7 @@ After an automatic stop, Resume SHALL be available for 2 minutes (for sleep, fro
 - **THEN** the same meeting records again, a `paused` span covers the 60 s from the previous duration, and its new recordings start after it (at the previous duration plus 60 s)
 
 ### Requirement: Stop toast actions keep their stop
-Each automatic stop SHALL have its own identity. The stop toast's Resume and Delete, and the meeting page's Resume, SHALL act only on their own stop and meeting. Resume and Delete SHALL be withdrawn with the toast at the coordinator's deadline, even while the toast is hovered or queued or the Mac slept. Delete SHALL move the meeting to Trash through the change journal with the library's Undo. The stop toast SHALL show for 8 s at the Standard setting (the bar's time for a stop), never for the whole Resume window, so it does not hold a later toast back; the meeting page keeps Resume for the 2 minutes. A meeting moved to Trash another way (Delete Meeting… on its page) SHALL retire its stop toast and its recovery toast and withdraw its Resume.
+Each automatic stop SHALL have its own identity. Its toast actions and the page's Resume SHALL act only on that stop and meeting. Toast actions SHALL expire at the coordinator's deadline even if hovered, queued or asleep. Delete SHALL move the meeting to Trash with journaled Undo. At Standard the stop toast SHALL show for 8 s. The page SHALL keep Resume for 2 minutes. Moving the meeting to Trash SHALL retire its stop and recovery toasts and withdraw Resume.
 
 #### Scenario: A stale stop toast
 - **WHEN** the owner resumes a stopped meeting, it stops again, and the first stop's Resume or Delete is chosen, or a newer meeting records and a kept button of the earlier stop is chosen

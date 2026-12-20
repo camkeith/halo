@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "seed": 1123,
+  "clock": "2026-11-23T12:00:00Z",
+  "timezone": "UTC",
+  "sha256": {
+    "sources.jsonl": "e5b1edef594f2c7bdacfd94f9fac4ac96c5ec820552608276a2fc70c2ea52089",
+    "questions.jsonl": "3199cf02df603a3eb077896a45ab54d8287d6b00cca2283de887378da2938d95",
+    "facts.jsonl": "25500e52f197cde733075f245e71b460d7dbd277c8e6c802f0567fc30ce16e56"
+  }
+}

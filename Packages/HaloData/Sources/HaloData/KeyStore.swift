@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 import Security
 
 /// The database key, the audio key, and the pending recovery secret.
@@ -8,12 +9,22 @@ import Security
 public protocol KeyStore: Sendable {
     func databaseKey() async throws -> Data?
     func audioKey() async throws -> Data?
+    func libraryKeys() async throws -> (database: Data?, audio: Data?)
     func recoverySecret() async throws -> Data?
     func saveDatabaseKey(_ data: Data) async throws
     func saveAudioKey(_ data: Data) async throws
+    func installRecoveredKeys(database: Data, audio: Data) async throws
     func saveRecoverySecret(_ data: Data) async throws
+    /// Called under the library's recovery write serialization, after durable confirmation.
+    func retireRecoverySecret(matching secret: Data) async throws
     func removeDatabaseKey() async throws
     func removeAudioKey() async throws
+}
+
+extension KeyStore {
+    public func libraryKeys() async throws -> (database: Data?, audio: Data?) {
+        try await (databaseKey(), audioKey())
+    }
 }
 
 public actor MemoryKeyStore: KeyStore {
@@ -25,11 +36,20 @@ public actor MemoryKeyStore: KeyStore {
 
     public func databaseKey() async -> Data? { database }
     public func audioKey() async -> Data? { audio }
+    public func libraryKeys() async -> (database: Data?, audio: Data?) { (database, audio) }
     public func recoverySecret() async -> Data? { recovery }
 
     public func saveDatabaseKey(_ data: Data) async { database = data }
     public func saveAudioKey(_ data: Data) async { audio = data }
+    public func installRecoveredKeys(database: Data, audio: Data) async throws {
+        guard database.count == 32, audio.count == 32 else { throw StoreError.wrongKey }
+        self.database = database
+        self.audio = audio
+    }
     public func saveRecoverySecret(_ data: Data) async { recovery = data }
+    public func retireRecoverySecret(matching secret: Data) async {
+        if recovery == secret { recovery = nil }
+    }
     public func removeDatabaseKey() async { database = nil }
     public func removeAudioKey() async { audio = nil }
 }
@@ -44,6 +64,8 @@ public struct LoginKeychainStore: KeyStore, Sendable {
     public static let databaseAccount = "k-db"
     public static let audioAccount = "k-audio"
     public static let recoveryAccount = "recovery-pending"
+    private static let recoveryInstallAccount = "recovery-key-install"
+    private static let keyMutation = NSLock()
 
     public let bundleIdentifier: String
 
@@ -56,7 +78,7 @@ public struct LoginKeychainStore: KeyStore, Sendable {
     public static func query(account: String, bundleIdentifier: String) -> [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "io.github.camkeith.halo.store.\(bundleIdentifier)",
+            kSecAttrService: HaloEdition.keychainService("io.github.camkeith.halo.store.\(bundleIdentifier)"),
             kSecAttrAccount: account,
             kSecAttrSynchronizable: false,
         ]
@@ -74,16 +96,64 @@ public struct LoginKeychainStore: KeyStore, Sendable {
         try KeychainSeal.decode(stored, device: device, account: account)
     }
 
-    public func databaseKey() async throws -> Data? { try item(Self.databaseAccount) }
-    public func audioKey() async throws -> Data? { try item(Self.audioAccount) }
+    public func databaseKey() async throws -> Data? { try afterRecoveredInstall { try item(Self.databaseAccount) } }
+    public func audioKey() async throws -> Data? { try afterRecoveredInstall { try item(Self.audioAccount) } }
+    public func libraryKeys() async throws -> (database: Data?, audio: Data?) {
+        try afterRecoveredInstall { try (item(Self.databaseAccount), item(Self.audioAccount)) }
+    }
     public func recoverySecret() async throws -> Data? { try item(Self.recoveryAccount) }
 
-    public func saveDatabaseKey(_ data: Data) async throws { try set(Self.databaseAccount, data: data) }
-    public func saveAudioKey(_ data: Data) async throws { try set(Self.audioAccount, data: data) }
-    public func saveRecoverySecret(_ data: Data) async throws { try set(Self.recoveryAccount, data: data) }
+    public func saveDatabaseKey(_ data: Data) async throws {
+        try afterRecoveredInstall { try set(Self.databaseAccount, data: data) }
+    }
+    public func saveAudioKey(_ data: Data) async throws {
+        try afterRecoveredInstall { try set(Self.audioAccount, data: data) }
+    }
 
-    public func removeDatabaseKey() async throws { try remove(Self.databaseAccount) }
-    public func removeAudioKey() async throws { try remove(Self.audioAccount) }
+    public func installRecoveredKeys(database: Data, audio: Data) async throws {
+        guard database.count == 32, audio.count == 32 else { throw StoreError.wrongKey }
+        try Self.keyMutation.withLock {
+            try set(Self.recoveryInstallAccount, data: database + audio)
+            try resumeRecoveredInstall()
+        }
+    }
+
+    public func saveRecoverySecret(_ data: Data) async throws { try set(Self.recoveryAccount, data: data) }
+    public func retireRecoverySecret(matching secret: Data) async throws {
+        guard try item(Self.recoveryAccount) == secret else { return }
+        try remove(Self.recoveryAccount)
+    }
+
+    public func removeDatabaseKey() async throws {
+        try afterRecoveredInstall { try remove(Self.databaseAccount) }
+    }
+    public func removeAudioKey() async throws {
+        try afterRecoveredInstall { try remove(Self.audioAccount) }
+    }
+
+    private func afterRecoveredInstall<T>(_ operation: () throws -> T) throws -> T {
+        try Self.keyMutation.withLock {
+            try resumeRecoveredInstall()
+            return try operation()
+        }
+    }
+
+    private func resumeRecoveredInstall() throws {
+        guard var pair = try item(Self.recoveryInstallAccount) else { return }
+        defer { pair.resetBytes(in: pair.startIndex..<pair.endIndex) }
+        try Self.completeRecoveredInstall(
+            pair, write: { try set($0, data: $1) }, retire: { try remove(Self.recoveryInstallAccount) })
+    }
+
+    /// The sealed pending item is retired only after both existing keychain accounts are updated.
+    static func completeRecoveredInstall(
+        _ pair: Data, write: (String, Data) throws -> Void, retire: () throws -> Void
+    ) throws {
+        guard pair.count == 64 else { throw StoreError.wrongKey }
+        try write(databaseAccount, Data(pair.prefix(32)))
+        try write(audioAccount, Data(pair.suffix(32)))
+        try retire()
+    }
 
     private func item(_ account: String) throws -> Data? {
         guard let stored = try load(account) else { return nil }

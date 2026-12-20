@@ -146,7 +146,7 @@ import Testing
             rawText: "budget review", cleanedText: nil, bundleID: nil, createdAt: december(1))
         let results = try await search(store, "budget tag:work", visible: Self.shipping)
         #expect(ids(results) == [budget])
-        #expect(results.problems == ["Ignored tag: and path:, which only apply to notes."])
+        #expect(results.problems == ["Ignored tag:, which only applies to notes."])
     }
 
     @Test func hiddenType() async throws {
@@ -295,6 +295,17 @@ import Testing
         #expect(excerpt.contains("\u{E000}pricing\u{E001}"))
     }
 
+    /// add-small-requests, sweep 1 and 18: an excerpt fills two lines of the widest row.
+    @Test func excerptHoldsFortyWords() async throws {
+        let (fixture, store) = try await seededStore()
+        defer { fixture.remove() }
+        let words = (0..<120).map { $0 == 60 ? "pricing" : "word\($0)" }.joined(separator: " ")
+        _ = try await store.insertNote(title: "Deck", body: words, createdAt: december(1))
+        let results = try await search(store, "pricing")
+        let excerpt = try #require(results.groups.first?.hits.first?.excerpt)
+        #expect(excerpt.split(separator: " ").count == 40)
+    }
+
     @Test func dictationTitleIsThePreview() async throws {
         let (fixture, store) = try await seededStore()
         defer { fixture.remove() }
@@ -374,7 +385,7 @@ import Testing
         let before = await store.searchStatementCount
         let results = try await search(store, "person:ana")
         #expect(results.isEmpty)
-        #expect(results.problems == ["person: arrives with People."])
+        #expect(results.problems == ["person: isn’t a filter. Search for the name, or open People."])
         #expect(await store.searchStatementCount == before)
     }
 

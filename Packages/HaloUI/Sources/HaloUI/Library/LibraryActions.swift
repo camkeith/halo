@@ -13,12 +13,20 @@ public struct LibraryActions {
     public var openDictationSettings: @MainActor () -> Void
     /// The Meetings empty state's Record Now: starts a meeting (add-meeting-capture D16).
     public var recordMeeting: @MainActor () -> Void
+    /// Home's offer to teach Halo the person's words, and its close button (add-word-calibration D15).
+    public var teachWords: @MainActor () -> Void
+    public var dismissTeachWords: @MainActor () -> Void
     /// A palette command only the App can carry out.
     public var command: @MainActor (LibraryAppCommand) -> Void
     /// New Note: "Untitled" in the folder, opened with its title selected (add-notes-editor D18).
     public var newNote: @MainActor (_ folderID: String?) -> Void
-    /// Organization, Notes only (D6, D12).
+    /// Move to Trash on notes and dictations (add-trash-everywhere D9). Never asks.
     public var moveToTrash: @MainActor ([String]) -> Void
+    /// Delete Immediately after its confirmation, by kind-prefixed row id (add-trash-everywhere D5).
+    public var deleteImmediately: @MainActor ([String]) -> Void
+    /// The Undo button of the notice after a Move to Trash (add-trash-everywhere D7).
+    public var undoNotice: @MainActor () -> Void
+    /// Organization, Notes only (D6, D12).
     public var fileNotes: @MainActor (_ noteIDs: [String], _ folderID: String?) -> Void
     public var tagNotes: @MainActor (_ noteIDs: [String], _ path: String) -> Void
     public var untagNotes: @MainActor (_ noteIDs: [String], _ tagID: String) -> Void
@@ -27,7 +35,7 @@ public struct LibraryActions {
     public var deleteFolder: @MainActor (_ id: String) -> Void
     public var renameTag: @MainActor (_ id: String, _ path: String) -> Void
     public var deleteTag: @MainActor (_ id: String) -> Void
-    /// Trash (D13). Restore and Delete Now take kind-qualified Trash row IDs.
+    /// Trash (D13). Restore, Put Back and Delete Now take the kind-prefixed ids of the displayed Trash rows.
     public var restore: @MainActor ([String]) -> Void
     public var deleteNow: @MainActor (String) -> Void
     public var emptyTrash: @MainActor () -> Void
@@ -40,9 +48,13 @@ public struct LibraryActions {
         openModelSettings: @escaping @MainActor () -> Void = {},
         openDictationSettings: @escaping @MainActor () -> Void = {},
         recordMeeting: @escaping @MainActor () -> Void = {},
+        teachWords: @escaping @MainActor () -> Void = {},
+        dismissTeachWords: @escaping @MainActor () -> Void = {},
         command: @escaping @MainActor (LibraryAppCommand) -> Void = { _ in },
         newNote: @escaping @MainActor (String?) -> Void = { _ in },
         moveToTrash: @escaping @MainActor ([String]) -> Void = { _ in },
+        deleteImmediately: @escaping @MainActor ([String]) -> Void = { _ in },
+        undoNotice: @escaping @MainActor () -> Void = {},
         fileNotes: @escaping @MainActor ([String], String?) -> Void = { _, _ in },
         tagNotes: @escaping @MainActor ([String], String) -> Void = { _, _ in },
         untagNotes: @escaping @MainActor ([String], String) -> Void = { _, _ in },
@@ -61,9 +73,13 @@ public struct LibraryActions {
         self.openModelSettings = openModelSettings
         self.openDictationSettings = openDictationSettings
         self.recordMeeting = recordMeeting
+        self.teachWords = teachWords
+        self.dismissTeachWords = dismissTeachWords
         self.command = command
         self.newNote = newNote
         self.moveToTrash = moveToTrash
+        self.deleteImmediately = deleteImmediately
+        self.undoNotice = undoNotice
         self.fileNotes = fileNotes
         self.tagNotes = tagNotes
         self.untagNotes = untagNotes

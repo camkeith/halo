@@ -3,6 +3,7 @@
 :root {
   color-scheme: light dark;
   --bar-tint: #e2e7e4;
+  --bar-tint-hover: #eaeeec;
   --border: #777d7a;
   --control-pressed: #d6dbd8;
   --diffAdded: #e3e8e5;
@@ -34,9 +35,10 @@
   --warning: #af3400;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --bar-tint: #202522;
+    --bar-tint-hover: #282d2a;
     --border: #6d7370;
     --control-pressed: #262b28;
     --diffAdded: #232825;
@@ -69,38 +71,41 @@
   }
 }
 
-.lydite {
-  color-scheme: dark;
-  --bar-tint: #202522;
-  --border: #6d7370;
-  --control-pressed: #262b28;
-  --diffAdded: #232825;
-  --diffRemoved: #2f3431;
-  --error: #ee7181;
-  --gold-ink: #cfb077;
-  --gold-wash: #3c392c;
-  --graphite: #6a706d;
-  --graphite-hover: #6e7471;
-  --graphite-pressed: #646a67;
-  --ground: #101412;
-  --highlight: #353b38;
-  --info: #7cb0e5;
-  --ink: #e6ebe8;
-  --ink-2: #acb3af;
-  --ink-3: #8c928f;
-  --island-hull: #000000;
-  --mark-light: #e4c98c;
-  --mark-shadow: #9e763e;
-  --on-error: #101412;
-  --on-graphite: #ffffff;
-  --rule: #2c322f;
-  --selection: #252927;
-  --sidebar-selection: #323734;
-  --strata-band-b: #151917;
-  --success: #61c28e;
-  --sunken: #202522;
-  --surface: #171b19;
-  --warning: #f7803f;
+@media screen {
+  .lydite {
+    color-scheme: dark;
+    --bar-tint: #202522;
+    --bar-tint-hover: #282d2a;
+    --border: #6d7370;
+    --control-pressed: #262b28;
+    --diffAdded: #232825;
+    --diffRemoved: #2f3431;
+    --error: #ee7181;
+    --gold-ink: #cfb077;
+    --gold-wash: #3c392c;
+    --graphite: #6a706d;
+    --graphite-hover: #6e7471;
+    --graphite-pressed: #646a67;
+    --ground: #101412;
+    --highlight: #353b38;
+    --info: #7cb0e5;
+    --ink: #e6ebe8;
+    --ink-2: #acb3af;
+    --ink-3: #8c928f;
+    --island-hull: #000000;
+    --mark-light: #e4c98c;
+    --mark-shadow: #9e763e;
+    --on-error: #101412;
+    --on-graphite: #ffffff;
+    --rule: #2c322f;
+    --selection: #252927;
+    --sidebar-selection: #323734;
+    --strata-band-b: #151917;
+    --success: #61c28e;
+    --sunken: #202522;
+    --surface: #171b19;
+    --warning: #f7803f;
+  }
 }
 
 @media (prefers-contrast: more) {
@@ -115,7 +120,7 @@
   }
 }
 
-@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+@media screen and (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root {
     --border: #8c928f;
     --diffAdded: #2b302d;
@@ -127,7 +132,7 @@
   }
 }
 
-@media (prefers-contrast: more) {
+@media screen and (prefers-contrast: more) {
   .lydite {
     --border: #8c928f;
     --diffAdded: #2b302d;
@@ -254,7 +259,8 @@
   --bar-height: 36px;
   --bar-radius: 12px;
   --bar-well: 28px;
-  --bar-well-radius: 8px;
+  --bar-well-width: 40px;
+  --bar-button-radius: 8px;
   --bar-mark: 18px;
   --bar-card-width: 320px;
   --bar-card-height: 56px;

@@ -103,6 +103,9 @@ import Testing
         // Ask ships (add-ask) after Calendar (add-calendar-views D2), so its sidebar digit is a bound window row.
         #expect(labels(window.first { $0.label == "Calendar" }) == [["command", "2"]])
         #expect(labels(window.first { $0.label == "Ask" }) == [["command", "3"]])
+        // Action items is the ninth section, so Inbox has no digit and no row (add-meeting-notes D25).
+        #expect(labels(window.first { $0.label == "Action items" }) == [["command", "9"]])
+        #expect(!window.contains { $0.label == "Inbox" })
     }
 
     @Test func menuSubtitles() {

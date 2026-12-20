@@ -164,13 +164,19 @@ import Testing
         notes.dailyTemplateID = "daily"
         notes.keepsFormatting = false
         notes.textServicesAllowed = true
+        notes.suggestsNames = false
+        #expect(!settings().suggestsNames)
+        var changes = 0
+        notes.suggestsNamesChanged = { changes += 1 }
         notes.dictationToToday = false
         notes.reset()
+        #expect(changes == 1)
         let next = settings(keep: .off)
         #expect(next.dailyTitleFormat == "YYYY-MM-DD")
         #expect(next.dailyTemplateID == nil)
         #expect(next.keepsFormatting)
         #expect(!next.textServicesAllowed)
+        #expect(next.suggestsNames)
         // The choice is gone, so Don't keep reads off again.
         #expect(!next.dictationToToday)
     }

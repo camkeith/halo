@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// The Settings window's Dictation pane (add-dictation design.md D11, D14, add-notch-island Show Halo in): Status first and only when something
@@ -60,7 +61,7 @@ public struct DictationSettingsView: View {
         Section(S.noFieldTitle) {
             Toggle(isOn: binding(state.alsoAddToToday, actions.setAlsoAddToToday)) {
                 Text(S.alsoAddToTodayTitle)
-                Text(S.alsoAddToTodayLine)
+                Text(S.alsoAddToTodayLine).foregroundStyle(HaloTokens.Color.ink2.color)
             }
         }
         .id(S.noFieldSectionID)
@@ -70,11 +71,13 @@ public struct DictationSettingsView: View {
         Section(S.learningTitle) {
             Toggle(isOn: binding(state.learn, actions.setLearn)) {
                 Text(S.learnTitle)
-                Text(S.learnFootnote)
+                Text(S.learnFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
             }
-            Toggle(isOn: binding(state.screenNames, actions.setScreenNames)) {
-                Text(S.screenNamesTitle)
-                Text(S.screenNamesFootnote)
+            if !HaloEdition.isAppStore {
+                Toggle(isOn: binding(state.screenNames, actions.setScreenNames)) {
+                    Text(S.screenNamesTitle)
+                    Text(S.screenNamesFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
+                }
             }
         }
     }
@@ -94,7 +97,7 @@ public struct DictationSettingsView: View {
                 recorder(.hideWhilePresenting)
             } label: {
                 Text(S.presentingTitle)
-                Text(state.presentingFootnote)
+                Text(state.presentingFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
             }
             if state.showsNotchToggles {
                 Picker(selection: binding(state.openNotch, actions.setOpenNotch)) {
@@ -129,7 +132,7 @@ public struct DictationSettingsView: View {
             if state.showsControlOption {
                 Toggle(isOn: binding(state.controlOption, actions.setControlOption)) {
                     Text(S.controlOptionTitle)
-                    Text(S.controlOptionFootnote)
+                    Text(S.controlOptionFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
                 }
             }
             if state.showsKeySpace { Toggle(S.keySpaceTitle, isOn: binding(state.keySpace, actions.setKeySpace)) }
@@ -142,7 +145,9 @@ public struct DictationSettingsView: View {
                     recorder(shortcut)
                 } label: {
                     Text(shortcut.title)
-                    if let footnote = shortcut.footnote { Text(footnote) }
+                    if let footnote = shortcut.footnote {
+                        Text(footnote).foregroundStyle(HaloTokens.Color.ink2.color)
+                    }
                 }
             }
             LabeledContent(S.cancelTitle, value: S.cancelValue)

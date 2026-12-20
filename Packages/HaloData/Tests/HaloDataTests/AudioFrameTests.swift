@@ -90,6 +90,90 @@ import Testing
         }
     }
 
+    @Test(arguments: [AudioFile.SampleFormat.int16, .float32])
+    func redactionResealsOnlyTheIntervalAcrossAFrameBoundary(format: AudioFile.SampleFormat) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sourceURL = folder.appending(path: "source")
+        let targetURL = folder.appending(path: "target")
+        let sourceID = UUID()
+        let targetID = UUID()
+        let sourceKey = SymmetricKey(size: .bits256)
+        let targetKey = SymmetricKey(size: .bits256)
+        let prefix = Data(repeating: 1, count: 4)
+        let targetPrefix = Data(repeating: 2, count: 4)
+        let frameSize = AudioFile.samplesPerFrame
+        let samples = rampSamples(frameSize + 16)
+        let source =
+            try AudioFile.header(recordingID: sourceID, noncePrefix: prefix, format: format)
+            + AudioFile.frame(
+                index: 0, samples: Array(samples.prefix(frameSize)), recordingID: sourceID, noncePrefix: prefix,
+                fileKey: sourceKey, format: format)
+            + AudioFile.frame(
+                index: 1, samples: Array(samples.suffix(16)), recordingID: sourceID, noncePrefix: prefix,
+                fileKey: sourceKey, format: format)
+        try source.write(to: sourceURL)
+        try Data().write(to: targetURL)
+        let sourceHandle = try FileHandle(forReadingFrom: sourceURL)
+        defer { try? sourceHandle.close() }
+        let targetHandle = try FileHandle(forWritingTo: targetURL)
+        defer { try? targetHandle.close() }
+        let range = (frameSize - 7)..<(frameSize + 3)
+        #expect(
+            try AudioFile.writeRedactedMeetingAudio(
+                from: sourceHandle, sourceID: sourceID, sourceKey: sourceKey, frameCount: 2,
+                to: targetHandle, replacementID: targetID, replacementKey: targetKey, replacementPrefix: targetPrefix,
+                silencing: range) == range.count)
+
+        var expected = try AudioFile.readSamples(from: sourceURL, fileKey: sourceKey, context: .meeting)
+        for index in range { expected[index] = 0 }
+        #expect(try AudioFile.readSamples(from: targetURL, fileKey: targetKey, context: .meeting) == expected)
+        let verificationHandle = try FileHandle(forReadingFrom: targetURL)
+        defer { try? verificationHandle.close() }
+        #expect(
+            try AudioFile.authenticatesFirstFrame(
+                verificationHandle, id: targetID, fileKey: targetKey, interrupted: false))
+        #expect(throws: StoreError.invalidAudio) {
+            try AudioFile.readSamples(from: targetURL, fileKey: sourceKey, context: .meeting)
+        }
+        #expect(try Data(contentsOf: sourceURL) == source)
+    }
+
+    @Test(arguments: [false, true])
+    func redactionRejectsACorruptOrTrailingFrame(appendByte: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sourceURL = folder.appending(path: "source")
+        let targetURL = folder.appending(path: "target")
+        let sourceID = UUID()
+        let key = SymmetricKey(size: .bits256)
+        let prefix = Data(repeating: 1, count: 4)
+        var source =
+            try AudioFile.header(recordingID: sourceID, noncePrefix: prefix, format: .int16)
+            + AudioFile.frame(
+                index: 0, samples: [0.3, 0.6], recordingID: sourceID, noncePrefix: prefix, fileKey: key, format: .int16)
+        if appendByte {
+            source.append(1)
+        } else {
+            source[source.count - 1] ^= 1
+        }
+        try source.write(to: sourceURL)
+        try Data().write(to: targetURL)
+        let sourceHandle = try FileHandle(forReadingFrom: sourceURL)
+        defer { try? sourceHandle.close() }
+        let targetHandle = try FileHandle(forWritingTo: targetURL)
+        defer { try? targetHandle.close() }
+        #expect(throws: StoreError.invalidAudio) {
+            try AudioFile.writeRedactedMeetingAudio(
+                from: sourceHandle, sourceID: sourceID, sourceKey: key, frameCount: 1,
+                to: targetHandle, replacementID: UUID(), replacementKey: SymmetricKey(size: .bits256),
+                replacementPrefix: prefix, silencing: 0..<1)
+        }
+        #expect(try Data(contentsOf: sourceURL) == source)
+    }
+
     @Test func legacyAudioCompatibility() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

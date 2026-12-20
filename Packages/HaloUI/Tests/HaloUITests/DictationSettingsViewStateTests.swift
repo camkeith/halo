@@ -58,7 +58,7 @@ import Testing
         }.statusRows
         #expect(rows.map(\.text) == ["Holding Fn in other apps won't start dictation."])
         #expect(rows.first?.action == .openInputMonitoring)
-        #expect(rows.first?.action?.title == "Open System Settings")
+        #expect(rows.first?.action?.title == "Open Input Monitoring Settings")
     }
 
     @Test func listenerFailedWhileThePermissionReadsGranted() {
@@ -94,7 +94,7 @@ import Testing
         let denied = state { $0.microphone = .denied }.statusRows
         #expect(denied.map(\.text) == ["Halo can't use the microphone, so dictation can't start."])
         #expect(denied.first?.action == .openMicrophone)
-        #expect(denied.first?.action?.title == "Open System Settings")
+        #expect(denied.first?.action?.title == "Open Microphone Settings")
         #expect(state { $0.microphone = .notDetermined }.statusRows.first?.action?.title == "Allow Microphone")
         #expect(!state { $0.microphone = .denied }.showsMeter)
     }
@@ -231,6 +231,9 @@ import Testing
 
     @Test func globeLine() {
         #expect(state().globeLine == nil)
+        #expect(
+            state { $0.globeKey = .notRead }.globeLine
+                == "If Fn opens Emoji or switches input sources, set your Globe key to Do Nothing.")
         let emoji = state { $0.globeKey = .emojiAndSymbols }
         #expect(emoji.globeLine == "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo.")
         #expect(S.openKeyboardSettingsTitle == "Open Keyboard Settings")
@@ -469,22 +472,31 @@ import Testing
     @Test func on() {
         let state = S(loginItem: .enabled)
         #expect(state.openAtLogin)
-        #expect(state.approvalLine == nil)
+        #expect(state.loginItemLine == nil)
         #expect(S.openAtLoginTitle == "Open Halo at login")
-        #expect(S.footer == "Your dictation keys work only while Halo is running.")
+        #expect(
+            S.footer
+                == "Halo starts without opening its window. It keeps running while your Mac sleeps, so your dictation "
+                + "keys work after it wakes. If you quit Halo, they stop until you open it again.")
     }
 
     @Test func off() {
         #expect(!S(loginItem: .notRegistered).openAtLogin)
         #expect(!S(loginItem: .notFound).openAtLogin)
-        #expect(S(loginItem: .notRegistered).approvalLine == nil)
+        #expect(S(loginItem: .notRegistered).loginItemLine == nil)
     }
 
     @Test func requiresApproval() {
         let state = S(loginItem: .requiresApproval)
         #expect(state.openAtLogin)
-        #expect(state.approvalLine == "macOS needs your approval in Login Items.")
+        #expect(state.loginItemLine == "macOS needs your approval in Login Items.")
         #expect(S.openLoginItemsTitle == "Open Login Items Settings")
+    }
+
+    @Test func aRefusedChangeSaysSo() {
+        let state = S(loginItem: .notRegistered, loginItemFailed: true)
+        #expect(!state.openAtLogin)
+        #expect(state.loginItemLine == "macOS couldn't change this setting. Try it in Login Items.")
     }
 
     @Test func generalNoticesRowsAndDefaults() {

@@ -25,21 +25,23 @@
         }
 
         /// The window around `sample`; List draws the library's table of the same dictations. `deleting` opens the
-        /// Delete confirmation of the list's first dictation, or of the shown detail.
+        /// main window's Delete Immediately sheet for the selected row or shown detail.
         static func window(
             _ sample: Sample, mode: LibraryViewMode = .timeline, deleting: Bool = false
         ) -> NSWindow {
             var state = windowState(sample)
             state.modes[.dictations] = mode
             let shown = Self.state(sample)
-            let listDeletes = deleting && state.path.isEmpty ? shown.sections.first?.rows.first?.id : nil
+            if deleting, let id = shown.selection {
+                state.alert = .deleteImmediately(rowIDs: [LibraryWindowState.rowID(.dictation, id)])
+            }
             var actions = DictationsActions()
             let source = PlayerFixtureSource.source(for: sample)
             actions.playbackSource = { source }
             // Each window is captured before the next is made, so the override holds for this sample only.
             PlayerMotion.contrastOverride = sample == .playerContrast ? true : nil
             let window = LibraryFixtures.window(
-                state, ownerView: LibraryOwnerViews.fixed(shown, actions: actions, deleting: listDeletes))
+                state, ownerView: LibraryOwnerViews.fixed(shown, actions: actions))
             switch sample {
             case .playerSpeed, .playerContrast: openDetail(window) { $0.playerView.speedChip.openPopover() }
             case .playerHover:
@@ -72,9 +74,18 @@
             case .replacementPopover: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .clipboardMissing: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .correct: openDetail(window) { $0.correcting = true }
-            default: if deleting, !state.path.isEmpty { openDetail(window) { $0.confirmingDelete = true } }
+            default: break
             }
             return window
+        }
+
+        /// Dictations right after a Move to Trash: the Undo notice at the bottom of the detail column, and Trash in
+        /// the sidebar (add-trash-everywhere D7).
+        static func movedToTrashWindow() -> NSWindow {
+            var state = windowState(.list)
+            state.trash = Array(LibraryFixtures.trashedDictations.prefix(1))
+            state.trashNotice = LibraryUndoNotice(text: "Moved to Trash", serial: 1)
+            return LibraryFixtures.window(state, ownerView: LibraryOwnerViews.fixed(Self.state(.list)))
         }
 
         /// Opens part of the detail once the window has laid it out (a popover needs the words on screen).
@@ -446,13 +457,13 @@
         private static var personalized: DictationDetailInput {
             var input = item(
                 "fixture-personal", day: 3, hour: 15, minute: 12, app: "Mail", seconds: 14,
-                text: "um so Shivon Gallagher wants the pgvector numbers before Friday. Okonquo agreed. "
+                text: "um so John Miller wants the pgvector numbers before Friday. Okonquo agreed. "
                     + "calendar link",
-                cleaned: "Siobhan Gallagher wants the pgvector numbers before Friday. Okonkwo agreed. "
+                cleaned: "Jon Miller wants the pgvector numbers before Friday. Okonkwo agreed. "
                     + "https://calendly.com/halo-demo/30-minutes")
             input.replacements = [
                 DictationReplacementInput(
-                    ordinal: 0, original: "Shivon Gallagher", replacement: "Siobhan Gallagher", kind: .alias,
+                    ordinal: 0, original: "John Miller", replacement: "Jon Miller", kind: .alias,
                     source: .dictionary),
                 DictationReplacementInput(
                     ordinal: 1, original: "Okonquo", replacement: "Okonkwo", kind: .fuzzy, source: .screen,
@@ -483,15 +494,15 @@
         private static var learnedItem: DictationDetailInput {
             var input = item(
                 "fixture-learned", day: 3, hour: 15, minute: 25, app: "Notes", seconds: 7,
-                text: "Shivon Gallagher and Nev will review the pgvector numbers on Friday.",
-                cleaned: "Siobhan Gallagher and Nev will review the pgvector numbers on Friday.")
-            input.correctedText = "Siobhan Gallagher and Niamh will review the pgvector numbers on Friday."
+                text: "John Miller and Neal will review the pgvector numbers on Friday.",
+                cleaned: "Jon Miller and Neal will review the pgvector numbers on Friday.")
+            input.correctedText = "Jon Miller and Neil will review the pgvector numbers on Friday."
             input.replacements = [
                 DictationReplacementInput(
-                    ordinal: 0, original: "Shivon Gallagher", replacement: "Siobhan Gallagher", kind: .alias,
+                    ordinal: 0, original: "John Miller", replacement: "Jon Miller", kind: .alias,
                     source: .dictionary)
             ]
-            input.learned = [DictationLearnedPair(wrong: "Nev", right: "Niamh")]
+            input.learned = [DictationLearnedPair(wrong: "Neal", right: "Neil")]
             return input
         }
 
@@ -499,7 +510,7 @@
         private static var correctedItem: DictationDetailInput {
             var input = personalized
             input.correctedText =
-                "Siobhan Gallagher wants the pgvector numbers before Friday; Okonkwo agreed. "
+                "Jon Miller wants the pgvector numbers before Friday; Okonkwo agreed. "
                 + "https://calendly.com/halo-demo/30-minutes"
             return input
         }

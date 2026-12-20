@@ -104,12 +104,14 @@ import Testing
         #expect(Self.row(controller.sheet, "hold") == [["fn"]])
         world.settings.key = .rightCommand
         // The observation rebuilds on the main actor after the change.
-        for _ in 0..<100 where Self.row(controller.sheet, "hold") != [["right command"]] {
+        let keyDeadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while Self.row(controller.sheet, "hold") != [["right command"]], ContinuousClock.now < keyDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(Self.row(controller.sheet, "hold") == [["right command"]])
         world.settings.keyBehavior = .tap
-        for _ in 0..<100 where controller.sheet.dictation.first?.label != "Tap to start and stop" {
+        let tapDeadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while controller.sheet.dictation.first?.label != "Tap to start and stop", ContinuousClock.now < tapDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(controller.sheet.dictation.first?.label == "Tap to start and stop")

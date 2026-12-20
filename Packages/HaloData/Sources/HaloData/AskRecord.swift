@@ -103,11 +103,41 @@ public struct AskEvidenceRecord: Equatable, Sendable {
     public var kinds: [String]
     public var passages: Int
     public var items: Int
+    /// The days Halo read from the question; nil when it read none.
+    public var dates: AskSearchedDates?
 
-    public init(kinds: [String], passages: Int, items: Int) {
+    public init(kinds: [String], passages: Int, items: Int, dates: AskSearchedDates? = nil) {
         self.kinds = kinds
         self.passages = passages
         self.items = items
+        self.dates = dates
+    }
+}
+
+/// Meeting content and renderer metadata from the same encrypted database snapshot.
+public struct AskMeetingTranscript: Sendable {
+    public let title: String?
+    public let inPerson: Bool
+    public let speakerOthers: String?
+    public let redactionGeneration: Int
+    public let segments: [MeetingSegment]
+    /// The highest label of any segment. A title from an invitation, or a room with other people in it, is mixed.
+    public let taint: TaintLabel
+}
+
+/// A note's current text with the labels of what it shows.
+public struct AskNoteText: Sendable {
+    public let body: String
+    /// Nil when the stored labels cannot be read.
+    let runs: [TaintRun]?
+    let titleTaint: TaintLabel
+
+    /// The highest label of the title and `range`, in UTF-16 units. Text whose label is unknown is someone else's.
+    public func taint(in range: Range<Int>) -> TaintLabel {
+        guard let runs, let words = try? TaintRuns.maximum(in: range, count: body.utf16.count, runs: runs) else {
+            return .thirdParty
+        }
+        return TaintRuns.maximum(words, titleTaint)
     }
 }
 
@@ -125,10 +155,18 @@ public struct AskSourceRecord: Equatable, Sendable {
     public var excerptRemoved: Bool
     public var title: String?
     public var itemDate: Date?
+    /// The revision date of a superseded note passage.
+    public var earlierVersionDate: Date?
+    /// Present for new meeting excerpts. Older excerpts were recorded before the first redaction.
+    public var meetingGeneration: Int?
+    /// The in-memory capability for an indexed excerpt. Saved replies resolve citations by reply and number.
+    public var indexedCitation: RetrievalPassage.Citation?
 
     public init(
         number: Int, kind: String, itemID: String, spanStart: Int? = nil, spanEnd: Int? = nil, excerpt: String? = nil,
-        excerptRemoved: Bool = false, title: String? = nil, itemDate: Date? = nil
+        excerptRemoved: Bool = false, title: String? = nil, itemDate: Date? = nil,
+        earlierVersionDate: Date? = nil, meetingGeneration: Int? = nil,
+        indexedCitation: RetrievalPassage.Citation? = nil
     ) {
         self.number = number
         self.kind = kind
@@ -139,6 +177,9 @@ public struct AskSourceRecord: Equatable, Sendable {
         self.excerptRemoved = excerptRemoved
         self.title = title
         self.itemDate = itemDate
+        self.earlierVersionDate = earlierVersionDate
+        self.meetingGeneration = meetingGeneration
+        self.indexedCitation = indexedCitation
     }
 }
 
@@ -198,6 +239,8 @@ public enum TrashKind: String, Equatable, Sendable {
     /// A deleted meeting (add-meeting-capture D6).
     case meeting
     case chat
+    /// A deleted dictation (add-trash-everywhere D1).
+    case dictation
     /// A dictionary entry moved to Trash (issue 169).
     case word
     /// A learned spelling whose word stayed (issue 169).
@@ -211,7 +254,7 @@ public enum TrashKind: String, Equatable, Sendable {
     public var isPersonalization: Bool {
         switch self {
         case .word, .spelling, .suggestion, .snippet: true
-        case .note, .meeting, .chat: false
+        case .note, .meeting, .chat, .dictation: false
         }
     }
 }

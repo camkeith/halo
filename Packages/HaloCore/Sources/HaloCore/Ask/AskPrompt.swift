@@ -73,6 +73,23 @@ public enum AskPrompt {
             """
     }
 
+    /// Added to the system text when nothing from the question's dates matched and the passages are from other dates.
+    public static func otherDatesText(_ dates: String) -> String {
+        "\nNothing \(dates) matched, so the passages are from other dates. Say so first, and never present them "
+            + "as \(dates)."
+    }
+
+    /// Added to the system text when the passages from the question's dates are weak matches and closer ones from
+    /// other dates follow them.
+    public static func weakDatesText(_ dates: String) -> String {
+        "\nThe passages \(dates) match only weakly, so closer ones from other dates follow them. Go by the date of "
+            + "each passage, say when something is from another date, and never present it as \(dates)."
+    }
+
+    /// Added to the system text when a question about a time found more there than the prompt holds.
+    public static let newestOnlyText =
+        "\nThe passages are only the newest from that time, and there is more. Say so first."
+
     /// Builds the messages within `contextTokens`: the oldest turns go first, then passages from the end, then
     /// attachment chunks from the end.
     public static func build(

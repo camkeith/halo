@@ -27,7 +27,7 @@ enum TaintRuns {
         guard let versionID else { return [] }
         guard
             let json = try String.fetchOne(
-                db, sql: "SELECT taint_runs FROM note_version WHERE id = ?", arguments: [versionID])
+                db.cachedStatement(sql: "SELECT taint_runs FROM note_version WHERE id = ?"), arguments: [versionID])
         else { throw StoreError.invalidJournal }
         return try decode(json)
     }
@@ -39,7 +39,8 @@ enum TaintRuns {
         previousRuns: [TaintRun],
         nextBody: String,
         claimed: [TaintRun]?,
-        author: ChangeAuthor
+        author: ChangeAuthor,
+        preservingClippedLines: Bool = false
     ) throws -> [TaintRun] {
         let previousUnits = Array(previousBody.utf16)
         let nextUnits = Array(nextBody.utf16)
@@ -47,7 +48,9 @@ enum TaintRuns {
             try validate(claimed, count: nextUnits.count, allowFirstParty: true)
         }
         let previousLabels = try labelValues(count: previousUnits.count, runs: previousRuns)
-        let oldIndex = try matchedOldIndex(previous: previousUnits, next: nextUnits)
+        let oldIndex =
+            try (preservingClippedLines ? anchoredMatch(previous: previousUnits, next: nextUnits) : nil)
+            ?? matchedOldIndex(previous: previousUnits, next: nextUnits)
         var nextLabels = Array(repeating: TaintLabel.firstParty, count: nextUnits.count)
         if claimed?.isEmpty != true {
             let inserted: TaintLabel = author == .owner ? .firstParty : .thirdParty
@@ -111,6 +114,26 @@ enum TaintRuns {
         _ = try labelValues(count: utf16Count, runs: try decode(json))
     }
 
+    /// A title has no label of its own. An imported note's title came with its text.
+    static func title(_ db: Database, noteID: String) throws -> TaintLabel {
+        let provenance = try Data.fetchAll(
+            db, sql: "SELECT provenance FROM source_version WHERE note_id = ?", arguments: [noteID])
+        return provenance.reduce(.firstParty) { result, stored in
+            maximum(result, TaintLabel(rawValue: String(decoding: stored, as: UTF8.self)) ?? .thirdParty)
+        }
+    }
+
+    static func maximum(_ left: TaintLabel, _ right: TaintLabel) -> TaintLabel {
+        rank(left) < rank(right) ? right : left
+    }
+
+    static func maximum(in span: Range<Int>, count: Int, runs: [TaintRun]) throws -> TaintLabel {
+        try validate(runs, count: count, allowFirstParty: false)
+        return runs.reduce(.firstParty) { result, run in
+            (run.start..<run.end).overlaps(span) ? maximum(result, run.label) : result
+        }
+    }
+
     private static func rank(_ label: TaintLabel) -> Int {
         switch label {
         case .firstParty: 0
@@ -119,7 +142,7 @@ enum TaintRuns {
         }
     }
 
-    private static func decode(_ json: String) throws -> [TaintRun] {
+    static func decode(_ json: String) throws -> [TaintRun] {
         guard let data = json.data(using: .utf8) else { throw StoreError.invalidJournal }
         let stored: [StoredRun]
         do {
@@ -185,7 +208,7 @@ enum TaintRuns {
     }
 
     /// New-unit index to the previous unit it copies. Nil means the diff inserted or replaced that unit.
-    private static func matchedOldIndex(previous: [UInt16], next: [UInt16]) throws -> [Int?] {
+    static func matchedOldIndex(previous: [UInt16], next: [UInt16]) throws -> [Int?] {
         if previous == next {
             return previous.indices.map { $0 }
         }
@@ -212,6 +235,43 @@ enum TaintRuns {
                 result[prefix + index] = old.map { $0 + prefix }
             }
         }
+        return result
+    }
+
+    /// When the header changes and the owner types after an excerpt before one save, first match an intact line
+    /// of the excerpt. Matching repeated punctuation across those two edits could otherwise move its taint.
+    private static func anchoredMatch(previous: [UInt16], next: [UInt16]) throws -> [Int?]? {
+        let oldLines = uniqueLines(previous)
+        let newLines = uniqueLines(next)
+        let anchors = oldLines.compactMap { line, source in
+            newLines[line].map { (source: source, destination: $0) }
+        }
+        guard
+            let best = anchors.max(by: {
+                ($0.source.count, -$0.source.lowerBound) < ($1.source.count, -$1.source.lowerBound)
+            })
+        else { return nil }
+        let before = try matchedOldIndex(
+            previous: Array(previous[..<best.source.lowerBound]),
+            next: Array(next[..<best.destination.lowerBound]))
+        let after = try matchedOldIndex(
+            previous: Array(previous[best.source.upperBound...]),
+            next: Array(next[best.destination.upperBound...]))
+        return before + best.source.map(Optional.some) + after.map { $0.map { $0 + best.source.upperBound } }
+    }
+
+    private static func uniqueLines(_ units: [UInt16]) -> [ArraySlice<UInt16>: Range<Int>] {
+        var result: [ArraySlice<UInt16>: Range<Int>] = [:]
+        var repeated: Set<ArraySlice<UInt16>> = []
+        var start = 0
+        for end in 0...units.count where end == units.count || units[end] == 10 {
+            let range = start..<end
+            start = end + 1
+            guard range.count >= 6 else { continue }
+            let line = units[range]
+            if result.updateValue(range, forKey: line) != nil { repeated.insert(line) }
+        }
+        for line in repeated { result[line] = nil }
         return result
     }
 

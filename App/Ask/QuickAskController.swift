@@ -4,7 +4,7 @@ import HaloUI
 import Observation
 import SwiftUI
 
-@Observable final class QuickAskController {
+@MainActor @Observable final class QuickAskController {
     struct Display {
         let id: CGDirectDisplayID?
         let visibleFrame: CGRect
@@ -51,21 +51,29 @@ import SwiftUI
     /// Open in Halo through the app, which shows the dictation in the main window.
     @ObservationIgnored weak var dictations: DictationsModel?
     @ObservationIgnored var openDictation: ((String) -> Void)?
+    @ObservationIgnored var openIndexedCitation: ((ItemKind, String, Int) -> Void)?
     @ObservationIgnored private var citationRouter: AskCitationRouter?
 
     func showCitation(
-        _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String,
+        _ record: AskSourceRecord, source: AskSourceInput, replyID: String?, anchor: NSView, chat: String,
         isReplyCurrent: @escaping @MainActor () -> Bool
     ) {
         guard isPresented, chatID == chat else { return }
         let router =
             citationRouter
-            ?? AskCitationRouter(session: session, dictations: dictations) { [weak self] id in
-                self?.hide()
-                self?.openDictation?(id)
-            }
+            ?? AskCitationRouter(
+                session: session, dictations: dictations,
+                openIndexed: { [weak self] kind, replyID, number in
+                    guard let self, let openIndexedCitation else { return }
+                    hide()
+                    openIndexedCitation(kind, replyID, number)
+                },
+                openDictation: { [weak self] id in
+                    self?.hide()
+                    self?.openDictation?(id)
+                })
         citationRouter = router
-        router.show(record, source: source, anchor: anchor) { [weak self] in
+        router.show(record, source: source, replyID: replyID, anchor: anchor) { [weak self] in
             self?.isPresented == true && self?.chatID == chat && isReplyCurrent()
         }
     }
@@ -399,9 +407,9 @@ private struct QuickAskContent: View {
                                         controller?.isPresented == true && controller?.chatID == id
                                     }, isShowingWeb: { [weak controller] in controller?.webSurfaceIsCurrent == true },
                                     allowsFailedReplyRetry: true,
-                                    showCitation: { [weak controller] record, source, anchor, isReplyCurrent in
+                                    showCitation: { [weak controller] record, source, replyID, anchor, isReplyCurrent in
                                         controller?.showCitation(
-                                            record, source: source, anchor: anchor, chat: id,
+                                            record, source: source, replyID: replyID, anchor: anchor, chat: id,
                                             isReplyCurrent: isReplyCurrent)
                                     })
                                     + queuedRows(in: id, transcript: $0, appearance: appearance)

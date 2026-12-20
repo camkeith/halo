@@ -16,6 +16,7 @@ public struct MainWindowView: View {
     private let sidebarAccessory: AnyView?
     private let sidebarFooterAccessory: AnyView?
     private let submitSearch: () -> Void
+    private let trashPresentation: @MainActor (AnyView) -> AnyView
     private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     @State private var dictationViewport = DictationTimelineViewport()
@@ -29,6 +30,7 @@ public struct MainWindowView: View {
         columnVisibility: Binding<NavigationSplitViewVisibility>? = nil,
         sidebarAccessory: AnyView? = nil, sidebarFooterAccessory: AnyView? = nil,
         submitSearch: @escaping () -> Void = {},
+        trashPresentation: @escaping @MainActor (AnyView) -> AnyView = { $0 },
         ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
     ) {
         _state = state
@@ -37,6 +39,7 @@ public struct MainWindowView: View {
         self.sidebarAccessory = sidebarAccessory
         self.sidebarFooterAccessory = sidebarFooterAccessory
         self.submitSearch = submitSearch
+        self.trashPresentation = trashPresentation
         self.ownerView = ownerView
     }
 
@@ -53,7 +56,8 @@ public struct MainWindowView: View {
         } detail: {
             NavigationStack(path: stackPath) {
                 LibraryDetailRoot(
-                    state: $state, actions: actions, ownerView: ownerView, searchPresented: searchPresented,
+                    state: $state, actions: actions, trashPresentation: trashPresentation, ownerView: ownerView,
+                    searchPresented: searchPresented,
                     canOpen: canOpen
                 )
                 .environment(\.dictationTimelineViewport, dictationViewport)
@@ -87,6 +91,9 @@ public struct MainWindowView: View {
                         }
                     }
                 }
+            }
+            .overlay(alignment: .bottom) {
+                UndoNoticeHost(notice: $state.trashNotice, undo: actions.undoNotice)
             }
         }
         .searchable(text: searchText, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
@@ -171,10 +178,29 @@ public struct MainWindowView: View {
             } else {
                 Ground()
             }
+        case .graphIdentity(let id):
+            graphView(.graphIdentity(id))
+        case .localGraph(let local):
+            graphView(.localGraph(local))
+        case .localGraphCitation(let citation):
+            graphView(.localGraphCitation(citation))
+        case .graphCitation(let evidenceID, let scope, let time):
+            graphView(.graphCitation(evidenceID: evidenceID, scope: scope, time: time))
+        case .askCitation(let replyID, let number):
+            if let owned = ownerView(.askCitation(replyID: replyID, number: number)) { owned } else { Ground() }
         case .askChatList:
             // The Ask owner draws this route inside its own stack.
             Ground()
         }
+    }
+
+    /// These pages sit in their own native host, which a title does not cross, so the section names them here.
+    private func graphView(_ ref: LibraryItemRef) -> some View {
+        Group {
+            if let owned = ownerView(ref) { owned } else { Ground() }
+        }
+        .navigationTitle(state.title)
+        .navigationSubtitle("")
     }
 
     @ViewBuilder private var overlay: some View {
@@ -234,6 +260,7 @@ public struct MainWindowView: View {
     }
 
     private func confirm(_ alert: LibraryAlert) {
+        guard state.canConfirm(alert) else { return }
         state.alert = nil
         switch alert {
         case .deleteFolder(let id):
@@ -244,16 +271,21 @@ public struct MainWindowView: View {
                 state.select(.section(.tags))
             }
             actions.deleteTag(id)
+        case .deleteGraphIdentityNow(let rowID):
+            state.selection.remove(rowID)
+            actions.deleteNow(rowID)
         case .deleteNow(let id, let kind):
             let rowID = LibraryWindowState.rowID(kind, id)
             state.selection.remove(rowID)
             actions.deleteNow(rowID)
         case .emptyTrash:
-            guard state.allowsEmptyTrash else { return }
             state.selection = []
             actions.emptyTrash()
         case .deleteChat(let id, _):
             actions.deleteChat(id)
+        case .deleteImmediately(let rowIDs):
+            state.selection.subtract(rowIDs)
+            actions.deleteImmediately(rowIDs)
         }
     }
 }
@@ -263,6 +295,7 @@ public struct MainWindowView: View {
 private struct LibraryDetailRoot: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
+    let trashPresentation: @MainActor (AnyView) -> AnyView
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
     let searchPresented: Bool
     let canOpen: (LibraryRoute) -> Bool
@@ -288,8 +321,9 @@ private struct LibraryDetailRoot: View {
             }
             .toolbar {
                 // The section title leads the toolbar; the view-mode picker follows it with the trailing items, as
-                // in Finder, Mail and Notes (owner 2026-12-13).
-                if !state.isSearching && state.availableModes.count > 1 && hasCollection {
+                // in Finder, Mail and Notes (owner 2026-12-13). It stays while searching, where it still chooses days or
+                // kinds, so the search field never changes width under the pointer.
+                if state.availableModes.count > 1 && hasCollection {
                     ToolbarItem(placement: .primaryAction) {
                         ViewModePicker(state: $state)
                     }
@@ -331,6 +365,10 @@ private struct LibraryDetailRoot: View {
         if let owned, state.section == .calendar {
             // Calendar draws its own period views, header and search list (add-calendar-views D2, D3).
             owned
+        } else if let owned, state.section == .graph {
+            owned
+        } else if let owned, state.section == .inbox {
+            owned.safeAreaInset(edge: .top, spacing: 0) { LensBar(state: $state) }
         } else if state.showsSearchResults {
             // Every section searches with the library's language and results, an owned one included (D9, D18). A
             // range or tags that narrow the results stay in view, with Clear, above them.
@@ -349,12 +387,12 @@ private struct LibraryDetailRoot: View {
         } else if state.isSearching && !state.showsOwnedChat {
             // A query over a library that could not be read: why, with Try Again (D20).
             collection
-        } else if let owned, state.section == .ask {
+        } else if let owned, state.section == .ask || state.section == .actionItems {
             owned
         } else if let owned, state.mode == .timeline || !hasCollection {
             ownedTimeline(owned)
         } else if state.destination == .section(.trash) {
-            TrashView(state: $state, actions: actions)
+            trashPresentation(AnyView(TrashView(state: $state, actions: actions)))
         } else {
             collection
         }
@@ -445,12 +483,12 @@ private struct ViewModePicker: View {
     }
 }
 
-/// The empty, focused search field's one hint row: operators that can match a visible kind (D9).
+/// The empty, focused search field's hints: operators that can match a visible kind (D9). They wrap, never cut.
 private struct SearchHintRow: View {
     let hints: [String]
 
     var body: some View {
-        HStack(spacing: HaloTokens.Spacing.md) {
+        FlowRow(spacing: HaloTokens.Spacing.md) {
             Text("Try")
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
@@ -459,7 +497,6 @@ private struct SearchHintRow: View {
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
             }
-            Spacer(minLength: 0)
         }
         .lineLimit(1)
         .padding(.horizontal, HaloTokens.Layout.contentInset)

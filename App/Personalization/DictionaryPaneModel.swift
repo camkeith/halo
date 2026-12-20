@@ -31,6 +31,8 @@ import Observation
         var retireTrashNotice: @MainActor (String) -> Void = { _ in }
         /// Trash in the main window reads the library again.
         var reloadLibrary: @MainActor () -> Void = {}
+        /// Teach Halo Your Words, or Say It with that word (add-word-calibration D2).
+        var teachWords: @MainActor (String?) -> Void = { _ in }
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -46,10 +48,12 @@ import Observation
     /// The entry an Add or edit duplicated.
     private(set) var duplicate: DictionaryEntryRecord?
     @ObservationIgnored private var importRequest: UUID?
-    private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
+    private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row], known: [ImportResult.Row])?
     private(set) var failure: String?
     /// The last Undo's work, so a test can wait for it.
     @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
+    /// Keeping an imported file's words that were all in the dictionary; tests wait on it.
+    @ObservationIgnored private(set) var importWork: Task<Void, Never>?
 
     init(environment: Environment) {
         self.environment = environment
@@ -95,7 +99,12 @@ import Observation
             dismissSuggestion: { [weak self] id in Task { await self?.dismissSuggestion(id) } },
             downloadBoosting: { [weak self] in self?.environment.downloadBoosting() },
             cancelBoosting: { [weak self] in self?.environment.cancelBoosting() },
-            dismissFailure: { [weak self] in self?.failure = nil })
+            dismissFailure: { [weak self] in self?.failure = nil },
+            teachWords: { [weak self] in self?.environment.teachWords(nil) },
+            sayIt: { [weak self] id in
+                guard let self, let entry = records.entries.first(where: { $0.id == id }) else { return }
+                environment.teachWords(entry.term)
+            })
     }
 
     // MARK: Reading
@@ -254,9 +263,13 @@ import Observation
         let summary = Self.summary(result, kind: .words)
         guard summary.canImport else {
             environment.postOutcome(.nothingToImport(summary))
+            // The owner asked for words Halo may only have learned, so a deleted dictation no longer takes them.
+            if !result.known.isEmpty {
+                importWork = Task { await write(nil) { try await $0.importWords([], known: result.known) } }
+            }
             return
         }
-        pendingImport = (summary, result.rows)
+        pendingImport = (summary, result.rows, result.known)
     }
 
     @discardableResult func confirmImport(_ id: UUID) -> Task<Void, Never>? {
@@ -265,7 +278,9 @@ import Observation
         pendingImport = nil
         return Task {
             let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
-            let wrote = await write("imported-words") { try await $0.importWords(pending.rows) }
+            let wrote = await write("imported-words") {
+                try await $0.importWords(pending.rows, known: pending.known)
+            }
             if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
         }
     }

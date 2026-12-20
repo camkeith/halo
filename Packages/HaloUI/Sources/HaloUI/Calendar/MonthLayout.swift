@@ -54,8 +54,9 @@ public struct MonthDayCell<Key: Hashable & Sendable>: Equatable, Sendable {
 /// Month view (CD 2.7, D3): six rows of seven days from `CalendarGrid.month`, each cell listing its bars then its
 /// timed events, as many as fit, then "+N more".
 public struct MonthLayout<Key: Hashable & Sendable>: Equatable, Sendable {
-    /// The day number row at the top of a cell.
-    public static var dayHeaderHeight: CGFloat { 22 }
+    /// The day number row at the top of a cell: the 22 pt disc, 4 pt below the cell's top rule so the rule never
+    /// cuts it.
+    public static var dayHeaderHeight: CGFloat { 26 }
     public static var horizontalPadding: CGFloat { 4 }
     public static var bottomPadding: CGFloat { 4 }
     public static var pillSpacing: CGFloat { 1 }

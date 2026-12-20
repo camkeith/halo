@@ -182,7 +182,7 @@ import Testing
             let first = entered.all.isEmpty
             entered.append(true)
             if first {
-                if release.wait(timeout: .now() + 15) != .success {
+                if release.wait(timeout: .now() + waitLimit(.seconds(15)) / .seconds(1)) != .success {
                     Issue.record("fixture did not release the initial guard application")
                 }
             }

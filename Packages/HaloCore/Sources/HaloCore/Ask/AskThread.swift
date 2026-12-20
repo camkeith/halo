@@ -19,7 +19,7 @@ public struct AskAttachmentRef: Codable, Hashable, Sendable {
 public enum AskReplyState: String, Codable, Hashable, Sendable {
     case waiting, writing, done, stopped, failed, searchOnly
 
-    /// A final state: the reply's words are indexed and never change again.
+    /// A final state: streaming stops and the words are indexed. Erasing an input can clear them later.
     public var isFinal: Bool {
         switch self {
         case .waiting, .writing: false

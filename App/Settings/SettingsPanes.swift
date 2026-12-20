@@ -58,7 +58,7 @@ enum ModelsPaneBuilder {
         selfTests: ModelSelfTests? = nil,
         locale: Locale = .current, chip: String = MacFacts.chipName(),
         memoryBytes: UInt64 = MacFacts.memoryBytes, freeBytes: Int64 = MacFacts.freeBytes(),
-        choice: DownloadChoice, modelDownloadsOffline: Bool = false
+        choice: DownloadChoice, modelDownloadsOffline: Bool = false, searchIndex: SearchIndexStatus? = nil
     ) -> ModelsSettingsViewState {
         let pin = settings.speechPin
         // The engine dictation uses, around a speech model that failed its check (add-model-self-test D9).
@@ -83,7 +83,7 @@ enum ModelsPaneBuilder {
                     check: check($0, selfTests: selfTests, pin: pin))
             },
             memoryKnown: choice.memoryKnown, modelDownloadsOffline: modelDownloadsOffline,
-            routedAroundName: around
+            routedAroundName: around, searchIndex: searchIndex
         )
         return ModelsSettingsViewState.make(input)
     }
@@ -123,12 +123,18 @@ enum ModelsPaneBuilder {
             }
         let checkFailed = if case .failed = check { true } else { false }
         let required = requiredReason(spec.id, checkFailed: checkFailed)
-        let kind: ModelsSettingsInput.Kind = spec.id == ModelRegistry.s1MiniQ4KM.id ? .cleanup : .speech
+        let kind: ModelsSettingsInput.Kind =
+            switch spec.id {
+            case ModelRegistry.s1MiniQ4KM.id: .cleanup
+            case ModelRegistry.qwen3Embedding.id: .search
+            default: .speech
+            }
         let role =
             switch spec.id {
             case ModelRegistry.parakeetV2.id: "English fallback"
             case ModelRegistry.s1MiniQ4KM.id: "Cleanup"
             case ModelRegistry.parakeetCtc110m.id: ModelsSettingsViewState.boostingRole
+            case ModelRegistry.qwen3Embedding.id: ModelsSettingsViewState.searchRole
             default: "Dictation"
             }
         let name =
@@ -197,7 +203,7 @@ enum PrivacyPaneBuilder {
             PrivacySettingsInput(
                 microphoneWords: microphoneWords(report.microphone),
                 microphoneStatus: microphoneStatus(report.microphone),
-                typingName: report.regime.typingListName,
+                typingName: HaloEdition.isAppStore ? "Pasting" : report.regime.typingListName,
                 typingWords: typingWords(report.scope),
                 typingStatus: typingStatus(report.scope),
                 inputMonitoringWords: report.inputMonitoring ? "Allowed" : "Not allowed",
@@ -237,7 +243,7 @@ enum PrivacyPaneBuilder {
         switch scope {
         case .full: .ready
         case .chosenAppsOnly: .attention
-        case .notGranted: .problem
+        case .notGranted: HaloEdition.isAppStore ? .info : .problem
         }
     }
 }
@@ -325,7 +331,8 @@ enum MeetingModelRows {
 /// Settings › Meetings from the stored meeting settings, the calendar's authorization and the models' rows.
 enum MeetingsPaneBuilder {
     static func state(
-        settings: MeetingSettings, calendar: CalendarAccess, models: [MeetingModelRow]
+        settings: MeetingSettings, calendar: CalendarAccess, models: [MeetingModelRow],
+        summaryNote: String? = nil
     ) -> MeetingsSettingsViewState {
         let audio: MeetingsSettingsViewState.Permission =
             switch settings.lastProbe {
@@ -341,6 +348,10 @@ enum MeetingsPaneBuilder {
             }
         return MeetingsSettingsViewState(
             askWhenCallStarts: settings.askWhenCallStarts, autoStopSilence: settings.autoStopSilence,
-            consentReminder: settings.consentReminder, meetingAudio: audio, calendar: calendarRow, models: models)
+            consentReminder: settings.consentReminder, summarizes: settings.summarizeAutomatically,
+            summaryNote: summaryNote,
+            template: settings.summaryTemplate.rawValue,
+            templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+            meetingAudio: audio, calendar: calendarRow, models: models)
     }
 }

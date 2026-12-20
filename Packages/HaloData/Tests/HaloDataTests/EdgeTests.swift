@@ -5,6 +5,71 @@ import Testing
 @testable import HaloData
 
 @Suite struct EdgeTests {
+    @Test func noteReindexAndGhostAdoptionLeaveOtherProducersAlone() async throws {
+        try await withIndexedStore { store, _ in
+            let source = try await store.createNote(title: "A", body: "[[Later]]", at: Date())
+            let target = try await store.createNote(title: "Draft", at: Date())
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO edge (id, src_key, dst_key, type, layer, recorded_at, status, author)
+                        VALUES ('attendance', ?1, 'ghost:later', 'ATTENDS', 'A', '2000-01-01', 'accepted', 'owner'),
+                               ('parallel', ?1, ?2, 'LINKS_TO', 'E', '2000-01-01', 'accepted', 'owner'),
+                               ('external', 'person:1', 'ghost:later', 'LINKS_TO', 'A', '2000-01-01', 'accepted', 'owner'),
+                               ('other', ?1, ?2, 'ATTENDS', 'A', '2000-01-01', 'accepted', 'owner')
+                        """, arguments: [NoteGraph.noteKey(source), NoteGraph.noteKey(target)])
+                try db.execute(
+                    sql: """
+                        INSERT INTO edge_evidence (id, edge_id, episode_kind, episode_id, observed_at, taint)
+                        SELECT 'proof', 'attendance', 'note_version', current_version_id, created_at, 'first-party'
+                        FROM note WHERE id = ?
+                        """, arguments: [source])
+            }
+            #expect(try await store.outgoingLinks(noteID: source).map(\.type) == ["LINKS_TO"])
+            #expect(try await store.backlinks(noteID: target).isEmpty)
+            try await store.reindexNote(id: source)
+            try await store.commitNote(id: target, title: "Later", body: "", author: .owner, at: Date())
+            #expect(try await store.backlinks(noteID: target).map(\.type) == ["LINKS_TO"])
+            #expect(try await store.outgoingLinks(noteID: source).map(\.targetNoteID) == [target])
+            #expect(try await rowCount(store, "SELECT COUNT(*) FROM edge_evidence WHERE id = 'proof'") == 1)
+            #expect(try await rowCount(store, "SELECT COUNT(*) FROM graph_node WHERE key = 'ghost:later'") == 1)
+            let foreign = try await store.withDatabase { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id FROM edge WHERE expired_at IS NULL AND (
+                            (id IN ('attendance', 'external') AND dst_key = 'ghost:later') OR
+                            (id IN ('parallel', 'other') AND dst_key = ?))
+                        ORDER BY id
+                        """, arguments: [NoteGraph.noteKey(target)])
+            }
+            #expect(foreign == ["attendance", "external", "other", "parallel"])
+        }
+    }
+
+    @Test func attachmentAdoptionPreservesForeignEmbedsAndGhostSources() async throws {
+        try await withIndexedStore { store, _ in
+            let source = try await store.createNote(title: "A", body: "![[photo.png]] [[Later]]", at: Date())
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO edge (id, src_key, dst_key, type, layer, recorded_at, status, author)
+                        VALUES ('foreign', ?1, 'ghost:photo.png', 'EMBEDS', 'B', '2000-01-01', 'accepted', 'owner'),
+                               ('fromGhost', 'ghost:later', ?1, 'LINKS_TO', 'A', '2000-01-01', 'accepted', 'owner')
+                        """, arguments: [NoteGraph.noteKey(source)])
+            }
+            _ = try await store.addAttachment(
+                noteID: source, name: "photo.png", contentType: "image/png",
+                data: Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), taint: .thirdParty, at: Date())
+            _ = try await store.createNote(title: "Later", at: Date())
+            let links = try await store.outgoingLinks(noteID: source)
+            #expect(links.first { $0.type == "EMBEDS" }?.targetIsAttachment == true)
+            let stillGhost = "SELECT COUNT(*) FROM edge WHERE id = 'foreign' AND dst_key = 'ghost:photo.png'"
+            #expect(try await rowCount(store, stillGhost) == 1)
+            #expect(try await rowCount(store, "SELECT COUNT(*) FROM graph_node WHERE kind = 'ghost'") == 2)
+        }
+    }
+
     @Test func linkAddedAndRemoved() async throws {
         try await withIndexedStore { store, _ in
             let b = try await store.createNote(title: "B", at: try storeInstant("2026-12-01T09:00:00Z"))

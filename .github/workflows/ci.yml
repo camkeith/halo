@@ -22,8 +22,8 @@ concurrency:
 
 jobs:
   build-test:
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64", "halo"]') || 'macos-26' }}
-    timeout-minutes: 60
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64", "halo"]') || 'xcode-27' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,10 +45,17 @@ jobs:
       - name: Select Xcode
         if: runner.environment == 'github-hosted'
         run: |
-          echo "XCODE_VERSION=$(cat .xcode-version)" >> "$GITHUB_ENV"
-          echo "DEVELOPER_DIR=/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer" >> "$GITHUB_ENV"
+          version="$(cat .xcode-version)"
+          # The xcode-27 image carries 27.3 as a release candidate that GitHub may withdraw (actions/runner-images
+          # #15551); 27.2 then keeps this check running (support-macos-27-3 D6).
+          if [ ! -d "/Applications/Xcode_$version.app" ]; then
+            echo "::warning::the hosted image has no Xcode $version; using 27.2"
+            version=27.2
+          fi
+          echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$version.app/Contents/Developer" >> "$GITHUB_ENV"
           # Also switch the system default, so tools that ignore DEVELOPER_DIR (MLX runs g++ through xcrun) use the same Xcode.
-          sudo xcode-select -s "/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer"
+          sudo xcode-select -s "/Applications/Xcode_$version.app/Contents/Developer"
       # Caches are saved only by pushes to develop and restored everywhere, so pull requests
       # never evict each other from the repository's cache quota.
       - name: Restore package cache
@@ -78,11 +85,13 @@ jobs:
       - run: make g0-check
       - run: make design-contrast-check
       - run: make bench-check
+      - run: make brain-check
       # On the self-hosted runner HALO_SLOT (set in the runner's .env) shares the Mac's build slots with local work.
       - run: ${HALO_SLOT:+"$HALO_SLOT" test} make build
       - run: make smoke
       - run: make notices-check
-      - run: ${HALO_SLOT:+"$HALO_SLOT" test} make test
+      # Hosted AppKit tests share keyboard focus with other jobs on this Mac.
+      - run: ${HALO_SLOT:+"$HALO_SLOT" gui} make test
       - name: Record App test results
         shell: bash
         run: |

@@ -107,6 +107,13 @@ import Testing
         let bundledTerms = try String(contentsOf: root.appending(path: "App/Resources/Legal/terms.md"), encoding: .utf8)
         #expect(privacy == bundledPrivacy)
         #expect(terms == bundledTerms)
+        // add-trash-everywhere D12: Trash, Put Back and the ways to erase sooner are described, and Trash is no
+        // longer listed as missing from this build.
+        for words in ["Put Back", "Delete Immediately", "Delete Now", "Empty Trash", "Erase Immediately", "30 days"] {
+            #expect(privacy.contains(words), "\(words)")
+        }
+        #expect(!privacy.contains("**Delete now**, Trash"))
+        #expect(terms.contains("A deleted dictation, meeting, note or chat waits in Trash"))
         // Storage details live in the Privacy Policy; the Terms say it in plain words and point there
         // (update-legal-terms, audit round 2, finding 17).
         #expect(privacy.contains("UserDefaults"))
@@ -121,7 +128,6 @@ import Testing
         #expect(terms.contains("[Privacy Policy](privacy.md)"))
         for text in [privacy, terms] {
             #expect(text.contains("encrypted library"))
-            #expect(text.contains("no recovery-key screen"))
             #expect(text.contains("Offline in Settings › Privacy pauses managed model downloads"))
             #expect(!text.contains("not written into that library"))
             #expect(!text.contains("does not keep the dictation audio"))
@@ -133,6 +139,9 @@ import Testing
             #expect(!text.contains("keep your recovery key"))
             #expect(!text.contains("only your recovery key"))
         }
+        #expect(privacy.contains("You can verify your recovery key in Settings › Privacy."))
+        #expect(privacy.contains("before the next time you save a note or import files"))
+        #expect(terms.contains("Save your verified recovery key separately from the encrypted backup."))
         // The privacy policy describes the journal, recovery that never types, the two windows and deletion
         // (add-dictation-history D2, D4, D5; gap-local-data-protection 9.6).
         #expect(privacy.contains("while you speak"))
@@ -158,17 +167,10 @@ import Testing
         #expect(!privacy.contains("**Dictation history** would be kept"))
         #expect(!privacy.contains("**Dictation audio** would be kept"))
         #expect(terms.contains("[Keeping and deleting data](privacy.md#keeping-and-deleting-data)"))
-        // Dictations are deleted at once. Trash for them is still planned (add-trash-everywhere has not landed).
-        // Meetings come back with Restore. Notes and chats use Delete Now, Empty Trash and, for chats, Erase Immediately.
-        #expect(privacy.contains("Deleting a dictation deletes its record"))
-        #expect(privacy.contains("**Trash for dictations** is designed"))
+        #expect(privacy.contains("Erasing a dictation deletes its record"))
+        #expect(!privacy.contains("**Trash for dictations** is designed"))
         #expect(privacy.contains("**Restore** puts the whole meeting back"))
-        for words in ["Delete Now", "Empty Trash", "Erase Immediately"] {
-            #expect(privacy.contains(words), "\(words)")
-        }
-        #expect(!privacy.contains("**Put Back**"))
-        #expect(!privacy.contains("Delete Immediately"))
-        #expect(terms.contains("A deleted meeting, note or chat waits in Trash for up to 30 days"))
+        #expect(terms.contains("A deleted dictation, meeting, note or chat waits in Trash for up to 30 days"))
         // add-notes-editor: Offline also stops remote images in notes.
         #expect(privacy.contains("stops remote images in notes from loading"))
     }

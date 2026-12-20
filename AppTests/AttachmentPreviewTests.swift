@@ -280,7 +280,7 @@ import Testing
     private func waitUntil(_ message: Comment, at location: SourceLocation = #_sourceLocation, _ ready: () -> Bool)
         async throws
     {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(ready(), message, sourceLocation: location)
     }

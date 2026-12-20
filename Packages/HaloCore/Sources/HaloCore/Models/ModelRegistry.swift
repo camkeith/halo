@@ -330,9 +330,116 @@ public enum ModelRegistry {
             "Qwen3.6-35B-A3B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community."
     )
 
-    /// The tier-default language models (add-llm-service D4, synthesis D10), smallest first. Installed through the
-    /// Language models rows, never by onboarding.
-    public static let languageModels = [qwen35_4B, qwen35_9B, qwen36_35BA3B]
+    /// `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq`, MLX: 3-bit experts tuned by distillation, 6-bit for the rest, and 4-bit
+    /// lookup tables that Halo reads from the file. Only the files the text path reads (update-model-picks D1).
+    // swift-format-ignore: AlwaysUseLowerCamelCase
+    public static let qwen4_35BA3B3bit = ModelSpec(
+        id: HardwareModelTiers.qwen4Compact,
+        repo: "Thuul/Qwen4-35B-A3B-mlx-3bit-dwq",
+        revision: "1340543274dcdf88e1f43613c3b801619e3585b1",
+        files: [
+            ModelFile(
+                path: "chat_template.jinja", size: 11_897,
+                sha256: "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"),
+            ModelFile(
+                path: "config.json", size: 168_723,
+                sha256: "686177748582497374d84ae9b7923d1740b97631c4cc1d3af98379f41f4261a3"),
+            ModelFile(
+                path: "generation_config.json", size: 201,
+                sha256: "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"),
+            ModelFile(
+                path: "model-00001-of-00007.safetensors", size: 4_932_517_367,
+                sha256: "b3d3605d58923adac79fc844d995cb4016f146e06ea7d1ce74288dbeafe9d6af"),
+            ModelFile(
+                path: "model-00002-of-00007.safetensors", size: 4_932_517_385,
+                sha256: "39dcfb9c08a49f57c0609c3efdcc40dd7a00fcca2b7745bb42a30fd48f37cbbe"),
+            ModelFile(
+                path: "model-00003-of-00007.safetensors", size: 4_995_957_759,
+                sha256: "7a651a8affb6469672f2e05fb2aca3ff5733aba5726adfd0b3c027b01e280caf"),
+            ModelFile(
+                path: "model-00004-of-00007.safetensors", size: 2_447_870_048,
+                sha256: "e1da7b8f9d9ebf47e8c7ff6ff70e18a1c184291e0c35688c198eb79377e559f5"),
+            ModelFile(
+                path: "model-00005-of-00007.safetensors", size: 4_320_045_832,
+                sha256: "5bbcd682c2b4b4b588013b4b6d72f4d85dd491a3ca80387d1e77b84386449909"),
+            ModelFile(
+                path: "model-00006-of-00007.safetensors", size: 4_320_096_812,
+                sha256: "418e551db3ef1ca2d4e714164dad89764bd31bdcdf953e4550c5d9e8d5badaaf"),
+            ModelFile(
+                path: "model-00007-of-00007.safetensors", size: 2_880_086_206,
+                sha256: "988588331e0361090f508797e1a22d23ea5a9e79d664e1b5352cbfcebb78b112"),
+            ModelFile(
+                path: "model.safetensors.index.json", size: 251_324,
+                sha256: "258bc439519e80481d184acd6f9541026e1da6f91526ae100d4bc5ce166a3430"),
+            ModelFile(
+                path: "tokenizer.json", size: 13_305_274,
+                sha256: "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"),
+            ModelFile(
+                path: "tokenizer_config.json", size: 8_645,
+                sha256: "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "Qwen4-35B-A3B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 3-bit conversion by Thuul."
+    )
+
+    /// `mlx-community/Qwen4-35B-A3B-4bit-text`, MLX 4-bit without the vision tower; Halo reads its lookup tables from
+    /// the file. Only the files the text path reads (update-model-picks D1).
+    // swift-format-ignore: AlwaysUseLowerCamelCase
+    public static let qwen4_35BA3B = ModelSpec(
+        id: HardwareModelTiers.qwen4,
+        repo: "mlx-community/Qwen4-35B-A3B-4bit-text",
+        revision: "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+        files: [
+            ModelFile(
+                path: "chat_template.jinja", size: 11_897,
+                sha256: "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"),
+            ModelFile(
+                path: "config.json", size: 4_273,
+                sha256: "6c98d643d765f5629cde25220040d47a4deced089c567901e10e6a0b3f575f45"),
+            ModelFile(
+                path: "generation_config.json", size: 201,
+                sha256: "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"),
+            ModelFile(
+                path: "model-00001-of-00007.safetensors", size: 4_840_536_296,
+                sha256: "5e92b2bce2d6d16b1109e88368a5a9719742e28a30ff00ebe3d8fa8715ffaa46"),
+            ModelFile(
+                path: "model-00002-of-00007.safetensors", size: 5_040_107_375,
+                sha256: "6394247eb54b945dd0d29cd29fc77a26573575d419c73c8b8075d63b89e89cbd"),
+            ModelFile(
+                path: "model-00003-of-00007.safetensors", size: 5_309_039_490,
+                sha256: "677267e5808516df50aacf7ea9b388156901aac6b70c77a781708c6fe4c421bd"),
+            ModelFile(
+                path: "model-00004-of-00007.safetensors", size: 5_269_865_294,
+                sha256: "cab1e494c925968c31be7502034576f4046c26e71fc23ee6f59a40063317c229"),
+            ModelFile(
+                path: "model-00005-of-00007.safetensors", size: 5_266_925_558,
+                sha256: "cce33105d02b5ce64e8d4d45ddda0e90c760be25c1c683255510d903691ba8c2"),
+            ModelFile(
+                path: "model-00006-of-00007.safetensors", size: 5_249_237_216,
+                sha256: "b5d7e2e6108abaa40c663dda2b61ea10a34e82e9e82387db1c611dddbe5213cd"),
+            ModelFile(
+                path: "model-00007-of-00007.safetensors", size: 286_064_946,
+                sha256: "e67148039afee90972be78f4b73f0adcdbfc5d78d30561e8c5d018380d0ce8f9"),
+            ModelFile(
+                path: "model.safetensors.index.json", size: 220_793,
+                sha256: "189aef351de2337359ca5f46db86de309162ced960caa1d306a557ce14d20ac2"),
+            ModelFile(
+                path: "tokenizer.json", size: 13_305_274,
+                sha256: "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"),
+            ModelFile(
+                path: "tokenizer_config.json", size: 8_645,
+                sha256: "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "Qwen4-35B-A3B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community."
+    )
+
+    /// The language models Halo offers (add-llm-service D4, synthesis D10), smallest download first: the tier defaults,
+    /// and Qwen3.6-35B-A3B, the 48 GB default until Qwen4. Installed through the Language models rows, never by
+    /// onboarding.
+    public static let languageModels = [qwen35_4B, qwen35_9B, qwen36_35BA3B, qwen4_35BA3B3bit, qwen4_35BA3B]
 
     /// Parakeet CTC 110M, Core ML: the keyword spotter for word boosting (add-personalization D6). Only the files
     /// `CtcModels.loadDirect(from:)` and the boosting tokenizer read; `CtcHead` is never downloaded. In `all` and
@@ -384,6 +491,34 @@ public enum ModelRegistry {
             "Parakeet CTC 110M by NVIDIA (nvidia/parakeet-tdt_ctc-110m), Core ML conversion by FluidInference. CC BY 4.0."
     )
 
+    /// Qwen3-Embedding 0.6B, 4-bit MLX: finds notes, meetings and dictations by meaning (add-context-retrieval D8).
+    /// Optional, downloaded from Settings › Models; without it, search matches words.
+    public static let qwen3Embedding = ModelSpec(
+        id: "qwen3-embedding-0.6b-4bit-dwq",
+        repo: "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ",
+        revision: "6c3ae70858513f1a78e9cdca3cae330d9075cd2a",
+        files: [
+            ModelFile(
+                path: "config.json", size: 937,
+                sha256: "e7dfa5b73fb2a03cbc8fb40c394e95b99f03348e237f7f28e7a1daf56a2169bb"),
+            ModelFile(
+                path: "model.safetensors", size: 335_296_756,
+                sha256: "3d773d5ee582eda445daeee23f7a2b76124011796df244ddb45e22638fdb7cde"),
+            ModelFile(
+                path: "tokenizer.json", size: 11_423_705,
+                sha256: "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"),
+            ModelFile(
+                path: "tokenizer_config.json", size: 5_404,
+                sha256: "443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "Qwen3-Embedding-0.6B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community."
+    )
+
+    /// The model that finds text by meaning; never part of onboarding.
+    public static let retrieval = [qwen3Embedding]
+
     /// The models onboarding installs, in order.
     public static let onboarding = [parakeetUltra, s1MiniQ4KM]
 
@@ -391,7 +526,7 @@ public enum ModelRegistry {
     public static let personalization = [parakeetCtc110m]
 
     /// Every registry model Settings › Models lists. The meeting models are in `meetings` instead.
-    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2, parakeetCtc110m]
+    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2, parakeetCtc110m, qwen3Embedding]
 
     /// The meeting models (add-meeting-capture D17): downloaded from the meeting first-use window or Settings ›
     /// Meetings, never from onboarding or the Models checklist.

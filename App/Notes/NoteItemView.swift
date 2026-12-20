@@ -1,16 +1,19 @@
 import AppKit
+import HaloCore
 import HaloUI
 import SwiftUI
 
 /// A note in the main window (add-notes-editor D5, D7, D14, D18), pushed onto the library's stack through the owner
 /// seam: the Archivo title field over the editor or the Reading view, the diff and As of views in their place, the
-/// toolbar (Dictate, Source/Reading, the inspector toggle) and the inspector. The window title stays "Notes", so a
-/// note title never reaches Saved Application State (D5).
+/// toolbar (Insert, Dictate, Source/Reading, the inspector toggle, More) and the inspector. The window title stays
+/// "Notes", so a note title never reaches Saved Application State (D5).
 struct NoteItemView: View {
+    private let graphInspector: ((GraphTimeFilter?) -> AnyView?)?
     @State private var host: NoteEditorHost
     @FocusState private var titleFocused: Bool
 
-    init(host: NoteEditorHost) {
+    init(host: NoteEditorHost, graphInspector: ((GraphTimeFilter?) -> AnyView?)? = nil) {
+        self.graphInspector = graphInspector
         _host = State(initialValue: host)
     }
 
@@ -20,6 +23,20 @@ struct NoteItemView: View {
             .navigationSubtitle(host.subtitle)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        if host.insertPicker == nil { host.showInsert() } else { host.insertPicker = nil }
+                    } label: {
+                        Label(InsertPicker.title, systemImage: "plus")
+                    }
+                    .help(InsertPicker.help)
+                    .disabled(!host.canInsert)
+                    .popover(isPresented: insertShown, arrowEdge: .bottom) {
+                        if let picker = host.insertPicker {
+                            InsertPicker(
+                                model: picker, insert: { item in Task { await host.insert(item) } },
+                                chooseFile: { host.chooseAttachment() })
+                        }
+                    }
                     DictateToolbarItem(host: host, state: host.dictateState)
                         .frame(width: DictateItemView.side, height: DictateItemView.side)
                         .help(
@@ -38,13 +55,43 @@ struct NoteItemView: View {
                         Label(NoteModePicker.inspector, systemImage: "sidebar.trailing")
                     }
                     .help(host.inspectorShown ? NoteModePicker.hideInspector : NoteModePicker.showInspector)
+                    Menu {
+                        Button(NoteExport.title, systemImage: "square.and.arrow.up") {
+                            Task { await host.exportAndShow() }
+                        }
+                        Divider()
+                        Button(NoteModePicker.saveVersion, systemImage: "bookmark") { host.savingVersion = true }
+                        Button(NoteInspectorCopy.openAsOf, systemImage: "clock.arrow.circlepath") {
+                            host.choosingAsOf = true
+                        }
+                        Divider()
+                        Button(NoteInspectorCopy.moveToTrash, systemImage: "trash") {
+                            NSApp.sendAction(
+                                #selector(MainWindowController.moveNoteToTrash(_:)), to: nil, from: nil)
+                        }
+                    } label: {
+                        Label(NoteModePicker.more, systemImage: "ellipsis").labelStyle(.iconOnly)
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .menuIndicator(.hidden)
+                    .help(NoteModePicker.moreHelp)
+                    .disabled(!host.canExport)
                 }
             }
             .inspector(isPresented: $host.inspectorShown) {
-                NoteInspectorView(
-                    tab: $host.inspectorTab, state: host.inspector, clock: host.clock, actions: host.inspectorActions,
-                    mentionsExpanded: host.mentionsExpanded
-                )
+                VStack(spacing: 0) {
+                    NoteInspectorView(
+                        tab: $host.inspectorTab, state: host.inspector, clock: host.clock,
+                        actions: host.inspectorActions,
+                        mentionsExpanded: host.mentionsExpanded
+                    )
+                    if host.isLoaded, host.diff == nil, host.asOf?.existed != false,
+                        let panel = graphInspector?(host.asOf.map { .asOf($0.instant) })
+                    {
+                        Divider()
+                        panel.frame(height: 225)
+                    }
+                }
                 .inspectorColumnWidth(
                     min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
                     max: HaloTokens.Layout.inspectorMax)
@@ -68,6 +115,7 @@ struct NoteItemView: View {
                     })
             }
             .task { await host.load() }
+            .onChange(of: host.canEdit, initial: true) { host.refreshEditingAccess() }
             .onDisappear { host.disappeared() }
             .onChange(of: host.focusTitleRequest) { titleFocused = true }
             .onChange(of: titleFocused) { _, focused in
@@ -75,26 +123,26 @@ struct NoteItemView: View {
             }
     }
 
+    private var insertShown: Binding<Bool> {
+        Binding(get: { host.insertPicker != nil }, set: { if !$0 { host.insertPicker = nil } })
+    }
+
     /// The editor stays in the window under a diff or As of view: taking its scroll view out made the split view
     /// squeeze the inspector below its minimum width (snapshot review, task 16.2). Covered, it is hidden from
     /// VoiceOver, takes no clicks and gives up focus (`releaseEditorFocus`).
     private var content: some View {
         let covered = host.diff != nil || host.asOf != nil
-        return ZStack {
-            NoteEditorView(editor: host.editor)
-                .safeAreaInset(edge: .top, spacing: 0) { header }
-                .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-                // Over the editor's bottom edge, not in a layout slot: the editor does not shrink for a bottom inset
-                // or a sibling, so either pushed the window's content up and the caption below the window (snapshot
-                // review, task 16.2). The next edit or its close button dismisses it.
-                .overlay(alignment: .bottom) { caption }
-                .accessibilityHidden(covered)
-                .allowsHitTesting(!covered)
-            historyContent
-        }
-        .onChange(of: covered) { _, isCovered in
-            if isCovered { host.releaseEditorFocus() }
-        }
+        return NoteEditorView(editor: host.editor)
+            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+            // The caption and history views cover the editor without changing the inspector split's sizing.
+            .overlay(alignment: .bottom) { caption }
+            .accessibilityHidden(covered)
+            .allowsHitTesting(!covered)
+            .overlay { historyContent }
+            .onChange(of: covered) { _, isCovered in
+                if isCovered { host.releaseEditorFocus() }
+            }
     }
 
     @ViewBuilder private var historyContent: some View {
@@ -123,8 +171,14 @@ struct NoteItemView: View {
     /// The title, leading-aligned with the text in the measure, and the taken-title line under it (D7).
     private var header: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-            NoteTitleField(title: $host.title, isEditable: host.isLoaded) { host.commitTitle() }
+            NoteTitleField(title: $host.title, isEditable: host.isLoaded && host.canEdit) { host.commitTitle() }
                 .focused($titleFocused)
+            if host.isLoaded, !host.canEdit {
+                Button("Verify Recovery Key to Edit") {
+                    Task { _ = await host.coordinator.verifyRecovery() }
+                }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            }
             if let taken = host.takenTitle {
                 HStack(spacing: HaloTokens.Spacing.sm) {
                     Text(taken.message)
@@ -168,6 +222,9 @@ enum NoteModePicker {
     static let inspector = "Inspector"
     static let showInspector = "Show Inspector"
     static let hideInspector = "Hide Inspector"
+    static let saveVersion = "Save Version\u{2026}"
+    static let more = "More"
+    static let moreHelp = "Export, save a version, open an earlier one or move to Trash"
 }
 
 /// The note toolbar's Dictate item (D18), HaloUI's `DictateItemView` driven by the note view's state.

@@ -1,0 +1,51 @@
+---
+// The second brain (redesign-website D21): what one library lets you do. A question that brings back a
+// call, a note and a dictation; then the people and the map. What is coming carries "Coming next" where it is shown (D20).
+import Plate from './Plate.astro';
+import Soon from './Soon.astro';
+import Graph from '../islands/Graph';
+import Ask from '../islands/Ask';
+import { askModel } from '../site';
+
+const early = { rootMargin: '100% 0px' };
+const later = [
+  ['meaning', 'Find it by meaning', 'Ask for “that worry about support” and Halo can find it even if you used other words. It needs an optional search model.'],
+  ['summaries', 'Meeting summaries', 'After a call, a short summary with suggested tasks, each linked to the words it came from. You add the tasks you want. Halo misses many decisions, and can miss or misread a task. It needs a language model and 24 GB of memory or more.'],
+  ['speakers', 'Who said it', 'Each voice on a call with its own name, worked out on your Mac.'],
+  ['tools', 'Work done for you', 'Let Halo edit notes and use the tools you connect. Every change is recorded and can be undone.'],
+] as const;
+---
+<section id="brain" tabindex="-1" class="band band-sunken brain" aria-labelledby="brain-title">
+  <div class="frame">
+    <div class="section-head">
+      <h2 id="brain-title">Ask what you decided last week.</h2>
+      <p>One question looks through your calls, notes and dictations. The answer is written by a model running on your Mac, and each number opens the exact words it came from.</p>
+    </div>
+    <Plate class="ask-plate lydite" caption="A question is answered in three sentences with three numbered citations: a call, a note and a dictation. Choosing a number opens that source at the cited passage.">
+      <Ask client:visible={early} model={askModel} />
+    </Plate>
+
+    <div class="people-head">
+      <div>
+        <h3>The people in it. <Soon feature="people" /></h3>
+        <p>Every person and company gets a page: where they came up, the last time they did, and where they worked then.</p>
+      </div>
+      <div>
+        <h3>And how it connects. <Soon feature="graph" /></h3>
+        <p>Notes, calls and people on one map, with time as its depth. Move the date to see what you knew then.</p>
+      </div>
+    </div>
+    <Plate class="graph-plate lydite" caption="A map of notes, meetings, people and companies from September to December. As the date moves, items appear, people rise to the month they last came up in, and the panel lists the chosen item’s connections and where each was read.">
+      <Graph client:visible={early} />
+    </Plate>
+
+    <dl class="later">
+      {later.map(([feature, title, text]) => (
+        <div>
+          <dt>{title} <Soon feature={feature} /></dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
+  </div>
+</section>

@@ -81,7 +81,7 @@ import Testing
     private func eventually(
         _ coordinator: ResourceCoordinator, _ condition: (ModelReadiness?) -> Bool
     ) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if condition(coordinator.readiness[Self.id]) { return true }
             try await Task.sleep(for: .milliseconds(5))

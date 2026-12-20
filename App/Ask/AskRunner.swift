@@ -34,6 +34,9 @@ actor AskRunner: AskQuitWork {
         let contextTokens: Int
         let waitUntilReady: (@Sendable () async throws -> Bool)?
 
+        /// The model's check took longer than a question waits, for no known lack of memory.
+        struct StillChecking: Error, Equatable {}
+
         init(id: ModelSpec.ID, contextTokens: Int, waitUntilReady: (@Sendable () async throws -> Bool)? = nil) {
             self.id = id
             self.contextTokens = contextTokens
@@ -133,6 +136,7 @@ actor AskRunner: AskQuitWork {
         var cancelGroundedStream: (@Sendable () -> Void)?
         var guardedWebFinish = false
         var title: String?
+        var replyID: String?
         var admittedAt: Date?
         var task: Task<Void, Never>?
         var producer: Task<Void, Never>?
@@ -145,6 +149,7 @@ actor AskRunner: AskQuitWork {
     }
 
     private struct UnwrittenReply {
+        let replyID: String
         let preview: Preview
         let save: @Sendable () async throws -> Void
         let completedTitle: String?
@@ -184,11 +189,15 @@ actor AskRunner: AskQuitWork {
     private enum RemovalPhase { case checkingTrash, stoppingWork }
     private var removals: [String: RemovalPhase] = [:]
     private var recovery: Task<Int, Error>?
+    private var meetingErasureWatch: Task<Void, Never>?
+    private var meetingErasureWatchID: UUID?
+    private var erasedMeetingReplies: Set<String> = []
     private var stoppingAll = 0
     private var admissionEpoch = UUID()
 
     init(
-        store: LocalStore, service: any AskStreamingService, tier: HardwareTier, webSearch: AskWebSearch? = nil,
+        store: LocalStore, service: any AskStreamingService, tier: HardwareTier,
+        embedder: (any PassageEmbedder)? = nil, webSearch: AskWebSearch? = nil,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
@@ -197,7 +206,7 @@ actor AskRunner: AskQuitWork {
         self.store = store
         self.service = service
         self.webSearch = webSearch
-        retriever = AskRetriever(store: store, tier: tier)
+        retriever = AskRetriever(store: store, tier: tier, embedder: embedder)
         admission = AskAdmission(tier: tier)
         self.now = now
         self.beforeSavingReply = beforeSavingReply
@@ -211,12 +220,28 @@ actor AskRunner: AskQuitWork {
             }
     }
 
+    deinit { meetingErasureWatch?.cancel() }
+
     /// Recover old partial replies once, before accepting any new live work.
     @discardableResult
     func start() async throws -> Int {
         if let recovery { return try await recovery.value }
         let store = self.store
-        let task = Task { try await store.markInterruptedReplies(at: .now) }
+        let task = Task {
+            let count = try await store.markInterruptedReplies(at: .now)
+            let changes = try await store.observeErasedAskMeetingReplies()
+            let watchID = UUID()
+            meetingErasureWatchID = watchID
+            meetingErasureWatch = Task.detached { [weak self = self] in
+                do {
+                    for try await erased in changes { await self?.retireMeetingReplies(erased) }
+                } catch {
+                    // Store close also finishes its observations.
+                }
+                await self?.meetingErasureObservationEnded(watchID)
+            }
+            return count
+        }
         recovery = task
         do {
             return try await task.value
@@ -625,6 +650,10 @@ actor AskRunner: AskQuitWork {
         let retry = Task {
             do {
                 try await reply.save()
+            } catch AskMeetingInputError.erased {
+                unwrittenReplies[chatID] = nil
+                publishPreview(in: chatID)
+                return true
             } catch {
                 log(AskLogLine.failed(.libraryUnavailable))
                 guard await isErased(chatID) else {
@@ -803,6 +832,7 @@ actor AskRunner: AskQuitWork {
             else { throw StoreError.invalidChat }
             runs[chatID]?.title = thread.title
             let replyID = try await store.beginReply(versionID: run.versionID, at: .now)
+            runs[chatID]?.replyID = replyID
             if await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID) {
                 followUp = await saveQueuedMessage(in: chatID, after: run)
                 if let versionID = followUp?.version.id, runs[chatID]?.suppressFollowUp == true {
@@ -869,6 +899,7 @@ actor AskRunner: AskQuitWork {
         var firstToken: Int?
         var finalText: String?
         var groundedReply: SessionWebReply?
+        let noSnapshotPassages = "I couldn’t find indexed passages for that time in the selected notes and meetings."
         let liveWeb = runs[chatID]?.liveWeb
         var liveSources: [LiveWebSource] = []
         var sourceWatch: Task<Void, Never>?
@@ -879,6 +910,12 @@ actor AskRunner: AskQuitWork {
             cancelWebSearch(in: chatID, versionID: version.id)
             runs[chatID]?.finalizing = false
             runs[chatID]?.guardedWebFinish = false
+            do {
+                // Stop cancels this run while its guarded web save is in flight. Cleanup must still commit.
+                try await Task { [store = self.store] in try await store.resetAskIndexedQuotes(replyID: replyID) }.value
+            } catch {
+                return false
+            }
             return await answer(
                 chatID: chatID, run: run, thread: thread, version: version, replyID: replyID, requestID: UUID())
         }
@@ -896,13 +933,30 @@ actor AskRunner: AskQuitWork {
             runs[chatID]?.preview.evidenceLine = result.evidenceLine
             try await store.setReplyEvidence(id: replyID, evidence: evidence)
             publishPreview(in: chatID)
-            await collectWebSources(in: chatID)
-            if let liveWeb { liveSources = await collectLiveWebSources(liveWeb, in: chatID) }
+            if result.snapshot == nil {
+                await collectWebSources(in: chatID)
+                if let liveWeb { liveSources = await collectLiveWebSources(liveWeb, in: chatID) }
+            } else {
+                cancelWebSearch(in: chatID, versionID: version.id)
+            }
             try Task.checkCancellation()
-            if let model = run.model {
-                let system = AskPrompt.systemText(
+            if result.snapshot == .needsDate {
+                state = .searchOnly
+                finalText = "What date or time should I use? Try “as of December 7 at 3:07 PM.”"
+            } else if result.snapshot != nil && result.passages.isEmpty {
+                state = .searchOnly
+                finalText = noSnapshotPassages
+            } else if let model = run.model {
+                var system = AskPrompt.systemText(
                     now: version.sentAt, locale: .current, timeZone: calendar.timeZone)
-                let turns = Self.earlierTurns(thread, versionID: version.id)
+                if result.snapshot != nil {
+                    system += "\nThe passages are from the requested instant. Use only those passages as evidence."
+                }
+                system += result.datesNote
+                let earlier =
+                    result.snapshot == nil
+                    ? Array(thread.selectedPath().prefix { $0.id != version.id }) : []
+                let turns = Self.earlierTurns(earlier)
                 func prompt(_ passages: [AskPrompt.Passage]) -> AskPrompt.Result {
                     AskPrompt.build(
                         system: system, turns: turns, message: version.text, attachments: result.attachments,
@@ -951,12 +1005,25 @@ actor AskRunner: AskQuitWork {
                             refreshedEvidence = evidence
                             runs[chatID]?.preview.evidenceLine = AskPassages.evidenceLine(
                                 kinds: evidence.kinds.compactMap(AskScope.Kind.init(rawValue:)),
-                                passages: evidence.passages, items: evidence.items)
+                                passages: evidence.passages, items: evidence.items, dates: evidence.dates)
                         }
-                        if case .ready(let messages, let passageNumbers, _) = prompt(passages) {
+                        if result.snapshot != nil && passages.isEmpty {
+                            state = .searchOnly
+                            finalText = noSnapshotPassages
+                        } else if case .ready(let messages, let passageNumbers, let droppedTurns) = prompt(passages),
+                            result.snapshot == nil || !passageNumbers.isEmpty
+                        {
                             let numbers = Dictionary(
                                 uniqueKeysWithValues: zip(surviving.map(\.number), passageNumbers))
                             allowedSources = Self.renumberedSources(sources, using: numbers)
+                            let previousReplies = earlier.dropFirst(droppedTurns).compactMap { prior -> AskReply? in
+                                guard let reply = prior.reply, reply.state.isFinal, !reply.text.isEmpty else {
+                                    return nil
+                                }
+                                return reply
+                            }
+                            try await store.registerAskMeetingInputs(
+                                replyID: replyID, sources: allowedSources, previousReplies: previousReplies)
                             runs[chatID]?.preview.sources = allowedSources
                             publishPreview(in: chatID)
                             sourceWatch = watchSources(updates, in: chatID, numbers: numbers)
@@ -1003,6 +1070,11 @@ actor AskRunner: AskQuitWork {
             }
         } catch AskSearchOnlyCommitError.approvalRevoked {
             return await finishLocallyAfterRevocation()
+        } catch AskMeetingInputError.erased {
+            return false
+        } catch StoreError.conflict {
+            runs[chatID]?.preview = Preview(versionID: version.id)
+            failure = .libraryUnavailable
         } catch let error as LLMServiceError {
             switch error {
             case .integrity, .quickCheckFailed:
@@ -1011,10 +1083,16 @@ actor AskRunner: AskQuitWork {
             case .notEnoughMemory(let neededBytes, let freeBytes):
                 failure = .notEnoughMemory
                 modelID = run.model?.id
-                memoryRefusal = AskMemoryRefusal(neededBytes: neededBytes, freeBytes: freeBytes)
+                // Numbers only when they explain the refusal; a wait under memory pressure ends without any.
+                if neededBytes > freeBytes {
+                    memoryRefusal = AskMemoryRefusal(neededBytes: neededBytes, freeBytes: freeBytes)
+                }
             case .cancelled: failure = .serviceQuit
             default: failure = .other
             }
+        } catch is Model.StillChecking {
+            failure = .modelCheckRunning
+            modelID = run.model?.id
         } catch is ServiceClientError {
             // Peer signing refused the connection, or the reply could not be read: the model service, not the library.
             failure = .serviceQuit
@@ -1057,6 +1135,7 @@ actor AskRunner: AskQuitWork {
                 approvingCommit = nil
             }
             try await Task { try await save(approvingCommit) }.value
+            guard !erasedMeetingReplies.contains(replyID) else { return false }
             let publishedWebAnswer =
                 if state == .done || state == .searchOnly, let liveWeb, !liveSources.isEmpty,
                     runs[chatID]?.stopping != true
@@ -1085,11 +1164,14 @@ actor AskRunner: AskQuitWork {
             return true
         } catch AskSearchOnlyCommitError.approvalRevoked {
             return await finishLocallyAfterRevocation()
+        } catch AskMeetingInputError.erased {
+            return false
         } catch {
             if await isErased(chatID) {
                 log(AskLogLine.failed(.libraryUnavailable))
                 return false
             }
+            guard !erasedMeetingReplies.contains(replyID) else { return false }
             var preview = runs[chatID]?.preview ?? Preview(versionID: version.id)
             preview.text = text
             preview.phase = nil
@@ -1099,7 +1181,8 @@ actor AskRunner: AskQuitWork {
             preview.webSources = []
             preview.saveFailed = true
             unwrittenReplies[chatID] = UnwrittenReply(
-                preview: preview, save: { try await save(nil) }, completedTitle: state == .done ? thread.title : nil)
+                replyID: replyID, preview: preview, save: { try await save(nil) },
+                completedTitle: state == .done ? thread.title : nil)
             log(AskLogLine.failed(.libraryUnavailable))
             return false
         }
@@ -1188,11 +1271,46 @@ actor AskRunner: AskQuitWork {
     private func publishSessionWebReply(
         _ reply: SessionWebReply, liveWeb: LiveWeb, chatID: String, versionID: String
     ) -> Bool {
+        guard !erasedMeetingReplies.contains(reply.replyID) else { return false }
         guard (try? liveWeb.commit({ sessionWebReplies[chatID, default: [:]][versionID] = reply })) == true else {
             return false
         }
         publishPreview(in: chatID)
         return true
+    }
+
+    private func retireMeetingReplies(_ erased: Set<String>) {
+        erasedMeetingReplies.formUnion(erased)
+        var affected: Set<String> = []
+        for (chat, run) in runs where run.replyID.map(erased.contains) == true {
+            runs[chat]?.preview = Preview(versionID: run.versionID)
+            _ = requestStop(chatID: chat)
+            affected.insert(chat)
+        }
+        for (chat, reply) in unwrittenReplies where erased.contains(reply.replyID) {
+            reply.retry?.cancel()
+            unwrittenReplies[chat] = nil
+            affected.insert(chat)
+        }
+        for (chat, replies) in sessionWebReplies {
+            let remaining = replies.filter { !erased.contains($0.value.replyID) }
+            guard remaining.count != replies.count else { continue }
+            sessionWebReplies[chat] = remaining.isEmpty ? nil : remaining
+            affected.insert(chat)
+        }
+        for chat in affected { publishPreview(in: chat) }
+    }
+
+    private func meetingErasureObservationEnded(_ watchID: UUID) {
+        guard meetingErasureWatchID == watchID else { return }
+        meetingErasureWatchID = nil
+        meetingErasureWatch = nil
+        recovery = nil
+        let visible =
+            runs.values.compactMap(\.replyID) + unwrittenReplies.values.map(\.replyID)
+            + sessionWebReplies.values.flatMap { $0.values.map(\.replyID) }
+        retireMeetingReplies(Set(visible))
+        for (chat, run) in runs where run.replyID == nil { _ = requestStop(chatID: chat) }
     }
 
     private func watchSources(
@@ -1305,8 +1423,8 @@ actor AskRunner: AskQuitWork {
         return chunks
     }
 
-    private static func earlierTurns(_ thread: AskThread, versionID: String) -> [AskPrompt.Turn] {
-        thread.selectedPath().prefix { $0.id != versionID }.map { version in
+    private static func earlierTurns(_ versions: [AskVersion]) -> [AskPrompt.Turn] {
+        versions.map { version in
             AskPrompt.Turn(
                 text: version.text, attachmentNames: version.attachments.map(\.name),
                 reply: version.reply?.state.isFinal == true ? version.reply?.text : nil)

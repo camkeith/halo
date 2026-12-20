@@ -687,6 +687,7 @@ RESTRICTED_TEXT = {
     "strata-band-b": ("ink", "ink-2", "ink-3"),
     # O3 default: bar labels are ink and ink-2 on opaque bar-tint; glass stays device-only.
     "bar-tint": ("ink", "ink-2"),
+    "bar-tint-hover": ("ink", "ink-2"),
 }
 TEXT_POLICY = {**RESTRICTED_TEXT, **dict.fromkeys(GRAPHITE_FILLS, ("on-graphite",)), "rule": ()}
 
@@ -783,16 +784,17 @@ COMPONENT_USES = {
         "glyphColor": ("nontext", "on-graphite", "graphite"),
     },
     "floating-bar": {"backgroundColor": ("text-fill", "bar-tint")},
+    "floating-bar-hover": {"backgroundColor": ("text-fill", "bar-tint-hover")},
     "floating-bar-label": {"textColor": ("text", "ink", "bar-tint")},
     "floating-bar-notice": {"backgroundColor": ("text-fill", "bar-tint")},
-    "floating-bar-well": {"backgroundColor": ("nontext", "sunken")},
+    "floating-bar-well": {"backgroundColor": ("nontext", "surface")},
     "floating-bar-well-badge-error": {
         "backgroundColor": ("nontext", "error"), "glyphColor": ("nontext", "on-error", "error"),
     },
     "floating-bar-mark-live": {
-        "fillTop": ("nontext", "mark-light", "sunken"), "fillBottom": ("nontext", "mark-shadow", "sunken"),
+        "fillTop": ("nontext", "mark-light", "surface"), "fillBottom": ("nontext", "mark-shadow", "surface"),
     },
-    "floating-bar-mark-idle": {"textColor": ("nontext", "ink-3", "sunken")},
+    "floating-bar-mark-idle": {"textColor": ("nontext", "ink-3", "surface")},
     "recording-dot": {"backgroundColor": ("nontext", "gold-ink")},
     "hallmark": {"textColor": ("text", "gold-ink"), "backgroundColor": ("text-fill", "sunken")},
     "hallmark-leaves-mac": {
@@ -858,6 +860,8 @@ COMPONENT_USES = {
     "graph-edge": {"color": ("decorative", "rule")},
     "graph-edge-hover": {"color": ("nontext", "border", "ground", "strata-band-b")},
     "graph-edge-selected": {"color": ("nontext", "ink", "ground", "strata-band-b")},
+    "graph-time-strip": {"backgroundColor": ("text-fill", "sunken")},
+    "graph-time-strip-brush": {"backgroundColor": ("nontext", "graphite", "sunken")},
     "strata-band-a": {"backgroundColor": ("text-fill", "strata-band-a")},
     "strata-band-b": {"backgroundColor": ("text-fill", "strata-band-b")},
     "progress-track": {"backgroundColor": ("nontext", "sunken")},
@@ -878,12 +882,14 @@ FILL_TEXT = {
     "strata-band-a": STRATA_TEXT,
     "strata-band-b": STRATA_TEXT,
     "floating-bar": RESTRICTED_TEXT["bar-tint"],
+    "floating-bar-hover": RESTRICTED_TEXT["bar-tint-hover"],
     "floating-bar-notice": RESTRICTED_TEXT["bar-tint"],
     "chat-composer": ("ink", "ink-2", "ink-3"),
     "quick-ask-panel": ("ink", "ink-2", "ink-3"),
     "preview-card": ("ink", "ink-2", "ink-3"),
     "preview-card-hover": ("ink", "ink-2", "ink-3"),
     "cite-card": ("ink", "ink-3", "gold-ink"),
+    "graph-time-strip": ("ink", "ink-2", "ink-3"),
 }
 COVERAGE_ALIASES = {"strata-band-a": "ground"}
 
@@ -1017,7 +1023,7 @@ RIBBON_ENDPOINTS = (
     ("ghost shadow", "mark-shadow", "ghostOpacity", 1.75),
 )
 NEUTRALS = (*GENERAL_FILLS, "rule", "border", "ink", "ink-2", "ink-3", "sidebar-selection",
-            "control-pressed", *GRAPHITE_FILLS, "on-graphite", "bar-tint", "strata-band-b", "island-hull")
+            "control-pressed", *GRAPHITE_FILLS, "on-graphite", "bar-tint", "bar-tint-hover", "strata-band-b", "island-hull")
 # Strata band A uses ground (D3's coverage alias), with no second JSON swatch.
 
 

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import GRDB
 import HaloCore
@@ -29,12 +30,13 @@ extension LocalStore {
     @discardableResult
     public func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof? = nil
     ) async throws -> String {
         let id = Self.newID()
         let stamp = StoreTime.string(from: createdAt)
         let occurrence = occurrenceDate.map { StoreTime.string(from: $0) }
         try await exclusive {
+            let check = calendarProof.map { _ in self.notesRecoveryCheck() }
             try await self.durableWrite { db in
                 try db.execute(
                     sql: """
@@ -46,6 +48,10 @@ extension LocalStore {
                     arguments: [
                         id, stamp, title, stamp, sourceApp, inPerson ? 1 : 0, language, calendarSeriesKey, occurrence,
                     ])
+                // Graph consent and recovery can lapse during capture. The recording still belongs to the owner.
+                if let calendarProof, let check, (try? check(db)) != nil {
+                    try calendarProof.insertIfCurrent(db, meetingID: id)
+                }
             }
         }
         return id
@@ -58,6 +64,7 @@ extension LocalStore {
         id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?
     ) async throws {
         try await exclusive {
+            await self.invalidateMeetingPlayback(id)
             try await self.beginMeetingJournalNow(
                 id: id, track: track, startOffsetMs: startOffsetMs, createdAt: createdAt,
                 audioExpiresAt: audioExpiresAt)
@@ -121,13 +128,17 @@ extension LocalStore {
 
     /// Stores confirmed live captions as `live` segments. `onSpeakers` is the fallback for drafts without a route.
     public func insertLiveSegments(
-        meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool
+        meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool,
+        redactionGeneration: Int = 0
     ) async throws {
         guard !segments.isEmpty else { return }
         try await exclusive {
             try await self.write { db in
+                try Self.checkMeetingRedaction(db, meeting: meetingID, generation: redactionGeneration)
                 let inPerson = try Self.inPerson(db, meetingID: meetingID)
-                for segment in segments {
+                let allowed = try Self.captionsOutsideRedactions(
+                    db, meeting: meetingID, generation: redactionGeneration, drafts: segments)
+                for segment in allowed {
                     let taint = MeetingJournal.taint(
                         track: track, inPerson: inPerson, onSpeakers: segment.capturedOnSpeakers ?? onSpeakers)
                     try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .live, segment, taint: taint)
@@ -145,11 +156,13 @@ extension LocalStore {
         }
     }
 
-    /// Resumes a saved, untrashed meeting and records its gap in the same durable commit.
-    public func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws {
+    /// Return the generation from the same durable commit that starts the new live pass.
+    @discardableResult
+    public func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int {
         let span = MeetingSpan(track: nil, startMs: gapStartMs, endMs: gapEndMs, reason: .paused)
-        try await exclusive {
-            try await self.durableWrite { db in
+        return try await exclusiveWithMeetingGraphWithdrawal(id: id) {
+            await self.invalidateMeetingPlayback(id)
+            return try await self.durableWrite { db in
                 try db.execute(
                     sql: """
                         UPDATE meeting SET state = 'recording', ended_at = NULL, duration_ms = NULL,
@@ -159,6 +172,7 @@ extension LocalStore {
                     arguments: [id])
                 guard db.changesCount == 1 else { throw StoreError.invalidJournal }
                 try Self.insertMeetingSpan(db, meetingID: id, span)
+                return try Self.meetingRedactionGeneration(db, meeting: id)
             }
         }
     }
@@ -193,7 +207,10 @@ extension LocalStore {
               duration_ms = COALESCE(?, duration_ms), auto_stop_reason = COALESCE(?, auto_stop_reason)
             WHERE id = ?
             """
-        try await exclusive {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id, when: state != .done) {
+            if state == .recording || state == .paused || state == .processing {
+                await self.invalidateMeetingPlayback(id)
+            }
             let due = try await self.durableWrite { db -> Bool in
                 try db.execute(sql: sql, arguments: [state.rawValue, ended, durationMs, autoStopReason, id])
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
@@ -207,11 +224,12 @@ extension LocalStore {
     /// The final pass finished: `done` in a durable commit, then the retention sweep when the audio window has
     /// passed. Refused (`invalidJournal`) while the meeting is journaling again, so a pass that loses the race with
     /// Resume never ends a recording meeting or lets the sweep reach its open journal.
-    public func markFinalDone(id: String) async throws {
+    public func markFinalDone(id: String, redactionGeneration: Int = 0) async throws {
         let now = Date()
         let stamp = StoreTime.string(from: now)
         try await exclusive {
             let due = try await self.durableWrite { db -> Bool in
+                try Self.checkMeetingRedaction(db, meeting: id, generation: redactionGeneration)
                 try db.execute(
                     sql: "UPDATE meeting SET state = 'done' WHERE id = ? AND state NOT IN ('recording', 'paused')",
                     arguments: [id])
@@ -239,6 +257,21 @@ extension LocalStore {
         try await updateMeeting(id: id, sql: "UPDATE meeting SET language = ? WHERE id = ?", [language, id])
     }
 
+    /// Atomically request another pass without taking a recording or a trashed meeting out of its state.
+    public func prepareFinalTranscript(id: String, language: String?) async throws {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id) {
+            await self.invalidateMeetingPlayback(id)
+            try await durableWrite { db in
+                try db.execute(
+                    sql: """
+                        UPDATE meeting SET state = 'processing', language = COALESCE(?, language), auto_stop_reason = NULL
+                        WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
+                        """, arguments: [language, id])
+                guard db.changesCount == 1 else { throw StoreError.invalidJournal }
+            }
+        }
+    }
+
     public func setOthersCaptured(id: String, _ value: OthersCaptured) async throws {
         try await updateMeeting(
             id: id, sql: "UPDATE meeting SET others_captured = ? WHERE id = ?", [value.rawValue, id])
@@ -246,42 +279,53 @@ extension LocalStore {
 
     /// A final pass that stopped part way: state `failed` and where it stopped on the meeting timeline. Refused
     /// (`invalidJournal`) if the meeting is in Trash or journaling again (Resume won the race).
-    public func markFinalFailed(id: String, stoppedMs: Int) async throws {
+    public func markFinalFailed(id: String, stoppedMs: Int, redactionGeneration: Int = 0) async throws {
         try await updateMeeting(
             id: id,
             sql: """
                 UPDATE meeting SET state = 'failed', final_stopped_ms = ?
                 WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
+                  AND redaction_generation = ?
                 """,
-            [stoppedMs, id])
+            [stoppedMs, id, redactionGeneration], withdrawGraph: true)
     }
 
     /// Publishes all decoded tracks, metadata and `done` in one durable transaction. A track without kept audio
     /// is left alone. Only after publication can Until transcribed retention remove audio.
-    public func commitFinalTranscript(id: String, tracks: [MeetingTrack: MeetingTranscript]) async throws {
+    public func commitFinalTranscript(
+        id: String, tracks: [MeetingTrack: MeetingTranscript], redactionGeneration: Int = 0
+    ) async throws {
         let now = Date()
         let stamp = StoreTime.string(from: now)
-        try await exclusive {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id, when: !tracks.isEmpty) {
             try Task.checkCancellation()
-            let due = try await self.durableWrite { db -> Bool in
+            let (due, erased) = try await self.durableWrite { db -> (Bool, Bool) in
+                let indexed = try Self.hasMeetingChunks(db, id)
+                try Self.checkMeetingRedaction(db, meeting: id, generation: redactionGeneration)
                 try db.execute(
                     sql: """
                         UPDATE meeting SET state = 'done', final_stopped_ms = NULL
                         WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
                         """, arguments: [id])
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                var erasedGraph = false
                 for track in MeetingTrack.allCases {
                     guard let transcript = tracks[track] else { continue }
                     let drafts = transcript.segments.map {
                         MeetingSegmentDraft(
                             startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
                     }
-                    try Self.replaceTrackSegments(
-                        db, meetingID: id, track: track, segments: drafts, engine: transcript.engine.rawValue,
-                        ms: transcript.decodeMilliseconds)
+                    if try Self.replaceTrackSegments(
+                        db, meetingID: id, track: track, drafts: drafts, engine: transcript.engine.rawValue,
+                        ms: transcript.decodeMilliseconds, redactionGeneration: redactionGeneration)
+                    {
+                        erasedGraph = true
+                    }
                 }
-                return try Self.audioDue(db, meetingID: id, at: stamp)
+                let erasedIndex = try indexed && !Self.hasMeetingChunks(db, id)
+                return (try Self.audioDue(db, meetingID: id, at: stamp), erasedIndex || erasedGraph)
             }
+            if erased { try await self.requireFullTruncate() }
             if due {
                 do {
                     try await self.retainNow(at: now)
@@ -297,19 +341,34 @@ extension LocalStore {
     /// the `final` ones come in with `transcript_fts` following, so search never sees both. Taint comes from the
     /// in-person flag and the stored `speakers` spans. `ms` is the pass time stored as `final_ms`.
     public func replaceSegments(
-        meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int
+        meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int,
+        redactionGeneration: Int = 0
     ) async throws {
-        try await exclusive {
-            try await self.write { db in
-                try Self.replaceTrackSegments(
-                    db, meetingID: meetingID, track: track, segments: segments, engine: engine, ms: ms)
+        try await exclusiveWithMeetingGraphWithdrawal(id: meetingID) {
+            let erased = try await self.write { db in
+                let indexed = try Self.hasMeetingChunks(db, meetingID)
+                try Self.checkMeetingRedaction(db, meeting: meetingID, generation: redactionGeneration)
+                let erasedGraph = try Self.replaceTrackSegments(
+                    db, meetingID: meetingID, track: track, drafts: segments, engine: engine, ms: ms,
+                    redactionGeneration: redactionGeneration)
+                return try erasedGraph || (indexed && !Self.hasMeetingChunks(db, meetingID))
             }
+            if erased { try await self.requireFullTruncate() }
         }
     }
 
+    private static func hasMeetingChunks(_ db: Database, _ id: String) throws -> Bool {
+        guard try db.tableExists("retrieval_chunk") else { return false }
+        return try Int.fetchOne(
+            db, sql: "SELECT 1 FROM retrieval_chunk WHERE meeting_id = ? LIMIT 1", arguments: [id]) != nil
+    }
+
     private static func replaceTrackSegments(
-        _ db: Database, meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], engine: String, ms: Int
-    ) throws {
+        _ db: Database, meetingID: String, track: MeetingTrack, drafts: [MeetingSegmentDraft], engine: String, ms: Int,
+        redactionGeneration: Int
+    ) throws -> Bool {
+        let segments = try captionsOutsideRedactions(
+            db, meeting: meetingID, generation: redactionGeneration, drafts: drafts)
         let inPerson = try Self.inPerson(db, meetingID: meetingID)
         let speakers = try Row.fetchAll(
             db,
@@ -319,17 +378,45 @@ extension LocalStore {
                 """,
             arguments: [meetingID, track.rawValue]
         ).map { row -> (Int, Int) in (row["start_ms"], row["end_ms"]) }
-        try db.execute(
-            sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
-            arguments: [meetingID, track.rawValue])
-        for segment in segments {
+        func segmentTaint(_ segment: MeetingSegmentDraft) -> SegmentTaint {
             let onSpeakers = speakers.contains { $0.0 < segment.endMs && segment.startMs < $0.1 }
-            let taint = MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
-            try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
+            return MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
+        }
+        let current = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT * FROM transcript_segment WHERE meeting_id = ? AND track = ? ORDER BY rowid
+                """, arguments: [meetingID, track.rawValue])
+        let unchanged =
+            current.count == segments.count
+            && zip(current, segments).allSatisfy { row, segment in
+                (row["pass"] as String) == "final" && (row["start_ms"] as Int) == segment.startMs
+                    && (row["end_ms"] as Int) == segment.endMs && (row["gated"] as Bool) == segment.gated
+                    && (row["taint"] as String) == segmentTaint(segment).rawValue
+                    && (row["text"] as String).utf8.elementsEqual(segment.text.utf8)
+            }
+        var erasedGraph = false
+        if !unchanged {
+            erasedGraph = try GraphLifecycle.removeMeeting(db, id: meetingID, track: track.rawValue)
+            if try db.columns(in: "meeting").contains(where: { $0.name == "retrieval_revision" }) {
+                try db.execute(
+                    sql: "UPDATE meeting SET retrieval_revision = retrieval_revision + 1 WHERE id = ?",
+                    arguments: [meetingID])
+            }
+            let blocks = try TranscriptBlocks.snapshot(db, meeting: meetingID, track: track)
+            try db.execute(
+                sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
+                arguments: [meetingID, track.rawValue])
+            for segment in segments {
+                let taint = segmentTaint(segment)
+                try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
+            }
+            try TranscriptBlocks.remap(db, blocks, meeting: meetingID, track: track)
         }
         try db.execute(
             sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
             arguments: [engine, ms, meetingID])
+        return erasedGraph
     }
 
     // MARK: Journaled fields
@@ -362,8 +449,9 @@ extension LocalStore {
     @discardableResult
     public func trashMeeting(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        return try await exclusive {
-            try await self.write { db in
+        return try await exclusiveWithGraphWithdrawal {
+            await self.invalidateMeetingPlayback(id)
+            return try await self.write { db in
                 try MeetingJournal.trash(db, meetingID: id, createdAt: stamp)
             }
         }
@@ -384,23 +472,63 @@ extension LocalStore {
     /// Purges the meeting now: its recordings, segments, spans and FTS rows, then the row itself.
     public func deleteMeetingNow(id: String) async throws {
         let handlers = derivedHandlers
-        try await exclusive {
-            let paths = try await self.write { db -> [String] in
+        try await exclusiveWithGraphWithdrawal {
+            await self.invalidateMeetingPlayback(id)
+            try await self.write { db in
                 try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
             }
             try await self.requireFullTruncate()
-            for path in paths {
-                try self.removeRelative(path)
-            }
+            try await self.finishMeetingPurgesAfterTruncate()
         }
     }
 
-    static func purgeInactiveMeeting(_ db: Database, id: String, handlers: [any DerivedDataHandler]) throws -> [String]
-    {
+    /// Under the exclusive store gate, keep the entire receipt until every unlink succeeds.
+    func finishMeetingPurgesAfterTruncate() async throws {
+        let pending = try await read { db in
+            try String.fetchAll(db, sql: "SELECT relative_path FROM meeting_purge_pending")
+        }
+        guard !pending.isEmpty else { return }
+        try unlinkPurgedMeetingAudio(pending)
+        try await write { db in
+            try db.execute(sql: "DELETE FROM meeting_purge_pending")
+        }
+        try await requireFullTruncate()
+    }
+
+    private func unlinkPurgedMeetingAudio(_ pending: [String]) throws {
+        var byDirectory: [String: [String]] = [:]
+        for path in pending where !path.isEmpty {
+            let id = try fileURL(path).deletingPathExtension().lastPathComponent
+            let filename = "\(id).haloaudio"
+            guard UUID(uuidString: id) != nil,
+                path == "Audio/\(filename)" || path == "Staging/\(filename)"
+            else { throw StoreError.invalidPath }
+            let directory = path.hasPrefix("Audio/") ? "Audio" : "Staging"
+            byDirectory[directory, default: []].append(filename)
+        }
+        guard !byDirectory.isEmpty else { return }
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let library = Darwin.open(root.path, flags)
+        guard library >= 0 else { throw StoreError.fileSystem }
+        defer { _ = Darwin.close(library) }
+        for (directory, names) in byDirectory {
+            let folder = openat(library, directory, flags)
+            if folder < 0, errno == ENOENT { continue }
+            guard folder >= 0 else { throw StoreError.fileSystem }
+            defer { _ = Darwin.close(folder) }
+            // Keep the directory anchored even if the pathname changes. Never recurse into a directory.
+            for filename in names {
+                guard unlinkat(folder, filename, 0) == 0 || errno == ENOENT else { throw StoreError.fileSystem }
+            }
+            guard fsync(folder) == 0 else { throw StoreError.fileSystem }
+        }
+    }
+
+    static func purgeInactiveMeeting(_ db: Database, id: String, handlers: [any DerivedDataHandler]) throws {
         let state = try String.fetchOne(db, sql: "SELECT state FROM meeting WHERE id = ?", arguments: [id])
         guard let state, state != MeetingState.recording.rawValue, state != MeetingState.paused.rawValue
         else { throw StoreError.invalidJournal }
-        return try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
+        try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
     }
 
     // MARK: Retention
@@ -490,6 +618,7 @@ extension LocalStore {
                 OR (trashed_at IS NULL AND state IN ('processing', 'interrupted')))
             """
         try await exclusive {
+            try await self.invalidateMeetingPlayback(sql: "SELECT subject_id FROM recording WHERE \(filter)")
             try await self.shred(pathsSQL: "SELECT relative_path FROM recording WHERE \(filter)", arguments: []) { db in
                 try db.execute(sql: "DELETE FROM recording WHERE \(filter)")
             }
@@ -540,68 +669,93 @@ extension LocalStore {
     public func meeting(id: String) async throws -> MeetingRecord? {
         try await exclusive {
             try await self.read { db in
-                guard let row = try Row.fetchOne(db, sql: "SELECT * FROM meeting WHERE id = ?", arguments: [id])
-                else { return nil }
-                let recordings = try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT id, track, start_offset_ms, frame_count, audio_expires_at FROM recording
-                        WHERE subject_kind = 'meeting' AND subject_id = ?
-                        ORDER BY start_offset_ms, track, id
-                        """,
-                    arguments: [id]
-                ).map { row -> MeetingRecordingInfo in
-                    let track: String? = row["track"]
-                    let expires: String? = row["audio_expires_at"]
-                    return MeetingRecordingInfo(
-                        id: row["id"], track: track.flatMap(MeetingTrack.init(rawValue:)) ?? .me,
-                        startOffsetMs: row["start_offset_ms"], frameCount: row["frame_count"],
-                        audioExpiresAt: expires.flatMap(StoreTime.date(from:)))
-                }
-                let spans = try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT track, start_ms, end_ms, reason FROM meeting_span
-                        WHERE meeting_id = ? ORDER BY start_ms, id
-                        """,
-                    arguments: [id]
-                ).compactMap { row -> MeetingSpan? in
-                    let track: String? = row["track"]
-                    let reason: String = row["reason"]
-                    guard let reason = MeetingSpanReason(rawValue: reason) else { return nil }
-                    return MeetingSpan(
-                        track: track.flatMap(MeetingTrack.init(rawValue:)), startMs: row["start_ms"],
-                        endMs: row["end_ms"], reason: reason)
-                }
-                return try Self.meetingRecord(row, recordings: recordings, spans: spans)
+                try Self.storedMeeting(db, id: id)
             }
         }
+    }
+
+    /// Keep the page's transcript and audio membership at the same generation, even during a redaction.
+    /// A visible meeting may still be recording or have lost its audio to retention.
+    public func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot? {
+        try await exclusive {
+            try await self.read { db in try Self.storedMeetingPlaybackSnapshot(db, id: id) }
+        }
+    }
+
+    public func observeMeetingPlayback(_ id: String) throws -> AsyncThrowingStream<MeetingPlaybackSnapshot?, Error> {
+        try observeLibrary { db in try Self.storedMeetingPlaybackSnapshot(db, id: id) }
+    }
+
+    static func storedMeetingPlaybackSnapshot(_ db: Database, id: String) throws -> MeetingPlaybackSnapshot? {
+        guard let record = try storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
+        return try MeetingPlaybackSnapshot(record: record, segments: storedMeetingSegments(db, id: id))
+    }
+
+    private static func storedMeeting(_ db: Database, id: String) throws -> MeetingRecord? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM meeting WHERE id = ?", arguments: [id])
+        else { return nil }
+        let recordings = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, track, start_offset_ms, frame_count, audio_expires_at FROM recording
+                WHERE subject_kind = 'meeting' AND subject_id = ?
+                ORDER BY start_offset_ms, track, id
+                """,
+            arguments: [id]
+        ).map { row -> MeetingRecordingInfo in
+            let track: String? = row["track"]
+            let expires: String? = row["audio_expires_at"]
+            return MeetingRecordingInfo(
+                id: row["id"], track: track.flatMap(MeetingTrack.init(rawValue:)) ?? .me,
+                startOffsetMs: row["start_offset_ms"], frameCount: row["frame_count"],
+                audioExpiresAt: expires.flatMap(StoreTime.date(from:)))
+        }
+        let spans = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT track, start_ms, end_ms, reason FROM meeting_span
+                WHERE meeting_id = ? ORDER BY start_ms, id
+                """,
+            arguments: [id]
+        ).compactMap { row -> MeetingSpan? in
+            let track: String? = row["track"]
+            let reason: String = row["reason"]
+            guard let reason = MeetingSpanReason(rawValue: reason) else { return nil }
+            return MeetingSpan(
+                track: track.flatMap(MeetingTrack.init(rawValue:)), startMs: row["start_ms"],
+                endMs: row["end_ms"], reason: reason)
+        }
+        return try Self.meetingRecord(row, recordings: recordings, spans: spans)
     }
 
     /// The meeting's segments on the meeting timeline, in time order.
     public func meetingSegments(id: String) async throws -> [MeetingSegment] {
         try await exclusive {
             try await self.read { db in
-                try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT id, track, pass, start_ms, end_ms, text, taint, gated FROM transcript_segment
-                        WHERE meeting_id = ? ORDER BY start_ms, track, rowid
-                        """,
-                    arguments: [id]
-                ).map { row in
-                    let track: String = row["track"]
-                    let pass: String = row["pass"]
-                    let taint: String = row["taint"]
-                    let gated: Int = row["gated"]
-                    guard let track = MeetingTrack(rawValue: track), let pass = TranscriptPass(rawValue: pass),
-                        let taint = SegmentTaint(rawValue: taint)
-                    else { throw StoreError.invalidJournal }
-                    return MeetingSegment(
-                        id: row["id"], track: track, pass: pass, startMs: row["start_ms"], endMs: row["end_ms"],
-                        text: row["text"], taint: taint, gated: gated == 1)
-                }
+                try Self.storedMeetingSegments(db, id: id)
             }
+        }
+    }
+
+    static func storedMeetingSegments(_ db: Database, id: String) throws -> [MeetingSegment] {
+        try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, track, pass, start_ms, end_ms, text, taint, gated FROM transcript_segment
+                WHERE meeting_id = ? ORDER BY start_ms, track, rowid
+                """,
+            arguments: [id]
+        ).map { row in
+            let track: String = row["track"]
+            let pass: String = row["pass"]
+            let taint: String = row["taint"]
+            let gated: Int = row["gated"]
+            guard let track = MeetingTrack(rawValue: track), let pass = TranscriptPass(rawValue: pass),
+                let taint = SegmentTaint(rawValue: taint)
+            else { throw StoreError.invalidJournal }
+            return MeetingSegment(
+                id: row["id"], track: track, pass: pass, startMs: row["start_ms"], endMs: row["end_ms"],
+                text: row["text"], taint: taint, gated: gated == 1)
         }
     }
 
@@ -875,12 +1029,32 @@ extension LocalStore {
         }
     }
 
-    private func updateMeeting(id: String, sql: String, _ arguments: StatementArguments) async throws {
-        try await exclusive {
+    private func updateMeeting(id: String, sql: String, _ arguments: StatementArguments, withdrawGraph: Bool = false)
+        async throws
+    {
+        try await exclusiveWithMeetingGraphWithdrawal(id: id, when: withdrawGraph) {
             try await self.write { db in
                 try db.execute(sql: sql, arguments: arguments)
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
             }
+        }
+    }
+
+    /// Read eligibility under the same store lease as the write. Initial capture has no final evidence to revoke.
+    private func exclusiveWithMeetingGraphWithdrawal<T: Sendable>(
+        _ owner: StaticString = #function, id: String, when needed: Bool = true, _ body: () async throws -> T
+    ) async throws -> T {
+        try await exclusive(owner) {
+            let eligible =
+                needed
+                ? try await self.read { db in
+                    try Bool.fetchOne(
+                        db,
+                        sql: "SELECT EXISTS(SELECT 1 FROM meeting WHERE id=? AND state='done' AND trashed_at IS NULL)",
+                        arguments: [id]) == true
+                } : false
+            if eligible { return try await self.withGraphPresentationWithdrawal(body) }
+            return try await body()
         }
     }
 
@@ -924,7 +1098,8 @@ extension LocalStore {
             occurrenceDate: date("occurrence_date"), othersCaptured: OthersCaptured(rawValue: others) ?? .unknown,
             autoStopReason: row["auto_stop_reason"], trashedAt: date("trashed_at"), language: row["language"],
             durationMs: row["duration_ms"], finalEngine: row["final_engine"], finalMs: row["final_ms"],
-            finalStoppedMs: row["final_stopped_ms"], speakerOthers: row["speaker_others"], recordings: recordings,
+            finalStoppedMs: row["final_stopped_ms"], speakerOthers: row["speaker_others"],
+            redactionGeneration: row["redaction_generation"], recordings: recordings,
             spans: spans)
     }
 }

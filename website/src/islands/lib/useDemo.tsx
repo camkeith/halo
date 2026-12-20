@@ -9,26 +9,18 @@ import { flushSync } from 'react-dom';
 import { useAnimate } from 'motion/react-mini';
 import { Timeline } from './timeline';
 
-export interface DemoContext {
-  /** True when Replay started this play (the hero skips its turn). */
-  replay: boolean;
-}
-
 export interface DemoConfig {
   /** Names the demonstration in the corner control's accessible name. */
   name: string;
   /** Builds the timeline of step `step` (1-based) from the end frame of step - 1. */
-  build: (t: Timeline, step: number, ctx: DemoContext) => void;
+  build: (t: Timeline, step: number) => void;
   /** Number of steps, played in sequence with a short gap (default 1). */
   steps?: number;
   /** Sets React state to the start frame of `step` (0 is the start of the demo). */
   onStep?: (step: number) => void;
-  /** Arms even when the plate is already in view at hydration (the hero, D31 amendment). */
-  armInView?: () => boolean;
-  /** Waits before the first play (the hero waits for fonts, at most 600 ms). */
-  beforePlay?: () => Promise<unknown>;
-  /** When true, an outside driver (the sticky dictation scene) plays the steps. */
-  driven?: () => boolean;
+  /** The step it starts from when it comes into view (default 1), for a first step whose start frame says
+   * little. Replay and the loop start from step 1. */
+  first?: number;
   /** When true, replay from step 1 after a natural finish while still in view. Skip parks on the end frame until Replay. */
   loop?: boolean;
 }
@@ -41,19 +33,13 @@ export interface Demo {
   act: (fn: () => void) => void;
   /** The corner control: Skip while playing, Replay when done (hidden under Reduce Motion). */
   control: ReactNode;
-  /** For a driver: shows the end frame of `step` with nothing playing. */
-  show: (step: number) => void;
-  /** For a driver: plays `step` from the end frame of step - 1. */
+  /** Plays `step` from its start frame at once, for a control that starts a part of the demonstration. */
   playStep: (step: number) => void;
   /** True once motion is allowed and the island is armed or has played. */
   motion: () => boolean;
 }
 
 const GAP = 450;
-
-export function reducedMotion(): boolean {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /** The plate a demonstration belongs to (its figure, or the stage plate in the bar section). */
 function plateOf(root: HTMLElement): HTMLElement {
@@ -82,11 +68,13 @@ export function useDemo(cfg: DemoConfig): Demo {
     const root = scope.current;
     if (!root || !hydrated) return;
     const steps = cfgRef.current.steps ?? 1;
+    const first = cfgRef.current.first ?? 1;
     const plate = plateOf(root);
     let phase: 'end' | 'armed' | 'playing' = 'end';
     let tl: Timeline | null = null;
     let gen = 0;
     let armed = false;
+    let gone = false;
     /** Skip finishes without looping; Replay clears this and starts again. */
     let holdEnd = false;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -116,7 +104,7 @@ export function useDemo(cfg: DemoConfig): Demo {
     const finish = () => show(steps);
 
     /** Builds step `k` paused from the end frame of k - 1, so its first keyframes show. */
-    const arm = (k: number, replay: boolean) => {
+    const arm = (k: number) => {
       gen++;
       clean();
       flushSync(() => cfgRef.current.onStep?.(k - 1));
@@ -125,45 +113,38 @@ export function useDemo(cfg: DemoConfig): Demo {
       root.classList.add('is-armed');
       armed = true;
       tl = new Timeline(animate, root);
-      cfgRef.current.build(tl, k, { replay });
+      cfgRef.current.build(tl, k);
       state('armed');
     };
 
-    const run = async (k: number, replay: boolean) => {
+    const run = async (k: number) => {
       try {
-        if (phase !== 'armed') arm(k, replay);
+        if (phase !== 'armed') arm(k);
         const mine = gen;
         state('playing');
-        const before = cfgRef.current.beforePlay;
-        if (before && k === 1 && !replay) {
-          cfgRef.current.beforePlay = undefined;
-          await before();
-          if (mine !== gen) return;
-        }
         await tl?.play();
         if (mine !== gen) return;
-        if (k >= steps || cfgRef.current.driven?.()) {
+        if (k >= steps) {
           show(k);
           const loopGen = gen;
           if (
             cfgRef.current.loop &&
             !holdEnd &&
-            !cfgRef.current.driven?.() &&
             !mq.matches &&
             meetsThreshold(plate)
           ) {
             await new Promise((resolve) => window.setTimeout(resolve, GAP));
             if (loopGen !== gen || holdEnd || !meetsThreshold(plate)) return;
-            arm(1, true);
-            void run(1, true);
+            arm(1);
+            void run(1);
           }
           return;
         }
         show(k, true);
         await new Promise((resolve) => window.setTimeout(resolve, GAP));
         if (mine + 1 !== gen) return;
-        arm(k + 1, replay);
-        void run(k + 1, replay);
+        arm(k + 1);
+        void run(k + 1);
       } catch {
         finish();
       }
@@ -172,9 +153,8 @@ export function useDemo(cfg: DemoConfig): Demo {
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
-          if (cfgRef.current.driven?.()) return;
-          if (phase === 'armed' && meetsThreshold(plate)) void run(Number(root.dataset.step) + 1, false);
-          else if (!e.isIntersecting && phase === 'playing') arm(1, false);
+          if (phase === 'armed' && meetsThreshold(plate)) void run(Number(root.dataset.step) + 1);
+          else if (!e.isIntersecting && phase === 'playing') arm(first);
         }
       },
       { threshold: [0, 0.1, 0.2, 0.3, 0.4] },
@@ -203,34 +183,42 @@ export function useDemo(cfg: DemoConfig): Demo {
           finish();
         } else {
           holdEnd = false;
-          arm(cfgRef.current.driven?.() ? Number(root.dataset.step) || 1 : 1, true);
-          void run(Number(root.dataset.step) + 1, true);
+          arm(1);
+          void run(Number(root.dataset.step) + 1);
         }
       },
-      show,
       playStep: (k) => {
         if (mq.matches) return;
         holdEnd = false;
-        arm(k, false);
-        void run(k, false);
+        arm(k);
+        void run(k);
       },
       motion: () => armed && !mq.matches,
     };
 
-    try {
-      if (!mq.matches && (cfgRef.current.armInView?.() || !meetsThreshold(plate))) {
-        if (!cfgRef.current.driven?.()) arm(1, false);
-        else armed = true;
+    // Arming renders the start frame at once (flushSync), which React does not allow inside an effect. A
+    // microtask runs when the effect is over and still before the next paint, so no other frame shows.
+    queueMicrotask(() => {
+      if (gone) return;
+      try {
+        if (!mq.matches && !meetsThreshold(plate)) arm(first);
+      } catch {
+        finish();
       }
-    } catch {
-      finish();
-    }
-    io.observe(plate);
+      io.observe(plate);
+    });
+    // Paper shows the end frame: a demonstration that has not played yet is blank until it does.
+    const onPrint = () => {
+      if (phase !== 'end' || root.dataset.step !== String(steps)) finish();
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('beforeprint', onPrint);
     mq.addEventListener('change', onMotion);
     return () => {
+      gone = true;
       io.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeprint', onPrint);
       mq.removeEventListener('change', onMotion);
       clean();
     };
@@ -257,7 +245,6 @@ export function useDemo(cfg: DemoConfig): Demo {
     playing,
     control,
     act: (fn) => (api.current ? api.current.act(fn) : fn()),
-    show: (k) => api.current?.show(k),
     playStep: (k) => api.current?.playStep(k),
     motion: () => api.current?.motion() ?? false,
   };

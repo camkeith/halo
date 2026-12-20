@@ -442,9 +442,84 @@ import struct SwiftUI.Binding
         #expect(folder.message == "Its notes move to 'Work'.")
         #expect(!folder.isDestructive)
         #expect(state.copy(for: .deleteFolder(id: "f0")).message == "Its notes move to the top level.")
-        #expect(state.copy(for: .deleteNow(id: "x")).title == "Delete 'Q1 planning' now?")
-        #expect(state.copy(for: .deleteNow(id: "x")).isDestructive)
+        #expect(state.copy(for: .deleteNow(id: "x", kind: .note)).title == "Delete 'Q1 planning' now?")
+        #expect(state.copy(for: .deleteNow(id: "x", kind: .note)).isDestructive)
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
+        state.trash.append(
+            LibraryTrashItem(
+                id: "d", title: "", trashedAt: now, eraseAt: now.addingTimeInterval(86_400), kind: .dictation))
+        #expect(state.copy(for: .deleteNow(id: "d", kind: .dictation)).title == "Delete this dictation now?")
+        #expect(state.copy(for: .emptyTrash).title == "Erase 1 note and 1 dictation now?")
+    }
+
+    /// add-trash-everywhere D5: Delete Immediately says what is erased, by kind and count.
+    @Test func deleteImmediatelyCopy() {
+        let state = state()
+        let one = state.copy(for: .deleteImmediately(rowIDs: ["dictation:a"]))
+        #expect(one.title == "Delete this dictation immediately?")
+        #expect(
+            one.message
+                == "Its text, its audio and its search entries are erased from this Mac now. This can't be undone.")
+        #expect(one.confirm == "Delete Immediately")
+        #expect(one.isDestructive)
+        #expect(
+            state.copy(for: .deleteImmediately(rowIDs: ["dictation:a", "dictation:b", "dictation:c"])).title
+                == "Delete 3 dictations immediately?")
+        let note = state.copy(for: .deleteImmediately(rowIDs: ["note:n1"]))
+        #expect(note.title == "Delete 'Plan' immediately?")
+        #expect(note.message == "The note and its history are erased from this Mac now. This can't be undone.")
+        #expect(
+            state.copy(for: .deleteImmediately(rowIDs: ["note:n1", "dictation:a"])).title
+                == "Delete 2 items immediately?")
+        #expect(!LibraryAlert.deleteImmediately(rowIDs: []).isNotice)
+    }
+
+    /// add-trash-everywhere D6, D7: Trash rows by kind, the sidebar row only while it holds something, the notice.
+    @Test func trashOfEveryKind() {
+        var state = LibraryWindowState(registry: .shipping, fixedNow: now)
+        #expect(state.registry.shipped.contains(.trash))
+        #expect(!state.showsTrash)
+        state.trash = [
+            LibraryTrashItem(
+                id: "a", title: "", trashedAt: now, eraseAt: now.addingTimeInterval(86_400 * 30), kind: .dictation),
+            LibraryTrashItem(
+                id: "b", title: "Call the bank", trashedAt: now.addingTimeInterval(-60),
+                eraseAt: now.addingTimeInterval(86_400 * 2), kind: .dictation),
+        ]
+        #expect(state.showsTrash)
+        let rows = state.trashRows
+        #expect(rows.map(\.id) == ["dictation:a", "dictation:b"])
+        #expect(rows.map(\.itemID) == ["a", "b"])
+        #expect(rows[0].title == "Audio only")
+        #expect(rows[1].accessibilityLabel.hasPrefix("Call the bank, Dictation, Trashed "))
+        #expect(rows[1].erasedText == "Erased in 2 days")
+        state.select(.section(.trash))
+        #expect(state.subtitle == "2 dictations")
+        state.selection = ["dictation:b"]
+        #expect(state.selectedTrashIDs == ["dictation:b"])
+        #expect(state.selectedDeletableRowIDs.isEmpty)
+        state.trash = []
+        // Emptied while shown: the row stays until the owner leaves.
+        #expect(state.showsTrash)
+        state.select(.section(.home))
+        #expect(!state.showsTrash)
+
+        #expect(LibraryUndoNotice.movedToTrash([.dictation], serial: 1).text == "Moved to Trash")
+        #expect(
+            LibraryUndoNotice.movedToTrash([.dictation, .dictation], serial: 2).text == "Moved 2 dictations to Trash")
+        #expect(LibraryUndoNotice.movedToTrash([.note, .dictation], serial: 3).text == "Moved 2 items to Trash")
+        #expect(LibraryUndoNotice.spoken == "Moved to Trash. Command-Z undoes it.")
+    }
+
+    @Test func trashEmptyCopyNamesTheKinds() {
+        let shipping = EmptyStateCopy.section(.trash, registry: .shipping, keyName: "Fn")
+        #expect(
+            shipping.sentence
+                == "Notes, meetings, chats and dictations you delete stay here for 30 days, then Halo erases them.")
+        let notes = LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .trash])
+        #expect(
+            EmptyStateCopy.section(.trash, registry: notes, keyName: "Fn").sentence
+                == "Notes and dictations you delete stay here for 30 days, then Halo erases them.")
     }
 
     @Test func trashActionsDistinguishKindsWithTheSameIdentifier() {
@@ -478,6 +553,51 @@ import struct SwiftUI.Binding
         #expect(state.subtitle == "2 meetings")
         state.trash.append(LibraryTrashItem(id: "c", title: "Q1 planning", trashedAt: now, eraseAt: erase))
         #expect(state.subtitle == "3 items")
+    }
+
+    @MainActor @Test func graphTrashKeepsRevisionBoundSelectionAndConfirmation() throws {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let person = LibraryTrashTarget.person(revision: "r1")
+        let company = LibraryTrashTarget.company(revision: "r1")
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "same", title: "Pat", trashedAt: now, eraseAt: erase, target: person),
+            LibraryTrashItem(id: "same", title: "Oak", trashedAt: now, eraseAt: erase, target: company),
+        ]
+        let rows = state.trashRows
+        let pat = try #require(rows.first { $0.target == person })
+        let oak = try #require(rows.first { $0.target == company })
+        #expect(pat.kind == nil && pat.target.ownerRevision == "r1")
+        #expect(pat.id != oak.id)
+        #expect(pat.accessibilityLabel.hasPrefix("Pat, Person,"))
+        #expect(oak.accessibilityLabel.hasPrefix("Oak, Company,"))
+        #expect(TrashView.restoreTitle(rows) == "Put Back")
+        #expect(pat.deleteAlert == .deleteGraphIdentityNow(rowID: pat.id))
+        #expect(state.copy(for: pat.deleteAlert).title == "Delete this person now?")
+        #expect(state.copy(for: oak.deleteAlert).title == "Delete this company now?")
+        state.alert = .emptyTrash
+        #expect(state.canConfirm(.emptyTrash))
+        #expect(!state.canConfirm(pat.deleteAlert))
+        state.alert = pat.deleteAlert
+        #expect(!state.canConfirm(.emptyTrash))
+        #expect(state.canConfirm(pat.deleteAlert))
+        state.trash.append(LibraryTrashItem(id: "same", title: "Memo", trashedAt: now, eraseAt: erase))
+        #expect(Set(state.trashRows.map(\.id)) == [pat.id, oak.id, "note:same"])
+        #expect(TrashView.restoreTitle(state.trashRows) == "Restore")
+        #expect(state.subtitle == "3 items")
+        #expect(state.copy(for: .emptyTrash).title == "Erase 1 note, 1 person and 1 company now?")
+        state.selection = [pat.id]
+        state.trash[0].target = .person(revision: "r2")
+        state.trash[0].title = "Patricia"
+        #expect(state.selectedTrashIDs.isEmpty)
+        #expect(!state.canConfirm(pat.deleteAlert))
+        #expect(state.copy(for: pat.deleteAlert).title == "Delete this item now?")
+        state.trash = [
+            state.trash[0],
+            LibraryTrashItem(
+                id: "other", title: "Lee", trashedAt: now, eraseAt: erase, target: person),
+        ]
+        #expect(state.subtitle == "2 people")
     }
 
     @Test func sameIDTrashRowsKeepTheirKindForSelectionAndCopy() {
@@ -610,6 +730,21 @@ import struct SwiftUI.Binding
             query: "pricing", groups: [SearchGroupValue(kind: .dictation, hits: [hit], total: 1_204)], problems: [],
             section: .home, registry: .shipping, kinds: [.dictation], range: nil, calendar: calendar, now: now)
         #expect(state.subtitle == "1,204 results")
+        func add(_ count: Int) {
+            state.search?.addSimilar(
+                (0..<count).map {
+                    SearchHitValue(id: "s\($0)", kind: .note, title: "Close", createdAt: now, excerpt: nil)
+                }, calendar: calendar)
+        }
+        add(3)
+        #expect(state.subtitle == "1,204 results, 3 similar")
+        // Items close in meaning are listed, so the count never says that there is nothing (add-context-retrieval D11).
+        state.search = SearchResultsState(
+            query: "pricing", groups: [], problems: [], section: .home, registry: .shipping, kinds: [.dictation],
+            range: nil, calendar: calendar, now: now)
+        #expect(state.subtitle == "0 results")
+        add(1)
+        #expect(state.subtitle == "No matches, 1 similar")
         #expect(state.showsSearchResults)
         // A library that could not be read shows why, with Try Again, even while a query is typed (D20).
         state.load = .unavailable

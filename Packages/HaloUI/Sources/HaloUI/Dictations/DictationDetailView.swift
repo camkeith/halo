@@ -98,14 +98,6 @@ public final class DictationDetailScrollView: NSScrollView {
         }
     }
 
-    /// Whether the Delete confirmation is open. Held here like `correcting`, for the same reason.
-    public var confirmingDelete = false {
-        didSet {
-            guard confirmingDelete != oldValue, let state else { return }
-            renderFooter(state)
-        }
-    }
-
     init() {
         reading = ReadingTextView(usingTextLayoutManager: true)
         textView = reading
@@ -370,14 +362,10 @@ public final class DictationDetailScrollView: NSScrollView {
         let correcting = Binding<Bool>(
             get: { [weak self] in self?.correcting ?? false },
             set: { [weak self] in self?.correcting = $0 })
-        let confirmingDelete = Binding<Bool>(
-            get: { [weak self] in self?.confirmingDelete ?? false },
-            set: { [weak self] in self?.confirmingDelete = $0 })
         footer.setRoot(
             AnyView(
                 DictationDetailFooter(
-                    state: state, actions: actions, changesExpanded: expanded, correcting: correcting,
-                    confirmingDelete: confirmingDelete)))
+                    state: state, actions: actions, changesExpanded: expanded, correcting: correcting)))
     }
 
     /// Opens the popover of the replacement `ordinal` over its words (D10): what Halo wrote and why, Undo and, for a
@@ -547,7 +535,7 @@ enum GlidePlanner {
 
 /// A text view laid out by its stack: its height is TextKit 2's usage bounds (estimated past the viewport). A click on
 /// a replacement's words opens its popover; VoiceOver reaches each one through the Changes rotor, which reads it as
-/// "Siobhan, replaced, Shivon" (add-personalization D10).
+/// "kubectl, replaced, cube cuttle" (add-personalization D10).
 final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
     var markers: [DictationReplacementMarker] = []
     var openMarker: (Int) -> Void = { _ in }
@@ -886,10 +874,10 @@ private struct DictationDetailFooter: View {
     let actions: DictationsActions
     @Binding var changesExpanded: Bool
     @Binding var correcting: Bool
-    @Binding var confirmingDelete: Bool
 
     @State private var popover = false
     @State private var learnedPopover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -920,17 +908,6 @@ private struct DictationDetailFooter: View {
         .padding(.top, HaloTokens.Spacing.xs)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119, #177).
-        .sheet(isPresented: $confirmingDelete) {
-            HaloDestructiveConfirmation(
-                title: DictationsCopy.deleteTitle, message: DictationsCopy.deleteMessage,
-                confirmTitle: DictationsCopy.deleteButton,
-                cancel: { confirmingDelete = false },
-                confirm: {
-                    actions.delete(state.id)
-                    confirmingDelete = false
-                })
-        }
         .alert(
             state.retryConfirmation ?? "",
             isPresented: Binding(get: { state.retryConfirmation != nil }, set: { _ in })
@@ -1018,6 +995,7 @@ private struct DictationDetailFooter: View {
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
         }
+        .disclosureGroupStyle(HaloDisclosureStyle(ink: HaloTokens.Color.ink2, reduceMotion: reduceMotion))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1053,12 +1031,13 @@ private struct DictationDetailFooter: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The actions wrap among themselves; Delete… stays apart at the trailing edge of the first line.
+    /// The actions wrap among themselves; Move to Trash stays apart at the trailing edge of the first line. It never
+    /// asks: the window's notice and Edit › Undo put it back (add-trash-everywhere D9).
     private var controls: some View {
         HStack(alignment: .top, spacing: HaloTokens.Spacing.sm) {
             actionButtons
             Spacer(minLength: HaloTokens.Spacing.sm)
-            Button(DictationMenuItem.delete.title) { confirmingDelete = true }
+            Button(DictationMenuItem.delete.title) { actions.delete(state.id) }
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
                 .disabled(!state.actionsEnabled)
         }
@@ -1240,7 +1219,7 @@ struct DictationCorrectSheet: View {
 }
 
 /// An editable `NSTextView` on TextKit 2 in its own scroll view, in the reading style (SF Pro 15/22, `ink`).
-private struct CorrectionTextView: NSViewRepresentable {
+struct CorrectionTextView: NSViewRepresentable {
     @Binding var text: String
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }

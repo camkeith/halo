@@ -146,3 +146,28 @@ nonisolated final class DictationCalendarSource: CalendarHaloItemSource {
         return clusters
     }
 }
+
+/// Reads what Halo keeps from one event.
+typealias CalendarEventLinkReader = @Sendable (CalendarOccurrence) async throws -> CalendarEventLinks
+
+extension CalendarEventLinks {
+    /// The library's reader: the event's series key, and its original date when it repeats (add-small-requests D1).
+    static func reader(_ store: LocalStore) -> CalendarEventLinkReader {
+        { event in
+            guard let series = event.externalID else { return CalendarEventLinks() }
+            return try await store.calendarLinks(
+                seriesKey: series, occurrence: event.key.instance == .single ? nil : event.occurrenceDate)
+        }
+    }
+}
+
+extension CalendarEventLinks.Meeting {
+    /// "Recorded in Halo · 42 min", or that Halo is recording it now.
+    var recordedLine: String {
+        if state == .recording || state == .paused { return "Halo is recording this event" }
+        guard let durationMs, durationMs > 0 else { return "Recorded in Halo" }
+        let minutes = max(1, Int((Double(durationMs) / 60_000).rounded()))
+        let length = Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        return "Recorded in Halo · \(length)"
+    }
+}

@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Foundation
 import HaloCore
@@ -62,6 +63,315 @@ import Testing
         model.showMeeting("m")
         #expect(model.state.destination == .section(.meetings))
         #expect(model.state.path == [.item(.meeting, "m")])
+    }
+
+    @Test func theOpenMeetingPageRefreshesAndClearsReplayAsAudioIsDeleted() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let created = Date()
+        let id = try await store.createMeeting(
+            createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        for track in MeetingTrack.allCases {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
+            try await store.appendMeetingAudio(
+                id: id, track: track, samples: Array(repeating: 0.5, count: SpeechAudioFormat.sampleRate / 2))
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .done, endedAt: Date(), durationMs: 500, autoStopReason: nil)
+
+        let output = PlaybackOutput()
+        let playback = MeetingPlaybackController(
+            queue: MeetingPlaybackQueue(output: output), defaults: LibraryTestStore.defaults())
+        var context = self.context(store)
+        context.playback = playback
+        await store.setMeetingPlaybackInvalidationHandler { [weak playback] in playback?.invalidate($0) }
+        let page = MeetingPageModel(id: id, context: context)
+        page.start()
+        defer { page.stop() }
+        try #require(await eventually { playback.ready && !playback.secondaryWaveformLevels(columns: 4).isEmpty })
+        #expect(playback.state?.meetingTracks == true)
+        playback.play()
+        try #require(await eventually { output.buffers != nil })
+        let pair = try #require(output.buffers)
+        #expect(pair.0.floatChannelData?[0][0] ?? 0 > 0)
+        #expect(pair.1.floatChannelData?[0][0] ?? 0 > 0)
+
+        let record = try #require(try await store.meeting(id: id))
+        let others = try #require(record.recordings.first { $0.track == .others })
+        try await store.deleteRecording(id: others.id)
+        #expect(!playback.isPlaying)
+        #expect(output.buffers == nil)
+        #expect(pair.0.floatChannelData?[0][0] == 0 && pair.1.floatChannelData?[0][0] == 0)
+        try #require(await eventually { playback.ready && playback.secondaryWaveformLevels(columns: 4).isEmpty })
+
+        await store.close()
+        try #require(await eventually { page.state == nil })
+        #expect(!playback.ready)
+    }
+
+    /// A summary's citation plays both sides from its moment, and Redact on the page silences that moment in both
+    /// tracks and takes the summary with it (add-meeting-notes).
+    @Test func aCitationPlaysItsMomentUntilThePageRedactsIt() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let created = Date()
+        let id = try await meetingWithAudio(store, at: created)
+        let input = try #require(try await store.meetingSummaryInput(id: id))
+        let segment = try #require(input.segments.first)
+        try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: [.init(kind: .decision, text: "Ship on Monday", segmentIDs: [segment.id])]),
+            for: input, at: created)
+
+        let output = PlaybackOutput()
+        let playback = MeetingPlaybackController(
+            queue: MeetingPlaybackQueue(output: output), defaults: LibraryTestStore.defaults())
+        var context = self.context(store)
+        context.playback = playback
+        await store.setMeetingPlaybackInvalidationHandler { [weak playback] in playback?.invalidate($0) }
+        let page = MeetingPageModel(id: id, context: context)
+        page.start()
+        defer { page.stop() }
+        try #require(await eventually { playback.ready })
+        page.play(from: .init(id: "c", segmentIDs: [segment.id], startMilliseconds: segment.startMs, quote: nil))
+        try #require(await eventually { output.buffers != nil })
+        #expect(output.buffers?.0.floatChannelData?[0][0] ?? 0 > 0.4)
+        #expect(output.buffers?.1.floatChannelData?[0][0] ?? 0 > 0.2)
+
+        await page.redact(segment.id)
+        #expect(page.redactFailure == nil && output.buffers == nil)
+        #expect(try await store.meetingSummary(meetingID: id) == nil)
+        #expect(try await store.meetingSummaryInput(id: id)?.segments.isEmpty ?? true)
+        try #require(await eventually { playback.ready })
+        page.play(from: .init(id: "c", segmentIDs: [segment.id], startMilliseconds: segment.startMs, quote: nil))
+        try #require(await eventually { output.buffers != nil })
+        #expect(output.buffers?.0.floatChannelData?[0][0] == 0 && output.buffers?.1.floatChannelData?[0][0] == 0)
+    }
+
+    /// Every way a redaction can end says no more than the store knows.
+    @Test func aRedactionSaysOnlyWhatTheStoreKnows() {
+        typealias Failure = MeetingPageModel.RedactFailure
+        #expect(Failure(MeetingRedactionFailure.cleanupLeft) == .cleanupLeft)
+        #expect(Failure(MeetingRedactionFailure.unknown) == .unknown)
+        #expect(Failure(StoreError.conflict) == .transcriptChanged)
+        #expect(Failure(StoreError.fileSystem) == .nothingErased && Failure(CancellationError()) == .nothingErased)
+        for failure in [Failure.nothingErased, .transcriptChanged, .inTrash, .unknown] {
+            #expect(!failure.title.contains("erased"))
+        }
+    }
+
+    @Observable @MainActor final class ShownMeeting {
+        var state: MeetingViewState
+        init(_ state: MeetingViewState) { self.state = state }
+    }
+
+    /// A new final transcript takes the line away while Redact asks about it, so the question goes too.
+    @Test func theRedactSheetClosesWhenItsLineIsGone() async throws {
+        struct Page: View {
+            var shown: ShownMeeting
+            let line: String
+            var body: some View {
+                MeetingView(state: shown.state, actions: MeetingViewActions(), dialog: .redact(segmentID: line))
+            }
+        }
+        let shown = ShownMeeting(MeetingViewState.make(MeetingFixtures.input(.final)))
+        let line = try #require(
+            shown.state.items.lazy.compactMap { if case .row(let row) = $0 { row.id } else { nil } }.first)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: Page(shown: shown, line: line))
+        window.orderFront(nil)
+        defer { window.close() }
+        try #require(await eventually { window.attachedSheet != nil })
+        shown.state.items.removeAll { if case .row(let row) = $0 { row.id == line } else { false } }
+        #expect(await eventually { window.attachedSheet == nil })
+    }
+
+    private func meetingWithAudio(_ store: LocalStore, at created: Date) async throws -> String {
+        let id = try await store.createMeeting(
+            createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        for track in MeetingTrack.allCases {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
+            // Silence for half a second, then sound for half a second.
+            let half = SpeechAudioFormat.sampleRate / 2
+            try await store.appendMeetingAudio(
+                id: id, track: track,
+                samples: Array(repeating: 0, count: half) + Array(repeating: track == .me ? 0.5 : 0.25, count: half))
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .processing, endedAt: created, durationMs: 1_000, autoStopReason: nil)
+        try await store.commitFinalTranscript(
+            id: id,
+            tracks: [
+                .me: MeetingTranscript(
+                    segments: [.init(startMilliseconds: 500, endMilliseconds: 1_000, text: "We ship on Monday")],
+                    engine: .ultra, audioMilliseconds: 1_000, decodeMilliseconds: 1)
+            ])
+        return id
+    }
+
+    /// "The words are erased" needs the store's word that the write committed. A line that is not there proves nothing: a
+    /// new final transcript that hears it differently gives it a new id.
+    @Test func aRedactionThatFailsSaysWhatIsGone() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meetingWithAudio(store, at: Date())
+        let segment = try #require(try await store.meetingSegments(id: id).first)
+        let page = MeetingPageModel(id: id, context: context(store))
+        await page.redact("nowhere")
+        #expect(page.redactFailure == .transcriptChanged)
+        #expect(try await store.meeting(id: id)?.redactionGeneration == 0)
+        page.redactFailure = nil
+        _ = try await store.trashMeeting(id: id, at: Date())
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .inTrash)
+        _ = try await store.restoreMeeting(id: id, at: Date())
+        #expect(try await store.meetingSegments(id: id).map(\.id) == [segment.id])
+        page.redactFailure = nil
+        await store.close()
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .nothingErased)
+        try await store.open()
+        page.redactFailure = nil
+        try FileManager.default.moveItem(
+            at: temporary.root.appending(path: "Audio"), to: temporary.root.appending(path: "Elsewhere"))
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .nothingErased)
+        #expect(try await store.meetingSegments(id: id).contains { $0.id == segment.id })
+        try FileManager.default.moveItem(
+            at: temporary.root.appending(path: "Elsewhere"), to: temporary.root.appending(path: "Audio"))
+        // The write commits and the old file cannot be removed.
+        page.redactFailure = nil
+        let recording = try #require(try await store.meeting(id: id)?.recordings.first)
+        try FileManager.default.createDirectory(
+            at: temporary.root.appending(path: "Staging/\(recording.id).haloaudio"), withIntermediateDirectories: false)
+        await page.redact(segment.id)
+        #expect(page.redactFailure == .cleanupLeft)
+        #expect(try await store.meetingSegments(id: id).allSatisfy { $0.id != segment.id })
+    }
+
+    @Test func meetingPageReplansSilenceSkippingWhenTheTranscriptChanges() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let created = Date()
+        let id = try await store.createMeeting(
+            createdAt: created, title: "A call with a pause", sourceApp: nil, inPerson: true, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.beginMeetingJournal(
+            id: id, track: .me, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
+        try await store.appendMeetingAudio(
+            id: id, track: .me, samples: Array(repeating: 0.5, count: 6 * SpeechAudioFormat.sampleRate))
+        try await store.finishMeetingJournal(id: id, track: .me)
+        try await store.replaceSegments(
+            meetingID: id, track: .me,
+            with: [.init(startMs: 0, endMs: 1_000, text: "First"), .init(startMs: 4_000, endMs: 6_000, text: "Last")],
+            engine: "fixture", ms: 1)
+        try await store.setMeetingState(id: id, .done, endedAt: created.addingTimeInterval(6), durationMs: 6_000)
+
+        let output = PlaybackOutput()
+        let playback = MeetingPlaybackController(
+            queue: MeetingPlaybackQueue(output: output), defaults: LibraryTestStore.defaults())
+        var context = self.context(store)
+        context.playback = playback
+        let page = MeetingPageModel(id: id, context: context)
+        page.start()
+        defer { page.stop() }
+        try #require(await eventually { playback.ready && playback.silences.gaps.count == 1 })
+        playback.seek(to: 2)
+        playback.setSkipSilences(true)
+        #expect(playback.playbackPosition == 2)
+        playback.play()
+        try #require(await eventually { output.buffers != nil })
+        output.playedFrames = 0
+        #expect(playback.playbackPosition == 3.5)
+
+        try await store.replaceSegments(
+            meetingID: id, track: .me, with: [.init(startMs: 0, endMs: 6_000, text: "Continuous")],
+            engine: "fixture", ms: 1)
+        try #require(await eventually { playback.silences.gaps.isEmpty && !playback.skipSilences })
+        #expect(playback.ready)
+        #expect(playback.isPlaying)
+        playback.pause()
+        await store.close()
+    }
+
+    @Test func aDelayedReadCannotReplaceTheNewerMeetingSnapshot() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meeting(store, title: "Earlier")
+        let earlier = try #require(try await store.meetingPlaybackSnapshot(id: id))
+        _ = try await store.renameMeeting(id: id, title: "Current", at: Date())
+        let current = try #require(try await store.meetingPlaybackSnapshot(id: id))
+        let reader = DelayedMeetingPageStore(earlier: earlier, current: current)
+        var context = self.context(store)
+        context.store = reader
+        let page = MeetingPageModel(id: id, context: context)
+        let stale = Task { await page.refresh() }
+        try #require(await until { await reader.waiting })
+        await page.refresh()
+        #expect(page.input?.title == "Current")
+        await reader.finish()
+        await stale.value
+        #expect(page.input?.title == "Current")
+    }
+
+    private actor DelayedMeetingPageStore: MeetingPageStore {
+        let earlier: MeetingPlaybackSnapshot
+        let current: MeetingPlaybackSnapshot
+        private var started = false
+        private var pending: CheckedContinuation<MeetingPlaybackSnapshot, Never>?
+        var waiting: Bool { pending != nil }
+
+        init(earlier: MeetingPlaybackSnapshot, current: MeetingPlaybackSnapshot) {
+            self.earlier = earlier
+            self.current = current
+        }
+
+        func meeting(id: String) async throws -> MeetingRecord? { current.record }
+
+        func meetingPlaybackSnapshot(id: String) async throws -> MeetingPlaybackSnapshot? {
+            guard !started else { return current }
+            started = true
+            return await withCheckedContinuation { pending = $0 }
+        }
+
+        func finish() {
+            pending?.resume(returning: earlier)
+            pending = nil
+        }
+
+        func renameMeeting(id: String, title: String?, at time: Date) async throws -> String? { nil }
+        func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String? { nil }
+        func undoChangeSet(id: String, at time: Date) async throws -> UndoResult { throw StoreError.conflict }
+        func trashMeeting(id: String, at time: Date) async throws -> String { throw StoreError.conflict }
+    }
+
+    private final class PlaybackOutput: MeetingAudioOutput {
+        var buffers: (AVAudioPCMBuffer, AVAudioPCMBuffer)?
+        var rate: Float = 1
+        var playedFrames: Int?
+        var onInterruption: (@MainActor () -> Void)?
+        func setVolume(_ volume: Float, for track: MeetingTrack) {}
+        func schedule(
+            me: AVAudioPCMBuffer, others: AVAudioPCMBuffer,
+            finished: @escaping @MainActor @Sendable (MeetingTrack) -> Void
+        ) throws {
+            buffers = (me, others)
+        }
+        func start() throws {}
+        func stop() { buffers = nil }
     }
 
     @Test func recordNowStartsAMeeting() {
@@ -363,6 +673,34 @@ import Testing
         #expect(count < 200, "built \(count) of 3,000 rows")
     }
 
+    @Test func meetingCitationScrollsToTheOriginalTranscriptRow() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meeting(store)
+        let drafts = (0..<240).map { index in
+            MeetingSegmentDraft(startMs: index * 100, endMs: index * 100 + 50, text: "Transcript row \(index)")
+        }
+        try await store.replaceSegments(meetingID: id, track: .me, with: drafts, engine: "test", ms: 1)
+        let target = try #require(try await store.meetingSegments(id: id).last?.id)
+        let page = MeetingPageModel(id: id, context: context(store))
+        let built = Mutex(Set<String>())
+        page.rowAppeared = { id in built.withLock { _ = $0.insert(id) } }
+        await page.refresh()
+        let state = try #require(page.state)
+        try #require(state.items.contains { $0.id == "row:" + target })
+        let window = NSWindow(
+            contentViewController: NSHostingController(
+                rootView: MeetingItemColumn(state: state, actions: page.actions, citedSegmentID: target)))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 900, height: 420))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        #expect(await eventually { built.withLock { $0.contains(target) } })
+        let scroll = try #require(Self.meetingScrollView(in: window.contentView))
+        #expect(scroll.contentView.bounds.minY > 200)
+    }
+
     /// Opening a meeting reads it: the title is not put into editing with its text selected (task 11.2). Pages open
     /// one after another in both appearances, as the snapshot run opens them.
     @Test func openingAPageLeavesTheTitleAlone() async throws {
@@ -414,9 +752,9 @@ import Testing
         }
     }
 
-    /// The tallest scroll view in the window: the page's, not the sidebar's.
+    /// The widest scroll view in the window: the page's, not the sidebar's, which can be the taller one.
     private static func meetingScrollView(in view: NSView?) -> NSScrollView? {
-        scrollViews(in: view).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+        scrollViews(in: view).max { ($0.documentView?.frame.width ?? 0) < ($1.documentView?.frame.width ?? 0) }
     }
 
     private static func scrollViews(in view: NSView?) -> [NSScrollView] {
@@ -426,7 +764,7 @@ import Testing
     }
 
     private func until(_ condition: () async -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         while ContinuousClock.now < deadline {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(5))

@@ -1,25 +1,24 @@
 ---
 // The shared footer (add-website D4, add-asr-benchmarks D12): availability, the action, the notes and the links.
 import Link from './Link.astro';
-import { availability, licensing, repository } from '../site';
+import Download from './Download.astro';
+import { channel, licensing, release, repository } from '../site';
 ---
 <footer class="site-footer">
   <div class="frame footer-grid">
     <div class="footer-brand">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="/brand/halo-lockup-dark.svg" />
+        <source media="screen and (prefers-color-scheme: dark)" srcset="/brand/halo-lockup-dark.svg" />
         <img src="/brand/halo-lockup.svg" alt="Halo" width="102" height="36" />
       </picture>
-      <p class="availability"><span data-availability>{availability}</span></p>
-      <Link class="button" href={repository}>View on GitHub</Link>
+      <p class="availability"><span data-availability>{release.availability}</span></p>
+      <Download />
     </div>
     <div class="footer-notes">
-      <p>For Apple silicon Macs with macOS 26 or later.</p>
-      <p>Figures in the demonstrations are examples, not measurements; figures under Benchmarks are measurements, explained in <Link href="/benchmarks/">How Halo is measured</Link>.</p>
-      <p>This page sets no cookies and loads nothing from other sites.</p>
-      <p><Link href="/fonts/OFL-Archivo.txt">Archivo</Link> and <Link href="/fonts/OFL-MartianMono.txt">Martian Mono</Link> are used under the SIL Open Font License 1.1.</p>
-      <p>Copyright 2026 CSK Venture Holdings, Inc.</p>
-      <p>Halo is licensed by CSK Venture Holdings, Inc., a Delaware corporation, under the PolyForm Small Business License 1.0.0. It is free for organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year, and the Terms of Service also allow personal use. Organizations at or over either limit need a commercial license. <Link href={licensing}>Licensing</Link></p>
+      <p>No cookies, and nothing loaded from other sites. Figures in the demonstrations are examples, not measurements; <Link href="/benchmarks/">How Halo is measured</Link> explains the accuracy figures.</p>
+      <p>Free for personal use under the Terms, and for organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year under the PolyForm Small Business License 1.0.0. Larger organizations need a commercial license. <Link href={licensing}>Licensing</Link></p>
+      {channel === 'appstore' && <p>App Store is a trademark of Apple Inc., registered in the U.S. and other countries and regions.</p>}
+      <p>Copyright 2026 CSK Venture Holdings, Inc. Fonts: <Link href="/fonts/OFL-Archivo.txt">Archivo</Link> and <Link href="/fonts/OFL-MartianMono.txt">Martian Mono</Link>, SIL Open Font License 1.1.</p>
     </div>
     <ul class="footer-links">
       <li><Link href="/#benchmarks">Benchmarks</Link></li>

@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// The onboarding steps (design.md D4, D12). Welcome and Complete are unnumbered. A later change adds a step as
 /// one case, one view and one line in the App's flow.
@@ -39,6 +40,8 @@ public enum MicrophonePhase: String, Sendable, Equatable, CaseIterable {
 /// What the Globe key does on its own; raw values match HaloPlatform's `GlobeKeyAction` (design.md D5, D10).
 public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
     case doNothing, changeInputSource, emojiAndSymbols, startDictation, systemDefault
+    /// The store edition does not read the setting, so its advice is a check (add-macos-testflight D10).
+    case notRead
 
     /// The Globe key advice Try it and Settings show while the key's action is not Do Nothing; nil for Do Nothing.
     public var advice: String? {
@@ -49,6 +52,7 @@ public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
         case .emojiAndSymbols: action = "Your Globe key opens Emoji & Symbols."
         case .startDictation: action = "Your Globe key starts Apple Dictation."
         case .systemDefault: action = "Your Globe key may open Emoji or switch input sources."
+        case .notRead: return "If Fn opens Emoji or switches input sources, set your Globe key to Do Nothing."
         }
         return "\(action) Set it to Do Nothing to use Fn with Halo."
     }
@@ -157,6 +161,7 @@ public enum AnywhereMessage: Sendable, Equatable {
         case .ownWindow:
             "That was Halo's own window. Switch to another app, click into a text field, then hold \(key)."
         case .secureField: "That's a password field, so Halo didn't type your words there or keep them."
+        case .couldNotType where HaloEdition.isAppStore: "Halo copied your words. Press ⌘V to paste."
         case .couldNotType: "Halo couldn't type there, so it copied your words. Press ⌘V to paste."
         case .appNotAllowed(let app):
             "\(app) isn't one of the apps Halo may type into, so Halo copied your words. Press ⌘V to paste."
@@ -440,7 +445,7 @@ public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
         case .openKeyboardSettings: "Open Keyboard Settings"
         case .downloadModels: "Download Models"
         case .openPracticeNote: "Open a Practice Note"
-        case .allowTyping: "Allow Typing"
+        case .allowTyping: HaloEdition.isAppStore ? "Allow Pasting" : "Allow Typing"
         case .checkAgain: ModelCheckCopy.checkAgainTitle
         case .useFallback: "Use Another Engine"
         }
@@ -501,6 +506,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var shortcuts: ShortcutsStepState?
     /// The sheet Complete's "Your shortcuts" block reads (add-onboarding-shortcuts D9).
     public var completionSheet: ShortcutSheet?
+    /// Complete's "Open Halo at login" checkbox (add-startup-setting D2).
+    public var openAtLogin: Bool
 
     public init(
         currentStep: OnboardingStep,
@@ -532,7 +539,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         guideLines: [String] = [],
         animateTurn: Bool = false,
         shortcuts: ShortcutsStepState? = nil,
-        completionSheet: ShortcutSheet? = nil
+        completionSheet: ShortcutSheet? = nil,
+        openAtLogin: Bool = false
     ) {
         self.currentStep = currentStep
         self.numberedSteps = numberedSteps
@@ -564,6 +572,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.animateTurn = animateTurn
         self.shortcuts = shortcuts
         self.completionSheet = completionSheet
+        self.openAtLogin = openAtLogin
     }
 
     // MARK: Step index
@@ -573,7 +582,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         switch step {
         case .welcome: "Welcome"
         case .microphone: "Microphone"
-        case .typing: typingListName
+        case .typing: HaloEdition.isAppStore ? "Pasting" : typingListName
         case .hotkey: "Input Monitoring"
         case .tryIt: "Try it"
         case .shortcuts: "Shortcuts"
@@ -666,9 +675,10 @@ public struct OnboardingViewState: Sendable, Equatable {
             }
         case .typing:
             switch permission {
+            case .granted where HaloEdition.isAppStore: return "Halo can paste for you."
             case .granted: return "Halo can type into every app."
             case .chosenAppsOnly: return "Halo can type into the apps you chose."
-            default: return "Let Halo type for you."
+            default: return HaloEdition.isAppStore ? "Let Halo paste for you." : "Let Halo type for you."
             }
         case .hotkey:
             return permission == .granted ? "Halo can notice \(hotkeyObject)." : "Let Halo notice \(hotkeyObject)."
@@ -682,7 +692,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             return "Your shortcuts."
         case .anywhere:
             switch anywherePhase {
-            case .typed(let app, _, _): return "Typed into \(app)."
+            case .typed(let app, _, _): return HaloEdition.isAppStore ? "Pasted into \(app)." : "Typed into \(app)."
             case .copied(let app): return "Copied for \(app)."
             case .hotkeyOff:
                 return dictationKeyBlockedByVoiceOver
@@ -720,6 +730,9 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch permission {
             case .granted: return nil
             case .chosenAppsOnly: return "Elsewhere it copies your words so you can press ⌘V."
+            case _ where HaloEdition.isAppStore:
+                return "Halo copies your words, then presses ⌘V in the app you're using. macOS lists this permission "
+                    + "under \(typingListName)."
             default:
                 return "Halo types your words into the app you're using. macOS calls this permission "
                     + "\(typingListName)."
@@ -729,7 +742,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             if dictationKeyBlockedByVoiceOver {
                 return "Input Monitoring lets Halo listen for dictation shortcuts. VoiceOver uses Control and Option."
             }
-            return protectionOverride
+            return protectionOverride || HaloEdition.isAppStore
                 ? "Input Monitoring lets Halo start dictation when you hold \(keyName) in any app."
                 : "Typing is off, so Halo needs Input Monitoring to notice when you hold \(keyName) in other apps."
         case .tryIt:
@@ -754,12 +767,15 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .ready:
                 return
                     "Click into a text field in another app, like Notes or Mail. Hold \(keyName), speak, and let go. "
-                    + "Halo types your words there."
+                    + (HaloEdition.isAppStore
+                        ? "Halo copies your words and pastes them if you allowed it." : "Halo types your words there.")
             case .listening: return "Let go when you're done."
             case .writing: return nil
             case .typed: return "That's dictation in every app. Halo waits in the menu bar."
             case .copied:
-                return "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them."
+                return HaloEdition.isAppStore
+                    ? "Your words are on the clipboard. Press ⌘V to paste them."
+                    : "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them."
             case .message(let message): return message.text(key: keyName)
             case .hotkeyOff, .notNoticed:
                 if dictationKeyBlockedByVoiceOver {
@@ -797,6 +813,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch permission {
             case .granted, .chosenAppsOnly: return nil
             case .stale: return "Already turned it on? macOS applies it after Halo reopens."
+            case _ where HaloEdition.isAppStore:
+                return "Halo uses it only to press ⌘V after you dictate. It never reads your screen or what you type."
             default:
                 return "Halo uses it to type and to read the text next to your cursor. It never records your screen "
                     + "or what you type."
@@ -819,7 +837,9 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch anywherePhase {
             case .ready where dictationKeyBlockedByVoiceOver: return nil
             case .ready:
-                return "Halo types only while you hold its key, into the field you're in. It never records your screen."
+                return HaloEdition.isAppStore
+                    ? "Your words stay on the clipboard, so you can always press ⌘V."
+                    : "Halo types only while you hold its key, into the field you're in. It never records your screen."
             case .hotkeyOff, .notNoticed:
                 return dictationKeyBlockedByVoiceOver ? nil : Self.modifiersOnlyLine(key: keyName)
             case .microphoneNeeded: return microphoneDoesLine
@@ -834,19 +854,21 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var caption: String? {
         switch (currentStep, permission) {
         case (.typing, .notRequested), (.typing, .waiting), (.typing, .denied):
-            return protectionOverride
+            return protectionOverride && !HaloEdition.isAppStore
                 ? "Choose All apps. With Choose Apps, Halo types only into the apps you pick and copies everywhere "
                     + "else."
                 : "Without it, Halo copies your words and you press ⌘V."
         case (.typing, .chosenAppsOnly):
             return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
-        case (.typing, .granted) where protectionOverride:
+        case (.typing, .granted) where protectionOverride && !HaloEdition.isAppStore:
             return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
         case (.hotkey, .stale):
             return "Already turned it on? macOS applies it after Halo reopens."
         case (.anywhere, _):
             guard case .typed(let app, false, _) = anywherePhase else { return nil }
-            return "\(app) doesn't let Halo read its text back, so check that your words are there."
+            return HaloEdition.isAppStore
+                ? "If your words aren't there, press ⌘V. They're still on the clipboard."
+                : "\(app) doesn't let Halo read its text back, so check that your words are there."
         default:
             return nil
         }
@@ -1252,6 +1274,7 @@ public struct OnboardingActions: Sendable {
     public var setLanguage: @MainActor @Sendable (String) -> Void
     /// The Microphone step's picker: a device UID, or nil for Automatic (add-dictation D12).
     public var setMicrophone: @MainActor @Sendable (String?) -> Void
+    public var setOpenAtLogin: @MainActor @Sendable (Bool) -> Void
     /// Welcome's Terms and Privacy Policy, both opened inside Halo.
     public var openTerms: @MainActor @Sendable () -> Void
     public var openPrivacy: @MainActor @Sendable () -> Void
@@ -1281,6 +1304,7 @@ public struct OnboardingActions: Sendable {
         toggleModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
+        setOpenAtLogin: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
         openPrivacy: @escaping @MainActor @Sendable () -> Void = {},
         level: (@MainActor @Sendable () -> Double)? = nil,
@@ -1306,6 +1330,7 @@ public struct OnboardingActions: Sendable {
         self.toggleModel = toggleModel
         self.setLanguage = setLanguage
         self.setMicrophone = setMicrophone
+        self.setOpenAtLogin = setOpenAtLogin
         self.openTerms = openTerms
         self.openPrivacy = openPrivacy
         self.shortcuts = shortcuts

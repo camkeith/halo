@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import HaloUI
 import Observation
 import SwiftUI
@@ -32,6 +33,13 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         model: LibraryWindowModel, dictations: DictationsModel? = nil, calendar: CalendarSection? = nil,
         ask: AskSession? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
+        sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
+        graphAdmission: GraphCanvasAdmission? = nil,
+        calendarSource: (@MainActor () -> GraphCalendarSourceAccess?)? = nil,
+        contactsSource: (@MainActor () -> VaultContactsReadAccess?)? = nil,
+        homeShown: @escaping @MainActor () -> Void = {},
+        needsRecovery: @escaping @MainActor () -> Bool = { false },
+        enterRecovery: @escaping @MainActor () -> Void = {},
         present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) },
         savesWindowFrame: Bool = false
     ) {
@@ -42,13 +50,24 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.ask = ask
         self.present = present
         if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
+        if sources != nil { model.state.ownedSections.insert(.sources) }
+        if graphStore != nil {
+            model.state.ownedSections.formUnion(model.state.registry.shipped.intersection([.people, .graph, .inbox]))
+        }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
-                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes),
-                ask: ask))
+                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes,
+                    sources: sources, graphStore: graphStore, graphAdmission: graphAdmission,
+                    calendarSource: calendarSource, contactsSource: contactsSource
+                ),
+                graphTrashFence: model.state.registry.shipped.contains(.people)
+                    ? graphStore?.graphPresentationFence : nil,
+                inboxStore: model.state.registry.shipped.contains(.inbox) ? graphStore : nil,
+                graphAdmission: graphAdmission, ask: ask, homeShown: homeShown, needsRecovery: needsRecovery,
+                enterRecovery: enterRecovery))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         if savesWindowFrame { window.setFrameAutosaveName("HaloMainWindow") }
@@ -58,6 +77,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         calendar?.revealCalendarSidebar = { [weak self] in
             self?.model.columnVisibility = .all
             self?.window.makeKey()
+        }
+        calendar?.focusToolbarSearch = { [weak self] in
+            guard let self, calendarForMenuActions != nil, self.model.state.path.isEmpty else { return false }
+            perform(.search)
+            return true
         }
         calendar?.setWindowVisible(window.occlusionState.contains(.visible))
         model.undoManager = { [weak window] in window?.undoManager }
@@ -305,10 +329,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     @objc func moveLibraryItemsToTrash(_ sender: Any?) {
-        showAndPerform(.moveToTrash)
+        guard canDeleteSelection else { return }
+        perform(.moveToTrash)
     }
 
-    @objc func deleteChatImmediately(_ sender: Any?) {
+    private func deleteChatImmediately() {
         guard let id = chatForImmediateDeletion else { return }
         confirmingChatDeletion = true
         Task {
@@ -327,6 +352,20 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             !(window.firstResponder is NSText)
         else { return nil }
         return ids.first
+    }
+
+    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {
+        guard canDeleteSelection else { return }
+        if model.state.trashableChatIDs.isEmpty {
+            perform(.deleteImmediately)
+        } else {
+            deleteChatImmediately()
+        }
+    }
+
+    private var canDeleteSelection: Bool {
+        window.isKeyWindow && window.attachedSheet == nil && !(window.firstResponder is NSText)
+            && !model.deletionTargets.isEmpty
     }
 
     /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
@@ -358,9 +397,20 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         activeNote?.inspectorShown.toggle()
     }
 
+    /// File › Export and Show in Finder… and the note's More and context menus (add-small-requests D4).
+    @objc func exportNote(_ sender: Any?) {
+        guard let note = activeNote else { return }
+        Task { await note.exportAndShow() }
+    }
+
     /// File › Save Version… (⌥⌘S).
     @objc func saveNoteVersion(_ sender: Any?) {
         activeNote?.savingVersion = true
+    }
+
+    /// Edit › Insert…: the plus button's picker, over the note's caret (add-small-requests D3).
+    @objc func insertInNote(_ sender: Any?) {
+        activeNote?.showInsert()
     }
 
     /// Edit › Insert Template…: a template's text at the caret, one Undo (D16).
@@ -439,6 +489,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     // MARK: Controls (add-transcript-player D13)
 
     @objc func togglePlayback(_ sender: Any?) {
+        if let meetingPlayback {
+            meetingPlayback.toggle()
+            return
+        }
         guard let dictations else { return }
         if dictations.player.isPlaying {
             dictations.player.pause()
@@ -446,10 +500,37 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             Task { await dictations.play(id: id) }
         }
     }
-    @objc func skipBackPlayback(_ sender: Any?) { dictations?.skipPlayback(by: -5) }
-    @objc func skipForwardPlayback(_ sender: Any?) { dictations?.skipPlayback(by: 5) }
-    @objc func slowerPlayback(_ sender: Any?) { dictations?.player.slower() }
-    @objc func fasterPlayback(_ sender: Any?) { dictations?.player.faster() }
+    @objc func skipBackPlayback(_ sender: Any?) {
+        if let meetingPlayback { meetingPlayback.skip(by: -15) } else { dictations?.skipPlayback(by: -5) }
+    }
+
+    @objc func skipForwardPlayback(_ sender: Any?) {
+        if let meetingPlayback { meetingPlayback.skip(by: 30) } else { dictations?.skipPlayback(by: 5) }
+    }
+
+    @objc func slowerPlayback(_ sender: Any?) {
+        if let meetingPlayback {
+            meetingPlayback.setSpeed(meetingPlayback.speed.slower())
+        } else {
+            dictations?.player.slower()
+        }
+    }
+
+    @objc func fasterPlayback(_ sender: Any?) {
+        if let meetingPlayback {
+            meetingPlayback.setSpeed(meetingPlayback.speed.faster())
+        } else {
+            dictations?.player.faster()
+        }
+    }
+
+    private var meetingPlayback: MeetingPlaybackController? {
+        guard case .item(.meeting, let id) = model.state.path.last,
+            let playback = model.meetingPages?.playback, playback.meetingID == id,
+            playback.ready, playback.isPlaying || dictations?.player.isPlaying != true
+        else { return nil }
+        return playback
+    }
 
     static let playbackActions: Set<Selector> = [
         #selector(togglePlayback(_:)), #selector(skipBackPlayback(_:)), #selector(skipForwardPlayback(_:)),
@@ -464,6 +545,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Whether `action` has something to act on. Pause reaches a dictation that plays on after its detail closed; the
     /// skips need a loaded recording, which a row that is only selected does not have (D9).
     func canPerformPlayback(_ action: Selector) -> Bool {
+        if let meetingPlayback { return meetingPlayback.ready }
         guard let player = dictations?.player else { return false }
         if action == #selector(skipBackPlayback(_:)) || action == #selector(skipForwardPlayback(_:)) {
             return player.loadedID != nil
@@ -489,6 +571,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         case #selector(saveNoteVersion(_:)), #selector(insertNoteTemplate(_:)):
             guard let note = activeNote, note.diff == nil, note.asOf == nil else { return false }
             return menuItem.action != #selector(insertNoteTemplate(_:)) || note.mode == .source
+        case #selector(insertInNote(_:)):
+            return activeNote?.canInsert == true
+        case #selector(exportNote(_:)):
+            return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):
             return activeNote.flatMap(Self.foreignSelection(in:)) != nil
         case #selector(openNoteAsOf(_:)), #selector(moveNoteToTrash(_:)):
@@ -510,11 +596,20 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if menuItem.action == #selector(copyAskAnswer(_:)) { return copyAnswerAction != nil }
         if menuItem.action == #selector(stopAskReply(_:)) { return stopReplyAction != nil }
         if menuItem.action == #selector(attachAskFiles(_:)) { return attachFilesAction != nil }
-        if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
+        if menuItem.action == #selector(moveLibraryItemsToTrash(_:)) { return canDeleteSelection }
+        if menuItem.action == #selector(deleteLibraryItemsImmediately(_:)) {
+            return canDeleteSelection && (model.state.trashableChatIDs.isEmpty || chatForImmediateDeletion != nil)
+        }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         if menuItem.action == #selector(goToDate(_:)) { return goToDateAction != nil }
         if menuItem.action == #selector(libraryBack(_:)), hasKeyCalendarPopover { return false }
         if let action = menuItem.action, Self.playbackActions.contains(action) {
+            let isMeeting = meetingPlayback != nil
+            if action == #selector(skipBackPlayback(_:)) {
+                menuItem.title = isMeeting ? "Skip Back 15 Seconds" : "Skip Back 5 Seconds"
+            } else if action == #selector(skipForwardPlayback(_:)) {
+                menuItem.title = isMeeting ? "Skip Forward 30 Seconds" : "Skip Forward 5 Seconds"
+            }
             guard NSApp.keyWindow === window else { return false }
             return Self.playbackEnabled(
                 canControl: canPerformPlayback(action), firstResponder: window.firstResponder)
@@ -544,6 +639,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         ask?.endCopyPresentation()
         isOpen = false
         dictations?.stopPlayback()
+        model.meetingPages?.playback?.suspend()
         if let coordinator = notes()?.coordinator {
             Task { await coordinator.flushAll() }
         }
@@ -552,6 +648,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        model.meetingPages?.playback?.resumeIfSuspended()
         ask?.notices?.refreshVisibility()
     }
 
@@ -627,7 +724,26 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         window.setContentSize(
             NSSize(width: HaloTokens.Layout.mainWindowWidthIdeal, height: HaloTokens.Layout.mainWindowHeightIdeal)
         )
+        window.appearanceObservation = window.observe(\.effectiveAppearance) { window, _ in
+            MainActor.assumeIsolated { recolorSearch(in: window) }
+        }
         return window
+    }
+
+    /// SwiftUI fills the unfocused search field with a string that holds the color of the appearance it was set in, so
+    /// after a switch the query was near black on dark or white on light. This resolves the color again, as SwiftUI
+    /// does, because the toolbar draws a dynamic color fainter.
+    private static func recolorSearch(in window: NSWindow) {
+        guard let field = OnboardingWindowController.searchField(in: window.contentView?.superview),
+            field.currentEditor() == nil
+        else { return }
+        let query = NSMutableAttributedString(attributedString: field.attributedStringValue)
+        // The window's: the field's own follows later.
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            guard let color = NSColor(cgColor: NSColor.controlTextColor.cgColor) else { return }
+            query.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: query.length))
+        }
+        field.attributedStringValue = query
     }
 }
 
@@ -636,16 +752,39 @@ private struct MainWindowHost: View {
     let actions: LibraryActions
     let calendar: CalendarSection?
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
+    let graphTrashFence: GraphPresentationFence?
+    let inboxStore: LocalStore?
+    let graphAdmission: GraphCanvasAdmission?
     let ask: AskSession?
+    let homeShown: @MainActor () -> Void
+    let needsRecovery: @MainActor () -> Bool
+    let enterRecovery: @MainActor () -> Void
+
+    private var homeIsShown: Bool {
+        model.state.destination == .section(.home) && model.state.path.isEmpty
+    }
+
+    private var homeIsReady: Bool { homeIsShown && model.state.load == .ready }
 
     var body: some View {
         MainWindowView(
             state: $model.state, actions: actions, columnVisibility: $model.columnVisibility,
             sidebarAccessory: sidebarAccessory, sidebarFooterAccessory: sidebarFooterAccessory,
-            submitSearch: submitSearch, ownerView: ownerView
+            submitSearch: submitSearch, trashPresentation: protectedTrash, ownerView: ownerView
         )
         .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
         .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
+        .onChange(of: homeIsReady, initial: true) { if homeIsReady { homeShown() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            if homeIsReady { homeShown() }
+        }
+        .toolbar {
+            if homeIsShown, model.state.load == .unavailable, needsRecovery() {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Enter Recovery Key…", action: enterRecovery)
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             ask?.notices?.refreshVisibility()
         }
@@ -654,6 +793,17 @@ private struct MainWindowHost: View {
                 if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
             }
         }
+        .task(id: model.state.load == .ready) {
+            guard model.state.load == .ready, let inboxStore else { return }
+            await GraphReviewModel.watchInbox(model, in: inboxStore, admission: graphAdmission)
+        }
+    }
+
+    private func protectedTrash(_ content: AnyView) -> AnyView {
+        guard let graphTrashFence else { return content }
+        return AnyView(
+            GraphProtectedPresentation(fence: graphTrashFence, content: { content })
+                .background { ColumnGround() })
     }
 
     private func submitSearch() {
@@ -722,9 +872,7 @@ private struct FixedWindowHost: View {
                 let context = self.context
                 Task {
                     do {
-                        let title = try await context.store.nextUntitledTitle()
-                        let id = try await context.store.createNote(
-                            title: title, isTemplate: true, at: context.coordinator.now())
+                        let id = try await context.coordinator.newNote(folderID: nil, isTemplate: true)
                         context.openNote(id)
                     } catch {
                         HaloLog.notes.notice(

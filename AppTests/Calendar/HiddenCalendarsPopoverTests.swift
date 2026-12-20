@@ -31,7 +31,7 @@ import Testing
             window.close()
         }
         host.layoutSubtreeIfNeeded()
-        try #require(await eventually { window.isKeyWindow })
+        try #require(await eventually { window.isKeyWindow }, "Recent focus events:\n\(TestHostFocus.focusTrace)")
         // The header draws the hidden button, which the list points at, once it has laid out.
         let didOpen = await eventually {
             host.layoutSubtreeIfNeeded()
@@ -90,7 +90,7 @@ import Testing
             return child.isKeyWindow && self.button("Work", in: content) != nil
                 && self.button("Dictations", in: content) != nil
         }
-        try #require(didMountRows)
+        try #require(didMountRows, "Recent focus events:\n\(TestHostFocus.focusTrace)")
         let workRow = try #require(button("Work", in: content))
         let dictationsRow = try #require(button("Dictations", in: content))
         if activation == .checkbox {

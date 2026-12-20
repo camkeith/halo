@@ -27,12 +27,12 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check \
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check bench-publish bench-latency design-contrast-check \
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
 	notices notices-check release-notices release-dmg-rehearsal \
-	release-archive release-export release-local
+	release-archive release-export release-local store-build store-check store-archive store-snapshots store-probe test-store
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -70,6 +70,36 @@ clean:
 build test test-tsan:
 	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
 
+# macOS 26 tests what Xcode 27 builds (xcode-27-canary.yml): no Xcode that compiles the pinned MLX packages is on
+# GitHub's macOS 26 image. The first target builds every test of the Halo scheme; the second runs them, building
+# nothing, on another Mac with the same checkout path, build/DerivedData/Build/Products and $(TESTING_RUNTIME).
+# Test bundles for the Mac take Swift Testing from the Xcode that runs them, and an older one lacks symbols that newer
+# macros call, so the builder's copy (it supports macOS 14) goes beside the tests, where dyld looks first.
+TESTING_RUNTIME := build/testing-runtime
+.PHONY: build-for-testing test-without-building
+build-for-testing:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ Debug "$(DERIVED)" -project Halo.xcodeproj -scheme Halo \
+		-configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
+		-packageAuthorizationProvider netrc CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
+		$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO)
+	mkdir -p $(TESTING_RUNTIME)
+	platform="$$(xcrun --sdk macosx --show-sdk-platform-path)/Developer" && cp -R \
+		"$$platform"/Library/Frameworks/Testing.framework "$$platform"/Library/Frameworks/_Testing_*.framework \
+		"$$platform"/usr/lib/lib_TestingInterop.dylib $(TESTING_RUNTIME)/
+
+# ONLY="<bundle>[/<suite>] ..." runs a selection.
+test-without-building:
+	cp -R $(TESTING_RUNTIME)/ "$(DERIVED)/Build/Products/Debug/"
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )xcodebuild $@ \
+		-xctestrun "$$(ls $(DERIVED)/Build/Products/Halo_*.xctestrun)" -destination 'platform=macOS,arch=arm64' \
+		-resultBundlePath build/Test.xcresult $(addprefix -only-testing:,$(ONLY))
+
+# Synthetic data only. Never part of test or CI. Leave the Mac on AC and idle during packing.
+.PHONY: vault-acceptance
+vault-acceptance:
+	TEST_RUNNER_HALO_VAULT_ACCEPTANCE=1 $(PYTHON) -I -B Scripts/prepare-mlx-build.py test "$(CONFIG)" "$(DERIVED)" \
+		$(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloAppTests/VaultScaleAcceptanceTests
+
 test-mlx-preparation:
 	$(PYTHON) -I -B Scripts/test-prepare-mlx-build.py
 
@@ -78,6 +108,7 @@ run: build
 
 # Run on a plain `make build` product, before `make test` turns the app into a test host (D12).
 smoke:
+	$(PYTHON) -I -B Scripts/test_smoke_symbols.py
 	Scripts/smoke-check.sh $(APP) $(CONFIG)
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
@@ -182,14 +213,18 @@ release-lane-build:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
-# build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
-# default -HaloGateModels root), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+# build, then HaloLLM's headless gate runner over every registry language model installed in Halo's store, or under
+# MODELS (a folder laid out like the store), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+# Only the gate run holds LOCK, never the build.
+MODELS ?=
+LOCK ?= build/llm-gate.lock
 CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
 LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
 catalog:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
-	$(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+	lockf -k $(LOCK) $(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+		$(if $(MODELS),-HaloGateModels "$(MODELS)") \
 		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
 
@@ -199,7 +234,15 @@ catalog:
 # the recipe checks the app's own output.
 G0_LOAD ?= spin
 G0_PAIRS ?= 200
+G0_MODE ?=
+G0_FIXTURE_MANIFEST ?=
 G0_DIR := build/g0
+ifneq ($(strip $(G0_MODE)),)
+g0:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: g0 is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	$(PYTHON) -I Evals/dictation-load/vault_run.py --load "$(G0_LOAD)" --mode "$(G0_MODE)" \
+		--pairs "$(G0_PAIRS)" --root "$(G0_DIR)" --app "$(APP)" --manifest "$(G0_FIXTURE_MANIFEST)"
+else
 g0:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: g0 is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
@@ -221,6 +264,8 @@ g0:
 	@grep -qx 'g0 done' $(G0_DIR)/g0.log || { echo "error: the g0 run failed" >&2; exit 1; }
 	@status=0; $(PYTHON) -I Evals/dictation-load/g0.py report $(G0_DIR)/g0.jsonl > $(G0_DIR)/report.txt || status=$$?; \
 	cat $(G0_DIR)/report.txt; exit $$status
+
+endif
 
 # The g0 report's percentiles and gate clauses on in-memory cases and the committed samples; no app (D13).
 g0-check:
@@ -266,6 +311,10 @@ bench:
 # fixtures; standard library only, no network, models or datasets (D13). CI runs it.
 bench-check:
 	$(PYTHON) -I Evals/asr-bench/bench.py selftest
+
+# Offline retrieval evaluator and deterministic synthetic corpus checks.
+brain-check:
+	$(PYTHON) -I -B -m unittest discover -s Evals/brain
 
 # Writes docs/benchmarks/results.json from a complete default run: make bench-publish RUN=<run> [LATENCY=<file>]
 # [WER_ONLY=1] (D8).
@@ -363,6 +412,7 @@ lint:
 	$(PYTHON) -I -S Scripts/design-contrast/check.py > /dev/null || status=1; \
 	Scripts/lint-guards.sh || status=1; \
 	$(PYTHON) -I Scripts/release_storage_lint.py || status=1; \
+	$(PYTHON) -I -B Evals/brain/workflow_guard.py || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	$(PYTHON) -I -B Scripts/release_rehearsal.py notices-lint || status=1; \
 	exit $$status
@@ -424,6 +474,45 @@ dev-signing:
 
 dev-signing-remove:
 	Scripts/dev-signing.sh remove
+
+# The sandboxed edition for TestFlight and the Mac App Store (add-macos-testflight). HALO_APP_STORE is set here so it
+# reaches the packages too. Signing uses the installed Apple Development identity and no profile; nothing here contacts
+# Apple, registers an identifier or uploads. STORE_TEAM also prefixes the app group; it defaults to that identity's team.
+STORE_TEAM ?= $(shell security find-certificate -c 'Apple Development' -p 2>/dev/null | openssl x509 -noout -subject -nameopt multiline 2>/dev/null | sed -n 's/.*organizationalUnitName *= //p')
+STORE_APP := $(DERIVED)/Build/Products/AppStoreDebug/Halo.app
+STORE_ARCHIVE := build/store/Halo.xcarchive
+STORE_FLAGS = -project Halo.xcodeproj -scheme HaloAppStore -destination 'platform=macOS,arch=arm64' \
+	-derivedDataPath "$(DERIVED)" $(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_APP_STORE' \
+	ARCHS=arm64 DEVELOPMENT_TEAM=$(STORE_TEAM)
+store-build:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py store-build AppStoreDebug "$(DERIVED)" $(STORE_FLAGS) \
+		-configuration AppStoreDebug
+
+# The store edition's package tests, compiled with its condition into their own build folder.
+STORE_TEST = swift test -Xswiftc -DHALO_APP_STORE --scratch-path build/store-tests
+test-store:
+	$(STORE_TEST)/core --package-path Packages/HaloCore --filter ModelStoreLocationTests
+	$(STORE_TEST)/data --package-path Packages/HaloData --filter StoreEdition
+	$(STORE_TEST)/platform --package-path Packages/HaloPlatform --filter StoreEdition
+	$(STORE_TEST)/ui --package-path Packages/HaloUI --filter StoreEdition
+
+# The store edition's windows into build/store-snapshots, with ONLY as in `make snapshots`. Run `make store-build` first.
+store-snapshots:
+	Scripts/store-snapshots.sh "$(STORE_APP)" '$(ONLY)'
+
+# Import and export on a granted folder, inside the real sandbox. Run `make store-build` first; needs a GUI session.
+store-probe:
+	Scripts/store-probe.sh "$(STORE_APP)"
+
+# STORE_CHECK_APP names another copy, for example the app inside the archive.
+STORE_CHECK_APP ?= $(STORE_APP)
+store-check:
+	Scripts/store-check.sh "$(STORE_CHECK_APP)"
+
+store-archive:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py store-archive AppStore "$(DERIVED)" $(STORE_FLAGS) \
+		-configuration AppStore -archivePath "$(STORE_ARCHIVE)"
+	Scripts/store-check.sh "$(STORE_ARCHIVE)/Products/Applications/Halo.app"
 
 # Lead only: a Release build, its smoke checks (ad hoc, before signing), then Developer ID signing, notarization and
 # stapling of the app and a DMG under build/release-local/. Publishes nothing; the only upload is Apple's notary

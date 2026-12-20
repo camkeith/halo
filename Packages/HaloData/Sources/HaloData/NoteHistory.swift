@@ -48,8 +48,42 @@ enum NoteHistory {
     /// `pin_until` of a named version: thinning never drops it; purge and Remove from History still do.
     static let namePin = "9999-12-31T23:59:59Z"
 
+    /// A non-empty creation's empty Undo base was never a visible version.
+    static let visibleVersionSQL = """
+        NOT (
+          NOT EXISTS (
+            SELECT 1 FROM change_field
+            WHERE field_name = 'body' AND after_version_id = note_version.id
+          )
+          AND EXISTS (
+            SELECT 1 FROM change_field
+            JOIN change_set ON change_set.id = change_field.change_set_id
+            WHERE change_field.field_name = 'body' AND change_field.before_version_id = note_version.id
+              AND change_set.message_key = 'created-note'
+          )
+        )
+        """
+
+    /// The direct body change can prove the end even if its successor's version was thinned.
+    /// A later surviving version cannot prove what was in effect in between.
+    static func directSuccessor(_ db: Database, noteID: String, versionID: String, createdAt: String) throws -> String?
+    {
+        let successors = try String.fetchAll(
+            db.cachedStatement(
+                sql: """
+                    SELECT c.created_at FROM change_field f JOIN change_set c ON c.id = f.change_set_id
+                    WHERE f.object_kind = 'note' AND f.object_id = ? AND f.field_name = 'body'
+                      AND f.before_version_id = ? AND f.after_version_id IS NOT NULL
+                      AND f.after_version_id <> f.before_version_id
+                    LIMIT 2
+                    """), arguments: [noteID, versionID])
+        guard successors.count == 1, let end = successors.first, createdAt < end,
+            StoreTime.date(from: end) != nil
+        else { return nil }
+        return end
+    }
+
     static func versions(_ db: Database, noteID: String) throws -> [NoteVersionRow] {
-        // The empty base of a non-empty create is an undo base only: no change set produced it.
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -59,19 +93,7 @@ enum NoteHistory {
                    WHERE change_field.field_name = 'body' AND change_field.after_version_id = note_version.id
                    ORDER BY change_set.seq LIMIT 1) AS set_id
                 FROM note_version
-                WHERE note_version.note_id = ?1
-                  AND NOT (
-                    NOT EXISTS (
-                      SELECT 1 FROM change_field
-                      WHERE field_name = 'body' AND after_version_id = note_version.id
-                    )
-                    AND EXISTS (
-                      SELECT 1 FROM change_field
-                      JOIN change_set ON change_set.id = change_field.change_set_id
-                      WHERE change_field.field_name = 'body' AND change_field.before_version_id = note_version.id
-                        AND change_set.message_key = 'created-note'
-                    )
-                  )
+                WHERE note_version.note_id = ?1 AND \(visibleVersionSQL)
                 ORDER BY note_version.created_at DESC, note_version.id DESC
                 """,
             arguments: [noteID])
@@ -209,10 +231,10 @@ extension LocalStore {
                 id: id, expectedVersionID: state.current, title: state.title, body: state.body,
                 runs: state.runs)
             let input = self.noteIndexer?.index(title: state.title ?? "", body: state.body)
-            return try await self.write { db in
+            return try await self.writeNote { db in
                 let fields = try ChangeJournal.applyEdits(
                     db, [edit], author: .owner, createdAt: stamp, indexedAt: input == nil ? nil : stamp,
-                    exactRuns: true)
+                    restoringVersionID: versionID)
                 if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
                 return try ChangeJournal.record(
                     db, subject: .note(id: id), author: .owner, turnID: nil, messageKey: "restored-version",
@@ -230,7 +252,7 @@ extension LocalStore {
     {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
+            try await self.writeNote { db in
                 let target: String?
                 if let versionID {
                     target = versionID

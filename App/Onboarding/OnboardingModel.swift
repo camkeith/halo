@@ -53,6 +53,11 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
 
     /// Runs when the user presses Open Halo on Complete, after `onboarding.completed` is stored.
     @ObservationIgnored var onComplete: () -> Void = {}
+    /// Complete's "Open Halo at login" checkbox; it starts as macOS reports the login item, so off on a first setup.
+    private var openAtLogin: Bool
+    @ObservationIgnored private let openedAtLoginBefore: Bool
+    /// The checkbox's answer when the user changed it, nil otherwise (add-startup-setting D2).
+    var openAtLoginChoice: Bool? { openAtLogin == openedAtLoginBefore ? nil : openAtLogin }
     /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D9, D12).
     @ObservationIgnored var onShowKeyboardShortcuts: () -> Void = {}
     /// A recorder on the Shortcuts step saved a chord, so the App's other shortcut surfaces refresh (D12).
@@ -150,9 +155,12 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         meterInterval: Duration = .milliseconds(33),
         statusInterval: Duration = .seconds(1),
         memoryBytes: UInt64? = HardwareMemory.bytes,
-        choice: DownloadChoice? = nil
+        choice: DownloadChoice? = nil,
+        openAtLogin: Bool = false
     ) {
         self.progress = progress
+        self.openAtLogin = openAtLogin
+        openedAtLoginBefore = openAtLogin
         self.monitor = monitor
         self.effects = effects
         self.guide = guide
@@ -238,11 +246,11 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             microphone: dictation.settings.microphone, microphoneName: dictation.settings.microphoneName,
             ledger: ledger, routedAround: routedAround, modelDownloadsOffline: installs.isOffline,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true,
-            sheet: sheet, shortcuts: step == .shortcuts ? shortcutsInputs : nil)
+            sheet: sheet, shortcuts: step == .shortcuts ? shortcutsInputs : nil, openAtLogin: openAtLogin)
     }
 
-    /// The Globe key does something other than Do Nothing.
-    private var globeActs: Bool { monitor.report.globe != .doNothing }
+    /// The Globe key is known to do something other than Do Nothing.
+    private var globeActs: Bool { monitor.report.globe.acts }
 
     /// The key the steps name. VoiceOver reserves Control and Option, including the Fn fallback, so a working
     /// stored key is named instead. A stored Control and Option key stays, and the steps say it is reserved
@@ -399,6 +407,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
                 pollSpeechStatus()
             },
             setMicrophone: { [weak self] uid in self?.setMicrophone(uid) },
+            setOpenAtLogin: { [weak self] in self?.openAtLogin = $0 },
             openTerms: { [weak self] in self?.effects.openLegal("terms") },
             openPrivacy: { [weak self] in self?.effects.openLegal("privacy") },
             // The plate's live mark reads the step's capture each frame; Try it records from it too
@@ -962,15 +971,16 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
 
     // MARK: Shortcuts step (add-onboarding-shortcuts D3 to D8, D20)
 
-    /// On a first run, before Try it uses a key: Control and Option when the Globe key acts or no keyboard with Fn
-    /// is attached, Fn otherwise. Never replaces a stored key (D20).
+    /// On a first run, before Try it uses a key: Control and Option when the Globe key acts, or may because it is
+    /// not read, or no keyboard with Fn is attached, Fn otherwise. Never replaces a stored key (D20).
     private func storeStartingKey() {
         let settings = dictation.settings
         guard !settings.hasStoredKey else { return }
         let hasFnKeyboard = dictation.hasFnKeyboard()
-        let key = DictationKey.starting(globeActs: globeActs, hasFnKeyboard: hasFnKeyboard)
+        let globeMayAct = monitor.report.globe != .doNothing
+        let key = DictationKey.starting(globeActs: globeMayAct, hasFnKeyboard: hasFnKeyboard)
         settings.key = key
-        let reason = globeActs ? "globe" : hasFnKeyboard == false ? "noFnKeyboard" : "default"
+        let reason = globeMayAct ? "globe" : hasFnKeyboard == false ? "noFnKeyboard" : "default"
         HaloLog.app.notice(
             "onboarding starting key=\(key.rawValue, privacy: .public) reason=\(reason, privacy: .public)")
     }

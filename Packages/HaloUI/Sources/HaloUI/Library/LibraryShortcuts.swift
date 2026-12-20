@@ -95,6 +95,8 @@ public enum LibraryShortcuts {
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
     public static let deleteChatImmediately = KeyChord(KeyChord.deleteKey, [.option, .command])
+    /// Delete Immediately for a dictation or note (add-trash-everywhere D5). The same chord as a chat's.
+    public static let deleteImmediately = deleteChatImmediately
     public static let copy = KeyChord("c", .command)
     public static let settings = KeyChord(",", .command)
     /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12).
@@ -212,7 +214,7 @@ public enum LibraryShortcuts {
         let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
         add(askAboutThis, "Ask About This", askOwner, ask)
         add(newAskChat, "New Chat", askOwner, ask)
-        add(deleteChatImmediately, "Delete Immediately", askOwner, ask)
+        add(deleteImmediately, "Delete Immediately", owner, registry.showsMoveToTrash ? .bound : .reserved)
         add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
         add(attachAskFiles, "Attach Files", askOwner, ask)
         add(stopAskReply, "Stop Reply", askOwner, ask)
@@ -288,7 +290,7 @@ public enum LibraryShortcuts {
         add(KeyChord("1", .control), "Notes Tab", "add-meeting-notes", .reserved)
         add(KeyChord("2", .control), "Summary Tab", "add-meeting-notes", .reserved)
         add(KeyChord("3", .control), "Transcript Tab", "add-meeting-notes", .reserved)
-        add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Regenerate Summary", "add-meeting-notes", .reserved)
+        add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Summarize Again", "add-meeting-notes", .bound, .view)
 
         // Keys handled inside views, never menu items.
         add(KeyChord(KeyChord.upArrow, []), "Previous Row", owner, .bound, .view)

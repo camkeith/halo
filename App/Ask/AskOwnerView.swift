@@ -115,9 +115,9 @@ struct AskOwnerView: View {
                                             await session.attachEditFiles(editID, in: window)
                                         }
                                     },
-                                    showCitation: { record, source, anchor, isReplyCurrent in
+                                    showCitation: { record, source, replyID, anchor, isReplyCurrent in
                                         showCitation(
-                                            record, source: source, anchor: anchor, chat: id,
+                                            record, source: source, replyID: replyID, anchor: anchor, chat: id,
                                             isReplyCurrent: isReplyCurrent)
                                     }) + queuedRows(in: id, transcript: transcript, appearance: appearance)
                             } ?? [],
@@ -303,7 +303,7 @@ struct AskOwnerView: View {
     }
 
     private func showCitation(
-        _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String,
+        _ record: AskSourceRecord, source: AskSourceInput, replyID: String?, anchor: NSView, chat: String,
         isReplyCurrent: @escaping @MainActor () -> Bool
     ) {
         guard chatID == chat else { return }
@@ -315,11 +315,16 @@ struct AskOwnerView: View {
         }
         let router =
             citationRouter
-            ?? AskCitationRouter(session: session, dictations: dictations) { [weak library] id in
-                library?.showDictations(selecting: id)
-            }
+            ?? AskCitationRouter(
+                session: session, dictations: dictations,
+                openIndexed: { [weak library] kind, replyID, number in
+                    library?.openIndexedCitation(kind: kind, replyID: replyID, number: number)
+                },
+                openDictation: { [weak library] id in
+                    library?.showDictations(selecting: id)
+                })
         citationRouter = router
-        router.show(record, source: source, anchor: anchor, isCurrent: isCurrent)
+        router.show(record, source: source, replyID: replyID, anchor: anchor, isCurrent: isCurrent)
     }
 
     private func closePreviews() {
@@ -438,7 +443,7 @@ struct AskSessionComposer: View {
     var body: some View {
         let scope = session.scope
         let modelID = session.modelID
-        let model = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "Search only"
+        let model = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "Search only"
         let stoppableVersion = session.stoppableVersion(in: chatID)
         let showsFiles = chatID == nil || showsThreadDraft
         let notice = composerNotice()
@@ -460,7 +465,9 @@ struct AskSessionComposer: View {
                 lookIn: AskViewInputs.lookIn(scope),
                 model: .init(
                     label: model, family: model, tooltip: model,
-                    items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
+                    items: session.qualifiedModels.map {
+                        .init(id: $0.id, title: $0.displayName, checked: $0.id == modelID)
+                    }),
                 sendSlot: stoppableVersion == nil ? .send : .stop,
                 canSend: activeDictation == nil && pasteEditor == nil
                     && (chatID == nil ? session.canSend : canSendInThread),

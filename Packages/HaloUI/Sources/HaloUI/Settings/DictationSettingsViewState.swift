@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// What the Settings window's Dictation pane shows (add-dictation design.md D11, D14), as values with every string
 /// the pane reads. The App's pure builder makes it from the stored settings, the health report, the key listener,
@@ -60,7 +61,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .pauseDictation: "Pause or resume"
             case .pasteLastTranscript: "Paste last transcript"
             case .copyLastTranscript: "Copy last transcript"
-            case .teachHalo: "Teach Halo the selected word"
+            case .teachHalo: HaloEdition.isAppStore ? "Teach Halo the copied word" : "Teach Halo the selected word"
             case .showHaloControls: "Show Halo controls"
             case .hideWhilePresenting: "Hide while presenting"
             case .undoAIEdit: "Undo AI edit"
@@ -72,7 +73,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         public var footnote: String? {
             switch self {
             case .pauseDictation: "Works while a hands-free dictation runs."
-            case .teachHalo: "Adds the word you selected in any app to your dictionary."
+            case .teachHalo:
+                HaloEdition.isAppStore
+                    ? "Adds the word you copied to your dictionary."
+                    : "Adds the word you selected in any app to your dictionary."
             case .showHaloControls: "Opens Paste, Copy and more at the notch. Arrow keys move, Return chooses."
             case .hideWhilePresenting: "Hides the notch and the floating bar until you press it again."
             case .undoAIEdit: "Paste and Copy then use your last dictation as spoken. Press it again to redo."
@@ -134,7 +138,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
         public var title: String {
             switch self {
-            case .openInputMonitoring, .openMicrophone, .openTyping: "Open System Settings"
+            case .openInputMonitoring: "Open Input Monitoring Settings"
+            case .openMicrophone: "Open Microphone Settings"
+            // macOS names this pane differently by version.
+            case .openTyping: "Open System Settings"
             case .showDiagnostics: "Diagnostics…"
             case .allowMicrophone: "Allow Microphone"
             }
@@ -386,10 +393,12 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             rows.append(
                 StatusRow(
                     id: "typing", status: .attention,
-                    text: "Typing into apps is off, so Halo copies your words instead.",
+                    text: HaloEdition.isAppStore
+                        ? "Pasting is off, so Halo copies your words and you press ⌘V."
+                        : "Typing into apps is off, so Halo copies your words instead.",
                     action: .openTyping))
         }
-        if clipboardPolicySkip {
+        if clipboardPolicySkip, !HaloEdition.isAppStore {
             rows.append(
                 StatusRow(
                     id: "clipboard", status: .info,
@@ -404,7 +413,9 @@ public struct DictationSettingsViewState: Sendable, Equatable {
                 StatusRow(
                     id: "secureInput", status: .attention,
                     text: "\(secureInputApp ?? "An app") has secure input on. \(holding)"
-                        + "Halo won't type into password fields."))
+                        + (HaloEdition.isAppStore
+                            ? "Halo copies your words and doesn't paste until it's off."
+                            : "Halo won't type into password fields.")))
         }
         return rows + cleanup.statusRows
     }
@@ -528,8 +539,11 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let learningTitle = "Learning"
     public static let learnTitle = "Learn from my corrections"
     public static let learnFootnote =
-        "Halo learns when you correct a dictation in Dictations, when you use Teach Halo, and when you dictate into "
-        + "the same field again after fixing a word. It never watches you type."
+        HaloEdition.isAppStore
+        ? "Halo learns when you correct a dictation in Dictations and when you use Teach Halo. It never watches you "
+            + "type."
+        : "Halo learns when you correct a dictation in Dictations, when you use Teach Halo, and when you dictate into "
+            + "the same field again after fixing a word. It never watches you type."
     public static let screenNamesTitle = "Use names on screen"
     public static let screenNamesFootnote =
         "When you start dictating, Halo reads the window title, the text around your cursor and, in Mail, Messages, "

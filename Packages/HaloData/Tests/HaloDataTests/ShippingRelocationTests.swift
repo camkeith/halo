@@ -72,8 +72,7 @@ import Testing
 
         try await store.unlock(secret: secret)
         #expect(!FileManager.default.fileExists(atPath: export.path))
-        #expect(await keys.calls.contains("saveDatabaseKey"))
-        #expect(await keys.calls.contains("saveAudioKey"))
+        #expect(await keys.calls.contains("installRecoveredKeys"))
         let busy = try ChildLease(root: fixture.root)
         #expect(busy.status == "busy")
         try busy.finish()
@@ -120,9 +119,9 @@ import Testing
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let keys = LeaseProbeKeys()
-        let seed = LocalStore(root: fixture.root, keys: keys, migrationTarget: "v5-personalization")
-        try await seed.open()
-        await seed.close()
+        try FileManager.default.createDirectory(
+            at: fixture.root.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try privateDirectory(fixture.root)
         #expect(!FileManager.default.fileExists(atPath: fixture.recoveryURL.path))
         let store = participatingStore(fixture, keys: keys)
         await keys.refuseRecoverySeal()
@@ -142,6 +141,7 @@ import Testing
         try afterFailedUnlock.finish()
         try await store.open()
         #expect(await store.pool != nil)
+        #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithoutPendingKey)
         await store.close()
     }
 
@@ -211,7 +211,7 @@ import Testing
     }
 
     private func waitForLeaseRelease(at root: URL) async throws -> ChildLease {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
         repeat {
             let attempt = try ChildLease(root: root)
             if attempt.status == "held" { return attempt }
@@ -283,6 +283,158 @@ import Testing
             #expect(try sourceState(fixture.root) == before)
         }
     }
+
+    @Test(arguments: ["dictation-journal.db", "dictation-journal.db-journal", "PendingDictationAudio"])
+    func refusesPendingDictationInputsAddedAfterInventory(name: String) async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let source = try relocationSource(fixture)
+            let newInput = fixture.root.appending(path: name)
+            if name == "PendingDictationAudio" {
+                try FileManager.default.createDirectory(at: newInput, withIntermediateDirectories: false)
+            } else {
+                try Data([0x41]).write(to: newInput)
+            }
+            let before = try sourceState(fixture.root)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+            }
+            #expect(!FileManager.default.fileExists(atPath: stage.path))
+            #expect(try sourceState(fixture.root) == before)
+        }
+    }
+
+    #if DEBUG
+        @Test func relocatesDrainedJournalAndReplaysCanonicalAudio() async throws {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.openJournalFixture()
+            let session = UUID()
+            let id = LocalStore.key(session)
+            let samples = sineSamples(32_000)
+            try await beginJournal(store, id: session)
+            try await appendInChunks(store, id: session, samples: samples)
+            try await store.finishDictationJournal(id: session, text: textFields("drained kestrel"))
+            try await store.setDictationOutcome(id: session, .inserted)
+            try #require(try await store.publishDictation(id: id))
+            let recording = try #require(try await store.dictation(id: id)?.recordingID)
+            let key = try #require(await fixture.keys.databaseKey())
+            await store.close()
+            let before = try sourceState(fixture.root)
+            let destination = fixture.support.appending(path: "relocation-destination")
+            let workspace = destination.appending(path: "relocation-workspace")
+            try privateDirectory(destination)
+            try privateDirectory(workspace)
+            let source = try relocationSource(fixture)
+            try #require(source.hasDictationJournal)
+            let staged = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+            try ShippingStagingWorkspace.withRecognizedReady(from: source, in: workspace, key: key) { db in
+                #expect(db == staged)
+                let names = try FileManager.default.contentsOfDirectory(atPath: db.deletingLastPathComponent().path)
+                #expect(!names.contains(DictationJournalDatabase.filename))
+                #expect(!names.contains("PendingDictationAudio"))
+            }
+            let placed = try await ShippingStagingWorkspace.placeVerified(
+                from: source, in: destination, keys: fixture.keys)
+            let relocated = LocalStore(root: placed.deletingLastPathComponent(), keys: fixture.keys)
+            for _ in 0..<2 {
+                try await relocated.open()
+                #expect(try await relocated.dictation(id: id)?.recordingID == recording)
+                #expect(try await relocated.search(.dictation, query: "kestrel") == [id])
+                #expect(try await relocated.readSamples(recordingID: recording) == samples)
+                await relocated.close()
+            }
+            #expect(try sourceState(fixture.root) == before)
+        }
+
+        enum JournalFault: CaseIterable, Sendable {
+            case textOnly, receiptOnly, wrongKey, plaintext, future, changedSchema, rollback, wal, permissions
+        }
+
+        @Test(arguments: JournalFault.allCases)
+        func refusesUnprovenJournalWithoutChangingSource(fault: JournalFault) async throws {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.openJournalFixture()
+            let key = try #require(await fixture.keys.databaseKey())
+            let side = try #require(await store.dictationJournalDatabase)
+            if fault == .textOnly {
+                let id = UUID()
+                try await beginJournal(store, id: id)
+                try await store.finishDictationJournal(id: id, text: textFields("pending without audio"))
+                try await store.setDictationOutcome(id: id, .inserted)
+            } else if fault == .receiptOnly {
+                try await store.withWrite { db in
+                    try db.execute(sql: "INSERT INTO dictation_publication VALUES ('receipt', 'recording')")
+                }
+            } else if fault == .future {
+                try await side.write { try $0.execute(sql: "PRAGMA user_version = 99") }
+            } else if fault == .changedSchema {
+                try await side.write { try $0.execute(sql: "CREATE TABLE extra (text TEXT)") }
+            }
+            await store.close()
+            let file = fixture.root.appending(path: DictationJournalDatabase.filename)
+            let manager = FileManager.default
+            switch fault {
+            case .wrongKey:
+                try manager.removeItem(at: file)
+                try DictationJournalDatabase(root: fixture.root, databaseKey: Data(repeating: 7, count: 32)).close()
+            case .plaintext: try Data("SQLite format 3\0".utf8).write(to: file)
+            case .rollback, .wal:
+                let suffix = fault == .rollback ? "-journal" : "-wal"
+                try Data([1]).write(to: URL(filePath: file.path + suffix))
+            case .permissions: try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+            default: break
+            }
+            let before = try sourceState(fixture.root)
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            #expect(throws: (any Error).self) {
+                try ShippingStagingWorkspace.stage(from: relocationSource(fixture), in: workspace, key: key)
+            }
+            #expect(try manager.contentsOfDirectory(atPath: workspace.path).isEmpty)
+            #expect(try sourceState(fixture.root) == before)
+        }
+
+        enum JournalChange: CaseIterable, Sendable { case replacement, addition, folder, sidecar }
+
+        @Test(arguments: JournalChange.allCases)
+        func refusesJournalChangesAfterProof(change: JournalChange) async throws {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.openJournalFixture()
+            let key = try #require(await fixture.keys.databaseKey())
+            await store.close()
+            let source = try relocationSource(fixture)
+            let manager = FileManager.default
+            let file = fixture.root.appending(path: DictationJournalDatabase.filename)
+            let folder = fixture.root.appending(path: "PendingDictationAudio")
+            let stage = fixture.support.appending(path: "relocation-stage")
+            var copied = false
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                    copied = true
+                    switch change {
+                    case .replacement:
+                        let saved = fixture.support.appending(path: "saved")
+                        try manager.moveItem(at: file, to: saved)
+                        try manager.copyItem(at: saved, to: file)
+                    case .addition:
+                        try Data([1]).write(to: folder.appending(path: "\(LocalStore.newID()).haloaudio"))
+                    case .folder:
+                        try manager.moveItem(at: folder, to: fixture.support.appending(path: "saved"))
+                        try privateDirectory(folder)
+                    case .sidecar:
+                        try Data([1]).write(to: URL(filePath: file.path + "-journal"))
+                    }
+                }
+            }
+            #expect(copied)
+            #expect(!manager.fileExists(atPath: stage.path))
+        }
+    #endif
 
     @Test func stagesCompletedAndInterruptedAudioAndRecoversTheStagedCopy() async throws {
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
@@ -893,7 +1045,8 @@ import Testing
                 #expect(throws: ShippingKeyPairAuthority.Failure.busy) {
                     try owner.replace {
                         candidateReady.yield(())
-                        try #require(allowCommit.wait(timeout: .now() + 20) == .success)
+                        try #require(
+                            allowCommit.wait(timeout: .now() + waitLimit(.seconds(20)) / .seconds(1)) == .success)
                         return other
                     }
                 }
@@ -919,7 +1072,8 @@ import Testing
                         guard [.willPublish, .published, .syncParent, .syncDevice].contains(step) else { return }
                         if step == .willPublish {
                             allowCommit.signal()
-                            try #require(attempted.wait(timeout: .now() + 20) == .success)
+                            try #require(
+                                attempted.wait(timeout: .now() + waitLimit(.seconds(20)) / .seconds(1)) == .success)
                         }
                         #expect(throws: ShippingKeyPairAuthority.Failure.busy) { try owner.replace { other } }
                         attempts.append(step)
@@ -957,6 +1111,7 @@ import Testing
             let receipt = destination.appending(path: ShippingActivationReceipt.name)
             let receiptBytes = try Data(contentsOf: receipt)
             let recovery = library.appending(path: "recovery.bin")
+            let envelope = try Data(contentsOf: recovery)
             try FileManager.default.removeItem(at: recovery)
             var barriers: [ShippingStagingWorkspace.ActivationStep] = []
             let store = try await ShippingStagingWorkspace.openCommittedStore(
@@ -974,6 +1129,12 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: recovery.path))
             #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: library) }
             _ = try ShippingLibraryLease.open(at: destination)
+            await #expect(throws: StoreError.recoveryRequired) {
+                try await store.insertNote(title: "Unconfirmed", body: "fixture", createdAt: Date())
+            }
+            try envelope.write(to: recovery, options: .atomic)
+            let secret = try #require(await keys.recoverySecret())
+            try await store.confirmVaultRecovery(key: RecoverySecret.text(from: secret))
             let note = try await store.insertNote(title: "Admitted writer", body: "fixture", createdAt: Date())
             await store.close()
             _ = try ShippingLibraryLease.open(at: library)
@@ -1457,6 +1618,40 @@ import Testing
             FileManager.default.fileExists(atPath: destination.appending(path: "storage-layout-v1").path) == activated)
     }
 
+    @Test(arguments: [false, true])
+    func relocateAConfirmedLibraryWithNoAudio(stalePending: Bool) async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let database = try #require(await fixture.keys.databaseKey())
+        let audio = try #require(await fixture.keys.audioKey())
+        let secret = try #require(await fixture.keys.recoverySecret())
+        let envelope = try Data(contentsOf: fixture.recoveryURL)
+        try await store.durableWrite { db in
+            try VaultRecoveryConfirmation.record(in: db, envelope: envelope, audioKey: audio)
+            #expect(try VaultRecoveryConfirmation.verifies(in: db, envelope: envelope, audioKey: audio))
+            #expect(try !VaultRecoveryConfirmation.verifies(in: db, envelope: Data(), audioKey: audio))
+        }
+        await store.close()
+        await fixture.keys.retireRecoverySecret(matching: secret)
+        if stalePending { await fixture.keys.saveRecoverySecret(Data(repeating: 0, count: 16)) }
+
+        let destination = fixture.support.appending(path: "relocation-destination")
+        let workspace = destination.appending(path: "relocation-workspace")
+        try privateDirectory(destination)
+        try privateDirectory(workspace)
+        let source = try relocationSource(fixture)
+        _ = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: database)
+        await fixture.keys.saveAudioKey(Data(repeating: 0, count: 32))
+        await #expect(throws: stalePending ? StoreError.wrongRecoverySecret : .wrongKey) {
+            try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: fixture.keys)
+        }
+        await fixture.keys.saveAudioKey(audio)
+        let placed = try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: fixture.keys)
+        #expect(FileManager.default.fileExists(atPath: placed.path))
+    }
+
     @Test func precommitPlacementRejectsWrongKeysAndConflictingNames() async throws {
         try await withPrecommitFixture { fixture, source, destination, keys, _ in
             let manager = FileManager.default
@@ -1769,7 +1964,8 @@ import Testing
 
     /// Waits up to 2 s until `url`'s backup exclusion attribute is `excluded`.
     private func awaitBackupExclusion(_ url: URL, excluded: Bool) throws {
-        for _ in 0..<200 {
+        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        while ContinuousClock.now < deadline {
             if (try? ShippingDatabaseSnapshot.verifyBackupExclusion(url, expected: excluded)) != nil { return }
             usleep(10_000)
         }
@@ -2485,10 +2681,20 @@ private actor LeaseProbeKeys: KeyStore {
         await memory.saveAudioKey(data)
     }
 
+    func installRecoveredKeys(database: Data, audio: Data) async throws {
+        calls.append("installRecoveredKeys")
+        try await memory.installRecoveredKeys(database: database, audio: audio)
+    }
+
     func saveRecoverySecret(_ data: Data) async throws {
         calls.append("saveRecoverySecret")
         if refuseSeal { throw POSIXError(.EWOULDBLOCK) }
         await memory.saveRecoverySecret(data)
+    }
+
+    func retireRecoverySecret(matching secret: Data) async {
+        calls.append("retireRecoverySecret")
+        await memory.retireRecoverySecret(matching: secret)
     }
 
     func removeDatabaseKey() async {
