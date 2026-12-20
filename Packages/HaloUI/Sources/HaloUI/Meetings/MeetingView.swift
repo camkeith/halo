@@ -519,6 +519,7 @@ private struct MeetingRowView: View {
     let menuItems: @MainActor () -> [NSMenuItem]
     let remember: (() -> Void)?
     @State private var isHovered = false
+    @FocusState private var isButtonFocused: Bool
 
     private static let speakerStyle = TypeStyle(
         face: .sfPro, size: 11, lineHeight: 14, weight: .semibold, wght: nil, wdth: nil, tracking: nil, textStyle: nil)
@@ -607,9 +608,8 @@ private struct MeetingRowView: View {
                     Button("Remember…", systemImage: "bookmark", action: remember)
                         .labelStyle(.iconOnly).buttonStyle(.plain)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
-                        // Not a Tab stop on the way to the player; the keys reach it through the menus and VoiceOver.
-                        .help("Remember…").focusable(false)
-                        .opacity(isHovered ? 1 : 0)
+                        .help("Remember…").focused($isButtonFocused)
+                        .opacity(isHovered || isButtonFocused ? 1 : 0)
                 }
             }
     }

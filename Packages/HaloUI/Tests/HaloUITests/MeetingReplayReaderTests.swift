@@ -538,9 +538,32 @@ import Testing
         #expect(toggles == 1)
     }
 
-    /// VoiceOver still reads a line as one element, with Play from Here, and not the text view inside it. The tree walk
-    /// sets AppKit's process-wide flags for an assistive client, as `PlateAccessibilityTests` does, and puts them back.
-    @Test func voiceOverReadsALineOnceAndCanPlayFromIt() throws {
+    /// Memory's bookmark beside each line stays a Tab stop, with the audio ready or not: without VoiceOver it is the only
+    /// key to Remember… on a line. SwiftUI keeps one key view proxy for each control the focus can reach and moves the
+    /// focus there with Keyboard navigation on; a window off screen takes no Tab, so this counts the proxies.
+    @Test(arguments: [false, true])
+    func theBookmarkBesideALineCanTakeTheFocus(_ replays: Bool) {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let segments = Self.segments(["One", "Two", "Three"])
+        func stops(remembers: Bool) -> Int {
+            var actions = MeetingViewActions()
+            if remembers { actions.remember = { _, _ in } }
+            let (window, host) = Self.host(
+                MeetingView(
+                    state: Self.state(segments), actions: actions, replay: replays ? Self.reader(segments) : nil))
+            defer { window.close() }
+            return all(host).count { String(describing: type(of: $0)) == "KeyViewProxy" }
+        }
+        let without = stops(remembers: false)
+        #expect(without > 0)
+        #expect(stops(remembers: true) == without + segments.count)
+    }
+
+    /// VoiceOver still reads a line as one element, with Play from Here, and not the text view inside it; with memory, the
+    /// line also has Remember…. The tree walk sets AppKit's process-wide flags for an assistive client, as
+    /// `PlateAccessibilityTests` does, and puts them back.
+    @Test(arguments: [false, true])
+    func voiceOverReadsALineOnceAndCanPlayFromIt(_ remembers: Bool) throws {
         func value(_ element: NSObject, _ name: String) -> Any? {
             let selector = NSSelectorFromString(name)
             return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
@@ -553,8 +576,11 @@ import Testing
         let reader = Self.reader(segments)
         var played: [String] = []
         reader.play = { id, location, plays in if plays, location == nil { played.append(id) } }
+        var remembered: [String] = []
+        var meetingActions = MeetingViewActions()
+        if remembers { meetingActions.remember = { id, _ in remembered.append(id) } }
         let (window, host) = Self.host(
-            MeetingView(state: Self.state(segments), actions: MeetingViewActions(), replay: reader))
+            MeetingView(state: Self.state(segments), actions: meetingActions, replay: reader))
         defer { window.close() }
         let app = NSApplication.shared
         app.setValue(true, forKey: "accessibilityEnabled")
@@ -569,13 +595,18 @@ import Testing
         let line = try #require(
             elements.first { value($0, "accessibilityLabel") as? String == "Others, 0:00, Good morning" })
         let actions = value(line, "accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []
-        let play = try #require(actions.first { $0.name == "Play from Here" })
-        if let handler = play.handler {
-            _ = handler()
-        } else {
-            _ = (play.target as? NSObject)?.perform(play.selector, with: play)
+        // SwiftUI lists them in its own order.
+        #expect(Set(actions.map(\.name)) == Set(["Play from Here"] + (remembers ? ["Remember…"] : [])))
+        #expect(actions.count == (remembers ? 2 : 1))
+        for action in actions {
+            if let handler = action.handler {
+                _ = handler()
+            } else {
+                _ = (action.target as? NSObject)?.perform(action.selector, with: action)
+            }
         }
         #expect(played == ["s0"])
+        #expect(remembered == (remembers ? ["s0"] : []))
     }
 
     @Test func theTextsMenuHasTheLinesOwnActions() throws {
