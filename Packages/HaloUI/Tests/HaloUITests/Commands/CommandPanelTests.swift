@@ -31,6 +31,10 @@ import Testing
         #expect(state(.stopped(text), kind: .change).buttons == [.copy, .retry, .discard])
         #expect(state(.stopped(nil)).buttons == [.retry, .discard])
         #expect(state(.message(.unusable)).buttons == [.retry, .discard])
+        // A withheld result offers nothing to insert or copy, and says why.
+        #expect(state(.message(.followedNote)).buttons == [.retry, .discard])
+        #expect(!state(.message(.followedNote)).canAccept)
+        #expect(CommandPanelState.Message.followedNote.text.contains("instruction written in your note"))
         #expect(state(.message(.tooMuchText)).buttons == [.discard])
         #expect(state(.message(.noModel)).buttons == [.openSettings, .discard])
         #expect(state(.result(text)).title(.accept) == "Insert")
