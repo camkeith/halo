@@ -276,6 +276,34 @@ struct DictationControllerCommandTests {
         #expect(rig.ax.contextReads.last?.options.learn == true)
     }
 
+    /// Control arrives while the context read is under way: the late read is dropped, nothing is learned from the field
+    /// during the command, and the next dictation still reads it to learn (mutation C9).
+    @Test func aContextReadThatEndsInACommandIsDropped() async {
+        rig.ax.setContext(ContextRead(around: "Hi ", aroundCaret: 3, fieldRegion: "Hi ask Kameron about the plan"))
+        await dictate("ask Kameron about the plan", session: 1)
+        // The person corrects the name before the next key-down.
+        rig.ax.setContext(ContextRead(around: "Hi ", aroundCaret: 3, fieldRegion: "Hi ask Cameron about the plan"))
+        rig.ax.holdContext()
+        rig.fnDown()
+        #expect(await eventually { rig.ax.contextReadsWaiting == 1 })
+        #expect(rig.ax.contextReads.last?.options.learn == true)
+        rig.controlDown()
+        #expect(await eventually { controller.isCommand })
+        rig.ax.releaseContext()
+        rig.advance(.milliseconds(400))
+        rig.fnUp()
+        rig.controlUp()
+        #expect(await eventually { calls.events.contains(.words("make it shorter")) })
+        #expect(await rig.waitForIdle())
+        #expect(rig.learnedPairs.isEmpty)
+
+        let reads = rig.ax.contextReads.count
+        await dictate("send it", session: 3)
+        #expect(rig.ax.contextReads.count == reads + 1)
+        #expect(rig.ax.contextReads.last?.options.learn == true)
+        #expect(await eventually { rig.learnedPairs.first?.pairs == [LearnedPair(wrong: "Kameron", right: "Cameron")] })
+    }
+
     /// A dictation that was still being recognized lands before the command's words arrive.
     @Test func anEarlierDictationLandsFirst() async {
         rig.speech.setText("hello there", forSession: 1)
