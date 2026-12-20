@@ -336,7 +336,6 @@ class PackageRelease:
             if app_fingerprint(app) != original["sha256"]:
                 raise ValueError("staged app differs from the exported app")
             self.check_signed_app(app)
-            self.run(SYSPOLICY, "notary-submission", app)
             archive = work / "Halo.zip"
             self.run(DITTO, "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive)
             receipt = self.notarize(archive)

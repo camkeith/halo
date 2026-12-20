@@ -172,6 +172,65 @@ import Testing
         #expect(kept.isEmpty, "\(talk): \(kept.map(\.text))")
     }
 
+    /// What is said after a promise takes it back only when it points at it.
+    @Test(arguments: [
+        ("Great, let's hold the next call on Tuesday.", true), ("Let's wait for Jon to join.", true),
+        ("Let's hold a vote on the logo now.", true), ("Let's postpone the retro to March.", true),
+        ("Thanks. No need to call me back.", true), ("Good. Let's skip this slide.", true),
+        ("Perfect. Cancel that meeting, please.", true), ("Great, leave it on my desk when you're done.", true),
+        ("Thanks, drop it in the shared folder.", true), ("Great. The website is done too.", true),
+        ("Good. I already have the numbers for March.", true), ("Thanks. They can't meet before noon.", true),
+        ("Great. Jon took care of the catering.", true), ("Don't bother Jon with the details.", true),
+        ("Great. A call is not necessary.", true), ("Actually, no changes on my side.", true),
+        ("Good. Never mind the typo on page two.", true),
+        ("Thanks, I already put it in the calendar.", true), ("Great, that's sorted then.", true),
+        ("Great, it's off my list then.", true), ("Thanks. Never mind about the slides.", true),
+        ("Thanks. Never mind Jon, he is always late.", true), ("Good, they won't sign it before Friday anyway.", true),
+        ("Great, I already have it open here.", true), ("Good, that's handled then.", true),
+        ("Legal finished it this morning, so you can.", true), ("I did it last year and it took an hour.", true),
+        ("Don't worry about it being a day late.", true), ("She can't do it, she's on leave.", true),
+        ("No need to rush it.", true), ("We don't need it before Friday.", true),
+        ("It's not necessary to call me.", true), ("Let me know when it's done.", true),
+        ("Tell me once you've finished it.", true), ("Please make sure it's already sent by noon.", true),
+        ("Please don't skip it.", true), ("I always forget that.", true), ("Should we cancel it?", true),
+        ("Leave it unlocked, please.", true), ("Drop it when you pass by.", true),
+        ("If they cancel it, call me.", true), ("The catering is taken care of.", true),
+        ("Let's wait until everyone is here.", true), ("Great. I already have the old one.", true),
+        ("Great. The venue was already done.", true), ("Thanks, I'll leave it with you.", true),
+        ("Let's wait until Jon joins.", true), ("Let's hold the next call on Tuesday.", true),
+        ("Hold on, let's wait until January.", false), ("Let's hold that for now.", false),
+        ("Please leave it until March.", false), ("Forget about it.", false),
+        ("No need for that anymore.", false), ("It was sent last week.", false), ("Legal already has it.", false),
+        ("It's already taken care of.", false), ("Never mind, then.", false), ("We'll skip that, then.", false),
+        ("I'd say let's wait.", false), ("Let's wait, they may call.", false), ("Let's wait with that.", false),
+        ("Let's hold off.", false), ("Let's hold off on that until March.", false), ("Let's postpone it.", false),
+        ("Let's postpone that to March.", false), ("No need, they have it.", false), ("No need to send it.", false),
+        ("Skip that for now.", false), ("Let's leave it for now.", false), ("Never mind.", false),
+        ("That's already done.", false), ("Oh, Jon already sent it.", false), ("Jon took care of it.", false),
+        ("Don't bother.", false), ("Actually, no.", false), ("We don't need that anymore.", false),
+    ]) func onlyWordsThatPointBackTakeATaskBack(answer: String, stays: Bool) async throws {
+        let talk: Talk = [(.me, "I'll send the contract to Acme tomorrow."), (.others, answer)]
+        let kept = try await write(talk, action("Send the contract to Acme", owner: "Me"))
+        #expect(kept.isEmpty != stays, "\(answer)")
+    }
+
+    /// From the review: what only sounds settled is no decision.
+    @Test(arguments: [
+        (["Do we keep the studio?", "No, it's too expensive."], "We keep the studio"),
+        (["Can we keep the old logo?", "Hard to say."], "We keep the old logo"),
+        (["I suggest we keep the old logo."], "We keep the old logo"),
+        (["Maybe we keep the old logo, I don't know."], "We keep the old logo"),
+        (["If sales drop, we keep the old price."], "We keep the old price"),
+        (["If it rains, then no picnic."], "No picnic"),
+        (["We keep the keys in the drawer."], "We keep the keys in the drawer"),
+        (["So no news from the bank."], "No news from the bank"),
+        (["The printer was down, so no tickets were sold."], "No tickets were sold"),
+        (["The plan is too expensive."], "The plan is too expensive"),
+    ]) func whatOnlySoundsSettledIsNoDecision(said: [String], text: String) async throws {
+        let talk: Talk = said.enumerated().map { ($0.offset == 0 ? .others : .me, $0.element) }
+        #expect(try await write(talk, line("decision", text, Array(1...said.count))).isEmpty, "\(said)")
+    }
+
     @Test(arguments: doubtful.indices) func theReviewDecidesATaskNobodyTookOn(index: Int) async throws {
         let (talk, task, owner) = Self.doubtful[index]
         let reply = action(task, owner: owner, Array(1...talk.count))

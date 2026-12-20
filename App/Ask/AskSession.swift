@@ -314,7 +314,7 @@ import Observation
 
     var missingModelRecommendation: String? {
         guard openModels != nil, modelID == nil, languageModels?.hasNoAskModelFiles != false else { return nil }
-        return ModelRegistry.languageModels.first { $0.id == tierModelID }?.name
+        return ModelRegistry.languageModels.first { $0.id == tierModelID }?.displayName
     }
 
     func getModel() { openModels?(tierModelID) }
@@ -325,7 +325,7 @@ import Observation
 
     func chooseModel(_ id: ModelSpec.ID?) {
         guard let model = languageModels?.chooseAskModel(id) else { return }
-        notice = "Next replies use \(model.name)"
+        notice = "Next replies use \(model.displayName)"
     }
 
     var canSend: Bool {

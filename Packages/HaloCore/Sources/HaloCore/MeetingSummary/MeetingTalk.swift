@@ -46,6 +46,14 @@ struct MeetingTalk: Equatable, Sendable {
         split(text).map { MeetingTalk($0.words, isQuestion: $0.isQuestion, isPerson: isPerson) }
     }
 
+    /// Lowercased, with a comma where a clause ends and a full stop or a question mark after each sentence.
+    static func marked(_ sentences: some Sequence<(words: [Word], isQuestion: Bool)>) -> String {
+        sentences.map { sentence in
+            sentence.words.map { $0.plain + ($0.endsClause ? "," : "") }.joined(separator: " ")
+                + (sentence.isQuestion ? "?" : ".")
+        }.joined(separator: " ")
+    }
+
     static func split(_ text: String) -> [(words: [Word], isQuestion: Bool)] {
         var result: [(words: [Word], isQuestion: Bool)] = []
         var words: [Word] = []
@@ -188,7 +196,7 @@ struct MeetingTalk: Equatable, Sendable {
             return length.map { (.assignment(to: name.text), $0) }
         }
 
-        let negated = index > 0 && (plain[index - 1].hasSuffix("n't") || plain[index - 1] == "not")
+        let negated = index > 0 && (plain[index - 1].hasSuffix("n't") || ["not", "no"].contains(plain[index - 1]))
         if !negated, ["need", "needs", "has", "have", "got", "ought"].contains(first), second == "to" {
             return (.need, 2)
         }
@@ -256,7 +264,8 @@ enum MeetingAnswer: Equatable, Sendable {
         } else if !accepted,
             start.contains(
                 /^((oh|ah|well|um|hmm|honestly|actually|yeah) )*(no|nope|nah|sorry|unfortunately|already|not|never|i can't|i cannot|i won't|i don't|i couldn't|we can't|we won't|don't|it's done|that's done)\b/
-            ) || Self.withdraws(start)
+            ) || Self.withdraws(MeetingTalk.marked(sentences.prefix(2)))
+                || Self.someoneRefuses(MeetingTalk.marked(sentences.prefix(2)))
         {
             self = .refuses
         } else if start.contains(/\b(i|i'm|i've|i'd|i'll|me|my|we|we're|we've)\b/) || hedged {
@@ -266,10 +275,41 @@ enum MeetingAnswer: Equatable, Sendable {
         }
     }
 
-    /// Words that take the last thing back, whatever it was. "Let's not forget that" does not.
-    static func withdraws(_ plain: String) -> Bool {
-        plain.replacing(/(\bnot|n't) forget\b/, with: "").contains(
-            /\b(scratch that|let's (wait|hold|postpone)|never ?mind|no need|not necessary|don't (bother|worry about (it|that)|need (it|that|this))|actually,? no|let me not|(he|she|they) (refused|declined|can't|won't|couldn't|said no)|(park|leave) (it|that|this)(?! (with|to|for me))|(forget|skip|drop|cancel|scrap) (it|that|this|about it|about that)|(took|taken) care of|(is|was|it's|that's|already) (done|handled|sorted|finished|sent|off)|already (did|got|have|has)|(finished|completed|handled|did) (it|that|this))\b/
+    /// Words that take the last thing back, whatever it was. `said` keeps its punctuation, because the words count only
+    /// when they point at that thing and close their clause. "Let's wait for Jon", "cancel that meeting", "leave it on
+    /// my desk" and "that's sorted then" do not. Neither does a question or what hangs on an "if" or a "when". When in
+    /// doubt the task stays: one click removes it, and a lost one is never seen.
+    static func withdraws(_ said: String) -> Bool {
+        let said = said.replacing(/[^.?!]*\?/, with: "")
+            .replacing(
+                /\b(if|when|once|after|whether|as soon as|make sure|let me know|tell me)\b[^.,;:!?]*/, with: "when"
+            )
+            // "Until January" puts the task off. "Until Jon joins" is about the call.
+            .replacing(
+                /\blet's wait until (january|february|march|april|may|june|july|august|september|october|november|december)(?=[.,;:!]|$)/,
+                with: "let's wait"
+            )
+            .replacing(/\b(until|till)\b[^.,;:!?]*/, with: "until")
+            .replacing(/(\bnot|n't|\bnever) (forget|skip|cancel|scrap|drop|leave|park|postpone)\b/, with: "")
+            .replacing(/(\balways|\bi|\byou|'ll|\bmight|\bwould) forget\b/, with: "")
+            // "That" and "this" without a thing after them.
+            .replacing(
+                /\b(that|this)(?=[.,;:!?]|$| (for|until|then|please|anymore|yet|today|yesterday|last|to|on|entirely|completely|is|was|has)\b)/,
+                with: "it"
+            )
+            .replacing(/\b(it|that)('s| is| has been|'s been)\b/, with: "it's")
+        return said.contains(
+            /\b(scratch it|never ?mind( about)?( it)?|let's (wait|hold off)((?! until)| (with|on) it)|let's hold it|let's postpone it( to [^.,;:!?]+)?|no need( (to do|to send|for) it)?|it's( really)? not necessary|don't bother( (with|doing|sending) it)?|don't (worry about|need) it|actually,? no|let me not( do it)?|(park|leave|forget|skip|cancel|scrap|drop)( about)? it)(?=[.,;:!?]|$| (for (now|today|the moment)|until|then|please|anymore|entirely|completely)\b)/
         )
+            || said.contains(
+                /\b(it's already (done|handled|sorted|finished|sent|off|taken care of)|it was (done|handled|finished|sent)|already (did|has|have|got)( it)?|already (handled|sorted|finished|completed|sent) it|(finished|completed|handled|did|took care of) it)(?=[.,;:!?]|$| (yesterday|last (week|night|month))(?=[.,;:!?]|$))/
+            )
+            || said.contains(/^([a-z]+[.,] )?(already (off|done|handled|sorted|finished|sent)|not necessary)\b/)
+    }
+
+    /// "Omar asked Grace to check it." "She refused." Another person's no says nothing about what the speaker promised.
+    static func someoneRefuses(_ said: String) -> Bool {
+        said.contains(
+            /\b(he|she|they) (refused|declined|can't|won't|couldn't|said no)(?=[.,;:!]| (to )?do (it|that)\b)/)
     }
 }

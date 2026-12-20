@@ -152,9 +152,12 @@
 
         /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
         /// The Meetings pane at its model rows, or with `atTop` at its first rows (detection and auto-stop).
-        static func meetingsWindow(installed: Bool, atTop: Bool = false) -> NSWindow {
-            let window = SettingsFixtures.window(
-                dictation, startsAtBottom: !atTop, meetings: meetingsState(installed: installed))
+        static func meetingsWindow(
+            installed: Bool, atTop: Bool = false, summaryNote: String? = nil
+        ) -> NSWindow {
+            var state = meetingsState(installed: installed)
+            state.summaryNote = summaryNote
+            let window = SettingsFixtures.window(dictation, startsAtBottom: !atTop, meetings: state)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
             return window
         }

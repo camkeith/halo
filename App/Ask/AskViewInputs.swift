@@ -257,7 +257,7 @@ enum AskViewInputs {
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
-            let smallerName: String? = session.smallerModel(than: reply?.modelID)?.name
+            let smallerName: String? = session.smallerModel(than: reply?.modelID)?.displayName
             let result: AskReplyResult
             if live?.saveFailed == true {
                 result = .failed(
@@ -279,7 +279,7 @@ enum AskViewInputs {
             } else {
                 queueStatus = nil
             }
-            let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.name) is ready" }
+            let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.displayName) is ready" }
             let line = status ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
             let completed = blocks.completed
             let readable =
@@ -397,6 +397,8 @@ enum AskViewInputs {
             modelCheckFailure(
                 modelID: reply?.modelID,
                 recovery: canOpenModels ? .openModels : nil)
+        case .failed where details?.failure == AskLogLine.FailureReason.modelCheckRunning.rawValue:
+            stillChecking(modelID: reply?.modelID, recovery: canTryAgain ? .tryAgain : nil)
         case .failed where details?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue:
             memoryFailure(
                 modelID: reply?.modelID, refusal: details?.memoryRefusal,
@@ -407,14 +409,19 @@ enum AskViewInputs {
     }
 
     static func modelCheckFailure(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
-        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "The model"
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "The model"
         return .failed("\(name) didn't load because its file check failed.", recovery: recovery)
+    }
+
+    static func stillChecking(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "the model"
+        return .failed("Halo is still checking \(name). Try again in a moment.", recovery: recovery)
     }
 
     static func memoryFailure(
         modelID: ModelSpec.ID?, refusal: AskMemoryRefusal?, recovery: AskReplyRecovery?
     ) -> AskReplyResult {
-        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "this model"
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.displayName ?? "this model"
         var message = "Not enough free memory for \(name) right now"
         if let refusal {
             let needed = LanguageModelsViewState.gigabytes(refusal.neededBytes)

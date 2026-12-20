@@ -45,6 +45,11 @@ enum MeetingSummaryPrompt {
         You wrote no action line, but your lines say that something will be done. Now reply with the action lines only, in the same form, with "owner", "due" and "refs".
         """
 
+    /// The lines without line numbers follow, as the model wrote them.
+    static let refsOnly = """
+        These lines of yours do not say which transcript lines they come from. Reply with the same lines again and nothing else. Change no word, and give each one "refs" with the numbers of the one to three transcript lines that say it. Leave a line out when no transcript line says it.
+        """
+
     static func transcript(_ turns: [MeetingSummaryTurn], othersName: String?) -> String {
         let others = othersName.map(singleLine) ?? "Others"
         return turns.enumerated().map { index, turn in

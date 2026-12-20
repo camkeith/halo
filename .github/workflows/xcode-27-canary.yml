@@ -1,6 +1,7 @@
-# Halo supports macOS 26, and ci.yml builds on macOS 27: this builds and tests on macOS 26 with its newest Xcode
-# (support-macos-27-3). Never runs on pull requests; not a required check. The file keeps its first name because GitHub
-# starts a workflow by hand only when its file is already on the default branch.
+# Halo supports macOS 26, and ci.yml builds on macOS 27: this tests on macOS 26 what Xcode 27 built, as a release is
+# (support-macos-27-3 D8). No Xcode on the macos-26 image compiles the pinned MLX packages. Never runs on pull requests;
+# not a required check. The file keeps its first name because GitHub starts a workflow by hand only when its file is
+# already on the default branch.
 name: macOS 26
 
 on:
@@ -9,28 +10,120 @@ on:
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Check the disk image of this published release instead (for example v0.0.2)
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
-  build-test:
+  build:
+    if: ${{ !inputs.tag }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in ci.yml: 27.2 keeps this running if GitHub withdraws the 27.3 release candidate.
+      - name: Select Xcode
+        run: |
+          version="$(cat .xcode-version)"
+          if [ ! -d "/Applications/Xcode_$version.app" ]; then
+            echo "::warning::the hosted image has no Xcode $version; using 27.2"
+            version=27.2
+          fi
+          echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$version.app/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "/Applications/Xcode_$version.app/Contents/Developer"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - run: make bootstrap
+      # The smoke check takes a plain build; building the tests puts their bundle into Halo.app.
+      - run: make build
+      - run: ditto build/DerivedData/Build/Products/Debug/Halo.app build/plain/Halo.app
+      - run: make build-for-testing
+      - name: Pack the products
+        run: |
+          tar -czf products.tgz --exclude '*.o' --exclude '*.swiftmodule' build/plain build/DerivedData/Build/Products
+          ls -lh products.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: products
+          path: products.tgz
+          retention-days: 1
+          compression-level: 0
+      # Apple's Testing framework goes through the cache: anyone signed in can download a public repository's artifacts.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/testing-runtime
+          key: testing-runtime-${{ github.run_id }}
+
+  test:
+    needs: build
     runs-on: macos-26
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
+      # The tests read files of the checkout by the path they were compiled with; both images use the same one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Tools that ignore DEVELOPER_DIR (xcrun behind /usr/bin/python3) use the system default; the image's default
-      # Xcode is not installed.
+      # Tools that ignore DEVELOPER_DIR (xcrun behind /usr/bin/python3) use the system default.
       - run: sudo xcode-select -s "$DEVELOPER_DIR"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .spm
-          key: spm-${{ runner.os }}-xcode26.6-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - run: make bootstrap XCODE_VERSION=26.6
-      - run: make build
-      - run: make smoke
-      - run: make test
+          path: build/testing-runtime
+          key: testing-runtime-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: products
+      - run: tar -xzf products.tgz
+      - run: make smoke APP=build/plain/Halo.app
+      - run: make test-without-building
+      - name: Record App test results
+        shell: bash
+        run: |
+          summary=$(xcrun xcresulttool get test-results summary --path build/Test.xcresult)
+          jq '{result, passedTests, failedTests, skippedTests}' <<< "$summary"
+          jq -e '.result == "Passed" and .failedTests == 0' <<< "$summary"
+          xcrun xcresulttool get test-results tests --path build/Test.xcresult \
+            | jq -r '.. | objects | select(.nodeType? == "Test Suite") | [.name, .result] | @tsv'
+      - name: Upload the result bundle of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Test.xcresult
+          path: build/Test.xcresult
+          retention-days: 5
+          if-no-files-found: ignore
+      # Last, because it is the real app: it leaves a library and settings behind.
+      - run: Scripts/launch-check.sh build/plain/Halo.app
+        if: success() || failure()
+
+  # The finished app: signature, notarization and one start on macOS 26. A draft release is not visible to this token.
+  release:
+    if: ${{ inputs.tag }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download "$TAG" --pattern "Halo-${TAG#v}.dmg"
+      - name: Check the disk image
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          shasum -a 256 "Halo-${TAG#v}.dmg"
+          Scripts/launch-check.sh "Halo-${TAG#v}.dmg"

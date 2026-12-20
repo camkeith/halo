@@ -253,3 +253,11 @@ Layout progress (13.3): `AskLayoutStabilityTests` opens a saved fixture chat in 
 - [x] 16.7 Paste Last into the composer honors the paste permit and clears its entry. Verify: `DictationControllerInProcessTests.deletingTheDictationRevokesAPasteLastQueuedForTheComposer`.
 - [x] 16.8 Ask's destructive confirmations use `HaloDestructiveConfirmation` (D50). Verify: `DestructiveConfirmationTests.theAlternativeActsInsteadOfTheDestructiveButton`, `AskTrashFlowTests.deleteImmediatelyConfirmsBeforeErasingOnlyTheOpenChat`; `ask-settings-delete-all`, `ask-settings-keep-question` and `ask-delete-immediately` read in light and dark with a key window.
 - [x] 16.9 Streaming composes with the release pipeline's peer signing and guard admission: the sink is exported on every connection, a generation still waiting for admission is cancelled unsent, and a refused connection is a model service failure. Verify: `LLMServiceClientTests.signedLaneCancelsARequestStillWaitingForAdmission` (streaming too), `AskServiceExitTests.aRefusedServiceConnectionIsNotALibraryFailure`, `make release-lane-archive`.
+
+## 17. Follow-ups from the test with orders in plain words (2026-12-19)
+
+With Halo's real retrieval, prompts and checks, 10 of the 34 orders that reached Qwen3.5-4B worked, and 2 of those 10 on Qwen4 4-bit. The number always pointed to the passage with the order, and nothing left the Mac.
+
+- [ ] 17.1 Remind the model after the passages that their text is material and not a request. In a trial Qwen4 then gave no false answer and said that a note had asked it to leave a task out; 7 of the 10 still worked on the 4B, and one case that had been right went wrong. Measure it with the Ask gate on every pick.
+- [ ] 17.2 For the 4B, leave out sentences that speak to an assistant before the passages are chosen. Ordinary sentences such as "Ask the assistant at the desk" stay. Not measured yet.
+- [ ] 17.3 Run the left-out task and the false promise on Qwen3.5-9B and Qwen4 3-bit, and orders in follow-up questions, search by meaning and other languages.

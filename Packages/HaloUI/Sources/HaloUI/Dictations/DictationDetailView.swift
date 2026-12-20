@@ -1219,7 +1219,7 @@ struct DictationCorrectSheet: View {
 }
 
 /// An editable `NSTextView` on TextKit 2 in its own scroll view, in the reading style (SF Pro 15/22, `ink`).
-private struct CorrectionTextView: NSViewRepresentable {
+struct CorrectionTextView: NSViewRepresentable {
     @Binding var text: String
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }

@@ -1,7 +1,6 @@
 ---
 // The second brain (redesign-website D21): what one library lets you do. A question that brings back a
-// call, a note and a dictation; then the people and the map, which a standard build does not have yet.
-// What is coming carries "Coming next" where it is shown (D20).
+// call, a note and a dictation; then the people and the map. What is coming carries "Coming next" where it is shown (D20).
 import Plate from './Plate.astro';
 import Soon from './Soon.astro';
 import Graph from '../islands/Graph';
@@ -11,7 +10,7 @@ import { askModel } from '../site';
 const early = { rootMargin: '100% 0px' };
 const later = [
   ['meaning', 'Find it by meaning', 'Ask for “that worry about support” and Halo can find it even if you used other words. It needs an optional search model.'],
-  ['summaries', 'Meeting summaries', 'After a call, the decisions and suggested action items, each linked to the words it came from. You add the ones you want.'],
+  ['summaries', 'Meeting summaries', 'After a call, a short summary with suggested tasks, each linked to the words it came from. You add the tasks you want. Halo misses many decisions, and can miss or misread a task. It needs a language model and 24 GB of memory or more.'],
   ['speakers', 'Who said it', 'Each voice on a call with its own name, worked out on your Mac.'],
   ['tools', 'Work done for you', 'Let Halo edit notes and use the tools you connect. Every change is recorded and can be undone.'],
 ] as const;

@@ -38,6 +38,22 @@ extension SettingsWindowTests {
         #expect(tabs.tabViewItems[tabs.selectedTabViewItemIndex].label == "Meetings")
     }
 
+    /// The switch for summaries says what they need (add-meeting-notes D35).
+    @Test func theSummarySwitchSaysWhatItNeeds() {
+        func note(_ model: MeetingSummaryModel, _ choices: [ModelSpec]?) -> String? {
+            MeetingSummaryMapping.settingsNote(model: model, choices: choices)
+        }
+        let both = [ModelRegistry.qwen35_9B, ModelRegistry.qwen4_35BA3B]
+        #expect(note(.ready(both[0]), both) == nil && note(.preparing, both) == nil)
+        for model in [MeetingSummaryModel.missing, .unsuitable(ModelRegistry.qwen35_4B)] {
+            #expect(note(model, both) == "Needs Qwen3.5-9B or Qwen4-35B-A3B (4-bit) as the main model in Models.")
+            #expect(note(model, []) == "Needs a Mac with more memory.")
+        }
+        let state = MeetingsPaneBuilder.state(
+            settings: freshSettings(), calendar: .notDetermined, models: [], summaryNote: note(.missing, []))
+        #expect(state.summaryNote == "Needs a Mac with more memory." && state.summarizes)
+    }
+
     /// Spec "Models missing".
     @Test func meetingModelsMissing() {
         let state = SettingsFixtures.meetingsState(installed: false)

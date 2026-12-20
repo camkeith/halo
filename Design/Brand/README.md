@@ -45,7 +45,9 @@ The thick hourglass is the master for large and lockup use: the app icon's ribbo
 | `halo-mark-small.svg`, `halo-mark-small-on-light.svg` | Optical small master for 14 to 32 pt, in matte gold for dark and light grounds: a heavier ribbon (2.7 pt at the waist, 2.6 pt at the apexes when 18 pt tall), flatter ends, and a wider over/under gap so the break stays open by at least 1 px at 32 px. |
 | `halo-lockup.svg` | Lockup for light grounds: the thick mark (`glass-onlight` layers) and the "Halo" wordmark in ink #141816. Outlined, no font needed. |
 | `halo-lockup-dark.svg` | The same for dark grounds: the `glass` layers, ink #e6ebe8. |
-| `halo-banner.png` | 1600 x 400 README and social banner on Lydite: a stone plate with fine grain holding the thick mark, the wordmark and one line of copy. No glow. |
+| `halo-banner-dark.png`, `halo-banner-light.png` | The README's banner, 830 x 364 points at 2x, with rounded, transparent corners: the thick mark, the headline, a dictated sentence, and Ask over the people map. No glow. |
+| `halo-banner-phone-dark.png`, `halo-banner-phone-light.png` | The same parts at 360 x 624 points, for pages up to 600 px wide, where the wide one's words would be too small. |
+| `halo-social-dark.png` | GitHub's social preview, 1280 x 640 px. The owner uploads it in the repository settings. |
 
 ### `AppIcon/`
 
@@ -85,6 +87,7 @@ The generator (Python) and the conformance lint. See Regenerating and Conformanc
 | --- | --- |
 | `make.py` | Builds every asset; steps `logo thick icon menubar glyphs lockup banner verify sheet` (`glyphs` also writes `Glyphs/halo-live.json`) |
 | `brand.py` | Geometry presets (`MASTER`, `SMALL`, `THICK_SMALL`), the glossy skins (`SKINS`, including `glass` and `glass-onlight` for the thick mark), the matte pairs (`SIMPLE`), neutral tokens, the meter (`lobes`) and settle geometry for the glyphs, SVG writers |
+| `banner.py` | The launch artwork: README banners and social preview, drawn from shared parts; the `banner` step fails when a panel overflows |
 | `geom.py`, `template.py` | The fitted centerline, ribbon construction and the pixel-fitted menu bar masters |
 | `wordmark.py` | Outlines Archivo with HarfBuzz shaping, and reports ink bounds |
 | `lint_colors.py` | The `brandConformance` lint (Python standard library only) |
@@ -130,7 +133,7 @@ The system supplies the sheen, so each face has two or three stops.
 | App icon ground, Default | Lydite #202522 (top) to #101412 (bottom), fine stone grain at 3% in the fallback PNGs |
 | App icon ground, Dark | #0b0e0d, solid |
 | Wordmark ink | #141816 on light, #e6ebe8 on dark |
-| Banner | ground #101412, plate edge (rule) #2c322f, copy in ink-2 #acb3af |
+| Banners and social preview | `color.*` tokens for the appearance, read from `tokens.json` by `banner.py`; gold only on the mark, the citations and the hallmark |
 | Idle and paused glyphs | ink-3 #5b625f / #8c928f; badge ink-2 #474d4a / #acb3af |
 
 ## Lockup, clear space and minimum sizes
@@ -232,7 +235,7 @@ The Notch island (`add-notch-island`) reuses the same 18 pt small master (`halo-
 
 ## Typography in the logo
 
-The wordmark is "Halo" in **Archivo** (Omnibus-Type, SIL Open Font License 1.1, no Reserved Font Name): width 112, weight 520, tracking -1%, title case, outlined to paths. Converting an OFL font to outlines for a logo is permitted. The banner copy is Archivo at width 100, weight 400, in ink-2.
+The wordmark is "Halo" in **Archivo** (Omnibus-Type, SIL Open Font License 1.1, no Reserved Font Name): width 112, weight 520, tracking -1%, title case, outlined to paths. Converting an OFL font to outlines for a logo is permitted. The banners set the headline in Archivo at width 112, weight 560; their interface parts use SF Pro, New York and Martian Mono as the app does (SF Pro and New York are read from macOS).
 
 ## Conformance
 
@@ -260,6 +263,6 @@ uv run --python /usr/bin/python3 --with numpy --with skia-pathops --with pillow 
 python3 lint_colors.py
 ```
 
-Requirements: `resvg` (Homebrew), cairo (Homebrew, PDF only), Xcode 26 (the `verify` step), and the Archivo variable font (`Archivo[wdth,wght].ttf`, Google Fonts) for the wordmark and banner. Each run rewrites `halo-menubar-18.pdf` with a new creation date even when the drawing is unchanged; keep the committed file unless the 18 pt geometry changed.
+Requirements: `resvg` (Homebrew), cairo (Homebrew, PDF only), Xcode 26 (the `verify` step), and the Archivo variable font (`Archivo[wdth,wght].ttf`, Google Fonts) for the wordmark (`Packages/HaloUI/Sources/HaloUI/Resources/Fonts/` holds a copy). Each run rewrites `halo-menubar-18.pdf` with a new creation date even when the drawing is unchanged; keep the committed file unless the 18 pt geometry changed.
 
 Set `HALO_SYS_ICONS` to a folder of Apple icon PNGs (Notes.png, VoiceMemos.png, Clock.png, Journal.png, Time_Machine.png) to include them in the sheet's Dock row; without it, the row shows Halo alone. Never commit a sheet built with `HALO_SYS_ICONS`: the repo is public and Apple's icons are not ours to redistribute.
