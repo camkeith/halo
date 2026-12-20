@@ -502,15 +502,12 @@ public enum CommandGuard {
         let folded = String(
             String.UnicodeScalarView(
                 text.unicodeScalars.map { scalar in
-                    switch scalar {
-                    case "\u{FE64}", "\u{2039}", "\u{2329}", "\u{3008}": "<"
-                    case "\u{FE65}", "\u{203A}", "\u{232A}", "\u{3009}": ">"
-                    case "\u{2223}", "\u{01C0}": "|"
-                    case "\u{2215}", "\u{2044}", "\u{29F8}": "/"
-                    // Fullwidth forms, "＜", "／", "｜" and letters ("ｒｅｗｒｉｔｅ") among them.
-                    case "\u{FF01}"..."\u{FF5E}": Unicode.Scalar(scalar.value - 0xFEE0) ?? scalar
-                    default: scalar
+                    if let ascii = TagLookalikes.ascii(scalar) { return ascii }
+                    // Other fullwidth forms, letters ("ｒｅｗｒｉｔｅ") among them.
+                    if ("\u{FF01}"..."\u{FF5E}").contains(scalar) {
+                        return Unicode.Scalar(scalar.value - 0xFEE0) ?? scalar
                     }
+                    return scalar
                 }))
         return matches(marker, in: folded).map { $0.lowercased().filter { !$0.isWhitespace } }
     }

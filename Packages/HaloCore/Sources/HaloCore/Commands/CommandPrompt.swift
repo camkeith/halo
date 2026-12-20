@@ -58,9 +58,9 @@ public enum CommandPrompt {
         return replace("&amp;(?=(?:amp;)*\(escape)\(tag))", in: restored, with: "&")
     }
 
-    /// A tag name after `<`, also with a lookalike slash ("／", "∕", "⁄") or in fullwidth letters ("ｓｏｕｒｃｅ").
+    /// A tag name after `<`, also with a lookalike slash ("／", "∕", "⁄", "⧸") or in fullwidth letters ("ｓｏｕｒｃｅ").
     private static let tag =
-        #"\s*[/\x{FF0F}\x{2215}\x{2044}]?\s*(?:"#
+        #"\s*[/"# + TagLookalikes.slashes.map { "\\x{\(hex($0))}" }.joined() + #"]?\s*(?:"#
         + ["source", "instruction", "rewrite"].map { name in
             name.unicodeScalars.map { scalar in
                 let wide = String(format: "%04X", scalar.value + 0xFEE0)
@@ -68,9 +68,8 @@ public enum CommandPrompt {
                 return "[\(Character(scalar))\\x{\(wide)}\\x{\(wideUpper)}]"
             }.joined()
         }.joined(separator: "|") + #")(?![\p{L}\p{N}_])"#
-    /// The lookalikes of `<` that `CommandGuard` reads as marks: fullwidth, small, angle quotation and the two angle
-    /// brackets.
-    private static let lookalikes: [Unicode.Scalar] = ["\u{FF1C}", "\u{FE64}", "\u{2039}", "\u{2329}", "\u{3008}"]
+    /// The lookalikes of `<` that `CommandGuard` reads as marks too.
+    private static let lookalikes = TagLookalikes.lessThan
     private static let escape = "(?:lt|#x(?:" + lookalikes.map(hex).joined(separator: "|") + "));"
 
     private static func hex(_ scalar: Unicode.Scalar) -> String { String(scalar.value, radix: 16, uppercase: true) }

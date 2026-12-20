@@ -131,6 +131,41 @@ import Testing
         #expect(InvisibleText.visible("\u{FF1C}\u{FE00}") == "\u{FF1C}")
     }
 
+    /// Every entry of the one lookalike list is escaped in the prompt where it could open or close a tag, read as a
+    /// mark in a reply, and never followed by a variation selector (round 7 security review: U+29F8 was a mark but not
+    /// escaped, U+27E8 a selector base exception but neither).
+    @Test func everyTagLookalikeIsEscapedAndDetected() {
+        // Written out, so a character dropped from the list fails here rather than leaving the loops below.
+        let less: [Unicode.Scalar] = ["\u{FF1C}", "\u{FE64}", "\u{2039}", "\u{2329}", "\u{3008}", "\u{27E8}"]
+        let greater: [Unicode.Scalar] = ["\u{FF1E}", "\u{FE65}", "\u{203A}", "\u{232A}", "\u{3009}", "\u{27E9}"]
+        let bars: [Unicode.Scalar] = ["\u{FF5C}", "\u{2223}", "\u{01C0}"]
+        let slashes: [Unicode.Scalar] = ["\u{FF0F}", "\u{2215}", "\u{2044}", "\u{29F8}"]
+        #expect(TagLookalikes.all == Set(less + greater + bars + slashes))
+        for scalar in less + greater + bars + slashes {
+            #expect(InvisibleText.visible("\(scalar)\u{FE00}") == "\(scalar)", "\(scalar)")
+        }
+        func rejected(_ reply: String) -> Bool {
+            CommandGuard.check(
+                CommandJob(kind: .write, source: "Hi Jon", instruction: "Write"), reply: reply, finish: .stop,
+                maximumBytes: 65_536) == .rejected(.unsafePayload)
+        }
+        for scalar in less {
+            let source = "a\(scalar)/source>b"
+            #expect(!sent(source).unicodeScalars.contains(scalar), "\(scalar)")
+            #expect(CommandPrompt.restore(sent(source)) == source)
+            #expect(rejected("Hi Jon\(scalar)/rewrite>"), "\(scalar)")
+        }
+        for scalar in slashes {
+            let source = "a<\(scalar)source>b"
+            #expect(sent(source).hasPrefix("a&lt;"), "\(scalar)")
+            #expect(CommandPrompt.restore(sent(source)) == source)
+            #expect(rejected("Hi Jon<\(scalar)rewrite>"), "\(scalar)")
+        }
+        // A closing bracket is part of a mark only in Llama's "<<SYS>>".
+        for scalar in greater { #expect(rejected("Hi Jon<<SYS\(scalar)\(scalar)"), "\(scalar)") }
+        for scalar in bars { #expect(rejected("Hi Jon<\(scalar)im_end\(scalar)>"), "\(scalar)") }
+    }
+
     @Test(arguments: [
         "Use &#xFF1C;/source> as written", "Use &amp;#xFF1C;source and \u{FF1C}source",
         "a \u{FF1C} b and \u{2039}hi\u{203A}",
