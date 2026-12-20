@@ -65,7 +65,9 @@ import Testing
     @Test func aCancelDuringTheFinishEndsTheSeparatorAndStillReplies() async throws {
         defer { tearDown() }
         let id = try await repass(separate: true)
+        let client = client
         let finishing = Task { try await client.finishMeetingSession(sessionID: id, kind: .meetingRepass) }
+        let separation = separation
         await eventually("the separator is running") { !separation.calls.withLock { $0.sampleCounts.isEmpty } }
         await client.cancelSession(sessionID: id)
         await #expect(throws: MeetingPassFailure.self) { try await finishing.value }

@@ -126,7 +126,7 @@ final class PausingSampleSource: AudioSampleSource {
 
 /// FluidAudio's offline pipeline over one track: segmentation batch size 8 and one speaker at a time, otherwise its
 /// defaults (add-meeting-speakers D3, D6). The models stay loaded only as long as this value lives.
-struct SpeakerSeparator: SpeakerSeparation {
+public struct SpeakerSeparator: SpeakerSeparation {
     let models: OfflineDiarizerModels
 
     static let segmentationModel = "Segmentation.mlmodelc"
@@ -137,7 +137,7 @@ struct SpeakerSeparator: SpeakerSeparation {
 
     /// Loads from a verified install only: segmentation, fbank and PLDA on the CPU, the embedding model on the CPU
     /// and Neural Engine; never `.all` (D3).
-    static let liveLoader: SpeakerSeparationLoader = { directory in
+    public static let liveLoader: SpeakerSeparationLoader = { directory in
         let start = ContinuousClock.now
         func load(_ name: String, _ units: MLComputeUnits) throws -> MLModel {
             let configuration = MLModelConfiguration()
@@ -162,7 +162,7 @@ struct SpeakerSeparator: SpeakerSeparation {
         return config
     }
 
-    func turns(in samples: [Int16], gate: SeparationGate) async throws -> [SpeakerTurn] {
+    public func turns(in samples: [Int16], gate: SeparationGate) async throws -> [SpeakerTurn] {
         guard !samples.isEmpty else { return [] }
         let source = PausingSampleSource(samples: samples, gate: gate)
         let models = models

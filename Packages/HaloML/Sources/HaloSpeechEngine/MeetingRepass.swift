@@ -338,7 +338,7 @@ actor MeetingRepass: MeetingSessionHandling {
             // the segment of words decoded with it starts.
             for range in MeetingSegmenter.groups(placed) {
                 let gated = isGated(placed[range.lowerBound].startMilliseconds)
-                words += placed[range].map { ($0, gated) }
+                self.words += placed[range].map { ($0, gated) }
             }
             keep(block)
         } else {
