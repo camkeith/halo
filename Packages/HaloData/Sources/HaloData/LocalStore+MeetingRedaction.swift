@@ -226,6 +226,8 @@ extension LocalStore {
                 DELETE FROM transcript_segment WHERE meeting_id = ? AND start_ms < ? AND max(end_ms, start_ms + 1) > ?
                 """,
             arguments: arguments)
+        // A name typed for a speaker heard only in the redacted span goes too (add-meeting-speakers D8).
+        try removeUnheardSpeakers(db, meetingID: meeting)
         try db.execute(sql: "INSERT OR IGNORE INTO meeting_purge_pending VALUES ('')")
         for replacement in replacements {
             let prior = replacement.previous

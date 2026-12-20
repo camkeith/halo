@@ -1,0 +1,349 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+/// Speakers in the store (add-meeting-speakers tasks 1.7 and 1.11): the first pass, Redo (D8), redaction, names with
+/// Undo (D10), the consent flag (D11) and the migration.
+@Suite struct MeetingSpeakerStoreTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func store(_ body: (LocalStore) async throws -> Void) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await body(store)
+        await store.close()
+    }
+
+    private func pass(_ store: LocalStore, _ id: String, _ lines: [(Int, Int, String, Int?)]) async throws {
+        try await store.replaceSegments(
+            meetingID: id, track: .others,
+            with: lines.map { MeetingSegmentDraft(startMs: $0.0, endMs: $0.1, text: $0.2, speaker: $0.3) },
+            engine: "ultra", ms: 1)
+    }
+
+    private func speakerOf(_ store: LocalStore, _ id: String) async throws -> [String: String?] {
+        Dictionary(
+            uniqueKeysWithValues: try await store.meetingSegments(id: id).map { ($0.text, $0.speakerID) })
+    }
+
+    private func moveLine(_ store: LocalStore, text: String, to speaker: String) async throws {
+        try await store.withWrite { db in
+            try db.execute(
+                sql: "UPDATE transcript_segment SET speaker_id = ?, speaker_moved = 1 WHERE text = ?",
+                arguments: [speaker, text])
+        }
+    }
+
+    @Test func aFirstPassAddsSpeakersByFirstSpeech() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            try await pass(store, id, [(0, 1_000, "one", 0), (1_000, 2_000, "two", 1), (2_000, 3_000, "three", 0)])
+            let snapshot = try #require(try await store.meetingPlaybackSnapshot(id: id))
+            #expect(snapshot.speakers.map(\.ordinal) == [1, 2])
+            #expect(snapshot.speakers.allSatisfy { $0.track == .others && $0.name == nil && !$0.isOwner })
+            let first = snapshot.speakers[0].id
+            #expect(snapshot.segments.map(\.speakerID) == [first, snapshot.speakers[1].id, first])
+            #expect(snapshot.segments.allSatisfy { !$0.speakerMoved })
+            #expect(try await store.meetingSpeakers(id: id) == snapshot.speakers)
+        }
+    }
+
+    @Test func aPassWithoutSpeakersAddsNone() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, state: .processing)
+            try await pass(store, id, [(0, 1_000, "one", nil)])
+            #expect(try await store.meetingSpeakers(id: id).isEmpty)
+            #expect(try await store.meetingSegments(id: id).map(\.speakerID) == [nil])
+        }
+    }
+
+    @Test func redoWithOtherTimesKeepsTheNameAndTheMovedLine() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            try await pass(
+                store, id, [(0, 2_000, "jon one", 0), (2_000, 4_000, "cameron", 1), (4_000, 5_000, "jon two", 0)])
+            let speakers = try await store.meetingSpeakers(id: id)
+            let (jon, cameron) = (speakers[0].id, speakers[1].id)
+            try await store.nameMeetingSpeakers(meetingID: id, names: [jon: "Jon"], at: start)
+            try await moveLine(store, text: "jon two", to: cameron)
+
+            // The pass numbers them the other way round and moves every boundary a little.
+            try await pass(
+                store, id,
+                [
+                    (0, 2_100, "Jon one.", 1), (2_100, 3_900, "Cameron.", 0), (3_900, 5_100, "Jon two.", 1),
+                    (5_100, 6_000, "Someone new.", 2),
+                ])
+            let after = try await store.meetingSpeakers(id: id)
+            #expect(after.map(\.id) == [jon, cameron, after[2].id])
+            #expect(after.map(\.ordinal) == [1, 2, 3])
+            #expect(after[0].name == "Jon")
+            let lines = try await store.meetingSegments(id: id)
+            #expect(lines.map(\.speakerID) == [jon, cameron, cameron, after[2].id])
+            #expect(lines.map(\.speakerMoved) == [false, false, true, false])
+        }
+    }
+
+    @Test func redoWithoutSpeakersKeepsThemByOverlap() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            try await pass(store, id, [(0, 2_000, "a", 0), (2_000, 4_000, "b", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[1]: "Cameron"], at: start)
+            // "middle" ties 500 to 500 and keeps the first; "nobody" is outside both.
+            try await pass(
+                store, id,
+                [
+                    (0, 1_900, "A", nil), (1_500, 2_500, "middle", nil), (2_500, 4_000, "B", nil),
+                    (4_000, 5_000, "nobody", nil),
+                ])
+            #expect(try await store.meetingSpeakers(id: id).map(\.id) == speakers)
+            let expected: [String: String?] = [
+                "A": speakers[0], "middle": speakers[0], "B": speakers[1], "nobody": String?.none,
+            ]
+            #expect(try await speakerOf(store, id) == expected)
+        }
+    }
+
+    @Test func aSpeakerJoinedIntoOneWithoutLinesKeepsItsTargetThroughRedo() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            try await pass(store, id, [(0, 2_000, "a", 0), (2_000, 4_000, "b", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[0]: "Jon"], at: start)
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: "UPDATE meeting_speaker SET merged_into = ? WHERE id = ?",
+                    arguments: [speakers[0], speakers[1]])
+            }
+            // Only the joined speaker is heard now; the target keeps its name for the joined speaker's lines.
+            try await pass(store, id, [(2_000, 4_000, "b again", 0)])
+            let after = try await store.meetingSpeakers(id: id)
+            #expect(after.map(\.id) == speakers)
+            #expect(after[0].name == "Jon")
+            #expect(after[1].mergedInto == speakers[0])
+
+            // Once the joined speaker is gone too, both go.
+            try await pass(store, id, [(5_000, 6_000, "later", nil)])
+            #expect(try await store.meetingSpeakers(id: id).isEmpty)
+        }
+    }
+
+    @Test func anIdenticalPassRewritesNothing() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            let lines: [(Int, Int, String, Int?)] = [(0, 1_000, "one", 0), (1_000, 2_000, "two", 1)]
+            try await pass(store, id, lines)
+            let before = try await store.meetingSegments(id: id)
+            try await pass(store, id, lines)
+            #expect(try await store.meetingSegments(id: id) == before)
+            // A different speaker for the same words is a change.
+            try await pass(store, id, [(0, 1_000, "one", 0), (1_000, 2_000, "two", 0)])
+            let after = try await store.meetingSegments(id: id)
+            #expect(after.map(\.id) != before.map(\.id))
+            #expect(Set(after.compactMap(\.speakerID)).count == 1)
+            #expect(try await store.meetingSpeakers(id: id).count == 1)
+        }
+    }
+
+    @Test func aSpeakerChangeLeavesSearchAsItWas() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, id, [(0, 1_000, "quarterly pineapple", 0), (1_000, 2_000, "lychee", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            try await moveLine(store, text: "lychee", to: speakers[0])
+            try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[0]: "Jon"], at: start)
+            #expect(try await store.search(.meeting, query: "pineapple") == [id])
+            #expect(try await store.search(.meeting, query: "lychee") == [id])
+            #expect(try await store.search(.meeting, query: "Jon").isEmpty)
+        }
+    }
+
+    @Test func redactingASpeakersOnlyLineRemovesTheSpeakerAndItsName() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(
+                store, at: start, seconds: 2, audioExpiresAt: start.addingTimeInterval(86_400))
+            try await pass(store, id, [(100, 600, "keep this", 0), (900, 1_100, "private words", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            let token = "Quillspeaker"
+            let set = try #require(
+                try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[1]: token], at: start))
+            let line = try #require(try await store.meetingSegments(id: id).first { $0.text == "private words" })
+            try await store.redactMeetingSegment(meetingID: id, segmentID: line.id)
+            #expect(try await store.meetingSpeakers(id: id).map(\.id) == [speakers[0]])
+            #expect(try await textHit(store, token: token) == nil)
+            #expect(try await store.undoChangeSet(set).state == .tombstone)
+        }
+    }
+
+    @Test func namesSaveAsOneSetWithUndoAndRedo() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1), (2_000, 3_000, "c", 2)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[2]: "Cameron"], at: start)
+            let set = try #require(
+                try await store.nameMeetingSpeakers(
+                    meetingID: id, names: [speakers[0]: "  Jon ", speakers[1]: "Cameron", speakers[2]: " "],
+                    at: start))
+            func names() async throws -> [String?] { try await store.meetingSpeakers(id: id).map(\.name) }
+            func namers() async throws -> [MeetingSpeakerNamer?] {
+                try await store.meetingSpeakers(id: id).map(\.namedBy)
+            }
+            #expect(try await names() == ["Jon", "Cameron", nil])
+            #expect(try await namers() == [.owner, .owner, nil])
+            let fields = try await store.withDatabase { db in
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM change_field WHERE change_set_id = ?", arguments: [set])
+            }
+            #expect(fields == 3)
+
+            let undone = try await store.undoChangeSet(set)
+            #expect(undone.state == .undone && undone.keptFields.isEmpty)
+            #expect(try await names() == [nil, nil, "Cameron"])
+            let redo = try #require(undone.recordedChangeSetID)
+            #expect(try await store.undoChangeSet(redo).state == .undone)
+            #expect(try await names() == ["Jon", "Cameron", nil])
+
+            // Saving the same names again changes nothing.
+            #expect(
+                try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[0]: "Jon"], at: start) == nil)
+        }
+    }
+
+    @Test func anUndoKeepsANameChangedSince() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            let set = try #require(
+                try await store.nameMeetingSpeakers(
+                    meetingID: id, names: [speakers[0]: "Jon", speakers[1]: "Cameron"], at: start))
+            try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[1]: "Cam"], at: start)
+            let undone = try await store.undoChangeSet(set)
+            #expect(undone.keptFields == [speakers[1]])
+            #expect(try await store.meetingSpeakers(id: id).map(\.name) == [nil, "Cam"])
+        }
+    }
+
+    @Test func namesAreRefusedForAnotherMeetingALinkedSpeakerOrTrash() async throws {
+        try await store { store in
+            let one = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            let two = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, one, [(0, 1_000, "a", 0)])
+            try await pass(store, two, [(0, 1_000, "b", 0)])
+            let theirs = try #require(try await store.meetingSpeakers(id: two).first).id
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.nameMeetingSpeakers(meetingID: one, names: [theirs: "Jon"], at: start)
+            }
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.nameMeetingSpeakers(meetingID: one, names: ["missing": "Jon"], at: start)
+            }
+            try await store.withWrite { db in
+                try db.execute(sql: "UPDATE meeting_speaker SET is_owner = 1 WHERE id = ?", arguments: [theirs])
+            }
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.nameMeetingSpeakers(meetingID: two, names: [theirs: "Jon"], at: start)
+            }
+            let mine = try #require(try await store.meetingSpeakers(id: one).first).id
+            try await store.setMeetingState(id: one, .done)
+            try await store.trashMeeting(id: one, at: start)
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.nameMeetingSpeakers(meetingID: one, names: [mine: "Jon"], at: start)
+            }
+            #expect(try await textHit(store, token: "Jon") == nil)
+        }
+    }
+
+    @Test func hostileNamesAreStoredAsTyped() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            let hostile = "Jon'); DROP TABLE meeting_speaker; --\u{202E}\u{0000}🙂"
+            let long = String(repeating: "Cameron ", count: 2_000)
+            try await store.nameMeetingSpeakers(
+                meetingID: id, names: [speakers[0]: hostile, speakers[1]: long], at: start)
+            let names = try await store.meetingSpeakers(id: id).map(\.name)
+            #expect(names == [hostile, long.trimmingCharacters(in: .whitespaces)])
+        }
+    }
+
+    @Test func concurrentSavesEachLandAsTheirOwnSet() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 2, state: .processing)
+            try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            let sets = try await withThrowingTaskGroup(of: String?.self) { group in
+                for index in 0..<20 {
+                    group.addTask {
+                        try await store.nameMeetingSpeakers(
+                            meetingID: id, names: [speakers[index % 2]: "Jon \(index)"], at: self.start)
+                    }
+                }
+                return try await group.reduce(into: [String?]()) { $0.append($1) }
+            }
+            #expect(sets.compactMap { $0 }.count == 20)
+            let names = try await store.meetingSpeakers(id: id).compactMap(\.name)
+            #expect(names.count == 2 && names.allSatisfy { $0.hasPrefix("Jon ") })
+        }
+    }
+
+    @Test func theConsentFlagIsSetAtTheStartOrLater() async throws {
+        try await store { store in
+            let older = try await startMeeting(store, at: start)
+            let newer = try await store.createMeeting(
+                createdAt: start, title: nil, sourceApp: nil, inPerson: false, language: "en",
+                calendarSeriesKey: nil, occurrenceDate: nil, comparesVoices: true)
+            #expect(try await store.meeting(id: older)?.comparesVoices == false)
+            #expect(try await store.meeting(id: newer)?.comparesVoices == true)
+            try await store.setMeetingComparesVoices(id: older)
+            #expect(try await store.meeting(id: older)?.comparesVoices == true)
+            await #expect(throws: StoreError.invalidJournal) { try await store.setMeetingComparesVoices(id: "missing") }
+        }
+    }
+
+    @Test func aPopulatedLibraryGainsTheSpeakerColumns() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let identifiers = try LocalStore.migrationPlan().migrations
+        let index = try #require(identifiers.firstIndex { $0.hasSuffix("-meeting-speakers") })
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: identifiers[index - 1])
+        try await old.open()
+        let id = try await finishedMeeting(old, at: start, seconds: 2, state: .processing)
+        try await old.replaceSegments(
+            meetingID: id, track: .others, with: [.init(startMs: 0, endMs: 900, text: "quarterly pineapple")],
+            engine: "ultra", ms: 1)
+        let renamed = try #require(try await old.renameMeeting(id: id, title: "Planning", at: start))
+        #expect(try await old.meetingSpeakers(id: id).isEmpty)
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        let record = try #require(try await store.meeting(id: id))
+        #expect(record.comparesVoices == false)
+        #expect(record.title == "Planning")
+        let lines = try await store.meetingSegments(id: id)
+        #expect(lines.map(\.text) == ["quarterly pineapple"])
+        #expect(lines.allSatisfy { $0.speakerID == nil && !$0.speakerMoved })
+        #expect(try await store.search(.meeting, query: "pineapple") == [id])
+        #expect(try await store.undoChangeSet(renamed).state == .undone)
+        // A Redo of the old meeting separates once it is asked to.
+        try await pass(store, id, [(0, 900, "Quarterly pineapple.", 0)])
+        #expect(try await store.meetingSpeakers(id: id).count == 1)
+        await store.close()
+        // A fresh connection: a pooled reader that ran a check before the last write can report stale FTS5 pages.
+        let reopened = fixture.store()
+        try await reopened.open()
+        let sound = try await reopened.withDatabase { db in
+            try String.fetchOne(db, sql: "PRAGMA integrity_check") == "ok"
+                && Row.fetchAll(db, sql: "PRAGMA foreign_key_check").isEmpty
+        }
+        #expect(sound)
+        await reopened.close()
+    }
+}

@@ -557,6 +557,9 @@ enum ChangeJournal {
         if try MeetingSummaryJournal.isSummarySet(db, changeSetID: changeSetID) {
             return try MeetingSummaryJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
         }
+        if try MeetingSpeakerJournal.isSpeakerSet(db, changeSetID: changeSetID) {
+            return try MeetingSpeakerJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
+        }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
             let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID, at: createdAt)
             try db.execute(
@@ -1591,6 +1594,8 @@ public enum ChangeMessage {
         case "meeting.addAction": "Added a suggested action item"
         case "meeting.dismissAction": "Dismissed a suggested action item"
         case "meeting.summaryUndone": "Undid a meeting summary change"
+        case "meeting.nameSpeakers": "Named speakers in a meeting"
+        case "meeting.speakersUndone": "Undid a speaker change in a meeting"
         case "added-word": "Added a word"
         case "edited-word": "Edited a word"
         case "starred-word": "Starred a word"
