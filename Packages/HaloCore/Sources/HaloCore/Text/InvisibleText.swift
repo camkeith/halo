@@ -7,8 +7,10 @@ public enum InvisibleText {
     /// emoji need:
     /// - a zero-width joiner or non-joiner, or a Mongolian vowel separator, between two letters, marks or symbols of
     ///   which neither is ASCII (Persian, Indic and emoji sequences), or after a virama;
-    /// - a variation selector after a character that is not ASCII, or after the digit, `#` or `*` of a keycap;
-    /// - the tag characters of a subdivision flag, such as England, Scotland and Wales.
+    /// - one variation selector right after a visible character it can vary: an ideographic selector after an
+    ///   ideograph, a Mongolian one after a Mongolian letter, any other after a character that is not ASCII or after
+    ///   the digit, `#` or `*` of a keycap;
+    /// - the tag characters of the flags of England, Scotland and Wales.
     public static func visible(_ text: String) -> String {
         let parts = split(text)
         guard !parts.hidden.isEmpty else { return text }
@@ -73,7 +75,8 @@ public enum InvisibleText {
                 continue
             }
             let next = index + 1 < scalars.count ? scalars[index + 1] : nil
-            if isHidden(scalar), !keeps(scalar, after: visible.last, before: next) {
+            let before = index > 0 ? scalars[index - 1] : nil
+            if isHidden(scalar), !keeps(scalar, after: visible.last, written: before, before: next) {
                 hidden.append((visible.count, scalar))
             } else {
                 visible.append(scalar)
@@ -92,17 +95,26 @@ public enum InvisibleText {
         }
     }
 
-    private static func keeps(_ scalar: Unicode.Scalar, after previous: Unicode.Scalar?, before next: Unicode.Scalar?)
-        -> Bool
-    {
+    /// `previous` is the last scalar kept, `written` the one before this in the text. Each decision depends only on
+    /// scalars that stay, so a second pass keeps everything the first kept.
+    private static func keeps(
+        _ scalar: Unicode.Scalar, after previous: Unicode.Scalar?, written: Unicode.Scalar?,
+        before next: Unicode.Scalar?
+    ) -> Bool {
         guard let previous else { return false }
         switch scalar.value {
         case 0x200C, 0x200D, 0x180E:
             // After a virama a joiner can end a word, as in a Malayalam chillu.
-            return joins(previous)
-                && (next.map(joins) ?? false || previous.properties.canonicalCombiningClass == .virama)
+            let joinsNext = next.map { joins($0) && !isHidden($0) } ?? false
+            return joins(previous) && (joinsNext || previous.properties.canonicalCombiningClass == .virama)
         case 0xFE00...0xFE0F, 0xE0100...0xE01EF, 0x180B...0x180D, 0x180F:
-            return !previous.isASCII || "0123456789#*".unicodeScalars.contains(previous)
+            // One selector for one base it can vary: a run of them, or one after another script, is a hidden message.
+            guard let written, !isHidden(written) else { return false }
+            switch scalar.value {
+            case 0xE0100...0xE01EF: return written.properties.isIdeographic
+            case 0x180B...0x180D, 0x180F: return (0x1800...0x18AF).contains(written.value)
+            default: return !written.isASCII || "0123456789#*".unicodeScalars.contains(written)
+            }
         default:
             return false
         }
@@ -119,18 +131,16 @@ public enum InvisibleText {
         }
     }
 
-    /// A black flag, three to seven tag letters or digits and the cancel tag: the end of that sequence.
+    /// The subdivision flags that Unicode recommends for display: England, Scotland and Wales. Any other tag text
+    /// after a black flag shows as a plain flag, so it could carry a hidden message.
+    private static let flags: [[UInt32]] = ["gbeng", "gbsct", "gbwls"].map { tags in
+        tags.unicodeScalars.map { 0xE0000 + $0.value } + [0xE007F]
+    }
+
+    /// A black flag followed by the tags of one of `flags`: the end of that sequence.
     private static func flagEnd(_ scalars: [Unicode.Scalar], after start: Int) -> Int? {
-        var index = start + 1
-        while index < scalars.count,
-            (0xE0030...0xE0039).contains(scalars[index].value)
-                || (0xE0061...0xE007A).contains(scalars[index].value)
-        {
-            index += 1
-        }
-        let count = index - start - 1
-        guard (3...7).contains(count), index < scalars.count, scalars[index].value == 0xE007F else { return nil }
-        return index + 1
+        let rest = scalars[(start + 1)...].prefix(6).map(\.value)
+        return flags.contains(rest) ? start + 7 : nil
     }
 
     private static func isScopedDirection(_ scalar: Unicode.Scalar) -> Bool {
