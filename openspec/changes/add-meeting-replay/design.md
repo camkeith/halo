@@ -196,6 +196,18 @@ Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel
 - **A first word heard before its line starts with the line.** The clip begins 200 ms earlier, and the line is not lit there.
 - **A cancelled pass zeroes its clip at once**, also while it waits behind a Retry. The empty buffer, at most 3.9 MB, is freed when its turn comes.
 
+## As built, slice 3 (2026-12-20)
+
+- **Rule 4 counts topic chapters.** "Start" before a single late topic is not a second chapter: a meeting with one topic has no turn to show, so one point gives none wherever it lies (lead, 2026-12-20).
+- **Rule 1 compares a point with the chapter shown before it**, by its exact heading as the Summary tab groups topics. A heading that rule 2 dropped between two points of one topic does not split it.
+- **A title with nothing to draw is no title.** Whitespace, controls, format characters (zero-width spaces and joiners, direction marks, tag characters) and variation selectors do not count, so such a heading makes no chapter. `InvisibleText` was not on develop when this started; whoever merges second can use it here. A citation before 0 counts as 0.
+- **The player cuts the chapters to the audio that is left** (`MeetingChapters.cut`): chapters that start at or after its end go, the last one ends there, and fewer than two left give none, so the Chapters button hides too. Ticks past the end go. The page makes chapters with the meeting's length.
+- **The page makes chapters again only when the summary or the meeting's length changed**, and gives the player the ones it made after every `apply`, because a cleared player dropped them. The player ignores equal ones, so the contour does not redraw on a tick, and a page that no longer owns the player changes nothing.
+- **The current chapter changes in the main actor turn after a frame, a seek, new chapters or a change of play state**, only when it differs. Many crossings in one turn, such as a storm of seeks, set it once, where the last one landed. A position that is not a number is ignored.
+- **The strip keeps its room whenever the meeting has chapters** on the Transcript tab (`!showsSummary`), and the title fills it only while the meeting plays or is paused part way, so Play moves no line (`theTitleComingMovesNoLine`, with following on and off). Chapters can still arrive while the meeting plays (a summary written then, or audio that becomes ready), and in a test that took the page by 34 pt and stopped following. The reader now counts a change of the scroll view's top or bottom inset as a layout, like a new width or height (`MeetingReplayReader.size(of:)`, `chaptersArrivingWhilePlayingKeepFollowing`).
+- **Type**: titles are `readingMachine` (New York 15/22) in the list and the strip, and `readingHuman` (SF Pro 14/20) for first words; no new token. The hover read-out keeps its 12 pt.
+- **The list has its own chosen row**, apart from the current chapter that only playback moves. Arrow keys announce the row they reach, since VoiceOver's cursor does not follow them. The list is 360 pt wide, rows are 34 pt, and more than ten scroll.
+
 ## Review
 
 Independent review on 2026-12-19, against `next-base` at 3b5e97e42. Nothing was built or run. The named files, types and stubs hold: the four meeting stubs, `ReadingTextView`, `DictationRetry.wordTimes`, `WordTimeline`, the chapter bands meetings do not use yet, the `heading` column, and the `v39` triggers that clear journaled values are all there as described. The scope stays: chapters from topics, the no-model fallback and Rename are all in the owner's chapter rule of 2026-12-13.
