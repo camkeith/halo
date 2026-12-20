@@ -146,7 +146,7 @@ The block "+" SHALL sit beside the block at the pointer's height (gutter include
 - **THEN** the "+" stays beside "Plans for Jon"
 
 ### Requirement: Inline items from the block plus
-An inline item chosen from the block "+" SHALL go at the caret only when the button is beside the caret's block and that block is not front matter or a code block; otherwise it SHALL go on a new line after its block, so nothing from the "+" is written inside front matter or a code block.
+An inline item chosen from the block "+" SHALL go at the caret only when the button is beside the caret's block and that block is not front matter or a code block; otherwise it SHALL go on a new line after the top-level block that holds its block, so nothing from the "+" is written inside front matter or a code block.
 
 #### Scenario: Note link from the plus beside a code block
 - **GIVEN** the caret is on a line inside a fenced code block in Source and the pointer is outside the text view, so the "+" sits beside that code block
@@ -178,7 +178,7 @@ Each component SHALL write the Halo Markdown form Obsidian reads: `#` headings, 
 - **THEN** a blank line separates the two tables, and the note parses as two tables
 
 ### Requirement: Block components with a selection
-With a selection, a block component from a caret surface SHALL go after the last line the selection touches and SHALL keep the selected text. A non-empty selection that ends exactly at a line's start SHALL not touch that line.
+With a selection, a block component from a caret surface SHALL go after the whole top-level block that holds the last line the selection touches and SHALL keep the selected text. A non-empty selection that ends exactly at a line's start SHALL not touch that line.
 
 #### Scenario: Table with a selection
 - **GIVEN** "Plans" is selected in the paragraph "Plans for Q3"
@@ -186,7 +186,7 @@ With a selection, a block component from a caret surface SHALL go after the last
 - **THEN** the paragraph still reads "Plans for Q3", a blank line and the table follow it, and the caret is in the table
 
 ### Requirement: Block components from a caret inside a line
-A block component from a caret surface SHALL go after the line that holds a bare caret, and the lines that belong to it, wherever in it the caret sits, keeping its text together; a line is the text between two line breaks, never a fragment wrapped on screen. Only on an empty line, a line of only spaces or tabs, or a line holding only a list, task, quote or heading marker SHALL it take that line. From "/" the `/query` SHALL be removed and the same rule SHALL apply from the query's start.
+A block component from a caret surface SHALL go after the whole top-level block (paragraph, list, quote or callout, table, code block, front matter) holding the line with a bare caret, wherever in it the caret sits; a line is the text between two line breaks. It SHALL take that line only when the line is blank or only a list, task, quote or heading marker and no line below belongs to its block. From "/" the same rule SHALL apply from the query's start, the `/query` removed.
 
 #### Scenario: Table from the middle of a line
 - **GIVEN** the caret is between "Plans" and " for Q3" in the paragraph "Plans for Q3"
@@ -198,33 +198,53 @@ A block component from a caret surface SHALL go after the line that holds a bare
 - **WHEN** the owner presses Return
 - **THEN** the line reads `Plans  for Q3`, followed by a blank line, `---`, a blank line and an empty line with the caret, and one Undo restores the line as typed
 
-### Requirement: Block components keep the lines that belong to a line
-When a block component from a caret surface or the block "+" goes after a line or takes it, no other line SHALL change its block kind, its list depth or the item it is nested under, a callout's body counting as a quote. The component SHALL go after the first line, from that line down, where that holds, so a setext heading keeps its underline and a list item its nested and continuation lines. A list item of the caret's list SHALL go at that item's indent after its nested lines.
+### Requirement: Block components keep whole top-level blocks
+Because a block component from a caret surface or the block "+" goes after a whole top-level block, no other line SHALL change its block kind, its list depth or the item it is nested under: a setext heading SHALL keep its underline, a list item its nested and continuation lines, and a callout its body. A list or checklist item placed after a list of its own kind SHALL be added as that list's next item with no blank line.
 
 #### Scenario: Table from a list item with nested items
 - **GIVEN** the list `- a`, `  - a1`, `- b` with the caret in "a"
 - **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
-- **THEN** the text reads `- a`, `  - a1`, a blank line, the table, a blank line and `- b`, and `- a1` is still nested under "a"
+- **THEN** the text reads `- a`, `  - a1`, `- b`, a blank line and the table, and `- a1` is still nested under "a"
 
 #### Scenario: Checklist item from a parent item
 - **GIVEN** the list `- a`, `  - a1` with the caret in "a"
 - **WHEN** the owner chooses Insert › Checklist
-- **THEN** the text reads `- a`, `  - a1`, `- [ ] ` with the caret after the box, and `- a1` is still nested under "a"
+- **THEN** the text reads `- a`, `  - a1`, `- [ ] ` with the caret after the box, `- a1` is still nested under "a", and it parses as one list
+
+#### Scenario: Table from a two-line heading
+- **GIVEN** the lines `Plans`, `Next`, `===` with the caret in "Plans"
+- **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
+- **THEN** a blank line and the table follow `===`, and "Plans Next" is still one level 1 heading
+
+#### Scenario: Table from a callout's title
+- **GIVEN** the callout `> [!tip] Before you ship`, `> Run the tests` with the caret in its title
+- **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
+- **THEN** a blank line and the table follow `> Run the tests`, and the callout keeps its title and its body
+
+#### Scenario: Body text from a paragraph of two lines
+- **GIVEN** the paragraph `Plans`, `Next`, joined by a soft break, with the caret in "Plans"
+- **WHEN** the owner chooses Insert › Body Text and types "Call Jon"
+- **THEN** the text reads `Plans`, `Next`, a blank line and `Call Jon`, and it parses as two paragraphs
 
 ### Requirement: Inserted blocks come into view
-Because a block component can land below the caret's line, the view SHALL scroll the component's caret into view after the insert, and VoiceOver SHALL hear which component was inserted. A file stored after the person moved the caret elsewhere SHALL not move the view.
+Because a block component can land below the caret's line, the view SHALL scroll the component's caret into view after the insert, and VoiceOver SHALL hear which component was inserted, an image or a PDF by its type. A file stored after the person moved the caret elsewhere SHALL move neither the view nor the selection, and SHALL still be announced.
 
 #### Scenario: Table inserted below the visible lines
-- **GIVEN** the caret is in the first line of a top-level item whose nested items reach below the visible lines
+- **GIVEN** the caret is in the first line of a list that reaches below the visible lines
 - **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
-- **THEN** the table goes after the item's last nested line, the view scrolls so the caret in the table is visible, and VoiceOver hears "Table inserted"
+- **THEN** the table goes after the list's last line, the view scrolls so the caret in the table is visible, and VoiceOver hears "Table inserted"
 
-### Requirement: Blocks inserted between list items
-A list item inserted between items of its list SHALL get no blank line. Any other block inserted after a list item SHALL get a blank line on each side, so it never becomes the item's continuation, and the list SHALL resume after it.
+#### Scenario: Image stored after the caret moved
+- **GIVEN** the owner chose Insert › Image or PDF… in "Plans", picked `chart.png`, and clicked in another paragraph
+- **WHEN** the file is stored
+- **THEN** the embed goes after "Plans", the view and the selection stay where they were, and VoiceOver hears "Image inserted"
 
-#### Scenario: Table after a list item
+### Requirement: Blocks inserted after a list
+A list or checklist item inserted after a list of its own kind SHALL follow the list's last line with no blank line. Any other block inserted after a list SHALL get a blank line before it, so it never becomes the last item's continuation.
+
+#### Scenario: Table from the plus beside a list item
 - **WHEN** the owner inserts a table from the "+" beside `- a` in the list `- a`, `- b`
-- **THEN** the text reads `- a`, a blank line, the table, a blank line and `- b`, and it parses as a list, a table and a list
+- **THEN** the text reads `- a`, `- b`, a blank line and the table, and it parses as a list and a table
 
 ### Requirement: Blocks inserted at the end of a note
 A code block, table, quote, callout, divider, image or file chip inserted at the end of a note SHALL be followed by a blank line and an empty last line, so text typed after it starts a paragraph. A divider, image or file chip inserted anywhere SHALL leave the caret on an empty line after it that starts a paragraph of its own, and no insertion SHALL make the note's start read as front matter where it did not, so a divider is never written as a note's first line or as the fence below one.
@@ -251,7 +271,7 @@ Outside front matter, code blocks and tables, Image or PDF… from the "/" menu,
 - **THEN** the text reads "Done", a blank line, `![[chart.png]]`, a blank line and an empty last line with the caret, and one Undo restores "Done" alone
 
 ### Requirement: Image or PDF placement follows edits
-The place an Image or PDF… embed goes SHALL follow every edit made from the moment the file panel opens until the embed is written, a Halo write included, and an empty block at its place, beside the "+" or at the caret, SHALL be reused for it. The caret SHALL move to the line after the embed only when the selection is still where the choice left it; otherwise the owner's selection SHALL stay where it is.
+The place an Image or PDF… embed goes SHALL follow every edit made from the moment the file panel opens until the embed is written, a Halo write included, and an empty line at its place that a block component would take, beside the "+" or at the caret, SHALL be reused for it. The caret SHALL move to the line after the embed only when the selection is still where the choice left it; otherwise the owner's selection SHALL stay where it is.
 
 #### Scenario: Typing elsewhere while the file is stored
 - **GIVEN** the owner chose Image or PDF… from the "+" beside "Plans" and picked a file
@@ -329,9 +349,9 @@ The embed, its added lines and the removal of a `/query` SHALL be one Undo named
 - **THEN** the embed replaced `/image`, and the Undo restores `/image` with nothing else changed
 
 #### Scenario: Image from a slash command inside a line
-- **GIVEN** the note's last line reads `Plans /image for Q3` with the caret after `/image`
+- **GIVEN** the note ends with the paragraph `Plans /image for Q3`, `Call Jon`, joined by a soft break, with the caret after `/image`
 - **WHEN** the owner presses Return, picks `chart.png` and then presses ⌘Z
-- **THEN** before the Undo the text read `Plans  for Q3`, a blank line, `![[chart.png]]`, a blank line and an empty line with the caret, and the Undo restores `Plans /image for Q3` with nothing else changed
+- **THEN** before the Undo the text read `Plans  for Q3`, `Call Jon`, a blank line, `![[chart.png]]`, a blank line and an empty line with the caret, and the Undo restores `Plans /image for Q3` with nothing else changed
 
 ### Requirement: Choosers ask only what a component needs
 A component that needs a choice SHALL ask for it in a small chooser: a size grid for tables, a type menu for callouts (Note, Tip, Warning, Danger, Quote), a language list with Other… for code blocks, the link editor for links and note links, the file panel for images and PDFs, and the shared date picker for dates. Choosers SHALL take key, commit on Return, close on Escape or ⌘W, and return focus to the note at its caret. Cancelling a chooser SHALL insert nothing and register no Undo.
