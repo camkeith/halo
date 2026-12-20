@@ -137,6 +137,10 @@ public actor ModelManager {
     private var holder: UUID?
     private var waiters: [Waiter] = []
     private var jobs: [UUID: Job] = [:]
+    /// Cancels that arrived before their job: the request takes more hops to get here than its cancel does.
+    private var earlyCancels: [UUID: ContinuousClock.Instant] = [:]
+    /// How long an early cancel waits for its job.
+    static let earlyCancelLifetime = Duration.seconds(30)
     private var reservations: [UUID: Reservation] = [:]
     private var backgroundPaused = false
     private var normalTimer: Task<Void, Never>?
@@ -283,6 +287,8 @@ public actor ModelManager {
     private func runJob<T: Sendable>(id: UUID, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
         let task = Task { try await body() }
         jobs[id] = Job(cancel: { task.cancel() })
+        forgetExpiredCancels()
+        if earlyCancels.removeValue(forKey: id) != nil { task.cancel() }
         updateTransaction()
         defer {
             jobs[id] = nil
@@ -399,8 +405,19 @@ public actor ModelManager {
         }
     }
 
+    /// Cancels the job for `requestID`, or the job that registers under it within `earlyCancelLifetime`.
     public func cancel(requestID: UUID) {
-        jobs[requestID]?.cancel()
+        if let job = jobs[requestID] {
+            job.cancel()
+        } else {
+            forgetExpiredCancels()
+            earlyCancels[requestID] = env.now()
+        }
+    }
+
+    private func forgetExpiredCancels() {
+        let now = env.now()
+        earlyCancels = earlyCancels.filter { now - $0.value < Self.earlyCancelLifetime }
     }
 
     private func generateHoldingToken(
