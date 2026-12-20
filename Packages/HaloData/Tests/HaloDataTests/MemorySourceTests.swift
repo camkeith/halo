@@ -126,6 +126,18 @@ import Testing
         }
     }
 
+    @Test func anUndoneNoteStaysWhileAMemoryCameFromIt() async throws {
+        try await withAskStore { store, _ in
+            let (id, note) = try await take(.note, store, words)
+            #expect(try await store.deleteUnrememberedNote(id: note) == false)
+            #expect(try await store.noteRecord(id: note) != nil)
+            #expect(try await store.memories().map(\.memoryID) == [id])
+            let plain = try await store.createNote(title: "Plain", body: words, at: askEpoch)
+            #expect(try await store.deleteUnrememberedNote(id: plain))
+            #expect(try await store.noteRecord(id: plain) == nil)
+        }
+    }
+
     @Test func keepHoldsTheFactForGood() async throws {
         try await withAskStore { store, _ in
             let (id, call) = try await take(.meeting, store, words)

@@ -641,6 +641,23 @@ public actor LocalStore {
         }
     }
 
+    /// The same, unless the owner remembered something from the note. Returns whether it purged. Nothing can be
+    /// remembered between the check and the purge.
+    public func deleteUnrememberedNote(id: String) async throws -> Bool {
+        try await exclusiveWithGraphWithdrawal {
+            let isRemembered = try await self.read { db in
+                try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM memory_source WHERE kind = 'note' AND source_id = ?)",
+                    arguments: [id]) ?? false
+            }
+            if isRemembered { return false }
+            try await self.purgeNoteNow(id: id)
+            try await self.requireFullTruncate()
+            try await self.sweepAttachmentFiles()
+            return true
+        }
+    }
+
     /// Purges a note that is still untouched: not in Trash, an empty body, no version but its creation, and a title
     /// `keep` accepts (`keep` also answers false when the caller no longer wants the purge). The check and the purge
     /// are one transaction, so a write that commits first keeps the note (add-notes-editor D7). Returns whether it
