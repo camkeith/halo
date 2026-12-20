@@ -165,6 +165,49 @@ import Testing
         #expect(runner.acceptableText == "Second")
     }
 
+    @Test func aRunCancelledBeforeItAsksNeverReachesTheService() async {
+        let service = Fake([Fake.reply("<rewrite>Second</rewrite>")])
+        let runner = runner(service)
+        runner.run(table)
+        runner.run(change)
+        await runner.settle()
+        #expect(service.requests.count == 1 && runner.job?.instruction == change.instruction)
+        #expect(runner.acceptableText == "Second")
+    }
+
+    @Test func aRunCancelledWhileItWritesHoldsUpNothing() async {
+        let runner = runner(Fake([Fake.hang(.text("<rewrite>First")), Fake.reply("<rewrite>Second</rewrite>")]))
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("First")] })
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.acceptableText == "Second")
+    }
+
+    @Test func aServiceThatNeverHearsTheCancelHoldsUpNeitherStopNorTheNextCommand() async throws {
+        let gate = Fake.Gate()
+        defer { gate.open() }
+        let service = Fake([
+            Fake.deaf(gate, .text("<rewrite>First")), Fake.deaf(gate, .text("<rewrite>Again")),
+            Fake.reply("<rewrite>Third</rewrite>"),
+        ])
+        let runner = runner(service)
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("First")] })
+        runner.stop()
+        #expect(runner.state == .stopped(.init(text: "First", blocks: [.text("First")], warnings: [])))
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("Again")] })
+        runner.cancel()
+        #expect(runner.state == .idle)
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.acceptableText == "Third")
+        gate.open()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(runner.acceptableText == "Third")
+    }
+
     @Test func cancelDropsEverything() async throws {
         let runner = runner(Fake([Fake.hang(.text("<rewrite>First"))]))
         runner.run(table)

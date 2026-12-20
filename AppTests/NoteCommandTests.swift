@@ -161,8 +161,10 @@ import Testing
         await rig.accept()
         #expect(session.view.string == "A very long sentence here.")
         #expect(rig.controller.isPresented && rig.controller.refusal == .textChanged)
-        // The result can still be copied.
-        rig.controller.copyResult()
+        // Replace is gone, and Return copies the result instead.
+        #expect(rig.controller.state.buttons == [.copy, .retry, .discard] && !rig.controller.state.canAccept)
+        rig.controller.pressReturn()
+        #expect(session.view.string == "A very long sentence here.")
         #expect(rig.copied == ["Shorter."] && rig.controller.state.title(.copy) == "Copied")
     }
 
@@ -299,6 +301,9 @@ import Testing
         let body = "Read this sentence."
         let session = try await rig.open(body, select: NSRange(location: 0, length: 19))
         rig.say("make this formal")
+        // The first command reaches the service before the second: a run cancelled earlier never asks, and the second
+        // would take the step that hangs.
+        #expect(await eventually { rig.controller.state.content == .working(.reading, .blocks([.text("First")])) })
         let target = rig.controller.target
         rig.isPanelKey = true
         rig.notes.window.makeFirstResponder(nil)

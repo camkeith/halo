@@ -63,6 +63,39 @@ final class FakeModelService: ModelRequestService {
         }
     }
 
+    /// Sends `events`, then answers only when `gate` opens: a service that never hears the cancel.
+    static func deaf(_ gate: Gate, _ events: LLMStreamEvent.Kind...) -> Step {
+        { request, send in
+            events.forEach(send)
+            await gate.wait()
+            return result("<rewrite>Late</rewrite>", request)
+        }
+    }
+
+    /// Until it opens, every `wait()` stays, cancelled or not.
+    nonisolated final class Gate: Sendable {
+        private let state = Mutex<(isOpen: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let isOpen = state.withLock { state in
+                    if !state.isOpen { state.waiting.append(continuation) }
+                    return state.isOpen
+                }
+                if isOpen { continuation.resume() }
+            }
+        }
+
+        func open() {
+            let waiting = state.withLock { state in
+                state.isOpen = true
+                defer { state.waiting = [] }
+                return state.waiting
+            }
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+
     static func error(_ error: LLMServiceError) -> Step { { _, _ in throw error } }
     static var lost: Step { { _, _ in .cancelled() } }
 
