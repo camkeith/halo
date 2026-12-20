@@ -7,7 +7,7 @@ import Testing
 @Suite struct CleanupRequestShapeTests {
     @Test func theRequestEncodesExactlyTextControlAndDeadline() throws {
         let request = CleanupModelRequest(
-            text: "send it to Siobhan", control: CleanupControl(style: .standard, lists: true, email: false),
+            text: "send it to Cameron", control: CleanupControl(style: .standard, lists: true, email: false),
             deadlineMilliseconds: 250)
         let object = try #require(
             try JSONSerialization.jsonObject(with: try request.jsonData()) as? [String: Any])

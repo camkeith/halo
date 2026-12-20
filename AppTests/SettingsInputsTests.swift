@@ -516,7 +516,7 @@ import Testing
         personalization.screenNames = false
         let library = try await TemporaryStore()
         defer { library.remove() }
-        _ = try await library.store.addWord(term: "Siobhan")
+        _ = try await library.store.addWord(term: "Cameron")
         let alwaysOn = AlwaysOnSettings(defaults: defaults)
         let history = DictationHistorySettings(defaults: defaults)
         history.keep = .forever
@@ -535,7 +535,7 @@ import Testing
         #expect(personalization.learn)
         #expect(personalization.screenNames)
         #expect(PersonalizationSettings(defaults: defaults).learn)
-        #expect(try await library.store.dictionaryEntries().map(\.term) == ["Siobhan"])
+        #expect(try await library.store.dictionaryEntries().map(\.term) == ["Cameron"])
         #expect(history.keep == .thirtyDays)
         #expect(history.audio == .sevenDays)
         #expect(history.showFineness)

@@ -173,7 +173,7 @@ import Testing
         }
         let request = BoostVocabularyRequest(
             sessionID: UUID(),
-            terms: [BoostTerm(text: "Siobhan Gallagher", aliases: ["shivon"]), BoostTerm(text: "pgvector")])
+            terms: [BoostTerm(text: "Cameron Gallagher", aliases: ["safeer"]), BoostTerm(text: "pgvector")])
         #expect(try BoostVocabularyRequest(jsonData: request.jsonData()) == request)
     }
 

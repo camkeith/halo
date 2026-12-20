@@ -486,6 +486,8 @@ final class GatedMeetingStore: MeetingStore {
     /// Meetings a toast's Delete moved to Trash, with their change sets.
     private(set) var trashed: [(id: String, changeSet: String)] = []
     private(set) var firstUses = 0
+    var termsAccepted = true
+    private(set) var termsAsked = 0
     private(set) var coordinator: MeetingCoordinator!
 
     init(
@@ -533,7 +535,8 @@ final class GatedMeetingStore: MeetingStore {
                 announcer: MeetingAnnouncer { [unowned self] text, priority in
                     announcements.append((text, priority))
                 },
-                clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase))
+                clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase,
+                termsAccepted: { [unowned self] in termsAccepted }))
         coordinator.onNotice = { [unowned self] notice in
             notices.append(notice)
             barNotices.append(notice)
@@ -550,6 +553,7 @@ final class GatedMeetingStore: MeetingStore {
         }
         coordinator.onOpenMeeting = { [unowned self] id in opened.append(id) }
         coordinator.onTrashedMeeting = { [unowned self] id, changeSet in trashed.append((id, changeSet)) }
+        coordinator.onTermsNeeded = { [unowned self] in termsAsked += 1 }
         coordinator.onFirstUse = { [unowned self] in firstUses += 1 }
         coordinator.activate()
     }

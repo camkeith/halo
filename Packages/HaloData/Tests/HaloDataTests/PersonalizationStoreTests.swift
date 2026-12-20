@@ -46,12 +46,12 @@ import Testing
         try await withPersonalStore { store in
             let set = try #require(
                 try await store.learn(
-                    pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept))
+                    pairs: [LearnedPair(wrong: "Safeer", right: "Szaphir")], via: .correction, from: .notKept))
             let entry = try #require(try await store.dictionaryEntries().first)
-            #expect(entry.term == "Siobhan")
+            #expect(entry.term == "Szaphir")
             #expect(entry.source == .learned)
             let alias = try #require(try await store.aliases(entryID: entry.id).first)
-            #expect(alias.text == "Shivon")
+            #expect(alias.text == "Safeer")
             #expect(alias.source == .learned)
             #expect(alias.learnedVia == .correction)
             #expect(alias.count == 1)
@@ -59,7 +59,7 @@ import Testing
             #expect(try await setCount(store) == 1)
 
             _ = try await store.learn(
-                pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept)
+                pairs: [LearnedPair(wrong: "Safeer", right: "Szaphir")], via: .correction, from: .notKept)
             #expect(try await store.aliases(entryID: entry.id).first?.count == 2)
             #expect(try await store.dictionaryEntries().count == 1)
         }
@@ -104,8 +104,8 @@ import Testing
             try await seedMixed(store)
             let before = try await personalDump(store)
             let set = try #require(try await store.clearLearned())
-            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
-            #expect(try await store.aliases().map(\.text) == ["Shivon"])
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Szaphir"])
+            #expect(try await store.aliases().map(\.text) == ["Safeer"])
             #expect(try await store.learnCandidates().isEmpty)
             #expect(try await store.tombstones().isEmpty)
             #expect(try await store.changeMessage(id: set) == "Moved learned words to Trash")
@@ -130,15 +130,15 @@ import Testing
 
     @Test func editStarAndRemoveAreUndoable() async throws {
         try await withPersonalStore { store in
-            _ = try await store.addWord(term: "Shivon", aliases: ["shiv on"])
+            _ = try await store.addWord(term: "Safeer", aliases: ["saf eer"])
             let entry = try #require(try await store.dictionaryEntries().first)
             let before = try await personalDump(store)
-            let edit = try #require(try await store.editWord(id: entry.id, term: "Siobhan", aliases: ["Shivon"]))
-            #expect(try await store.dictionaryEntries().first?.term == "Siobhan")
-            #expect(try await store.aliases().map(\.text) == ["Shivon"])
+            let edit = try #require(try await store.editWord(id: entry.id, term: "Szaphir", aliases: ["Safeer"]))
+            #expect(try await store.dictionaryEntries().first?.term == "Szaphir")
+            #expect(try await store.aliases().map(\.text) == ["Safeer"])
             try await store.undoChangeSet(edit)
             #expect(try await personalDump(store) == before)
-            #expect(try await store.editWord(id: entry.id, term: "Shivon") == nil)
+            #expect(try await store.editWord(id: entry.id, term: "Safeer") == nil)
 
             let star = try #require(try await store.setStarred(id: entry.id, starred: true))
             #expect(try await store.dictionaryEntries().first?.starred == true)
@@ -155,11 +155,11 @@ import Testing
 
     @Test func teachAddsTheTermAndATaughtAlias() async throws {
         try await withPersonalStore { store in
-            let set = try #require(try await store.teach(term: "Siobhan", alias: "Shivon"))
+            let set = try #require(try await store.teach(term: "Szaphir", alias: "Safeer"))
             let alias = try #require(try await store.aliases().first)
             #expect(alias.learnedVia == .teach)
             #expect(try await store.dictionaryEntries().first?.source == .manual)
-            #expect(try await store.teach(term: "Siobhan", alias: "Shivon") == nil)
+            #expect(try await store.teach(term: "Szaphir", alias: "Safeer") == nil)
             try await store.undoChangeSet(set)
             #expect(try await store.dictionaryEntries().isEmpty)
         }
@@ -224,17 +224,17 @@ import Testing
 
     @Test func usageIsRecordedWithoutAChangeSet() async throws {
         try await withPersonalStore { store in
-            _ = try await store.addWord(term: "Siobhan")
+            _ = try await store.addWord(term: "Szaphir")
             let entry = try #require(try await store.dictionaryEntries().first)
             let sets = try await setCount(store)
             try await store.recordUse(entryIDs: [entry.id], at: Date(timeIntervalSince1970: 1_800_000_000))
             let used = try #require(try await store.dictionaryEntries().first)
             #expect(used.hitCount == 1)
             #expect(used.lastUsedAt == Date(timeIntervalSince1970: 1_800_000_000))
-            try await addTombstone(store, span: "Shivon", term: "Siobhan")
-            try await addTombstone(store, span: "shivon", term: "SIOBHAN")
+            try await addTombstone(store, span: "Safeer", term: "Szaphir")
+            try await addTombstone(store, span: "safeer", term: "SZAPHIR")
             #expect(
-                try await store.tombstones().map(\.pair) == [TombstonePair(spanFold: "shivon", termFold: "siobhan")])
+                try await store.tombstones().map(\.pair) == [TombstonePair(spanFold: "safeer", termFold: "szaphir")])
             #expect(try await setCount(store) == sets)
         }
     }
@@ -243,29 +243,29 @@ import Testing
     /// Halo) lifts it, and Undo of that edit puts it back. Other pairs stay blocked.
     @Test func statingAPairLiftsItsTombstone() async throws {
         try await withPersonalStore { store in
-            let shivon = TombstonePair(spanFold: "shivon", termFold: "siobhan")
-            let chevonne = TombstonePair(spanFold: "chevonne", termFold: "siobhan")
-            try await addTombstone(store, span: "Shivon", term: "Siobhan")
-            try await addTombstone(store, span: "Chevonne", term: "Siobhan")
-            let added = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
-            #expect(try await store.tombstones().map(\.pair) == [chevonne])
+            let safeer = TombstonePair(spanFold: "safeer", termFold: "szaphir")
+            let chafeer = TombstonePair(spanFold: "chafeer", termFold: "szaphir")
+            try await addTombstone(store, span: "Safeer", term: "Szaphir")
+            try await addTombstone(store, span: "Chafeer", term: "Szaphir")
+            let added = try await store.addWord(term: "Szaphir", aliases: ["Safeer"])
+            #expect(try await store.tombstones().map(\.pair) == [chafeer])
             try await store.undoChangeSet(added)
-            #expect(Set(try await store.tombstones().map(\.pair)) == [shivon, chevonne])
+            #expect(Set(try await store.tombstones().map(\.pair)) == [safeer, chafeer])
 
-            _ = try await store.addWord(term: "Siobhan")
-            #expect(Set(try await store.tombstones().map(\.pair)) == [shivon, chevonne])
+            _ = try await store.addWord(term: "Szaphir")
+            #expect(Set(try await store.tombstones().map(\.pair)) == [safeer, chafeer])
             let entry = try #require(try await store.dictionaryEntries().first)
-            _ = try await store.editWord(id: entry.id, term: "Siobhan", aliases: ["Chevonne"])
-            #expect(try await store.tombstones().map(\.pair) == [shivon])
+            _ = try await store.editWord(id: entry.id, term: "Szaphir", aliases: ["Chafeer"])
+            #expect(try await store.tombstones().map(\.pair) == [safeer])
 
-            _ = try await store.teach(term: "Siobhan", alias: "Shivon")
+            _ = try await store.teach(term: "Szaphir", alias: "Safeer")
             #expect(try await store.tombstones().isEmpty)
         }
     }
 
     @Test func anAgentAuthorAndTurnAreStored() async throws {
         try await withPersonalStore { store in
-            let set = try await store.addWord(term: "Siobhan", author: .agent, turnID: "turn-1")
+            let set = try await store.addWord(term: "Szaphir", author: .agent, turnID: "turn-1")
             let row = try await store.withDatabase { db -> [String?] in
                 guard
                     let row = try Row.fetchOne(
@@ -285,15 +285,15 @@ import Testing
         defer { fixture.remove() }
         let first = fixture.store()
         try await first.open()
-        _ = try await first.addWord(term: "Siobhan", aliases: ["Shivon"])
+        _ = try await first.addWord(term: "Szaphir", aliases: ["Safeer"])
         await first.close()
         let second = fixture.store()
         try await second.open()
         let entry = try #require(try await second.dictionaryEntries().first)
-        #expect(entry.term == "Siobhan")
+        #expect(entry.term == "Szaphir")
         #expect(entry.source == .manual)
         let alias = try #require(try await second.aliases(entryID: entry.id).first)
-        #expect(alias.text == "Shivon")
+        #expect(alias.text == "Safeer")
         #expect(alias.source == .manual)
     }
 
@@ -302,8 +302,8 @@ import Testing
             try await seedMixed(store)
             let when = try #require(StoreTime.date(from: "2026-01-01T00:00:00Z"))
             let set = try #require(try await store.clearLearned(at: when))
-            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
-            #expect(try await store.aliases().map(\.text) == ["Shivon"])
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Szaphir"])
+            #expect(try await store.aliases().map(\.text) == ["Safeer"])
             #expect(try await store.learnCandidates().isEmpty)
             #expect(try await store.tombstones().isEmpty)
             let trash = try await store.trashRows()
@@ -311,15 +311,15 @@ import Testing
             let word = try #require(trash.first { $0.kind == .word })
             #expect(word.title == "Eoin")
             let spelling = try #require(trash.first { $0.kind == .spelling })
-            #expect(spelling.title == "Chevonne")
+            #expect(spelling.title == "Chafeer")
             #expect(trash.first { $0.kind == .suggestion }?.title == "Marid for Mairéad")
             #expect(word.eraseAt == when.addingTimeInterval(StoreTime.retentionSeconds))
 
             _ = try await store.restorePersonalization(id: word.id, kind: .word, at: when)
-            #expect(try await store.dictionaryEntries().map(\.term).sorted() == ["Eoin", "Siobhan"])
+            #expect(try await store.dictionaryEntries().map(\.term).sorted() == ["Eoin", "Szaphir"])
             #expect(try await store.aliases(entryID: word.id).map(\.text) == ["Owen"])
             _ = try await store.restorePersonalization(id: spelling.id, kind: .spelling, at: when)
-            #expect(try await store.aliases().map(\.text).sorted() == ["Chevonne", "Owen", "Shivon"])
+            #expect(try await store.aliases().map(\.text).sorted() == ["Chafeer", "Owen", "Safeer"])
 
             try await store.undoChangeSet(set)
             #expect(try await store.tombstones().count == 1)
@@ -329,17 +329,17 @@ import Testing
 
     @Test func deleteAllWordsGoesToTrashAndALiveWordBlocksPutBack() async throws {
         try await withPersonalStore { store in
-            _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
+            _ = try await store.addWord(term: "Szaphir", aliases: ["Safeer"])
             let when = try #require(StoreTime.date(from: "2026-01-01T00:00:00Z"))
             _ = try #require(try await store.deleteAllWords(at: when))
             #expect(try await store.dictionaryEntries().isEmpty)
             let word = try #require(try await store.trashRows().first { $0.kind == .word })
-            #expect(word.title == "Siobhan")
-            _ = try await store.addWord(term: "Siobhan")
-            await #expect(throws: StoreError.duplicate(existingTerm: "Siobhan")) {
+            #expect(word.title == "Szaphir")
+            _ = try await store.addWord(term: "Szaphir")
+            await #expect(throws: StoreError.duplicate(existingTerm: "Szaphir")) {
                 try await store.restorePersonalization(id: word.id, kind: .word, at: when)
             }
-            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Szaphir"])
             #expect(try await store.trashRows().contains { $0.id == word.id })
         }
     }
@@ -391,9 +391,9 @@ import Testing
             #expect(try await store.trashRows().isEmpty)
             #expect(try await store.learnCandidates().isEmpty)
             #expect(try await store.tombstones().isEmpty)
-            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
-            #expect(try await journalHolds(store, "Siobhan"))
-            for erased in ["Chevonne", "Owen", "Marid", "Mairéad", "bellwether", "nevewhether"] {
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Szaphir"])
+            #expect(try await journalHolds(store, "Szaphir"))
+            for erased in ["Chafeer", "Owen", "Marid", "Mairéad", "bellwether", "nevewhether"] {
                 #expect(try await journalHolds(store, erased) == false)
             }
         }
@@ -401,13 +401,13 @@ import Testing
 
     @Test func removingOneWordStillDeletesIt() async throws {
         try await withPersonalStore { store in
-            _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
+            _ = try await store.addWord(term: "Szaphir", aliases: ["Safeer"])
             let entry = try #require(try await store.dictionaryEntries().first)
             _ = try #require(try await store.removeWords(ids: [entry.id]))
             #expect(try await store.dictionaryEntries().isEmpty)
             #expect(try await store.trashRows().isEmpty)
-            #expect(try await journalHolds(store, "Siobhan"))
-            #expect(try await journalHolds(store, "Shivon"))
+            #expect(try await journalHolds(store, "Szaphir"))
+            #expect(try await journalHolds(store, "Safeer"))
         }
     }
 }
@@ -422,8 +422,8 @@ func withPersonalStore(_ body: (LocalStore) async throws -> Void) async throws {
 
 /// A manual entry with a manual alias and a learned alias, a learned entry with its alias, a candidate and a tombstone.
 private func seedMixed(_ store: LocalStore) async throws {
-    _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
-    _ = try await store.learn(pairs: [LearnedPair(wrong: "Chevonne", right: "Siobhan")], via: .field, from: .notKept)
+    _ = try await store.addWord(term: "Szaphir", aliases: ["Safeer"])
+    _ = try await store.learn(pairs: [LearnedPair(wrong: "Chafeer", right: "Szaphir")], via: .field, from: .notKept)
     _ = try await store.learn(pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction, from: .notKept)
     _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
     try await addTombstone(store, span: "Neve whether", term: "Bellwether")

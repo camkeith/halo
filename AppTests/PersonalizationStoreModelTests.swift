@@ -57,17 +57,17 @@ import Testing
         await store.rebuild()
         #expect(record.published.last?.glossary.isEmpty == true)
 
-        let id = try await store.edit { try await $0.addWord(term: "Siobhan", aliases: ["Shivon"]) }
+        let id = try await store.edit { try await $0.addWord(term: "Szaphir", aliases: ["Safeer"]) }
         #expect(id != nil)
         let glossary = try #require(record.published.last?.glossary)
-        #expect(glossary.entries.map(\.canonical) == ["Siobhan"])
-        #expect(glossary.entries.first?.aliases.map(\.text) == ["Shivon"])
+        #expect(glossary.entries.map(\.canonical) == ["Szaphir"])
+        #expect(glossary.entries.first?.aliases.map(\.text) == ["Safeer"])
 
         // The main-actor snapshot keeps it, with the term words' common-word answers (D5).
         let snapshot = PersonalizationSnapshot(commonWords: rareWords(), language: { .en })
         snapshot.publish(try #require(record.published.last))
-        #expect(snapshot.glossary.glossary.entries.map(\.canonical) == ["Siobhan"])
-        #expect(!snapshot.glossary.termWords.isCommon("siobhan"))
+        #expect(snapshot.glossary.glossary.entries.map(\.canonical) == ["Szaphir"])
+        #expect(!snapshot.glossary.termWords.isCommon("szaphir"))
     }
 
     @Test func deletingTheLastWordUnloadsBoosting() async throws {
@@ -83,7 +83,7 @@ import Testing
         await store.rebuild()
         #expect(record.boosting == [false, true])
         // A second word changes nothing for the service.
-        _ = try await store.edit { try await $0.addWord(term: "Siobhan") }
+        _ = try await store.edit { try await $0.addWord(term: "Szaphir") }
         #expect(record.boosting == [false, true])
 
         let ids = try await library.store.dictionaryEntries().map(\.id)
@@ -128,11 +128,11 @@ import Testing
         try await library.store.finishDictationJournal(
             id: id,
             text: DictationTextFields(
-                rawText: "ask Shivon", engine: "parakeetUltra", language: "en", audioMilliseconds: nil,
+                rawText: "ask Safeer", engine: "parakeetUltra", language: "en", audioMilliseconds: nil,
                 decodeMilliseconds: nil))
         let key = DictationHistory.key(id)
-        _ = try await store.learnCorrection([LearnedPair(wrong: "Shivon", right: "Siobhan")], from: key)
-        #expect(record.published.last?.glossary.entries.map(\.canonical) == ["Siobhan"])
+        _ = try await store.learnCorrection([LearnedPair(wrong: "Safeer", right: "Szaphir")], from: key)
+        #expect(record.published.last?.glossary.entries.map(\.canonical) == ["Szaphir"])
         let (changes, continuation) = AsyncStream.makeStream(of: DictationHistoryChange.self)
         let moved = try #require(try await library.store.trashDictations(ids: [key], at: Date()))
         continuation.yield(.removed(id: key))
@@ -168,13 +168,13 @@ import Testing
                 id,
                 DictationHistoryText(
                     transcript: Transcript(
-                        text: "ask Shivon", engine: .ultra, language: .en, mode: .batch,
+                        text: "ask Safeer", engine: .ultra, language: .en, mode: .batch,
                         audioMilliseconds: 1_000,
                         decodeMilliseconds: 10)))
             sink.settledWithFieldGroup(id, .inserted(.verified), nil)
             return id
         }
-        let pairs = [LearnedPair(wrong: "Shivon", right: "Siobhan")]
+        let pairs = [LearnedPair(wrong: "Safeer", right: "Szaphir")]
         for _ in 0..<2 {
             let id = dictate()
             if deleted {
@@ -184,10 +184,10 @@ import Testing
             await snapshot.learned(pairs, from: id)?.value
         }
         let kept = keep == .off || !deleted
-        #expect(try await library.store.dictionaryEntries().map(\.term) == (kept ? ["Siobhan"] : []))
+        #expect(try await library.store.dictionaryEntries().map(\.term) == (kept ? ["Szaphir"] : []))
         #expect(try await library.store.learnCandidates().isEmpty)
         _ = try await library.store.deleteAllDictations()
-        #expect(try await library.store.dictionaryEntries().map(\.term) == (keep == .off ? ["Siobhan"] : []))
+        #expect(try await library.store.dictionaryEntries().map(\.term) == (keep == .off ? ["Szaphir"] : []))
     }
 
     @Test func aCandidateSeenTwiceIsLearnedWithOneNotice() async throws {
@@ -225,7 +225,7 @@ import Testing
     @Test func rebuildCountsMatchTheStore() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
-        _ = try await library.store.addWord(term: "Siobhan", aliases: ["Shivon", "Shevaun"])
+        _ = try await library.store.addWord(term: "Szaphir", aliases: ["Safeer", "Saphyre"])
         _ = try await library.store.addWord(term: "pgvector", aliases: ["PG vector"])
         _ = try await library.store.addWord(term: "tRPC")
         let record = PersonalizationHookRecord()
@@ -241,14 +241,14 @@ import Testing
     @Test func settledDictationsCountTheirUses() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
-        _ = try await library.store.addWord(term: "Siobhan")
+        _ = try await library.store.addWord(term: "Szaphir")
         _ = try await library.store.addSnippet(trigger: "my address", expansion: "1 Main Street")
         let record = PersonalizationHookRecord()
         let store = makeStore(library, record: record)
         await store.rebuild()
         await store.recordUses([
             LoggedReplacement(
-                original: "Shivon", replacement: "Siobhan", kind: .fuzzy, source: .dictionary, occurrence: 0),
+                original: "Safeer", replacement: "Szaphir", kind: .fuzzy, source: .dictionary, occurrence: 0),
             LoggedReplacement(
                 original: "Oluwasean", replacement: "Oluwaseun", kind: .fuzzy, source: .screen, occurrence: 0),
             LoggedReplacement(

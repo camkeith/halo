@@ -14,8 +14,8 @@ Settings SHALL have a Dictionary pane after Dictation laid out as a header, a ta
 - **THEN** the list shows entries whose word or alias contains "sio", ignoring case and accents
 
 #### Scenario: Star
-- **WHEN** the user stars "Siobhan"
-- **THEN** the star's hint says "Starred words are listened for first.", the change is journaled, and "Siobhan" is placed before unstarred entries in the next dictation's boost vocabulary
+- **WHEN** the user stars "Szaphir"
+- **THEN** the star's hint says "Starred words are listened for first.", the change is journaled, and "Szaphir" is placed before unstarred entries in the next dictation's boost vocabulary
 
 #### Scenario: Explicit alias on a common word
 - **WHEN** the user saves the sounds-like "sequel" for "SQL"
@@ -25,7 +25,7 @@ Settings SHALL have a Dictionary pane after Dictation laid out as a header, a ta
 The Learned filter SHALL list learn candidates first, each with Add and Dismiss, then learned entries newest first with the date and how each was learned.
 
 #### Scenario: Suggestion dismissed
-- **WHEN** the Learned filter lists the suggestion "Shivon → Siobhan, seen once" and the user chooses Dismiss
+- **WHEN** the Learned filter lists the suggestion "Safeer → Szaphir, seen once" and the user chooses Dismiss
 - **THEN** the suggestion leaves the list and is never learned
 
 ### Requirement: The Dictionary pane has a real empty state

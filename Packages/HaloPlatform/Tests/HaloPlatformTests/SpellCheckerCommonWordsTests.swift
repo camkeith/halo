@@ -27,23 +27,23 @@ import Testing
 
     @Test func theLiveSpellCheckerAnswers() {
         let words = SpellCheckerCommonWords()
-        let answers = words.answers(for: ["the", "sentry", "gate", "Siobhan", "pgvector"], language: .en)
+        let answers = words.answers(for: ["the", "sentry", "gate", "Szaphir", "pgvector"], language: .en)
         #expect(answers.isCommon("the"))
         #expect(answers.isCommon("sentry"))
         #expect(answers.isCommon("gate"))
-        #expect(!answers.isCommon("Siobhan"))
+        #expect(!answers.isCommon("Szaphir"))
         #expect(!answers.isCommon("pgvector"))
     }
 
     @Test func theSecondCallHitsTheMemo() {
         let speller = FakeSpeller()
         let words = SpellCheckerCommonWords(lookup: speller.lookup)
-        let first = words.answers(for: ["the", "Siobhan"], language: .en)
-        #expect(speller.lookups.map(\.word).sorted() == ["Siobhan", "siobhan", "the"])
-        let second = words.answers(for: ["siobhan", "THE"], language: .en)
+        let first = words.answers(for: ["the", "Szaphir"], language: .en)
+        #expect(speller.lookups.map(\.word).sorted() == ["Szaphir", "szaphir", "the"])
+        let second = words.answers(for: ["szaphir", "THE"], language: .en)
         #expect(speller.lookups.count == 3)
         #expect(first == second)
-        #expect(!second.isCommon("Siobhan"))
+        #expect(!second.isCommon("Szaphir"))
         #expect(second.isCommon("the"))
     }
 
@@ -96,11 +96,11 @@ import Testing
 
     @Test func answersCrossIntoADetachedSnap() async {
         let words = SpellCheckerCommonWords()
-        let answers = words.answers(for: ["Siobhann", "Siobhan"], language: .en)
-        let glossary = Glossary(entries: [GlossaryEntry(canonical: "Siobhan")])
+        let answers = words.answers(for: ["Szaphirr", "Szaphir"], language: .en)
+        let glossary = Glossary(entries: [GlossaryEntry(canonical: "Szaphir")])
         let result = await Task.detached {
-            SnapPass.apply("send it to Siobhann", glossary: glossary, commonWords: answers)
+            SnapPass.apply("send it to Szaphirr", glossary: glossary, commonWords: answers)
         }.value
-        #expect(result.text == "send it to Siobhan")
+        #expect(result.text == "send it to Szaphir")
     }
 }

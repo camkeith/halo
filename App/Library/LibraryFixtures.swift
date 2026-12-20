@@ -90,7 +90,7 @@
             trashed("trash-meeting-1", "Vendor call", day: -2, hour: 11, minute: 10, kind: .meeting),
             trashed("trash-meeting-2", "Meeting", day: -12, hour: 15, minute: 45, kind: .meeting),
             trashed("trash-word-1", "kubectl", day: -4, hour: 10, minute: 15, kind: .word),
-            trashed("trash-spelling-1", "Chevonne", day: -4, hour: 10, minute: 16, kind: .spelling),
+            trashed("trash-spelling-1", "cube cuttle", day: -4, hour: 10, minute: 16, kind: .spelling),
             trashed("trash-snippet-1", "my address", day: -6, hour: 8, minute: 30, kind: .snippet),
         ]
 

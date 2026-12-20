@@ -50,6 +50,25 @@ import Testing
         _ = await rig.until { rig.coordinator.postPass.isIdle }
     }
 
+    /// Nothing records and no consent window opens before the Terms are accepted, whoever starts the meeting.
+    @Test(arguments: [true, false]) func aMeetingWaitsForTheTerms(consentShown: Bool) async throws {
+        let rig = try await MeetingRig(consentShown: consentShown)
+        defer { rig.remove() }
+        rig.termsAccepted = false
+        await rig.coordinator.toggle()
+        #expect(rig.termsAsked == 1)
+        #expect(rig.firstUses == 0)
+        #expect(rig.mics.isEmpty)
+        #expect(rig.coordinator.currentMeetingID == nil)
+
+        rig.termsAccepted = true
+        await rig.coordinator.toggle()
+        #expect(rig.termsAsked == 1)
+        #expect(rig.firstUses == (consentShown ? 0 : 1))
+        #expect((rig.coordinator.currentMeetingID != nil) == consentShown)
+        if consentShown { await stop(rig) }
+    }
+
     /// Spec "First meeting" and "Consent text": no audio before Continue; after it the Me track records.
     @Test func firstMeetingRecordsOnlyAfterContinue() async throws {
         let rig = try await MeetingRig(consentShown: false, probe: nil)

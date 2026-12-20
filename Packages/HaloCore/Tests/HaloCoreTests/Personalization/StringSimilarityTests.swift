@@ -5,7 +5,7 @@ import Testing
 @Suite struct StringSimilarityTests {
     @Test func levenshteinRatio() {
         #expect(abs(StringSimilarity.levenshteinRatio("kitten", "sitting") - 0.5714) < 0.001)
-        #expect(abs(StringSimilarity.levenshteinRatio("siobhann", "siobhan") - 0.875) < 0.001)
+        #expect(abs(StringSimilarity.levenshteinRatio("szaphirr", "szaphir") - 0.875) < 0.001)
         #expect(StringSimilarity.levenshteinRatio("same", "same") == 1)
     }
 
@@ -19,14 +19,15 @@ import Testing
     @Test func metaphoneKeys() {
         // Original Metaphone spells "TH" as 0, so "Thompson" is 0MPSN (jellyfish agrees), not PHP's TMSN.
         #expect(StringSimilarity.metaphone("Thompson") == "0MPSN")
-        #expect(StringSimilarity.metaphone("Shivon") == "XFN")
-        #expect(StringSimilarity.metaphone("Siobhan") == "XBHN")
-        #expect(StringSimilarity.metaphone("Shivon") != StringSimilarity.metaphone("Siobhan"))
+        #expect(StringSimilarity.metaphone("Safeer") == "SFR")
+        #expect(StringSimilarity.metaphone("Szaphir") == "SSFR")
+        #expect(StringSimilarity.metaphone("Safeer") != StringSimilarity.metaphone("Szaphir"))
         let expected = [
             "knight": "NT", "wright": "RT", "school": "SXL", "character": "XRKTR", "judge": "JJ", "phone": "FN",
             "xavier": "SFR", "science": "SSNS", "which": "WX", "ghost": "KHST", "bough": "B", "thumb": "0M",
             "nation": "NXN", "caesar": "KSR", "quick": "KK", "yellow": "YL", "gnome": "NM", "aero": "ER", "hugh": "H",
             "tchaikovsky": "XKFSK", "barclays": "BRKLS", "barkleys": "BRKLS", "oluwaseun": "OLWSN",
+            "shovel": "XFL", "river": "RFR",
         ]
         for (word, key) in expected { #expect(StringSimilarity.metaphone(word) == key, "\(word)") }
     }

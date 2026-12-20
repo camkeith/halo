@@ -488,7 +488,7 @@ import Vision
         let now = Date.now
         let noteID = try await store.insertNote(title: "Trashed note", body: "", createdAt: now)
         try await store.trashNote(id: noteID, at: now)
-        _ = try await store.addWord(term: "Siobhan", at: now)
+        _ = try await store.addWord(term: "Cameron", at: now)
         _ = try await store.deleteAllWords(at: now)
         try await refuseDelete(store, from: refusedAtFirst ? "note" : "dictionary_entry")
         let library = await model(store)

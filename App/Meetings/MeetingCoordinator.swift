@@ -49,6 +49,8 @@ enum MeetingStartSource: Sendable, Equatable {
         var now: @MainActor () -> Date
         var hostNow: @Sendable () -> UInt64
         var timebase: MachTimebase
+        /// Whether the current Terms are accepted: nothing records before that, as with dictation.
+        var termsAccepted: @MainActor () -> Bool
     }
 
     /// A stopped meeting that Resume can continue for 2 minutes after `availableAt` (D12). The gap stored on
@@ -147,6 +149,8 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored var onRetireToast: (@MainActor (String) -> Void)?
     /// A toast's Delete moved the meeting to Trash: the library registers Undo for the change set (TRASH FIRST).
     @ObservationIgnored var onTrashedMeeting: (@MainActor (String, String) -> Void)?
+    /// A start that waits for the Terms: the owner agrees, then starts again.
+    @ObservationIgnored var onTermsNeeded: (@MainActor () -> Void)?
     /// Opens the first-use window (D14); its Continue calls `consentContinued()`.
     @ObservationIgnored var onFirstUse: (@MainActor () -> Void)?
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
@@ -234,6 +238,10 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Starts a meeting. The first start opens the first-use window instead and waits for its Continue (D14).
     func start(source: MeetingStartSource) async {
         guard live == nil, !starting, !stopping, pendingStart == nil else { return }
+        guard dependencies.termsAccepted() else {
+            onTermsNeeded?()
+            return
+        }
         guard dependencies.settings.consentShown else {
             pendingStart = source
             onFirstUse?()

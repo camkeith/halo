@@ -4,7 +4,7 @@ import Testing
 /// Speaking words (add-speech-timing D5, spec "Speaking words count").
 @Suite struct SpeakingWordsTests {
     @Test(arguments: [
-        ("Send the draft to Siobhan by Friday, okay?", DictationLanguage.en, 8),
+        ("Send the draft to Cameron by Friday, okay?", DictationLanguage.en, 8),
         ("I'll meet you at 3:30 in room 2026.", .en, 12),
         ("We sold 1,250 units, up 3.5 percent, in Q3.", .en, 15),
         ("Ich schicke dir den Entwurf bis Freitag.", .de, 7),
