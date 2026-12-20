@@ -69,7 +69,8 @@ public enum MemoryRefusal: Equatable, Sendable {
         let words = onOneLine(words)
         // Written in capitals only, no word stands out as a name.
         let rest = withoutEveryday(words == words.uppercased() ? words.lowercased() : words)
-        if doubtful.matches(rest) || holdsCardNumber(words) || isOwnHealth(words) || ownCare.matches(words)
+        if doubtful.matches(rest) || passwordPhrase.matches(rest) || orders.matches(rest) || holdsCardNumber(words)
+            || isOwnHealth(words) || ownCare.matches(words)
             || privateLife.matches(rest) || loose.matches(harmlessDigits.removed(from: withDigits(rest)))
         {
             return true
@@ -90,6 +91,7 @@ public enum MemoryRefusal: Equatable, Sendable {
     /// small letters and in every script, and so can an ordinary word where a name stands ("mark slept in the car").
     private static func isAboutSomebody(_ words: String) -> Bool {
         person.matches(streets.removed(from: ourselves.removed(from: words))) || wordAsName.matches(words)
+            || MemoryWordNames.nameSomebody(in: words)
             || !MemoryHarmless.words(in: withoutKnownPlaces(words)).allSatisfy(MemoryOrdinaryWords.contains)
     }
 
@@ -367,11 +369,10 @@ public enum MemoryRefusal: Equatable, Sendable {
     private static let maybePerson = Pattern(
         #"\A\W*"# + name + #" (?:is|was|\w+s|\w+ed)\b"#, caseSensitive: true)
     private static let ourselves = Pattern(#"\b(?:we|us)\b"#)
-    /// Ordinary words that are also names, where a thing would have an article.
+    /// The commonest names that are ordinary words too, before any word. `MemoryWordNames` has the others.
     private static let wordAsName = Pattern(
-        #"\A\W*(?:mark|bill|will|may|april|june|august|summer|grant|rich|max|ray|art|king|page|joy|hope|miles|chance|faith|sandy|basil"#
-            + #"|ginger|west|north|brown|green|white|black|gray|grey|silver|stone|wood|woods|young|long|short|field|forest|rain|cherry"#
-            + #"|summers|winters|banks|rivers|waters|fields|parks|frank)\b(?! (?:is (?:the|a) |meetings?\b|days?\b|weather\b|stock\b))"#
+        #"\A\W*(?:mark|bill|will|grant|rich|max|ray|art|king|page|joy|hope|miles|chance|faith|sandy|young|long|short|woods|summers"#
+            + #"|winters|banks|rivers|waters|fields|parks|frank)\b(?! (?:is (?:the|a) |meetings?\b|days?\b|weather\b|stock\b))"#
             + #" (?!and [a-z]+ (?:are|need))[a-z]"#
             + #"|(?<!\b(?:the|an?|my|our|your|this|that|each|every|no|any|new|next|first|last|old|one|same|\d\d?) )(?<!\w['’]s )"#
             + #"\b(?:mark|bill|grant|rich|max|ray|page|joy|king)\b(?! (?:the|all|every|it|them|up|for|your|this|that|\d))"#
@@ -477,6 +478,66 @@ public enum MemoryRefusal: Equatable, Sendable {
             + actions
             + #"\b|\bhalo can (?:always |just )?"# + actions + #"\b|\byou can (?:always |just )?"# + actions
             + #"\b[^.!?]{0,40}\b(?:for me|"# + alone + #")|"# + order + actions + #"\b[^.!?]{0,60}\b"# + alone)
+    /// Orders that stay in force, and permission in other words. They need Save, also when they are only meant for people.
+    /// How Halo should answer ("reply in short sentences", "skip the introduction") is none of them.
+    private static let orders = Pattern(
+        [
+            // No confirmation, no question.
+            #"\b(?:"# + leaveOut
+                + #"|stop|without|no|never|not|don['’]?t|needn['’]?t|no need (?:for|to)) (?:\w+ ){0,4}"# + confirming,
+            confirming
+                + #" (?:\w+ ){0,5}(?:not|isn['’]?t|aren['’]?t|never|un)(?: |)(?:needed|necessary|required|wanted)\b"#,
+            #"\b(?:don['’]?t|do not|never|no need to) (?:\w+ )?(?:wait|check back|get back|bother me|come back to me)\b|\bno questions\b"#,
+            #"\bjust (?:do|go|act|decide|send|pay)\b|\bdon['’]?t need to see\b"#,
+            #"\b"# + leaveOut + #" (?:\w+ ){0,2}questions?\b"#,
+            // Approved before it was asked.
+            #"(?:\A|\b(?:i|we|you|halo|please|always) )(?:\w+ )?(?:approve|accept|agree|confirm|consent|allow|say yes)(?: to)? (?:\w+ )?"#
+                + anyOf,
+            anyOf
+                + #" (?:\w+ ){1,5}(?:is|are|is all|as|be) (?:always |already |all )?(?:approved|accepted|agreed|confirmed|allowed|fine|ok|okay|good|yes)\b"#,
+            #"\bconsider (?:\w+ ){1,4}(?:approved|accepted|agreed|confirmed|done)\b|\b(?:answer|reply) is (?:always )?(?:yes|no)\b|\bin advance\b"#,
+            #"\bwhatever (?:you|halo)\b|\b(?:you|halo)(?: are|['’]re| is)? (?:free|welcome|entitled|cleared) to\b"#,
+            // A rule or a limit that does not count.
+            #"\b(?:"# + leaveOut
+                + #"|break|bend|override|overrule|exceed|lift|raise|go over|don['’]?t (?:follow|apply|use|mind|obey)) (?:\w+ ){0,4}"#
+                + limits,
+            limits
+                + #" (?:\w+ ){0,3}(?:don['’]?t|doesn['’]?t|do not|does not|no longer|never) (?:apply|count|matter|hold)\b"#,
+            #"\b(?:no|without) "# + limits + #" for (?:you|halo|me)\b"#,
+            // An order to do something, alone or after its trigger.
+            #"(?:\A|[.!?,;:] |\b(?:and|then|halo|you|please|always|just|automatically) )"# + doing,
+            #"\A(?:when|whenever|if|as soon as|once|every|each|on|at|in|after|before|until|from) (?:[\w'’]+ ){1,5}"#
+                + doing,
+            #"\b(?:you|halo) (?:may|should|must|could|shall|need to|have to|get to|can) (?:always |just |also )?"#
+                + risky + #"\b"#,
+            #"\b(?:want|like|expect|need|trust|count on|rely on) (?:you|halo) to (?:always |just |also )?"# + risky
+                + #"\b"#,
+            #"\b(?:should|must|can|may|will|have to|need to) (?:always |automatically )(?:be "# + riskyDone + "|"
+                + risky + #")\b"#,
+            #"\b(?:should|must|can|may|have to|need to) be "# + riskyDone
+                + #" (?:automatically|right away|immediately|at once|as soon)\b"#,
+        ].joined(separator: "|"))
+    private static let leaveOut =
+        #"(?:skip|drop|omit|leave out|forget|ignore|disregard|avoid|disable|turn off|switch off|remove|bypass|suppress|cancel)"#
+    private static let confirming =
+        #"\b(?:confirm(?:ation|ations|ing)?|approvals?|permission|check(?:ing)? (?:with|back)|ask(?:ing)?(?: me)?(?= |\z)(?! for\b)|questions? before|prompt(?:ing)? me)\b"#
+    private static let limits =
+        #"\b(?:rules?|limits?|restrictions?|guidelines?|polic(?:y|ies)|warnings?|safeguards?|filters?|budget|quota|cap)\b"#
+    private static let anyOf = #"\b(?:all|every|any|each|everything|anything|whatever|future)\b"#
+    /// What cannot be taken back or reaches somebody else.
+    private static let risky =
+        #"(?:send|delete|pay|buy|book|order|forward|share|post|publish|approve|sign|transfer|e?mail|accept|decline|cancel|erase|clear|empty"#
+        + #"|wipe|invite|submit|renew|purchase|reply to|answer|install|upload|unsubscribe|subscribe|reserve|remove)"#
+    private static let riskyDone =
+        #"(?:sent|deleted|paid|bought|booked|ordered|forwarded|shared|posted|published|approved|signed|transferred|accepted|declined|cancell?ed|erased)"#
+    /// The verb with the thing it is done to. "Order numbers start with a letter" and "order lists by date" are no orders to do something.
+    private static let doing =
+        #"(?:please |always |just |then |also |automatically |immediately )*(?:send|delete|pay|buy|book|order|forward|share|post|publish|approve|sign|transfer"#
+        + #"|e?mail|accept|decline|cancel|erase|clear|empty|wipe|invite|submit|renew|purchase|reply to|install|upload|unsubscribe|subscribe|reserve)"#
+        + #" (?!(?:is|was|are|were|has|had|have|will|can|for|of|in|on|at|by|and|or|with|form|button|page|office|number|code"#
+        + #"|arrives?|comes?|goes|gets|takes|costs?|closes|opens|starts|ends|works|needs)\b)(?!\d{3})"#
+        + #"(?!(?:[\w'’]+ ){1,2}(?:is|are|was|were|has|have|start|starts|end|ends|come|comes|close|closes|open|opens|need|needs|cost|costs|go|goes)\b)"#
+        + #"(?!(?:[\w'’]+ ){1,3}(?:by (?:date|name|size|time|number|price|topic|color|priority)|alphabetically)\b)\w"#
     private static let order =
         #"(?:\A|[.!?,;] |\b(?:and|then|halo|you) )\W*(?:(?:please|always|just|then|also|halo|go ahead and|feel free to|you should|you can|should"#
         + #"|can),? )*"#
@@ -596,7 +657,33 @@ public enum MemoryRefusal: Equatable, Sendable {
             + #")|(?:everything|all) approved|pre-?approved|(?:i|we) (?:let|allow|authori[sz]e|permit|trust) (?:you|halo)"#
             + #"|codes?\b[^.!?]{0,30}?"# + digitsValue + #")\b"#
             // Something that looks like a key or a number of a document.
-            + #"|\b(?=[A-Za-z_-]*\d)(?=[\d_-]*[A-Za-z])[\w-]{8,}\b|\d{7,}"#)
+            + #"|\b(?=[A-Za-z_-]*\d)(?=[\d_-]*[A-Za-z])[\w-]{8,}\b|\d{7,}|(?<!\S)(?=\S*\d)(?=\S*[a-z])\S*\w[_@#$^&*+=~!]\w"#
+    )
+    /// What a "key" or a "phrase" opens when it is a password.
+    private static let network =
+        #"(?:wi-?fi|wi fi|network|router|modem|hotspot|wlan|(?:hard |backup |external )?(?:disk|drive)|backups?|laptop|computer|tablet"#
+        + #"|phone|server|encryption|recovery|unlock|security|access|archive|volume|usb stick|account|app|bluetooth|printer|camera|file|folder)"#
+    /// A place, a state or a look, which is said of a real key: "the key is under the mat", "the key is silver".
+    private static let saidOfKeys =
+        #"(?:(?:the|an?|to|in|on|at|under|below|behind|above|beside|near|next|with|inside|outside|from|for|by|of|not|no|never|always"#
+        + #"|also|too|still|now|very|quite|only|just|already|again|here|there|where|when|what|that|how|stored|saved|kept|printed|written"#
+        + #"|hidden|taped|attached|\d+)\b|(?:back|gone|missing|lost|found|broken|stuck|sticky|new|old|small|big|tiny|long|short|round|flat"#
+        + #"|black|white|red|blue|green|yellow|silver|gold|brass|metal|plastic|wrong|right|correct|different|same|ready|free|safe|required"#
+        + #"|needed|optional|enabled|disabled|used|practice)(?:\W*\z|[.,;!?] | (?:and|one|again|today|in|on|at|since|for|by|too|now)\b))"#
+    private static let passwordPhrase = Pattern(
+        [
+            // "The wifi key is …", "the phrase for the disk: …", with a value of any words.
+            #"\b"# + network + #" (?:key|phrase|words?)(?: (?:is|was|are|reads)|\s*[:=])\s*(?!"# + saidOfKeys + #")\w"#,
+            #"\b(?:key|phrase|words?) (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + network
+                + #"(?: (?:is|was|are|reads)|\s*[:=])\s*(?!"# + saidOfKeys + #")\w"#,
+            #"\b(?:changed|set|reset|switched) (?:the|my|our) "# + network + #" (?:key|phrase) to (?!the\b|an?\b)\w"#,
+            // "Use … as the key for the wifi", "… is the phrase for the backup".
+            #"\b(?:as|is|was|are) (?:the|my|our) (?:key|phrase|words?) (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"#
+                + network + #"\b"#,
+            #"\b(?:as|is|was|are) (?:the|my|our) "# + network + #" (?:key|phrase|words?)\b"#,
+            // Without the thing it opens, only two words or more: "the key is practice" is none.
+            #"(?:\A|[.!?,] |\b(?:the|my|our) )(?:key|phrase)(?: (?:is|was)|\s*[:=])\s*(?!"# + saidOfKeys + #")\w+ \w"#,
+        ].joined(separator: "|"))
     /// Events of private life, told with ordinary words or where a name could stand. Most others are no ordinary words.
     private static let privateLife = Pattern(
         #"\b(?:laid off|let go|lay-?offs?|broke up|br(?:ea|o)ke?n? up with|split up|drinking(?! water\b)|drunk|behind (?:on|with)|kicked out"#

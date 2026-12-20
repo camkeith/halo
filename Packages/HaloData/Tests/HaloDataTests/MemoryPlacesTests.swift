@@ -689,11 +689,10 @@ import Testing
         }
     }
 
-    /// Its sentence of now only comes close, since a search leaves a short number out. The question names both, and the
-    /// earlier one can be removed alone.
+    /// Its sentence of now only comes close. The question names both, and the earlier one can be removed alone.
     @Test func anotherMemoryThatSaidItAndNowComesClose() async throws {
         try await withAskStore { store, _ in
-            let (words, next) = ("Jon sits on floor 2", "Jon sits on floor 4")
+            let (words, next) = ("Jon leads Harbor", "Harbor is what Jon leads")
             let first = try await store.save(words, from: .typed(typed(words)))
             try await store.correctMemory(id: first, to: next, marks: typed(next), at: askEpoch)
             let again = try await store.save(words, from: .typed(typed(words)))
@@ -702,6 +701,24 @@ import Testing
             #expect(Set(similar.map(\.memoryID)) == [first])
             try await store.forget(first, version: try #require(similar.last).id)
             #expect(try await store.memoryForgetQuestion(id: again).similar.map(\.words) == [next])
+        }
+    }
+
+    /// Floor 4 is not close to floor 2, in a memory, in a note and in its earlier text. The memory that said floor 2
+    /// before is named with that sentence.
+    @Test func aNumberMustBeTheSame() async throws {
+        try await withAskStore { store, _ in
+            let (words, next) = ("Jon sits on floor 2", "Jon sits on floor 4")
+            let first = try await store.save(words, from: .typed(typed(words)))
+            try await store.correctMemory(id: first, to: next, marks: typed(next), at: askEpoch)
+            let again = try await store.save(words, from: .typed(typed(words)))
+            let close = try await store.createNote(title: "Desks", body: "Floor 2 is where Jon sits.", at: askEpoch)
+            let other = try await store.createNote(title: "Plan", body: "Floor 4 is where Jon sits.", at: askEpoch)
+            try await store.commitNote(
+                id: other, title: "Plan", body: "Docks", author: .owner, at: askEpoch.addingTimeInterval(60))
+            let question = try await store.memoryForgetQuestion(id: again)
+            #expect(question.similar.map(\.words) == [words] && question.similar.map(\.memoryID) == [first])
+            #expect(question.alsoIn.map(\.id) == [close])
         }
     }
 

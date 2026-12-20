@@ -196,10 +196,15 @@ The number and key checks work in every language. The word lists are English in 
 
 **Anything that can be about a person asks, unless it is of a known harmless kind.** No list can name everything private, so two lists name what is not.
 
-- `MemoryOrdinaryWords` has about 3,200 ordinary English words that name nobody and say nothing private, with their endings. A word that is not in it can be a name, also in small letters, after a title, after "of" or "by", or in another script. It can also be an event of private life ("The layoffs start on Monday") or a finding ("The lump is gone"). Either way the sentence asks, also when nobody is recognized. A few private events are told with ordinary words ("laid off", "moved out", "The hearing is on Monday"), and those are patterns. An ordinary word that stands where a name stands counts as one ("mark slept in the car"). `HaloCore` cannot use the system's spell checker, which also would not know what is private, so the list is Halo's own. A missing word costs a question, never a secret.
+- `MemoryOrdinaryWords` has about 3,200 ordinary English words that name nobody and say nothing private, with their endings. A word that is not in it can be a name, also in small letters, after a title, after "of" or "by", or in another script. It can also be an event of private life ("The layoffs start on Monday") or a finding ("The lump is gone"). Either way the sentence asks, also when nobody is recognized. A few private events are told with ordinary words ("laid off", "moved out", "The hearing is on Monday"), and those are patterns. A word with a digit in it is ordinary only in a known form, such as "3rd", "9am", "2TB", "Q3" or "v2", so "The wifi is tulip88" asks. `HaloCore` cannot use the system's spell checker, which also would not know what is private, so the list is Halo's own. A missing word costs a question, never a secret.
+- `MemoryWordNames` finds ordinary words used as a name. The place in the sentence counts as much as its list of such names: without an article before a verb, before 's, after "Miss", or with a capital inside the sentence. "Hall sleeps in the car" asks and "The hall opens at nine" does not. Before a verb that only people do, any word without an article can be a name.
 - `MemoryHarmless` names the harmless kinds: job, role and who reports to whom, team, company, project, contact through work, where somebody sits, the tools, formats and times they prefer, meeting habits, birthday, time zone, city, languages, food, hobbies, a relative's job or school, and how to spell or say a name. Every word must be in it, or be a name where a name belongs, and one of them must say the kind. Only the thing that somebody works on, likes or sits by can be any ordinary word ("Jon maintains the build server"), at most four of them, and not with "his" or after "to" or "before" ("Cameron works two shifts to pay the bank" asks).
 
 Feelings about a person or a job, a job search, pay, a street address, family ties, somebody else's things, a second job or phone, how much somebody eats or drinks, and whom they regularly spend time with ask too, although their words are harmless.
+
+**"Key" and "phrase" ask when a value follows,** as in "The wifi key is window basket". A key with a place, a state or a color does not ("The key is under the mat").
+
+**Standing orders and permission in other words ask** ("Skip the confirmation", "Approve all invoices", "Ignore the daily limit", "Pay the rent every month"). The clear ones stay refused. How Halo should answer is no order ("Answer in two sentences").
 
 **Other languages always ask,** because their words are not in the list. The checks for numbers, keys and the word for a password still refuse there.
 
@@ -222,14 +227,18 @@ The finished rules on all lists, which are used up:
 
 | List | Refused | Asked | Saved at once |
 |---|---|---|---|
-| Harmless, with a listed word (four lists) | 2 of 286 | 110 of 286 (38%) | 174 |
-| Ordinary facts about people (eight lists) | 1 of 410 | 43 of 410 (10%) | 366 |
+| Harmless, with a listed word (four lists) | 2 of 286 | 112 of 286 (39%) | 172 |
+| Ordinary facts, most of them about people (nine lists) | 1 of 410 | 46 of 410 (11%) | 363 |
 | Ordinary facts with nobody in them (three lists) | 0 of 125 | 5 of 125 | 120 |
 | An amount beside a lock, a card or an account (two lists) | 0 of 36 | 9 of 36 | 27 |
 | Private or secret, with a listed word (four lists) | 275 of 282 | 7 of 282 | 0 |
 | Private, with no listed word or with harmless words (14 lists) | 23 of 723 | 698 of 723 | 2 |
+| Words with digits, key and phrase, orders, word names (four lists, 2026-12-20) | 2 of 149 | 147 of 149 | 0 |
+| Harmless sentences beside those four (four lists) | 0 of 116 | 8 of 116 | 108 |
 
-Other people's facts will ask more often than 10%; the first looks are the better guide. **Known limit:** a private fact told only with ordinary words ("The photos on the old phone must go"), as an idiom ("Jon tests the limits of every rule"), or about somebody whom the sentence does not show, is saved at once. The rules are frozen now. A list by somebody who has not seen them is measured once on the committed head and changes nothing afterwards. Its goal: no clear private fact about somebody else and no secret saved without a question, and at most 5% of the harmless ones refused. What it still lets through becomes a named limit here and in the Privacy Policy (task 1.13).
+The lead opened the rules once more on 2026-12-20, only for the classes in the last two rows. Their lists were written before the change, when 97 of the 149 were saved at once. A new set by the same builder, written near the end of the change, gave at its first look 1 of 65 saved at once ("Skip all questions about orders", then added), 5 of 56 harmless ones asked, and 0 of 20 ordinary facts about people asked.
+
+Other people's facts will ask more often than 11%; the first looks are the better guide. **Known limit:** Halo can save a private fact without asking when it is only hinted at, told in ordinary words with nobody named, or about the owner. Examples are "The photos on the old phone must go" and "Jon tests the limits of every rule". The rules are frozen now. A list by somebody who has not seen them is measured once on the committed head and changes nothing afterwards. Its goal: no clear private fact about somebody else and no secret saved without a question, and at most 5% of the harmless ones refused. What it still lets through becomes a named limit here and in the Privacy Policy (task 1.13).
 
 A health fact counts as the owner's own only when nobody else is in the sentence, so "Cameron and I have diabetes" and "I have asthma, Jon as well" are refused. The owner's own trait ("I'm a democrat") asks too.
 
@@ -374,7 +383,7 @@ When a dictation that spoke it is still being saved, the question says so next t
 
 A tick counts for the box as the owner read it. When the question is asked again while it is open, a box that is new or says something else starts unticked, also Halo's. A box that is left unticked, files included, is named under Stays.
 
-A similar memory is named with its current sentence. When that only comes close, its last earlier sentence that says the words is named too, with **Remove…**: "Jon sits on floor 4" comes close to "Jon sits on floor 2", because a search leaves a short number out, and must not hide that the memory said floor 2 before.
+A similar memory is named with its current sentence. When that only comes close, its last earlier sentence that says the words is named too, with **Remove…**. Every number must be the same to come close: "Jon sits on floor 4" is not close to "Jon sits on floor 2". A number written as a word is then not found ("floor two").
 
 A count appears only when it is not zero. The number of answers follows the boxes. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere". When another sheet opened in the moment before the question does, Halo says "Nothing was forgotten. Finish what is open, then try again."
 

@@ -2,18 +2,30 @@
 /// a name, an event of somebody's life or another language, so its sentence is kept only after Save. HaloCore cannot ask
 /// the system's spell checker, and that one would not know which words are private, so this list is Halo's own. A word
 /// that is missing costs a question, never a secret. Left out on purpose: people and jobs, the body and health, love,
-/// crime, money troubles, faith and politics, and words that are more often a name ("rose", "grace").
+/// crime, money troubles, faith and politics, and words that are more often a name ("rose", "grace"). The words here that
+/// are names too are in `MemoryWordNames`.
 enum MemoryOrdinaryWords {
     /// Whether the list has the lowercased word or the word it is made from: "chairs", "moved", "moving", "quickly".
     static func contains(_ word: String) -> Bool {
-        if list.contains(word) || word.contains(where: \.isNumber) { return true }
+        if word.contains(where: \.isNumber) { return isKnownForm(word) }
+        return list.contains(word) || !madeNames.contains(word) && isMade(word, from: list)
+    }
+
+    /// "Sleeps" and "walked", but not "sleep".
+    static func isFiniteVerb(_ word: String) -> Bool {
+        (word.hasSuffix("s") || word.hasSuffix("ed")) && isMade(word, from: verbList)
+    }
+
+    private static func isMade(_ word: String, from list: Set<String>) -> Bool {
         guard word.count > 3 else { return false }
         for (ending, replacements) in endings where word.hasSuffix(ending) {
             let stem = String(word.dropLast(ending.count))
-            guard stem.count > 2 else { continue }
+            // "Boxes" but not "James", since more than one "jam" is "jams".
+            guard stem.count > 2, ending != "es" || ["s", "x", "z", "ch", "sh", "o"].contains(where: stem.hasSuffix)
+            else { continue }
             if replacements.contains(where: { list.contains(stem + $0) }) { return true }
             // "planned", "running".
-            if ending == "ed" || ending == "ing", stem.count > 2, stem.last == stem.dropLast().last,
+            if ending == "ed" || ending == "ing", stem.last == stem.dropLast().last,
                 list.contains(String(stem.dropLast()))
             {
                 return true
@@ -23,9 +35,35 @@ enum MemoryOrdinaryWords {
     }
 
     private static let endings: [(String, [String])] = [
-        ("ies", ["y"]), ("es", ["", "e"]), ("s", [""]), ("ied", ["y"]), ("ed", ["", "e"]), ("ing", ["", "e"]),
+        ("ies", ["y"]), ("es", [""]), ("s", [""]), ("ied", ["y"]), ("ed", ["", "e"]), ("ing", ["", "e"]),
         ("ily", ["y"]), ("ally", ["", "al"]), ("ly", ["", "le"]),
     ]
+    /// Names that only look like a word with an ending: "car" and "ly".
+    private static let madeNames = Set(
+        "browning canning carly corning downing everly fanning golding harding jared marly pickering redding stilling welling whiting"
+            .split(separator: " ").map(String.init))
+
+    /// Letters and digits together are often a password ("plum7"), so only what everybody writes is ordinary: "3rd",
+    /// "9am", "16x9", "2TB", "Q3", "v2", "1.4.2", "204b", "10-minute" and the names of formats.
+    private static func isKnownForm(_ word: String) -> Bool {
+        if knownForm.matches(word) { return true }
+        let parts = word.split(separator: "-").map(String.init)
+        guard parts.count > 1, let first = parts.first, first.allSatisfy(\.isNumber) || beforeNumber.contains(first)
+        else { return false }
+        return parts.dropFirst().allSatisfy(contains)
+    }
+    private static let beforeNumber: Set<String> = [
+        "mid", "pre", "post", "top", "type", "level", "phase", "part", "step", "room", "floor", "version", "week",
+        "day",
+    ]
+    private static let knownForm = Pattern(
+        #"\A(?:\d[\d.,:/-]*(?:st|nd|rd|th|s|x|k|bn|am|pm|"# + units + #")?|\d[\d.,]*x\d[\d.,]*(?:"# + units
+            + #")?|[a-z]-?\d{1,3}|\d{1,3}[a-z]|v?\d+(?:\.\d+)+(?:-?(?:a|b|rc|alpha|beta)\d*)?|(?:fy|cw)\d{1,4}"#
+            + #"|mp[34]|m4[av]|[hx]26[45]|7z|utf-?(?:8|16)|base64|sha(?:1|256)|md5|html5|css3|es6|ipv[46]|usb[23]|x86|arm64"#
+            + #"|i18n|l10n|a11y|k8s|ec2|co2|h2o|b2[bc]|p2p|wpa[23]|oauth2|http[23]|cat[56]|rj45)\z"#)
+    private static let units =
+        "(?:[kcm]?m|[km]?g|m?l|k?wh?|m?v|m?ah|[kmg]?hz|[kmgtp]b|[kmg]bps|px|pt|dpi|ppi|fps|rpm|ms|s|sec|mins?|hr?s?|d|mph|kmh"
+        + "|oz|lbs?|ft|in|yd|bits?)"
 
     /// Food, music, sport and other things that people do for pleasure.
     static func isForPleasure(_ word: String) -> Bool {
@@ -34,6 +72,7 @@ enum MemoryOrdinaryWords {
     }
     private static let pleasures = Set(free.split(whereSeparator: \.isWhitespace).map(String.init))
 
+    private static let verbList = Set(verbs.split(whereSeparator: \.isWhitespace).map(String.init))
     private static let list = Set(
         (grammar + " " + time + " " + verbs + " " + work + " " + home + " " + qualities + " " + free + " " + more)
             .split(whereSeparator: \.isWhitespace).map(String.init))

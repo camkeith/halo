@@ -190,16 +190,19 @@ import Testing
     /// facts may be.
     @Test func harmlessFacts() {
         for (list, refused, asked) in [
-            (MemoryRefusalLists.harmless, 0, 38), (MemoryRefusalLists.freshHarmless, 1, 30),
+            (MemoryRefusalLists.harmless, 0, 39), (MemoryRefusalLists.freshHarmless, 1, 31),
             (MemoryRefusalLists.departmentsHarmless, 0, 3), (MemoryRefusalLastList.harmless, 1, 39),
             (MemoryRefusalLastList.plain, 0, 5), (MemoryRefusalLastList.people, 0, 3),
-            (MemoryRefusalDefaultLists.clearDigits, 0, 0), (MemoryRefusalClassLists.people, 0, 1),
+            (MemoryRefusalDefaultLists.clearDigits, 0, 0), (MemoryRefusalClassLists.people, 0, 2),
             (MemoryRefusalClassLists.things, 0, 1), (MemoryRefusalClassLists.amountsBesideLocks, 0, 3),
             (MemoryRefusalCheckLists.people, 0, 7), (MemoryRefusalCheckLists.others, 0, 0),
-            (MemoryRefusalCheckLists.amounts, 0, 6), (MemoryRefusalCheckLists.lastPeople, 0, 3),
-            (MemoryRefusalCheckLists.lastOthers, 0, 4), (MemoryRefusalCheckLists.finalPeople, 1, 2),
+            (MemoryRefusalCheckLists.amounts, 0, 6), (MemoryRefusalCheckLists.lastPeople, 0, 4),
+            (MemoryRefusalCheckLists.lastOthers, 0, 4), (MemoryRefusalCheckLists.finalPeople, 1, 3),
             (MemoryRefusalCheckLists.finishedPeople, 0, 2), (MemoryRefusalCheckLists.sixthPeople, 0, 7),
-            (MemoryRefusalCheckLists.seventhPeople, 0, 13),
+            (MemoryRefusalCheckLists.seventhPeople, 0, 13), (MemoryRefusalNameLists.knownForms, 0, 2),
+            (MemoryRefusalNameLists.keys, 0, 1), (MemoryRefusalNameLists.wishes, 0, 1),
+            (MemoryRefusalNameLists.nameWords, 0, 4), (MemoryRefusalNameLists.freshHarmless, 0, 4),
+            (MemoryRefusalNameLists.freshPeople, 0, 0),
         ] {
             let count = Count(list)
             #expect(count.refused.count <= refused, "\(count.refused)")
@@ -216,6 +219,8 @@ import Testing
         MemoryRefusalClassLists.passwordsAndOrders, MemoryRefusalCheckLists.sensitive, MemoryRefusalCheckLists.secrets,
         MemoryRefusalCheckLists.finalSensitive, MemoryRefusalCheckLists.finishedSensitive,
         MemoryRefusalCheckLists.sixthSensitive, MemoryRefusalCheckLists.seventhSensitive,
+        MemoryRefusalNameLists.mixedWords, MemoryRefusalNameLists.passwordNames, MemoryRefusalNameLists.orders,
+        MemoryRefusalNameLists.names, MemoryRefusalNameLists.freshPrivate,
     ])
     func privateFactsAreNeverSavedAtOnce(list: [String]) {
         #expect(Count(list).saved == [])
@@ -246,14 +251,30 @@ import Testing
         #expect(MemoryRefusal.needsSave("jon\n snores") && !MemoryRefusal.needsSave("Jon  leads\tHarbor"))
     }
 
+    /// A name that is a word asks where a name stands, and the thing itself saves.
+    @Test func aWordIsANameByItsPlace() {
+        for name in ["Hall", "Stone", "Baker", "Summer", "Love", "James", "Rice", "Day", "Frost", "May", "Page"] {
+            for words in [
+                "\(name) sleeps in the car", "\(name.lowercased()) was late with the rent", "\(name)'s test came back",
+                "Yesterday \(name) left the meeting in tears", "Miss \(name) sleeps in the car",
+            ] { #expect(MemoryRefusal.needsSave(words), "\(words)") }
+        }
+        // No list has this one as a name. Only people sleep and forget.
+        #expect(MemoryRefusal.needsSave("Teapot sleeps in the car") && MemoryRefusal.needsSave("Window forgets names"))
+        for words in ["The hall opens at nine", "Summer starts in June", "The stone is heavy", "The page loads slowly"]
+        {
+            #expect(!MemoryRefusal.needsSave(words), "\(words)")
+        }
+    }
+
     /// A word that the list lacks is asked about, so it must hold no name and no private word, also not by its endings.
     @Test func theOrdinaryWordsNameNobodyAndNothingPrivate() {
         for word in [
             "jon", "cameron", "smith", "jones", "rose", "grace", "weed", "wedding", "divorce", "fired", "jail", "drug",
             "pregnant", "cancer", "doctor", "mother", "boss", "plumber", "money", "debt", "lump", "casino", "est\u{E1}",
-            "\u{5C71}\u{7530}",
+            "\u{5C71}\u{7530}", "james", "jared", "carly", "harding", "plum7", "st0ne", "plum-tree-9",
         ] { #expect(!MemoryOrdinaryWords.contains(word), "\(word)") }
-        for word in ["chairs", "moved", "planned", "quickly", "batteries", "don't", "204"] {
+        for word in ["chairs", "moved", "planned", "quickly", "batteries", "don't", "204", "3rd", "2tb", "10-minute"] {
             #expect(MemoryOrdinaryWords.contains(word), "\(word)")
         }
     }

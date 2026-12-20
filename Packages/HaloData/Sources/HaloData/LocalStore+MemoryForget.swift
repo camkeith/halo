@@ -510,7 +510,8 @@ private struct ForgetScope {
 struct MemoryMentions {
     private let words: [String]
     private let phrases: MemoryPhrases
-    /// One main word alone says too little, so a memory with only one has none here.
+    /// One main word alone says too little, so a memory with only one has none here. A search leaves short numbers out,
+    /// but floor 4 is not close to floor 2, so every number of the memory is here as it is.
     private let terms: [[(text: String, prefix: String?)]]
     private let needles: [(text: String, prefix: String?)]
     private let sets: [Set<Int>]
@@ -522,7 +523,11 @@ struct MemoryMentions {
         phrases = MemoryPhrases(words)
         terms = words.map { words in
             let terms = AskQueryTerms.parse(words, now: Date(), calendar: .current).terms
-            return terms.count > 1 ? terms.map { ($0.text, $0.prefix) } : []
+            guard terms.count > 1 else { return [] }
+            let numbers = MemoryPhrases.tokens(words).filter { word in
+                word.contains(where: \.isNumber) && !terms.contains { $0.text == word }
+            }
+            return terms.map { ($0.text, $0.prefix) } + numbers.map { ($0, nil) }
         }
         var needles: [(text: String, prefix: String?)] = []
         sets = (words.map { MemoryPhrases.tokens($0).map { ($0, nil) } } + terms).filter { !$0.isEmpty }.map { set in
