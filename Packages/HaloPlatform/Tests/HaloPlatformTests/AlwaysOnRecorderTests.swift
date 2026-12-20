@@ -288,7 +288,9 @@ import Testing
                         samples: tape.samples(index..<(index + count)),
                         hostTime: AlwaysOnRecorderTests.host(Double(index) / Double(AlwaysOnRecorderTests.rate))))
                 index += count
-                if settle, index % AlwaysOnRecorderTests.rate == 0 { await recorder.settled() }
+                // Settles after each chunk that completes a second, whatever the chunk size, so replies never race.
+                let rate = AlwaysOnRecorderTests.rate
+                if settle, index / rate != (index - count) / rate { await recorder.settled() }
             }
         }
 
