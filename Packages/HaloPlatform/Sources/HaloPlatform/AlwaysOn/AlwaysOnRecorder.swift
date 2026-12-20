@@ -261,7 +261,9 @@ public actor AlwaysOnRecorder {
         switch signal {
         case .keyDown(let id, let uptimeNanoseconds):
             guard activeDictations.insert(id).inserted, activeDictations.count == 1 else { return }
-            mutes.append(Mute(kind: .dictation, start: ticks(uptimeNanoseconds: uptimeNanoseconds)))
+            let start = ticks(uptimeNanoseconds: uptimeNanoseconds)
+            mutes.append(Mute(kind: .dictation, start: start))
+            zeroHeldSeconds(from: start)
         case .settled(let id, _, _, _, _):
             guard activeDictations.remove(id) != nil, activeDictations.isEmpty else { return }
             close(.dictation)
@@ -669,6 +671,36 @@ public actor AlwaysOnRecorder {
         }
         mutes.removeAll { mute in mute.end.map { index(at: $0) <= end } ?? false }
         return dictation.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    /// A key-down that arrives after its second was assembled: the seconds still in memory and not yet written are
+    /// zeroed from it to their end, so the sink never gets them; only those few milliseconds may have reached the
+    /// detector. A second already written stays as it was.
+    private func zeroHeldSeconds(from start: UInt64) {
+        guard hasRun, phase == .running else { return }
+        let from = index(at: start)
+        let written = conversation?.written ?? Int.min
+        for key in buffer.keys.sorted() where key > written {
+            let first = key * Self.sampleRate
+            guard first + Self.sampleRate > from, var second = buffer[key] else { continue }
+            let lower = max(from, first) - first
+            for sample in lower..<second.samples.count { second.samples[sample] = 0 }
+            second.dictation = Self.merged(second.dictation + [lower..<Self.sampleRate])
+            buffer[key] = second
+        }
+    }
+
+    /// Sorted ranges with overlapping and touching ones joined.
+    static func merged(_ ranges: [Range<Int>]) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = result.last, last.upperBound >= range.lowerBound {
+                result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                result.append(range)
+            }
+        }
+        return result
     }
 
     /// The run sample of `hostTime` (negative before the run).

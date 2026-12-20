@@ -262,12 +262,13 @@ import Testing
         let activity = Activity()
         var tape = Tape()
 
-        init() {
+        /// `detector` replaces the fake detector, for a test of another one.
+        init(detector other: (any AlwaysOnDetector)? = nil) {
             let clock = clock
             let activity = activity
             recorder = AlwaysOnRecorder(
                 .init(
-                    source: source, detector: detector, sink: sink, timebase: MachTimebase(numer: 1, denom: 1),
+                    source: source, detector: other ?? detector, sink: sink, timebase: MachTimebase(numer: 1, denom: 1),
                     now: { clock.now() },
                     beginActivity: {
                         activity.counts.withLock { $0.begun += 1 }
@@ -569,6 +570,35 @@ import Testing
         #expect(heard[zeroStart..<zeroEnd].allSatisfy { $0 == 0 })
         #expect(heard[zeroStart - 1] != 0 || Tape.tone(8 * Self.rate + zeroStart - 1) == 0)
         #expect(heard[zeroEnd] != 0 || Tape.tone(8 * Self.rate + zeroEnd) == 0)
+    }
+
+    /// A key-down that arrives after its second was assembled still keeps that second's rest out of the sink.
+    @Test func aLateKeyDownZeroesTheSecondsNotYetWritten() async throws {
+        var rig = Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(10)
+        rig.tape.quiet(40)
+        try await rig.recorder.start()
+        // Second 12 is in memory, its flags not all back yet.
+        await rig.play(0..<13)
+        let id = UUID()
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: Self.host(12.5)))
+        rig.clock.set(second: 14)
+        await rig.recorder.dictation(
+            .settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        await rig.play(13..<60)
+        var expected = rig.expected(seconds: 8...21)
+        let zeroStart = Int(4.5 * Double(Self.rate))
+        let zeroEnd = 6 * Self.rate
+        for index in zeroStart..<zeroEnd { expected[index] = 0 }
+        #expect(await rig.sink.pieces.first?.samples == expected)
+        #expect(
+            await rig.sink.shape == [.conversation(Self.host(8)), .piece(0), .dictation(zeroStart, zeroEnd), .endPiece])
+    }
+
+    @Test func rangesMerge() {
+        #expect(AlwaysOnRecorder.merged([5..<9, 0..<3, 3..<4, 8..<12]) == [0..<4, 5..<12])
+        #expect(AlwaysOnRecorder.merged([]) == [])
     }
 
     @Test func overlappingDictationsMuteUntilTheLastSettles() async throws {
