@@ -109,7 +109,7 @@ import Testing
             name: "a stray backtick in the paragraph before", reply: "The ` key.\n\n" + item + "\n\nThe ` key.",
             text: "The ` key.\n\n\n\nThe ` key.", calls: ["open_item"]),
         Case(
-            name: "an escaped backtick", reply: #"The \` key `. "# + item, text: #"The \` key `. "#,
+            name: "an escaped backtick", reply: #"The \` key. "# + item + " and `.", text: #"The \` key.  and `."#,
             calls: ["open_item"]),
         Case(name: "an open fence", reply: "```\nplan\n\n" + item, text: "```\nplan\n\n", calls: ["open_item"]),
         Case(

@@ -323,7 +323,7 @@ struct ToolCallReader {
                 // One of two calls lost its end, or a value holds the marks of a call.
                 isBroken = true
                 malformed += marks
-            } else if framed, !isBroken, let call = parse(start..<end, names: names) {
+            } else if !isBroken, let call = parse(start..<end, names: names) {
                 calls.append(call)
             } else {
                 malformed += 1
@@ -428,8 +428,8 @@ struct ToolCallReader {
         }
     }
 
-    /// The library reads the values and checks the name. It keeps the last of two values for one parameter, and Halo
-    /// cannot know which one was meant.
+    /// The library reads the values and checks the name. Without recovery it takes no other dialect and no call without
+    /// its frame. It keeps the last of two values for one parameter, and Halo cannot know which one was meant.
     private func parse(_ block: Range<Int>, names: [String]) -> ToolCall? {
         guard Set(names).count == names.count else { return nil }
         let processor = ToolCallProcessor(format: format, tools: tools, toolCallPolicy: .init(recovery: .disabled))

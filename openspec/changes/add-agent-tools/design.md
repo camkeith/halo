@@ -51,8 +51,8 @@ LLMRequest.tools: [LLMTool]?     // nil: today's behavior, byte for byte
 LLMResult.calls: [LLMToolCall], LLMResult.malformedCalls: Int
 ```
 
-- The service parses with mlx-swift-lm's `ToolCallProcessor`, in the dialect the model's own chat template teaches (`ToolCallFormat.prompted(in:)`). Parser and `GateToolbox.validate` move out of `#if DEBUG` into `ToolCalls.swift`, so the gate scores the code that ships.
-- Only text outside a call is streamed.
+- The service reads Qwen's dialect, and only for a model whose own chat template teaches it (`ToolCallFormat.prompted(in:)`). Halo finds the calls and mlx-swift-lm's `ToolCallProcessor` reads each one (see "Decided after the audits"). Parser and `GateToolbox.validate` move out of `#if DEBUG` into `ToolCalls.swift`, so the gate scores the code that ships.
+- Only text outside a call is streamed. A call in a closed code span or fence is a quotation, so it is text.
 - **Control tokens.** A note that contains `<|im_end|>` or `<tool_call>` is encoded today as those tokens, so stored text could end its own message or forge a call. With tools this matters. `TokenizerBridge` replaces every added token of `tokenizer.json` and the call grammar strings with `[control token]` in every message content, and in the names and values of `calls` and of the tool schemas. Nothing is exempt: the chat template writes the marks around an earlier call.
 - A template without a tool dialect makes `LLMRequest.tools` an error, `toolsUnsupported`. `AskRunner` then answers as it does today, and Settings › Models says "Answers only" for that model. No prompt tricks stand in for native calls.
 
@@ -342,10 +342,10 @@ A model that misses the first bar or the bar on named items keeps the read tools
 ## Decided while building 1.1 to 1.6a
 
 - **One check of arguments, in `HaloCore`.** `AgentArguments` checks every call. `GateToolbox.validate` calls it, so `ToolCalls.swift` has no check of its own. An unknown value now gets a sentence that lists the allowed ones.
-- **The service and the gate read replies with `ToolCallReader`.** A stray close mark is no longer shown as text.
-- **The Ask scores need a new `make catalog` run (GPU) before anyone quotes them for this code.** The published ones, and the 27 to 30 of 30 named above, were measured with the old gate. Three things changed. (1) Malformed calls: the gate counted start marks in the text, now it counts what mlx-swift-lm rejects, for example a `<function=` without its frame, and a repeated parameter. (2) Earlier calls: they went back as the model's raw text, now the chat template writes them, so the prompt of every later round can differ. (3) The filter of task 1.3 changes prompts that hold control marks.
+- **The service and the gate read replies with `ToolCallReader`.**
+- **The Ask scores need a new `make catalog` run (GPU) before anyone quotes them for this code.** The published ones, and the 27 to 30 of 30 named above, were measured with the old gate. Three things changed. (1) Malformed calls: the gate counted start marks in the text, now it counts every call that does not run, for example a `<function=` without its frame, a repeated parameter, and each call after an unreadable one. A call quoted in closed code is not counted. (2) Earlier calls: they went back as the model's raw text, now the chat template writes them, so the prompt of every later round can differ. (3) The filter of task 1.3 changes prompts that hold control marks.
 - **The old count was not kept.** It would cost one line, but the scores would still not be comparable, because of (2) and (3), and the gate would no longer count as the app does. A reply whose calls are all well formed counts the same both ways. `GateProbeScoringTests` is unchanged and passes.
-- **A repeated parameter makes a call malformed.** The library keeps the last value without a word. Only Qwen's dialect is checked, because every language model in the registry that was installed on 2026-12-19 teaches it. `LLMRealModelTests.installedTemplatesTeachTheDialectHaloReads` passes for Qwen3.5-4B, Qwen3.5-9B and Qwen3.6-35B-A3B. Qwen4 was not in the store; the test checks it once it is.
+- **A repeated parameter makes a call malformed.** The library keeps the last value without a word. Every language model in the registry that was installed on 2026-12-19 teaches Qwen's dialect, so Halo reads no other. `LLMRealModelTests.installedTemplatesTeachTheDialectHaloReads` passes for Qwen3.5-4B, Qwen3.5-9B and Qwen3.6-35B-A3B. Qwen4 was not in the store; the test checks it once it is.
 - **`prompted(in:)` reads only `chat_template.jinja`.** A model with its template in `tokenizer_config.json` counts as one without tools.
 - **The last round sends an empty tool list, not nil.** After earlier calls a model can still write one. With nil that text would reach the owner as the answer. With an empty list it is left out and counted as malformed.
 - **No raw model text goes back with marks of its own, so `rawCalls` is gone.** The plan sent the model's own text back past the control token filter. Now `LLMMessage.calls` holds only calls that Halo read. They reach the chat template as `tool_calls`, and the template writes the marks. A call that Halo could not read is never repeated; the model is only told about it. The filter of 1.3 therefore needs no exception. `LLMRealModelTests.installedTemplatesWriteAnEarlierCall` passes for the same three models.
@@ -356,6 +356,20 @@ A model that misses the first bar or the bar on named items keeps the read tools
 - **The same call again.** A wrong call may be tried again, since it did nothing. A good one returns its first result, also after a change in between: a page read before `add_to_note` comes back as it was. Task 1.12 must check whether that misleads the model.
 - **No role logs counts (1.6a),** so the responder no longer asks for the role. The line `llm preempted background` lost its step count too, because a decode step is one token of a meeting's notes.
 - **Two switches in the app** (`LanguageModelCoordinator`, `LanguageModelsPane`) name `toolsUnsupported`, because they list every error. Nothing the owner sees changes.
+
+## Decided after the audits of 1a (2026-12-19)
+
+Two auditors refused `7fc50e04d`. What changed:
+
+- **Halo finds the calls itself.** The library looked for calls in the whole reply. It also took Mistral's, Gemma's and JSON calls, so a quoted page could create a note; it held everything after an unreadable call and then gave back several calls at once; and after an open backtick it showed the call as text. `ToolCallReader` now finds where a block begins and ends, and the library reads one whole block at a time with recovery off. The alternative, recovery off and corrections around the library, left its rules for backticks and unreadable calls in place.
+- **Code (decided by the lead).** A call is only read outside code. In a closed code span or fence it is a quotation: shown, not run, not counted, with tools offered or not. Code that is never closed is no code. The spans and fences follow CommonMark; a fence is also seen in a list or a quote. Only a mark waits for the end of the code, never the text before it.
+- **A value with a backtick after a stray backtick in the same paragraph** closes the code span, so that call began in closed code and does not run. Its beginning is shown as a quotation; the marks after the span are removed and count once. Running it would also run a quoted call that holds a backtick.
+- **Nothing runs after an unreadable call.** Its end cannot be known, so a later mark may belong to a value of it. Later calls are counted, and the model writes them again. The text after the block stays. A block that is whole but refused (an unknown tool, a repeated parameter) does not stop the next call.
+- **`<function=` without its frame is malformed, also with tools offered.** It is not what the template teaches. It costs a round and never shows.
+- **A closing mark alone counts once,** and only when no call came before it. After a call that ran it would tell the model that something failed. A parameter mark alone is removed and not counted, because there was no call.
+- **`<think>` gets no rule of its own.** Every request turns thinking off. A call written after `<think>` is read like any other.
+- **Schemas and earlier arguments must be one strict JSON object:** no text after it, no number that JSON does not have, no repeated key, at most 64 levels. In the audit, 5,000 levels crashed the test process.
+- **Errors keep no limit of their own.** They can repeat a name the model wrote, but a reply has at most 2,048 tokens and `AgentRun.messages` counts errors into the 4,000 tokens for results.
 
 ## Review
 
