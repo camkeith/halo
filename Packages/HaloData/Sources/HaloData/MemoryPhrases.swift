@@ -32,6 +32,50 @@ struct MemoryPhrases {
         }
     }
 
+    /// True when the words are said across an end of `range` in `text`: they start before it and end inside it or after
+    /// it, or start inside it and end after it. A word that the end cuts counts on both sides.
+    func isSaid(across range: NSRange, of text: NSString) -> Bool {
+        let longest = phrases.values.joined().map(\.count).max() ?? 0
+        guard longest > 0 else { return false }
+        let lower = Self.reach(text, from: range.location, words: longest, isBackward: true)
+        let upper = Self.reach(text, from: NSMaxRange(range), words: longest, isBackward: false)
+        let window = text.substring(with: NSRange(location: lower, length: upper - lower)) as NSString
+        let (start, end) = (range.location - lower, NSMaxRange(range) - lower)
+        let all = Self.tokens(window as String)
+        /// The words up to an offset, and whether a word goes across it.
+        func split(at offset: Int) -> (count: Int, isInsideAWord: Bool) {
+            let before = Self.tokens(window.substring(to: offset)).count
+            return (before, before + Self.tokens(window.substring(from: offset)).count > all.count)
+        }
+        let (before, cutsFirst) = split(at: start)
+        let firstInside = cutsFirst ? before - 1 : before
+        let (through, cutsLast) = split(at: end)
+        let firstAfter = cutsLast ? through - 1 : through
+        return all.indices.contains { first in
+            phrases[all[first]]?.contains { phrase in
+                let last = first + phrase.count
+                return all[first...].starts(with: phrase)
+                    && (first < before && last > firstInside || first < through && last > firstAfter)
+            } == true
+        }
+    }
+
+    /// An offset at least `words` whole words away from `location`, or the end of the text.
+    private static func reach(_ text: NSString, from location: Int, words: Int, isBackward: Bool) -> Int {
+        var size = 64 * (words + 1)
+        while true {
+            let bound = isBackward ? max(0, location - size) : min(text.length, location + size)
+            if bound == 0 || bound == text.length { return bound }
+            let piece = NSRange(location: min(bound, location), length: abs(location - bound))
+            // One more word, because the first or the last can be cut.
+            if tokens(text.substring(with: piece)).count > words {
+                let character = text.rangeOfComposedCharacterSequence(at: bound)
+                return isBackward || character.location == bound ? character.location : NSMaxRange(character)
+            }
+            size *= 2
+        }
+    }
+
     /// As `isSaid`, and not across a heading of a note: words above it and in it are two statements.
     func isSaid(inNote body: String) -> Bool {
         var section: [Substring] = []

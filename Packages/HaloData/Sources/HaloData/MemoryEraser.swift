@@ -238,56 +238,81 @@ enum MemoryEraser {
     /// can be the last place in the library that holds them.
     private static func repeatingCards(_ db: Database, _ words: [String]) throws -> [(reply: String, number: Int)] {
         let phrases = MemoryPhrases(words)
-        return try Row.fetchAll(
+        // Every text of an item is read once, however many cards quote it.
+        var texts: [String: ItemTexts] = [:]
+        var found: [(reply: String, number: Int)] = []
+        for card in try Row.fetchAll(
             db,
             sql: """
                 SELECT reply_id, number, kind, item_id, excerpt, title FROM ask_source
                 WHERE excerpt IS NOT NULL OR title IS NOT NULL
-                """
-        ).filter { card in
-            let title: String? = card["title"]
-            return try phrases.isSaid(in: card["excerpt"]) || phrases.isSaid(in: title)
-                || isCut(db, inside: phrases, card["excerpt"], kind: card["kind"], item: card["item_id"])
+                """)
+        {
+            let (excerpt, title): (String?, String?) = (card["excerpt"], card["title"])
+            var isGone =
+                phrases.isSaid(in: excerpt) || phrases.isSaid(in: title)
                 || title?.contains("…") == true && phrases.isCutOff(in: title, telling: true)
+            if !isGone, let excerpt, phrases.isCutOff(in: excerpt) {
+                let (kind, item): (String, String) = (card["kind"], card["item_id"])
+                let key = kind + "\u{0}" + item
+                let known = try texts[key] ?? ItemTexts(db, kind: kind, item: item)
+                texts[key] = known
+                isGone = isCut(excerpt, in: known, phrases)
+            }
+            if isGone { found.append((card["reply_id"], card["number"])) }
         }
-        .map { ($0["reply_id"], $0["number"]) }
+        return found
     }
 
-    /// True when an excerpt starts or ends inside a sentence that says the words. The item still shows it when it, or an
-    /// earlier text of it, holds the excerpt. Otherwise nobody knows whether it was cut, and it must tell the fact.
-    private static func isCut(
-        _ db: Database, inside phrases: MemoryPhrases, _ excerpt: String?, kind: String, item: String
-    ) throws -> Bool {
-        guard let excerpt, phrases.isCutOff(in: excerpt) else { return false }
-        var isFound = false
-        let sql: String
-        switch kind {
-        case "memory": return false  // Always the whole sentence.
-        case "note":
-            for version in try String.fetchAll(
-                db, sql: "SELECT id FROM note_version WHERE note_id = ?", arguments: [item])
-            {
-                guard let isCut = isCut(excerpt, of: try SectionManifest.body(db, versionID: version), phrases) else {
-                    continue
-                }
-                if isCut { return true }
-                isFound = true
+    /// What a card's item said, now and in its earlier texts.
+    private enum ItemTexts {
+        /// A memory's card is always its whole sentence.
+        case whole
+        /// Halo keeps no text of it, so nobody knows whether a card was cut.
+        case unknown
+        case texts([String])
+
+        init(_ db: Database, kind: String, item: String) throws {
+            let sql: String
+            switch kind {
+            case "memory":
+                self = .whole
+                return
+            case "note":
+                self = .texts(
+                    try String.fetchAll(db, sql: "SELECT id FROM note_version WHERE note_id = ?", arguments: [item])
+                        .map { try SectionManifest.body(db, versionID: $0) })
+                return
+            case "dictation":
+                sql = """
+                    SELECT raw_text, cleaned_text, corrected_text, previous_text, previous_cleaned_text,
+                      previous_corrected_text FROM dictation WHERE id = ?
+                    """
+            case "chat":
+                sql = """
+                    SELECT ask_version.text, ask_reply.text FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
+                    LEFT JOIN ask_reply ON ask_reply.version_id = ask_version.id WHERE conversation_id = ?
+                    """
+            default:
+                self = .unknown
+                return
             }
-            return !isFound && phrases.isCutOff(in: excerpt, telling: true)
-        case "dictation":
-            sql = """
-                SELECT raw_text, cleaned_text, corrected_text, previous_text, previous_cleaned_text,
-                  previous_corrected_text FROM dictation WHERE id = ?
-                """
-        case "chat":
-            sql = """
-                SELECT ask_version.text, ask_reply.text FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
-                LEFT JOIN ask_reply ON ask_reply.version_id = ask_version.id WHERE conversation_id = ?
-                """
-        default: return phrases.isCutOff(in: excerpt, telling: true)
+            self = .texts(
+                try Row.fetchAll(db, sql: sql, arguments: [item]).flatMap {
+                    $0.databaseValues.compactMap { String.fromDatabaseValue($0) }
+                })
         }
-        for row in try Row.fetchAll(db, sql: sql, arguments: [item]) {
-            for text in row.databaseValues.compactMap({ String.fromDatabaseValue($0) }) {
+    }
+
+    /// True when an excerpt starts or ends inside the words. The item still shows it when it, or an earlier text of it,
+    /// holds the excerpt. Otherwise nobody knows whether it was cut, and it must tell the fact.
+    private static func isCut(_ excerpt: String, in item: ItemTexts, _ phrases: MemoryPhrases) -> Bool {
+        var isFound = false
+        switch item {
+        case .whole: return false
+        case .unknown: break
+        case .texts(let texts):
+            for text in texts {
                 guard let isCut = isCut(excerpt, of: text, phrases) else { continue }
                 if isCut { return true }
                 isFound = true
@@ -296,20 +321,14 @@ enum MemoryEraser {
         return !isFound && phrases.isCutOff(in: excerpt, telling: true)
     }
 
-    /// Nil when the text does not hold the excerpt.
+    /// Nil when the text does not hold the excerpt. The words around it are compared as `isSaid` compares them, word by
+    /// word, so a wrapped line or "Dr." does not end the sentence that the card was cut from.
     private static func isCut(_ excerpt: String, of text: String, _ phrases: MemoryPhrases) -> Bool? {
         let text = text as NSString
         var found = text.range(of: excerpt, options: .literal)
         guard found.location != NSNotFound else { return nil }
         while found.location != NSNotFound {
-            var whole = found
-            text.enumerateSubstrings(
-                in: text.paragraphRange(for: found), options: [.bySentences, .substringNotRequired]
-            ) {
-                _, sentence, _, _ in
-                if NSIntersectionRange(sentence, found).length > 0 { whole = NSUnionRange(whole, sentence) }
-            }
-            if phrases.isSaid(in: text.substring(with: whole)) { return true }
+            if phrases.isSaid(across: found, of: text) { return true }
             let next = NSMaxRange(found)
             found = text.range(
                 of: excerpt, options: .literal, range: NSRange(location: next, length: text.length - next))

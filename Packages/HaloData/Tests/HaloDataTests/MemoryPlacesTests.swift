@@ -444,12 +444,13 @@ import Testing
         }
     }
 
-    /// A card whose item still shows it is emptied only when it starts or ends inside the sentence that says the words.
+    /// A card whose item still shows it is emptied only when the words go on across its start or end, word by word as
+    /// `isSaid` reads them, also across a line break.
     @Test(arguments: ["note", "dictation", "chat"], [true, false])
-    func aCardIsCutOnlyInsideTheSentence(kind: String, isEdited: Bool) async throws {
+    func aCardIsCutOnlyInsideTheWords(kind: String, isEdited: Bool) async throws {
         try await withAskStore { store, _ in
             let id = try await store.save("Jon leads Harbor", from: .typed(typed("Jon leads Harbor")))
-            let texts = ["Here is the list that Jon leads. Harbor is far.", "We know that Jon leads Harbor well."]
+            let texts = ["Here is the list that Jon leads. Mia is far.", "We know that Jon leads\nHarbor well."]
             for (number, text) in texts.enumerated() {
                 let item: String
                 switch kind {
