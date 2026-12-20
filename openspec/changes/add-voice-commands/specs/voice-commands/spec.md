@@ -157,6 +157,11 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** the original text returns
 - **AND** when it is not there, Halo changes nothing and offers Copy Original
 
+#### Scenario: Undo leaves the clipboard as it was
+- **WHEN** Undo puts the original back by pasting
+- **THEN** Halo pastes only when it can put the earlier clipboard back, and puts it back afterwards whether or not the paste could be seen
+- **AND** Undo never leaves the original on the clipboard; only Copy Original puts it there
+
 #### Scenario: App not allowed
 - **WHEN** Halo may not control the frontmost app
 - **THEN** a toast says so and offers to open the permission guide, and no panel opens
@@ -170,8 +175,8 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** a toast says "Select the text you want to change, then try again."
 
 #### Scenario: The original goes
-- **WHEN** the Undo toast closes, another command is given, the app quits, or the Mac locks or sleeps
-- **THEN** Halo keeps the original text nowhere
+- **WHEN** the toast that offers Undo or Copy Original closes, another command is given, the app quits, or the Mac locks or sleeps
+- **THEN** Halo keeps the original text nowhere, and an Undo still in progress stops without writing
 
 ### Requirement: Drafts and questions
 With nothing selected in another app, a command SHALL write a draft from the spoken words alone and insert it at the cursor after Accept. A command that is a question SHALL open Quick Ask with the words filled in and not sent. A menu item SHALL open the same panel for a typed command.
