@@ -458,6 +458,13 @@ extension LocalStore {
             try TranscriptBlocks.remap(db, blocks, meeting: meetingID, track: track)
             if separates { try Self.removeUnheardSpeakers(db, meetingID: meetingID) }
         }
+        if track == .others, assignments.contains(where: { $0.speaker != nil }) {
+            // The call's speakers take the place of the call audio's name, which nothing shows from here on and the
+            // owner can no longer rename, so it goes, journaled (add-meeting-speakers D9).
+            _ = try MeetingJournal.set(
+                db, meetingID: meetingID, field: "speaker_others", value: nil, messageKey: "meeting.renameSpeaker",
+                createdAt: StoreTime.string(from: Date()))
+        }
         try db.execute(
             sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
             arguments: [engine, ms, meetingID])

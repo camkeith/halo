@@ -108,7 +108,7 @@ nonisolated struct MemoryWords {
             },
             items(\.hasTranscript).map { "what \($0) said before you transcribed again" },
             items { !$0.titles.isEmpty }.map { "old titles of \($0)" },
-            items { !$0.speakerNames.isEmpty }.map { "old speaker names in \($0)" },
+            items { !$0.speakerNames.isEmpty || $0.hiddenCallLabel }.map { "old speaker names in \($0)" },
             items { $0.lineCount > 0 }.map {
                 "the old wording of \(lines == 1 ? "1 line" : "\(lines.formatted()) lines") you changed in the summary of \($0)"
             },

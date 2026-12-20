@@ -122,6 +122,31 @@ struct MemoryEarlierText {
                 add(kind, field, .near)
             }
         }
+        // Since the first separation clears it, only an Undo of that clear leaves a name nobody sees. Erase clears it,
+        // so its journal rows that say it now go too.
+        for meeting in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id AS item, trashed_at IS NOT NULL AS trashed, speaker_others FROM meeting
+                WHERE speaker_others IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM transcript_segment
+                  WHERE meeting_id = meeting.id AND track = 'others' AND speaker_id IS NOT NULL)
+                """)
+        where mentions.isSaid(in: meeting["speaker_others"] as String?) {
+            let fields = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, before_value, after_value FROM change_field
+                    WHERE object_kind = 'meeting' AND object_id = ? AND field_name = 'speaker_others'
+                    """, arguments: [meeting["item"] as String]
+            ).filter { mentions.isSaid(in: $0["before_value"] as String?) || mentions.isSaid(in: $0["after_value"]) }
+            add(.meeting, meeting, .own) { earlier in
+                earlier.hiddenCallLabel = true
+                for field in fields where !earlier.speakerNames.contains(field["id"]) {
+                    earlier.speakerNames.append(field["id"])
+                }
+            }
+        }
     }
 
     private mutating func readDictations(_ db: Database, _ mentions: MemoryMentions, _ plan: MemoryEraser.Plan) throws {
@@ -271,6 +296,17 @@ struct MemoryEarlierText {
                 WHERE id IN (\(listed))
                 """, arguments: dictations)
         try forgetValues(db, earlier.flatMap { $0.titles + $0.speakerNames }, ["before_value", "after_value"])
+        let stamp = StoreTime.string(from: Date())
+        for place in places where place.earlier?.hiddenCallLabel == true {
+            guard
+                let set = try MeetingJournal.set(
+                    db, meetingID: place.id, field: "speaker_others", value: nil, messageKey: "meeting.renameSpeaker",
+                    createdAt: stamp)
+            else { continue }
+            try forgetValues(
+                db, String.fetchAll(db, sql: "SELECT id FROM change_field WHERE change_set_id = ?", arguments: [set]),
+                ["before_value", "after_value"])
+        }
         for column in ["before_value", "after_value"] {
             try forgetValues(db, earlier.flatMap(\.edits).filter { $0.column == column }.map(\.id), [column])
         }

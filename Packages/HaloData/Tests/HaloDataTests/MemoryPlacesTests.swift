@@ -136,11 +136,15 @@ import Testing
             try await store.replaceSegments(
                 meetingID: call, track: .others,
                 with: [
-                    MeetingSegmentDraft(startMs: 0, endMs: 900, text: "Harbor opens in May", speaker: 0),
-                    MeetingSegmentDraft(startMs: 1_500, endMs: 2_400, text: "Docks are full", speaker: 1),
+                    // The call audio's name shows, and can be renamed, only while the call has no speakers.
+                    MeetingSegmentDraft(
+                        startMs: 0, endMs: 900, text: "Harbor opens in May", speaker: place == "speaker" ? 0 : nil),
+                    MeetingSegmentDraft(
+                        startMs: 1_500, endMs: 2_400, text: "Docks are full", speaker: place == "speaker" ? 1 : nil),
                 ], engine: "parakeetUltra", ms: 1)
             try await store.setMeetingState(id: call, .done)
-            let speaker = try #require(try await store.meetingSpeakers(id: call).first?.id)
+            let speaker = try await store.meetingSpeakers(id: call).first?.id ?? ""
+            #expect(speaker.isEmpty == (place != "speaker"))
             func name(_ text: String) async throws -> String? {
                 place == "speaker"
                     ? try await store.nameMeetingSpeakers(meetingID: call, names: [speaker: text], at: askEpoch)

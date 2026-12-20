@@ -56,6 +56,9 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public internal(set) var titles: [String] = []
         /// Journal rows of the names a call's speakers and its call audio were given.
         public internal(set) var speakerNames: [String] = []
+        /// The call audio's name says it while the call's speakers hide it, so the owner cannot rename it: Erase
+        /// clears it through the journal.
+        public internal(set) var hiddenCallLabel = false
         /// Summary lines that go.
         var lines: [String] = []
         /// Summary lines that stay, without the words Halo wrote first.
