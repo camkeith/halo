@@ -162,3 +162,12 @@ Changed:
 10. **Wording.** "Not in backups" promised too much: the policy only says that Time Machine leaves voiceprints out (4.4). "Others" for an unplaced line was wrong in a room.
 
 Still open: whether the trait builds on Xcode 27.3 (1.1), whether the task executor behaves as documented (1.4 tests it), accuracy on real calls, same-person matching, and the owner's approval of the legal text.
+
+## Slice 1 audit (2026-12-20)
+
+Two auditors read slice 1 at `891cf279b`. Fixed in slice 1: the Privacy Policy now names Set Up Meetings among the places that download the speaker model; the model load waits on the gate like every read (D3); a Save that arrives after a Redo removed one of its speakers keeps the other names; the store applies the sheet's name rule (`MeetingSpeakerNames.storedName`: no invisible or bidi characters, no "Me", "Others" or "Speaker 2", also in lookalike letters), since slice 3 gives "Me" a meaning; lines without a speaker read "Others" once the call audio has speakers, because the renamed call label can no longer be changed; Speakers… is not offered when the track a rerun would separate has no audio; and the Copy Message hint names voices in the speakers reminder.
+
+Left for slice 2 (`feature/speaker-names`):
+
+- **Apple's timed path.** With separation on, Japanese and Mandarin blocks decode through `makeTimedSession` and keep only the timed words, so text Apple leaves without a time range (punctuation such as `。`) can be lost, and a throw from `finishWithWords` fails the pass. Slice 2 compares the joined timed words with the block's text and, when they differ or the timed finish throws, decodes the block untimed and leaves it without speakers. Not verified on a device.
+- **Join loops.** The schema refuses only a self join, and labels ignore a loop, but `removeUnheardSpeakers` keeps every speaker of a loop (A to B to C to A) until the meeting is deleted. Slice 2's `mergeMeetingSpeaker` refuses a join that would close a loop, not only a direct one (task 2.1).
