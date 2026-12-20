@@ -172,7 +172,7 @@ A list item inserted between items of its list SHALL get no blank line. Any othe
 - **THEN** the text reads `- a`, a blank line, the table, a blank line and `- b`, and it parses as a list, a table and a list
 
 ### Requirement: Blocks inserted at the end of a note
-A code block, table, quote, callout, divider, image or file chip inserted at the end of a note SHALL be followed by a blank line and an empty last line, so text typed after it starts a paragraph. A divider, image or file chip inserted anywhere SHALL leave the caret on an empty line after it that starts a paragraph of its own, and a divider SHALL never be written as a note's first line.
+A code block, table, quote, callout, divider, image or file chip inserted at the end of a note SHALL be followed by a blank line and an empty last line, so text typed after it starts a paragraph. A divider, image or file chip inserted anywhere SHALL leave the caret on an empty line after it that starts a paragraph of its own, and no insertion SHALL make the note's start read as front matter where it did not, so a divider is never written as a note's first line or as the fence below one.
 
 #### Scenario: Callout at the end of a note
 - **WHEN** the owner inserts a callout with the caret on the note's last line
@@ -183,28 +183,62 @@ A code block, table, quote, callout, divider, image or file chip inserted at the
 - **WHEN** the owner inserts a divider from the "+" beside "Done" and types "Next"
 - **THEN** the text reads "Done", a blank line, `---`, a blank line and `Next`, and "Next" is a paragraph after the rule
 
+#### Scenario: Divider below a divider that starts the note
+- **GIVEN** a note whose text is `---`, a blank line and `Plans`, with no other `---` or `...` line
+- **WHEN** the owner inserts a divider after "Plans"
+- **THEN** the same edit adds an empty first line, the text reads an empty line, `---`, a blank line, `Plans`, a blank line, `---`, a blank line and an empty last line, it parses as a rule, a paragraph and a rule with no front matter, and one Undo restores the original text
+
 ### Requirement: Image or PDF from a menu
-Outside front matter and tables, Image or PDF… from the "/" menu, the Insert menu, the block "+", the context menu or the plus picker SHALL place the embed as a block where it was asked for (replacing the `/query`, after the "+"'s block, or at the caret), decided when the embed is written after the file is stored, with the blank lines and the empty line that units get.
+Outside front matter, code blocks and tables, Image or PDF… from the "/" menu, the Insert menu, the block "+", the context menu or the plus picker SHALL place the embed as a block where it was asked for (replacing the `/query`, after the "+"'s block, or at the caret), decided when the embed is written after the file is stored, with the blank lines and the empty line that units get.
 
 #### Scenario: Image at the end of a paragraph
 - **WHEN** the caret is at the end of "Done", the note's last line, and the owner chooses Insert › Image or PDF… and picks `chart.png`
 - **THEN** the text reads "Done", a blank line, `![[chart.png]]`, a blank line and an empty last line with the caret, and one Undo restores "Done" alone
 
 ### Requirement: Image or PDF placement follows edits
-The place an Image or PDF… embed goes SHALL follow every edit made from the moment the file panel opens until the embed is written, and an empty block beside the "+" SHALL be reused for it. The caret SHALL move to the line after the embed only when the selection is still where the choice left it; otherwise the owner's selection SHALL stay where it is.
+The place an Image or PDF… embed goes SHALL follow every edit made from the moment the file panel opens until the embed is written, a Halo write included, and an empty block beside the "+" SHALL be reused for it. The caret SHALL move to the line after the embed only when the selection is still where the choice left it; otherwise the owner's selection SHALL stay where it is.
 
 #### Scenario: Typing elsewhere while the file is stored
 - **GIVEN** the owner chose Image or PDF… from the "+" beside "Plans" and picked a file
 - **WHEN** the owner types "Call Jon" in another paragraph before the file is stored
 - **THEN** the embed lands after "Plans" and the caret stays after "Call Jon"
 
-### Requirement: No block inside front matter or a table
-A block component SHALL never be placed inside front matter or a table's lines. While the caret is in front matter or in a table's lines, the Insert menu, the "/" menu, the context menu's Insert and the plus picker SHALL offer no block component, Image or PDF… included, and their inline items SHALL stay available. The block "+" SHALL place a block after its block, also after front matter or a table. There, the surfaces SHALL differ from the catalog only by the block components.
+#### Scenario: Halo write elsewhere while the file is stored
+- **GIVEN** the owner chose Image or PDF… from the "+" beside "Plans" and picked a file
+- **WHEN** a Halo write changes another paragraph before the file is stored
+- **THEN** the embed lands after "Plans" in the written text, and one Undo removes only the embed and its added lines
+
+### Requirement: Image or PDF placement when its place changed
+When the embed is written, a place that has come to sit in front matter, a code block or a table's lines SHALL put the embed after that block, as the block "+" would. When an edit removed the place, the note SHALL be unchanged, the stored attachment SHALL be discarded, and a caption SHALL ask the owner to choose the file again.
+
+#### Scenario: Halo write over the place
+- **GIVEN** the owner chose Image or PDF… from the "+" beside "Plans" and picked a file
+- **WHEN** a Halo write rewrites the paragraph "Plans" before the file is stored
+- **THEN** the note reads as the write left it, no Undo is added, and the caption says "The note changed where the file was going, so Halo didn't add it. Choose it again."
+
+### Requirement: No component inside front matter, a code block or a table
+A block component SHALL never be placed inside front matter, a code block or a table's lines. While the caret, or any line a selection touches, is in one of them, the Insert menu, the "/" menu, the context menu's Insert and the plus picker SHALL offer no block component, Image or PDF… included, and a disabled item's help SHALL say why it is off and that the block "+" adds a block after that block. The block "+" SHALL place a block after its block there too.
 
 #### Scenario: Caret in a table row in Source
 - **GIVEN** the caret is in a body row of a table in Source
-- **WHEN** the owner opens the Insert menu and types "/" in the row
-- **THEN** Table, Divider, Image or PDF… and every other block component are disabled or not listed, Today's Date is available, and the table is unchanged
+- **WHEN** the owner opens the Insert menu, then types "/" in the row
+- **THEN** in both, Table, Divider, Image or PDF… and every other block component are disabled or not listed, Today's Date is available, a disabled item's help reads "Move out of the table to add this. The + beside the table adds a block after it.", and the table is unchanged apart from the typed `/`
+
+### Requirement: Only plain text in front matter and code
+In front matter and a code block, the insert surfaces SHALL also offer no item that writes link syntax (Link…, Note Link…, Date…), only Today's Date and Current Time, and the "/" menu SHALL stay closed there, as it is today.
+
+#### Scenario: Caret in a code block
+- **GIVEN** the caret is on a line inside a fenced code block in Source
+- **WHEN** the owner opens the Insert menu
+- **THEN** Table, Divider, Link…, Note Link… and Date… are disabled with help that names the code block, Current Time is available, and the code block is unchanged
+
+### Requirement: Inline items in a table row
+In a table's lines the inline items SHALL stay available, and every `|` an inline item writes there SHALL be stored as `\|`, so the row keeps its cells and a note link with display text reads as one link.
+
+#### Scenario: Note link in a table row
+- **GIVEN** the caret is in a cell of a body row of a table in Source
+- **WHEN** the owner inserts a note link to "Roadmap" with the text "the plan" from Insert › Note Link…
+- **THEN** the cell holds `[[Roadmap\|the plan]]`, the row keeps its cell count, and the note reads one link to "Roadmap" showing "the plan"
 
 ### Requirement: Image or PDF as one Undo
 The embed, its added lines and the removal of a `/query` SHALL be one Undo named "Insert Image or PDF". The embed SHALL keep its third-party run and the added lines SHALL be first-party. Cancelling the file panel SHALL change nothing and register no Undo.
@@ -531,18 +565,23 @@ In Live Preview, no edit SHALL make a join that changes a divider or a table bes
 - **WHEN** the owner types "Next"
 - **THEN** the text reads `Done`, a blank line, `Next`, a blank line and `---`, "Next" is a paragraph, the divider is still a rule, and one Undo restores the empty line
 
+#### Scenario: Typing below a table
+- **GIVEN** Live Preview draws a two-column table as a grid, followed by a blank line and `Notes`, and the owner pressed Escape in one of its cells
+- **WHEN** the owner types "Next"
+- **THEN** the text reads the table, a blank line, `Next` and `Notes`, the grid keeps its rows, `Next` and `Notes` are one paragraph as Markdown reads them, and one Undo removes "Next" and the added blank line
+
 ### Requirement: Only new joins are guarded
-The blank lines of "Text never joins a divider or a table" and "Deleting beside a divider or a table" SHALL be added or kept only for a join the edit itself makes. A line that was already directly beside a divider or a table before the edit SHALL be left as it is, and the edit SHALL change only its own characters.
+The blank lines of "Text never joins a divider or a table" and "Deleting beside a divider or a table" SHALL be added or kept only when the edit would change how a divider or a table beside it reads. An edit that leaves every divider and table reading as before SHALL change only its own characters; an edit that changes the kind of a line beside one SHALL be guarded.
 
 #### Scenario: Typing in a heading above a divider
 - **GIVEN** Live Preview shows an imported note whose text is `# Title` directly above `---`
 - **WHEN** the owner types "s" at the end of "Title"
 - **THEN** only that character is added and no blank line is inserted
 
-#### Scenario: Typing below a table
-- **GIVEN** Live Preview draws a two-column table as a grid, followed by a blank line and `Notes`, and the owner pressed Escape in one of its cells
-- **WHEN** the owner types "Next"
-- **THEN** the text reads the table, a blank line, `Next` and `Notes`, the grid keeps its rows, `Next` and `Notes` are one paragraph as Markdown reads them, and one Undo removes "Next" and the added blank line
+#### Scenario: Deleting into a heading above a divider
+- **GIVEN** Live Preview shows `Para`, a blank line, the heading "Title" and a divider directly below it
+- **WHEN** the owner selects from the end of "Para" to the start of "Title" and presses Delete
+- **THEN** the text reads `ParaTitle`, a blank line and `---`, "ParaTitle" is a paragraph, and the divider is still a rule
 
 ### Requirement: Deleting beside a divider or a table
 In Live Preview, a deletion SHALL keep the blank line that the requirement "Text never joins a divider or a table" keeps. Backspace just after a unit and forward Delete just before one SHALL select the unit first. Otherwise, when removing that line is all a Backspace or forward Delete would do, the text SHALL be unchanged and no Undo registered, and Backspace SHALL move the caret to the end of the line before.
@@ -552,13 +591,18 @@ In Live Preview, a deletion SHALL keep the blank line that the requirement "Text
 - **WHEN** the owner presses Backspace
 - **THEN** the note's text is unchanged, no Undo is registered, the caret is at the end of "Done", and the divider is still a rule
 
-### Requirement: No front matter by deletion
-In Live Preview, a deletion that would leave a divider as the note's first line while a later `---` or `...` line exists SHALL keep one empty first line, so no front matter opens. Without such a later line the deletion SHALL be made as it is.
+### Requirement: No front matter from an edit
+In Live Preview, an edit that would make the note's start read as front matter where it did not, by leaving a divider as the note's first line while a later `---` or `...` line exists or by adding that later line below a first-line divider, SHALL keep or add one empty first line in the same Undo, so no front matter opens. Without such a later line a first-line divider SHALL be left as it is.
 
 #### Scenario: Deleting everything above a divider
 - **GIVEN** Live Preview shows `Intro`, a blank line, `---`, a blank line, `Plans`, a blank line and `---`
 - **WHEN** the owner selects `Intro` and the blank line after it and presses Delete
 - **THEN** the text reads an empty line, `---`, a blank line, `Plans`, a blank line and `---`, it parses as a rule, a paragraph and a rule with no front matter, and the caret is on the empty first line
+
+#### Scenario: Typing a second divider
+- **GIVEN** Live Preview shows `---`, a blank line, `Plans`, a blank line and an empty last line with the caret, with no other `---` or `...` line
+- **WHEN** the owner types `---` on the last line
+- **THEN** the text reads an empty line, `---`, a blank line, `Plans`, a blank line and `---`, it parses as a rule, a paragraph and a rule with no front matter, the empty first line is added with the third `-`, and one Undo removes that `-` and the empty first line together
 
 ### Requirement: Return on a selected unit
 In Live Preview, Return SHALL never replace a unit. With a divider, image or file chip selected it SHALL open an empty line after the unit as one Undo, with a code head selected it SHALL go to the first code line, adding one empty code line as one Undo when the block has none, and with a callout head selected to the start of the title.
