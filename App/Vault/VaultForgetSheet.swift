@@ -32,13 +32,26 @@ struct VaultForgetSheet: View {
             title: problem
                 ? "Couldn’t forget this source. Try again?"
                 : isChanged ? "This source changed. Review before forgetting." : "Forget this source?",
-            message: "Halo will permanently remove \(preview.noteCount) imported notes, including later edits, "
-                + "\(preview.versionCount) retained versions, and \(preview.opaqueAssetCount) Canvas or Base files. "
-                + "Your original files stay where they are.",
+            message: Self.message(
+                notes: preview.noteCount, earlierVersions: preview.earlierVersionCount,
+                otherFiles: preview.opaqueAssetCount),
             confirmTitle: "Forget Source", cancel: close, confirm: { Task { await forget() } },
             extra: Self.memories(goingWith: preview, in: store, isOffered: offersMemory)
         )
         .id(round)
+    }
+
+    static func message(notes: Int, earlierVersions: Int, otherFiles: Int) -> String {
+        func counted(_ count: Int, _ one: String, _ several: String) -> String? {
+            count == 0 ? nil : "\(count.formatted()) \(count == 1 ? one : several)"
+        }
+        let parts = [
+            counted(notes, "imported note with any later edits", "imported notes with any later edits"),
+            counted(earlierVersions, "earlier version", "earlier versions"),
+            counted(otherFiles, "Canvas or Base file", "Canvas or Base files"),
+        ].compactMap(\.self)
+        let what = parts.isEmpty ? "this source" : parts.formatted(.list(type: .and))
+        return "Halo will permanently remove \(what). Your original files stay where they are."
     }
 
     static func memories(
