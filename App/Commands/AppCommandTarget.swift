@@ -25,25 +25,34 @@ import Synchronization
             nil
         }
         /// `TextInserter.insert`, shared with dictation. With `returnsClipboard` (Undo) the text never stays on the
-        /// clipboard (audit B3).
-        var insert: @MainActor (String, InsertionTarget, _ returnsClipboard: Bool) async -> Written = { _, _, _ in
-            Written(outcome: .cancelled)
-        }
-        /// A dictation is being written now: the inserter and the clipboard are its.
-        var dictationBusy: @MainActor () -> Bool = { false }
-        /// Held while Replace or Undo writes, so a dictation finished meanwhile waits for it (shared with
-        /// `DictationController.insertionGate`).
-        var gate: InsertionGate?
+        /// clipboard (audit B3). `proceed` turns false when the command is retired; it stops the write only until the
+        /// chord is sent. The live closure runs the insertion in its own task, so a cancel never reaches its waits.
+        var insert:
+            @MainActor (String, InsertionTarget, _ returnsClipboard: Bool, _ proceed: @escaping @Sendable () -> Bool)
+                async -> Written = { _, _, _, _ in Written(outcome: .cancelled) }
+        /// The inserter's queue, shared with dictation and Paste Last: Replace and Undo are jobs on it, from their last
+        /// read of the field until their restore (round 2).
+        var queue = InsertionQueue()
         /// The selection's AX bounds, or nil, as an anchor in AppKit coordinates.
         var anchor: @MainActor (CGRect?) -> CGRect = { AppCommandTarget.anchor(bounds: $0) }
         var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     }
 
-    /// One write: the inserter's outcome, and whether Halo held a copy of the clipboard and could not put it back
-    /// (`InsertionResult.clipboardNotRestored`), so the toast says so.
+    /// One write: the inserter's outcome, its `restore=` code, and whether Halo held a copy of the clipboard and could
+    /// not put it back (`InsertionResult.clipboardNotRestored`), so the toast says so.
     nonisolated struct Written: Equatable, Sendable {
         var outcome: DictationOutcome
+        var restore: RestoreCode = .none
         var clipboardNotRestored = false
+    }
+
+    /// Whether a command still wants its write: cleared when it is retired (the panel closes or runs again, a new
+    /// command, lock, sleep, quit). Read on the inserter's queues through `proceed`, so it is a lock, not main-actor
+    /// state.
+    nonisolated final class Wanted: Sendable {
+        private let value = Mutex(true)
+        var isSet: Bool { value.withLock { $0 } }
+        func clear() { value.withLock { $0 = false } }
     }
 
     nonisolated enum Outcome: Equatable, Sendable {
@@ -58,16 +67,12 @@ import Synchronization
         case copiedInstead
         /// The clipboard refused the result, or the field refused it: nothing changed.
         case notPasted
-        /// A dictation was still being written after `dictationWait`.
-        case dictating
         /// The panel went away meanwhile.
         case dropped
     }
 
     /// How long Accept lets the other app come back to the front after the panel goes.
     static let frontWait: Duration = .milliseconds(300)
-    /// How long Accept and Undo wait for a dictation to be written.
-    static let dictationWait: Duration = .seconds(3)
     static let step: Duration = .milliseconds(20)
 
     let proof: CommandSelection.Proof
@@ -86,14 +91,16 @@ import Synchronization
     /// Nonisolated, because `CommandOriginal` names its app off the main actor too.
     nonisolated static func name(of app: FrontmostApp) -> String { app.name ?? "the other app" }
 
-    /// Waits for a dictation, orders the panel out (`hide`), waits for the app to be in front, checks the field and
-    /// the selection again, and inserts `text` over the selection.
+    /// The last write's `restore=` code, for the log line.
+    private(set) var restore = RestoreCode.none
+
+    /// Orders the panel out (`hide`), waits for the app to be in front and for its turn on the insertion queue, checks
+    /// the field and the selection again, and inserts `text` over the selection. `wanted` stops the write until its
+    /// chord when the command is retired meanwhile.
     func apply(
-        _ text: String, access: Access, hide: @MainActor () -> Void, isWanted: @MainActor () -> Bool
+        _ text: String, access: Access, wanted: Wanted = Wanted(), hide: @MainActor () -> Void,
+        isWanted: @MainActor () -> Bool
     ) async -> Outcome {
-        guard await Self.waitForDictation(access, isWanted: isWanted) else {
-            return isWanted() ? .dictating : .dropped
-        }
         hide()
         let pid = proof.target.app.pid
         var waited = Duration.zero
@@ -103,23 +110,17 @@ import Synchronization
             guard isWanted() else { return .dropped }
         }
         guard isWanted() else { return .dropped }
-        // A dictation can start being written during the front wait or the recheck, which both suspend. Wait for it
-        // and check the field again, until the last check finds none: from there to the insert nothing suspends, so
-        // no dictation can start between them (build note 58).
-        var fresh: InsertionTarget
-        repeat {
-            guard await Self.waitForDictation(access, isWanted: isWanted) else {
-                return isWanted() ? .dictating : .dropped
-            }
-            guard let checked = await access.recheck(proof, access.frontmost()) else {
-                return isWanted() ? .selectionChanged : .dropped
-            }
-            guard isWanted() else { return .dropped }
-            fresh = checked
-        } while access.dictationBusy()
-        access.gate?.hold()
-        let inserted = await access.insert(text, fresh, false)
-        access.gate?.release()
+        // One writer at a time: a dictation or Paste Last being written, its restore included, goes first. The field
+        // is read again once the turn comes, so the check and the write see the same clipboard and field.
+        await access.queue.enter()
+        defer { access.queue.leave() }
+        guard isWanted() else { return .dropped }
+        guard let fresh = await access.recheck(proof, access.frontmost()) else {
+            return isWanted() ? .selectionChanged : .dropped
+        }
+        guard isWanted() else { return .dropped }
+        let inserted = await access.insert(text, fresh, false) { wanted.isSet }
+        restore = inserted.restore
         let lost = inserted.clipboardNotRestored
         switch inserted.outcome {
         case .inserted(.verified):
@@ -128,26 +129,6 @@ import Synchronization
         case .failed(.copiedInstead): return .copiedInstead
         default: return .notPasted
         }
-    }
-
-    /// A dictation's insertion owns the inserter and the clipboard only while it is being written. A hands-free
-    /// dictation that is still listening has touched neither, and can last minutes, so Accept and Undo go ahead then
-    /// (build note 58).
-    nonisolated static func dictationBusy(_ state: DictationState) -> Bool {
-        if case .finalizing = state { return true }
-        return false
-    }
-
-    /// False when a dictation was still being written after `dictationWait`, or the caller no longer wants it.
-    static func waitForDictation(_ access: Access, isWanted: @MainActor () -> Bool) async -> Bool {
-        var waited = Duration.zero
-        while access.dictationBusy() {
-            guard waited < dictationWait else { return false }
-            await access.sleep(step)
-            waited += step
-            guard isWanted() else { return false }
-        }
-        return isWanted()
     }
 
     /// AX bounds are global from the top left of the main display, AppKit's from its bottom left. Without usable
@@ -180,10 +161,11 @@ extension AppCommandTarget.Access {
     /// check (`DictationWiring.typingAllowed`).
     static func live(
         accessibility: any AccessibilityClient,
-        insert: @escaping @MainActor (String, InsertionTarget, Bool) async -> AppCommandTarget.Written,
+        insert:
+            @escaping @MainActor (String, InsertionTarget, Bool, @escaping @Sendable () -> Bool) async ->
+            AppCommandTarget.Written,
         typingAllowed: @escaping @MainActor (FrontmostApp) -> Bool,
-        dictationBusy: @escaping @MainActor () -> Bool,
-        gate: InsertionGate? = nil,
+        queue: InsertionQueue,
         frontmost: @escaping @MainActor () -> FrontmostApp? = { FrontmostApp.current() },
         ownWindow: OwnWindowText = .live
     ) -> Self {
@@ -204,8 +186,7 @@ extension AppCommandTarget.Access {
                 typingAllowed: typingAllowed, ownWindow: ownWindow)
         }
         access.insert = insert
-        access.dictationBusy = dictationBusy
-        access.gate = gate
+        access.queue = queue
         return access
     }
 }

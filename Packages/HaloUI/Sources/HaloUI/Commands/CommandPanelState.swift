@@ -72,8 +72,6 @@ public struct CommandPanelState: Equatable {
         case selectionChanged
         /// Another app: the paste did not happen, so nothing changed there.
         case notPasted
-        /// Another app: a dictation is being written into it now.
-        case dictating
 
         public var text: String {
             switch self {
@@ -81,7 +79,6 @@ public struct CommandPanelState: Equatable {
             case .noteUnavailable: "Halo can't change the note now. Copy the result or go back to the note."
             case .selectionChanged: "The selection changed. Copy the result instead."
             case .notPasted: "Halo couldn't paste the result. Try again or copy it."
-            case .dictating: "Halo is still writing a dictation. Press Return again in a moment."
             }
         }
 

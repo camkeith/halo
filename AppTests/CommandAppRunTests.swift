@@ -64,11 +64,12 @@ import Testing
             sourceBundleID: Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo", accessibility: client)
         let access = AppCommandTarget.Access.live(
             accessibility: client,
-            insert: { text, target, borrow in
-                let result = await inserter.insert(text, into: target, returnsClipboard: borrow)
-                return .init(outcome: result.outcome, clipboardNotRestored: result.clipboardNotRestored)
+            insert: { text, target, borrow, proceed in
+                let result = await inserter.insert(text, into: target, proceed: proceed, returnsClipboard: borrow)
+                return .init(
+                    outcome: result.outcome, restore: result.restore, clipboardNotRestored: result.clipboardNotRestored)
             },
-            typingAllowed: DictationWiring.typingAllowed, dictationBusy: { false })
+            typingAllowed: DictationWiring.typingAllowed, queue: inserter.queue)
         let app = try #require(access.frontmost())
         guard case .selected(let proof) = await access.read(app) else {
             Issue.record("the selection was not read in \(bundleID)")
@@ -86,7 +87,7 @@ import Testing
         let undone = await access.reselect(Self.rewritten, start, proof, access.frontmost())
         let fresh = try #require(undone, "Undo did not find Halo's text in \(bundleID)")
         // Undo borrows the clipboard, as the controller's does.
-        let back = await access.insert(Self.selected, fresh, true).outcome
+        let back = await access.insert(Self.selected, fresh, true) { true }.outcome
         #expect(back == .inserted(.verified) || back == .inserted(.unverified), "\(bundleID)")
         let token = try #require(fresh.element?.token)
         #expect(await client.readBack(token: token)?.value == Self.message, "\(bundleID)")

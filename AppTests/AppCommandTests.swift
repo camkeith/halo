@@ -129,22 +129,25 @@ import Testing
         var presents = 0
         var front: FrontmostApp? = AppCommandTests.mail
         var allowed = true
-        var busy = false
-        /// Also busy while this says so, for a dictation that starts at a given AX call.
-        var busyWhile: (@MainActor () -> Bool)?
         var capture = NoteCommandTarget.Capture.elsewhere
         /// What each insert returns; verified by default. A verified or unverified one pastes into the field.
         var outcomes: [DictationOutcome] = []
         /// Each insert's `clipboardNotRestored`, in order; false once used up.
         var clipboardNotRestored: [Bool] = []
+        /// Each insert's restore code, in order; `.none` once used up.
+        var restores: [RestoreCode] = []
         var inserts: [String] = []
         /// Whether each insert borrowed the clipboard (Undo) or not (Accept).
         var borrowed: [Bool] = []
         /// While set, each insert waits here until the test resumes it.
         var holdInserts = false
         var held: [CheckedContinuation<Void, Never>] = []
+        /// How many inserts found their command retired (`proceed` false) and so wrote nothing, as the inserter does
+        /// before its chord.
+        var stopped = 0
         let originals: CommandOriginal.Count
-        let gate: InsertionGate
+        /// The inserter's queue, shared with dictation: a test takes it as a dictation or Paste Last being written.
+        let queue = InsertionQueue()
 
         init(_ steps: [FakeModelService.Step], value: String = message, selected: String = selected) throws {
             let service = FakeModelService(steps)
@@ -174,24 +177,28 @@ import Testing
                     sleep: { _ in try Task.checkCancellation() }))
             let originals = CommandOriginal.Count()
             self.originals = originals
-            let gate = InsertionGate()
-            self.gate = gate
+            let queue = queue
             let box = Box()
             var apps = AppCommandTarget.Access.live(
                 accessibility: ax,
-                insert: { text, _, borrow in
+                insert: { text, _, borrow, proceed in
                     guard let rig = box.rig else { return .init(outcome: .cancelled) }
+                    #expect(queue.isBusy, "a command writes only on its turn")
                     rig.inserts.append(text)
                     rig.borrowed.append(borrow)
                     if rig.holdInserts { await withCheckedContinuation { rig.held.append($0) } }
+                    guard proceed() else {
+                        rig.stopped += 1
+                        return .init(outcome: .cancelled)
+                    }
                     let outcome: DictationOutcome =
                         rig.outcomes.isEmpty ? .inserted(.verified) : rig.outcomes.removeFirst()
                     if case .inserted = outcome { ax.paste(text) }
                     let lost = rig.clipboardNotRestored.isEmpty ? false : rig.clipboardNotRestored.removeFirst()
-                    return .init(outcome: outcome, clipboardNotRestored: lost)
+                    let restore = rig.restores.isEmpty ? RestoreCode.none : rig.restores.removeFirst()
+                    return .init(outcome: outcome, restore: restore, clipboardNotRestored: lost)
                 },
-                typingAllowed: { _ in box.rig?.allowed ?? false },
-                dictationBusy: { box.rig.map { $0.busy || $0.busyWhile?() == true } ?? false }, gate: gate,
+                typingAllowed: { _ in box.rig?.allowed ?? false }, queue: queue,
                 frontmost: { box.rig?.front }, ownWindow: OwnWindowText(pid: 1) { nil })
             apps.sleep = { _ in await Task.yield() }
             controller = CommandController(
@@ -296,7 +303,7 @@ import Testing
         rig.clipboardNotRestored = [true]
         await rig.accept()
         #expect(rig.toast?.title == "Replaced in Mail" && rig.toast?.action?.verb == "Undo")
-        #expect(rig.toast?.detail == "Your clipboard wasn't restored.")
+        #expect(rig.toast?.detail == "Your clipboard couldn't be put back.")
     }
 
     /// Undo pasted the original but could not put the clipboard back (the borrowed text was cleared from it): a toast
@@ -312,7 +319,7 @@ import Testing
         #expect(rig.ax.value == Self.message)
         #expect(rig.said.last != "Undone")
         #expect(rig.toast?.title == "Undone in Mail")
-        #expect(rig.toast?.detail == "Your clipboard wasn't restored.")
+        #expect(rig.toast?.detail == "Your clipboard couldn't be put back.")
         #expect(rig.toast?.action?.verb == nil)
         #expect(rig.originals.current == 0)
     }
@@ -329,7 +336,8 @@ import Testing
         try await rig.pressToast()
         #expect(rig.toast?.title == "Couldn't undo in Mail")
         #expect(
-            rig.toast?.detail == "Press \u{2318}Z there, or copy your original text. Your clipboard wasn't restored.")
+            rig.toast?.detail
+                == "Press \u{2318}Z there, or copy your original text. Your clipboard couldn't be put back.")
         #expect(rig.toast?.action?.verb == "Copy Original")
     }
 
@@ -454,30 +462,38 @@ import Testing
         #expect(rig.toast?.action?.verb == "Copy Original")
     }
 
-    @Test func acceptWaitsForADictationAndRefusesWhileItRuns() async throws {
+    /// A dictation or Paste Last being written holds the insertion queue: Replace waits its turn, reads the field only
+    /// then, and writes after it (round 2).
+    @Test func acceptWaitsItsTurnOnTheInsertionQueue() async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
-        rig.busy = true
-        await rig.accept()
-        #expect(rig.controller.isPresented && rig.controller.refusal == .dictating)
-        #expect(rig.hides == 0 && rig.inserts.isEmpty)
-        rig.busy = false
-        await rig.accept()
+        #expect(rig.queue.tryEnter())
+        let recheckedBefore = rig.ax.calls.count
+        rig.controller.accept()
+        for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
+        #expect(rig.queue.queued == 1 && rig.hides == 1 && rig.inserts.isEmpty)
+        #expect(rig.ax.calls.count == recheckedBefore, "the field is read only on its turn")
+        rig.queue.leave()
+        await rig.controller.settle()
         #expect(rig.inserts == [Self.rewritten] && !rig.controller.isPresented)
+        #expect(!rig.queue.isBusy)
     }
 
-    /// Only a dictation being written holds Accept and Undo back; a hands-free one still listening does not (build
-    /// note 58).
-    @Test func onlyADictationBeingWrittenCountsAsBusy() {
-        let id = UUID()
-        #expect(AppCommandTarget.dictationBusy(.finalizing(sessionID: id)))
-        for state: DictationState in [
-            .idle, .listening(.handsFree, sessionID: id), .listening(.pushToTalk, sessionID: id),
-            .paused(.handsFree, sessionID: id), .inserted(.verified, appName: nil), .failed(.nothingHeard),
-        ] {
-            #expect(!AppCommandTarget.dictationBusy(state), "\(state)")
-        }
+    /// The field changes while Replace waits its turn (a dictation wrote into it): the read on its turn finds that, and
+    /// nothing is written.
+    @Test func aFieldChangedDuringTheWaitIsNotReplaced() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        #expect(rig.queue.tryEnter())
+        rig.controller.accept()
+        for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
+        rig.ax.edit { $0.value = "Dictated. " + $0.value }
+        rig.queue.leave()
+        await rig.controller.settle()
+        #expect(rig.inserts.isEmpty)
+        #expect(rig.controller.isPresented && rig.controller.refusal == .selectionChanged)
     }
 
     @Test func aTableGoesInAsTabs() async throws {
@@ -748,7 +764,7 @@ extension AppCommandTests {
         await rig.give("make this friendlier")
         await rig.accept()
         #expect(rig.originals.current == 1)
-        rig.busy = true
+        #expect(rig.queue.tryEnter())
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         rig.ax.edit { $0.selection = 0..<6 }
@@ -759,6 +775,9 @@ extension AppCommandTests {
         await rig.controller.runner.settle()
         #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
         #expect(rig.originals.current == 0)
+        rig.queue.leave()
+        await rig.controller.settle()
+        #expect(rig.inserts == [Self.rewritten] && !rig.queue.isBusy)
     }
 
     @Test(arguments: ["quit", "lock", "resign"]) func auditLeavingDuringAPendingUndoWritesNothing(how: String)
@@ -771,7 +790,7 @@ extension AppCommandTests {
         rig.controller.observe(workspace: workspace, application: NotificationCenter(), distributed: distributed)
         await rig.give("make this friendlier")
         await rig.accept()
-        rig.busy = true
+        #expect(rig.queue.tryEnter())
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         await Task.yield()
@@ -780,14 +799,14 @@ extension AppCommandTests {
         case "lock": distributed.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         default: workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         }
-        rig.busy = false
+        rig.queue.leave()
         await rig.controller.settle()
         #expect(rig.inserts == [Self.rewritten], "\(how)")
         #expect(rig.toast == nil && rig.originals.current == 0, "\(how)")
     }
 
-    /// A dictation that starts being written while Accept waits for the app to come back is waited for: the two
-    /// insertions never overlap (design build note 58). Past the dictation wait, Accept gives up and says why.
+    /// A dictation that starts being written while Accept waits for the app to come back goes first: the two
+    /// insertions never overlap, and Replace writes after it without giving up (round 2, replacing build note 58).
     @Test func auditADictationThatStartsDuringTheFrontWaitIsWaitedFor() async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
@@ -795,12 +814,13 @@ extension AppCommandTests {
         rig.front = Self.notes
         rig.controller.accept()
         for _ in 0..<3 { await Task.yield() }
-        rig.busy = true
+        #expect(rig.queue.tryEnter())
         rig.front = Self.mail
+        for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
+        #expect(rig.inserts.isEmpty && rig.queue.queued == 1)
+        rig.queue.leave()
         await rig.controller.settle()
-        #expect(rig.inserts.isEmpty)
-        // The panel comes back and says why.
-        #expect(rig.controller.refusal == .dictating && rig.presents == 2)
+        #expect(rig.inserts == [Self.rewritten] && rig.presents == 1)
     }
 
     /// A second Return while the first Replace is still writing does nothing (audit mutant A3: without `isApplying`
@@ -822,52 +842,113 @@ extension AppCommandTests {
         #expect(rig.inserts == [Self.rewritten])
     }
 
-    /// Replace and Undo hold the dictation's insertion gate while they write, and only then (audit note 1, the
-    /// dictation side): a dictation finished meanwhile waits for them.
-    @Test func replaceAndUndoHoldTheGateWhileTheyWrite() async throws {
+    /// Replace and Undo hold the insertion queue while they write, and only then: a dictation finished meanwhile
+    /// waits for them (round 2).
+    @Test func replaceAndUndoHoldTheQueueWhileTheyWrite() async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
-        #expect(!rig.gate.isHeld)
+        #expect(!rig.queue.isBusy)
         rig.holdInserts = true
         rig.controller.accept()
         for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
-        #expect(rig.gate.isHeld)
+        #expect(rig.queue.isBusy && !rig.queue.tryEnter())
         for continuation in rig.held { continuation.resume() }
         rig.held = []
         await rig.controller.settle()
-        #expect(!rig.gate.isHeld)
+        #expect(!rig.queue.isBusy)
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
-        #expect(rig.held.count == 1 && rig.gate.isHeld)
+        #expect(rig.held.count == 1 && rig.queue.isBusy)
         rig.holdInserts = false
         for continuation in rig.held { continuation.resume() }
         await rig.controller.settle()
-        #expect(!rig.gate.isHeld)
+        #expect(!rig.queue.isBusy)
         #expect(rig.inserts == [Self.rewritten, Self.selected])
     }
 
-    /// The same for Undo: a dictation written while Undo selects Halo's text again is waited for, and Undo goes on
-    /// once it is done.
-    @Test func undoWaitsForADictationThatStartsWhileItSelects() async throws {
+    /// Undo waits its turn behind a dictation being written and selects Halo's text only then, since the dictation
+    /// could have changed the field (round 2).
+    @Test func undoSelectsAgainOnlyWhenItsTurnComes() async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
         await rig.accept()
-        // A dictation starts being written as soon as Undo has selected Halo's text.
-        var written = false
-        rig.busyWhile = { rig.ax.calls.contains("select") && !written }
+        #expect(rig.queue.tryEnter())
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(rig.inserts == [Self.rewritten])
-        written = true
+        for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
+        #expect(rig.queue.queued == 1 && rig.inserts == [Self.rewritten])
+        #expect(!rig.ax.calls.contains("select"))
+        rig.queue.leave()
         await rig.controller.settle()
         #expect(rig.inserts == [Self.rewritten, Self.selected])
-        // Selected again after the wait, since the dictation could have changed the field.
-        #expect(rig.ax.calls.filter { $0 == "select" }.count == 2)
+        #expect(rig.ax.calls.filter { $0 == "select" }.count == 1)
         #expect(rig.ax.value == Self.message)
+    }
+
+    /// Retired while its write waits inside the inserter (before the chord): the write stops through `proceed`, so
+    /// nothing reaches the app (round 2, cancellation).
+    @Test(arguments: ["drop", "command", "quit"]) func aRetiredUndoStopsBeforeItsChord(how: String) async throws {
+        let rig = try Rig([Self.reply(), Self.reply("Send the plan, please.")])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        let replaced = rig.ax.value
+        rig.holdInserts = true
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1)
+        switch how {
+        case "drop": rig.controller.drop()
+        case "quit": rig.controller.appQuit(Self.mail.pid)
+        default:
+            let id = UUID()
+            rig.controller.began(id)
+            rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
+        }
+        rig.holdInserts = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        await rig.controller.runner.settle()
+        #expect(rig.stopped == 1, "\(how)")
+        #expect(rig.ax.value == replaced, "\(how)")
+        #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "\(how)")
+        #expect(!rig.queue.isBusy, "\(how)")
+    }
+
+    /// The same for Replace: the panel closed while its write waits in the inserter writes nothing.
+    @Test func aReplaceClosedBeforeItsChordWritesNothing() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.holdInserts = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        rig.controller.drop()
+        rig.holdInserts = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        #expect(rig.stopped == 1 && rig.ax.value == Self.message)
+        #expect(!rig.queue.isBusy)
+    }
+
+    /// On macOS 27 without Allow, Undo in a field Halo pastes into cannot borrow the clipboard: the failed toast says
+    /// why and names the setting (round 2, note 6).
+    @Test func anUndoStoppedByTheClipboardSettingSaysWhy() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        rig.outcomes = [.cancelled]
+        rig.restores = [.skippedPolicy]
+        try await rig.pressToast()
+        #expect(rig.toast?.title == "Couldn't undo in Mail")
+        #expect(rig.toast?.detail == CommandController.undoPolicyDetail)
+        #expect(rig.toast?.detail?.contains("Paste from Other Apps") == true)
+        #expect(rig.toast?.action?.verb == "Copy Original")
     }
 
     /// Another app's bounds are untrusted: a NaN origin passes the live client's rect filter (it checks only null,

@@ -342,7 +342,23 @@ struct DiagnosticsInputs: Equatable {
             case .alwaysDeny: "Deny"
             case .default: "Default"
             }
-        return Row(id: "clipboard", name: "Clipboard access", status: .info, words: words)
+        return Row(
+            id: "clipboard", name: "Clipboard access", status: .info, words: words,
+            consequence: Self.clipboardConsequence(osVersion: report.osVersion, access: report.clipboard))
+    }
+
+    /// From macOS 27 Halo reads the clipboard only with Allow, so it can neither put it back after a paste nor paste
+    /// a voice command's original for Undo (add-voice-commands round 2, note 6). Names the setting; nil before 27 and
+    /// with Allow.
+    static func clipboardConsequence(osVersion: String, access: PasteboardAccess) -> String? {
+        let major = Int(osVersion.split(separator: ".").first ?? "") ?? 0
+        guard
+            !ClipboardPolicy.mayRestore(
+                osVersion: OperatingSystemVersion(majorVersion: major, minorVersion: 0, patchVersion: 0),
+                accessBehavior: access)
+        else { return nil }
+        return
+            "Halo can't put your clipboard back after it pastes, or paste your original when you undo a voice command. To allow it, choose Allow for Halo in Privacy & Security, Paste from Other Apps."
     }
 
     private var signatureRow: Row {

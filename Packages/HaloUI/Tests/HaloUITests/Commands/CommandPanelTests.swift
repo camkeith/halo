@@ -80,10 +80,8 @@ import Testing
         app.refusal = .selectionChanged
         #expect(app.buttons == [.copy, .retry, .discard] && app.returnCopies && app.isPrimary(.copy))
         #expect(app.refusal?.text == "The selection changed. Copy the result instead.")
-        for kept in [CommandPanelState.Refusal.notPasted, .dictating] {
-            app.refusal = kept
-            #expect(app.buttons.first == .accept && app.canAccept && !app.returnCopies)
-        }
+        app.refusal = .notPasted
+        #expect(app.buttons.first == .accept && app.canAccept && !app.returnCopies)
     }
 
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
