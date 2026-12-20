@@ -9,6 +9,8 @@ import MLXLMCommon
 /// dialects, loses track after an unreadable call and shows a call after an open backtick. The rules:
 ///
 /// - Inside a closed code span or a closed fence, marks are a quotation: they stay text and nothing runs.
+/// - Inside `<think>...</think>`, code or not, a call was only considered: it is removed, not run and not counted. A
+///   call after a `<think>` without an end is counted, and so is one before a `</think>` without a beginning.
 /// - Everywhere else a mark never reaches the owner. A block is either a call or counted as malformed.
 /// - After a block that does not parse as one call, nobody can tell which later mark was meant as a call and which
 ///   belongs to it. Later calls in the reply are counted and do not run.
@@ -32,6 +34,9 @@ struct ToolCallReader {
         case span(Int)
         /// After the opening line of a fence: its character and how many.
         case fence(UInt8, Int)
+        case thinking
+
+        var isCode: Bool { self != .text && self != .thinking }
     }
 
     private enum Match {
@@ -50,6 +55,8 @@ struct ToolCallReader {
     }
 
     private static let marks = Mark.allCases.map { ($0, $0.bytes) }
+    private static let thinkOpen = Array("<think>".utf8)
+    private static let thinkClose = Array("</think>".utf8)
     private static let newline = UInt8(ascii: "\n")
     private static let backtick = UInt8(ascii: "`")
 
@@ -101,7 +108,7 @@ struct ToolCallReader {
             (shown, at) = (0, 0)
         }
         // Text before `settled` holds no mark but quoted ones. After it, text goes out up to the next mark.
-        let settled = place == .text ? at : resume
+        let settled = place.isCode ? resume : at
         let end = ended ? text.count : firstMark(from: max(shown, settled))
         visible += text[shown..<end]
         shown = end
@@ -123,7 +130,7 @@ struct ToolCallReader {
         while true {
             guard at < text.count else {
                 // Code that the reply never closed was no code.
-                guard ended, place != .text else { return nil }
+                guard ended, place.isCode else { return nil }
                 leaveUnclosedCode()
                 continue
             }
@@ -158,9 +165,32 @@ struct ToolCallReader {
                         }
                         return block
                     }
-                    guard !isPartialMark(at) || ended else { return nil }
-                    at += 1
+                    if case .whole(let end) = match(Self.thinkOpen, at: at) {
+                        (place, at) = (.thinking, end)
+                    } else if case .whole(let end) = match(Self.thinkClose, at: at) {
+                        // What came before may have been thinking too.
+                        malformed += calls.count
+                        calls = []
+                        at = end
+                    } else {
+                        guard !isPartialMark(at) || ended else { return nil }
+                        at += 1
+                    }
                 default:
+                    at += 1
+                }
+            case .thinking:
+                if let mark = mark(at, ended: ended) {
+                    guard let block = judgeThought(mark, ended: ended) else {
+                        waitsForBracket = true
+                        return nil
+                    }
+                    return block
+                }
+                if case .whole(let end) = match(Self.thinkClose, at: at) {
+                    (place, at) = (.text, end)
+                } else {
+                    guard !isPartialMark(at) || ended else { return nil }
                     at += 1
                 }
             case .span(let count):
@@ -261,8 +291,11 @@ struct ToolCallReader {
         return length == bytes.count ? .whole(index + length) : .partial
     }
 
+    /// Whether the text ends inside a mark of a call or of thinking.
     private func isPartialMark(_ index: Int) -> Bool {
-        Self.marks.contains { if case .partial = match($0.1, at: index) { true } else { false } }
+        (Self.marks.map(\.1) + [Self.thinkOpen, Self.thinkClose]).contains {
+            if case .partial = match($0, at: index) { true } else { false }
+        }
     }
 
     /// The mark at `index`. A reply can end inside one; six characters are enough to know it by.
@@ -336,6 +369,20 @@ struct ToolCallReader {
             guard ended || first(framed ? .callClose : .functionClose, from: start) != nil else { return nil }
             return refuse(from: start, framed: framed, atLeast: index, otherwise: index)
         }
+    }
+
+    /// A block in thinking ends with the thinking at the latest. Nil while that end is not known.
+    private mutating func judgeThought(_ mark: Mark, ended: Bool) -> Range<Int>? {
+        let close = text[at...].firstRange(of: Self.thinkClose)?.lowerBound
+        guard close != nil || ended else { return nil }
+        let rest = text[(close ?? text.count)...]
+        text.removeSubrange(rest.indices)
+        let (known, wasBroken) = (malformed, isBroken)
+        isBroken = true
+        let block = judge(mark, ended: true)
+        if close != nil { (malformed, isBroken) = (known, wasBroken) }
+        text += rest
+        return block
     }
 
     /// Counts every call that began before the unreadable block ends. The text after it stays.
