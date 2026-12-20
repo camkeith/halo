@@ -1560,6 +1560,15 @@ struct MenuTrackingObserver {
                     copyConfirmation = nil
                 }
             }
+        case .toggleMeeting, .recordOffer, .toggleMeetingPause, .openMeeting:
+            // A click or Return from a dial drawn before a meeting started or stopped, or before the offered call
+            // went away, must not act on what replaced it: Stop must never start a meeting, and nothing records in
+            // the 300 ms after the controls swapped (add-notch-meetings D8, D9).
+            guard case .dial(let dial)? = committedContent?.body,
+                dial.slots.contains(where: { $0?.action == action && $0?.enabled == true })
+            else { return }
+            if let swappedAt = clickGate.swappedAt, now < swappedAt + BodyClickGate.swapDelay { return }
+            _ = deps.perform(action)
         case .showMore, .chooseMicrophone:
             // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
             trackingNotchMenu = true
