@@ -5,15 +5,15 @@
 // one line as a plain quoted string.
 export type Channel = 'soon' | 'dmg' | 'testflight' | 'appstore';
 
-export const channel = 'soon' as Channel;
+export const channel = 'dmg' as Channel;
 
 export const repository = 'https://github.com/camkeith/halo';
 export const licensing = 'https://github.com/camkeith/halo/blob/develop/LICENSING.md';
 
 // Where each live channel's button goes; empty until that build is public.
-export const dmgUrl = '';
-export const dmgVersion = '';
-export const dmgSha256 = '';
+export const dmgUrl = 'https://github.com/camkeith/halo/releases/download/v0.0.2/Halo-0.0.2.dmg';
+export const dmgVersion = '0.0.2';
+export const dmgSha256 = 'ded0c344c427e32fd7f7e2def62b2859919a50fba5cef945b0aa158f91081a9c';
 export const testflightUrl = '';
 export const appStoreUrl = '';
 
