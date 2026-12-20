@@ -1,0 +1,182 @@
+import Foundation
+import HaloCore
+
+/// What the voice command panel shows (add-voice-commands D6 to D8). Pure, so its words and its keys are tested
+/// without a window.
+public struct CommandPanelState: Equatable {
+    public enum Phase: Equatable, Sendable {
+        case waitingForModel, loading, waitingForMemory, paused, waitingForTurn, reading, writing
+
+        public var text: String {
+            switch self {
+            case .waitingForModel: "Waiting for the language model"
+            case .loading: "Loading the model"
+            case .waitingForMemory: "Waiting for memory"
+            case .paused: "Paused while you dictate"
+            case .waitingForTurn: "Waiting for another reply"
+            case .reading: "Reading"
+            case .writing: "Writing"
+            }
+        }
+    }
+
+    public enum Body: Equatable, Sendable {
+        case blocks([CommandBlocks.Block])
+        case difference([CommandDiff.Run])
+        case sideBySide(original: String, proposed: String)
+    }
+
+    public enum Content: Equatable, Sendable {
+        case working(Phase, Body)
+        case result(Body)
+        /// Stopped by the person; nil when nothing was written yet.
+        case stopped(Body?)
+        case message(Message)
+    }
+
+    public enum Message: Equatable, Sendable {
+        case unchanged, unusable, modelStopped
+        case tooMuchText, commandTooLong
+        case noModel, modelCheckFailed, stillChecking
+        case noMemory
+
+        public var text: String {
+            switch self {
+            case .unchanged: "Halo found nothing to change."
+            case .unusable: "Halo couldn't write that. Try again or say it another way."
+            case .modelStopped: "The language model stopped. Try again."
+            case .tooMuchText: "That's too much text. Select a smaller part."
+            case .commandTooLong: "That command is too long. Say it in fewer words."
+            case .noModel: "Voice commands need a language model."
+            case .modelCheckFailed: "The language model didn't load because its file check failed."
+            case .stillChecking: "Halo is still checking the language model. Try again in a moment."
+            case .noMemory: "There isn't enough free memory for the language model. Close other apps and try again."
+            }
+        }
+
+        /// Running the same words again can help.
+        var canRetry: Bool {
+            switch self {
+            case .unchanged, .unusable, .modelStopped, .stillChecking, .noMemory: true
+            case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed: false
+            }
+        }
+
+        var opensSettings: Bool { self == .noModel || self == .modelCheckFailed }
+    }
+
+    /// Why an accepted result was not applied. The result stays.
+    public enum Refusal: Equatable, Sendable {
+        case textChanged, noteUnavailable
+
+        public var text: String {
+            switch self {
+            case .textChanged: "The text changed. Copy the result or try again."
+            case .noteUnavailable: "Halo can't change the note now. Copy the result or go back to the note."
+            }
+        }
+    }
+
+    public enum Button: Equatable, Sendable {
+        case accept, copy, retry, openSettings, discard, stop
+    }
+
+    public var instruction: String
+    public var kind: CommandJob.Kind
+    public var content: Content
+    public var warnings: [CommandGuard.Warning]
+    public var refusal: Refusal?
+    /// The clock beside the phase counts from here.
+    public var startedAt: Date?
+    /// The result waits for its checks, or is being written into the note.
+    public var isBusy: Bool
+    public var copied: Bool
+    /// The command's words are a text field now, not a line to click.
+    public var isEditing: Bool
+
+    public init(
+        instruction: String, kind: CommandJob.Kind, content: Content, warnings: [CommandGuard.Warning] = [],
+        refusal: Refusal? = nil, startedAt: Date? = nil, isBusy: Bool = false, copied: Bool = false,
+        isEditing: Bool = false
+    ) {
+        self.instruction = instruction
+        self.kind = kind
+        self.content = content
+        self.warnings = warnings
+        self.refusal = refusal
+        self.startedAt = startedAt
+        self.isBusy = isBusy
+        self.copied = copied
+        self.isEditing = isEditing
+    }
+
+    /// In the order they are drawn, the one for Return first.
+    public var buttons: [Button] {
+        switch content {
+        case .working: [.stop]
+        case .result: [.accept, .copy, .retry, .discard]
+        case .stopped(nil): [.retry, .discard]
+        // Half a rewrite is never wanted.
+        case .stopped: kind == .write ? [.accept, .copy, .retry, .discard] : [.copy, .retry, .discard]
+        case .message(let message):
+            (message.opensSettings ? [.openSettings] : []) + (message.canRetry ? [.retry] : []) + [.discard]
+        }
+    }
+
+    public func title(_ button: Button) -> String {
+        switch button {
+        case .accept: kind == .change ? "Replace" : "Insert"
+        case .copy: copied ? "Copied" : "Copy"
+        case .retry: "Retry"
+        case .openSettings: "Open Settings"
+        case .discard: "Discard"
+        case .stop: "Stop"
+        }
+    }
+
+    /// Return accepts a finished result and nothing else.
+    public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
+
+    /// What VoiceOver says when this replaces `previous`.
+    public func announcement(after previous: CommandPanelState?) -> String? {
+        if let refusal, refusal != previous?.refusal { return refusal.text }
+        guard content != previous?.content else { return nil }
+        switch content {
+        case .working(let phase, _):
+            if case .working(phase, _)? = previous?.content { return nil }
+            return phase.text
+        case .result:
+            return (["Command result ready"] + Self.lines(warnings)).joined(separator: ". ")
+        case .stopped:
+            if case .stopped? = previous?.content { return nil }
+            return "Stopped"
+        case .message(let message): return message.text
+        }
+    }
+
+    // MARK: Warnings
+
+    static let listed = 5
+
+    public static func lines(_ warnings: [CommandGuard.Warning]) -> [String] { warnings.map(line) }
+
+    private static func line(_ warning: CommandGuard.Warning) -> String {
+        switch warning {
+        case .factsChanged(let values): "Check these changed facts: \(list(values))"
+        case .notInSource(let values): "Not in your note: \(list(values))"
+        case .repeatsSource: "This repeats your note. To change text, select it first."
+        case .languageChanged: "The language changed."
+        case .longer: "This is much longer than your text."
+        case .shorter: "This is much shorter than your text."
+        case .instructionLeak: "Words from your command are in the text."
+        case .placeholder: "There is a placeholder left to fill in."
+        case .greetingOrSignOff: "A greeting or a sign-off was added."
+        case .spokenPunctuation: "A spoken punctuation mark is written out."
+        }
+    }
+
+    private static func list(_ values: [String]) -> String {
+        let shown = values.prefix(listed).joined(separator: ", ")
+        return values.count > listed ? "\(shown) and \(values.count - listed) more" : shown
+    }
+}

@@ -758,6 +758,20 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(coordinator.summaryModel == (passed ? .ready(spec) : .unsuitable(spec)))
     }
 
+    /// A person reads every result, so the verdict on summaries does not count (add-voice-commands, build note 21).
+    @Test func commandsUseTheMainModelOnceItPassedItsCheck() async throws {
+        let coordinator = makeCoordinator(memory: 16 * HardwareModelTiers.gibibyte)
+        #expect(coordinator.commandModel == .missing)
+        #expect(try await coordinator.prepareCommandModel() == false)
+        installs.readiness[Self.model4B] = .downloading(completedBytes: 1, totalBytes: 2)
+        #expect(coordinator.commandModel == .preparing)
+        installs.install(Self.model4B)
+        #expect(coordinator.commandModel == .preparing)
+        #expect(try await coordinator.prepareCommandModel())
+        #expect(coordinator.commandModel == .ready(ModelRegistry.qwen35_4B))
+        #expect(coordinator.summaryModel == .unsuitable(ModelRegistry.qwen35_4B))
+    }
+
     /// No second model steps in for the main one.
     @Test func changingTheMainModelChangesWhetherSummariesAreWritten() async {
         let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)

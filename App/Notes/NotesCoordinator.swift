@@ -24,6 +24,8 @@ import Synchronization
     var undoManager: @MainActor () -> UndoManager? = { nil }
     /// A note's text, title or links changed in the store (the library list, the inspector).
     var notesChanged: @MainActor () -> Void = {}
+    /// The last view of a note went away (also on its way to Trash): nothing may write to it from outside any more.
+    var noteClosed: @MainActor (_ noteID: String) -> Void = { _ in }
     /// An Undo or Redo that could not revert all of its change: a note in it was erased, the change is too old, or
     /// part of it changed again since, or a save that failed. The library window posts it as a toast
     /// (add-library-views D12, add-app-notification-toasts).
@@ -119,7 +121,10 @@ import Synchronization
             if session.hasPendingEdits { showSaveFailure() }
             return false
         }
-        if sessions[session.noteID] === session { sessions[session.noteID] = nil }
+        if sessions[session.noteID] === session {
+            sessions[session.noteID] = nil
+            noteClosed(session.noteID)
+        }
         await discardIfEmptyUntitled(session.noteID)
         return true
     }
@@ -775,6 +780,7 @@ import Synchronization
             return false
         }
         sessions[noteID] = nil
+        noteClosed(noteID)
         return true
     }
 }

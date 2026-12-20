@@ -1,0 +1,239 @@
+import Foundation
+import HaloCore
+import Testing
+
+@testable import Halo
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct CommandRunnerTests {
+    private typealias Fake = FakeModelService
+
+    private let table = CommandJob(
+        kind: .write, source: "Jon orders the tiles. Cameron pays 1200 dollars.", instruction: "make a table")
+    private let change = CommandJob(
+        kind: .change, source: "We will meet at some point on Friday to plan it.", instruction: "make this shorter")
+
+    private func runner(
+        _ service: FakeModelService,
+        model: @escaping @MainActor () -> MeetingSummaryModel = { .ready(ModelRegistry.qwen35_9B) },
+        prepare: @escaping @MainActor () async throws -> Bool = { true }
+    ) -> CommandRunner {
+        CommandRunner(
+            .init(
+                service: service, model: model, prepareModel: prepare, contextTokens: 16_000,
+                sleep: { _ in try Task.checkCancellation() }))
+    }
+
+    private func blocks(_ runner: CommandRunner) -> [CommandBlocks.Block] {
+        if case .running(_, let blocks) = runner.state { blocks } else { [] }
+    }
+
+    @Test func itStreamsARowAtATimeAndEndsInReview() async throws {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let service = Fake([
+            { request, send in
+                send(.phase(.writing))
+                send(.text("<rewrite>| Who | What |\n| --- | --- |\n| Jon | Tiles |\n| Came"))
+                for await _ in gate { break }
+                return Fake.result(
+                    "<rewrite>| Who | What |\n| --- | --- |\n| Jon | Tiles |\n| Cameron | 1500 dollars |</rewrite>",
+                    request)
+            }
+        ])
+        let runner = runner(service)
+        runner.run(table)
+        #expect(runner.acceptableText == nil)
+        // The row that is still being written is not shown.
+        #expect(await eventually { blocks(runner) == [.table(header: ["Who", "What"], rows: [["Jon", "Tiles"]])] })
+        #expect(runner.state == .running(.service(.writing), blocks: blocks(runner)))
+        #expect(runner.acceptableText == nil)
+        open.yield()
+        await runner.settle()
+        guard case .review(let result) = runner.state else {
+            Issue.record("\(runner.state)")
+            return
+        }
+        #expect(
+            result.blocks == [
+                .table(header: ["Who", "What"], rows: [["Jon", "Tiles"], ["Cameron", "1500 dollars"]])
+            ])
+        #expect(result.difference == nil)
+        guard case .notInSource(let values)? = result.warnings.first else {
+            Issue.record("\(result.warnings)")
+            return
+        }
+        #expect(values.contains { $0.contains("1500") })
+        #expect(runner.acceptableText?.hasPrefix("| Who | What |") == true)
+        let request = try #require(service.requests.first)
+        #expect(request.role == .rewrite && request.temperature == 0)
+        #expect(request.expectedModelID == ModelRegistry.qwen35_9B.id)
+        #expect(service.activations.map(\.initiator) == [.owner])
+    }
+
+    @Test func aChangeComesWithItsDifferences() async {
+        let runner = runner(Fake([Fake.reply("<rewrite>We will meet on Friday to plan it.", "</rewrite>")]))
+        runner.run(change)
+        await runner.settle()
+        guard case .review(let result) = runner.state, case .inline(let runs)? = result.difference else {
+            Issue.record("\(runner.state)")
+            return
+        }
+        #expect(runs.filter { $0.kind != .removed }.map(\.text).joined() == result.text)
+        #expect(runs.filter { $0.kind != .inserted }.map(\.text).joined() == change.source)
+    }
+
+    @Test func theSameTextBackIsNothingToAccept() async {
+        let runner = runner(Fake([Fake.reply("<rewrite>\(change.source)</rewrite>")]))
+        runner.run(change)
+        await runner.settle()
+        #expect(runner.state == .unchanged && runner.acceptableText == nil)
+    }
+
+    @Test(arguments: [
+        "I can't help with that.", "<rewrite></rewrite>", "<rewrite>Half", "<rewrite>A</rewrite> and more",
+    ]) func anUnusableReplyOffersNothing(reply: String) async {
+        let runner = runner(Fake([Fake.reply(reply)]))
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.state == .failed(.unusable) && runner.acceptableText == nil)
+    }
+
+    @Test func aReplyCutOffByTheLimitOffersNothing() async {
+        let runner = runner(Fake([Fake.reply("<rewrite>Long text</rewrite>", finish: .length)]))
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.state == .failed(.unusable))
+    }
+
+    @Test func stoppingKeepsWholeRowsOfAWriteAndNeverOffersHalfAChange() async {
+        let partial = "<rewrite>| Who | What |\n| --- | --- |\n| Jon | 77 tiles |\n| Came"
+        let writing = runner(Fake([Fake.hang(.phase(.writing), .text(partial))]))
+        writing.run(table)
+        #expect(await eventually { !blocks(writing).isEmpty })
+        writing.stop()
+        // Not before its checks are shown.
+        #expect(writing.isChecking && writing.acceptableText == nil)
+        writing.stop()
+        await writing.settle()
+        #expect(writing.acceptableText == "| Who | What |\n| --- | --- |\n| Jon | 77 tiles |")
+        guard case .stopped(let result?) = writing.state else {
+            Issue.record("\(writing.state)")
+            return
+        }
+        #expect(result.warnings == [.notInSource(["77"])])
+
+        let changing = runner(Fake([Fake.hang(.phase(.writing), .text("<rewrite>We will meet"))]))
+        changing.run(change)
+        #expect(await eventually { !blocks(changing).isEmpty })
+        changing.stop()
+        await changing.settle()
+        guard case .stopped(.some) = changing.state else {
+            Issue.record("\(changing.state)")
+            return
+        }
+        #expect(changing.acceptableText == nil)
+    }
+
+    @Test func stoppingBeforeAWordLeavesNothing() async {
+        let runner = runner(Fake([Fake.hang(.phase(.loading(fraction: 0)))]))
+        runner.run(table)
+        #expect(await eventually { runner.state == .running(.service(.loading(fraction: 0)), blocks: []) })
+        runner.stop()
+        #expect(runner.state == .stopped(nil) && runner.acceptableText == nil)
+    }
+
+    @Test func aSecondRunDropsTheFirstAndItsLateReply() async throws {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let service = Fake([
+            { request, send in
+                send(.text("<rewrite>First"))
+                // A service that answers although it was cancelled.
+                await Task.detached { for await _ in gate { break } }.value
+                send(.text(" late"))
+                return Fake.result("<rewrite>First late</rewrite>", request)
+            },
+            Fake.reply("<rewrite>Second</rewrite>"),
+        ])
+        let runner = runner(service)
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("First")] })
+        runner.run(table)
+        #expect(blocks(runner).isEmpty)
+        await runner.settle()
+        #expect(runner.acceptableText == "Second")
+        open.yield()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(runner.acceptableText == "Second")
+    }
+
+    @Test func cancelDropsEverything() async throws {
+        let runner = runner(Fake([Fake.hang(.text("<rewrite>First"))]))
+        runner.run(table)
+        #expect(await eventually { !blocks(runner).isEmpty })
+        runner.cancel()
+        #expect(runner.state == .idle && runner.job == nil && runner.startedAt == nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(runner.state == .idle)
+    }
+
+    @Test func aLostRequestStartsItsTextAgain() async {
+        let service = Fake([
+            { _, send in
+                send(.text("<rewrite>Old"))
+                try await Task.sleep(for: .milliseconds(50))
+                return .cancelled()
+            },
+            Fake.hang(.text("<rewrite>New")),
+        ])
+        let runner = runner(service)
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("New")] })
+        #expect(service.requests.count == 2)
+        runner.cancel()
+    }
+
+    @Test func eachFailureHasItsReason() async {
+        func failure(_ runner: CommandRunner) async -> CommandRunner.State {
+            runner.run(table)
+            await runner.settle()
+            return runner.state
+        }
+        let memory = LLMServiceError.notEnoughMemory(neededBytes: 9, freeBytes: 1)
+        #expect(await failure(runner(Fake([Fake.error(memory)]))) == .failed(.noMemory))
+        #expect(await failure(runner(Fake([Fake.error(.integrity("x"))]))) == .failed(.modelCheckFailed))
+        #expect(await failure(runner(Fake([]))) == .failed(.modelStopped))
+        #expect(await failure(runner(Fake([]), model: { .missing })) == .failed(.noModel))
+        #expect(
+            await failure(runner(Fake([]), model: { .preparing }, prepare: { false })) == .failed(.noModel))
+        #expect(
+            await failure(
+                runner(Fake([]), model: { .preparing }, prepare: { throw AskRunner.Model.StillChecking() }))
+                == .failed(.stillChecking))
+    }
+
+    /// In Low Power Mode nothing checks a new model by itself, so the command asks for the check.
+    @Test func aModelOnItsWayIsPreparedFirst() async {
+        var model = MeetingSummaryModel.preparing
+        let runner = runner(
+            Fake([Fake.reply("<rewrite>Done</rewrite>")]), model: { model },
+            prepare: {
+                model = .ready(ModelRegistry.qwen35_4B)
+                return true
+            })
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.acceptableText == "Done")
+    }
+
+    @Test func tooMuchTextStartsNothing() async {
+        let service = Fake([])
+        let runner = runner(service)
+        runner.run(
+            CommandJob(
+                kind: .change, source: Array(repeating: "word", count: 1_501).joined(separator: " "),
+                instruction: "shorter"))
+        #expect(runner.state == .failed(.tooMuchText))
+        runner.run(CommandJob(kind: .write, source: "", instruction: String(repeating: "word ", count: 400)))
+        #expect(runner.state == .failed(.commandTooLong))
+        #expect(service.activations.isEmpty && service.requests.isEmpty)
+    }
+}

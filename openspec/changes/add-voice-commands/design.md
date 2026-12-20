@@ -209,3 +209,16 @@ Where the code or a closer look changed the plan, and why.
 
 19. `ModelRequest` keeps the wait for memory for background work only. For a person, too little memory is an error that names it, and a lost request is sent again once, not twice. Its pause is the one summaries have, 5 seconds.
 20. A phase that arrives after the service lost a request no longer replaces "Waiting for memory" in a summary. The old loop let a late one through until the pause ended. Nothing else about summaries changes.
+
+**Runner, target and panel (1.13 to 1.15)**
+
+21. Commands use the main model when it passed its quick check, whatever its verdict for meeting summaries. The default on a 16 GB Mac, Qwen3.5-4B, is judged unsuitable for summaries, so `summaryModel` would have made commands dead there. A person reads every command's result before it is used. A model whose check is still due is checked at once, as Ask does, also in Low Power Mode. After two minutes the panel says that Halo is still checking it.
+22. The panel opens above the text only when there is no room under it. Then its bottom edge stays put, not its top, so that a growing result never covers the text it is about. The side depends on the text and the screen only. A person who moved the panel keeps its top left corner.
+23. A result is shown as the Markdown that will be inserted, letter for letter. Only tables are drawn.
+24. Sentences the plan did not have: "Waiting for the language model", "Halo found nothing to change.", "The language model stopped. Try again.", "That command is too long. Say it in fewer words.", "The language model didn't load because its file check failed.", "Halo is still checking the language model. Try again in a moment.", "There isn't enough free memory for the language model. Close other apps and try again.", "Halo can't change the note now. Copy the result or go back to the note.", "Halo can't change this note now.", "Stopped before anything was written.", and one line for each remaining warning of the guard.
+25. A new command takes over an open panel only when its words arrive. A cancelled shortcut or a misheard command therefore does not lose an open result.
+26. A command outside a note shows a toast, not a panel, so it takes no keyboard focus from the other app.
+27. Replace and Insert are also refused while the note is in Trash, out of its window, read-only or behind another view of the same note. A failed save does not refuse them: the note keeps its own warning, and the text on the screen is what the person sees.
+28. Return that is held down never accepts. While an input method has marked text, Return and Esc belong to it. Arrow keys, Page Up, Page Down, Home and End scroll a long result wherever the focus is.
+29. The panel's view is made anew each time it opens and dropped when it closes, so no view keeps an earlier note's text.
+30. Closing the panel gives the keyboard back to the note without activating Halo: if the person went to another app in the meantime, that app keeps it.
