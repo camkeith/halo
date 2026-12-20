@@ -91,6 +91,47 @@ nonisolated struct MemoryWords {
         return "\(memories(count)) came only from \(items)\(answers)."
     }
 
+    /// "Also delete 12 earlier versions of 1 note, with everything else in them and 2 pictures that only they show.
+    /// This can’t be undone."
+    static func ownEarlier(
+        _ places: [(kind: MemorySource.Kind, text: MemoryForgetQuestion.Earlier)],
+        _ attachments: [MemoryForgetQuestion.Attachment]
+    ) -> String {
+        func items(_ holds: (MemoryForgetQuestion.Earlier) -> Bool) -> String? {
+            let kinds = places.filter { holds($0.text) }.map(\.kind)
+            return kinds.isEmpty ? nil : count(kinds)
+        }
+        let versions = places.reduce(0) { $0 + $1.text.versions.count }
+        let lines = places.reduce(0) { $0 + $1.text.lineCount }
+        let parts = [
+            items { !$0.versions.isEmpty }.map {
+                "\(versions == 1 ? "1 earlier version" : "\(versions.formatted()) earlier versions") of \($0)"
+            },
+            items(\.hasTranscript).map { "what \($0) said before you transcribed again" },
+            items { !$0.titles.isEmpty }.map { "old titles of \($0)" },
+            items { $0.lineCount > 0 }.map {
+                "what you wrote before in \(lines == 1 ? "1 line" : "\(lines.formatted()) lines") of the summary of \($0)"
+            },
+        ].compactMap(\.self)
+        let isOne = versions == 1 && parts.count == 1
+        let shown = [(true, "picture"), (false, "file")].compactMap { isPicture, noun -> String? in
+            let count = attachments.count { $0.isPicture == isPicture }
+            return count == 0 ? nil : "\(count.formatted()) \(noun)\(count == 1 ? "" : "s")"
+        }
+        let pictures =
+            shown.isEmpty
+            ? "" : " and \(shown.formatted(.list(type: .and))) that only \(isOne ? "it shows" : "they show")"
+        return "Also delete \(parts.formatted(.list(type: .and))), with everything else in \(isOne ? "it" : "them")"
+            + "\(pictures). This can’t be undone."
+    }
+
+    /// "You named 1 of them: “First crew”."
+    static func named(_ names: [String]) -> String? {
+        names.isEmpty
+            ? nil
+            : "You named \(names.count.formatted()) of them: \(names.map { "“\($0)”" }.formatted(.list(type: .and)))."
+    }
+
     static func memories(_ count: Int) -> String { count == 1 ? "1 memory" : "\(count.formatted()) memories" }
     static func answers(_ count: Int) -> String { count == 1 ? "1 answer" : "\(count.formatted()) answers" }
 }

@@ -84,6 +84,23 @@ extension LocalStore {
         return LocalStore.key(session)
     }
 
+    /// Forgets with the boxes as the question shows them first, apart from those named here.
+    @discardableResult
+    func forgetMemory(
+        _ question: MemoryForgetQuestion, eraseDictation: Bool, removeEarlier: Bool? = nil, deleteFiles: Bool? = nil,
+        onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
+    ) async throws -> Bool {
+        var choices = question.startingChoices
+        for (choice, isOn) in [
+            (MemoryForgetChoice.dictations, eraseDictation), (.ownEarlier, removeEarlier),
+            (.haloEarlier, removeEarlier), (.files, deleteFiles),
+        ] {
+            guard let isOn else { continue }
+            if isOn { choices.insert(choice) } else { choices.remove(choice) }
+        }
+        return try await forgetMemory(question, choices: choices, onCommit: onCommit)
+    }
+
     /// Asks, then forgets as the owner would with the question just shown.
     @discardableResult
     func forget(

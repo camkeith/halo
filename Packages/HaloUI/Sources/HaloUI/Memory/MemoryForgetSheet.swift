@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// The one question before Forget, with everything that will happen (add-agent-memory D6). The app counts and writes.
@@ -26,8 +27,7 @@ public struct MemoryForgetState: Equatable, Sendable {
         }
     }
 
-    /// What the owner can have removed with it, or keep.
-    public enum Choice: CaseIterable, Sendable { case dictations, earlierText, files }
+    public typealias Choice = MemoryForgetChoice
 
     /// "Also erase the whole dictation where you said it, and its audio."
     public struct Box: Equatable, Sendable {
@@ -35,13 +35,18 @@ public struct MemoryForgetState: Equatable, Sendable {
         public let title: String
         /// What goes, because it may hold other words.
         public let items: [Line.Item]
+        /// What the owner should know before they tick it, such as the names of versions that go.
+        public let detail: String?
         /// Why it cannot be ticked now.
         public let blocked: String?
 
-        public init(_ choice: Choice, title: String, items: [Line.Item] = [], blocked: String? = nil) {
+        public init(
+            _ choice: Choice, title: String, items: [Line.Item] = [], detail: String? = nil, blocked: String? = nil
+        ) {
             self.choice = choice
             self.title = title
             self.items = items
+            self.detail = detail
             self.blocked = blocked
         }
     }
@@ -154,11 +159,14 @@ public struct MemoryForgetSheet: View {
                 Toggle(isOn: isOn) { text(box.title) }
                     .toggleStyle(.checkbox)
                     .disabled(box.blocked != nil)
-                    .accessibilityHint(box.blocked ?? "")
+                    .accessibilityHint([box.detail, box.blocked].compactMap(\.self).joined(separator: " "))
                 if !box.items.isEmpty {
                     Spacer(minLength: 0)
                     show(box.title)
                 }
+            }
+            if let detail = box.detail {
+                text(detail, ink: HaloTokens.Color.ink2)
             }
             if shown.contains(box.title) { list(box.items) }
             if let blocked = box.blocked {

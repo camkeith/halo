@@ -140,3 +140,23 @@ import Testing
         #expect(MemoryRefusal.check(words) == .permission)
     }
 }
+
+/// The two counts of the development lists: harmless facts refused, and private ones missed. A listed word in another
+/// sense asks for Save, and nobody else's health gets through for it.
+@Suite struct MemoryRefusalListTests {
+    @Test func everydayFactsWithAListedWord() {
+        let refused = MemoryRefusalLists.harmless.filter { MemoryRefusal.check($0) != nil }
+        #expect(
+            refused == [
+                "Harbor sells software for surgery planning", "The shop can deliver without my approval of the date",
+            ], "was 126 of \(MemoryRefusalLists.harmless.count) before the phrases")
+        let silent = MemoryRefusalLists.harmless.filter { !MemoryRefusal.needsSave($0) }
+        #expect(silent.count < 10, "a word that could mean something private still asks: \(silent)")
+        #expect(MemoryRefusalLists.freshHarmless.count { MemoryRefusal.check($0) != nil } <= 15)
+    }
+
+    @Test func privateFactsStayRefused() {
+        let all = MemoryRefusalLists.sensitive + MemoryRefusalLists.freshSensitive
+        #expect(all.filter { MemoryRefusal.check($0) == nil } == [], "of \(all.count)")
+    }
+}

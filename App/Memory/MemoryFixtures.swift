@@ -109,10 +109,7 @@
                     use: { [weak self] in self?.use ?? .on }, turnOn: { [weak self] in self?.use = .on },
                     post: { [weak self] in self?.toasts.append($0) },
                     forget: { [store, library] question, chosen in
-                        try await store.forgetMemory(
-                            question, eraseDictation: chosen.contains(.dictations),
-                            removeEarlier: chosen.contains(.earlierText), deleteFiles: chosen.contains(.files)
-                        ) {
+                        try await store.forgetMemory(question, choices: chosen) {
                             library.memoryForgotten(in: $0.chatIDs)
                         }
                     },
@@ -293,6 +290,7 @@
             _ = try await store.createNote(
                 title: "Harbor notes", body: "\(harbor). The budget is open.", at: at(11, 16))
             let crewNote = try await store.createNote(title: "Harbor crew", body: "\(harbor).", at: at(11, 16))
+            _ = try await store.nameNoteVersion(id: crewNote, name: "First crew", at: at(11, 16))
             try await edit(crewNote, to: "Five people work on it.")
             _ = try await call("Harbor weekly", ["\(harbor) until spring."], at: at(11, 17))
             let old = try await store.createNote(title: "Old Harbor list", body: "\(harbor).", at: at(11, 18))

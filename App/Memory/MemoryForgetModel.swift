@@ -11,7 +11,7 @@ final class MemoryForgetModel {
     /// What the title names, and the places with their names and where Open goes.
     private var words: String
     private var places: [String: MemoryModel.Place]
-    /// Everything that can go with it, until the owner keeps some.
+    /// What goes with it. The owner's own text and files start unticked (D6).
     var chosen: Set<MemoryForgetState.Choice>
     private(set) var isBusy = false
     private(set) var problem: String?
@@ -22,7 +22,7 @@ final class MemoryForgetModel {
         self.memories = memories
         let asked = try await Self.ask(id, version, memories)
         (question, words, places) = asked
-        chosen = Self.allowed(Set(MemoryForgetState.Choice.allCases), asked.0)
+        chosen = Self.allowed(asked.0.startingChoices, asked.0)
     }
 
     /// A dictation that is still being saved cannot go yet.
@@ -55,7 +55,7 @@ final class MemoryForgetModel {
         do {
             let isSame = question.memoryID == id
             (question, words, places) = try await Self.ask(id, version, memories)
-            chosen = Self.allowed(isSame ? chosen : Set(MemoryForgetState.Choice.allCases), question)
+            chosen = Self.allowed(isSame ? chosen : question.startingChoices, question)
             self.problem = problem
         } catch {
             isGone = (error as? MemoryError) == .notFound
@@ -104,12 +104,20 @@ final class MemoryForgetModel {
     var state: MemoryForgetState {
         let count = question.dictationIDs.count
         let erases = chosen.contains(.dictations) && count > 0
-        let earlier = question.alsoIn.filter(\.isEarlier)
+        let current = question.alsoIn.filter { !$0.isEarlier }
+        let own = question.alsoIn.filter { $0.earlier?.form == .own }
+        let halo = question.alsoIn.filter { $0.earlier?.form == .halo }
         let isAll = question.memoryID == nil
         let one = question.version != nil
 
-        let answers = question.answers(eraseDictation: erases, removeEarlier: chosen.contains(.earlierText))
+        let answers = question.answers(chosen)
         var intro: [String] = []
+        let stillSaying = current.filter { now in own.contains { $0.kind == now.kind && $0.id == now.id } }
+        if !stillSaying.isEmpty {
+            intro.append(
+                "\(MemoryWords.count(stillSaying.map(\.kind))) still \(stillSaying.count == 1 ? "says" : "say") it now. "
+                    + "Deleting earlier text does not remove it from there.")
+        }
         if question.erasesMessages {
             intro.append(
                 isAll
@@ -130,13 +138,27 @@ final class MemoryForgetModel {
                     items: question.dictationIDs.map { .init(id: key(.dictation, $0), text: title(.dictation, $0)) },
                     blocked: saving == 0 ? nil : Self.saving(saving)))
         }
-        if !earlier.isEmpty {
+        if !own.isEmpty {
             boxes.append(
                 .init(
-                    .earlierText,
-                    title: "Also remove earlier text that says it from \(MemoryWords.count(earlier.map(\.kind))). "
-                        + "What \(earlier.count == 1 ? "it says" : "they say") now stays.",
-                    items: earlier.map(item)))
+                    .ownEarlier,
+                    title: MemoryWords.ownEarlier(
+                        own.compactMap { place in place.earlier.map { (place.kind, $0) } }, question.attachments),
+                    items: own.map(item)
+                        + question.attachments.map {
+                            .init(id: $0.id, text: "\($0.isPicture ? "Picture" : "File"): \($0.name)")
+                        },
+                    detail: MemoryWords.named(own.flatMap { $0.earlier?.names ?? [] })))
+        }
+        if !halo.isEmpty {
+            let count = halo.reduce(0) { $0 + ($1.earlier?.lineCount ?? 0) }
+            boxes.append(
+                .init(
+                    .haloEarlier,
+                    title: "Also remove \(count == 1 ? "1 earlier line" : "\(count.formatted()) earlier lines") "
+                        + "that Halo wrote in the \(halo.count == 1 ? "summary" : "summaries") "
+                        + "of \(MemoryWords.count(halo.map(\.kind))).",
+                    items: halo.map(item)))
         }
         if !question.files.isEmpty {
             let files = question.files.count
@@ -181,10 +203,17 @@ final class MemoryForgetModel {
                     "Other notes, calls, dictations and messages that say the same or said it before stay, and Halo may answer from them."
                 ))
         }
-        if !earlier.isEmpty, !chosen.contains(.earlierText) {
-            lines.append(.init("Halo keeps that earlier text and may answer from it."))
+        if !own.isEmpty && !chosen.contains(.ownEarlier) || !halo.isEmpty && !chosen.contains(.haloEarlier) {
+            lines.append(.init("Halo keeps the earlier text that you don’t tick, and Ask does not read it."))
         }
-        let current = question.alsoIn.filter { !$0.isEarlier }
+        let near = question.alsoIn.filter { $0.earlier?.form == .near }
+        if !near.isEmpty {
+            lines.append(
+                .init(
+                    "Earlier text of \(MemoryWords.count(near.map(\.kind))) comes close to it. "
+                        + "Halo keeps that text and may answer from it.",
+                    items: near.map(item)))
+        }
         let kept = current.filter { !$0.isInTrash }
         if !kept.isEmpty {
             lines.append(

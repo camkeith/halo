@@ -1,11 +1,11 @@
 import AppKit
 import HaloCore
-import HaloData
 import HaloPlatform
 import SwiftUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 @testable import HaloUI
 
 /// The Memory section over a temporary library (add-agent-memory D6, D7). `MemoryFixture` is also what
@@ -140,12 +140,17 @@ import Testing
         let memories = try #require(fixture.memories)
         let id = try #require(fixture.ids["harbor"])
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
-        #expect(question.state.title == "Forget “Jon leads the Harbor project”?" && question.chosen.count == 3)
+        #expect(question.state.title == "Forget “Jon leads the Harbor project”?")
+        #expect(question.chosen == [.dictations, .haloEarlier, .files], "the owner's own text starts unticked")
         #expect(
             question.state.intro == [
                 "The whole message where you said this will be erased, in every copy of the chat.",
                 "1 answer will be cleared.",
             ])
+        #expect(
+            question.state.lines.map(\.text)[1]
+                == "Halo keeps the earlier text that you don’t tick, and Ask does not read it.")
+        question.chosen.insert(.ownEarlier)
         let lines = question.state.lines.map(\.text)
         #expect(
             lines.prefix(3) == [
@@ -162,15 +167,13 @@ import Testing
         #expect(
             question.state.boxes.map(\.title) == [
                 "Also erase the whole dictation where you said it, and its audio.",
-                "Also remove earlier text that says it from 1 note. What it says now stays.",
+                "Also delete 1 earlier version of 1 note, with everything else in it. This can’t be undone.",
                 "Also delete the file in that message.",
             ])
         #expect(question.state.boxes.map { $0.items.map(\.text) }.suffix(2) == [["Note: Harbor crew"], ["Crew.txt"]])
+        #expect(question.state.boxes[1].detail == "You named 1 of them: “First crew”.")
         question.chosen.remove(.dictations)
         #expect(question.state.lines.map(\.text) == Array(lines.dropFirst()), "the count follows the box")
-        question.chosen.remove(.earlierText)
-        #expect(question.state.lines.first?.text == "Halo keeps that earlier text and may answer from it.")
-        question.chosen.insert(.earlierText)
 
         _ = try await fixture.store.createNote(title: "New", body: "Jon leads the Harbor project.", at: .now)
         let launch = try #require(fixture.ids["launch"])
@@ -199,6 +202,31 @@ import Testing
         #expect(try await fixture.store.memoryHistory(id: id).isEmpty)
     }
 
+    /// The sentences of the box that deletes the owner's own text (D6).
+    @Test func theBoxCountsWhatGoes() {
+        func earlier(_ change: (inout MemoryForgetQuestion.Earlier) -> Void) -> MemoryForgetQuestion.Earlier {
+            var earlier = MemoryForgetQuestion.Earlier(form: .own)
+            change(&earlier)
+            return earlier
+        }
+        let picture = MemoryForgetQuestion.Attachment(id: "a", name: "a.png", isPicture: true)
+        let file = MemoryForgetQuestion.Attachment(id: "b", name: "b.pdf", isPicture: false)
+        let versions = earlier { $0.versions = (0..<12).map(String.init) }
+        #expect(
+            MemoryWords.ownEarlier([(.note, versions)], [])
+                == "Also delete 12 earlier versions of 1 note, with everything else in them. This can’t be undone.")
+        #expect(
+            MemoryWords.ownEarlier([(.note, versions)], [picture, picture, file])
+                == "Also delete 12 earlier versions of 1 note, with everything else in them and 2 pictures and 1 file "
+                + "that only they show. This can’t be undone.")
+        #expect(
+            MemoryWords.ownEarlier(
+                [(.dictation, earlier { $0.hasTranscript = true }), (.meeting, earlier { $0.titles = ["t"] })], [])
+                == "Also delete what 1 dictation said before you transcribed again and old titles of 1 call, "
+                + "with everything else in them. This can’t be undone.")
+        #expect(MemoryWords.named([]) == nil)
+    }
+
     /// Another memory's past opens as Remove This Version, and one choice on a changed question stays (D6).
     @Test func aSentenceThatAnotherMemoryHeldBefore() async throws {
         let fixture = try await fixture()
@@ -214,9 +242,9 @@ import Testing
         let item = try #require(question.state.lines.flatMap(\.items).first { $0.text == "Before: \(words)" })
         #expect(item.action == "Remove…")
         question.chosen.remove(.files)
-        #expect(await !question.askAgain() && question.chosen == [.dictations, .earlierText])
+        #expect(await !question.askAgain() && question.chosen == [.dictations, .haloEarlier])
         #expect(await !question.open(item.id))
-        #expect(question.state.title == "Remove “\(words)”?" && question.chosen.count == 3)
+        #expect(question.state.title == "Remove “\(words)”?" && question.chosen.contains(.files))
         #expect(await question.confirm())
         let floor = try #require(fixture.ids["floor"])
         let left = try await fixture.store.memoryHistory(id: floor).map(\.words)
@@ -384,11 +412,11 @@ import Testing
         try await wait { window.attachedSheet?.isVisible == true }
         try await Task.sleep(for: .milliseconds(500))
         let boston = try await fixture.store.memoryForgetQuestion(id: fixture.ids["boston"])
-        _ = try await fixture.store.forgetMemory(boston, eraseDictation: false)
+        _ = try await fixture.store.forgetMemory(boston, choices: [])
         try await Task.sleep(for: .milliseconds(500))
         #expect(window.attachedSheet != nil, "another memory changes nothing here")
         let question = try await fixture.store.memoryForgetQuestion(id: floor)
-        _ = try await fixture.store.forgetMemory(question, eraseDictation: false)
+        _ = try await fixture.store.forgetMemory(question, choices: [])
         try await wait { window.attachedSheet == nil }
     }
 

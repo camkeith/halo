@@ -28,11 +28,53 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public let id: String
         /// Putting it back would bring the words back.
         public let isInTrash: Bool
-        /// The rows to remove when superseded text says it: earlier versions of a note, old titles, what a retry replaced in
-        /// a dictation, or earlier summaries of a call. Nil when the item says it now.
-        let earlier: [String]?
+        /// Nil when the item says it now.
+        public internal(set) var earlier: Earlier?
 
         public var isEarlier: Bool { earlier != nil }
+    }
+
+    /// What an item said before and still keeps. The rows here are what goes with the choice for their form.
+    public struct Earlier: Hashable, Sendable {
+        public enum Form: Sendable {
+            /// The owner wrote or said it, so it goes only when they choose that.
+            case own
+            /// Halo wrote it: the first words of a summary line, or a line that is in no window.
+            case halo
+            /// The main words near each other. It is named, and Forget never removes it.
+            case near
+        }
+
+        public let form: Form
+        public internal(set) var versions: [String] = []
+        /// The names that the owner gave some of those versions.
+        public internal(set) var names: [String] = []
+        /// What the dictation said before it was transcribed again.
+        public internal(set) var hasTranscript = false
+        /// Journal rows of renames.
+        public internal(set) var titles: [String] = []
+        /// Summary lines that go.
+        var lines: [String] = []
+        /// Summary lines that stay, without the words Halo wrote first.
+        var originals: [String] = []
+        /// Journal values of summary lines.
+        var edits: [Edit] = []
+
+        struct Edit: Hashable, Sendable {
+            let id: String
+            let column: String
+            let line: String
+        }
+
+        /// How many lines of summaries lose something.
+        public var lineCount: Int { Set(lines + originals + edits.map(\.line)).count }
+    }
+
+    /// A picture or a file that only earlier versions of notes show.
+    public struct Attachment: Hashable, Sendable {
+        public let id: String
+        public let name: String
+        public let isPicture: Bool
     }
 
     /// A file in a message that asked for it. The same file in another message stays.
@@ -40,6 +82,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public let id: String
         public let name: String
     }
+
+    public typealias Choice = MemoryForgetChoice
 
     /// What erasing the dictations takes as well.
     public struct DictationLoss: Equatable, Sendable {
@@ -62,9 +106,13 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public let savingDictationIDs: [String]
     public let withDictations: DictationLoss
     /// The owner's other items and messages that hold the same words, or all the main ones near each other. An item is
-    /// here twice when its earlier text says it too. The owner can have all the earlier text removed with Forget.
+    /// here again when its earlier text says it too.
     public let alsoIn: [Place]
+    /// The pictures and files that go with the earlier versions.
+    public let attachments: [Attachment]
     public let files: [File]
+    /// The same files are in no other message.
+    public let filesAreOnlyHere: Bool
     /// Other memories that say it, each with its current version or else the last one that did. Each has its own Forget.
     public let similar: [MemoryVersion]
     /// The versions and the messages it was asked about, so Forget never takes words that were not shown.
@@ -73,8 +121,11 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     let replies: ForgetReplies
 
     /// How many answers will be cleared with these choices.
-    public func answers(eraseDictation: Bool, removeEarlier: Bool) -> Int {
-        replies.cleared(eraseDictation, removeEarlier).count
+    public func answers(_ choices: Set<Choice>) -> Int { replies.cleared(choices).count }
+
+    /// What is ticked at the start. Halo never offers to delete more of the owner's own work without being asked.
+    public var startingChoices: Set<Choice> {
+        filesAreOnlyHere ? [.dictations, .haloEarlier, .files] : [.dictations, .haloEarlier]
     }
 
     /// It was asked for in a message, which goes with every copy.
@@ -88,8 +139,9 @@ struct ForgetReplies: Equatable {
     /// Those that read an earlier version of a note.
     let withEarlier: Set<String>
 
-    func cleared(_ eraseDictation: Bool, _ removeEarlier: Bool) -> Set<String> {
-        always.union(eraseDictation ? withDictations : []).union(removeEarlier ? withEarlier : [])
+    func cleared(_ choices: Set<MemoryForgetQuestion.Choice>) -> Set<String> {
+        always.union(choices.contains(.dictations) ? withDictations : [])
+            .union(choices.contains(.ownEarlier) ? withEarlier : [])
     }
 }
 
@@ -130,12 +182,13 @@ extension LocalStore {
                     memoryID: id, version: version, answers: scope.replies.always.count, dictationIDs: scope.dictations,
                     savingDictationIDs: journaled.sorted(),
                     withDictations: .init(
-                        answers: scope.replies.cleared(true, false).count,
+                        answers: scope.replies.cleared([.dictations]).count,
                         memories: try MemoryStore.versions(
                             db, where: "memory.id IN (SELECT value FROM json_each(?))",
                             [try MemoryEraser.list(scope.taken.versions)]), learnedWords: scope.learnedWords),
-                    alsoIn: id == nil ? [] : try mentions.places(db, beside: scope.plan) + scope.earlier,
-                    files: scope.files, similar: similar,
+                    alsoIn: id == nil ? [] : try mentions.places(db, beside: scope.plan) + scope.earlier.places,
+                    attachments: scope.attachments, files: scope.files, filesAreOnlyHere: scope.filesAreOnlyHere,
+                    similar: similar,
                     versions: Set(scope.plan.versions), requests: Set(scope.plan.requests),
                     replies: scope.replies)
             }
@@ -155,17 +208,18 @@ extension LocalStore {
 
     /// Erases a memory and what Halo made from it, without Undo, in one transaction (add-agent-memory D6). When it
     /// throws, nothing is forgotten: `changed` when it would erase anything else than the question showed, and `stillSaving`
-    /// when a dictation to erase cannot leave the journal yet. `removeEarlier` takes the earlier text that the question
-    /// named, and `deleteFiles` the files of the erased messages.
+    /// when a dictation to erase cannot leave the journal yet. `choices` is what the owner left ticked. Earlier versions of
+    /// notes that are not chosen stay, and Ask no longer reads them.
     ///
     /// False when the log or an audio file could not be cleaned yet. The words are gone from the library either way, and
     /// the next open or retention tries again.
     @discardableResult
     public func forgetMemory(
-        _ question: MemoryForgetQuestion, eraseDictation: Bool, removeEarlier: Bool = true, deleteFiles: Bool = true,
+        _ question: MemoryForgetQuestion, choices: Set<MemoryForgetQuestion.Choice>,
         onCommit: (@MainActor @Sendable (MemoryForgetReport) -> Void)? = nil
     ) async throws -> Bool {
-        try await exclusive {
+        let eraseDictation = choices.contains(.dictations)
+        return try await exclusive {
             // Everything that can refuse comes before the one commit.
             if eraseDictation { try await self.reconcileDictationJournals(ids: Set(question.dictationIDs)) }
             let journaled = try await self.journaledRequests(of: question.memoryID, version: question.version)
@@ -174,17 +228,18 @@ extension LocalStore {
             let (report, paths) = try await self.write { db in
                 let scope = try ForgetScope(
                     db, id: question.memoryID, version: question.version, journaled: journaled)
-                guard
-                    scope.matches(
-                        question, eraseDictation: eraseDictation, removeEarlier: removeEarlier, deleteFiles: deleteFiles
-                    )
-                else { throw MemoryError.changed }
+                guard scope.matches(question, choices) else { throw MemoryError.changed }
                 try MemoryEraser.erase(db, scope.plan)
-                if removeEarlier { try MemoryEraser.clear(db, replies: Array(scope.replies.withEarlier)) }
+                try MemoryEraser.clear(db, replies: Array(scope.replies.cleared(choices.subtracting([.dictations]))))
                 var paths =
                     eraseDictation ? try Self.deleteDictationRows(db, ids: scope.dictations, erasing: true) : []
-                if removeEarlier { try MemoryEarlierText.remove(db, scope.earlier) }
-                if deleteFiles { paths += try MemoryEraser.deleteFiles(db, of: scope.plan) }
+                if choices.contains(.haloEarlier) { try scope.earlier.remove(db, .halo) }
+                if choices.contains(.ownEarlier) {
+                    try scope.earlier.remove(db, .own)
+                } else {
+                    try scope.earlier.keepFromAsk(db)
+                }
+                if choices.contains(.files) { paths += try MemoryEraser.deleteFiles(db, of: scope.plan) }
                 let chats = Set(scope.plan.chats + (eraseDictation ? scope.taken.chats : []))
                 return (
                     MemoryForgetReport(
@@ -193,7 +248,8 @@ extension LocalStore {
                 )
             }
             await onCommit?(report)
-            return await self.cleanUpAfterForget(paths)
+            return await self.cleanUpAfterForget(
+                paths, sweeps: choices.contains(.ownEarlier) && !question.attachments.isEmpty)
         }
     }
 
@@ -229,7 +285,7 @@ extension LocalStore {
     }
 
     /// True when the log and the audio files are clean. The next open or retention does the rest.
-    private func cleanUpAfterForget(_ paths: [String]) async -> Bool {
+    private func cleanUpAfterForget(_ paths: [String], sweeps: Bool = false) async -> Bool {
         let isLogClean = await deferringCleanup("memory") {
             try self.afterForgetStep?(.committed)
             try await self.requireFullTruncate()
@@ -241,6 +297,10 @@ extension LocalStore {
         for path in paths {
             let isRemoved = await deferringCleanup("file") { try self.removeRelative(path) }
             isClean = isClean && isRemoved
+        }
+        if sweeps {
+            let isSwept = await deferringCleanup("file") { try await self.sweepAttachmentFiles() }
+            isClean = isClean && isSwept
         }
         return isClean
     }
@@ -341,8 +401,10 @@ private struct ForgetScope {
     let replies: ForgetReplies
     let learnedWords: [String]
     let files: [MemoryForgetQuestion.File]
+    let filesAreOnlyHere: Bool
     /// The text that items outside this Forget said before.
-    let earlier: [MemoryForgetQuestion.Place]
+    let earlier: MemoryEarlierText
+    let attachments: [MemoryForgetQuestion.Attachment]
 
     init(_ db: Database, id: String?, version: String?, journaled: Set<String>) throws {
         plan = try MemoryEraser.plan(db, versions: try LocalStore.forgettable(db, id: id, version: version))
@@ -356,23 +418,26 @@ private struct ForgetScope {
             db, versions: try MemorySources.lost(db, to: [.dictations(dictations)]).filter { !own.contains($0) })
         learnedWords = try LearnedSources.wordsTaught(db, onlyBy: dictations)
         files = try MemoryEraser.files(db, of: plan)
-        earlier = id == nil ? [] : try MemoryEarlierText.places(db, MemoryMentions(plan.words), beside: plan)
+        filesAreOnlyHere = try MemoryEraser.filesAreOnly(db, in: plan)
+        earlier = id == nil ? .init() : try MemoryEarlierText(db, MemoryMentions(plan.words), beside: plan)
+        attachments = try earlier.attachments(db)
         replies = ForgetReplies(
-            always: try MemoryEraser.answers(db, of: plan), withDictations: try MemoryEraser.answers(db, of: taken),
-            withEarlier: try MemoryEarlierText.answers(db, reading: earlier))
+            always: try MemoryEraser.answers(db, of: plan).union(earlier.answers(db, running: true)),
+            withDictations: try MemoryEraser.answers(db, of: taken), withEarlier: try earlier.answers(db))
     }
 
     /// True when Forget with these choices erases what the question showed, and nothing else.
-    func matches(
-        _ question: MemoryForgetQuestion, eraseDictation: Bool, removeEarlier: Bool, deleteFiles: Bool
-    ) -> Bool {
+    func matches(_ question: MemoryForgetQuestion, _ choices: Set<MemoryForgetQuestion.Choice>) -> Bool {
+        func isSame(_ form: MemoryForgetQuestion.Earlier.Form) -> Bool {
+            Set(earlier.places(form)) == Set(question.alsoIn.filter { $0.earlier?.form == form })
+        }
         guard Set(plan.versions) == question.versions, Set(plan.requests) == question.requests,
             Set(dictations) == Set(question.dictationIDs),
-            replies.cleared(eraseDictation, removeEarlier) == question.replies.cleared(eraseDictation, removeEarlier),
-            !removeEarlier || Set(earlier) == Set(question.alsoIn.filter(\.isEarlier)),
-            !deleteFiles || files == question.files
+            replies.cleared(choices) == question.replies.cleared(choices),
+            !choices.contains(.ownEarlier) || isSame(.own) && attachments == question.attachments,
+            !choices.contains(.haloEarlier) || isSame(.halo), !choices.contains(.files) || files == question.files
         else { return false }
-        guard eraseDictation else { return true }
+        guard choices.contains(.dictations) else { return true }
         let shown = question.withDictations
         return learnedWords == shown.learnedWords && Set(taken.versions) == Set(shown.memories.map(\.id))
     }
@@ -384,6 +449,8 @@ struct MemoryMentions {
     private let phrases: MemoryPhrases
     /// One main word alone says too little, so a memory with only one has none here.
     private let terms: [[(text: String, prefix: String?)]]
+    private let needles: [(text: String, prefix: String?)]
+    private let sets: [Set<Int>]
     /// As the search index counts them.
     private static let near = 60
 
@@ -394,13 +461,42 @@ struct MemoryMentions {
             let terms = AskQueryTerms.parse(words, now: Date(), calendar: .current).terms
             return terms.count > 1 ? terms.map { ($0.text, $0.prefix) } : []
         }
+        var needles: [(text: String, prefix: String?)] = []
+        sets = (words.map { MemoryPhrases.tokens($0).map { ($0, nil) } } + terms).filter { !$0.isEmpty }.map { set in
+            needles += set
+            return Set(needles.count - set.count..<needles.count)
+        }
+        self.needles = needles
     }
 
     func matches(_ text: String?) -> Bool {
         guard let text else { return false }
         let tokens = MemoryPhrases.tokens(text)
-        return phrases.isSaid(in: tokens) || terms.contains { Self.areNear($0, in: tokens) }
+        return isSaid(in: tokens) || isNear(in: tokens)
     }
+
+    func isSaid(in text: String?) -> Bool { phrases.isSaid(in: text) }
+    func isSaid(in tokens: [String]) -> Bool { phrases.isSaid(in: tokens) }
+    func isNear(in text: String?) -> Bool { text.map { isNear(in: MemoryPhrases.tokens($0)) } ?? false }
+    func isNear(in tokens: [String]) -> Bool { terms.contains { Self.areNear($0, in: tokens) } }
+
+    /// The words of the memories that a piece of a text holds, by their place in `sets`. Pieces that hold all of one set
+    /// between them can say it together.
+    func wanted(in tokens: [String]) -> Set<Int> {
+        let tokens = Set(tokens)
+        return Set(
+            needles.indices.filter { index in
+                let needle = needles[index]
+                return tokens.contains(needle.text)
+                    || needle.prefix.map { prefix in tokens.contains { $0.hasPrefix(prefix) } } == true
+            })
+    }
+
+    /// The summary lines that a window shows. The text of every other line is earlier text.
+    static let shownLineSQL =
+        "is_current = 1 AND removed = 0 AND replaced_by IS NULL AND status IS NOT 'dismissed'"
+
+    func canMatch(_ wanted: Set<Int>) -> Bool { sets.contains { $0.isSubset(of: wanted) } }
 
     private static func areNear(_ terms: [(text: String, prefix: String?)], in tokens: [String]) -> Bool {
         guard !terms.isEmpty else { return false }
@@ -498,7 +594,7 @@ struct MemoryMentions {
             """
             SELECT coalesce(heading || ' ', '') || text AS said, meeting.id, meeting.trashed_at IS NOT NULL AS trashed
             FROM meeting_summary_line JOIN meeting_summary ON meeting_summary.id = summary_id
-            JOIN meeting ON meeting.id = meeting_id WHERE is_current = 1
+            JOIN meeting ON meeting.id = meeting_id WHERE \(Self.shownLineSQL)
             """, .meeting)
         if readsFiles {
             // Nor are the names and the text of attached files.
@@ -537,159 +633,4 @@ struct MemoryMentions {
     }
 
     private static func quoted(_ words: String) -> String { "\"\(words.replacing("\"", with: " "))\"" }
-}
-
-/// Text that an item said before and that Halo still keeps: Ask can read a note's earlier versions, and a replaced
-/// transcript, summary or title can be put back.
-enum MemoryEarlierText {
-    static func places(
-        _ db: Database, _ mentions: MemoryMentions, beside plan: MemoryEraser.Plan
-    ) throws -> [MemoryForgetQuestion.Place] {
-        var rows: [String: [String]] = [:]
-        var order: [(kind: MemorySource.Kind, id: String, isInTrash: Bool)] = []
-        func add(_ kind: MemorySource.Kind, _ row: Row, _ earlier: String) {
-            let id: String = row["item"]
-            if rows[id] == nil { order.append((kind, id, row["trashed"])) }
-            rows[id, default: []].append(earlier)
-        }
-        // Versions share their unchanged pieces, so each piece is read once.
-        var pieces: [String: (isSaid: Bool, isCut: Bool)] = [:]
-        let versions = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT note_version.id, note.id AS item, note.trashed_at IS NOT NULL AS trashed FROM note_version
-                JOIN note ON note.id = note_id WHERE note_version.id IS NOT current_version_id
-                ORDER BY note_version.created_at, note_version.id
-                """)
-        for version in versions {
-            let id: String = version["id"]
-            var isSaid = false
-            var isCut = false
-            for hash in try String.fetchAll(
-                db.cachedStatement(sql: "SELECT section_hash FROM note_version_section WHERE version_id = ?"),
-                arguments: [id])
-            {
-                if pieces[hash] == nil {
-                    let text = try SectionManifest.pieceText(db, hash: hash)
-                    pieces[hash] = (mentions.matches(text), text.last?.isNewline != true)
-                }
-                isSaid = isSaid || pieces[hash]?.isSaid == true
-                isCut = isCut || pieces[hash]?.isCut == true
-            }
-            // A long section is cut anywhere, also inside the sentence.
-            if try isSaid || isCut && mentions.matches(SectionManifest.body(db, versionID: id)) {
-                add(.note, version, id)
-            }
-        }
-        // Undo of a rename brings the old title back. A chat is named by its first message, and one that holds the request
-        // loses its old titles with it.
-        for field in try Row.fetchAll(
-            db,
-            sql: """
-                SELECT change_field.id, object_kind, owner.item, trashed_at IS NOT NULL AS trashed, title, before_value,
-                  after_value
-                FROM change_field JOIN (
-                  SELECT 'note' AS kind, id, id AS item, title, trashed_at FROM note
-                  UNION ALL SELECT 'meeting', id, id, title, trashed_at FROM meeting
-                  UNION ALL SELECT 'ask_conversation', ask_conversation.id, ask_version.id, title, trashed_at
-                  FROM ask_conversation JOIN ask_version ON ask_version.rowid = (
-                    SELECT min(message.rowid) FROM ask_turn JOIN ask_version AS message ON message.turn_id = ask_turn.id
-                    WHERE conversation_id = ask_conversation.id)
-                  WHERE ask_conversation.id NOT IN (
-                    SELECT conversation_id FROM ask_turn JOIN ask_version ON ask_version.turn_id = ask_turn.id
-                    WHERE ask_version.id IN (SELECT value FROM json_each(?)))
-                ) AS owner ON owner.kind = object_kind AND owner.id = object_id
-                WHERE field_name = 'title'
-                """, arguments: [try MemoryEraser.list(plan.requests)])
-        {
-            let now: String? = field["title"]
-            let values: [String?] = [field["before_value"], field["after_value"]]
-            guard values.contains(where: { $0 != now && mentions.matches($0) }) else { continue }
-            let owner: String = field["object_kind"]
-            add(MemorySource.Kind(rawValue: owner) ?? .ask, field, field["id"])
-        }
-        for dictation in try Row.fetchAll(
-            db,
-            sql: """
-                SELECT id AS item, trashed_at IS NOT NULL AS trashed, previous_text, previous_cleaned_text,
-                  previous_corrected_text FROM dictation
-                WHERE previous_text IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))
-                """, arguments: [try MemoryEraser.list(plan.dictations)])
-        {
-            let texts: [String?] = [
-                dictation["previous_text"], dictation["previous_cleaned_text"], dictation["previous_corrected_text"],
-            ]
-            if texts.contains(where: mentions.matches) { add(.dictation, dictation, dictation["item"]) }
-        }
-        for line in try Row.fetchAll(
-            db,
-            sql: """
-                SELECT meeting_summary.id, meeting.id AS item, meeting.trashed_at IS NOT NULL AS trashed,
-                  coalesce(heading || ' ', '') || text || ' . ' || machine_text AS said
-                FROM meeting_summary_line JOIN meeting_summary ON meeting_summary.id = summary_id
-                JOIN meeting ON meeting.id = meeting_id WHERE is_current = 0
-                """)
-        where mentions.matches(line["said"]) && rows[line["item"]]?.contains(line["id"]) != true {
-            add(.meeting, line, line["id"])
-        }
-        return order.map { .init(kind: $0.kind, id: $0.id, isInTrash: $0.isInTrash, earlier: rows[$0.id]?.sorted()) }
-    }
-
-    /// The answers that read one of these versions of a note, and those being written from such a note, which stop when it
-    /// changes.
-    static func answers(_ db: Database, reading places: [MemoryForgetQuestion.Place]) throws -> Set<String> {
-        try String.fetchSet(
-            db,
-            sql: """
-                SELECT ask_reply.id FROM retrieval_chunk
-                JOIN ask_reply_retrieval_input ON chunk_id = retrieval_chunk.id
-                JOIN ask_reply ON ask_reply.id = reply_id
-                WHERE meeting_inputs_erased = 0 AND kind = 'note' AND (revision IN (SELECT value FROM json_each(?))
-                  OR state IN ('waiting', 'writing') AND note_id IN (SELECT value FROM json_each(?)))
-                """,
-            arguments: [
-                try MemoryEraser.list(places.flatMap { $0.earlier ?? [] }),
-                try MemoryEraser.list(places.filter { $0.kind == .note }.map(\.id)),
-            ])
-    }
-
-    /// What each item says now stays. An Undo that would need the removed text is gone.
-    static func remove(_ db: Database, _ places: [MemoryForgetQuestion.Place]) throws {
-        let ids = places.flatMap { $0.earlier ?? [] }
-        guard !ids.isEmpty else { return }
-        let rows: StatementArguments = [try MemoryEraser.list(ids)]
-        let listed = "SELECT value FROM json_each(?)"
-        try GraphLifecycle.removeNoteVersions(db, matching: listed, arguments: rows)
-        let versions = try String.fetchAll(
-            db, sql: "DELETE FROM note_version WHERE id IN (\(listed)) RETURNING id", arguments: rows)
-        // The index drops them at its next run. Their words go now.
-        try db.execute(
-            sql: "DELETE FROM retrieval_chunk WHERE kind = 'note' AND revision IN (\(listed))", arguments: rows)
-        try ChangeJournal.tombstoneRemovedVersions(db, versionIDs: versions)
-        for place in places where place.kind == .note { try NoteGraph.dropStaleEvidence(db, noteID: place.id) }
-        try MemorySources.dropPlaces(db)
-        try db.execute(
-            sql: """
-                UPDATE change_set SET undo_state = 'tombstone' WHERE id IN (
-                  SELECT change_set_id FROM change_field
-                  WHERE field_name = 'title' AND id IN (\(listed)))
-                """, arguments: rows)
-        try db.execute(
-            sql: """
-                UPDATE change_field SET before_value = NULL, after_value = NULL
-                WHERE field_name = 'title' AND id IN (\(listed))
-                """, arguments: rows)
-        try db.execute(
-            sql: "DELETE FROM dictation_previous_replacement WHERE dictation_id IN (\(listed))", arguments: rows)
-        try db.execute(
-            sql: """
-                UPDATE dictation SET previous_text = NULL, previous_cleaned_text = NULL, previous_corrected_text = NULL,
-                  previous_engine = NULL, previous_decode_ms = NULL, previous_cleanup_model = NULL,
-                  previous_cleanup_ms = NULL, previous_ai_edit_undone = 0, previous_speech_ms = NULL,
-                  previous_word_count = NULL
-                WHERE id IN (\(listed))
-                """, arguments: rows)
-        try db.execute(
-            sql: "DELETE FROM meeting_summary WHERE is_current = 0 AND id IN (\(listed))", arguments: rows)
-    }
 }

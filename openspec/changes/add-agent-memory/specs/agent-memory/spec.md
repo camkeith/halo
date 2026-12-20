@@ -76,7 +76,11 @@ Halo SHALL store where each part of a sent Ask message came from, and SHALL keep
 - **THEN** the words still count as typed, and the card offers How Halo answers
 
 ### Requirement: Some things are never remembered
-Halo SHALL refuse to save passwords, codes, keys, logins, card, bank, passport and identity numbers, health facts about someone else, and the other private traits listed in the design when it recognizes them, from any source. A health fact about the owner SHALL be saved only when the owner typed or dictated it in the first person, about nobody else, and chose Save. Words that are often private SHALL be saved only after Save. The Memory section SHALL say that the check can miss something.
+Halo SHALL refuse to save passwords, codes, keys, logins, card, bank, passport and identity numbers, health facts about someone else, and the other private traits listed in the design when it recognizes them, from any source. A health fact about the owner SHALL be saved only when the owner typed or dictated it in the first person, about nobody else, and chose Save. Doubtful words SHALL be saved only after Save. The Memory section SHALL say that the check can miss something.
+
+#### Scenario: A listed word in another sense
+- **WHEN** the owner writes "Remember that the backup disk has 4 TB"
+- **THEN** Halo does not refuse it and saves it after Save, and still refuses "Jon has TB"
 
 #### Scenario: The owner's own allergy
 - **WHEN** the owner sends "Remember that I'm allergic to penicillin"
@@ -191,13 +195,26 @@ Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the w
 
 #### Scenario: An earlier version of a note
 - **WHEN** a note said the fact before it was edited, and the owner forgets the fact
-- **THEN** the question names that note and offers, already ticked, to remove the earlier text that says it
-- **AND** after Forget no answer comes from that version, and what the note says now is unchanged
-- **AND** with the choice not ticked the version stays, and the question says that Halo may answer from it
+- **THEN** the question counts the earlier versions that say it and says that everything else in them goes too
+- **AND** that choice starts unticked, and kept versions stay in the note's history
+- **AND** after Forget no answer comes from those versions, and what the note says now is unchanged
 
 #### Scenario: A dictation that was transcribed again
 - **WHEN** the replaced transcript of a dictation said the fact, and the owner forgets the fact
-- **THEN** the question names that dictation, and with its earlier text removed Restore Previous Transcript is gone
+- **THEN** the question names that dictation and offers, not ticked, to delete what it said before
+- **AND** when the owner chooses that, Restore Previous Transcript is gone
+
+#### Scenario: A line of a call's summary
+- **WHEN** Halo wrote the fact in a summary, the owner changed, removed or dismissed that line, and forgets the fact
+- **THEN** the question offers, already ticked, to remove what Halo wrote before, and Undo does not bring it back
+
+#### Scenario: Earlier text that only comes close
+- **WHEN** an earlier version has the main words of the fact near each other but does not say it
+- **THEN** the question names it, and Forget removes it in no case
+
+#### Scenario: The note still says it
+- **WHEN** a note says the fact now and said it before, and the owner forgets the fact
+- **THEN** the question says first that the note still says it, and that deleting earlier text does not remove it there
 
 #### Scenario: Another memory that said it before
 - **WHEN** another memory said the same before it changed
@@ -246,7 +263,7 @@ Forget SHALL erase every version and source row, the request message in every co
 - **THEN** the question says that 2 answers will be cleared, and the other 298 stay
 
 ### Requirement: Nothing Halo kept on its own holds the words
-After Forget, nothing that Halo derived or kept on its own SHALL hold the words: no memory, source card, answer or replaced text, except earlier text that the owner chose to keep. Forget SHALL clear the excerpt and the title of every source card that says them, under any answer. A cleared answer SHALL say that it used something the owner asked Halo to forget. Files attached to the request SHALL go unless the owner keeps them.
+After Forget, nothing that Halo derived or kept on its own SHALL hold the words: no memory, source card, answer or replaced text, except earlier text that the owner chose to keep. Forget SHALL clear the excerpt and the title of every source card that says them, under any answer. A cleared answer SHALL say that it used something the owner asked Halo to forget. Files attached to the request SHALL go when the owner chooses that.
 
 #### Scenario: The only copy is in a source card
 - **WHEN** an answer cited a dictation that said the fact, the dictation says something else now, and the owner forgets the fact
@@ -259,6 +276,14 @@ After Forget, nothing that Halo derived or kept on its own SHALL hold the words:
 #### Scenario: A file in the message
 - **WHEN** the request to remember had a file attached, and the owner forgets the memory
 - **THEN** the question names the file, and with the choice ticked it goes too. The same file in another message stays
+- **AND** the choice starts ticked only when the file is in no other message
+
+### Requirement: Earlier text of the owner goes only when they choose it
+Forget SHALL remove earlier text that the owner wrote or said only when the owner ticks a choice that starts unticked, counts what goes, names the versions that have a name, counts the pictures and files that only those versions show, and says that everything else in them goes too. It SHALL remove only text with the exact words. Ask SHALL NOT read an earlier version that holds the exact words of a forgotten fact, also when the owner keeps it.
+
+#### Scenario: A picture in an earlier version
+- **WHEN** only an earlier version that says the fact shows a picture, and the owner chooses to delete that version
+- **THEN** the question counted the picture, and its file is gone too
 
 ### Requirement: Never half forgotten
 Forget SHALL erase in one transaction, after everything that can refuse. When it stops before that, Halo SHALL change nothing and SHALL say that nothing was forgotten. After it, no list, search, chat or answer SHALL return the words. Cleaning the log and removing the audio file SHALL be repeated until done, and SHALL NOT keep the library from opening.

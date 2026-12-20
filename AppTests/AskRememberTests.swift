@@ -315,7 +315,7 @@ import Testing
 
         let old = try #require(try await store.memories().first { $0.words == "Cameron sits on floor 2" })
         let question = try await store.memoryForgetQuestion(id: all ? nil : old.memoryID)
-        _ = try await store.forgetMemory(question, eraseDictation: false)
+        _ = try await store.forgetMemory(question, choices: [])
         try await waitUntil { ask.card?.words == nil && ask.session.edit == nil }
         try await waitUntil { ask.session.recent.first?.title.contains("floor 2") == false }
         if !all { #expect(ask.card?.actions == [.undo]) }
@@ -338,7 +338,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         #expect(popover.closed == 0)
         let id = try #require(try await store.memories().first).memoryID
-        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), eraseDictation: false)
+        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), choices: [])
         try await waitUntil { popover.closed == 1 }
         withExtendedLifetime(router) {}
     }

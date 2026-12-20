@@ -1117,7 +1117,7 @@ import Testing
         try await wait { controller.chatID == nil }
         #expect(controller.continueChat?.title.contains("Jon leads Harbor") == true)
 
-        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), eraseDictation: false)
+        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), choices: [])
         try await wait { controller.continueChat?.title.contains("Jon") == false }
         #expect(controller.continueChat?.id == thread.id, "the chat itself stays")
     }

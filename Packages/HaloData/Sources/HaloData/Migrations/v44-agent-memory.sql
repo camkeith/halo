@@ -87,6 +87,8 @@ UPDATE ask_version SET copied_from=first.original FROM (
 ) AS first WHERE first.copy=ask_version.id;
 
 ALTER TABLE ask_reply ADD COLUMN erased_for TEXT CHECK(erased_for IN ('memory'));
+-- An earlier version that said something forgotten and that the owner kept: Ask reads it no more.
+ALTER TABLE note_version ADD COLUMN kept_from_ask INTEGER NOT NULL DEFAULT 0 CHECK(kept_from_ask IN (0,1));
 
 CREATE TRIGGER memory_fixed BEFORE UPDATE ON memory
 WHEN (NEW.id,NEW.memory_id,NEW.kind,NEW.words,NEW.made,NEW.taint,NEW.valid_from,NEW.from_precision,NEW.from_zone,

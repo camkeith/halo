@@ -175,6 +175,19 @@ enum MemoryEraser {
         ).map { .init(id: $0["blob_hash"], name: $0["name"]) }
     }
 
+    /// True when those files are in no other message, so nothing else shows them.
+    static func filesAreOnly(_ db: Database, in plan: Plan) throws -> Bool {
+        let requests = try list(plan.requests)
+        return try Bool.fetchOne(
+            db,
+            sql: """
+                SELECT NOT EXISTS (
+                  SELECT 1 FROM ask_version_attachment WHERE version_id NOT IN (SELECT value FROM json_each(?1))
+                    AND blob_hash IN (SELECT blob_hash FROM ask_version_attachment
+                      WHERE version_id IN (SELECT value FROM json_each(?1))))
+                """, arguments: [requests]) == true
+    }
+
     /// Takes those files out of their messages. Returns the paths to unlink after the log is truncated.
     static func deleteFiles(_ db: Database, of plan: Plan) throws -> [String] {
         try db.execute(

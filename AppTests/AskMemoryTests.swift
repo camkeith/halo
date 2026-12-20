@@ -38,7 +38,7 @@ import Testing
         _ = try await save("Jon leads the Harbor project", in: store)
         try await ask.send("Who leads the Harbor project?")
         let id = try #require(try await store.memories().first).memoryID
-        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), eraseDictation: false)
+        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), choices: [])
         try await waitUntil { ask.last?.reply?.text == "" }
         let version = try #require(ask.last)
         let details = try #require(ask.session.transcript?.replies[version.id])

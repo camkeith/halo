@@ -967,11 +967,8 @@ extension DictationsStore {
         _ question: MemoryForgetQuestion, chosen: Set<MemoryForgetState.Choice>, in store: LocalStore,
         onCommit: @escaping @MainActor (MemoryForgetReport) -> Void
     ) async throws -> Bool {
-        let (earlier, files) = (chosen.contains(.earlierText), chosen.contains(.files))
         guard chosen.contains(.dictations) else {
-            let isClean = try await store.forgetMemory(
-                question, eraseDictation: false, removeEarlier: earlier, deleteFiles: files
-            ) { report in
+            let isClean = try await store.forgetMemory(question, choices: chosen) { report in
                 self.evictDeleted(Set(report.dictationIDs))
                 onCommit(report)
             }
@@ -985,9 +982,7 @@ extension DictationsStore {
         var refused: (any Error)?
         _ = await performDeletion { commit in
             do {
-                isClean = try await store.forgetMemory(
-                    question, eraseDictation: true, removeEarlier: earlier, deleteFiles: files
-                ) { report in
+                isClean = try await store.forgetMemory(question, choices: chosen) { report in
                     commit?(Set(report.dictationIDs))
                     onCommit(report)
                 }
