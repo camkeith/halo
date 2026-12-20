@@ -32,6 +32,20 @@ public struct CommandJob: Sendable, Equatable {
         }
     }
 
+    /// Whether write commands wait for a Mac of 32 GB or more (D16 at eb76fe063: Qwen3.5-4B, the 16 GB default, wrote
+    /// 18 of 24 cases). Off until the rerun with the held-out set decides; change commands run on every Mac.
+    public static let writesNeedLargeTier = false
+
+    /// Whether this Mac runs write commands: always while `tierCheck` is off, else from the 32 GB tier up. An
+    /// unreadable memory size counts as the smallest tier, as the model recommendation does.
+    public static func writesAvailable(memoryBytes: UInt64?, tierCheck: Bool = writesNeedLargeTier) -> Bool {
+        guard tierCheck else { return true }
+        switch HardwareModelTiers.recommend(memoryBytes: memoryBytes ?? 0).tier {
+        case .gigabytes32, .gigabytes48: return true
+        case .essentials, .gigabytes16, .gigabytes24: return false
+        }
+    }
+
     public static func refusal(for job: CommandJob, contextTokens: Int) -> CommandRefusal? {
         let instruction = tokens(job.instruction)
         guard !InvisibleText.visible(job.instruction).allSatisfy(\.isWhitespace) else { return .noInstruction }

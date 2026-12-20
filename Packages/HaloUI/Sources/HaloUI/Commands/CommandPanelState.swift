@@ -45,6 +45,8 @@ public struct CommandPanelState: Equatable {
         case tooMuchText, commandTooLong
         case noModel, modelCheckFailed, stillChecking
         case noMemory
+        /// A write command on a Mac below the tier that writes well (`CommandJob.writesAvailable`).
+        case writeNeedsLargerModel
 
         public var text: String {
             switch self {
@@ -57,6 +59,7 @@ public struct CommandPanelState: Equatable {
             case .modelCheckFailed: "The language model didn't load because its file check failed."
             case .stillChecking: "Halo is still checking the language model. Try again in a moment."
             case .noMemory: "There isn't enough free memory for the language model. Close other apps and try again."
+            case .writeNeedsLargerModel: "Writing new text needs a larger model on this Mac."
             }
         }
 
@@ -64,11 +67,11 @@ public struct CommandPanelState: Equatable {
         var canRetry: Bool {
             switch self {
             case .unchanged, .unusable, .modelStopped, .stillChecking, .noMemory: true
-            case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed: false
+            case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed, .writeNeedsLargerModel: false
             }
         }
 
-        var opensSettings: Bool { self == .noModel || self == .modelCheckFailed }
+        var opensSettings: Bool { self == .noModel || self == .modelCheckFailed || self == .writeNeedsLargerModel }
     }
 
     /// Why an accepted result was not applied. The result stays.

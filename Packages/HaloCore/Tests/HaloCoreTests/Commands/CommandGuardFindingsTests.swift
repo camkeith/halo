@@ -448,6 +448,23 @@ import Testing
         }
     }
 
+    /// Write commands run on every Mac until the tier check is turned on; then only from the 32 GB tier up, while
+    /// change commands run everywhere (D16 at eb76fe063).
+    @Test func writesWaitForTheThirtyTwoGigabyteTierOnlyWhenTheCheckIsOn() {
+        let gib = HardwareModelTiers.gibibyte
+        #expect(!CommandJob.writesNeedLargeTier)
+        for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib, 64 * gib] {
+            #expect(CommandJob.writesAvailable(memoryBytes: bytes))
+            #expect(CommandJob.writesAvailable(memoryBytes: bytes, tierCheck: false))
+        }
+        for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib - 1] {
+            #expect(!CommandJob.writesAvailable(memoryBytes: bytes, tierCheck: true), "\(String(describing: bytes))")
+        }
+        for bytes: UInt64? in [32 * gib, 36 * gib, 48 * gib, 128 * gib] {
+            #expect(CommandJob.writesAvailable(memoryBytes: bytes, tierCheck: true), "\(String(describing: bytes))")
+        }
+    }
+
     /// While a prefilled reply streams, its words show from the first one, and nothing a tag could be is shown.
     @Test func aPrefilledReplyStreamsFromItsFirstWord() {
         var envelope = CommandRewriteEnvelope(maximumBytes: 65_536, prefilled: true)

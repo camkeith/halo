@@ -89,6 +89,7 @@
                 }
             ),
             ("command-panel-no-model", { window(write(.message(.noModel))) }),
+            ("command-panel-write-needs-larger-model", { window(write(.message(.writeNeedsLargerModel))) }),
             ("command-panel-too-long", { window(change("Make this shorter", .message(.tooMuchText))) }),
             (
                 "command-panel-editing",

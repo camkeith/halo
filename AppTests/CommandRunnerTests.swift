@@ -15,12 +15,13 @@ import Testing
     private func runner(
         _ service: FakeModelService,
         model: @escaping @MainActor () -> MeetingSummaryModel = { .ready(ModelRegistry.qwen35_9B) },
-        prepare: @escaping @MainActor () async throws -> Bool = { true }
+        prepare: @escaping @MainActor () async throws -> Bool = { true },
+        writesAvailable: @escaping @MainActor () -> Bool = { true }
     ) -> CommandRunner {
         CommandRunner(
             .init(
                 service: service, model: model, prepareModel: prepare, contextTokens: 16_000,
-                sleep: { _ in try Task.checkCancellation() }))
+                writesAvailable: writesAvailable, sleep: { _ in try Task.checkCancellation() }))
     }
 
     private func blocks(_ runner: CommandRunner) -> [CommandBlocks.Block] {
@@ -116,6 +117,18 @@ import Testing
             return
         }
         #expect(result.text == "Jon orders the tiles." && result.warnings == [.unmarked])
+    }
+
+    /// Where write commands wait for a larger model, a write asks for one and a change still runs (D16 at eb76fe063).
+    @Test func aWriteWaitsForALargerModelWhereWritesAreOff() async {
+        let service = Fake([Fake.reply("<rewrite>We will meet on Friday to plan it.</rewrite>")])
+        let runner = runner(service, writesAvailable: { false })
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.state == .failed(.writeNeedsLargerModel) && service.requests.isEmpty)
+        runner.run(change)
+        await runner.settle()
+        #expect(service.requests.count == 1 && runner.acceptableText == "We will meet on Friday to plan it.")
     }
 
     @Test func aWriteThatFollowsTheNoteIsWithheld() async {

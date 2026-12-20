@@ -311,6 +311,7 @@ import SwiftUI
         case .commandTooLong: .commandTooLong
         case .unusable: .unusable
         case .modelStopped: .modelStopped
+        case .writeNeedsLargerModel: .writeNeedsLargerModel
         }
     }
 

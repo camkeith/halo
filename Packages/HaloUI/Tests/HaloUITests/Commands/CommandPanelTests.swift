@@ -40,6 +40,10 @@ import Testing
         #expect(CommandPanelState.withheldText.contains("instruction written in your note"))
         #expect(state(.message(.tooMuchText)).buttons == [.discard])
         #expect(state(.message(.noModel)).buttons == [.openSettings, .discard])
+        #expect(state(.message(.writeNeedsLargerModel)).buttons == [.openSettings, .discard])
+        #expect(
+            CommandPanelState.Message.writeNeedsLargerModel.text
+                == "Writing new text needs a larger model on this Mac.")
         #expect(state(.result(text)).title(.accept) == "Insert")
         #expect(state(.result(text), kind: .change).title(.accept) == "Replace")
     }
