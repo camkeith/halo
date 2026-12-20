@@ -174,12 +174,10 @@ import SwiftUI
             case .notAllowed:
                 let guide = dependencies.openTypingGuide
                 dependencies.postToast(
-                    .init(
-                        key: Self.noticeKey, title: Self.notAllowedNotice(AppCommandTarget.name(of: app)),
-                        primary: .init("Open Settings", hint: "Shows how to let Halo type in this app.") {
-                            guide()
-                            return true
-                        }))
+                    Self.notAllowedToast(AppCommandTarget.name(of: app)) {
+                        guide()
+                        return true
+                    })
             case .secure: dependencies.postNotice(Self.passwordNotice, nil)
             case .terminal: dependencies.postNotice(Self.terminalNotice, nil)
             case .browserChrome: dependencies.postNotice(Self.addressBarNotice, nil)
@@ -312,27 +310,55 @@ import SwiftUI
     /// is captured by the actions only.
     private func postReplaced(_ original: CommandOriginal) {
         replacedPID = original.pid
-        let undo: NoticeCenter.FeatureToast.Action
-        var detail: String?
-        if original.location != nil {
-            undo = .init("Undo", hint: "Puts your original text back.") { [weak self] in
+        let undo: (@MainActor () -> Bool)? =
+            original.location == nil
+            ? nil
+            : { [weak self] in
                 self?.undo(original)
                 return self != nil
             }
-        } else {
-            undo = copyOriginal(original)
-            detail = Self.unverifiedDetail
-        }
-        dependencies.postToast(
-            .init(key: Self.replacedKey, title: Self.replacedTitle(original.appName), detail: detail, primary: undo))
+        dependencies.postToast(Self.replacedToast(original.appName, undo: undo, copy: copyOriginal(original)))
     }
 
-    private func copyOriginal(_ original: CommandOriginal) -> NoticeCenter.FeatureToast.Action {
-        .init("Copy Original", hint: "Copies the text you had before.") { [weak self] in
+    private func copyOriginal(_ original: CommandOriginal) -> @MainActor () -> Bool {
+        { [weak self] in
             guard let self, dependencies.copy(original.text) else { return false }
             dependencies.announce("Copied")
             return true
         }
+    }
+
+    // MARK: Toasts (also drawn by the snapshots)
+
+    /// "Replaced in Mail" with Undo; without one (the insertion could not be checked) with Copy Original.
+    static func replacedToast(
+        _ app: String, undo: (@MainActor () -> Bool)?, copy: @escaping @MainActor () -> Bool
+    ) -> NoticeCenter.FeatureToast {
+        guard let undo else {
+            return .init(
+                key: replacedKey, title: replacedTitle(app), detail: unverifiedDetail, primary: copyOriginalAction(copy)
+            )
+        }
+        return .init(
+            key: replacedKey, title: replacedTitle(app),
+            primary: .init("Undo", hint: "Puts your original text back.", perform: undo))
+    }
+
+    static func undoFailedToast(_ app: String, copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+        .init(
+            key: replacedKey, title: undoFailedTitle(app), detail: undoFailedDetail, role: .warning,
+            primary: copyOriginalAction(copy))
+    }
+
+    static func notAllowedToast(_ app: String, open: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+        .init(
+            key: noticeKey, title: notAllowedNotice(app),
+            primary: .init("Open Settings", hint: "Shows how to let Halo type in this app.", perform: open))
+    }
+
+    private static func copyOriginalAction(_ copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast.Action
+    {
+        .init("Copy Original", hint: "Copies the text you had before.", perform: copy)
     }
 
     /// Selects Halo's text in the same field, checks that it is still there, and writes the original over it.
@@ -358,10 +384,7 @@ import SwiftUI
             }
             HaloLog.app.notice("command undo outcome=failed")
             replacedPID = original.pid
-            dependencies.postToast(
-                .init(
-                    key: Self.replacedKey, title: Self.undoFailedTitle(original.appName),
-                    detail: Self.undoFailedDetail, role: .warning, primary: copyOriginal(original)))
+            dependencies.postToast(Self.undoFailedToast(original.appName, copy: copyOriginal(original)))
         }
     }
 

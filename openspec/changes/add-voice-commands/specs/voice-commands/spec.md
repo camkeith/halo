@@ -159,7 +159,19 @@ In an app that Halo may control, a command SHALL read the selected text once and
 
 #### Scenario: App not allowed
 - **WHEN** Halo may not control the frontmost app
-- **THEN** the panel says so and offers the permission setting
+- **THEN** a toast says so and offers to open the permission guide, and no panel opens
+
+#### Scenario: Refused field
+- **WHEN** the command was given in a password field, a terminal or a browser's own address or search field
+- **THEN** a toast says that commands don't work there, and Halo reads no text from it
+
+#### Scenario: Nothing selected
+- **WHEN** nothing is selected in the other app's field
+- **THEN** a toast says "Select the text you want to change, then try again."
+
+#### Scenario: The original goes
+- **WHEN** the Undo toast closes, another command is given, the app quits, or the Mac locks or sleeps
+- **THEN** Halo keeps the original text nowhere
 
 ### Requirement: Drafts and questions
 With nothing selected in another app, a command SHALL write a draft from the spoken words alone and insert it at the cursor after Accept. A command that is a question SHALL open Quick Ask with the words filled in and not sent. A menu item SHALL open the same panel for a typed command.
