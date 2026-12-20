@@ -112,6 +112,27 @@ import Testing
         try await wait { try await goes() }
     }
 
+    /// The first words were told again after a correction, so its Undo says why it does nothing.
+    @Test func anUndoThatWouldSayItTwiceSaysWhy() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        fixture.library.host.postOutcome = { outcomes.append($0) }
+        let floor = try #require(try await fixture.store.memories().first { $0.words == "Jon sits on floor 4" })
+        let next = "Jon sits on floor 5"
+        let change = try await fixture.store.correctMemory(
+            version: floor.id, to: next, marks: [AskInputSpan(0..<next.utf16.count, .typed)], at: .now)
+        _ = try await fixture.store.saveMemory(
+            floor.words, kind: .fact, from: .typed([AskInputSpan(0..<floor.words.utf16.count, .typed)]),
+            confirmed: true, at: .now)
+        fixture.library.registerMemoryUndo(changeSetID: change, name: "Edit Memory") {}()
+        try await wait { outcomes == [.revertUnavailable(.undo, .inMemory, partial: false)] }
+        let notice = try #require(outcomes.map(NoticeCatalog.library).first)
+        #expect(notice.title == "Nothing was undone")
+        #expect(notice.detail == "This change can't be undone because another memory already says it.")
+        #expect(try await words(fixture).filter { $0 == floor.words }.count == 1)
+    }
+
     /// The question counts everything, follows the box, and asks again when the library changed under it (D6).
     @Test func forgetAsksOnceWithEverythingAndErasesIt() async throws {
         let fixture = try await fixture()

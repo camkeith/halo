@@ -1508,6 +1508,9 @@ final class LibraryWindowModel {
                     case .available, .undone: break
                     }
                     if !result.keptFields.isEmpty { outcome.kept = true }
+                } catch MemoryError.saidByAnother {
+                    outcome.failure = .inMemory
+                    break
                 } catch {
                     outcome.failure = .failed
                     HaloLog.store.notice(

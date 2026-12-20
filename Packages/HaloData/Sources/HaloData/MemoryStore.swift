@@ -161,6 +161,11 @@ enum MemoryStore {
                 """, arguments: [replacing])
         let others = current.filter { !$0["replaced"] }
         guard others.count < MemoryLimits.open else { throw MemoryError.tooManyMemories }
+        // Also for an edit and an Undo, whose first words may have been told again since.
+        let key = key(words)
+        guard !others.contains(where: { $0["kind"] == kind.rawValue && Self.key($0["words"]) == key }) else {
+            throw MemoryError.saidByAnother
+        }
         guard kind == .preference else { return }
         func list(_ rows: [Row], adding words: [String] = []) -> String {
             AskPrompt.Memory.list(

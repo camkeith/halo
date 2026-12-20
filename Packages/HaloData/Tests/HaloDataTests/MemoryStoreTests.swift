@@ -553,6 +553,28 @@ import Testing
         }
     }
 
+    /// The first words were told again since, so an Undo or an edit would make two open memories that say the same.
+    @Test func noTwoOpenMemoriesSayTheSame() async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let next = "Cameron leads Harbor"
+            let first = try await store.tell(words)
+            let change = try await store.correctMemory(id: first, to: next, marks: typed(next), at: askEpoch)
+            let second = try await store.tell(words)
+            let before = try await store.memories()
+            await #expect(throws: MemoryError.saidByAnother) {
+                try await store.undoChangeSet(id: change, at: askEpoch)
+            }
+            await #expect(throws: MemoryError.saidByAnother) {
+                try await store.correctMemory(id: first, to: words, marks: typed(words), at: askEpoch)
+            }
+            #expect(try await store.memories() == before, "nothing was written")
+            try await store.forget(second)
+            #expect(try await store.undoChangeSet(id: change, at: askEpoch).state == .undone)
+            #expect(try await store.memories().map(\.words) == [words])
+        }
+    }
+
     /// The history is in the order it was written, whatever the Mac's clock said.
     @Test func aClockSetBackDoesNotReorderTheHistory() async throws {
         try await withAskStore { store, _ in

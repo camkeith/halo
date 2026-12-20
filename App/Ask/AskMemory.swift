@@ -220,6 +220,7 @@ nonisolated enum AskMemory {
     static func reason(_ error: any Error) -> String {
         switch error as? MemoryError {
         case .refused: "Not remembered. Halo does not keep this in Memory."
+        case .saidByAnother: "Not saved. Another memory already says this."
         case .tooManyMemories:
             "Not saved. Memory holds \(MemoryLimits.open.formatted()) sentences. Forget one to save another."
         case .tooManyPreferences: "Not saved. There is no more room for how Halo answers. Forget one to save another."

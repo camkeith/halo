@@ -258,6 +258,8 @@ public enum MemoryError: Error, Equatable {
     case refused(MemoryRefusal)
     /// A preference with a part that the owner did not type or dictate.
     case notOwnWords
+    /// An edit or an Undo would make two open memories with the same words.
+    case saidByAnother
     case tooManyMemories
     case tooManyPreferences
     /// The memory has a known start after the given end.
