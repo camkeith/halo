@@ -3,6 +3,7 @@ import HaloCore
 import HaloData
 import HaloPlatform
 import HaloUI
+import Observation
 import Testing
 
 @testable import Halo
@@ -126,13 +127,15 @@ import Testing
 
     // MARK: The Speakers sheet (task 1.11)
 
-    private func page(_ rig: MeetingRig, _ id: String) async -> MeetingPageModel {
+    private func page(
+        _ rig: MeetingRig, _ id: String, speakerModel: @escaping @MainActor () -> MeetingEchoState = { .downloaded }
+    ) async -> MeetingPageModel {
         let page = MeetingPageModel(
             id: id,
             context: MeetingPageContext(
                 store: rig.temporary.store, coordinator: rig.coordinator, languageSupport: { _ in .live },
                 echoModel: { .notDownloaded }, downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {},
-                speakerModel: { .downloaded }))
+                speakerModel: speakerModel))
         await page.refresh()
         return page
     }
@@ -190,6 +193,32 @@ import Testing
         #expect(try await rig.meeting(id)?.comparesVoices == true)
         _ = await rig.until { rig.coordinator.postPass.isIdle && separated(rig).count == 4 }
         #expect(separated(rig).suffix(2).contains { $0.0 == .others && $0.1 == true })
+    }
+
+    /// The sheet follows the model's state as it changes, with no store read: a download that fails offers Download
+    /// again, and one that ends offers Tell Speakers Apart.
+    @Test func theSheetFollowsTheSpeakerModelWithoutARead() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await call(rig)
+        await settle(rig)
+        let model = SpeakerModelBox()
+        let page = await page(rig, id) { model.state }
+        #expect(page.state?.speakers.content == .needsModel(downloading: true))
+        for (next, content) in [
+            (MeetingEchoState.notDownloaded, MeetingSpeakersSheetState.Content.needsModel(downloading: false)),
+            (.downloading, .needsModel(downloading: true)), (.downloaded, .tellApart),
+        ] {
+            let changed = ObservationFlag()
+            withObservationTracking {
+                _ = page.state
+            } onChange: {
+                changed.fire()
+            }
+            model.state = next
+            #expect(changed.fired)
+            #expect(page.state?.speakers.content == content)
+        }
     }
 
     private func rowsOf(_ state: MeetingViewState) -> [MeetingRow] {
@@ -271,4 +300,9 @@ private final class HangingFinish: MeetingSpeech, @unchecked Sendable {
         }
         waiting?.resume()
     }
+}
+
+/// The speaker model's readiness as the resource coordinator publishes it: observable.
+@MainActor @Observable private final class SpeakerModelBox {
+    var state = MeetingEchoState.downloading
 }

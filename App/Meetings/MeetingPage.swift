@@ -87,7 +87,13 @@ extension LocalStore: MeetingPageStore {}
         self.context = context
     }
 
-    var state: MeetingViewState? { input.map(MeetingViewState.make) }
+    /// The speaker model's state is read here rather than kept from the last store read, so the Speakers sheet leaves
+    /// "Downloading" when the download ends or fails: the readiness it reads is observable, and the view follows it.
+    var state: MeetingViewState? {
+        guard var input else { return nil }
+        input.speakerModel = context.speakerModel()
+        return MeetingViewState.make(input)
+    }
     var playback: MeetingPlaybackController? { context.playback }
 
     /// The Summary tab; nil until the final transcript is written.
