@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Styled source mode and Reading view
-A note SHALL offer Live Preview and Source as editing views of one Markdown text, and a read-only Reading view. Source SHALL keep syntax visible and dimmed and style text by its role. In Source and Live Preview, links SHALL be in ink with an underline (dotted when unresolved), never in an accent or gold color. Once Live Preview qualifies, a note SHALL open in the view set by Settings › Notes "Open notes in" (default Live Preview); before that, in Source. ⇧⌘E SHALL switch between Reading and the note's last editing view, keeping the top block. No switch SHALL change the note's text or taint or add an Undo entry; pending text SHALL be committed at a switch as "Saving versions" requires, so a note without edits gets no new version.
+A note SHALL offer Source as an editing view and a read-only Reading view of one Markdown text and, once Live Preview qualifies, Live Preview as a second editing view of the same text. Source SHALL keep syntax visible and dimmed and style text by its role. In Source and Live Preview, links SHALL be in ink with an underline (dotted when unresolved), never in an accent or gold color. Once Live Preview qualifies, a note SHALL open in the view set by Settings › Notes "Open notes in" (default Live Preview); before that, in Source. ⇧⌘E SHALL switch between Reading and the note's last editing view, keeping the top block. No switch SHALL change the note's text or taint or add an Undo entry; pending text SHALL be committed at a switch as "Saving versions" requires, so a note without edits gets no new version.
 
 #### Scenario: Switch modes
 - **WHEN** the owner presses ⇧⌘E while reading the third heading of a note
@@ -69,7 +69,7 @@ The editor SHALL offer slash commands at a line start or after whitespace listin
 - **THEN** the line reads `- Plans`, nothing else in the note changes, and one Undo restores `## Plans`
 
 ### Requirement: Find, outline and task boxes
-The editor SHALL offer the system find and replace bar from Edit › Find (Find… ⌘F, Find and Replace… ⌥⌘F, Find Next ⌘G, Find Previous ⇧⌘G, and Use Selection for Find without a chord, because ⌘E is Correct Dictation), an outline of headings, and task boxes that toggle as an undoable edit of one character on a click in Source, Live Preview and Reading, and on Space in Live Preview when the selection is exactly the box. In Live Preview, Find SHALL act on the stored text: a match in an inline element SHALL reveal it, a match inside a block marker or a unit's syntax SHALL select that whole marker or unit, a match in a table cell SHALL open the cell editor with the match selected, and a match in a folded callout SHALL unfold it on screen.
+The editor SHALL offer the system find and replace bar from Edit › Find (Find… ⌘F, Find and Replace… ⌥⌘F, Find Next ⌘G, Find Previous ⇧⌘G, and Use Selection for Find without a chord, because ⌘E is Correct Dictation), an outline of headings, and task boxes that toggle as an undoable edit of one character on a click in Source, Live Preview and Reading, and on Space in Live Preview when the selection is exactly the box. In Live Preview, Find SHALL act on the stored text: a match in an emphasis, code span or tag SHALL reveal it, a match in a link's hidden target SHALL select the whole link, a match inside a block marker or a unit's syntax SHALL select that whole marker or unit, a match in a table cell SHALL open the cell editor with the match selected, and a match in a folded callout SHALL unfold it on screen.
 
 #### Scenario: Find in a note
 - **WHEN** the owner presses ⌘F with the caret in a note
@@ -130,13 +130,20 @@ The editor SHALL insert every component from one catalog: body text, Heading 1 t
 - **THEN** a new line `- [ ] ` follows that paragraph with the caret after it, and the paragraph is unchanged
 
 ### Requirement: Block plus button placement
-The block "+" SHALL be one button in a leading gutter left of the margin rule's column, beside the block under the pointer while the pointer is over the note's text and otherwise beside the caret's block. It SHALL hide on a keystroke until the pointer moves, SHALL never cover the "Text you didn't write in Halo" rule, and SHALL add no character to the note. The note's text SHALL stay aligned with its title in every view.
+The block "+" SHALL be one button in a leading gutter left of the margin rule's column. It SHALL never cover the "Text you didn't write in Halo" rule and SHALL add no character to the note. The note's text SHALL stay aligned with its title in every view.
 
 #### Scenario: Plus beside pasted text
 - **GIVEN** the caret is in a pasted paragraph that shows the margin rule
 - **WHEN** the pointer rests over that paragraph
 - **THEN** the "+" shows beside it and the rule stays fully visible
 
+### Requirement: Block plus follows the pointer
+The block "+" SHALL sit beside the block at the pointer's height (gutter included) while the pointer is over the text view, keep its block while the pointer is over the button, and otherwise sit beside the caret's block. It SHALL hide on a keystroke until the pointer moves and SHALL be out of the accessibility tree while hidden. An inline item chosen from it SHALL go at the caret when the button is beside the caret's block, and otherwise on a new line after its block.
+
+#### Scenario: Reaching the plus
+- **GIVEN** the pointer is over the paragraph "Plans for Jon" and the caret is in another block
+- **WHEN** the owner moves the pointer left onto the "+"
+- **THEN** the "+" stays beside "Plans for Jon"
 ### Requirement: Components write Obsidian-compatible Halo Markdown
 Each component SHALL write the Halo Markdown form Obsidian reads: `#` headings, `- `, `1. ` and `- [ ] ` items, `> ` quotes, `> [!type]` callouts, fences with the language as info string, GFM tables with outer pipes, `---` dividers, `[text](url)`, `[[Title]]` or `[[Title|text]]`, `![[name]]` and daily note links for dates. A block component SHALL sit on its own line, with blank lines where a neighbor would change its parse, and SHALL parse back as itself.
 
@@ -152,6 +159,12 @@ Each component SHALL write the Halo Markdown form Obsidian reads: `#` headings, 
 - **WHEN** the owner chooses Table and picks 4 columns by 3 rows in the size grid
 - **THEN** the note gains a GFM table with a header row, a delimiter row and three body rows of four cells, which parses as one table
 
+### Requirement: Blocks inserted at the end of a note
+A code block, table, quote or callout inserted at the end of a note SHALL be followed by a blank line and an empty last line, so text typed after it starts a paragraph.
+
+#### Scenario: Callout at the end of a note
+- **WHEN** the owner inserts a callout with the caret on the note's last line
+- **THEN** the callout is followed by a blank line and an empty last line, and text typed on that line is a paragraph outside the callout
 ### Requirement: Choosers ask only what a component needs
 A component that needs a choice SHALL ask for it in a small chooser: a size grid for tables, a type menu for callouts (Note, Tip, Warning, Danger, Quote), a language list with Other… for code blocks, the link editor for links and note links, the file panel for images and PDFs, and the shared date picker for dates. Choosers SHALL take key, commit on Return, close on Escape or ⌘W, and return focus to the note at its caret. Cancelling a chooser SHALL insert nothing and register no Undo.
 
@@ -175,6 +188,13 @@ The editor SHALL insert and edit links and note links through a link editor with
 - **WHEN** the owner presses ⌘K, changes Target to `https://example.com/b` and presses Done
 - **THEN** only the URL changed, and no network request was made
 
+### Requirement: Date links
+For a link to a daily note, the link editor SHALL offer the shared date picker, so the date can be chosen again, and a new date SHALL rewrite only the link's target as one Undo.
+
+#### Scenario: Change a date link
+- **GIVEN** a link to the daily note of 18 December 2026 that Date… inserted
+- **WHEN** the owner presses ⌘K with the caret in it, picks 19 December in the date picker and presses Done
+- **THEN** only the link's target changed, to the daily note of 19 December 2026
 ### Requirement: Link editor escaping
 The link editor SHALL escape what the owner types so the result parses back as one link: brackets and backslashes in the text, a URL with spaces or unbalanced parentheses in the `<...>` form, and a note link whose title or text cannot be a wikilink as a `halo:` link. Open on a web URL SHALL say it opens the browser.
 
@@ -183,7 +203,7 @@ The link editor SHALL escape what the owner types so the result parses back as o
 - **THEN** the note reads `[plan \[draft\]](url)` and it parses as one link with the text "plan [draft]"
 
 ### Requirement: Block kinds without Markdown
-The Format menu and a Turn Into submenu of the context menu SHALL change the selected blocks between body text, Heading 1 to 3, bulleted list, numbered list, checklist, quote, callout and code block, rewriting only line markers and fences as one Undo and keeping the content bytes. Quote and callout over several paragraphs SHALL stay one block.
+The Format menu and a Turn Into submenu of the context menu SHALL change the selected blocks between body text, Heading 1 to 3, bulleted list, numbered list, checklist, quote, callout and code block as one Undo, keeping the content's characters. Quote and callout over several paragraphs SHALL stay one block. A heading made from a paragraph of several lines SHALL join its lines with spaces.
 
 #### Scenario: Quote to body text
 - **WHEN** three quoted lines are selected and the owner chooses Turn Into › Body Text
@@ -193,30 +213,57 @@ The Format menu and a Turn Into submenu of the context menu SHALL change the sel
 - **WHEN** three paragraphs separated by blank lines are selected and the owner chooses Turn Into › Callout
 - **THEN** the result parses as one callout holding three paragraphs
 
+### Requirement: Block changes keep their parse
+Every change of a line's marker (Turn Into, Format, Backspace, Return on an empty item or quote line) SHALL rewrite only line markers, fences and the blank lines that stop a neighbor from absorbing the edited lines or being changed by them, so the result parses as the intended blocks.
+
+#### Scenario: Middle item to body text
+- **WHEN** the caret is in `- b` of the list `- a`, `- b`, `- c` and the owner chooses Turn Into › Body Text
+- **THEN** the text reads `- a`, a blank line, `b`, a blank line and `- c`, and it parses as a list, a paragraph and a list
+
+#### Scenario: Heading under a paragraph to body text
+- **WHEN** the caret is in `## Plans` directly under the line `Intro` and the owner chooses Turn Into › Body Text
+- **THEN** the text reads `Intro`, a blank line and `Plans`, which parse as two paragraphs
 ### Requirement: Lists without markers
-In a list item, Return SHALL start the next item with the same marker, the next number or an empty checkbox; Return on an empty item SHALL end the list or outdent a nested item; and Tab and Shift-Tab SHALL indent and outdent the item by its parent's content offset, each as one Undo. A numbered list that counted up by one SHALL be renumbered within the same edit. These keys SHALL not act in code blocks, front matter, while marked text is composing, or while the completion popover is open.
+In a list item, Return SHALL start the next item with the same marker, the next number or an empty checkbox; Return on an empty item SHALL outdent a nested item, and otherwise end the list, or split it when the item is in its middle; and Tab and Shift-Tab SHALL indent and outdent the item by its parent's content offset, each as one Undo. These keys SHALL not act in code blocks, front matter, while marked text is composing, or while the completion popover is open.
 
 #### Scenario: Continue and end a list
 - **WHEN** the owner types `- [ ] Call Jon`, presses Return, types "Email Cameron", presses Return twice
-- **THEN** the text reads `- [ ] Call Jon`, `- [ ] Email Cameron` and an empty line with no marker, and each Return is one Undo
-
-#### Scenario: Numbers follow
-- **WHEN** the caret is at the end of the first item of `1. a`, `2. b`, `3. c` and the owner presses Return and types "x"
-- **THEN** the list reads `1. a`, `2. x`, `3. b`, `4. c`, nothing outside the list changed, and one Undo for the Return restores the numbers
+- **THEN** the text reads `- [ ] Call Jon`, `- [ ] Email Cameron`, a blank line and an empty line with the caret and no marker, each Return is one Undo, and text typed there is a paragraph after the list
 
 #### Scenario: Not in code
 - **WHEN** the caret is at the end of `- item` inside a fenced code block and the owner presses Return
 - **THEN** a plain line break is inserted and no marker is added
 
+### Requirement: Numbered lists renumber
+When a list key adds, removes, indents or outdents an item of a numbered list that counted up by one, the later items of that list SHALL be renumbered within the same edit. A list split around body text SHALL keep its later numbers.
+
+#### Scenario: Numbers follow
+- **WHEN** the caret is at the end of the first item of `1. a`, `2. b`, `3. c` and the owner presses Return and types "x"
+- **THEN** the list reads `1. a`, `2. x`, `3. b`, `4. c`, nothing outside the list changed, and one Undo for the Return restores the numbers
+
+#### Scenario: Backspace on a middle numbered item
+- **GIVEN** Live Preview shows the list `1. a`, `2. b`, `3. c` with the caret before "b"
+- **WHEN** the owner presses Backspace
+- **THEN** the text reads `1. a`, a blank line, `b`, a blank line and `3. c`, and "b" parses as a paragraph
+### Requirement: Quotes and callouts without markers
+In a quote or callout body line, Return SHALL start a new line with the same `> ` prefix, and Return on an empty body line SHALL end the block with a blank line before the caret's line (splitting the block when the line is in its middle), each as one Undo, in Source and Live Preview.
+
+#### Scenario: Continue and end a quote
+- **WHEN** the caret is at the end of the quote line `> Ship it` and the owner presses Return, types "Friday", then presses Return twice
+- **THEN** the text reads `> Ship it`, `> Friday`, a blank line and an empty line with the caret, and text typed there is a paragraph after the quote
+
 ### Requirement: Backspace at a block's start
-In Live Preview, Backspace at the content start of a list item, checklist item, heading, quote line or callout body line SHALL outdent a nested item one level, and otherwise remove that line's whole marker, as one Undo. In Source it SHALL do so only on an empty list or checklist item, and otherwise delete one character.
+In Live Preview, Backspace at a line's content start SHALL, as one Undo, outdent a nested list or checklist item; turn a top-level item, a heading or a quote's first line into body text; join a later quote or callout body line to the line before; and select a unit just before the caret. In Source it SHALL do so only on an empty list or checklist item, and otherwise delete one character.
 
 #### Scenario: Backspace ends a heading
 - **GIVEN** Live Preview shows `## Plans` as a heading with the caret before "Plans"
 - **WHEN** the owner presses Backspace
 - **THEN** the line reads `Plans` as body text and one Undo restores `## Plans`
 
-
+#### Scenario: Backspace joins a quote line
+- **GIVEN** Live Preview shows the quote `> Ship it` and `> Friday` with the caret before "Friday"
+- **WHEN** the owner presses Backspace
+- **THEN** the text reads `> Ship itFriday` as one quote line and one Undo restores both lines
 ### Requirement: Component shortcuts in the shortcut table
 The editor SHALL bind Body Text ⌃⌥⌘0, Heading 1 to 3 ⌃⌥⌘1 to ⌃⌥⌘3, Bulleted List ⇧⌘7, Numbered List ⇧⌘9, Checklist ⇧⌘L, Quote ⌘', Code Block ⌥⌘C and Table… ⌥⌘T while Notes ship, list them and the in-editor keys (Return, Tab, Shift-Tab, Space, Escape, Backspace) in the shortcut table, and show them in the menus and the Keyboard Shortcuts sheet. No chord SHALL appear twice in the table or collide with a built menu item.
 
@@ -239,34 +286,66 @@ Halo SHALL show Live Preview only after a TextKit 2 spike on the real editor and
 - **THEN** the view control shows Live Preview, Source and Reading, and a note opens in Live Preview by default
 
 ### Requirement: Withheld Live Preview
-When Live Preview does not qualify, it SHALL not appear and notes SHALL open in Source. The table, callout, code, image and link menu commands SHALL still edit the block at the caret in Source, and the in-text grid, heads and image views SHALL not be built until a reviewed design amendment plans them.
+When Live Preview does not qualify, it SHALL not appear and notes SHALL open in Source. The table, callout, code, image and link menu commands SHALL still edit the block at the caret in Source, and the in-text grid, heads and image views SHALL not be built until a reviewed design amendment plans them. When Live Preview qualifies but the spike's table point does not, tables SHALL stay literal in Live Preview and Format › Table SHALL still edit them.
 
 #### Scenario: Spike fails
 - **WHEN** the recorded spike disposition is not "qualify"
 - **THEN** the view control shows Source and Reading only, Settings › Notes has no "Open notes in" row, and Format › Table › Add Row Below with the caret in a table in Source adds one row as one Undo
 
 ### Requirement: Live Preview shows rendered text over the same Markdown
-Live Preview SHALL draw the note's own Markdown with syntax hidden: heading markers, emphasis, strike, highlight and code delimiters, link syntax (showing the text), quote prefixes, list markers as bullets, checkboxes as boxes, dividers as rules. An inline element SHALL show its syntax only while the caret or a selection end touches it, never without focus or during a drag, as a cut, not an animation. Front matter, HTML, footnotes, escapes and malformed syntax SHALL stay literal.
+Live Preview SHALL draw the note's own Markdown with syntax hidden: heading markers, emphasis, strike, highlight and code delimiters, link syntax (showing the text), quote prefixes, list markers as bullets, checkboxes as boxes, dividers as rules. Emphasis, strike, highlight, code spans and tags SHALL show their syntax, as a cut, only while the caret or a selection end touches them. Front matter, HTML, footnotes, escapes and malformed syntax SHALL stay literal.
 
 #### Scenario: Reveal at the caret
 - **GIVEN** a heading `## Budget` and a paragraph with `**due Friday**`
 - **WHEN** the caret is placed in the heading and then moved into the bold text
 - **THEN** the heading draws without `## ` throughout, the bold text shows its `**` only once the caret is in it, and no edit, save or Undo entry is created
 
+#### Scenario: Nothing reveals while dragging
+- **WHEN** the owner drags a selection across a paragraph with `**due Friday**`
+- **THEN** no `**` is drawn until the mouse button is released, and none is drawn while the note's window is not key
+
+### Requirement: Links in Live Preview
+In Live Preview, links and note links SHALL never show their syntax. Their target SHALL change only in the link editor, and typing at a link's first or last character SHALL go outside it.
+
+#### Scenario: Typing after a link
+- **GIVEN** Live Preview shows `[notes](https://example.com/a)` as "notes"
+- **WHEN** the caret is after "notes" and the owner types "!"
+- **THEN** the text reads `[notes](https://example.com/a)!` and the URL was never shown
+
+### Requirement: Tab in body text
+In Live Preview, Tab at the content start of a body paragraph SHALL insert nothing, so a paragraph never turns into an indented code block; Tab after the first character SHALL type a tab.
+
+#### Scenario: Tab at a paragraph's start
+- **GIVEN** Live Preview shows the paragraph "Plans" with the caret before it
+- **WHEN** the owner presses Tab
+- **THEN** the note's text is unchanged
 ### Requirement: Block markers stay drawn
-In Live Preview, heading markers, list and checkbox markers, quote and callout prefixes, callout heads and code fences SHALL stay drawn or hidden while the caret or selection is in their block, and SHALL not be caret positions.
+In Live Preview, heading markers, list and checkbox markers, quote and callout prefixes, callout heads and code fences SHALL stay drawn or hidden while the caret or selection is in their block, and SHALL not be caret positions. A selection end exactly at a line start SHALL be kept, so deleting whole lines takes their markers. Nested list items SHALL draw their depth as an indent.
 
 #### Scenario: Caret skips a marker
 - **GIVEN** Live Preview shows the list item `- Call Jon` as a bullet
 - **WHEN** the caret is before "Call" and the owner presses Left Arrow
 - **THEN** the caret moves to the end of the line before, never between `-` and "Call"
 
+#### Scenario: Select all and delete
+- **GIVEN** a note in Live Preview whose text starts with `# Title`
+- **WHEN** the owner presses ⌘A, then Delete
+- **THEN** the note's text is empty
+
 ### Requirement: Rendered units
-In Live Preview, checkboxes, dividers, tables, callout and code heads, images and file chips SHALL be units: never revealed as Markdown, stepped over as one position by arrow keys, selected as a whole, and deleted as a whole in one Undo. A deletion or selection that would take part of a unit SHALL take all of it.
+In Live Preview, checkboxes, dividers, tables, callout and code heads, collapsed closing fences, images and file chips SHALL be units: never revealed as Markdown, stepped over as one position by arrow keys (Up and Down Arrow enter a table grid instead), selected as a whole, and deleted as a whole in one Undo. A deletion or selection that would take part of a unit SHALL take all of it.
 
 #### Scenario: Delete a divider whole
 - **WHEN** the caret is just after a divider and the owner presses Backspace twice
 - **THEN** the first press selects the divider and the second removes its `---` line as one Undo
+
+### Requirement: Leaving a block at the end of a note
+In Live Preview, when a code block, table or callout ends the note, Down Arrow on its last line, Escape from a table cell and a click below the last block SHALL add a blank line and an empty last line after it as one Undo and place the caret there.
+
+#### Scenario: Out of a code block at the end
+- **GIVEN** a note that ends with a fenced code block shown in Live Preview, with the caret on its last code line
+- **WHEN** the owner presses Down Arrow and types "Done"
+- **THEN** the text ends with the closing fence, a blank line and `Done` as a paragraph, and one Undo of the added line restores the note's end
 
 ### Requirement: Provenance on rendered components
 Text that is not first-party SHALL keep its 2 pt ink-3 margin rule and its "Text from outside Halo" rotor stop in Live Preview, including inside table rows, callout and code heads, images and file chips, whose views SHALL draw the rule beside the rows or units that hold such text.
@@ -277,10 +356,10 @@ Text that is not first-party SHALL keep its 2 pt ink-3 margin rule and its "Text
 - **THEN** the grid draws the margin rule beside that row and the rotor stops on its cells
 
 ### Requirement: Presentation never changes the note
-Drawing, revealing, view switches, folding, selection and scrolling SHALL NOT change the note's characters, taint runs or Undo history, and SHALL write no version when there were no edits. Copy SHALL give Markdown with taint runs as in Source, and Find, completion, outline, dictation, paste and Halo writes SHALL act on the same canonical text and offsets in every editing view.
+Drawing, revealing, view switches, folding, selection and scrolling SHALL NOT change the note's characters, taint runs or Undo history, apart from the one edit that "Leaving a block at the end of a note" describes, and SHALL write no version when there were no edits. Copy SHALL give Markdown with taint runs as in Source, and Find, completion, outline, dictation, paste and Halo writes SHALL act on the same canonical text and offsets in every editing view.
 
 #### Scenario: Open and close without a version
-- **WHEN** a note written before this change is opened in Live Preview, every block is visited with the caret, and the note is closed
+- **WHEN** a note written before this change is opened in Live Preview, every block is visited by clicking in it, and the note is closed
 - **THEN** the stored bytes are identical and no version was written
 
 #### Scenario: Halo write while open
@@ -303,7 +382,7 @@ Format › Table and the context menu SHALL add rows above and below, add column
 - **THEN** only the delimiter row changes, its second cell to `:---:`, as one Undo
 
 ### Requirement: Tables edited as tables
-In Live Preview a GFM table SHALL draw as a grid whose cells are edited in place. The cell editor SHALL hold the cell's own Markdown, showing `\|` as `|`. Tab and Shift-Tab SHALL move between cells, Tab in the last cell and Return in the last row SHALL add a row, and Escape SHALL leave the table. Buttons and a column menu SHALL add and delete rows and columns and set a column's alignment. Tables in quotes or lists and tables over 1,000 cells SHALL stay literal.
+In Live Preview a GFM table SHALL draw as a grid whose cells are edited in place. The cell editor SHALL hold the cell's own Markdown, showing `\|` as `|` and treating it as one caret position. Tab and Shift-Tab SHALL move between cells, Tab in the last cell and Return in the last row SHALL add a row, and Escape SHALL leave the table. Buttons and a column menu SHALL edit rows, columns and alignment. Tables in quotes or lists and tables over 1,000 cells SHALL stay literal.
 
 #### Scenario: Fill a table with the keyboard
 - **WHEN** the owner clicks the first header cell of a two-column table and types "Name", Tab, "Owner", Tab, "Halo", Tab, "Cameron"
@@ -313,6 +392,13 @@ In Live Preview a GFM table SHALL draw as a grid whose cells are edited in place
 - **WHEN** an Ask write or a rename reloads the note while a cell is being typed in
 - **THEN** no typed character is lost and the cell editor shows the cell's current text, or closes when the table is gone
 
+### Requirement: Entering a table
+In Live Preview, Down Arrow on the line above a table and Up Arrow on the line below SHALL enter the cell under the caret, Return with the table selected as a unit SHALL enter its first cell, and a cell's accessibility press SHALL open the cell editor on it. With the table selected as a unit, Format › Table's row and column items SHALL be off.
+
+#### Scenario: Enter an existing table by keyboard
+- **GIVEN** a reopened note whose two-column table follows an empty line, with the caret on that empty line
+- **WHEN** the owner presses Down Arrow, types "Lead" and presses Escape
+- **THEN** the first header cell starts with "Lead", the caret is on the line after the table, and the lines outside the table are unchanged
 ### Requirement: Table edits touch only their rows
 Each table change SHALL write only the lines it touches, keeping other spacing, alignment markers and line endings. Cells SHALL split on every unescaped `|`, as GFM does, also inside a code span. A typed or pasted `|` SHALL be stored as `\|` and a pasted line break SHALL become a space. Each key in a cell SHALL be the smallest replacement of what changed, so the cell's other characters keep their bytes and taint, and SHALL be in the note's text before the next save.
 
@@ -365,11 +451,16 @@ Edit Alt Text… SHALL write an image's alt text (`![alt](path)`, or `![[name|al
 - **THEN** the embed keeps `320` as its last part
 
 ### Requirement: Components are reachable by keyboard and VoiceOver
-Every control drawn in a note and every chooser SHALL be an accessibility element with a name, a value where it has one, and its actions, and every action SHALL also be available from the menu bar, so the keyboard alone reaches all of them. VoiceOver SHALL read table cells by row and header, checkboxes with their state, images by alt text, callout and code heads by type and language, and the size grid's choice as columns by rows.
+Every control drawn in a note and every chooser SHALL be an accessibility element with a name, a value where it has one, and its actions, and every action SHALL also be available from the menu bar, so the keyboard alone reaches all of them. VoiceOver SHALL read table cells by row and header and open a cell's editor with its press action, checkboxes with their state, images by alt text, callout and code heads by type and language, and the size grid's choice as columns by rows.
 
 #### Scenario: Keyboard only
-- **WHEN** the owner adds a table, fills two cells, adds a column, changes a callout's type and sets a code language using only the keyboard
-- **THEN** each succeeds through chords, Tab and the Insert and Format menus
+- **WHEN** the owner adds a table, fills two cells, adds a column, changes a callout's type and sets a code language using only the keyboard, then reopens the note and changes a cell of the existing table
+- **THEN** each succeeds through chords, arrow keys, Tab and the Insert and Format menus
+
+#### Scenario: VoiceOver edits an existing cell
+- **GIVEN** VoiceOver is on and its cursor is on a cell of a table in a reopened note
+- **WHEN** the owner presses VO-Space and types "Jon"
+- **THEN** the cell editor opens on that cell, and "Jon" is in that cell's text in the note
 
 ### Requirement: Live editing never slows dictation
 Live Preview, table editing and component controls SHALL add no work on the dictation path. Background image decoding SHALL wait while `NotesWorkGate` is held, and before the rendered image slice merges a supplementary `make g0` run with a real `notes-live` load SHALL pass the shared gate on at least 200 ABBA pairs; this run SHALL NOT replace a release G0 condition.
