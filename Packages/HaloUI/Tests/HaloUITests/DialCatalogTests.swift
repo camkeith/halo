@@ -104,8 +104,10 @@ import Testing
                         } else {
                             []
                         }
-                    case .recordMeeting: [.toggleMeeting, .recordOffer]
-                    case .pauseMeeting: [.toggleMeetingPause]
+                    case .recordMeeting:
+                        [.startMeeting, .stopMeeting]
+                            + (inputs.record?.offerAppName.map { [.recordOffer(pid: nil, appName: $0)] } ?? [])
+                    case .pauseMeeting: [.pauseMeeting, .resumeMeeting]
                     case .openMeeting: [.openMeeting]
                     case .undoAIEdit, .statusFigure: []
                     }
@@ -183,11 +185,18 @@ import Testing
             #expect(changed[1]?.action(option: true) == .pasteLastAsSpoken)
             #expect(changed[1]?.action(option: false) == .pasteLast)
             #expect(changed[2]?.action(option: true) == .copyLastAsSpoken)
+            // The help tag and the VoiceOver hint name the Option-click, and say where else it lives.
+            #expect(
+                changed[1]?.help
+                    == "Paste into Safari. Option-click pastes your words as spoken. Paste as Spoken is also in More.")
+            #expect(changed[2]?.alternateDescription?.hasPrefix("Option-click copies your words as spoken.") == true)
             let unchanged = DialCatalog.slots(for: Self.rest(Self.last(cleaned: false), historyOn: history))
             #expect(unchanged[1]?.alternate == nil)
             #expect(unchanged[1]?.caption == "Paste into Safari \u{2303}\u{2318}V")
             #expect(unchanged[2]?.alternate == nil)
             #expect(unchanged[1]?.action(option: true) == .pasteLast, "Option-click without a cleanup edit pastes")
+            #expect(unchanged[1]?.help == "Paste into Safari")
+            #expect(unchanged[1]?.alternateDescription == nil)
             #expect(unchanged[3] == nil)
         }
         for inputs in Self.everyLayout {
@@ -203,13 +212,15 @@ import Testing
         #expect(slot?.symbol == "record.circle")
         #expect(slot?.label == "Record meeting")
         #expect(slot?.caption == "Record meeting \u{2325}\u{2318}R")
-        #expect(slot?.action == .toggleMeeting)
+        #expect(slot?.action == .startMeeting, "Record meeting only ever starts one")
         #expect(slot?.primary == false)
 
-        inputs.record = DialInputs.Record(offerAppName: "Zoom")
+        inputs.record = DialInputs.Record(offerAppName: "Zoom", offerPID: 900)
         let offered = DialCatalog.slots(for: inputs)[3]
         #expect(offered?.label == "Record Zoom call")
-        #expect(offered?.action == .recordOffer)
+        #expect(offered?.action == .recordOffer(pid: 900, appName: "Zoom"))
+        #expect(offered?.alternateDescription == nil)
+        #expect(offered?.help == "Record Zoom call")
         #expect(offered?.chord == nil, "the chord starts a plain meeting, not the offered call")
         #expect(DialCatalog.recordOfferTitle(appName: "Zoom") == "Record Zoom call")
 
@@ -231,6 +242,8 @@ import Testing
         #expect(recording[1]?.label == "Stop recording")
         #expect(recording[1]?.symbol == "stop.fill")
         #expect(recording[1]?.chord == "\u{2325}\u{2318}R")
+        #expect(recording[0]?.action == .pauseMeeting)
+        #expect(recording[1]?.action == .stopMeeting, "Stop recording only ever stops")
         #expect(recording[2]?.label == "Open meeting")
         #expect(recording[4]?.primary == false, "Start dictation is not the primary over a meeting")
         #expect(recording.compactMap { $0 }.filter(\.primary).count == 1)
@@ -238,6 +251,9 @@ import Testing
         let paused = DialCatalog.slots(for: Self.meeting(paused: true))
         #expect(paused[0]?.label == "Resume recording")
         #expect(paused[0]?.symbol == "play.fill")
+        #expect(paused[0]?.action == .resumeMeeting)
+        #expect(Self.ids(paused) == Self.ids(recording), "a paused meeting keeps every control")
+        #expect(paused[1]?.action == .stopMeeting)
         #expect(DialCatalog.slots(for: Self.meeting(quickAsk: true))[6]?.id == .quickAsk)
 
         // The shelf has rows and the setting is on, yet the meeting dial never offers Recent.
@@ -250,7 +266,7 @@ import Testing
     @Test func thePinnedMeetingDialFocusesPause() {
         let slots = DialCatalog.slots(for: Self.meeting())
         #expect(PinnedFocus(slots: slots).position == .slot(0))
-        #expect(slots[0]?.action == .toggleMeetingPause)
+        #expect(slots[0]?.action == .pauseMeeting)
     }
 
     @Test func undoAIEditIsNeverASlot() {

@@ -40,11 +40,16 @@ public enum DialAction: Sendable, Equatable {
     case notice(HaloNotice, presentationID: UUID? = nil)
     /// Swap the status figure's notice in place.
     case showNoticeFigure(HaloNotice)
-    /// Start a meeting, or stop the open one (`MeetingCoordinator.toggle()`, so a first recording asks consent).
-    case toggleMeeting
-    /// Record the call Halo offers ("Record Zoom call").
-    case recordOffer
-    case toggleMeetingPause
+    /// Record meeting at rest: starts a meeting and never stops one (a first recording asks consent).
+    case startMeeting
+    /// Stop recording: stops the open meeting and never starts one.
+    case stopMeeting
+    /// Record the call Halo offers ("Record Zoom call"), only while that call is still the one offered: `pid` is the
+    /// offered process, nil when the App did not pass one.
+    case recordOffer(pid: Int32?, appName: String)
+    /// Pause and Resume are separate so a second click or Return on Pause never resumes (add-notch-meetings D8).
+    case pauseMeeting
+    case resumeMeeting
     case openMeeting
 }
 
@@ -88,6 +93,21 @@ public struct DialSlot: Sendable, Equatable {
     public var caption: String {
         guard enabled else { return label }
         return [label, chord, alternateHint].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// What Option-click does, in words, for the help tag and the VoiceOver hint; nil without an alternate. VoiceOver
+    /// and keyboard users reach the same command in More.
+    public var alternateDescription: String? {
+        switch alternate {
+        case .pasteLastAsSpoken?: "Option-click pastes your words as spoken. Paste as Spoken is also in More."
+        case .copyLastAsSpoken?: "Option-click copies your words as spoken. Copy as Spoken is also in More."
+        default: nil
+        }
+    }
+
+    /// The help tag: the label, then what Option-click does.
+    public var help: String {
+        alternateDescription.map { "\(label). \($0)" } ?? label
     }
 
     /// What a click runs: the alternate with Option held when the slot has one, otherwise its action.
@@ -186,7 +206,12 @@ public struct DialInputs: Sendable, Equatable {
     public struct Record: Sendable, Equatable {
         /// The call Halo offers to record ("Zoom"); the control then records that call.
         public var offerAppName: String?
-        public init(offerAppName: String? = nil) { self.offerAppName = offerAppName }
+        /// The offered call's process, so the control records that call and no other.
+        public var offerPID: Int32?
+        public init(offerAppName: String? = nil, offerPID: Int32? = nil) {
+            self.offerAppName = offerAppName
+            self.offerPID = offerPID
+        }
     }
 
     /// Quick Ask's chord while it is registered (add-ask D12); nil inputs leave the slot empty.
@@ -315,10 +340,10 @@ public enum DialCatalog {
             let state: MeetingBarState = paused ? .paused(elapsed: 0) : .recording(elapsed: 0, level: 0)
             row[0] = DialSlot(
                 id: .pauseMeeting, symbol: paused ? "play.fill" : "pause.fill", label: state.pauseAccessibilityLabel,
-                primary: true, action: .toggleMeetingPause)
+                primary: true, action: paused ? .resumeMeeting : .pauseMeeting)
             row[1] = DialSlot(
                 id: .recordMeeting, symbol: "stop.fill", label: MeetingBarState.stopAccessibilityLabel,
-                chord: inputs.chords.recordMeeting, action: .toggleMeeting)
+                chord: inputs.chords.recordMeeting, action: .stopMeeting)
             row[2] = DialSlot(id: .openMeeting, symbol: "doc.text", label: "Open meeting", action: .openMeeting)
             // Slot 4 is Mark Moment and slot 6 live captions, in later slices; they stay empty until then.
             var start = start(inputs)
@@ -445,10 +470,11 @@ public enum DialCatalog {
         guard let app = record.offerAppName else {
             return DialSlot(
                 id: .recordMeeting, symbol: "record.circle", label: "Record meeting",
-                chord: inputs.chords.recordMeeting, action: .toggleMeeting)
+                chord: inputs.chords.recordMeeting, action: .startMeeting)
         }
         return DialSlot(
-            id: .recordMeeting, symbol: "record.circle", label: recordOfferTitle(appName: app), action: .recordOffer)
+            id: .recordMeeting, symbol: "record.circle", label: recordOfferTitle(appName: app),
+            action: .recordOffer(pid: record.offerPID, appName: app))
     }
 
     private static func dictations(_ inputs: DialInputs) -> DialSlot {

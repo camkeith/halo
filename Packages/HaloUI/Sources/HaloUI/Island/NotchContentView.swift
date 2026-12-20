@@ -657,8 +657,9 @@ public struct NotchContentView: View {
         .overlay {
             if focused { focusRing(cornerRadius: HaloTokens.Radius.lg + 2).padding(-2) }
         }
-        .help(slot.label)
+        .help(slot.help)
         .accessibilityLabel(slot.label)
+        .accessibilityHint(slot.alternateDescription ?? "")
     }
 
     private func focusRing(cornerRadius: CGFloat) -> some View {

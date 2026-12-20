@@ -14,11 +14,14 @@ public struct MeetingPresence: Sendable, Equatable {
     public var elapsedSeconds: Int
     /// A call Halo offers to record (the app's name), nil without one.
     public var offerAppName: String?
+    /// The offered call's process, so Record Zoom call records that call and no other (add-notch-meetings D9).
+    public var offerPID: Int32?
 
-    public init(phase: Phase? = nil, elapsedSeconds: Int = 0, offerAppName: String? = nil) {
+    public init(phase: Phase? = nil, elapsedSeconds: Int = 0, offerAppName: String? = nil, offerPID: Int32? = nil) {
         self.phase = phase
         self.elapsedSeconds = elapsedSeconds
         self.offerAppName = offerAppName
+        self.offerPID = offerPID
     }
 
     public var isOpen: Bool { phase != nil }
@@ -55,15 +58,17 @@ public struct MeetingPresence: Sendable, Equatable {
     /// True when `self` needs a redraw that `old` did not, for a notch that draws no timer: the phase, the offer or
     /// the whole minute changed (D4). A shape that shows the timer redraws on every second instead.
     public func changesUntimedForm(from old: MeetingPresence) -> Bool {
-        phase != old.phase || offerAppName != old.offerAppName || wholeMinutes != old.wholeMinutes
+        phase != old.phase || offerAppName != old.offerAppName || offerPID != old.offerPID
+            || wholeMinutes != old.wholeMinutes
     }
 }
 
 /// Holds Halo's surface while a meeting is open (add-notch-meetings D7). "Show Halo in: Automatic" follows the
 /// pointer's display, and the live link chooses the surface again at every state boundary; a meeting would then jump
 /// between the notch and the bar for an hour. While a meeting is open the surface may be chosen again only when the
-/// meeting starts, pauses, resumes or stops, a dictation starts or ends, "Show Halo in" changes, or the notch becomes
-/// available or unavailable. With no meeting open every call allows a choice, as before. Pure.
+/// meeting starts, pauses, resumes or stops, a dictation ends, "Show Halo in" changes, or the notch becomes available
+/// or unavailable. A dictation keeps the surface it started on (the live link does not choose while one captures),
+/// so the boundary takes effect when it ends. With no meeting open every call allows a choice, as before. Pure.
 public struct MeetingSurfaceHold: Sendable, Equatable {
     private var phase: MeetingPresence.Phase?
     private var preference: HaloSurfacePreference?
@@ -73,7 +78,7 @@ public struct MeetingSurfaceHold: Sendable, Equatable {
 
     /// Whether the surface may be chosen again now. `available` is whether the notched built-in display can show
     /// Halo (lid open, not mirroring); `dictationBoundary` is true when a dictation started or ended since the last
-    /// call. Every call records the facts it was given, so the next call compares with them.
+    /// call; the live link calls only while no dictation captures, so in practice it marks an end. Every call records the facts it was given, so the next call compares with them.
     public mutating func mayChoose(
         phase: MeetingPresence.Phase?, preference: HaloSurfacePreference, available: Bool, dictationBoundary: Bool
     ) -> Bool {
