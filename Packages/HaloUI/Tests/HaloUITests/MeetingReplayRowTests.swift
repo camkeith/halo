@@ -177,7 +177,7 @@ extension MeetingReplayReaderTests {
         #expect(try await Self.settle(host) { (Self.row(host, 0)?.frame.height ?? 0) > 60 })
     }
 
-    /// Remember… with memory on, first, for the whole line.
+    /// Remember Line… with memory on, first, for the whole line even when some words are selected.
     @Test(arguments: [false, true]) func theWordsMenuOnThePageHasRedact(_ remembers: Bool) {
         let segments = Self.lines(1)
         var remembered: [String] = []
@@ -187,7 +187,7 @@ extension MeetingReplayReaderTests {
             MeetingView(state: Self.state(segments), actions: actions, replay: Self.reader(segments)))
         defer { window.close() }
         let items = Self.row(host, 0)?.extraItems() ?? []
-        #expect(items.map(\.title) == (remembers ? ["Remember…"] : []) + [MeetingViewState.redact])
+        #expect(items.map(\.title) == (remembers ? [MeetingViewState.rememberLine] : []) + [MeetingViewState.redact])
         if remembers, let first = items.first, let action = first.action {
             NSApp.sendAction(action, to: first.target, from: first)
             #expect(remembered == [segments[0].id])

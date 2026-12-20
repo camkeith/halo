@@ -328,9 +328,10 @@ public struct MeetingView: View {
                             row: row, collapsed: collapsed, cited: citedSegments.contains(row.id),
                             replay: replay?.isAvailable == true ? replay : nil,
                             menuItems: {
-                                // The whole line, as in the menu beside the words.
+                                // The whole line, as in the menu beside the words, so not "Remember…" as over a
+                                // dictation's selected words.
                                 (actions.remember.map { remember in
-                                    [MenuAction.item("Remember…") { remember(row.id, row.text) }]
+                                    [MenuAction.item(S.rememberLine) { remember(row.id, row.text) }]
                                 } ?? [])
                                     + [
                                         MenuAction.item(S.redact, isEnabled: state.redactEnabled) {
@@ -723,6 +724,7 @@ private struct PageKeys: View {
                 guard press.modifiers.isDisjoint(with: [.command, .option, .control]),
                     let scroll = anchor.enclosingScrollView
                 else { return .ignored }
+                replay?.keyScrolls()
                 move(scroll, press.key)
                 return .handled
             }

@@ -74,8 +74,14 @@ import Observation
     @ObservationIgnored private var pageSize = [CGFloat]()
     @ObservationIgnored private var pageObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var scrollObservers: [any NSObjectProtocol] = []
-    /// Set for a moment after the page got another width or height: what moves then is its content, not the person.
+    /// Set after the page got another width or height: what moves then is its content, not the person. It lasts
+    /// 100 ms and then until a layout pass in which the page held still, so a stall that holds a layout back past the
+    /// 100 ms does not end it before that layout moves the page.
     @ObservationIgnored private var layout: Task<Void, Never>?
+    /// The page moved since the last layout pass began.
+    @ObservationIgnored private var movedInPass = false
+    /// A key that scrolls was pressed in this turn.
+    @ObservationIgnored private var keyMove = false
     /// Where the reader's own scroll is going.
     @ObservationIgnored private var goal: CGFloat?
     /// The page goes to a line that had no view yet, and has not arrived.
@@ -219,6 +225,13 @@ import Observation
         guard isPlaying, isFollowing, showsTranscript else { return }
         isFollowing = false
         stopScroll()
+    }
+
+    /// The person pressed a key that scrolls the page. The move it makes is theirs, also while a jump or a layout is
+    /// under way; a key that cannot move the page leaves following as it is.
+    func keyScrolls() {
+        keyMove = true
+        Task { [weak self] in self?.keyMove = false }
     }
 
     /// The page scrolls itself to a citation that may also play: that is not the person, and following waits for it.
@@ -472,7 +485,28 @@ import Observation
         layout?.cancel()
         layout = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
+            // At most 20 passes: something that moves the page on every pass, such as the reader's own scroll, still
+            // ends it.
+            for _ in 0..<Self.layoutPasses {
+                guard !Task.isCancelled, let reader = self else { return }
+                reader.movedInPass = false
+                await Self.layoutPass()
+                if !reader.movedInPass { break }
+            }
             if !Task.isCancelled { self?.layout = nil }
+        }
+    }
+
+    static let layoutPasses = 20
+
+    /// Returns after the main run loop's next layout and display, which run as it is about to wait.
+    private static func layoutPass() async {
+        await withCheckedContinuation { continuation in
+            // After every other observer of that moment, the layout and Core Animation's commit among them.
+            let observer = CFRunLoopObserverCreateWithHandler(
+                nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max
+            ) { _, _ in continuation.resume() }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         }
     }
 
@@ -483,7 +517,12 @@ import Observation
         let last = pageY
         guard abs(y - last) >= 1 else { return }
         pageY = y
+        movedInPass = true
         pageResized()
+        if keyMove {
+            keyMove = false
+            return userScrolled()
+        }
         guard layout == nil, now() - heldAt >= Self.targetInterval else { return }
         // A jump ends when its line is in view, however late a busy Mac makes it.
         if isJumping { return }

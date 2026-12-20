@@ -314,6 +314,8 @@ public struct MeetingViewState: Equatable, Sendable {
         + "meeting. This can't be undone. Files you exported are not changed."
     public static let redactButton = "Redact"
     public static let playFromHere = "Play from Here"
+    /// In the menu over a line's words, where some of them may be selected: it takes the whole line.
+    public static let rememberLine = "Remember Line\u{2026}"
     /// "Play from 12:04".
     static func playFrom(_ time: String) -> String { "Play from \(time)" }
     public static let nothingSaid = "Nothing said yet."
