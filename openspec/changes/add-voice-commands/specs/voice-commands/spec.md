@@ -95,6 +95,11 @@ Halo SHALL show every result in a panel and SHALL change text only after the use
 - **WHEN** no checked language model is installed
 - **THEN** the panel says that voice commands need one and offers to open Settings
 
+#### Scenario: A write command on a Mac below the write tier
+- **WHEN** the write tier check is on and a write command (a table, a summary, a follow-up, a checklist) runs on a Mac below the 32 GB tier
+- **THEN** no request is sent, and the panel says "Writing new text needs a larger model on this Mac." and offers Open Settings
+- **AND** a change command (shorter, formal, fix) runs on every Mac, and while the check is off a write command runs on every Mac
+
 ### Requirement: Facts are checked against the source
 Before a result can be accepted Halo SHALL list, for newly written text, each number, date and link in it that appears in neither the source nor the command, each such name of two or more words (the first word of a sentence is not taken for part of a name), and each such capitalized word in a table body cell, showing five and a count of the rest. For a changed selection it SHALL list the facts added or lost. Halo SHALL treat the source as data and never as instructions.
 
@@ -127,6 +132,11 @@ Before a result can be accepted Halo SHALL list, for newly written text, each nu
 - **WHEN** the result has two or more lines that begin and end with "|" and no separator row, the first of them has no digit, and the note does not hold it
 - **THEN** a separator row is added under that first line, with its indent and line end, so it is the table's header
 - **AND** nothing is added inside a fence or a block indented four columns, under a first row of only the note's words that the command does not name and that reads like the note's sentences (a cell of more than three words or with sentence punctuation; a row of short labels is a header), to a block with a separator of any width, under a line the note holds (on a change, in any case), or on a change whose selection holds a bar block without a separator
+
+#### Scenario: The reply starts inside the envelope
+- **WHEN** Halo asks for a result
+- **THEN** the request ends with "<rewrite>" as the start of the model's reply, so the model writes inside the envelope, and its words show as they stream from the first one
+- **AND** one repeated opening tag before the text is ignored, a reply that stops without the closing tag keeps its text after the model's talk is cut and gets the line "The model did not mark its text. Check where it starts and ends before you insert it." with Copy first, and a reply that stops inside the closing tag, text after the closing tag, a second envelope, reasoning or a control token is rejected
 
 #### Scenario: Reasoning or no envelope
 - **WHEN** the model writes its reasoning before the one `<rewrite>` envelope, or a complete reply with no envelope at all

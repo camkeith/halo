@@ -131,7 +131,10 @@ Useful alone: "make a table from this note", and rewriting a selection in a note
   - Verify: the gate passes.
 - [ ] 1.24 After the D16 rerun at fe6999d13: settle the write prompt's rule 5 against rules 4 and 8 and add the change prompt's "unless the command asks" exception to signing (round 6 P1, P2, N4a, N4b), add the checklist line, and escape lookalike tags ("＜/source＞", "﹤/source﹥") in the prompt body (round 1 NB6). Then rerun D16.
   - Verify: `CommandPromptTests` pin the new text; the rerun meets the bar on both models and a person reads the 48 results.
-  - Status: the prompt change, the never-infer line and the escapes are in (build notes 60 and 61) and `CommandPromptTests` pin them. Still open: the final D16 run on both models at this head and the person's reading.
+  - Status: the prompt change, the never-infer line and the escapes are in (build notes 60 and 61) and `CommandPromptTests` pin them. The final D16 at eb76fe063 met the bar on Qwen4 (24 of 24) and missed on Qwen3.5-4B (18 of 24, 21 by the reader). After it the reply starts inside the envelope and rule 4 keeps the note's facts (build note 62). Still open: the rerun below and the person's reading.
+
+- [ ] 1.25 quiet-mac reruns D16 on Qwen3.5-4B, Qwen4 and Qwen3.5-9B (for information) and a held-out set of 12 write cases the builder never sees. If Qwen3.5-4B misses 23 of 24 or 10 of 12, set `CommandJob.writesNeedLargeTier` to true, so write commands run from the 32 GB tier up and change commands on every Mac (build note 62), and say so in the release notes, README.md and docs/features.md.
+  - Verify: the D16 reports and the held-out result are linked here; `CommandGuardFindingsTests.writesWaitForTheThirtyTwoGigabyteTierOnlyWhenTheCheckIsOn` and `CommandRunnerTests.aWriteWaitsForALargerModelWhereWritesAreOff` hold both tiers; the fixture `command-panel-write-needs-larger-model` is reviewed.
 
 ## 2. Slice 2: selected text in any app (size L; needs slice 1)
 
