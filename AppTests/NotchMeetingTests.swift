@@ -17,8 +17,23 @@
 
         private static let recording = MeetingPresence(phase: .recording, elapsedSeconds: 0)
 
+        /// Takes the notices, as `AppNotificationToasts` does in the app. Without a presenter the center falls back
+        /// to the retired notch notice card, so Hide for an Hour's farewell (C1) and the presenting return (C2) would
+        /// draw over the meeting here and never in Halo.
+        @MainActor final class Toasts: NoticeToastSink {
+            private(set) var shown: [NoticeQueue.Shown] = []
+            func setNotice(_ notice: NoticeQueue.Shown?, center: NoticeCenter) {
+                if let notice { shown.append(notice) }
+            }
+        }
+
+        /// One presenter for every rig: the center holds it weakly.
+        private static let toasts = Toasts()
+
         private static func rig(_ clock: Clock, gaps: MenuBarGaps? = nil) -> NotchRig {
-            NotchRig(gaps: gaps, clock: { clock.now })
+            let rig = NotchRig(gaps: gaps, clock: { clock.now })
+            rig.notices.toast = toasts
+            return rig
         }
 
         /// The 10 s full form ran out: the renderer's clock reaches the deadline and its task fires.
@@ -170,6 +185,7 @@
             let clock = Clock()
             let rig = Self.rig(clock)
             rig.update { $0.hide = .hiddenForOneHour }
+            #expect(Self.toasts.shown.last?.notice.title == "Halo is hidden for 1 hour.", "the farewell is a toast")
             rig.host.setMeeting(Self.recording)
             #expect(rig.host.committed == .meetingSettled, "a hidden Halo shows no full form")
             #expect(!rig.canvas.sensorActive)
@@ -367,6 +383,7 @@
                     performed.actions.append(action)
                     return true
                 })
+            rig.notices.toast = toasts
             rig.update { $0.meetingsAvailable = true }
             return rig
         }
@@ -635,7 +652,11 @@
             #expect(afterStart >= 2, "a start is a boundary: the surface is chosen")
 
             await rig.tick(10)
-            try #require(await eventually { link.host.meeting.elapsedSeconds >= 10 })
+            // The recorder takes whole seconds half a second behind host time, so ten ticks read 9 s; the renderer
+            // must show exactly what the coordinator reads.
+            let seconds = rig.coordinator.elapsedMilliseconds / 1_000
+            try #require(seconds >= 9)
+            try #require(await eventually { link.host.meeting.elapsedSeconds == seconds })
             #expect(link.pushCount == afterStart, "ten ticks reach the renderer without running push()")
 
             await rig.coordinator.pause()
