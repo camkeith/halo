@@ -432,6 +432,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let controlOptionFootnote =
         "For keyboards without Fn. Off while VoiceOver runs, because VoiceOver uses these keys."
     public static let keySpaceTitle = "Fn + Space locks hands-free"
+    public static let commandsRowID = "commands"
     public static let commandsTitle = "Voice commands"
     public static let commandsNeedModelLine = "Needs a language model."
     public static let openModelsTitle = "Open Models"

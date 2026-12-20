@@ -140,6 +140,7 @@ public struct DictationSettingsView: View {
                 Text(S.commandsTitle)
                 Text(state.commandsFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
             }
+            .id(S.commandsRowID)
             if state.commands, state.commandsNeedModel {
                 SettingsActionLine(
                     text: S.commandsNeedModelLine, title: S.openModelsTitle, action: actions.openModels)
