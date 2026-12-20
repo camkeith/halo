@@ -187,10 +187,13 @@ import Testing
             let (open, close) = (String(repeating: "[", count: depth - 1), String(repeating: "]", count: depth - 1))
             return LLMTool(name: "t", description: "", parameters: #"{"a":"# + open + close + "}")
         }
-        // The tool around the schema is two levels of its own.
-        _ = try tool(depth: OrderedJSON.maximumDepth - 2).templateValue()
+        func call(depth: Int) -> [LLMToolCall] { [LLMToolCall(name: "t", arguments: tool(depth: depth).parameters)] }
+        // The levels that Halo writes around either do not count.
+        _ = try tool(depth: OrderedJSON.maximumDepth).templateValue()
+        _ = try call(depth: OrderedJSON.maximumDepth).templateValue()
         for depth in [OrderedJSON.maximumDepth + 1, 100_000] {
             #expect(throws: LLMServiceError.malformedSpec) { try tool(depth: depth).templateValue() }
+            #expect(throws: LLMServiceError.malformedSpec) { try call(depth: depth).templateValue() }
         }
     }
 

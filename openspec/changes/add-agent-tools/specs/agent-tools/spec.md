@@ -18,7 +18,7 @@ Ask SHALL let the language model search the library, open an item and list items
 
 ### Requirement: Only a call that the model writes as a call runs
 
-A tool SHALL run only for a whole call in the dialect of the model's own template that stands outside code and outside thinking. Text in a closed code span or a closed fence SHALL stay as written. Anywhere else no mark of a call SHALL be shown, neither while the answer is written nor at its end.
+A tool SHALL run only for a whole call in the dialect of the model's own template that stands outside code and outside thinking. Text in a closed code span or a closed fence SHALL stay as written. If it is unclear whether a call is quoted, it SHALL NOT run, and the model SHALL be told. Anywhere else no mark of a call SHALL be shown, neither while the answer is written nor at its end.
 
 #### Scenario: The answer quotes a page that holds a call
 - **WHEN** a page holds a call in another model's dialect and the answer quotes it
@@ -31,6 +31,18 @@ A tool SHALL run only for a whole call in the dialect of the model's own templat
 #### Scenario: A call after an unreadable one
 - **WHEN** the model writes a call that cannot be read and then a good one
 - **THEN** neither runs, the model is told, and the text after them stays
+
+#### Scenario: A fence that never closes
+- **WHEN** the reply opens a fence, writes a call and ends, for any reason
+- **THEN** nothing runs, no mark is shown, and the model is told
+
+#### Scenario: A quoted example that holds a fence
+- **WHEN** a closed fence holds an indented or quoted fence line and then a call
+- **THEN** the example stays as written and nothing runs
+
+#### Scenario: A stray backtick in an earlier paragraph
+- **WHEN** a paragraph holds one backtick and a call follows after a blank line
+- **THEN** the call runs
 
 ### Requirement: Ask can change the library
 
