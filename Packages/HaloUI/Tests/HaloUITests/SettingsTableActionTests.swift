@@ -7,8 +7,8 @@ import Testing
 @MainActor @Suite(.serialized) struct SettingsTableActionTests {
     @Test func dictionaryHeadersAndSuggestionsHaveNoEditAction() async throws {
         let state = DictionarySettingsViewState(
-            rows: [.init(id: "word", word: "Siobhan", learned: .init(date: .now, path: nil))],
-            suggestions: [.init(id: "pair", wrong: "Nev", right: "Niamh")], filter: .learned)
+            rows: [.init(id: "word", word: "Szaphir", learned: .init(date: .now, path: nil))],
+            suggestions: [.init(id: "pair", wrong: "Cubectl", right: "kubectl")], filter: .learned)
         let window = host(DictionarySettingsView(state: state, actions: .init()))
         defer { window.close() }
         let table = try #require(descendants(of: window.contentView).compactMap { $0 as? NSTableView }.first)
@@ -24,7 +24,7 @@ import Testing
         func editingWord() -> Bool {
             window.contentView?.layoutSubtreeIfNeeded()
             return descendants(of: window.contentView).compactMap { $0 as? NSTextField }
-                .contains { $0.isEditable && $0.stringValue == "Siobhan" }
+                .contains { $0.isEditable && $0.stringValue == "Szaphir" }
         }
         let deadline = ContinuousClock.now + waitLimit(.seconds(2))
         while !editingWord(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
@@ -32,7 +32,7 @@ import Testing
     }
 
     @Test func unsavedDictionaryDraftDisablesOtherRowActions() throws {
-        let state = DictionarySettingsViewState(rows: [.init(id: "word", word: "Siobhan")])
+        let state = DictionarySettingsViewState(rows: [.init(id: "word", word: "Szaphir")])
         let window = host(
             DictionarySettingsView(state: state, actions: .init(), opening: .newRow(word: "Unsent", aliases: "")))
         defer { window.close() }

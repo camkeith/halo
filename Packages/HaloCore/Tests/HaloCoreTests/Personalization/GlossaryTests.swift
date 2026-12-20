@@ -10,12 +10,12 @@ import Testing
     }
 
     @Test func aliasLookupByFold() {
-        let siobhan = GlossaryEntry(
-            canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shi von", source: .manual)])
-        let glossary = Glossary(entries: [siobhan])
-        let matches = glossary.aliasMatches(forFold: "shivon")
+        let szaphir = GlossaryEntry(
+            canonical: "Szaphir", aliases: [GlossaryAlias(text: "Sa feer", source: .manual)])
+        let glossary = Glossary(entries: [szaphir])
+        let matches = glossary.aliasMatches(forFold: "safeer")
         #expect(matches.count == 1)
-        #expect(matches.first?.entry.canonical == "Siobhan")
+        #expect(matches.first?.entry.canonical == "Szaphir")
         #expect(matches.first?.alias.source == .manual)
     }
 
@@ -52,8 +52,8 @@ import Testing
         let glossary = Glossary(
             entries: [GlossaryEntry(canonical: "pgvector", starred: true)],
             tombstones: [TombstonePair(spanFold: "a", termFold: "b")])
-        let session = glossary.adding(screenNames: ["Oluwaseun", "PG Vector", "oluwaseun", "Siobhan Gallagher"])
-        #expect(session.entries.map(\.canonical) == ["pgvector", "Oluwaseun", "Siobhan Gallagher"])
+        let session = glossary.adding(screenNames: ["Oluwaseun", "PG Vector", "oluwaseun", "Cameron Gallagher"])
+        #expect(session.entries.map(\.canonical) == ["pgvector", "Oluwaseun", "Cameron Gallagher"])
         #expect(session.entries.map(\.source) == [.dictionary, .screen, .screen])
         #expect(session.entries.first?.starred == true)
         #expect(session.isTombstoned(spanFold: "a", termFold: "b"))
@@ -68,16 +68,16 @@ import Testing
 
 @Suite struct CommonWordsTests {
     @Test func unknownWordsAreCommon() {
-        let words = CommonWords(notCommon: ["siobhan"])
-        #expect(!words.isCommon("Siobhan"))
-        #expect(!words.isCommon("SIOBHAN"))
+        let words = CommonWords(notCommon: ["szaphir"])
+        #expect(!words.isCommon("Szaphir"))
+        #expect(!words.isCommon("SZAPHIR"))
         #expect(words.isCommon("table"))
         #expect(words.isCommon("Zyxwvut"))
     }
 
     @Test func merging() {
-        let merged = CommonWords(notCommon: ["siobhan"]).merging(CommonWords(notCommon: ["Eoin"]))
-        #expect(!merged.isCommon("siobhan"))
+        let merged = CommonWords(notCommon: ["szaphir"]).merging(CommonWords(notCommon: ["Eoin"]))
+        #expect(!merged.isCommon("szaphir"))
         #expect(!merged.isCommon("eoin"))
         #expect(merged.isCommon("the"))
     }

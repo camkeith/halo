@@ -101,9 +101,9 @@ struct DictationCleanupTests {
     @Test func aDroppedTermFallsBackToTheRules() async {
         let fake = FakeCleaner(.text("Send the build to Mark."))
         let cleaned = await DictationCleanup.run(
-            text: "send the build to Siobhan no wait send the build to Mark", language: .en, bundleID: Self.notes,
+            text: "send the build to Cameron no wait send the build to Mark", language: .en, bundleID: Self.notes,
             context: nil, settings: settings, cleaner: fake.cleaner, lowPower: false, clock: clock,
-            glossary: Glossary(entries: [GlossaryEntry(canonical: "Siobhan")]))
+            glossary: Glossary(entries: [GlossaryEntry(canonical: "Cameron")]))
         #expect(cleaned.trip == .glossaryLock)
         #expect(cleaned.route == .rules)
         #expect(cleaned.text == cleaned.ruleText)

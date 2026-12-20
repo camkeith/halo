@@ -4,18 +4,18 @@ import Testing
 
 @Suite struct BoostVocabularyTests {
     private let glossary = Glossary(entries: [
-        GlossaryEntry(canonical: "Siobhan"), GlossaryEntry(canonical: "pgvector"),
+        GlossaryEntry(canonical: "Szaphir"), GlossaryEntry(canonical: "pgvector"),
     ])
 
     @Test func englishOnly() {
         #expect(BoostVocabulary.make(glossary: glossary, language: .de).isEmpty)
         #expect(BoostVocabulary.make(glossary: glossary, language: .ja).isEmpty)
-        #expect(BoostVocabulary.make(glossary: glossary, language: .en).map(\.text) == ["Siobhan", "pgvector"])
+        #expect(BoostVocabulary.make(glossary: glossary, language: .en).map(\.text) == ["Szaphir", "pgvector"])
     }
 
     @Test func emptyOrScreenOnlyGlossarySendsNothing() {
         #expect(BoostVocabulary.make(glossary: .empty, language: .en).isEmpty)
-        let screen = Glossary.empty.adding(screenNames: ["Oluwaseun", "Siobhan Gallagher"])
+        let screen = Glossary.empty.adding(screenNames: ["Oluwaseun", "Cameron Gallagher"])
         #expect(BoostVocabulary.make(glossary: screen, language: .en).isEmpty)
     }
 
@@ -36,11 +36,11 @@ import Testing
     }
 
     @Test func aliasesAreCappedAndFolded() {
-        let aliases = (0..<12).map { GlossaryAlias(text: "Shivón\($0)", source: .learned, learnedVia: .field) }
-        let entry = GlossaryEntry(canonical: "Siobhan", aliases: aliases + [GlossaryAlias(text: "x", source: .manual)])
+        let aliases = (0..<12).map { GlossaryAlias(text: "Safeér\($0)", source: .learned, learnedVia: .field) }
+        let entry = GlossaryEntry(canonical: "Szaphir", aliases: aliases + [GlossaryAlias(text: "x", source: .manual)])
         let terms = BoostVocabulary.make(glossary: Glossary(entries: [entry]), language: .en)
         #expect(terms.first?.aliases.count == BoostVocabulary.maximumAliases)
-        #expect(terms.first?.aliases.first == "Shivon0")
+        #expect(terms.first?.aliases.first == "Safeer0")
     }
 
     @Test func shortAccentedAndNonLatinTerms() {

@@ -67,6 +67,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var readSpeech: @MainActor () async -> SpeechServiceStatus?
         /// Parakeet Ultra's download or verification runs (observable through `ResourceCoordinator`).
         var ultraDownloading: @MainActor () -> Bool
+        /// The meter opens the microphone, so it waits for the Terms as dictation does.
+        var termsAccepted: @MainActor () -> Bool
         var makeCapture: @MainActor () -> any MicrophoneCapturing
         var loginItem: LoginItem
         var recorder: @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
@@ -620,7 +622,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func updateMeter() {
         let wanted =
             isKey && tabs?.selection.label == Self.meterPane && sources.report().microphone == .granted
-            && !sources.dictationRunning()
+            && !sources.dictationRunning() && sources.termsAccepted()
         guard wanted else {
             stopMeter()
             return

@@ -87,14 +87,14 @@ import Testing
         try await withStore { store in
             let log = [
                 StoredReplacement(
-                    original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+                    original: "Safeer", replacement: "Szaphir", occurrence: 0, kind: .alias, source: .dictionary)
             ]
-            var fields = timed("Hello Siobhan", speech: 1800, words: 2)
-            fields.cleanedText = "Hello, Siobhan."
+            var fields = timed("Hello Szaphir", speech: 1800, words: 2)
+            fields.cleanedText = "Hello, Szaphir."
             fields.replacements = log
             let id = try await finished(store, fields)
             let before = try await timing(store, id)
-            try await store.setCorrectedText(id: id, text: "Hello Siobhan Murphy")
+            try await store.setCorrectedText(id: id, text: "Hello Cameron Murphy")
             #expect(try await timing(store, id) == before)
             try await store.setAIEditUndone(id: id, true)
             #expect(try await timing(store, id) == before)

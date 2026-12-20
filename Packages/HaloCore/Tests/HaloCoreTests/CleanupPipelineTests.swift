@@ -126,7 +126,7 @@ import Testing
     // MARK: Glossary (add-personalization D7)
 
     private static let glossary = Glossary(entries: [
-        GlossaryEntry(canonical: "pgvector"), GlossaryEntry(canonical: "Siobhan"),
+        GlossaryEntry(canonical: "pgvector"), GlossaryEntry(canonical: "Cameron"),
     ])
 
     private func run(_ transcript: String, glossary: Glossary, route: CleanupRoute = .model, model: FakeModel) async
@@ -149,14 +149,14 @@ import Testing
     @Test func aDroppedTermTripsTheGlossaryLock() async {
         let model = FakeModel(CleanupModelReply(text: "Send the build to Mark.", failure: nil, modelMilliseconds: 80))
         let outcome = await run(
-            "send the build to Siobhan no wait send the build to Mark", glossary: Self.glossary, model: model)
+            "send the build to Cameron no wait send the build to Mark", glossary: Self.glossary, model: model)
         #expect(outcome.route == .rules)
         #expect(outcome.reason == .guardTripped)
         #expect(outcome.trip == .glossaryLock)
-        #expect(outcome.text.contains("Siobhan"))
+        #expect(outcome.text.contains("Cameron"))
         // Without a glossary the same output passes the guard.
         let plain = await run(
-            "send the build to Siobhan no wait send the build to Mark", glossary: .empty, model: model)
+            "send the build to Cameron no wait send the build to Mark", glossary: .empty, model: model)
         #expect(plain.route == .model)
     }
 

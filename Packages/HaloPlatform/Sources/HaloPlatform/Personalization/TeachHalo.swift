@@ -23,7 +23,7 @@ public enum TeachOutcome: Sendable, Equatable {
     public static let maximumLength = 60
     public static let maximumWords = 3
     /// The lowest Jaro-Winkler similarity of the Metaphone keys for an alias whose spelling is far from the term's
-    /// ("Shivon" for "Siobhan", whose fuzzy score is 0.29); the first letters must also agree.
+    /// ("Safeer" for "Szaphir", whose fuzzy score is 0.43); the first letters must also agree.
     public static let phoneticMinimum = 0.7
 
     /// The shortcut or the status menu item. `readable` is true when the frontmost app is trusted for Halo and

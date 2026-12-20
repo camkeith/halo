@@ -17,7 +17,7 @@ import Testing
         // Spec scenarios.
         Case(before: "We should ", text: "The launch moved.", expected: "the launch moved."),
         Case(before: "", after: " is the right call", text: "Shipping Friday.", expected: "Shipping Friday"),
-        Case(before: "Ask ", text: "Siobhan about it.", expected: "Siobhan about it."),
+        Case(before: "Ask ", text: "Cameron about it.", expected: "Cameron about it."),
         // Leading space and sentence starts.
         Case(before: "", text: "the launch moved.", expected: "The launch moved."),
         Case(before: "We should", text: "The launch moved.", expected: " the launch moved."),
@@ -43,7 +43,7 @@ import Testing
         Case(before: "", after: "(maybe)", text: "Soon.", expected: "Soon "),
         // Quotes, colons, semicolons, commas and dashes.
         Case(before: "Done. \"", text: "the plan works.", expected: "The plan works."),
-        Case(before: "He said \"", text: "Siobhan wins.", expected: "Siobhan wins."),
+        Case(before: "He said \"", text: "Cameron wins.", expected: "Cameron wins."),
         Case(before: "Note: ", text: "The build passed.", expected: "the build passed."),
         Case(before: "It works; ", text: "The tests pass.", expected: "the tests pass."),
         Case(before: "Yes, ", text: "We can.", expected: "we can."),

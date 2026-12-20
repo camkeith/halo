@@ -280,10 +280,10 @@ import Testing
         let (fixture, store) = try await seededStore()
         defer { fixture.remove() }
         let dictation = try await store.insertDictation(
-            rawText: "call shivon", cleanedText: nil, bundleID: nil, createdAt: december(1))
-        try await store.setCorrectedText(id: dictation, text: "Call Siobhan.")
-        #expect(ids(try await search(store, "siobhan")) == [dictation])
-        #expect(ids(try await search(store, "content:siobhan")) == [dictation])
+            rawText: "call safeer", cleanedText: nil, bundleID: nil, createdAt: december(1))
+        try await store.setCorrectedText(id: dictation, text: "Call Szaphir.")
+        #expect(ids(try await search(store, "szaphir")) == [dictation])
+        #expect(ids(try await search(store, "content:szaphir")) == [dictation])
     }
 
     @Test func excerptMarksTheMatch() async throws {

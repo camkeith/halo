@@ -59,6 +59,8 @@ The confirmation offers Move to Trash (default, not destructive-styled, because 
 
 ### D10. Dictionary and snippet bulk deletes stay journaled (deferred)
 
+Superseded: migration `v9-dictionary-snippet-trash` (issue 169) built it. Clear Learned Words, Delete All Words and removing several snippets now go to Trash for 30 days. Removing words (`removeWords`) or one snippet still deletes at once, with Undo (`Packages/HaloData/CLAUDE.md`).
+
 The owner rule lists "dictionary and snippet entries in bulk". They are already one change set each with Edit › Undo, and the removed rows stay in the journal's JSON. A Trash row for a change-set-backed delete needs its own purge rule for those payloads (which today have no expiry, Privacy Policy "Dictionary and snippets"), which is a separate privacy decision. Lead default: keep them as they are in this change and file the Trash row as a follow-up. Rationale: no data is lost today (Undo is available), and a half-built purge rule would be worse than none.
 
 ### D11. Learned words
