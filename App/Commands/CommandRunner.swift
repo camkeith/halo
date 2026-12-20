@@ -55,6 +55,8 @@ import Observation
     /// Whose events count. An earlier run's late ones find another number and are dropped.
     @ObservationIgnored private var run = 0
     @ObservationIgnored private var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes)
+    /// The result goes to another app: Markdown marks become plain text before it is shown (`CommandPlainText`).
+    @ObservationIgnored private var plainText = false
 
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -72,9 +74,11 @@ import Observation
         }
     }
 
-    func run(_ job: CommandJob) {
+    /// `plainText`: the result goes to another app, so the panel shows and accepts it as plain text.
+    func run(_ job: CommandJob, plainText: Bool = false) {
         cancel()
         self.job = job
+        self.plainText = plainText
         if let refusal = CommandJob.refusal(for: job, contextTokens: dependencies.contextTokens) {
             switch refusal {
             case .sourceTooLong: fail(.tooMuchText)
@@ -92,7 +96,8 @@ import Observation
     /// Ends the writing and keeps what is there.
     func stop() {
         guard case .running = state, let job else { return }
-        let shown = CommandBlocks.shown(CommandPrompt.restore(envelope.preview ?? ""))
+        var shown = CommandBlocks.shown(CommandPrompt.restore(envelope.preview ?? ""))
+        if plainText { shown = CommandPlainText.make(shown, source: job.source) }
         end()
         HaloLog.app.notice("command done outcome=stopped")
         guard !shown.isEmpty else {
@@ -152,7 +157,7 @@ import Observation
                 CommandPrompt.request(for: job),
                 onPhase: { [weak self] in self?.show($0, run: run) },
                 onText: { [weak self] in self?.show($0, run: run) })
-            let outcome = await Self.check(job, reply)
+            let outcome = await Self.check(job, reply, plainText: plainText)
             guard self.run == run else { return }
             finish(outcome)
         } catch {
@@ -167,13 +172,16 @@ import Observation
     }
 
     /// Checks and compares off the main actor: a long note has many names to look up.
-    private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult) async -> Checked {
+    private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult, plainText: Bool) async -> Checked {
         await Task.detached(priority: .userInitiated) {
             switch CommandGuard.check(job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes) {
-            case .rejected: .unusable
-            case .unchanged: .unchanged
-            case .review(let text, let warnings):
-                .review(
+            case .rejected: return .unusable
+            case .unchanged: return .unchanged
+            case .review(var text, let warnings):
+                if plainText { text = CommandPlainText.make(text, source: job.source) }
+                // A change that only took Markdown marks away changes nothing in the other app.
+                if plainText, text == job.source { return .unchanged }
+                return .review(
                     Result(
                         text: text, blocks: CommandBlocks.split(text, finished: true),
                         difference: job.kind == .change

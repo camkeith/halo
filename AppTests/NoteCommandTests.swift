@@ -304,11 +304,11 @@ import Testing
         // The first command reaches the service before the second: a run cancelled earlier never asks, and the second
         // would take the step that hangs.
         #expect(await eventually { rig.controller.state.content == .working(.reading, .blocks([.text("First")])) })
-        let target = rig.controller.target
+        let target = try #require(rig.controller.target?.note)
         rig.isPanelKey = true
         rig.notes.window.makeFirstResponder(nil)
         await rig.give("make this shorter")
-        #expect(rig.controller.target === target && rig.controller.instruction == "make this shorter")
+        #expect(rig.controller.target?.note === target && rig.controller.instruction == "make this shorter")
         #expect(service(rig, holds: body) && service(rig, holds: "make this shorter"))
         await rig.accept()
         #expect(session.view.string == "Second.")

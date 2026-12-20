@@ -68,6 +68,15 @@
                     return window(state)
                 }
             ),
+            ("command-panel-app-diff", { window(app(appDiff)) }),
+            (
+                "command-panel-selection-changed",
+                {
+                    var state = app(appDiff)
+                    state.refusal = .selectionChanged
+                    return window(state)
+                }
+            ),
             ("command-panel-failed", { window(write(.message(.unusable))) }),
             ("command-panel-no-model", { window(write(.message(.noModel))) }),
             ("command-panel-too-long", { window(change("Make this shorter", .message(.tooMuchText))) }),
@@ -101,6 +110,21 @@
         ) -> CommandPanelState {
             CommandPanelState(
                 instruction: instruction, kind: .change, content: content, warnings: warnings, startedAt: started)
+        }
+
+        /// Text selected in Mail (slice 2): a change, with the checks naming "your text".
+        private static let appDiff = CommandPanelState.Content.result(
+            .difference([
+                .init(kind: .removed, text: "hey jon can u "),
+                .init(kind: .inserted, text: "Hi Jon, could you "),
+                .init(kind: .unchanged, text: "send me the floor plan by "),
+                .init(kind: .removed, text: "friday thx"),
+                .init(kind: .inserted, text: "Friday? Thanks!"),
+            ]))
+
+        private static func app(_ content: CommandPanelState.Content) -> CommandPanelState {
+            CommandPanelState(
+                instruction: "Make this friendlier", kind: .change, content: content, startedAt: started, inNote: false)
         }
 
         private static func window(_ state: CommandPanelState) -> NSWindow {

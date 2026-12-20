@@ -68,13 +68,25 @@ public struct CommandPanelState: Equatable {
     /// Why an accepted result was not applied. The result stays.
     public enum Refusal: Equatable, Sendable {
         case textChanged, noteUnavailable
+        /// Another app (slice 2): the field, the app or the selection is not what the command read.
+        case selectionChanged
+        /// Another app: the paste did not happen, so nothing changed there.
+        case notPasted
+        /// Another app: a dictation is being written into it now.
+        case dictating
 
         public var text: String {
             switch self {
             case .textChanged: "The text changed. Copy the result or try again."
             case .noteUnavailable: "Halo can't change the note now. Copy the result or go back to the note."
+            case .selectionChanged: "The selection changed. Copy the result instead."
+            case .notPasted: "Halo couldn't paste the result. Try again or copy it."
+            case .dictating: "Halo is still writing a dictation. Press Return again in a moment."
             }
         }
+
+        /// Replace could only fail again, so only Copy is left.
+        var leavesCopyOnly: Bool { self == .textChanged || self == .selectionChanged }
     }
 
     public enum Button: Equatable, Sendable {
@@ -93,11 +105,13 @@ public struct CommandPanelState: Equatable {
     public var copied: Bool
     /// The command's words are a text field now, not a line to click.
     public var isEditing: Bool
+    /// The source is in a note, not text selected in another app. The checks name it.
+    public var inNote: Bool
 
     public init(
         instruction: String, kind: CommandJob.Kind, content: Content, warnings: [CommandGuard.Warning] = [],
         refusal: Refusal? = nil, startedAt: Date? = nil, isBusy: Bool = false, copied: Bool = false,
-        isEditing: Bool = false
+        isEditing: Bool = false, inNote: Bool = true
     ) {
         self.instruction = instruction
         self.kind = kind
@@ -108,11 +122,12 @@ public struct CommandPanelState: Equatable {
         self.isBusy = isBusy
         self.copied = copied
         self.isEditing = isEditing
+        self.inNote = inNote
     }
 
     /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied.
     public var buttons: [Button] {
-        refusal == .textChanged ? shownButtons.filter { $0 != .accept } : shownButtons
+        refusal?.leavesCopyOnly == true ? shownButtons.filter { $0 != .accept } : shownButtons
     }
 
     private var shownButtons: [Button] {
@@ -142,7 +157,7 @@ public struct CommandPanelState: Equatable {
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
 
     /// Return copies a result that can no longer be accepted because its text changed.
-    public var returnCopies: Bool { refusal == .textChanged && buttons.first == .copy }
+    public var returnCopies: Bool { refusal?.leavesCopyOnly == true && buttons.first == .copy }
 
     /// The button drawn filled: Return's, or the one way on.
     public func isPrimary(_ button: Button) -> Bool {
@@ -158,7 +173,7 @@ public struct CommandPanelState: Equatable {
             if case .working(phase, _)? = previous?.content { return nil }
             return phase.text
         case .result:
-            return (["Command result ready"] + Self.lines(warnings)).joined(separator: ". ")
+            return (["Command result ready"] + Self.lines(warnings, inNote: inNote)).joined(separator: ". ")
         case .stopped:
             if case .stopped? = previous?.content { return nil }
             return "Stopped"
@@ -170,15 +185,18 @@ public struct CommandPanelState: Equatable {
 
     static let listed = 5
 
-    public static func lines(_ warnings: [CommandGuard.Warning]) -> [String] { warnings.map(line) }
+    /// What to check, one line each. `inNote` false says "your text": the source was selected in another app.
+    public static func lines(_ warnings: [CommandGuard.Warning], inNote: Bool = true) -> [String] {
+        warnings.map { line($0, source: inNote ? "your note" : "your text") }
+    }
 
-    private static func line(_ warning: CommandGuard.Warning) -> String {
+    private static func line(_ warning: CommandGuard.Warning, source: String) -> String {
         switch warning {
         case .factsChanged(let values): "Check these changed facts: \(list(values))"
         case .notInSource(let values) where values.count == 1:
-            "Check \(values[0]): Halo added it, and it isn't in your note."
+            "Check \(values[0]): Halo added it, and it isn't in \(source)."
         case .notInSource(let values):
-            "Check \(list(values, and: true)): Halo added them, and they aren't in your note."
+            "Check \(list(values, and: true)): Halo added them, and they aren't in \(source)."
         case .repeatsSource: "This repeats your note. To change text, select it first."
         case .languageChanged: "The language changed."
         case .longer: "This is much longer than your text."

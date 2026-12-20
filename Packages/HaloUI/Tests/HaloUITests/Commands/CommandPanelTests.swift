@@ -66,6 +66,26 @@ import Testing
         #expect(stopped.buttons == [.copy, .retry, .discard] && stopped.returnCopies)
     }
 
+    @Test func inAnotherAppTheChecksSayYourTextAndAMovedSelectionLeavesCopy() {
+        #expect(
+            CommandPanelState.lines([.notInSource(["$1,540"]), .notInSource(["Friday", "Jon Smith"])], inNote: false)
+                == [
+                    "Check $1,540: Halo added it, and it isn't in your text.",
+                    "Check Friday and Jon Smith: Halo added them, and they aren't in your text.",
+                ])
+        var app = CommandPanelState(
+            instruction: "Make this friendlier", kind: .change, content: .result(text),
+            warnings: [.notInSource(["$1,540"])], inNote: false)
+        #expect(app.announcement(after: nil)?.contains("isn't in your text") == true)
+        app.refusal = .selectionChanged
+        #expect(app.buttons == [.copy, .retry, .discard] && app.returnCopies && app.isPrimary(.copy))
+        #expect(app.refusal?.text == "The selection changed. Copy the result instead.")
+        for kept in [CommandPanelState.Refusal.notPasted, .dictating] {
+            app.refusal = kept
+            #expect(app.buttons.first == .accept && app.canAccept && !app.returnCopies)
+        }
+    }
+
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
         let empty = CommandPanelState.Body.blocks([])
         let loading = state(.working(.loading, empty))
