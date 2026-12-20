@@ -112,7 +112,7 @@ import Synchronization
         guard isWanted() else { return .dropped }
         // One writer at a time: a dictation or Paste Last being written, its restore included, goes first. The field
         // is read again once the turn comes, so the check and the write see the same clipboard and field.
-        await access.queue.enter()
+        await access.queue.enter(.replace)
         defer { access.queue.leave() }
         guard isWanted() else { return .dropped }
         guard let fresh = await access.recheck(proof, access.frontmost()) else {

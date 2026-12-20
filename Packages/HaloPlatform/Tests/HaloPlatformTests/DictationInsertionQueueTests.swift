@@ -28,7 +28,7 @@ struct DictationInsertionQueueTests {
 
     /// Holds the queue as a voice command's write does, until the test lets go.
     private func holdTheQueue() {
-        #expect(queue.tryEnter())
+        #expect(queue.tryEnter(.dictation))
     }
 
     @Test func withNothingAheadTheQueueIsTakenAtOnceAndNothingWaits() async {
@@ -64,7 +64,7 @@ struct DictationInsertionQueueTests {
         await dictate()
         #expect(await eventually { queue.queued == 1 })
         queue.leave()
-        #expect(!queue.tryEnter())
+        #expect(!queue.tryEnter(.dictation))
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
         // A second job queued behind the dictation goes once the dictation is done, restore included.
         #expect(await eventually { !queue.isBusy })
@@ -78,7 +78,7 @@ struct DictationInsertionQueueTests {
         #expect(await eventually { queue.queued == 1 })
         var seen: String?
         let later = Task { @MainActor in
-            await queue.enter()
+            await queue.enter(.replace)
             seen = rig.world.snapshot.value.value
             queue.leave()
         }
@@ -165,7 +165,7 @@ struct DictationInsertionQueueTests {
         #expect(await eventually { queue.isBusy && rig.world.snapshot.chordAt != nil })
         var clipAtTurn: Clip?
         let command = Task { @MainActor in
-            await queue.enter()
+            await queue.enter(.replace)
             clipAtTurn = rig.world.snapshot.clip
             queue.leave()
         }

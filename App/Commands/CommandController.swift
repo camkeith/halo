@@ -430,7 +430,7 @@ import SwiftUI
             if let location = original.location {
                 // A job on the insertion queue: after a dictation or Paste Last being written and its restore, and
                 // the field is read once the turn comes (round 2).
-                await apps.queue.enter()
+                await apps.queue.enter(.undo)
                 if self?.generation == generation,
                     let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
                     self?.generation == generation

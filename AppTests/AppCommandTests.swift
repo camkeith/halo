@@ -468,7 +468,7 @@ import Testing
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
-        #expect(rig.queue.tryEnter())
+        #expect(rig.queue.tryEnter(.dictation))
         let recheckedBefore = rig.ax.calls.count
         rig.controller.accept()
         for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
@@ -486,7 +486,7 @@ import Testing
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
-        #expect(rig.queue.tryEnter())
+        #expect(rig.queue.tryEnter(.dictation))
         rig.controller.accept()
         for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
         rig.ax.edit { $0.value = "Dictated. " + $0.value }
@@ -764,7 +764,7 @@ extension AppCommandTests {
         await rig.give("make this friendlier")
         await rig.accept()
         #expect(rig.originals.current == 1)
-        #expect(rig.queue.tryEnter())
+        #expect(rig.queue.tryEnter(.dictation))
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         rig.ax.edit { $0.selection = 0..<6 }
@@ -790,7 +790,7 @@ extension AppCommandTests {
         rig.controller.observe(workspace: workspace, application: NotificationCenter(), distributed: distributed)
         await rig.give("make this friendlier")
         await rig.accept()
-        #expect(rig.queue.tryEnter())
+        #expect(rig.queue.tryEnter(.dictation))
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         await Task.yield()
@@ -814,7 +814,7 @@ extension AppCommandTests {
         rig.front = Self.notes
         rig.controller.accept()
         for _ in 0..<3 { await Task.yield() }
-        #expect(rig.queue.tryEnter())
+        #expect(rig.queue.tryEnter(.dictation))
         rig.front = Self.mail
         for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
         #expect(rig.inserts.isEmpty && rig.queue.queued == 1)
@@ -852,7 +852,7 @@ extension AppCommandTests {
         rig.holdInserts = true
         rig.controller.accept()
         for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
-        #expect(rig.queue.isBusy && !rig.queue.tryEnter())
+        #expect(rig.queue.isBusy && !rig.queue.tryEnter(.dictation))
         for continuation in rig.held { continuation.resume() }
         rig.held = []
         await rig.controller.settle()
@@ -875,7 +875,7 @@ extension AppCommandTests {
         defer { rig.close() }
         await rig.give("make this friendlier")
         await rig.accept()
-        #expect(rig.queue.tryEnter())
+        #expect(rig.queue.tryEnter(.dictation))
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }

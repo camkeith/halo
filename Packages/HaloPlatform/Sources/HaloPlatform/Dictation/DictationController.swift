@@ -759,7 +759,7 @@ public struct InputEnvironment: Sendable, Equatable {
             if inserter.insertInProcess(text) != nil { return }
             // One job on the insertion queue: after a voice command's write and its restore, never during them
             // (add-voice-commands round 2). The target is read once its turn comes.
-            await inserter.queue.enter()
+            await inserter.queue.enter(.pasteLast)
             defer { inserter.queue.leave() }
             guard permit.open.withLock({ $0 }) else { return }
             let target = await InsertionTarget.capture(
@@ -1392,7 +1392,7 @@ public struct InputEnvironment: Sendable, Equatable {
                     var waited = false
                     if now != nil {
                         queued = true
-                        if !inserter.queue.tryEnter() {
+                        if !inserter.queue.tryEnter(.dictation) {
                             waited = true
                             await waitForTurn()
                         }
@@ -1587,7 +1587,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// and milliseconds only.
     private func waitForTurn() async {
         let started = clock.now
-        await inserter.queue.enter()
+        await inserter.queue.enter(.dictation)
         let waited = clock.now - started
         let milliseconds = waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000
         HaloLog.app.notice("dictation insert waited reason=queue ms=\(milliseconds, privacy: .public)")

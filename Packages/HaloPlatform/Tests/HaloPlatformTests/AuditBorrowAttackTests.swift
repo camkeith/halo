@@ -162,7 +162,7 @@ struct AuditBorrowAttackTests {
         let queue = InsertionQueue()
 
         let undo = Task {
-            await queue.enter()
+            await queue.enter(.undo)
             defer { queue.leave() }
             return await undoWriter.insert(Self.original, into: fakeTarget(.web), returnsClipboard: true)
         }
@@ -175,7 +175,7 @@ struct AuditBorrowAttackTests {
 
         // Paste Last now: it waits for its turn.
         let paste = Task {
-            await queue.enter()
+            await queue.enter(.pasteLast)
             defer { queue.leave() }
             let clipAtStart = clipboard.clip
             let result = await pasteWriter.insert(Self.transcript, into: fakeTarget(.web))
@@ -243,20 +243,20 @@ struct AuditBorrowAttackTests {
         queue.leave()
         queue.leave()
         #expect(!queue.isBusy)
-        #expect(queue.tryEnter())
-        #expect(!queue.tryEnter())
+        #expect(queue.tryEnter(.dictation))
+        #expect(!queue.tryEnter(.dictation))
         queue.leave()
         #expect(!queue.isBusy)
         // Two waiters go one at a time, in order.
-        #expect(queue.tryEnter())
+        #expect(queue.tryEnter(.dictation))
         var order: [String] = []
         let a = Task { @MainActor in
-            await queue.enter()
+            await queue.enter(.dictation)
             order.append("a")
         }
         for _ in 0..<200 where queue.queued < 1 { await Task.yield() }
         let b = Task { @MainActor in
-            await queue.enter()
+            await queue.enter(.dictation)
             order.append("b")
         }
         for _ in 0..<200 where queue.queued < 2 { await Task.yield() }
