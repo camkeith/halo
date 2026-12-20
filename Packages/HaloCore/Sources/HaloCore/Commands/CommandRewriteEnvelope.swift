@@ -17,6 +17,24 @@ public struct CommandRewriteEnvelope {
 
     public init(maximumBytes: Int) { self.maximumBytes = maximumBytes }
 
+    /// Whether the text has an envelope; a reply without one is taken whole and pointed out (`.unmarked`).
+    var isMarked: Bool { closed }
+
+    /// The text outside `<think>` blocks, or nil while one is still open.
+    private static func outsideReasoning(_ text: String) -> String? {
+        let visible = InvisibleText.visible(text)
+        var outside = ""
+        var rest = Substring(visible)
+        while let start = rest.range(of: "<think>", options: .caseInsensitive) {
+            outside += rest[..<start.lowerBound]
+            guard let end = rest[start.upperBound...].range(of: "</think>", options: .caseInsensitive) else {
+                return nil
+            }
+            rest = rest[end.upperBound...]
+        }
+        return outside + rest
+    }
+
     /// Partial payload only. This is never an actionable result.
     public var preview: String? {
         let text = InvisibleText.visible(String(decoding: payload, as: UTF8.self))
@@ -53,8 +71,18 @@ public struct CommandRewriteEnvelope {
             } else if !isOpen {
                 leading.append(byte)
                 if leading.count >= Self.opening.count, leading.suffix(Self.opening.count).elementsEqual(Self.opening) {
-                    isOpen = true
-                    leading = []
+                    // An opening quoted in unfinished reasoning opens nothing; a closing tag outside the reasoning
+                    // before the opening one is a broken frame.
+                    let before = Self.outsideReasoning(
+                        String(decoding: leading.dropLast(Self.opening.count), as: UTF8.self))
+                    if let before {
+                        if before.localizedCaseInsensitiveContains("</rewrite") {
+                            fail(.malformedFrame)
+                        } else {
+                            isOpen = true
+                            leading = []
+                        }
+                    }
                 }
             } else {
                 appendPayloadByte(byte)

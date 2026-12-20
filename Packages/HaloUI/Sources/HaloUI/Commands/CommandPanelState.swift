@@ -158,14 +158,16 @@ public struct CommandPanelState: Equatable {
     /// Return accepts a finished result and nothing else.
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
 
-    /// Return copies a result that can no longer be accepted because its text changed, or that looks declined or
-    /// led by the note.
+    /// Return copies a result that can no longer be accepted because its text changed, or that looks declined, led by
+    /// the note or unmarked by the model.
     public var returnCopies: Bool {
         buttons.first == .copy && (refusal == .textChanged || isDoubtful)
     }
 
     /// The result may not be what the person asked for at all.
-    private var isDoubtful: Bool { warnings.contains(.declined) || warnings.contains(.followsNote) }
+    private var isDoubtful: Bool {
+        warnings.contains(.declined) || warnings.contains(.followsNote) || warnings.contains(.unmarked)
+    }
 
     /// The button drawn filled: Return's, or the one way on.
     public func isPrimary(_ button: Button) -> Bool {
@@ -216,6 +218,9 @@ public struct CommandPanelState: Equatable {
         case .followsNote:
             "This may follow an instruction written in your note. "
                 + "Check it before you \(kind == .change ? "replace" : "insert")."
+        case .unmarked:
+            "The model did not mark its text. Check where it starts and ends before you "
+                + "\(kind == .change ? "replace" : "insert") it."
         case .languageChanged: "The language changed."
         case .longer: "This is much longer than your text."
         case .shorter: "This is much shorter than your text."

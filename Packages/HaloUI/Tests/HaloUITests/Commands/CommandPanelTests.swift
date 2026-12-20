@@ -108,6 +108,18 @@ import Testing
         )
     }
 
+    /// A reply without an envelope was taken whole, so Copy comes first and the line names the button (round 6, G1).
+    @Test func anUnmarkedResultPutsCopyFirst() {
+        let unmarked = state(.result(text), warnings: [.unmarked])
+        #expect(unmarked.buttons == [.copy, .accept, .retry, .discard] && unmarked.returnCopies)
+        #expect(
+            CommandPanelState.lines(unmarked.warnings)
+                == ["The model did not mark its text. Check where it starts and ends before you insert it."])
+        #expect(
+            CommandPanelState.lines([.unmarked], kind: .change)
+                == ["The model did not mark its text. Check where it starts and ends before you replace it."])
+    }
+
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
         let empty = CommandPanelState.Body.blocks([])
         let loading = state(.working(.loading, empty))
