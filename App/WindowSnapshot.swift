@@ -777,6 +777,7 @@
             ("meeting-replay-ready", { M.replay(.ready) }),
             ("meeting-replay-playing", { M.replay(.playing) }),
             ("meeting-replay-jump", { M.replay(.jump) }),
+            ("meeting-replay-jump-narrow", { M.replay(.jumpNarrow) }),
             ("meeting-replay-narrow", { M.replay(.narrow) }),
             ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),
             ("meeting-rename-call-audio", { M.window(.final, dialog: .renameCallAudio) }),
