@@ -34,6 +34,14 @@ enum MeetingChapterMapping {
         .sorted { $0.time < $1.time }
     }
 
+    /// The meeting's chapters and ticks. Chapters are made with the meeting's length; the player cuts them to the
+    /// audio that is left.
+    static func make(_ record: MeetingSummaryRecord?, durationMilliseconds: Int) -> (
+        chapters: [MeetingChapter], marks: [PlayerMark]
+    ) {
+        (MeetingChapters.fromTopics(points(record), durationMilliseconds: durationMilliseconds), marks(record))
+    }
+
     private static func firstCited(_ line: MeetingSummaryLine) -> Int? {
         line.citations.filter(\.isAvailable).map { max(0, $0.startMs) }.min()
     }

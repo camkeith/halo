@@ -76,6 +76,15 @@ extension LocalStore: MeetingPageStore {}
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// The language picked after the transcript was written, until Redo Final Transcript runs.
     @ObservationIgnored private var redoLanguage: DictationLanguage?
+    /// What the chapters were last made from, and what they were (add-meeting-replay D6). `apply` runs on every
+    /// snapshot, action and tick, so chapters are made again only when these change.
+    @ObservationIgnored private var chapterInputs: ChapterInputs?
+    @ObservationIgnored private var madeChapters: (chapters: [MeetingChapter], marks: [PlayerMark]) = ([], [])
+
+    private struct ChapterInputs: Equatable {
+        var summary: MeetingSummaryRecord?
+        var durationMilliseconds: Int
+    }
 
     init(id: String, context: MeetingPageContext) {
         self.id = id
@@ -144,9 +153,11 @@ extension LocalStore: MeetingPageStore {}
                 for try await record in updates {
                     guard !Task.isCancelled else { return }
                     self?.summaryRecord = record
+                    self?.updateChapters()
                 }
             } catch {
                 self?.summaryRecord = nil
+                self?.updateChapters()
             }
         }
     }
@@ -204,7 +215,20 @@ extension LocalStore: MeetingPageStore {}
                 snapshot?.record, segments: snapshot?.segments ?? [],
                 shown: Set((input?.shownSegments ?? []).map(\.id)), owner: playbackOwner, store: store)
         }
+        // After `present`: every path that clears the player leads to a new `apply`.
+        updateChapters()
         if mounted, needsTicks { startTicks() }
+    }
+
+    /// Gives the player this meeting's chapters and ticks. Nothing is stored, no model runs and nothing is logged.
+    private func updateChapters() {
+        guard mounted, let playback else { return }
+        let inputs = ChapterInputs(summary: summaryRecord, durationMilliseconds: input?.durationMilliseconds ?? 0)
+        if inputs != chapterInputs {
+            chapterInputs = inputs
+            madeChapters = MeetingChapterMapping.make(inputs.summary, durationMilliseconds: inputs.durationMilliseconds)
+        }
+        playback.setChapters(madeChapters.chapters, marks: madeChapters.marks, owner: playbackOwner)
     }
 
     var actions: MeetingViewActions {

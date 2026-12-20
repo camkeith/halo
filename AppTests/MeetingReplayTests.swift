@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import HaloCore
+import HaloPlatform
 import SwiftUI
 import Testing
 
@@ -39,7 +40,7 @@ import Testing
 
         @MainActor init(
             final: [LiveTranscriptSegment], live: [MeetingTrack: [MeetingSegmentDraft]] = [:], speech: Speech? = nil,
-            seconds: Int = 2, language: String = "en"
+            seconds: Int = 2, language: String = "en", summaries: Bool = false
         ) async throws {
             temporary = try await TemporaryStore()
             let store = temporary.store
@@ -73,6 +74,19 @@ import Testing
                 store: store, coordinator: nil, languageSupport: { _ in .live }, echoModel: { .notDownloaded },
                 downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {})
             context.playback = playback
+            if summaries {
+                // The page reads the summary; no model writes one here.
+                let name = "halo-replay-summaries-\(UUID().uuidString)"
+                context.summaries = MeetingSummaries(
+                    summarizer: MeetingSummarizer(
+                        .init(
+                            store: store, service: FakeSummaryService([]), model: { .missing },
+                            isRecording: { false }, settings: MeetingSettings(defaults: UserDefaults(suiteName: name)!))
+                    ),
+                    editor: MeetingSummaryEditor(store: store, undoManager: { nil }),
+                    machine: { .init(model: .missing, memoryBytes: 0, freeBytes: 0) }, openModels: {},
+                    window: { nil })
+            }
             page = MeetingPageModel(id: id, context: context)
             page.start()
             let playback = playback
@@ -595,6 +609,146 @@ import Testing
         playback.setChapters(later, marks: [], owner: owner)
         #expect(await eventually { playback.currentChapter == later[1] })
         #expect(playback.state?.segments.allSatisfy(\.isSpoken) == true)
+    }
+
+    // MARK: Chapters from the summary
+
+    private static func citation(_ startMs: Int, available: Bool = true) -> TranscriptCitation {
+        TranscriptCitation(
+            blockID: "b\(startMs)", track: .me, startMs: startMs, endMs: startMs + 1_000,
+            segmentIDs: available ? ["s\(startMs)"] : [], quote: nil)
+    }
+
+    private static func line(
+        _ kind: MeetingSummaryLineKind, heading: String? = nil, status: ActionItemStatus? = nil,
+        _ citations: [TranscriptCitation]
+    ) -> MeetingSummaryLine {
+        MeetingSummaryLine(
+            id: UUID().uuidString, kind: kind, heading: heading, text: "Words", owner: nil, duePhrase: nil,
+            dueDay: nil, status: status, taint: .firstParty, isTouched: false, isReworded: false,
+            citations: citations)
+    }
+
+    @Test func topicsGivePointsAndThePersonsItemsGiveTicks() {
+        let record = MeetingSummaryRecord(
+            id: "v", meetingID: "m", createdAt: Date(), template: "general", modelID: "model", milliseconds: 1,
+            droppedLines: 0, isStale: false, isTouched: false,
+            lines: [
+                Self.line(.overview, [Self.citation(1_000)]),
+                // The earliest available citation; an unavailable one before it does not count.
+                Self.line(
+                    .topic, heading: "Thermal", [Self.citation(90_000), Self.citation(10_000, available: false)]),
+                Self.line(.topic, heading: "Budget", [Self.citation(200_000, available: false)]),
+                Self.line(.topic, heading: nil, [Self.citation(300_000)]),
+                Self.line(.topic, heading: "Hiring", [Self.citation(400_000), Self.citation(350_000)]),
+                Self.line(.decision, [Self.citation(120_000)]),
+                Self.line(.action, status: .suggested, [Self.citation(130_000)]),
+                Self.line(.action, status: .dismissed, [Self.citation(140_000)]),
+                Self.line(.action, status: .open, [Self.citation(150_000)]),
+                Self.line(.action, status: .waiting, [Self.citation(160_000)]),
+                Self.line(.action, status: .done, [Self.citation(170_000)]),
+                Self.line(.decision, [Self.citation(180_000, available: false)]),
+            ])
+        #expect(
+            MeetingChapterMapping.points(record) == [
+                .init(milliseconds: 90_000, title: "Thermal"), .init(milliseconds: 300_000, title: ""),
+                .init(milliseconds: 350_000, title: "Hiring"),
+            ])
+        #expect(MeetingChapterMapping.marks(record).map(\.time) == [120, 150, 160, 170])
+        #expect(MeetingChapterMapping.marks(record).map(\.kind) == [.decision, .actionItem, .actionItem, .actionItem])
+        let made = MeetingChapterMapping.make(record, durationMilliseconds: 600_000)
+        #expect(made.chapters.map(\.title) == ["Start", "Thermal", "Hiring"])
+        #expect(MeetingChapterMapping.points(nil).isEmpty && MeetingChapterMapping.marks(nil).isEmpty)
+    }
+
+    /// A 90 s call with three lines, at 0, 30 and 60 s, whose page reads summaries.
+    private static func summarized() async throws -> (call: Recorded, segments: [String]) {
+        let call = try await Recorded(
+            final: [
+                Self.final(0, 4_000, "Good morning to you all"), Self.final(30_000, 34_000, "We ship on Monday"),
+                Self.final(60_000, 64_000, "Jon starts in March"),
+            ], seconds: 90, summaries: true)
+        let snapshot = try #require(try await call.temporary.store.meetingPlaybackSnapshot(id: call.id))
+        return (call, snapshot.segments.sorted { $0.startMs < $1.startMs }.map(\.id))
+    }
+
+    @discardableResult private static func save(
+        _ topics: [(heading: String, segment: String)], extra: [MeetingSummaryLineDraft] = [], in call: Recorded
+    ) async throws -> String? {
+        let input = try #require(try await call.temporary.store.meetingSummaryInput(id: call.id))
+        let lines =
+            topics.map {
+                MeetingSummaryLineDraft(kind: .topic, heading: $0.heading, text: "About it", segmentIDs: [$0.segment])
+            } + extra
+        return try await call.temporary.store.saveMeetingSummary(
+            MeetingSummaryDraft(template: "general", modelID: "model", milliseconds: 1, droppedLines: 0, lines: lines),
+            for: input, at: Date())
+    }
+
+    @Test func theSummarysTopicsAreTheChaptersAndFollowItsChanges() async throws {
+        let (call, segments) = try await Self.summarized()
+        defer { call.close() }
+        let playback = call.playback
+        #expect(playback.chapters.isEmpty)
+        try await Self.save(
+            [("Mornings", segments[0]), ("Shipping", segments[1]), ("Hiring", segments[2])],
+            extra: [MeetingSummaryLineDraft(kind: .decision, text: "Ship", segmentIDs: [segments[1]])], in: call)
+        #expect(await eventually { playback.shownChapters.map(\.title) == ["Mornings", "Shipping", "Hiring"] })
+        #expect(playback.state?.segments.map(\.start) == [0, 30, 60])
+        #expect(playback.state?.marks == [PlayerMark(time: 30, kind: .decision)])
+        // A summary written while it plays puts the player in its chapter.
+        playback.seek(to: 45)
+        playback.play()
+        let again = try #require(
+            try await Self.save([("Hello", segments[0]), ("Launch", segments[1])], in: call))
+        #expect(await eventually { playback.currentChapter?.title == "Launch" })
+        #expect(playback.shownChapters.map(\.title) == ["Hello", "Launch"])
+        // Undo of Summarize Again brings the earlier chapters back.
+        _ = try await call.temporary.store.undoChangeSet(id: again, at: Date())
+        #expect(await eventually { playback.currentChapter?.title == "Shipping" })
+        #expect(playback.shownChapters.map(\.title) == ["Mornings", "Shipping", "Hiring"])
+        // Redact erases the summary, and its chapters with it.
+        try await call.temporary.store.redactMeetingSegment(meetingID: call.id, segmentID: segments[2])
+        #expect(await eventually { playback.chapters.isEmpty && call.page.summaryRecord == nil })
+        #expect(playback.shownChapters.isEmpty && playback.state?.segments.isEmpty != false)
+    }
+
+    @Test func tryAgainAfterALoadFailureBringsTheChaptersBack() async throws {
+        let (call, segments) = try await Self.summarized()
+        defer { call.close() }
+        let playback = call.playback
+        try await Self.save([("Mornings", segments[0]), ("Shipping", segments[1])], in: call)
+        #expect(await eventually { playback.shownChapters.count == 2 })
+        call.output.fails = true
+        playback.play()
+        #expect(await eventually { playback.unavailable })
+        #expect(playback.shownChapters.isEmpty && playback.state == nil)
+        call.output.fails = false
+        playback.retry()
+        // The page's column reads again on the player's refresh revision.
+        await call.page.refresh()
+        #expect(await eventually { playback.ready && playback.shownChapters.count == 2 })
+    }
+
+    @Test func aPageThatNoLongerOwnsThePlayerDoesNotSetItsChapters() async throws {
+        let (call, segments) = try await Self.summarized()
+        defer { call.close() }
+        try await Self.save([("Mornings", segments[0]), ("Shipping", segments[1])], in: call)
+        #expect(await eventually { call.playback.shownChapters.count == 2 })
+        // A second page takes the player; it reads no summary, so it has no chapters.
+        var context = MeetingPageContext(
+            store: call.temporary.store, coordinator: nil, languageSupport: { _ in .live },
+            echoModel: { .notDownloaded }, downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {})
+        context.playback = call.playback
+        let other = MeetingPageModel(id: call.id, context: context)
+        defer { other.stop() }
+        other.start()
+        await other.refresh()
+        #expect(await eventually { call.playback.ready })
+        #expect(call.playback.chapters.isEmpty)
+        // The first page still reads and applies, and its chapters stay off the player.
+        await call.page.refresh()
+        #expect(call.playback.chapters.isEmpty && call.playback.shownChapters.isEmpty)
     }
 
     // MARK: The page
