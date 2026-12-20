@@ -141,9 +141,87 @@ extension LocalStore {
             try await self.read { db in try AskSteps.records(db, replyIDs: [replyID])[replyID] ?? [] }
         }
     }
+
+    /// The change cards of one reply (add-agent-tools D14): each step that is not a read, with its note as it is now
+    /// and the text before and after the step's own change sets. A purged note or version gives nil, never an error.
+    public func askChanges(replyID: String) async throws -> [AskChangeRecord] {
+        try await exclusive {
+            try await self.read { db in
+                try (AskSteps.records(db, replyIDs: [replyID])[replyID] ?? []).filter { $0.state != .read }.map {
+                    step in
+                    try AskSteps.change(db, step)
+                }
+            }
+        }
+    }
+}
+
+/// A step of an answer as its change card shows it.
+public struct AskChangeRecord: Equatable, Sendable, Identifiable {
+    public let step: AskStepRecord
+    /// The note's title now, or nil when it is gone for good.
+    public let title: String?
+    public let folder: String?
+    public let isTrashed: Bool
+    /// The text before the step's first change and after its last. Nil when the step wrote no text or the version is
+    /// gone.
+    public let before: String?
+    public let after: String?
+    /// The owner changed the note after the step: an Undo keeps their edits.
+    public let editedSince: Bool
+
+    public var id: String { step.id }
 }
 
 enum AskSteps {
+    static func change(_ db: Database, _ step: AskStepRecord) throws -> AskChangeRecord {
+        guard step.itemKind == "note", let noteID = step.itemID else {
+            return AskChangeRecord(
+                step: step, title: nil, folder: nil, isTrashed: false, before: nil, after: nil, editedSince: false)
+        }
+        let note = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT note.title, note.trashed_at IS NOT NULL AS trashed, folder.name AS folder
+                FROM note LEFT JOIN folder ON folder.id = note.folder_id WHERE note.id = ?
+                """, arguments: [noteID])
+        let fields = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT field.before_version_id, field.after_version_id, change_set.seq
+                FROM change_field AS field JOIN change_set ON change_set.id = field.change_set_id
+                WHERE change_set.turn_id = ? AND field.object_kind = 'note' AND field.object_id = ?
+                  AND field.field_name = 'body'
+                ORDER BY change_set.seq
+                """, arguments: [step.turnID, noteID])
+        func body(_ version: String?) -> String? {
+            version.flatMap { try? SectionManifest.body(db, versionID: $0) }
+        }
+        let before: String?
+        if let first = fields.first {
+            let version: String? = first["before_version_id"]
+            // A created note has no text before it.
+            before = version == nil ? "" : body(version)
+        } else {
+            before = nil
+        }
+        let last = fields.last.map { $0["seq"] as Int } ?? Int.max
+        let editedSince =
+            try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS(
+                      SELECT 1 FROM change_set JOIN change_field ON change_field.change_set_id = change_set.id
+                      WHERE change_set.seq > ? AND change_set.author = 'owner' AND change_field.object_kind = 'note'
+                        AND change_field.object_id = ? AND change_field.field_name IN ('body', 'title')
+                        AND change_set.message_key != 'undone')
+                    """, arguments: [last, noteID]) ?? false
+        return AskChangeRecord(
+            step: step, title: note.map { ($0["title"] as String?) ?? "" }, folder: note?["folder"],
+            isTrashed: note?["trashed"] ?? false, before: before,
+            after: body(fields.last?["after_version_id"]), editedSince: editedSince)
+    }
+
     static let columns = """
         id, reply_id, ordinal, turn_id, tool, server_id, state, item_kind, item_id, item_count, arguments, created_at
         """
