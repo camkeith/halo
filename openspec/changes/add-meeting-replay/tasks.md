@@ -194,10 +194,10 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
 - [x] 3.6 The current chapter's title above the transcript: in `MeetingView`, a `chapterTitle: String?` parameter drawn as an opaque `ground` strip with `safeAreaInset(edge: .top)`, aligned with the reading column, one line, truncated at the end, with the same opaque ground the Timeline's pinned day header uses. Crossfade over `quick`, instant under Reduce Motion. Only on the Transcript tab. VoiceOver reads it as a heading; it is not announced at each change.
   Verify: `meeting-replay-chapters` snapshot shows no band or line against the toolbar; the main window chrome tests pass; a hosted test presses Play with following off and the line under the reader moves by less than 1 pt when the strip appears (if it moves, lay the strip over the rows with `overlay(alignment: .top)` and count its height in the follow rule's visible rect).
 
-- [ ] 3.7 Snapshots: `meeting-replay-chapters` (playing, six chapters, two decisions, one action item, title strip), `meeting-replay-chapters-hover`, `meeting-replay-chapters-list`. Fixture times must lie inside the fixture's duration.
+- [x] 3.7 Snapshots: `meeting-replay-chapters` (playing, six chapters, two decisions, one action item, title strip), `meeting-replay-chapters-hover`, `meeting-replay-chapters-list`. Fixture times must lie inside the fixture's duration. As built: registered in `App/WindowSnapshot.swift` from `MeetingFixtures.replay(.chapters)`, `.chaptersHover` and `.chaptersList` (a 6 minute call playing at 3:20, chapters from 0:00 to 6:00); the render and review are the lead's run on GitHub.
   Verify: PNGs read in light and dark; no gold on the bar.
 
-- [ ] 3.8 Docs: move the README planned line to the Meeting replay bullet; `CLAUDE.md`; `DESIGN.md` (chapter list, title strip, the ticks' meaning); `Packages/HaloCore/CLAUDE.md`; point B5 in `add-transcript-player` at this change.
+- [x] 3.8 Docs: move the README planned line to the Meeting replay bullet; `CLAUDE.md`; `DESIGN.md` (chapter list, title strip, the ticks' meaning); `Packages/HaloCore/CLAUDE.md`; point B5 in `add-transcript-player` at this change.
   Verify: `make docs-check`.
 
 - [ ] 3.9 Real app (the owner, about 10 minutes): open three real meetings with summaries. For each chapter: is the title right for what is said where it starts? Is a subject missing that you would have looked for?
