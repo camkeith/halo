@@ -161,6 +161,7 @@ enum MemoryEraser {
                 WHERE kind = 'memory' AND item_id IN (SELECT value FROM json_each(?))
                 """, arguments: [versions])
         try eraseTitles(db, plan)
+        try declineRepeatingSteps(db, plan.words)
         for card in try quoting(db, plan) + repeatingCards(db, plan.words) {
             try db.execute(
                 sql: """
@@ -232,6 +233,37 @@ enum MemoryEraser {
             if phrases.isSaid(in: reply["text"]) { found.insert(reply["id"]) }
         }
         return found
+    }
+
+    /// A waiting or running card whose frozen call says the words is a copy of them: its call is cleared and the card
+    /// declined, as when its reply is erased. Every string in the call is read, so JSON escapes do not hide them.
+    private static func declineRepeatingSteps(_ db: Database, _ words: [String]) throws {
+        let phrases = MemoryPhrases(words)
+        var found: [String] = []
+        for step in try Row.fetchAll(db, sql: "SELECT id, arguments FROM ask_step WHERE arguments IS NOT NULL") {
+            let arguments: String = step["arguments"]
+            var texts = [arguments]
+            if let value = try? JSONSerialization.jsonObject(with: Data(arguments.utf8), options: [.fragmentsAllowed]) {
+                texts += strings(in: value)
+            }
+            if texts.contains(where: { phrases.isSaid(in: $0) }) { found.append(step["id"]) }
+        }
+        guard !found.isEmpty else { return }
+        try db.execute(
+            sql: """
+                UPDATE ask_step SET arguments = NULL,
+                  state = CASE WHEN state IN ('proposed', 'running') THEN 'declined' ELSE state END
+                WHERE id IN (SELECT value FROM json_each(?))
+                """, arguments: [try list(found)])
+    }
+
+    private static func strings(in value: Any) -> [String] {
+        switch value {
+        case let text as String: [text]
+        case let array as [Any]: array.flatMap(strings(in:))
+        case let object as [String: Any]: object.keys.map { $0 } + object.values.flatMap(strings(in:))
+        default: []
+        }
     }
 
     /// The source cards that say the words, whatever item they quote. The item can say something else by now, so a card
