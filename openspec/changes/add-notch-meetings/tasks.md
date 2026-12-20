@@ -44,14 +44,14 @@ Rules for every slice:
 
 ## 2. Meeting controls in the dial (slice 2, M)
 
-- [ ] 2.1 In `DialCatalog.swift` add ids `recordMeeting`, `pauseMeeting`, `openMeeting`; actions `.toggleMeeting`, `.recordOffer`, `.toggleMeetingPause`, `.openMeeting`; `Layout.meeting(paused:)`; `DialInputs.record: Record?` (`offerAppName`, `chord`), nil while meetings are unavailable; and the slots of D8 and D9. Start dictation in the meeting layout is not primary. Verify: `DialCatalogTests` for every slot in both meeting layouts and at rest with and without an offer.
+- [x] 2.1 In `DialCatalog.swift` add ids `recordMeeting`, `pauseMeeting`, `openMeeting`; actions `.toggleMeeting`, `.recordOffer`, `.toggleMeetingPause`, `.openMeeting`; `Layout.meeting(paused:)`; `DialInputs.record: Record?` (`offerAppName`, `chord`), nil while meetings are unavailable; and the slots of D8 and D9. Start dictation in the meeting layout is not primary. Verify: `DialCatalogTests` for every slot in both meeting layouts and at rest with and without an offer.
 - [ ] 2.2 `menuTitle(_:)` returns "Record Meeting" / "Stop Recording Meeting", "Pause Meeting" / "Resume Meeting" and "Open Meeting"; give it a `meetingOpen:` parameter. Make `StatusItemController.Content.recordTitle` and `meetingPauseTitle` use it, so the words exist once. Verify: `NotchMenuParityTests` gains the three rows; the id count in `DialCatalogTests` is updated.
 - [ ] 2.3 Move Paste as Spoken to `paste.alternate` and Copy as Spoken to `copy.alternate`, set only when `cleanedDiffers` (D9). `iconButton` already honors `slot.alternate`; the hover caption adds "Option: as spoken". The id `pasteSpoken` stays for More and the status menu. Verify: `DialCatalogTests`, and an Option-click test in `NotchInteractionTests`.
 - [ ] 2.4 `IslandHost.dialInputs(now:)` uses `.meeting(paused:)` when a meeting is open and the machine is at rest; `metaRow` returns D8's words. `NotchTools.perform` routes the four actions to `StatusItemController.Actions`. Pass the Record Meeting chord through `DialInputs.Chords.recordMeeting`. `DialInputs.recentAvailable` is false in the meeting layout (D8). Verify: `NotchMeetingTests`: each control calls its action once; Show Halo Controls pressed twice during a meeting, with recent dictations on, does not open the shelf; only Open meeting activates Halo; a meeting that starts while the dial is open blocks clicks for 300 ms (`swapsControls`).
 - [ ] 2.5 Pinned dial: focus starts on Pause. Verify: a test sends Return and sees pause, not stop.
 - [ ] 2.6 Snapshots `dial-meeting`, `dial-meeting-paused`, `dial-meeting-pinned`, `dial-record`, `dial-record-offer`; the existing rest dial entries change and are reviewed again. Verify: `make snapshots ONLY=notch-dial`.
 - [ ] 2.7 **A person:** start, pause, resume, open and stop a meeting using only the notch. Do it again with VoiceOver on and with Show Halo Controls, the arrow keys and Return. On a Mac that never recorded a meeting, Record Meeting opens the consent window first. Verify: results in the pull request.
-- [ ] 2.8 Docs as in 1.13. Release note: "Paste as Spoken is now Option-click on Paste in the notch." Verify: `make docs-check`.
+- [x] 2.8 Docs as in 1.13. Release note: "Paste as Spoken is now Option-click on Paste in the notch." Verify: `make docs-check`.
 
 ## 3. Offer, summary ready and the parity test (slice 3, M)
 
