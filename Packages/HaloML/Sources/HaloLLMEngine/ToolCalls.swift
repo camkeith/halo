@@ -41,7 +41,10 @@ extension LLMTool {
         let tool =
             #"{"type":"function","function":{"name":\#(json(name)),"description":\#(json(description)),"#
             + #""parameters":\#(parameters)}}"#
-        do { return try OrderedJSON.parse(Data(tool.utf8)) } catch { throw .malformedSpec }
+        do {
+            try OrderedJSON.requireObject(parameters)
+            return try OrderedJSON.parse(Data(tool.utf8))
+        } catch { throw .malformedSpec }
     }
 
     /// The tool as mlx-swift-lm's parsers read it: the name they accept, and each parameter's type.
@@ -64,9 +67,10 @@ extension [LLMToolCall] {
             #"{"type":"function","function":{"name":\#(JSONValue.string($0.name).sortedJSON),"#
                 + #""arguments":\#($0.arguments)}}"#
         }
-        do { return try OrderedJSON.parse(Data("[\(calls.joined(separator: ","))]".utf8)) } catch {
-            throw .malformedSpec
-        }
+        do {
+            for call in self { try OrderedJSON.requireObject(call.arguments) }
+            return try OrderedJSON.parse(Data("[\(calls.joined(separator: ","))]".utf8))
+        } catch { throw .malformedSpec }
     }
 }
 
@@ -91,6 +95,13 @@ extension JSONValue {
 enum OrderedJSON {
     struct Malformed: Error {}
 
+    /// Deeper than any real schema, and far from where the parser or the template would run out of stack.
+    static let maximumDepth = 64
+
+    static func requireObject(_ text: String) throws {
+        guard case .object = try parse(Data(text.utf8)) else { throw Malformed() }
+    }
+
     static func parse(_ data: Data) throws -> Value {
         var parser = Parser(bytes: Array(data))
         let value = try parser.value()
@@ -102,6 +113,7 @@ enum OrderedJSON {
     private struct Parser {
         let bytes: [UInt8]
         var index = 0
+        var depth = 0
 
         init(bytes: [UInt8]) {
             self.bytes = bytes
@@ -115,11 +127,18 @@ enum OrderedJSON {
             skipWhitespace()
             guard index < bytes.count else { throw Malformed() }
             switch bytes[index] {
-            case UInt8(ascii: "{"): return try object()
-            case UInt8(ascii: "["): return try array()
+            case UInt8(ascii: "{"): return try nested { try $0.object() }
+            case UInt8(ascii: "["): return try nested { try $0.array() }
             case UInt8(ascii: "\""): return .string(try string())
             default: return try scalar()
             }
+        }
+
+        mutating func nested(_ read: (inout Parser) throws -> Value) throws -> Value {
+            guard depth < OrderedJSON.maximumDepth else { throw Malformed() }
+            depth += 1
+            defer { depth -= 1 }
+            return try read(&self)
         }
 
         mutating func object() throws -> Value {
@@ -136,6 +155,7 @@ enum OrderedJSON {
                 let key = try string()
                 skipWhitespace()
                 try expect(":")
+                guard storage[.string(key)] == nil else { throw Malformed() }
                 storage[.string(key)] = try value()
                 skipWhitespace()
                 if try separator("}") { return .object(storage) }
@@ -191,9 +211,12 @@ enum OrderedJSON {
             case "false": return .boolean(false)
             case "null": return .null
             default:
+                guard token.wholeMatch(of: /-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/) != nil else {
+                    throw Malformed()
+                }
                 if let int = Int(token) { return .int(int) }
-                if let double = Double(token) { return .double(double) }
-                throw Malformed()
+                guard let double = Double(token), double.isFinite else { throw Malformed() }
+                return .double(double)
             }
         }
     }
