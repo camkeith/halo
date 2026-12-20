@@ -35,6 +35,8 @@ enum Landing: Sendable {
     case ignores
     /// Something else appears.
     case wrong
+    /// A slow app: the text appears at the caret only at the first read this long after the chord.
+    case late(Duration)
 }
 
 /// One posted event as the fake target saw it.
@@ -73,6 +75,8 @@ final class World: AccessibilityClient {
         var flagCalls = 0
         var flagCallsAtFirstPost: Int?
         var onModifierPoll: (@Sendable () -> Void)?
+        /// Keyed text a `late` target has not shown yet.
+        var latePending: String?
     }
 
     private struct WriteHold: Sendable {
@@ -158,7 +162,7 @@ final class World: AccessibilityClient {
             state.axWrites += 1
             switch state.writeLanding {
             case .lands: Self.insert(text, into: &state.value)
-            case .ignores: break
+            case .ignores, .late: break
             case .wrong: Self.insert("zz", into: &state.value)
             }
         }
@@ -185,6 +189,12 @@ final class World: AccessibilityClient {
     func selectedText(token: ElementToken) async -> String? { nil }
 
     private func applyEvents(_ state: inout State, now: Duration) {
+        if case .late(let delay) = state.keyLanding, let text = state.latePending, let chord = state.chordAt,
+            now - chord >= delay
+        {
+            state.latePending = nil
+            Self.insert(text, into: &state.value)
+        }
         let pending = state.events.dropFirst(state.applied)
         guard !pending.isEmpty else { return }
         state.applied = state.events.count
@@ -205,6 +215,7 @@ final class World: AccessibilityClient {
         case .lands: Self.insert(text, into: &state.value)
         case .ignores: break
         case .wrong: Self.insert("zz", into: &state.value)
+        case .late: state.latePending = text
         }
     }
 
