@@ -376,10 +376,11 @@ import Testing
 
     @Test func recordNowStartsAMeeting() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
-        var recorded = 0
-        model.host.recordMeeting = { recorded += 1 }
+        var recorded: [Bool] = []
+        model.host.recordMeeting = { recorded.append($0) }
         model.makeActions().recordMeeting()
-        #expect(recorded == 1)
+        // No meeting shows as open, so the control was Record: it only starts (add-notch-meetings D8).
+        #expect(recorded == [false])
         let empty = EmptyStateCopy.section(.meetings, registry: .shipping, keyName: "Fn")
         #expect(empty.action == .recordMeeting)
         #expect(empty.action?.title == "Record Now")

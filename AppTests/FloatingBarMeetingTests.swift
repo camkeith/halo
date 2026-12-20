@@ -48,7 +48,7 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         let (feed, _) = Self.feed(rig)
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let id = try #require(rig.coordinator.currentMeetingID)
         // The consent reminder is a toast (#116); the bar goes straight to meeting mode.
         #expect(rig.toasts.map(\.key) == ["meeting.consentReminder"])
@@ -90,7 +90,7 @@ import Testing
         let (feed, _) = Self.feed(rig)
         var opened: [String] = []
         rig.coordinator.onOpenMeeting = { opened.append($0) }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let id = try #require(rig.coordinator.currentMeetingID)
         feed.openMeeting()
         #expect(opened == [id])
@@ -356,7 +356,7 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         let (feed, _) = Self.feed(rig)
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(feed.notice == nil)
         #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
         #expect(

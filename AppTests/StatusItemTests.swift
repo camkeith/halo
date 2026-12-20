@@ -577,22 +577,33 @@ import Testing
         #expect(StatusItemController.buttonTitle(hasImage: false, meetingTimer: "0:00:05") == "Halo 0:00:05")
     }
 
-    @Test func meetingItemsSendTheirActions() {
+    /// Clicks each meeting item on a menu drawn from `meeting` and returns what it sent.
+    private static func clickMeetingItems(_ meeting: Meeting) -> [String] {
         var sent: [String] = []
         let menu = StatusItemController.Menu()
         menu.actions = StatusItemController.Actions(
             start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false },
-            recordMeeting: { sent.append("record") }, toggleMeetingPause: { sent.append("pause") },
-            openMeeting: { sent.append("open") }, recordOffer: { sent.append("offer") })
+            openMeeting: { sent.append("open") }, startMeeting: { sent.append("start") },
+            stopMeeting: { sent.append("stop") }, pauseMeeting: { sent.append("pause") },
+            resumeMeeting: { sent.append("resume") },
+            recordOfferedCall: { pid, app in sent.append("offer \(pid.map(String.init) ?? "-") \(app)") })
         menu.update(
             layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
-            content: Content.make(
-                Dictation(), meeting: Meeting(activity: .recording("m1"))),
-            shortcuts: Self.chords)
+            content: Content.make(Dictation(), meeting: meeting), shortcuts: Self.chords)
         for item in [menu.recordItem, menu.meetingPauseItem, menu.openMeetingItem, menu.offerItem] {
             _ = (item.target as? NSObject)?.perform(item.action, with: item)
         }
-        #expect(sent == ["record", "pause", "open", "offer"])
+        return sent
+    }
+
+    /// add-notch-meetings D8: each meeting item acts only in the state it names, so a click on a menu drawn before
+    /// the meeting changed never undoes it. Stop never starts, Pause never resumes, and the offer names its call.
+    @Test func meetingItemsActOnlyInTheStateTheyName() {
+        #expect(Self.clickMeetingItems(Meeting(activity: .recording("m1"))) == ["stop", "pause", "open"])
+        #expect(Self.clickMeetingItems(Meeting(activity: .paused("m1"))) == ["stop", "resume", "open"])
+        #expect(Self.clickMeetingItems(Meeting(offerAppName: "Zoom", offerPID: 900)) == ["start", "offer 900 Zoom"])
+        #expect(Self.clickMeetingItems(Meeting(offerAppName: "Zoom")) == ["start", "offer - Zoom"])
+        #expect(Self.clickMeetingItems(Meeting(activity: .processing("m1"))) == ["start"])
     }
 
     @Test func offerItemWhileACallIsOffered() {

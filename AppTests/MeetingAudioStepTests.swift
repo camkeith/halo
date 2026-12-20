@@ -55,14 +55,14 @@ import Testing
         let rig = try await MeetingRig(consentShown: consentShown)
         defer { rig.remove() }
         rig.termsAccepted = false
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(rig.termsAsked == 1)
         #expect(rig.firstUses == 0)
         #expect(rig.mics.isEmpty)
         #expect(rig.coordinator.currentMeetingID == nil)
 
         rig.termsAccepted = true
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(rig.termsAsked == 1)
         #expect(rig.firstUses == (consentShown ? 0 : 1))
         #expect((rig.coordinator.currentMeetingID != nil) == consentShown)
@@ -73,7 +73,7 @@ import Testing
     @Test func firstMeetingRecordsOnlyAfterContinue() async throws {
         let rig = try await MeetingRig(consentShown: false, probe: nil)
         defer { rig.remove() }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(rig.firstUses == 1)
         #expect(rig.mics.isEmpty)
         #expect(rig.coordinator.currentMeetingID == nil)
@@ -99,7 +99,7 @@ import Testing
         #expect(try await rig.meeting(id)?.state == .done)
 
         // Shown once: the next start records at once.
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(rig.firstUses == 1)
         #expect(rig.coordinator.currentMeetingID != nil)
         await stop(rig)
@@ -109,7 +109,7 @@ import Testing
     @Test func dontRecordClosesTheWindowAndRecordsNothing() async throws {
         let rig = try await MeetingRig(consentShown: false, probe: nil)
         defer { rig.remove() }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let step = model(rig, mode: .firstUse, probe: SwitchProbe(), clock: TestClock())
         #expect(step.state.declineButtonTitle == "Don't Record")
         step.decline()
@@ -120,7 +120,7 @@ import Testing
         #expect(rig.mics.isEmpty)
         #expect(!rig.settings.consentShown)
         // A later start asks again.
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(rig.firstUses == 2)
         let setUp = model(rig, mode: .setUp, probe: SwitchProbe(), clock: TestClock())
         #expect(setUp.state.declineButtonTitle == nil)
@@ -166,7 +166,7 @@ import Testing
     @Test func zerosForTwelveSecondsNeverReadAllowed() async throws {
         let rig = try await MeetingRig(consentShown: false, probe: nil)
         defer { rig.remove() }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let probe = SwitchProbe()
         let clock = TestClock()
         let panes = Panes()
@@ -242,7 +242,7 @@ import Testing
         let calendar = CalendarLinkTests.FakeCalendar(access: false)
         let rig = try await MeetingRig(consentShown: false, probe: nil, calendar: calendar)
         defer { rig.remove() }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let step = model(rig, mode: .firstUse, probe: SwitchProbe(), clock: TestClock())
         #expect(step.state.calendarButtons == [.allowCalendar, .skipCalendar])
         await step.primary()

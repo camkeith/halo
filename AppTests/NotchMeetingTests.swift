@@ -453,6 +453,38 @@
             #expect(rig.canvas.commits.last?.content.focus == .slot(0), "a stop moves the ring back to Start")
         }
 
+        /// A pause keeps the meeting open, so the ring stays where the person put it: only a meeting that opens or
+        /// closes moves it (the reset follows `isOpen`, not the phase).
+        @Test func aPauseLeavesTheRingWhereItIs() {
+            let clock = Clock()
+            let performed = Performed()
+            let rig = Self.dialRig(clock, performed)
+            rig.host.setMeeting(Self.recording)
+            rig.host.showControls()
+            rig.host.dialKey(.right)
+            #expect(rig.canvas.commits.last?.content.focus == .slot(1))
+            clock.now += 1
+            rig.host.setMeeting(MeetingPresence(phase: .paused, elapsedSeconds: 1))
+            #expect(Self.dial(rig)?.slots[0]?.action == .resumeMeeting)
+            #expect(rig.canvas.commits.last?.content.focus == .slot(1), "the ring stays on Stop through a pause")
+        }
+
+        /// The swap guard holds Return for exactly 300 ms: at 300 ms the control the ring shows runs.
+        @Test func returnActsAgainOnceThreeHundredMillisecondsHavePassed() {
+            let clock = Clock()
+            let performed = Performed()
+            let rig = Self.dialRig(clock, performed)
+            rig.host.showControls()
+            let swapAt = clock.now
+            rig.host.setMeeting(Self.recording)
+            clock.now = swapAt + BodyClickGate.swapDelay - 0.001
+            rig.host.dialKey(.activate)
+            #expect(performed.actions.isEmpty)
+            clock.now = swapAt + BodyClickGate.swapDelay
+            rig.host.dialKey(.activate)
+            #expect(performed.actions == [.pauseMeeting])
+        }
+
         /// Attack: the meeting stops elsewhere (Option-Cmd-R, the menu, a call that ends) while its dial is pinned
         /// with the ring on Stop. The dial becomes the rest dial; a late click or Return meant for Stop must not
         /// start a new meeting through Record meeting, and Pause and Open meeting from the old dial do nothing.
@@ -693,7 +725,7 @@
             #expect(link.pushCount == 1, "attaching pushes once, so the rest dial offers Record Meeting")
             #expect(link.host.meeting.phase == nil)
 
-            await rig.coordinator.toggle()
+            await rig.coordinator.start(source: .manual)
             let id = try #require(rig.coordinator.currentMeetingID)
             try #require(await eventually { link.host.meeting.phase == .recording })
             let afterStart = link.pushCount
