@@ -45,6 +45,10 @@ import SwiftUI
     static func notAllowedNotice(_ app: String) -> String { "Halo can't work with text in \(app) yet." }
     static func replacedTitle(_ app: String) -> String { "Replaced in \(app)" }
     static func undoFailedTitle(_ app: String) -> String { "Couldn't undo in \(app)" }
+    static func undoneTitle(_ app: String) -> String { "Undone in \(app)" }
+    /// Halo held a copy of the clipboard and could not put it back: the clipboard privacy setting changed, or the
+    /// pasteboard refused it. Said, so the change is never silent (the lead's clipboard note).
+    static let clipboardNotRestoredDetail = "Your clipboard wasn't restored."
     static let undoFailedDetail = "Press \u{2318}Z there, or copy your original text."
     static let unverifiedDetail = "Halo couldn't check it. Press \u{2318}Z there to undo."
     /// The field took the result, but it gives no position: Halo matched the words it read, not where they were.
@@ -273,12 +277,12 @@ import SwiftUI
                 isApplying = false
                 HaloLog.app.notice("command apply outcome=\(Self.code(outcome), privacy: .public)")
                 switch outcome {
-                case .replaced(let undoAt, let verified):
+                case .replaced(let undoAt, let verified, let clipboardNotRestored):
                     let original = CommandOriginal(
                         text: app.source, inserted: text, location: undoAt, proof: app.proof,
                         count: dependencies.originals)
                     close()
-                    postReplaced(original, verified: verified)
+                    postReplaced(original, verified: verified, clipboardNotRestored: clipboardNotRestored)
                 case .copiedInstead:
                     // A slow app can still take the paste later (audit note 2), so the original stays with this
                     // toast, as with an Undo toast.
@@ -307,7 +311,7 @@ import SwiftUI
 
     private static func code(_ outcome: AppCommandTarget.Outcome) -> String {
         switch outcome {
-        case .replaced(let undoAt, let verified):
+        case .replaced(let undoAt, let verified, _):
             verified ? (undoAt == nil ? "replacedNoRange" : "replaced") : "unverified"
         case .selectionChanged: "changed"
         case .copiedInstead: "copied"
@@ -321,7 +325,7 @@ import SwiftUI
 
     /// "Replaced in Mail" with Undo, or with Copy Original when Undo could not find Halo's text again. The original
     /// is captured by the actions only.
-    private func postReplaced(_ original: CommandOriginal, verified: Bool) {
+    private func postReplaced(_ original: CommandOriginal, verified: Bool, clipboardNotRestored: Bool) {
         replacedPID = original.pid
         var undo: (@MainActor () -> Bool)?
         if original.location != nil {
@@ -331,7 +335,9 @@ import SwiftUI
             }
         }
         dependencies.postToast(
-            Self.replacedToast(original.appName, undo: undo, verified: verified, copy: copyOriginal(original)))
+            Self.replacedToast(
+                original.appName, undo: undo, verified: verified, clipboardNotRestored: clipboardNotRestored,
+                copy: copyOriginal(original)))
     }
 
     private func copyOriginal(_ original: CommandOriginal) -> @MainActor () -> Bool {
@@ -345,18 +351,31 @@ import SwiftUI
     // MARK: Toasts (also drawn by the snapshots)
 
     /// "Replaced in Mail" with Undo; without one with Copy Original, saying why: the insertion could not be checked,
-    /// or (`verified`) the field gives no position.
+    /// or (`verified`) the field gives no position. `clipboardNotRestored` adds that the clipboard was not put back.
     static func replacedToast(
-        _ app: String, undo: (@MainActor () -> Bool)?, verified: Bool = false, copy: @escaping @MainActor () -> Bool
+        _ app: String, undo: (@MainActor () -> Bool)?, verified: Bool = false, clipboardNotRestored: Bool = false,
+        copy: @escaping @MainActor () -> Bool
     ) -> NoticeCenter.FeatureToast {
         guard let undo else {
             return .init(
-                key: replacedKey, title: replacedTitle(app), detail: verified ? noRangeDetail : unverifiedDetail,
+                key: replacedKey, title: replacedTitle(app),
+                detail: detail(verified ? noRangeDetail : unverifiedDetail, clipboardNotRestored),
                 primary: copyOriginalAction(copy))
         }
         return .init(
-            key: replacedKey, title: replacedTitle(app),
+            key: replacedKey, title: replacedTitle(app), detail: detail(nil, clipboardNotRestored),
             primary: .init("Undo", hint: "Puts your original text back.", perform: undo))
+    }
+
+    /// "Undone in Mail", posted only when the clipboard could not be put back; otherwise Undo is announced.
+    static func undoneToast(_ app: String) -> NoticeCenter.FeatureToast {
+        .init(key: replacedKey, title: undoneTitle(app), detail: clipboardNotRestoredDetail)
+    }
+
+    /// A toast's detail with the clipboard sentence after it, when the clipboard was not put back.
+    private static func detail(_ base: String?, _ clipboardNotRestored: Bool) -> String? {
+        guard clipboardNotRestored else { return base }
+        return [base, clipboardNotRestoredDetail].compactMap(\.self).joined(separator: " ")
     }
 
     /// "Copied instead": the result is on the clipboard, and Copy Original stays in case the app took it late.
@@ -365,10 +384,12 @@ import SwiftUI
             key: replacedKey, title: copiedTitle, detail: copiedDetail(app), primary: copyOriginalAction(copy))
     }
 
-    static func undoFailedToast(_ app: String, copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+    static func undoFailedToast(
+        _ app: String, clipboardNotRestored: Bool = false, copy: @escaping @MainActor () -> Bool
+    ) -> NoticeCenter.FeatureToast {
         .init(
-            key: replacedKey, title: undoFailedTitle(app), detail: undoFailedDetail, role: .warning,
-            primary: copyOriginalAction(copy))
+            key: replacedKey, title: undoFailedTitle(app), detail: detail(undoFailedDetail, clipboardNotRestored),
+            role: .warning, primary: copyOriginalAction(copy))
     }
 
     static func notAllowedToast(_ app: String, open: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
@@ -388,26 +409,34 @@ import SwiftUI
         let generation = generation
         let apps = dependencies.apps
         undoing = Task { [weak self] in
-            var outcome: DictationOutcome?
+            var written: AppCommandTarget.Written?
             if let location = original.location,
                 let fresh = await Self.reselect(
                     original, at: location, apps, isWanted: { self?.generation == generation })
             {
                 // The clipboard is only borrowed: the original never stays on it (audit B3).
                 apps.gate?.hold()
-                outcome = await apps.insert(original.text, fresh, true)
+                written = await apps.insert(original.text, fresh, true)
                 apps.gate?.release()
             }
             guard let self, self.generation == generation else { return }
-            if case .inserted? = outcome {
-                HaloLog.app.notice("command undo outcome=done")
+            // The borrowed original was cleared from the clipboard and the earlier clipboard is gone: say so.
+            let lost = written?.clipboardNotRestored == true
+            let clipboard = lost ? "notRestored" : "kept"
+            if case .inserted? = written?.outcome {
+                HaloLog.app.notice("command undo outcome=done clipboard=\(clipboard, privacy: .public)")
                 replacedPID = nil
-                dependencies.announce("Undone")
+                if lost {
+                    dependencies.postToast(Self.undoneToast(original.appName))
+                } else {
+                    dependencies.announce("Undone")
+                }
                 return
             }
-            HaloLog.app.notice("command undo outcome=failed")
+            HaloLog.app.notice("command undo outcome=failed clipboard=\(clipboard, privacy: .public)")
             replacedPID = original.pid
-            dependencies.postToast(Self.undoFailedToast(original.appName, copy: copyOriginal(original)))
+            dependencies.postToast(
+                Self.undoFailedToast(original.appName, clipboardNotRestored: lost, copy: copyOriginal(original)))
         }
     }
 

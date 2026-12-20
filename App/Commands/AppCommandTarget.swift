@@ -26,8 +26,8 @@ import Synchronization
         }
         /// `TextInserter.insert`, shared with dictation. With `returnsClipboard` (Undo) the text never stays on the
         /// clipboard (audit B3).
-        var insert: @MainActor (String, InsertionTarget, _ returnsClipboard: Bool) async -> DictationOutcome = {
-            _, _, _ in .cancelled
+        var insert: @MainActor (String, InsertionTarget, _ returnsClipboard: Bool) async -> Written = { _, _, _ in
+            Written(outcome: .cancelled)
         }
         /// A dictation is being written now: the inserter and the clipboard are its.
         var dictationBusy: @MainActor () -> Bool = { false }
@@ -39,11 +39,19 @@ import Synchronization
         var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     }
 
+    /// One write: the inserter's outcome, and whether Halo held a copy of the clipboard and could not put it back
+    /// (`InsertionResult.clipboardNotRestored`), so the toast says so.
+    nonisolated struct Written: Equatable, Sendable {
+        var outcome: DictationOutcome
+        var clipboardNotRestored = false
+    }
+
     nonisolated enum Outcome: Equatable, Sendable {
         /// The field took the result. `undoAt` is where Halo's text starts when Undo can find it again; nil when the
         /// insertion could not be verified or the field has no range, so only Copy Original can help. `verified` is
-        /// false when the field could not be read back.
-        case replaced(undoAt: Int?, verified: Bool)
+        /// false when the field could not be read back. `clipboardNotRestored`: the clipboard privacy setting changed,
+        /// or the pasteboard refused, before Halo could put the clipboard back.
+        case replaced(undoAt: Int?, verified: Bool, clipboardNotRestored: Bool = false)
         /// The app, the field or the selection is not what the command read: nothing changed there.
         case selectionChanged
         /// The paste could not be confirmed and the field reads as before: the result is on the clipboard.
@@ -112,9 +120,11 @@ import Synchronization
         access.gate?.hold()
         let inserted = await access.insert(text, fresh, false)
         access.gate?.release()
-        switch inserted {
-        case .inserted(.verified): return .replaced(undoAt: proof.range?.lowerBound, verified: true)
-        case .inserted(.unverified): return .replaced(undoAt: nil, verified: false)
+        let lost = inserted.clipboardNotRestored
+        switch inserted.outcome {
+        case .inserted(.verified):
+            return .replaced(undoAt: proof.range?.lowerBound, verified: true, clipboardNotRestored: lost)
+        case .inserted(.unverified): return .replaced(undoAt: nil, verified: false, clipboardNotRestored: lost)
         case .failed(.copiedInstead): return .copiedInstead
         default: return .notPasted
         }
@@ -170,7 +180,7 @@ extension AppCommandTarget.Access {
     /// check (`DictationWiring.typingAllowed`).
     static func live(
         accessibility: any AccessibilityClient,
-        insert: @escaping @MainActor (String, InsertionTarget, Bool) async -> DictationOutcome,
+        insert: @escaping @MainActor (String, InsertionTarget, Bool) async -> AppCommandTarget.Written,
         typingAllowed: @escaping @MainActor (FrontmostApp) -> Bool,
         dictationBusy: @escaping @MainActor () -> Bool,
         gate: InsertionGate? = nil,

@@ -65,7 +65,8 @@ import Testing
         let access = AppCommandTarget.Access.live(
             accessibility: client,
             insert: { text, target, borrow in
-                await inserter.insert(text, into: target, returnsClipboard: borrow).outcome
+                let result = await inserter.insert(text, into: target, returnsClipboard: borrow)
+                return .init(outcome: result.outcome, clipboardNotRestored: result.clipboardNotRestored)
             },
             typingAllowed: DictationWiring.typingAllowed, dictationBusy: { false })
         let app = try #require(access.frontmost())
@@ -85,7 +86,7 @@ import Testing
         let undone = await access.reselect(Self.rewritten, start, proof, access.frontmost())
         let fresh = try #require(undone, "Undo did not find Halo's text in \(bundleID)")
         // Undo borrows the clipboard, as the controller's does.
-        let back = await access.insert(Self.selected, fresh, true)
+        let back = await access.insert(Self.selected, fresh, true).outcome
         #expect(back == .inserted(.verified) || back == .inserted(.unverified), "\(bundleID)")
         let token = try #require(fresh.element?.token)
         #expect(await client.readBack(token: token)?.value == Self.message, "\(bundleID)")

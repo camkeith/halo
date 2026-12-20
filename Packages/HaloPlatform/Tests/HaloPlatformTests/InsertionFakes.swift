@@ -25,6 +25,8 @@ enum Clip: Sendable, Equatable {
     case plain(String)
     case userCopy
     case restored
+    /// Emptied: a restore of no items, or one the pasteboard refused after it cleared.
+    case cleared
 }
 
 /// How the fake target reacts to an AX write or to keyed text.
@@ -233,6 +235,8 @@ final class FakePasteboard: PasteboardWriting {
     let world: World
     var accessBehavior: PasteboardAccess = .default
     var rejectsPlainWrites = false
+    /// The pasteboard clears, then refuses the restored items.
+    var rejectsRestore = false
 
     init(world: World) { self.world = world }
 
@@ -248,13 +252,14 @@ final class FakePasteboard: PasteboardWriting {
 
     func restore(_ snapshot: ClipboardSnapshot) -> Bool {
         let now = world.clock.now
+        let rejects = rejectsRestore
         world.update { state in
             state.restores += 1
             state.restoredAt = now
-            state.clip = .restored
+            state.clip = snapshot.items.isEmpty || rejects ? .cleared : .restored
             state.changeCount += 1
         }
-        return true
+        return !rejects
     }
 
     private func write(_ clip: Clip) -> Int {

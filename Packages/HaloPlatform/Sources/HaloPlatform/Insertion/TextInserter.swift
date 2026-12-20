@@ -66,6 +66,11 @@ public struct InsertionResult: Sendable, Equatable {
     /// When the read-back found the text.
     public var verifiedAt: Duration?
     public var outcome: DictationOutcome
+    /// Halo held a copy of the clipboard to put back after the paste and could not: the clipboard privacy setting
+    /// changed meanwhile, or the pasteboard refused the copy. False when Halo never read the clipboard (the setting did
+    /// not allow it), so only a change during this insertion is reported (add-voice-commands, the lead's clipboard
+    /// note).
+    public var clipboardNotRestored = false
     var confirmedField: DictationField?
 
     public init(route: Route, appClass: AppClass, outcome: DictationOutcome) {
@@ -179,7 +184,8 @@ public final class TextInserter {
     ///     Undo puts the person's original back; add-voice-commands audit B3). A route that would leave the text on
     ///     the clipboard writes nothing and ends `cancelled`; a paste is sent only when the previous clipboard can be
     ///     put back, and one that the read-back cannot confirm is read once more after `unverifiedRestoreDelay`,
-    ///     then the clipboard is put back whatever it shows (`cancelled` when the field still reads as before).
+    ///     then the clipboard is put back whatever it shows (`cancelled` when the field still reads as before). When
+    ///     it cannot be put back (`clipboardNotRestored`), the borrowed text is cleared from it instead.
     public func insert(
         _ text: String,
         into target: InsertionTarget,
@@ -214,6 +220,8 @@ public final class TextInserter {
         if result.outcome != .cancelled { onLanded(result.outcome) }
         if let restore {
             result.restore = await restoreCode(restore, verify: result.verify, dispatchedAt: result.dispatchedAt)
+            result.clipboardNotRestored = restore.allowed && Self.notRestored(result.restore)
+            if returnsClipboard, result.clipboardNotRestored { clearBorrowed(written: restore.written) }
         }
         return result
     }
@@ -373,6 +381,10 @@ public final class TextInserter {
                     terminal ? Self.terminalLanded($0, text: shaped) : Self.landedAtCaret($0, text: shaped)
                 }
                 result.restore = restoreIfOwned(saved, written: written, allowed: allowed)
+                if Self.notRestored(result.restore) {
+                    result.clipboardNotRestored = true
+                    clearBorrowed(written: written)
+                }
                 guard verify.code != .failed else {
                     result.verify = .failed
                     result.outcome = .cancelled
@@ -616,6 +628,16 @@ public final class TextInserter {
         }
         return restoreIfOwned(restore.snapshot, written: restore.written, allowed: true)
     }
+
+    /// The setting changed since the copy, or the pasteboard refused it: borrowed text still must not stay on the
+    /// clipboard, so it is cleared while it is still Halo's write. Clearing writes and reads nothing.
+    private func clearBorrowed(written: Int) {
+        guard pasteboard.changeCount == written else { return }
+        _ = pasteboard.restore(ClipboardSnapshot(changeCount: written, items: []))
+    }
+
+    /// A restore that Halo meant to make and could not: the setting stopped it, or the pasteboard refused it.
+    private static func notRestored(_ code: RestoreCode) -> Bool { code == .skippedPolicy || code == .rejected }
 
     private func restoreIfOwned(
         _ snapshot: ClipboardSnapshot?, written: Int, allowed: Bool, previous: Int? = nil

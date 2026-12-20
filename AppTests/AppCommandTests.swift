@@ -135,6 +135,8 @@ import Testing
         var capture = NoteCommandTarget.Capture.elsewhere
         /// What each insert returns; verified by default. A verified or unverified one pastes into the field.
         var outcomes: [DictationOutcome] = []
+        /// Each insert's `clipboardNotRestored`, in order; false once used up.
+        var clipboardNotRestored: [Bool] = []
         var inserts: [String] = []
         /// Whether each insert borrowed the clipboard (Undo) or not (Accept).
         var borrowed: [Bool] = []
@@ -178,13 +180,15 @@ import Testing
             var apps = AppCommandTarget.Access.live(
                 accessibility: ax,
                 insert: { text, _, borrow in
-                    guard let rig = box.rig else { return .cancelled }
+                    guard let rig = box.rig else { return .init(outcome: .cancelled) }
                     rig.inserts.append(text)
                     rig.borrowed.append(borrow)
                     if rig.holdInserts { await withCheckedContinuation { rig.held.append($0) } }
-                    let outcome = rig.outcomes.isEmpty ? .inserted(.verified) : rig.outcomes.removeFirst()
+                    let outcome: DictationOutcome =
+                        rig.outcomes.isEmpty ? .inserted(.verified) : rig.outcomes.removeFirst()
                     if case .inserted = outcome { ax.paste(text) }
-                    return outcome
+                    let lost = rig.clipboardNotRestored.isEmpty ? false : rig.clipboardNotRestored.removeFirst()
+                    return .init(outcome: outcome, clipboardNotRestored: lost)
                 },
                 typingAllowed: { _ in box.rig?.allowed ?? false },
                 dictationBusy: { box.rig.map { $0.busy || $0.busyWhile?() == true } ?? false }, gate: gate,
@@ -281,6 +285,52 @@ import Testing
         #expect(rig.said.last == "Undone")
         #expect(rig.toast == nil)
         #expect(rig.originals.current == 0)
+    }
+
+    /// The clipboard privacy setting changed while Replace pasted: the toast says the clipboard was not put back,
+    /// and Undo stays (the lead's clipboard note).
+    @Test func aReplaceThatCouldNotRestoreTheClipboardSaysSo() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.clipboardNotRestored = [true]
+        await rig.accept()
+        #expect(rig.toast?.title == "Replaced in Mail" && rig.toast?.action?.verb == "Undo")
+        #expect(rig.toast?.detail == "Your clipboard wasn't restored.")
+    }
+
+    /// Undo pasted the original but could not put the clipboard back (the borrowed text was cleared from it): a toast
+    /// says so instead of the spoken "Undone", and holds no original.
+    @Test func anUndoThatCouldNotRestoreTheClipboardSaysSo() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.clipboardNotRestored = [false, true]
+        await rig.accept()
+        #expect(rig.toast?.detail == nil)
+        try await rig.pressToast()
+        #expect(rig.ax.value == Self.message)
+        #expect(rig.said.last != "Undone")
+        #expect(rig.toast?.title == "Undone in Mail")
+        #expect(rig.toast?.detail == "Your clipboard wasn't restored.")
+        #expect(rig.toast?.action?.verb == nil)
+        #expect(rig.originals.current == 0)
+    }
+
+    /// An Undo whose paste the field did not take, after the clipboard could not be put back: the failure toast says
+    /// both, and Copy Original stays.
+    @Test func aFailedUndoThatCouldNotRestoreTheClipboardSaysBoth() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        rig.outcomes = [.cancelled]
+        rig.clipboardNotRestored = [true]
+        try await rig.pressToast()
+        #expect(rig.toast?.title == "Couldn't undo in Mail")
+        #expect(
+            rig.toast?.detail == "Press \u{2318}Z there, or copy your original text. Your clipboard wasn't restored.")
+        #expect(rig.toast?.action?.verb == "Copy Original")
     }
 
     @Test func undoAfterTheTextWasEditedChangesNothingAndOffersTheOriginal() async throws {
