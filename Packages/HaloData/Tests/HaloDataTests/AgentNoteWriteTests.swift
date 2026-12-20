@@ -127,6 +127,69 @@ import Testing
         }
     }
 
+    /// The owner changed one word of Halo's line, or its case, or added a mark (audit round 2, B1): the rest of the line
+    /// is still labelled Halo's, so nothing is undone and the step stays undoable.
+    @Test(arguments: [
+        "Discuss the budget with Jon on Monday and send the slides",
+        "discuss the budget with Jon on Friday and send the slides",
+        "Discuss the budget with Jon on Friday and send the slides!",
+    ])
+    func undoOfAnAdditionWithOneWordChangedUndoesNothing(_ edited: String) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let step = try await addition("Discuss the budget with Jon on Friday and send the slides", to: note, store)
+            try await store.commitNote(
+                id: note, title: "Plan", body: "One\nTwo\n" + edited, author: .owner, at: askEpoch + 60)
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 90)
+            #expect(!results.isEmpty && results.allSatisfy { $0.state == .available })
+            #expect(try await store.noteBody(id: note) == "One\nTwo\n" + edited)
+            #expect(try await store.steps(replyID: step.replyID).first?.undoState == .available)
+        }
+    }
+
+    /// A note Ask created whose one word the owner changed: not trashed, not changed, still undoable.
+    @Test func undoOfACreatedNoteWithOneWordChangedUndoesNothing() async throws {
+        try await withAskStore { store, _ in
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "create_note")
+            try await store.beginStep(step, at: askEpoch)
+            let note = try await LocalStore.recordingStep(step) {
+                try await store.createNote(
+                    title: "Trip", body: "Pack the blue bags", runs: [TaintRun(start: 0, end: 18, label: .mixed)],
+                    author: .agent, at: askEpoch)
+            }
+            _ = try await store.endStep(id: step.id)
+            try await store.commitNote(
+                id: note, title: "Trip", body: "Pack the red bags", author: .owner, at: askEpoch + 60)
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 90)
+            #expect(!results.isEmpty && results.allSatisfy { $0.state == .available })
+            let record = try #require(try await store.noteRecord(id: note))
+            #expect(!record.isTrashed && record.title == "Trip")
+            #expect(try await store.noteBody(id: note) == "Pack the red bags")
+        }
+    }
+
+    /// Provenance, not text, decides: Halo's line moved by the owner comes out where it is now; Halo's line deleted
+    /// while the owner typed the same words into a line of their own elsewhere is done, and that line stays. (Words
+    /// written around Halo's line on that line keep its labels, so that case stays undoable.)
+    @Test func undoFollowsLabelsNotText() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let step = try await addition("Milk", to: note, store)
+            try await store.commitNote(
+                id: note, title: "Plan", body: "One\nMilk\nTwo", author: .owner, at: askEpoch + 60)
+            #expect(try await store.undoStep(id: step.id, at: askEpoch + 90).map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: note) == "One\nTwo")
+
+            let other = try await store.createNote(title: "Shop", body: "One\nTwo", at: askEpoch)
+            let second = try await addition("Milk", to: other, store)
+            let typed = "Buy Milk at the shop\nOne\nTwo"
+            try await store.commitNote(id: other, title: "Shop", body: typed, author: .owner, at: askEpoch + 60)
+            #expect(try await store.undoStep(id: second.id, at: askEpoch + 90).map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: other) == typed)
+        }
+    }
+
     /// Attacks on the merge of an addition: words written onto Halo's line keep the step undoable; Halo's line deleted
     /// by the owner is done; an older step undoes under a newer one; a line Halo repeated from the note stays once.
     @Test func undoOfAnAdditionUnderOwnerEditsNeverClaimsTooMuch() async throws {

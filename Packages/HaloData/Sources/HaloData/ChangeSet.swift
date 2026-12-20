@@ -770,7 +770,8 @@ enum ChangeJournal {
             && note["title"] as String? == written("title", "after_value")
     }
 
-    /// A body field of the set whose added lines the merge could not take out of the note as it is now.
+    /// A body field of the set whose text the merge could not take out, while Halo's labels still mark new lines.
+    /// A created note's body counts from an empty one.
     private static func leavesHalosText(_ db: Database, setID: String, skipping: Set<String>) throws -> Bool {
         for row in try Row.fetchAll(
             db,
@@ -780,16 +781,19 @@ enum ChangeJournal {
                 FROM change_field JOIN note ON note.id = change_field.object_id
                 WHERE change_field.change_set_id = ? AND change_field.object_kind = 'note'
                   AND change_field.field_name = 'body'
-                  AND change_field.before_version_id IS NOT NULL AND change_field.after_version_id IS NOT NULL
+                  AND change_field.after_version_id IS NOT NULL
                 """, arguments: [setID])
         {
             guard !skipping.contains(row["note_id"] as String), let current: String = row["current_id"] else {
                 continue
             }
-            if try LineMerge.leavesAddedText(
-                beforeBody: try SectionManifest.body(db, versionID: row["before_id"]),
+            let before: String? = row["before_id"]
+            if try LineMerge.leavesLabelledText(
+                beforeBody: try before.map { try SectionManifest.body(db, versionID: $0) } ?? "",
+                beforeRuns: try TaintRuns.load(db, versionID: before),
                 afterBody: try SectionManifest.body(db, versionID: row["after_id"]),
-                currentBody: try SectionManifest.body(db, versionID: current))
+                currentBody: try SectionManifest.body(db, versionID: current),
+                currentRuns: try TaintRuns.load(db, versionID: current))
             {
                 return true
             }

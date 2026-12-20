@@ -24,7 +24,68 @@ enum LineMerge {
         let loose = try revert(
             beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
             currentRuns: currentRuns, loose: true)
-        return loose.kept ? exact : loose
+        guard loose.kept else { return loose }
+        return try movedAdditions(
+            beforeBody: beforeBody, afterBody: afterBody, currentBody: currentBody, currentRuns: currentRuns)
+            ?? exact
+    }
+
+    /// A change that only added lines, whose every added line is still in the note unchanged but not where it was
+    /// put (the owner moved it): those lines come out wherever they are now, and every other line stays as it is.
+    /// Nil when the change also removed or replaced lines, or an added line is no longer in the note as written.
+    private static func movedAdditions(
+        beforeBody: String, afterBody: String, currentBody: String, currentRuns: [TaintRun]
+    ) throws -> Result? {
+        let before = try lines(of: beforeBody)
+        let after = try lines(of: afterBody)
+        let current = try lines(of: currentBody)
+        let edits = try myers(before.map { key($0.text, true) }, after.map { key($0.text, true) })
+        var added: [String] = []
+        for edit in edits {
+            switch edit {
+            case .delete: return nil
+            case .insert(let line):
+                let text = key(after[line].text, true)
+                if !text.trimmingCharacters(in: .whitespaces).isEmpty { added.append(text) }
+            case .equal: break
+            }
+        }
+        guard !added.isEmpty else { return nil }
+        let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
+        func isFirstParty(_ line: TextLine) -> Bool {
+            currentLabels[line.utf16Start..<line.utf16End].allSatisfy { $0 == .firstParty }
+        }
+        var removed = Set<Int>()
+        for text in added {
+            // A copy Halo labelled first, then the last copy: a line the note had before keeps an earlier place.
+            let candidates = current.indices.filter { !removed.contains($0) && key(current[$0].text, true) == text }
+            guard let pick = candidates.last(where: { !isFirstParty(current[$0]) }) ?? candidates.last else {
+                return nil
+            }
+            removed.insert(pick)
+        }
+        // The rest must still hold every line the note had before, as many times.
+        var remaining = current.indices.filter { !removed.contains($0) }.map { key(current[$0].text, true) }
+        for line in before {
+            guard let index = remaining.firstIndex(of: key(line.text, true)) else { return nil }
+            remaining.remove(at: index)
+        }
+        var body = ""
+        var labels: [TaintLabel] = []
+        for index in current.indices where !removed.contains(index) {
+            if !body.isEmpty, !body.hasSuffix("\n") {
+                body.append("\n")
+                labels.append(labels.last ?? .firstParty)
+            }
+            body += current[index].text
+            labels += currentLabels[current[index].utf16Start..<current[index].utf16End]
+        }
+        // A line break that only separated a removed last line goes with it.
+        if body.hasSuffix("\n"), !currentBody.hasSuffix("\n") {
+            body.removeLast()
+            labels.removeLast()
+        }
+        return Result(body: body, runs: TaintRuns.runs(from: labels), kept: false)
     }
 
     private static func revert(
@@ -56,25 +117,24 @@ enum LineMerge {
         return Result(body: merged.body, runs: merged.runs, kept: applied.kept)
     }
 
-    /// Whether reverting would leave some of the added lines in place: a hunk was not found whole, and the text of one
-    /// of its added lines is still in a line of `currentBody` that `beforeBody` did not have (the owner may have written
-    /// more on Halo's line). Undo of Halo's text must not then be called done.
-    static func leavesAddedText(beforeBody: String, afterBody: String, currentBody: String) throws -> Bool {
-        let before = try lines(of: beforeBody)
-        let after = try lines(of: afterBody)
-        let current = try lines(of: currentBody)
-        let exact = try myers(before.map(\.text), after.map(\.text))
-        guard apply(exact, before: before, after: after, current: current, loose: false).kept else { return false }
-        let edits = try myers(before.map { key($0.text, true) }, after.map { key($0.text, true) })
-        guard apply(edits, before: before, after: after, current: current, loose: true).kept else { return false }
-        let added = edits.compactMap { edit -> String? in
-            guard case .insert(let line) = edit else { return nil }
-            let text = key(after[line].text, true)
-            return text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : text
+    /// Whether undoing the change leaves text that the note did not have before and that is not the owner's: the
+    /// revert keeps a hunk, and a line of `currentBody` that `beforeBody` lacked still holds a unit labelled `mixed` or
+    /// `third-party`. Halo writes only those labels, and the owner's typing is first-party, so a word the owner changed
+    /// inside Halo's line leaves the rest of it Halo's, while a line the owner wrote holds none. Undo must not then be
+    /// called done.
+    static func leavesLabelledText(
+        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, currentBody: String, currentRuns: [TaintRun]
+    ) throws -> Bool {
+        let result = try revert(
+            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
+            currentRuns: currentRuns)
+        guard result.kept else { return false }
+        let old = Set(try lines(of: beforeBody).map { key($0.text, true) })
+        let labels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
+        return try lines(of: currentBody).contains { line in
+            !old.contains(key(line.text, true))
+                && labels[line.utf16Start..<line.utf16End].contains { $0 != .firstParty }
         }
-        let old = Set(before.map { key($0.text, true) })
-        let new = current.map { key($0.text, true) }.filter { !old.contains($0) }
-        return added.contains { line in new.contains { $0.contains(line) } }
     }
 
     /// A line as it is matched: without its line break when `loose`.
