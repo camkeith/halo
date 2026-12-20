@@ -248,3 +248,31 @@ Where the code or a closer look changed the plan, and why.
 49. An address with a host and a path but no scheme ("evil.example/pay") is a link fact, compared with its host in lower case. Words with a slash ("and/or", "A.M./P.M.") are not hosts: a host needs a final label of two or more letters and a dot before it.
 50. `CommandPrompt` escapes losslessly. An `&lt;` the note already has before a tag name gains an `amp;` before the `<` is escaped, and `restore` undoes both in reverse order, so a note that says "&lt;source>" comes back as written. An instruction of only hidden characters is no instruction.
 51. "This repeats your note" fires only on a near-exact echo: at least nine in ten of the note's lines back in a note of five lines or more, with the result at most a fifth longer, or every line of a shorter note. A table or list made from the note repeats it on purpose and is not warned about; the warnings fixture no longer shows it.
+
+## Build notes (slice 2)
+
+**Reading and checking another app's selection (2.1, 2.2)**
+
+52. `CommandSelection.recheck` stands for the plan's `stillMatches`. It returns the fresh `InsertionTarget` that `TextInserter.insert` needs, or nil, so the check and the write use one capture of the field.
+53. Undo has its own `reselect`: it selects the range Halo wrote, reads the selection back and returns a target only when it is Halo's text. A token evicted from the client's map of the last 32 elements fails `select`, so Undo offers Copy Original instead.
+54. Refusals come before any text read, in this order: Halo's own pid (slice 1's notes path, so the read is never made), an app typing may not reach, a terminal by bundle id (no AX call), the AX API off, no focused field, a password field, a terminal by class, and a browser's own field (`DictationController.browserBundleIDs` without a web area ancestor). `CommandSelectionTests` counts the calls of each.
+55. A selection longer than 64 KB is refused by its range before its text is read, or by its text when the app reports no range.
+56. The panel is anchored to the selection's bounds, flipped from AX coordinates (top left of the main screen) to AppKit's; without bounds, to the element's frame; without either, 72 pt above the bar's place at the bottom of the visible frame.
+
+**Accept, Undo and the toasts (2.3, 2.4)**
+
+57. Refusals are toasts (lead decision 1). Only "can't work with text in {app}" has an action, Open Settings, which shows the typing guide over System Settings as Diagnostics does. An empty selection says "Select the text you want to change, then try again." (decision 2), and a command in Halo outside a note says "Voice commands work in notes and on text you select in other apps." (decision 3).
+58. Accept waits up to 3 s while a dictation is being written (`.finalizing`), so the two pastes never share the clipboard; after that the panel says "Halo is still writing a dictation. Press Return again in a moment." It then orders the panel out, waits up to 300 ms for the app to be in front, rechecks and writes.
+59. A moved selection, field, app or permission shows the panel again with "The selection changed. Copy the result instead." and Copy only. A rejected clipboard write (`pasteboardRejected`) says "Halo couldn't paste the result. Try again or copy it." and keeps Accept: nothing was written and nothing was copied, so no toast claims a copy. `copiedInstead` closes the panel and says "Copied instead" with "Press ⌘V in {app} to paste the result."
+60. The original lives in one `CommandOriginal`, captured only by the Undo toast's actions. Its key is `commands.replaced` (the plan said `command.replaced`; the slice 1 notice key is `commands.notice`). A new command, the toast closing or expiring, the app quitting, `drop()` (lock, sleep, another user, quit) and a failed Undo's own toast replacing it all release it. A test-only counter, `CommandOriginal.live`, proves it in `AppCommandTests`.
+61. An insertion that could not be verified gives "Replaced in {app}" with "Halo couldn't check it. Press ⌘Z there to undo." and Copy Original, because Undo would have no proof of where Halo's text is.
+62. Undo waits for a dictation as Accept does, and writes only to the field it reselected. A failure says "Couldn't undo in {app}" with "Press ⌘Z there, or copy your original text." and Copy Original.
+63. When the app quits, its open panel closes and its Undo toast goes, so a relaunched app with a new pid never receives the original.
+64. A result for another app is plain text (`CommandPlainText`): tables become tab-separated rows, heading and bold marks go, and a kind the selection already used stays. A result that only differs from the source in marks is "nothing to change".
+65. Log lines carry codes only: `command read outcome=selected|empty|refused reason=`, `command apply outcome=replaced|unverified|changed|copied|notPasted|dictating|dropped` and `command undo outcome=done|failed`. No app name, text or length.
+
+**Edition, docs and snapshots (2.5, 2.6)**
+
+66. The store edition keeps `AppCommandTarget.Access()`, which reaches no app, so a command outside a note there gives "In this edition voice commands work in Halo's notes." The footnote adds the same sentence; the direct edition's footnote begins "In a note or on text you select in any app", and the sheet row says "While you hold, in a note or on selected text".
+67. The privacy text says that a voice command's reads are separate from the one context read per dictation, that Accept and Undo go through the clipboard like dictation, and that the original stays in memory until the Undo notice closes, another command begins, the app quits or the Mac locks or sleeps. The terms' AI-output paragraph says "your text".
+68. The panel snapshots are `command-panel-app-diff` and `command-panel-selection-changed`; the toasts are `notification-toast-command-replaced`, `-unverified`, `-undo-failed`, `-not-allowed`, `-terminal`, `-address-bar`, `-empty` and `-elsewhere`, drawn from the controller's own builders.
