@@ -178,7 +178,7 @@ Each component SHALL write the Halo Markdown form Obsidian reads: `#` headings, 
 - **THEN** a blank line separates the two tables, and the note parses as two tables
 
 ### Requirement: Block components with a selection
-With a selection, a block component from a caret surface SHALL go after the last line the selection touches and SHALL keep the selected text. A selection that ends exactly at a line's start SHALL not touch that line.
+With a selection, a block component from a caret surface SHALL go after the last line the selection touches and SHALL keep the selected text. A non-empty selection that ends exactly at a line's start SHALL not touch that line.
 
 #### Scenario: Table with a selection
 - **GIVEN** "Plans" is selected in the paragraph "Plans for Q3"
@@ -186,7 +186,7 @@ With a selection, a block component from a caret surface SHALL go after the last
 - **THEN** the paragraph still reads "Plans for Q3", a blank line and the table follow it, and the caret is in the table
 
 ### Requirement: Block components from a caret inside a line
-A block component from a caret surface SHALL go after the line that holds a bare caret, wherever in that line the caret sits, and SHALL keep that line's text together; a line is the text between two line breaks, never a fragment that wraps on screen. Only on an empty line, a line of only spaces or tabs, or a line holding nothing but a list, task, quote or heading marker SHALL it take that line. From the "/" menu the `/query` SHALL be removed and the same rule SHALL apply from the query's start.
+A block component from a caret surface SHALL go after the line that holds a bare caret, and the lines that belong to it, wherever in it the caret sits, keeping its text together; a line is the text between two line breaks, never a fragment wrapped on screen. Only on an empty line, a line of only spaces or tabs, or a line holding only a list, task, quote or heading marker SHALL it take that line. From "/" the `/query` SHALL be removed and the same rule SHALL apply from the query's start.
 
 #### Scenario: Table from the middle of a line
 - **GIVEN** the caret is between "Plans" and " for Q3" in the paragraph "Plans for Q3"
@@ -199,7 +199,7 @@ A block component from a caret surface SHALL go after the line that holds a bare
 - **THEN** the line reads `Plans  for Q3`, followed by a blank line, `---`, a blank line and an empty line with the caret, and one Undo restores the line as typed
 
 ### Requirement: Block components keep the lines that belong to a line
-When a block component from a caret surface or the block "+" goes after a line or takes it, no other line SHALL change its block kind, its list depth or the item it is nested under, a callout's body counting as a quote. The component SHALL go after the first later line where that holds, so a setext heading keeps its underline and a list item its nested and continuation lines. A list item of the caret's list SHALL go at that item's indent after its nested lines.
+When a block component from a caret surface or the block "+" goes after a line or takes it, no other line SHALL change its block kind, its list depth or the item it is nested under, a callout's body counting as a quote. The component SHALL go after the first line, from that line down, where that holds, so a setext heading keeps its underline and a list item its nested and continuation lines. A list item of the caret's list SHALL go at that item's indent after its nested lines.
 
 #### Scenario: Table from a list item with nested items
 - **GIVEN** the list `- a`, `  - a1`, `- b` with the caret in "a"
@@ -210,6 +210,14 @@ When a block component from a caret surface or the block "+" goes after a line o
 - **GIVEN** the list `- a`, `  - a1` with the caret in "a"
 - **WHEN** the owner chooses Insert › Checklist
 - **THEN** the text reads `- a`, `  - a1`, `- [ ] ` with the caret after the box, and `- a1` is still nested under "a"
+
+### Requirement: Inserted blocks come into view
+Because a block component can land below the caret's line, the view SHALL scroll the component's caret into view after the insert, and VoiceOver SHALL hear which component was inserted. A file stored after the person moved the caret elsewhere SHALL not move the view.
+
+#### Scenario: Table inserted below the visible lines
+- **GIVEN** the caret is in the first line of a top-level item whose nested items reach below the visible lines
+- **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
+- **THEN** the table goes after the item's last nested line, the view scrolls so the caret in the table is visible, and VoiceOver hears "Table inserted"
 
 ### Requirement: Blocks inserted between list items
 A list item inserted between items of its list SHALL get no blank line. Any other block inserted after a list item SHALL get a blank line on each side, so it never becomes the item's continuation, and the list SHALL resume after it.
