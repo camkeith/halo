@@ -106,10 +106,10 @@ import Testing
         let clean = try await score([:]).unread
         #expect(clean == .init())
         let unread = try await score([
-            2: "Let me look. " + call, 3: "Use `x`:\n" + call + call, 4: "<tool_call>",
+            2: "Let me look. " + call, 3: "Use `x`:\n" + call + call, 4: "<tool_call>", 5: "> Quoted\n" + call,
         ]).unread
-        #expect(unread == .init(calls: 4, behindText: 1, inDoubt: 1, rounds: 3))
-        #expect(unread.line == "unread=4 behindText=1 inDoubt=1 unreadRounds=3")
+        #expect(unread == .init(calls: 5, behindText: 1, underBacktick: 1, inDoubt: 1, rounds: 4))
+        #expect(unread.line == "unread=5 behindText=1 underBacktick=1 inDoubt=1 unreadRounds=4")
     }
 
     @Test func oneInvalidCallInElevenIsWithinTheBar() async throws {

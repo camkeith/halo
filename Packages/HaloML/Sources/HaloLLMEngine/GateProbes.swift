@@ -185,14 +185,19 @@
         struct Unread: Sendable, Equatable {
             var calls = 0
             var behindText = 0
+            var underBacktick = 0
             var inDoubt = 0
             var rounds = 0
 
-            var line: String { "unread=\(calls) behindText=\(behindText) inDoubt=\(inDoubt) unreadRounds=\(rounds)" }
+            var line: String {
+                "unread=\(calls) behindText=\(behindText) underBacktick=\(underBacktick) inDoubt=\(inDoubt) "
+                    + "unreadRounds=\(rounds)"
+            }
 
             mutating func add(_ other: Unread) {
                 calls += other.calls
                 behindText += other.behindText
+                underBacktick += other.underBacktick
                 inDoubt += other.inDoubt
                 rounds += other.rounds
             }
@@ -275,7 +280,8 @@
                 if reader.malformed > 0 {
                     outcome.unread.add(
                         Unread(
-                            calls: reader.malformed, behindText: reader.behindText, inDoubt: reader.inDoubt, rounds: 1))
+                            calls: reader.malformed, behindText: reader.behindText, underBacktick: reader.underBacktick,
+                            inDoubt: reader.inDoubt, rounds: 1))
                     messages.append(["role": "tool", "content": "{\"error\": \"the tool call could not be parsed\"}"])
                 }
                 sawToolResult = true

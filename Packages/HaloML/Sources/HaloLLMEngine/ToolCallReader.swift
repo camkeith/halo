@@ -174,15 +174,18 @@ struct ToolCallReader {
     private var hasHTML = false
     /// Where the last whole call or the thinking ended. A call may follow in the same line.
     private var blockEnd = 0
+    /// Where the rest of a line begins after a removed block or the thinking. `beginRest` has still to look at it.
+    private var restStart: Int?
     /// No later call runs.
     private var isBroken = false
     private(set) var calls: [ToolCall] = []
     /// Calls that were cut off, that do not parse, that repeat a parameter, that stand without their frame, in doubt
     /// or after an unreadable call, or that name a tool not in `tools`.
     private(set) var malformed = 0
-    /// Of these, whole calls that were refused only because text stands before them in their line, and those that could
-    /// be a quotation for another reason. `make catalog` shows what each rule costs.
+    /// Of these, whole calls that were refused because text stands before them in their line, because a line above them
+    /// in their paragraph holds code in backticks, or because of another doubt, a stray backtick included. `make catalog` shows what each rule costs.
     private(set) var behindText = 0
+    private(set) var underBacktick = 0
     private(set) var inDoubt = 0
 
     init(format: ToolCallFormat, tools: [LLMTool]) {
@@ -209,7 +212,7 @@ struct ToolCallReader {
         var visible: [UInt8] = []
         while let block = nextBlock() {
             show(upTo: block.lowerBound, in: &visible)
-            (shown, at, isSeam) = (block.upperBound, block.upperBound, true)
+            (shown, at, isSeam, restStart) = (block.upperBound, block.upperBound, true, block.upperBound)
         }
         undecided = limit - at
         // Text before `settled` holds no mark but quoted ones. After it, text goes out up to the next mark.
@@ -253,6 +256,10 @@ struct ToolCallReader {
                     let line = at
                     guard beginLine() else { return nil }
                     if at != line || checkedLine != line { continue }
+                }
+                if restStart == at {
+                    guard beginRest() else { return nil }
+                    continue
                 }
             }
             let byte = text[at]
@@ -317,7 +324,7 @@ struct ToolCallReader {
     private mutating func passBracket() -> Bool {
         if place == .thinking {
             if case .whole(let end) = match(Self.thinkClose, at: at) {
-                (place, at, blockEnd) = (placeAfterThinking, end, end)
+                (place, at, blockEnd, restStart) = (placeAfterThinking, end, end, end)
                 return true
             }
         } else if case .whole(let end) = match(Self.thinkOpen, at: at) {
@@ -327,7 +334,7 @@ struct ToolCallReader {
             // What came before may have been thinking too.
             malformed += calls.count
             calls = []
-            (at, blockEnd) = (end, end)
+            (at, blockEnd, restStart) = (end, end, end)
             return true
         }
         guard !isPartialMark(at) && at + 1 < limit || ended else { return false }
@@ -461,6 +468,18 @@ struct ToolCallReader {
             isQuote = isQuote || prefix.isQuoted
             followsBlank = false
         }
+        return true
+    }
+
+    /// The owner sees what follows a removed block or the thinking at the beginning of a line, and the model may have
+    /// meant it so. A tag or a quote there counts as in any line. After a fence there nobody can tell what is code. False
+    /// while only more text can tell.
+    private mutating func beginRest() -> Bool {
+        guard let prefix = prefix(), let opened = opening(after: prefix) else { return false }
+        restStart = nil
+        lineStart = prefix.end
+        isQuote = isQuote || prefix.isQuoted
+        if opened != nil { giveUp() }
         return true
     }
 
@@ -724,9 +743,17 @@ struct ToolCallReader {
         case .whole(let end, let names):
             let marks = openings(in: start..<end)
             // Everywhere else a Markdown parser could take it for a part of code, a link or raw HTML.
-            let isPlain = !hasBacktick && !hasTag && !hasHTML && !isUnclear && !isQuote
-            if !isPlain || !isFirst(start) {
-                if !isBroken { if isPlain { behindText += 1 } else { inDoubt += 1 } }
+            let isDoubtful = hasTag || hasHTML || isUnclear || isQuote
+            if !isFirst(start) || hasBacktick || isDoubtful {
+                if isBroken {
+                    // It follows a refused call, so it has no reason of its own.
+                } else if !isFirst(start) {
+                    behindText += 1
+                } else if isDoubtful {
+                    inDoubt += 1
+                } else {
+                    underBacktick += 1
+                }
                 isBroken = true
             }
             blockEnd = end
