@@ -1,5 +1,6 @@
 /// Reads the one `<rewrite>` envelope of a reply, while it streams and when it is complete (add-voice-commands D8).
-/// What a model writes before the envelope, such as its reasoning, is left out and never shown (build note 55).
+/// What a model writes before the envelope, such as its reasoning, is left out and never shown; a reply with no
+/// envelope at all is taken whole once it is complete, and never shown while it streams (build note 55).
 public struct CommandRewriteEnvelope {
     private static let opening = Array("<rewrite>".utf8)
     private static let closing = Array("</rewrite>".utf8)
@@ -23,7 +24,16 @@ public struct CommandRewriteEnvelope {
         return visible.isEmpty ? nil : visible
     }
 
-    var completedPayload: [UInt8]? { closed && failure == nil ? payload : nil }
+    /// The text in the envelope, or a whole reply that has no envelope at all (build note 55); nil for an envelope
+    /// that was opened and not closed, or a closing tag without an opening one.
+    var completedPayload: [UInt8]? {
+        guard failure == nil else { return nil }
+        if closed { return payload }
+        guard !isOpen, !String(decoding: leading, as: UTF8.self).localizedCaseInsensitiveContains("</rewrite") else {
+            return nil
+        }
+        return leading
+    }
 
     public mutating func append(_ chunk: String) {
         guard failure == nil else { return }

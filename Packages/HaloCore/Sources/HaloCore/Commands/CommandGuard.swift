@@ -42,6 +42,10 @@ public enum CommandGuard {
         envelope.append(reply)
         if let failure = envelope.failure { return .rejected(failure) }
         guard let payload = envelope.completedPayload else { return .rejected(.malformedFrame) }
+        // A reply without an envelope was not checked for marks while it streamed.
+        if containsProtocolMarker(InvisibleText.visible(String(decoding: payload, as: UTF8.self))) {
+            return .rejected(.unsafePayload)
+        }
         let written = CommandPrompt.restore(InvisibleText.visible(String(decoding: payload, as: UTF8.self)))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !written.isEmpty else { return .rejected(.empty) }
@@ -509,9 +513,9 @@ public enum CommandGuard {
             + String(String.UnicodeScalarView(kept)).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
             + " "
     }
-    /// "Sure, here is the rewritten text:" on a line of its own before the text.
+    /// "Sure, here is the rewritten text:" or "The new text is:" on a line of its own before the text.
     private static let preamble = regex(
-        #"\A(?:(?:sure|certainly|of course|okay|ok)[,!.]?[ \t]*)?here(?:['’]s| is| are)[ \t]+(?:the|your|a)[ \t]+(?:[\p{L}-]+[ \t]+){0,2}(?:text|version|sentence|sentences|paragraph|note|table|list|reply|rewrite|translation)[ \t]*:[ \t]*\r?\n\s*"#,
+        #"\A(?:(?:sure|certainly|of course|okay|ok)[,!.]?[ \t]*)?(?:here(?:['’]s| is| are)[ \t]+(?:the|your|a)[ \t]+(?:[\p{L}-]+[ \t]+){0,2}(?:text|version|sentence|sentences|paragraph|note|table|list|reply|rewrite|translation)|the[ \t]+(?:[\p{L}-]+[ \t]+){0,2}(?:text|version|sentence|sentences|paragraph|note|table|list|reply|rewrite|translation)[ \t]+is)[ \t]*:[ \t]*\r?\n\s*"#,
         [.caseInsensitive])
 
     private static func isStandIn(_ text: String, _ source: String) -> Bool {
