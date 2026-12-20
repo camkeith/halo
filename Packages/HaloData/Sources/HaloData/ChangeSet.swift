@@ -462,7 +462,7 @@ enum ChangeJournal {
     }
 
     /// Undo of a tombstoned set skips. Version ids are not the body text. Names of removed versions are cleared.
-    private static func tombstoneRemovedVersions(_ db: Database, versionIDs: [String]) throws {
+    static func tombstoneRemovedVersions(_ db: Database, versionIDs: [String]) throws {
         guard !versionIDs.isEmpty else { return }
         let marks = Array(repeating: "?", count: versionIDs.count).joined(separator: ", ")
         try db.execute(

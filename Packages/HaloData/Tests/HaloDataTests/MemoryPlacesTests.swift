@@ -1,0 +1,356 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+/// What Forget names and takes outside the memory itself: earlier text, files, cards and answers (add-agent-memory D6).
+@Suite struct MemoryPlacesTests {
+    // MARK: Earlier text
+
+    /// Ask still answers from a note's earlier version, also when the memory came from that note. Kept, all of it stays.
+    @Test(arguments: [true, false]) func anEarlierVersionOfANote(removes: Bool) async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let note = try await store.createNote(title: "Plan", body: "Crew\n\n\(words).", at: askEpoch)
+            let id = try await store.save(words, from: .taken(MemoryItem(.note, id: note)))
+            try await index(store)
+            var request = RetrievalLexicalQuery(
+                query: .init(terms: [.init(text: token)]), notes: .all, meetings: false)
+            let passage = try #require(try await store.retrievalLexicalPage(request).passages.first)
+            let reader = try await store.answer("It is them.")
+            let asked = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Who?", sentAt: askEpoch, lookIn: askScope())
+            try await store.createConversation(firstVersion: asked, attachments: [], at: askEpoch)
+            let cited = try await store.beginReply(versionID: asked.id, at: askEpoch)
+            try await store.registerAskRetrievalInputs(replyID: cited, citations: [1: passage.citation])
+            try await store.finishReply(
+                id: cited, state: .done, text: "The note says who.", modelID: nil, durationMs: 1, sources: [],
+                at: askEpoch)
+            for (day, body) in ["Nobody yet", "Still nobody"].enumerated() {
+                try await store.commitNote(
+                    id: note, title: "Plan", body: body, author: .owner,
+                    at: askEpoch.addingTimeInterval(Double(day + 1) * 86_400))
+            }
+            try await index(store)
+            request.history = .includeEarlier
+            #expect(try await store.retrievalLexicalPage(request).passages.count == 1)
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.map(\.id) == [note] && question.alsoIn.allSatisfy(\.isEarlier))
+            #expect(try await store.memoryPlaces(id: id).isEmpty, "the note does not say it now")
+            #expect(question.answers(eraseDictation: true, removeEarlier: false) == 0)
+            #expect(question.answers(eraseDictation: true, removeEarlier: true) == 1, "it read that version")
+            try await store.forgetMemory(question, eraseDictation: true, removeEarlier: removes)
+            #expect(try await store.replyText(reader.replyID) == "It is them.")
+            #expect(try await store.replyText(cited) == (removes ? "" : "The note says who."))
+            #expect(try await remains(of: token, store, fixture).isEmpty == removes)
+            let left = try await store.retrievalLexicalPage(request).passages
+            #expect(left.isEmpty == removes, "Ask answers from a place only while the owner keeps it")
+            #expect(try await store.noteVersions(id: note).count == (removes ? 2 : 3))
+        }
+    }
+
+    /// The current text stays, and so does an earlier version without the words. A long section is cut anywhere, so the
+    /// sentence can be in two pieces.
+    @Test func onlyTheVersionsThatSayItGo() async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            var notes: [String] = []
+            for length in stride(from: 2_040, through: 2_060, by: 4) {
+                let long = String(repeating: "x", count: length) + " \(words) " + String(repeating: "y ", count: 4_000)
+                let note = try await store.createNote(title: "Plan \(length)", body: "First text", at: askEpoch)
+                for (day, body) in [long, "Crew. \(words)"].enumerated() {
+                    try await store.commitNote(
+                        id: note, title: "Plan \(length)", body: body, author: .owner,
+                        at: askEpoch.addingTimeInterval(Double(day + 1) * 86_400))
+                }
+                notes.append(note)
+            }
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.count == 2 * notes.count, "each says it now and said it before")
+            #expect(Set(question.alsoIn.filter(\.isEarlier).map(\.id)) == Set(notes))
+            try await store.forgetMemory(question, eraseDictation: true)
+            for note in notes {
+                let versions = try await store.noteVersions(id: note).map(\.versionID)
+                var texts: [String] = []
+                for version in versions { texts.append(try await store.noteVersionText(versionID: version) ?? "") }
+                #expect(Set(texts) == ["First text", "Crew. \(words)"])
+            }
+            #expect(try await !remains(of: token, store, fixture).isEmpty, "the owner's current text is the owner's")
+        }
+    }
+
+    /// The title before a rename, which Undo could bring back.
+    @Test func anEarlierTitleOfANote() async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let note = try await store.createNote(title: words, body: "Crew", at: askEpoch)
+            try await store.commitNote(
+                id: note, title: "Plan", body: "Crew", author: .owner, at: askEpoch.addingTimeInterval(60))
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.map(\.id) == [note] && question.alsoIn.allSatisfy(\.isEarlier))
+            try await store.forgetMemory(question, eraseDictation: true)
+            #expect(try await remains(of: token, store, fixture) == [])
+            let title = try await store.withDatabase { db in
+                try String.fetchOne(db, sql: "SELECT title FROM note WHERE id = ?", arguments: [note])
+            }
+            #expect(title == "Plan")
+        }
+    }
+
+    /// Restore Previous Transcript would bring the words back, in any of its texts.
+    @Test(arguments: ["raw", "cleaned", "corrected"]) func aReplacedTranscript(place: String) async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let dictation = try await store.insertDictation(
+                rawText: place == "raw" ? words : "Raw", cleanedText: place == "cleaned" ? words : nil, bundleID: nil,
+                createdAt: askEpoch)
+            if place == "corrected" { try await store.setCorrectedText(id: dictation, text: words) }
+            try await store.retryDictation(id: dictation, fields: textFields("Other"))
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.map(\.id) == [dictation] && question.alsoIn.allSatisfy(\.isEarlier))
+            try await store.forgetMemory(question, eraseDictation: true)
+            #expect(try await remains(of: token, store, fixture) == [])
+            #expect(try await store.restorePreviousTranscript(id: dictation) == false)
+            #expect(try await store.dictation(id: dictation)?.rawText == "Other")
+        }
+    }
+
+    @Test func anEarlierSummaryOfACall() async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let call = try await store.call("It is them")
+            var sets: [String?] = []
+            for text in [words, "The docks"] {
+                let input = try #require(try await store.meetingSummaryInput(id: call))
+                let set = try await store.saveMeetingSummary(
+                    MeetingSummaryDraft(
+                        template: "general", modelID: "test", milliseconds: 1, droppedLines: 0,
+                        lines: [.init(kind: .decision, text: text, segmentIDs: input.segments.map(\.id))]),
+                    for: input, at: askEpoch)
+                sets.append(set)
+            }
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.map(\.id) == [call] && question.alsoIn.allSatisfy(\.isEarlier))
+            try await store.forgetMemory(question, eraseDictation: true)
+            #expect(try await remains(of: token, store, fixture) == [])
+            _ = try? await store.undoChangeSet(id: try #require(sets[1]), at: askEpoch)
+            #expect(try await store.meetingSummary(meetingID: call)?.lines.map(\.text) == ["The docks"])
+        }
+    }
+
+    /// Earlier text that appears while the question is open is asked about, and one that the owner keeps is not.
+    @Test(arguments: [true, false]) func earlierTextChangedMeanwhile(removes: Bool) async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let note = try await store.createNote(title: "Plan", body: words, at: askEpoch)
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.filter(\.isEarlier).isEmpty)
+            try await store.commitNote(
+                id: note, title: "Plan", body: "Nobody", author: .owner, at: askEpoch.addingTimeInterval(60))
+            guard removes else {
+                try await store.forgetMemory(question, eraseDictation: true, removeEarlier: false)
+                return
+            }
+            await #expect(throws: MemoryError.changed) {
+                try await store.forgetMemory(question, eraseDictation: true)
+            }
+            #expect(try await store.memories().count == 1)
+            #expect(try await store.noteVersions(id: note).count == 2)
+        }
+    }
+
+    /// Another memory said it before it changed, ended or was corrected. A question about the past can still read it.
+    @Test(arguments: ["changed", "ended", "corrected", "current"])
+    func anotherMemoryThatSaidIt(how: String) async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let first = try await store.save(words, from: .typed(typed(words)), since: on("2025-01-01"))
+            let next = "Cameron leads Harbor"
+            switch how {
+            case "changed":
+                try await store.changeMemory(
+                    id: first, to: next, marks: typed(next), on: on("2025-06-01"), at: askEpoch)
+            case "ended": try await store.endMemory(id: first, on: on("2025-06-01"), at: askEpoch)
+            case "corrected": try await store.correctMemory(id: first, to: next, marks: typed(next), at: askEpoch)
+            default:
+                let longer = "Jon leads Harbor in May"
+                try await store.correctMemory(id: first, to: longer, marks: typed(longer), at: askEpoch)
+            }
+            let again = try await store.save(words, from: .typed(typed(words)))
+            let similar = try await store.memoryForgetQuestion(id: again).similar
+            #expect(similar.map(\.memoryID) == [first] && again != first)
+            #expect(similar.map(\.isOpen) == [how == "current"])
+            if how != "current" {
+                let version = try #require(similar.first)
+                #expect(version.words == words)
+                try await store.forget(first, version: version.id)
+                #expect(try await store.memoryForgetQuestion(id: again).similar.isEmpty)
+            }
+        }
+    }
+
+    // MARK: Names and files
+
+    /// A call's title and the text of a file in another message are in no word index.
+    @Test func aCallTitleAndAnotherFile() async throws {
+        try await withAskStore { store, _ in
+            let words = "Jon leads Harbor"
+            let id = try await store.tell(words)
+            let call = try await finishedMeeting(store, at: askEpoch, title: words, state: .done)
+            let inside = try await askChat(store, text: "Read this", drafts: [(askDraft("So \(words)."), "a.txt")])
+            let named = try await askChat(store, text: "And this", drafts: [(askDraft("Docks"), "\(words).txt")])
+            let places = try await store.memoryForgetQuestion(id: id).alsoIn
+            let messages = [inside, named].compactMap { $0.selectedPath().first?.id }
+            #expect(Set(places.map(\.id)) == Set(messages + [call]) && places.count == 3)
+        }
+    }
+
+    /// The files of the request go with it unless the owner keeps them. The same file in another message stays.
+    @Test(arguments: [true, false], [true, false])
+    func theFilesOfTheRequest(deletes: Bool, isShared: Bool) async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let text = "Remember that \(words)"
+            let drafts = [askDraft("Crew"), askDraft("Docks")]
+            let request = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: text, origins: typed(text), sentAt: askEpoch,
+                lookIn: askScope(), attachments: [askRef(drafts[0], "\(token).txt"), askRef(drafts[1], "b.txt")])
+            try await store.createConversation(firstVersion: request, attachments: drafts, at: askEpoch)
+            let other = isShared ? try await askChat(store, text: "Read", drafts: [(drafts[1], "b.txt")]) : nil
+            let id = try await store.save(
+                words, from: .asked(versionID: request.id, range: "Remember that ".utf16.count..<text.utf16.count))
+            _ = try await store.branchConversation(throughVersionID: request.id, at: askEpoch)
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.files.map(\.name) == ["b.txt", "\(token).txt"])
+            #expect(try await store.forgetMemory(question, eraseDictation: true, deleteFiles: deletes))
+            #expect(attachmentFiles(fixture).count == (deletes ? (isShared ? 1 : 0) : 2))
+            #expect(try await askCount(store, "ask_blob") == attachmentFiles(fixture).count)
+            #expect(try await remains(of: token, store, fixture).isEmpty == deletes)
+            if let other {
+                #expect(try await store.conversation(id: other.id)?.selectedPath().first?.attachments.count == 1)
+            }
+        }
+    }
+
+    /// Delete on a refused message takes the whole message.
+    @Test func theFilesOfARefusedMessageGo() async throws {
+        try await withAskStore { store, fixture in
+            let draft = askDraft("Crew")
+            let text = "Remember that my PIN is 4821"
+            let refused = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: text, origins: typed(text), sentAt: askEpoch,
+                lookIn: askScope(), attachments: [askRef(draft, "pin.txt")])
+            try await store.createConversation(firstVersion: refused, attachments: [draft], at: askEpoch)
+            #expect(attachmentFiles(fixture).count == 1)
+            #expect(try await store.eraseRefusedMessage(versionID: refused.id))
+            #expect(attachmentFiles(fixture).isEmpty)
+            #expect(try await askCount(store, "ask_version_attachment") == 0)
+        }
+    }
+
+    // MARK: Cards and answers
+
+    /// A card keeps its own copy, which can be the last one: here the item says something else by now.
+    @Test(arguments: ["dictation", "note", "meeting", "chat"], [true, false])
+    func noCardKeepsTheWords(kind: String, reads: Bool) async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let version = try await store.openVersion(id)
+            let item: String
+            switch kind {
+            case "dictation":
+                item = try await store.insertDictation(
+                    rawText: "Docks", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            case "note": item = try await store.createNote(title: "Docks", body: "Docks", at: askEpoch)
+            case "meeting": item = try await store.call("Docks")
+            default: item = try await askChat(store, text: "Docks", drafts: []).id
+            }
+            let answer = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Who runs it?", sentAt: askEpoch, lookIn: askScope())
+            try await store.createConversation(firstVersion: answer, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: answer.id, at: askEpoch)
+            try await store.registerAskMeetingInputs(
+                replyID: reply, sources: [], previousReplies: [], memories: reads ? [version] : [])
+            try await store.finishReply(
+                id: reply, state: .done, text: "It is them.", modelID: nil, durationMs: 1,
+                sources: [
+                    AskSourceRecord(number: 1, kind: kind, itemID: item, excerpt: "So \(words).", title: "Plan"),
+                    AskSourceRecord(number: 2, kind: kind, itemID: item, excerpt: "Docks", title: words),
+                    AskSourceRecord(number: 3, kind: kind, itemID: item, excerpt: "The docks", title: "Docks"),
+                ], at: askEpoch)
+            #expect(try await !remains(of: token, store, fixture).isEmpty)
+            try await store.forget(id)
+            #expect(try await remains(of: token, store, fixture) == [])
+            let cards = try await store.withDatabase { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT coalesce(excerpt, 'none') || excerpt_removed FROM ask_source WHERE reply_id = ?
+                        ORDER BY number
+                        """, arguments: [reply])
+            }
+            // A card of a chat takes the chat's title of now, so it keeps its other words.
+            #expect(cards == ["none1", kind == "chat" ? "Docks0" : "none1", "The docks0"])
+        }
+    }
+
+    /// The same words in another writing, and a running answer is compared in the same way.
+    @Test(arguments: [
+        (
+            "Jon\u{306F}\u{6771}\u{4EAC} office\u{3092}\u{62C5}\u{5F53}",
+            "\u{4E86}\u{89E3}\u{FF1A}Jon\u{306F}\u{6771}\u{4EAC}office\u{3092}\u{62C5}\u{5F53}\u{3057}\u{307E}\u{3059}",
+            true
+        ),
+        (
+            "\u{77ED}\u{304F} \u{7B54}\u{3048}\u{3066}",
+            "\u{77ED}\u{304F}\u{7B54}\u{3048}\u{3066}\u{304F}\u{3060}\u{3055}\u{3044}", true
+        ),
+        (
+            "\u{D55C}\u{AD6D}\u{C5B4}\u{B85C} \u{B2F5}\u{D574} \u{C8FC}\u{C138}\u{C694}",
+            "\u{D55C}\u{AD6D}\u{C5B4}\u{B85C} \u{B2F5}\u{D574} \u{C8FC}\u{C138}\u{C694}\u{B77C}\u{ACE0}", true
+        ),
+        ("Stra\u{DF}e 12 is home", "STRASSE 12 is home", true), ("Strasse 12 is home", "Stra\u{DF}e 12 is home", true),
+        ("Jon's caf\u{E9} is open", "Jon\u{2019}s cafe is open", true),
+        ("Jon leads Harbor", "Jon **leads**\n_Harbor_", true),
+        ("Jon leads Harbor-7", "jon leads harbor 7", true),
+        ("Jon leads Harbor", "Jon leads \u{FF28}arbor\u{3067}\u{3059}", true),
+        ("Jon leads Harbor", "Jon leads Harbors", false), ("Jon leads Harbor", "Jon now leads Harbor", false),
+    ]) func anAnswerElsewhereThatRepeatsIt(words: String, text: String, isSame: Bool) async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let done = try await store.answer(text)
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Why?", sentAt: askEpoch, lookIn: askScope())
+            try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+            let running = try await store.beginReply(versionID: version.id, at: askEpoch)
+            try await store.updateReplyText(id: running, text: text)
+            #expect(try await store.memoryForgetQuestion(id: id).answers == (isSame ? 2 : 0))
+            try await store.forget(id)
+            for reply in [done.replyID, running] {
+                #expect(try await store.replyText(reply) == (isSame ? "" : text))
+            }
+        }
+    }
+
+    private func index(_ store: LocalStore) async throws {
+        for _ in 0..<16 {
+            if try await store.advanceRetrievalBackfill(mayProceed: { true }) == .idle { return }
+        }
+        Issue.record("the index did not finish")
+    }
+}

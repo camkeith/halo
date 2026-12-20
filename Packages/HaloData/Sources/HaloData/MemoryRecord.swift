@@ -36,8 +36,8 @@ public struct MemoryDate: Equatable, Sendable {
         let first =
             switch precision {
             case .day, .by: day
-            case .month: "\(day.prefix(7))-01"
-            case .year: "\(day.prefix(4))-01-01"
+            case .month: "\(day.dropLast(3))-01"
+            case .year: "\(day.dropLast(6))-01-01"
             }
         self.init(day: first, precision: precision, zone: zone.identifier)
     }
@@ -51,16 +51,19 @@ public struct MemoryDate: Equatable, Sendable {
         let phrase = String(match.1)
         if phrase.wholeMatch(of: /\d{4}/) != nil {
             guard let year = calendar.date(from: DateComponents(year: Int(phrase))), year <= now else { return nil }
-            return MemoryDate(year, .year, in: zone)
+            return MemoryDate(year, .year, in: zone).ifPlausible
         }
         guard let span = DateResolver(calendar: calendar).resolveRange(phrase, now: now, preference: .recent),
             span.start <= now
         else { return nil }
         let units: [(Calendar.Component, Precision)] = [(.day, .day), (.month, .month), (.year, .year)]
-        return units.first { calendar.dateInterval(of: $0.0, for: span.start) == span }.map {
-            MemoryDate(span.start, $0.1, in: zone)
+        return units.first { calendar.dateInterval(of: $0.0, for: span.start) == span }.flatMap {
+            MemoryDate(span.start, $0.1, in: zone).ifPlausible
         }
     }
+
+    /// Nil outside the years 1000 to 9999. Days are also compared as text, which needs four digits.
+    var ifPlausible: MemoryDate? { day.utf8.count == 10 && day >= "1000" ? self : nil }
 
     /// The calendar day of an instant as memories compare them.
     public static func day(of date: Date, in zone: TimeZone) -> String {
@@ -261,6 +264,8 @@ public enum MemoryError: Error, Equatable {
     case endsBeforeStart
     /// A start, a change or an end after today. Halo would answer as if that day had come.
     case inFuture
+    /// A year such as 203 or 12026, which is a slip of the keyboard.
+    case notAYear
     /// No current memory with that id.
     case notFound
     /// Something changed since the owner was shown it: "This memory changed. Check it again."

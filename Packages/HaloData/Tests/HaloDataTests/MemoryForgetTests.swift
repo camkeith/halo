@@ -451,6 +451,8 @@ import Testing
                     $0, sql: "SELECT erased_for FROM ask_reply WHERE meeting_inputs_erased = 1 AND state = 'stopped'")
             }
             #expect(why == Array(repeating: "memory", count: 4))
+            let details = try await store.replyDetails(conversationID: copied)
+            #expect(copy.map { details[$0.id]?.isForgotten } == [false, true, true])
         }
     }
 

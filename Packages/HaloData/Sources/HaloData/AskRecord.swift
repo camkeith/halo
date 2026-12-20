@@ -222,6 +222,8 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let sources: [AskSourceRecord]
     /// How many wishes about answers were in its prompt, or in an earlier reply's that it read.
     public let preferences: Int
+    /// Forget cleared it: it used a memory, or repeated its words.
+    public let isForgotten: Bool
 }
 
 public struct AskConversationSnapshot: Equatable, Sendable {

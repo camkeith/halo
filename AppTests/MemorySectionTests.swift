@@ -119,7 +119,7 @@ import Testing
         let memories = try #require(fixture.memories)
         let id = try #require(fixture.ids["harbor"])
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
-        #expect(question.state.title == "Forget “Jon leads the Harbor project”?" && question.erasesDictation)
+        #expect(question.state.title == "Forget “Jon leads the Harbor project”?" && question.chosen.count == 3)
         #expect(
             question.state.intro == [
                 "The whole message where you said this will be erased, in every copy of the chat.",
@@ -129,7 +129,8 @@ import Testing
         #expect(
             lines.prefix(3) == [
                 "This also forgets 1 other fact that came only from that dictation.",
-                "Also said in 1 note and 1 call. Halo keeps those and may answer from them.",
+                "Also said in 1 note and 1 call. Halo keeps those and may answer from them. "
+                    + "To remove that too, change them before you forget this.",
                 "Also in Trash: 1 note. Putting it back brings the words back.",
             ])
         #expect(
@@ -137,14 +138,24 @@ import Testing
                 "Backups and exports made before now can still hold it, and restoring a backup brings it back.",
                 "This cannot be undone.",
             ])
-        question.erasesDictation = false
+        #expect(
+            question.state.boxes.map(\.title) == [
+                "Also erase the whole dictation where you said it, and its audio.",
+                "Also remove earlier text that says it from 1 note. What it says now stays.",
+                "Also delete the file in that message.",
+            ])
+        #expect(question.state.boxes.map { $0.items.map(\.text) }.suffix(2) == [["Note: Harbor crew"], ["Crew.txt"]])
+        question.chosen.remove(.dictations)
         #expect(question.state.lines.map(\.text) == Array(lines.dropFirst()), "the count follows the box")
+        question.chosen.remove(.earlierText)
+        #expect(question.state.lines.first?.text == "Halo keeps that earlier text and may answer from it.")
+        question.chosen.insert(.earlierText)
 
         _ = try await fixture.store.createNote(title: "New", body: "Jon leads the Harbor project.", at: .now)
         let launch = try #require(fixture.ids["launch"])
         let answered = try await fixture.store.memoryForgetQuestion(id: launch)
         #expect(answered.dictationIDs.isEmpty)
-        question.erasesDictation = true
+        question.chosen.insert(.dictations)
         #expect(await question.confirm())
         #expect(
             try await words(fixture).isDisjoint(with: [
@@ -165,6 +176,30 @@ import Testing
         #expect(question.state.problem == "This changed while you read it. Check it again." && !question.isBusy)
         #expect(await question.confirm())
         #expect(try await fixture.store.memoryHistory(id: id).isEmpty)
+    }
+
+    /// Another memory's past opens as Remove This Version, and one choice on a changed question stays (D6).
+    @Test func aSentenceThatAnotherMemoryHeldBefore() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let memories = try #require(fixture.memories)
+        let words = "Jon sits on floor 2"
+        guard
+            case .saved(let id, _) = try await fixture.store.saveMemory(
+                words, kind: .fact, from: .typed([AskInputSpan(0..<words.utf16.count, .typed)]), confirmed: true,
+                at: .now)
+        else { return #expect(Bool(false)) }
+        let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
+        let item = try #require(question.state.lines.flatMap(\.items).first { $0.text == "Before: \(words)" })
+        #expect(item.action == "Remove…")
+        question.chosen.remove(.files)
+        #expect(await !question.askAgain() && question.chosen == [.dictations, .earlierText])
+        #expect(await !question.open(item.id))
+        #expect(question.state.title == "Remove “\(words)”?" && question.chosen.count == 3)
+        #expect(await question.confirm())
+        let floor = try #require(fixture.ids["floor"])
+        let left = try await fixture.store.memoryHistory(id: floor).map(\.words)
+        #expect(Set(left) == ["Jon sits on floor 3", "Jon sits on floor 4"])
     }
 
     @Test func aRefusedForgetSaysWhy() async throws {
@@ -191,7 +226,7 @@ import Testing
         #expect(question.state.title == "Forget all memories?")
         #expect(
             question.state.lines.contains {
-                $0.text.hasSuffix("that say the same stay, and Halo may answer from them.")
+                $0.text.hasSuffix("that say the same or said it before stay, and Halo may answer from them.")
             })
         #expect(await question.confirm())
         #expect(try await fixture.store.memories(includingPast: true).isEmpty)

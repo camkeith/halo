@@ -1363,6 +1363,11 @@ enum AskStore {
                     WHERE kind = 'chat' AND item_id = ?
                     """, arguments: [id])
         }
+        return try deleteUnusedFiles(db)
+    }
+
+    /// Deletes the content that no message links any more. Returns its files as `purge` does.
+    static func deleteUnusedFiles(_ db: Database) throws -> [String] {
         let orphans = try String.fetchAll(
             db,
             sql: """
@@ -1522,7 +1527,7 @@ enum AskStore {
             db,
             sql: """
                 SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
-                  evidence_items, evidence_dates, (
+                  evidence_items, evidence_dates, erased_for IS NOT NULL AS is_forgotten, (
                     SELECT count(DISTINCT memory_id) FROM ask_reply_memory JOIN memory ON memory.id = ask_reply_memory.version_id
                     WHERE reply_id = ask_reply.id AND kind = 'preference') AS preferences
                 FROM ask_reply
@@ -1548,7 +1553,7 @@ enum AskStore {
                 replyID: replyID, versionID: versionID, durationMilliseconds: row["duration_ms"],
                 failure: memoryRefusal == nil ? storedFailure : AskLogLine.FailureReason.notEnoughMemory.rawValue,
                 memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [],
-                preferences: row["preferences"])
+                preferences: row["preferences"], isForgotten: row["is_forgotten"])
         }
         return details
     }

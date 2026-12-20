@@ -46,7 +46,7 @@ import Testing
         let sheet = MemoryForgetSheet(
             state: MemoryForgetState(
                 title: "Forget “Jon leads Harbor”?", intro: [], lines: [.init("This cannot be undone.")]),
-            erasesDictation: .constant(false), open: { _ in }, cancel: { cancelled += 1 },
+            chosen: .constant([]), open: { _ in }, cancel: { cancelled += 1 },
             confirm: { forgotten += 1 })
         try press("\r", 36, in: sheet)
         #expect(forgotten == 0)

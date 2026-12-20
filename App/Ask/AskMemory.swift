@@ -102,7 +102,8 @@ nonisolated enum AskMemory {
     ) async throws -> Recalled {
         let query = AskQueryTerms.parse(question, now: asked, calendar: calendar)
         let question = MemoryQuestion(question, query: query)
-        let all = try await store.memories(for: question).filter(\.isUsable)
+        let read = try await store.memories(for: question)
+        let all = read.versions.filter(\.isUsable)
         let wishes = all.filter { $0.kind == .preference && $0.isOpen }
         var recalled = Recalled(
             memory: .init(preferences: wishes.map(\.words), isOnTop: tier == .gigabytes48),
@@ -112,7 +113,7 @@ nonisolated enum AskMemory {
 
         let memories = Dictionary(grouping: all.filter { $0.kind == .fact }, by: \.memoryID).values.compactMap {
             versions in
-            versions.compactMap { question.matches($0.words) }.max().map { (count: $0, versions: versions) }
+            versions.compactMap { read.held[$0.id] }.max().map { (count: $0, versions: versions) }
         }
         guard !memories.isEmpty else { return recalled }
         // Every day the question names. Swift decides which versions may have been true then, and the model is told (D3).
@@ -225,6 +226,7 @@ nonisolated enum AskMemory {
         case .notOwnWords: "Not saved. Only words you typed or dictated can change how Halo answers."
         case .stillSaving: "Not saved. Its dictation is still being saved. Try again in a moment."
         case .inFuture: "Not saved. Choose today or an earlier day. Memory cannot hold a day that has not come yet."
+        case .notAYear: "Not saved. Check the year of that day."
         case .needsSave: needsSave
         case nil where (error as? StoreError) == .invalidText:
             "Not saved. A memory holds at most \(MemoryLimits.characters) characters."
@@ -332,7 +334,8 @@ nonisolated enum AskMemory {
         case .refuse(_, let isWholeMessage):
             if choice.isDeleting {
                 let question =
-                    "This erases it in every copy of this chat, with the answers after it"
+                    "This erases it in every copy of this chat, with "
+                    + (version.attachments.isEmpty ? "" : "its files, ") + "the answers after it"
                     + (isInDictations ? " and the whole dictation where you said it" : "") + ". This cannot be undone."
                 return AskMemoryCard(
                     title: "Delete this message?",

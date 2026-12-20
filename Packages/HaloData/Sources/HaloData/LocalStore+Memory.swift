@@ -16,28 +16,42 @@ extension LocalStore {
         }
     }
 
-    /// The wishes about answers, and every version of each memory that may match the question, newest first. The others
-    /// are left out unread, because a question waits for this. Words with other letters than a to z are not judged here.
-    public func memories(for question: MemoryQuestion) async throws -> [MemoryVersion] {
+    /// The wishes about answers, and every version of each memory that matches the question, newest first, with how many of
+    /// its main words each matching version holds. A question waits for this, so `MemoryQuestion.matches` gets only the
+    /// sentences that can match, once, and only the memories it takes are read. Words with other letters than a to z are
+    /// not judged by SQLite.
+    public func memories(for question: MemoryQuestion) async throws -> (versions: [MemoryVersion], held: [String: Int])
+    {
         let current = question.isAboutPast ? "expired_at IS NULL" : "expired_at IS NULL AND valid_to IS NULL"
         let parts = question.parts
+        let contains = parts.map {
+            "(" + ($0.map { _ in "instr(said, ?) > 0" } + ["0"]).joined(separator: " OR ") + ")"
+        }
         // SQLite refuses an expression with about a thousand parts, as a long pasted text would make it.
-        guard parts.count <= 200 else { return try await memories(includingPast: question.isAboutPast) }
-        let held = parts.map { "(" + ($0.map { _ in "instr(said, ?) > 0" } + ["0"]).joined(separator: " OR ") + ")" }
-        let holds = held.isEmpty ? "0" : "\(held.joined(separator: " + ")) >= \(min(2, held.count))"
+        let holds =
+            parts.count > 200
+            ? "1" : parts.isEmpty ? "0" : "\(contains.joined(separator: " + ")) >= \(min(2, parts.count))"
         return try await exclusive {
             try await self.read { db in
-                let ids = try String.fetchAll(
+                var held: [String: Int] = [:]
+                var ids: Set<String> = []
+                let rows = try Row.fetchCursor(
                     db,
                     sql: """
-                        SELECT DISTINCT memory_id FROM (
-                          SELECT memory_id, kind, replace(replace(lower(words), '''', ''), '\u{2019}', '') AS said
+                        SELECT id, memory_id, kind = 'preference' AS is_wish, words FROM (
+                          SELECT id, memory_id, kind, words, replace(lower(words), '''', '') AS said
                           FROM memory WHERE \(current) LIMIT -1  -- keeps `said` from being worked out again for each part
-                        ) WHERE kind = 'preference' OR length(CAST(said AS BLOB)) > length(said) OR \(holds)
-                        """, arguments: StatementArguments(parts.flatMap { $0 }))
-                return try MemoryStore.versions(
+                        ) WHERE kind = 'preference' OR octet_length(said) > length(said) OR \(holds)
+                        """, arguments: parts.count > 200 ? [] : StatementArguments(parts.flatMap { $0 }))
+                while let row = try rows.next() {
+                    let count = question.matches(row["words"])
+                    if count != nil || row["is_wish"] { ids.insert(row["memory_id"]) }
+                    held[row["id"]] = count
+                }
+                let versions = try MemoryStore.versions(
                     db, where: "\(current) AND memory_id IN (SELECT value FROM json_each(?))",
                     [String(decoding: JSONEncoder().encode(ids), as: UTF8.self)])
+                return (versions, held)
             }
         }
     }
@@ -70,7 +84,7 @@ extension LocalStore {
             return try await self.write { db in
                 let found = try MemoryStore.provenance(db, of: origin, words: words)
                 try MemoryStore.requireOwnHealth(words, found.made)
-                guard confirmed || (kind == .fact && found.made == .told && !MemoryRefusal.isOwnHealth(words)) else {
+                guard confirmed || (kind == .fact && found.made == .told && !MemoryRefusal.needsSave(words)) else {
                     throw MemoryError.needsSave
                 }
                 guard kind == .fact || found.made != .taken else { throw MemoryError.notOwnWords }

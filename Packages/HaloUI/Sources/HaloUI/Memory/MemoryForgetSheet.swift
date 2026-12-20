@@ -26,15 +26,20 @@ public struct MemoryForgetState: Equatable, Sendable {
         }
     }
 
+    /// What the owner can have removed with it, or keep.
+    public enum Choice: CaseIterable, Sendable { case dictations, earlierText, files }
+
     /// "Also erase the whole dictation where you said it, and its audio."
     public struct Box: Equatable, Sendable {
+        public let choice: Choice
         public let title: String
-        /// The dictations, because they may hold other words.
+        /// What goes, because it may hold other words.
         public let items: [Line.Item]
         /// Why it cannot be ticked now.
         public let blocked: String?
 
-        public init(title: String, items: [Line.Item] = [], blocked: String? = nil) {
+        public init(_ choice: Choice, title: String, items: [Line.Item] = [], blocked: String? = nil) {
+            self.choice = choice
             self.title = title
             self.items = items
             self.blocked = blocked
@@ -43,19 +48,19 @@ public struct MemoryForgetState: Equatable, Sendable {
 
     public var title: String
     public var intro: [String]
-    public var box: Box?
+    public var boxes: [Box]
     public var lines: [Line]
     public var confirm: String
     /// "Not forgotten. Try again."
     public var problem: String?
 
     public init(
-        title: String, intro: [String], box: Box? = nil, lines: [Line], confirm: String = "Forget",
+        title: String, intro: [String], boxes: [Box] = [], lines: [Line], confirm: String = "Forget",
         problem: String? = nil
     ) {
         self.title = title
         self.intro = intro
-        self.box = box
+        self.boxes = boxes
         self.lines = lines
         self.confirm = confirm
         self.problem = problem
@@ -64,7 +69,7 @@ public struct MemoryForgetState: Equatable, Sendable {
 
 public struct MemoryForgetSheet: View {
     private let state: MemoryForgetState
-    @Binding private var erasesDictation: Bool
+    @Binding private var chosen: Set<MemoryForgetState.Choice>
     private let isBusy: Bool
     private let open: @MainActor (MemoryForgetState.Line.Item.ID) -> Void
     private let cancel: @MainActor () -> Void
@@ -75,12 +80,13 @@ public struct MemoryForgetSheet: View {
 
     /// `shown` opens those lines from the start, for fixtures.
     public init(
-        state: MemoryForgetState, erasesDictation: Binding<Bool>, isBusy: Bool = false, shown: Set<String> = [],
+        state: MemoryForgetState, chosen: Binding<Set<MemoryForgetState.Choice>>, isBusy: Bool = false,
+        shown: Set<String> = [],
         open: @escaping @MainActor (MemoryForgetState.Line.Item.ID) -> Void,
         cancel: @escaping @MainActor () -> Void, confirm: @escaping @MainActor () -> Void
     ) {
         self.state = state
-        _erasesDictation = erasesDictation
+        _chosen = chosen
         self.isBusy = isBusy
         self.open = open
         self.cancel = cancel
@@ -98,7 +104,7 @@ public struct MemoryForgetSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(state.intro, id: \.self) { text($0) }
-                    if let box = state.box { checkbox(box) }
+                    ForEach(state.boxes, id: \.choice, content: checkbox)
                     ForEach(state.lines, id: \.text, content: line)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,9 +144,14 @@ public struct MemoryForgetSheet: View {
     }
 
     private func checkbox(_ box: MemoryForgetState.Box) -> some View {
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+        let isOn = Binding {
+            chosen.contains(box.choice)
+        } set: { isOn in
+            if isOn { chosen.insert(box.choice) } else { chosen.remove(box.choice) }
+        }
+        return VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                Toggle(isOn: $erasesDictation) { text(box.title) }
+                Toggle(isOn: isOn) { text(box.title) }
                     .toggleStyle(.checkbox)
                     .disabled(box.blocked != nil)
                     .accessibilityHint(box.blocked ?? "")

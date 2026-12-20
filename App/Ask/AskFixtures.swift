@@ -129,6 +129,7 @@
                                     recovery: .attachAsFile)))
                     }
                 ),
+                ("ask-thread-forgotten", { thread(reply([], result: .forgotten)) }),
                 ("ask-thread-stopped", { thread(reply(Array(answer.prefix(1)), result: .stopped)) }),
                 (
                     "ask-thread-search-only",
@@ -435,7 +436,8 @@
                 sources: completed.isEmpty ? [] : sources, result: result, workLine: line, evidence: [],
                 time: "2:03 PM", timeTooltip: "Finished at 2:03 PM, took 6.2 s", spokenText: "Halo",
                 spokenValue: line, last: true, readAloudAvailable: result != .working, ordinal: ordinal, count: count,
-                retryAvailable: result.notice == nil && result != .working, copyAvailable: !completed.isEmpty,
+                retryAvailable: (result.notice == nil || result == .forgotten) && result != .working,
+                copyAvailable: !completed.isEmpty,
                 branchAvailable: true, canCancelWait: canCancelWait, webSources: web)
         }
 

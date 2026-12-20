@@ -19,8 +19,6 @@ enum MemoryEraser {
         var dictations: [String] = []
         /// Every reply to clear.
         fileprivate var replies: [String] = []
-        /// The replies among them that still say something, which the question counts.
-        var answers = 0
         /// The chats that hold a request or a cleared reply.
         var chats: [String] = []
     }
@@ -94,7 +92,6 @@ enum MemoryEraser {
                       AND ask_reply_memory.version_id IN (SELECT value FROM json_each(?))
                     """, arguments: [ids]))
         plan.replies = Array(replies)
-        plan.answers = try answers(db, of: [plan])
         let cleared = try list(plan.replies)
         plan.chats = try String.fetchAll(
             db,
@@ -107,34 +104,39 @@ enum MemoryEraser {
         return plan
     }
 
-    /// How many replies that still say something these plans clear together.
-    static func answers(_ db: Database, of plans: [Plan]) throws -> Int {
-        try Int.fetchOne(
+    /// The replies of this plan that still say something.
+    static func answers(_ db: Database, of plan: Plan) throws -> Set<String> {
+        try String.fetchSet(
             db,
             sql: """
-                SELECT count(*) FROM ask_reply
+                SELECT id FROM ask_reply
                 WHERE meeting_inputs_erased = 0 AND id IN (SELECT value FROM json_each(?))
-                """, arguments: [try list(plans.flatMap(\.replies))]) ?? 0
+                """, arguments: [try list(plan.replies)])
     }
 
-    static func erase(_ db: Database, _ plan: Plan) throws {
-        guard !plan.versions.isEmpty || !plan.requests.isEmpty else { return }
-        let versions = try list(plan.versions)
-        let requests = try list(plan.requests)
-        // Also the bit that Ask's windows watch, and that refuses every later write to a running reply.
+    /// Sets also the bit that Ask's windows watch, and that refuses every later write to a running reply.
+    static func clear(_ db: Database, replies: [String]) throws {
         try db.execute(
             sql: """
                 UPDATE ask_reply SET text = '', state = 'stopped',
                   erased_for = CASE meeting_inputs_erased WHEN 0 THEN 'memory' ELSE erased_for END,
                   meeting_inputs_erased = 1
                 WHERE id IN (SELECT value FROM json_each(?))
-                """, arguments: [try list(plan.replies)])
+                """, arguments: [try list(replies)])
+    }
+
+    static func erase(_ db: Database, _ plan: Plan) throws {
+        guard !plan.versions.isEmpty || !plan.requests.isEmpty else { return }
+        let versions = try list(plan.versions)
+        let requests = try list(plan.requests)
+        try clear(db, replies: plan.replies)
         try db.execute(
             sql: """
                 UPDATE ask_source SET excerpt = NULL, title = NULL, excerpt_removed = 1
                 WHERE kind = 'memory' AND item_id IN (SELECT value FROM json_each(?))
                 """, arguments: [versions])
-        for card in try quoting(db, plan) {
+        try eraseTitles(db, plan)
+        for card in try quoting(db, plan) + repeatingCards(db, plan.words) {
             try db.execute(
                 sql: """
                     UPDATE ask_source SET excerpt = NULL, title = NULL, span_start = NULL, span_end = NULL,
@@ -142,7 +144,6 @@ enum MemoryEraser {
                     WHERE reply_id = ? AND number = ?
                     """, arguments: [card.reply, card.number])
         }
-        try eraseTitles(db, plan)
         try db.execute(
             sql: "UPDATE ask_version SET text = ? WHERE id IN (SELECT value FROM json_each(?))",
             arguments: [forgotten, requests])
@@ -163,28 +164,49 @@ enum MemoryEraser {
         try db.notifyChanges(in: erasedWords)
     }
 
-    /// Replies anywhere that say the words. The search index compares words, so case and punctuation do not count, and a
-    /// language without spaces is compared as it is written. A running reply is not in the index yet.
+    /// The files in the messages that this erases, by name.
+    static func files(_ db: Database, of plan: Plan) throws -> [MemoryForgetQuestion.File] {
+        try Row.fetchAll(
+            db,
+            sql: """
+                SELECT blob_hash, min(name) AS name FROM ask_version_attachment
+                WHERE version_id IN (SELECT value FROM json_each(?)) GROUP BY blob_hash ORDER BY name, blob_hash
+                """, arguments: [try list(plan.requests)]
+        ).map { .init(id: $0["blob_hash"], name: $0["name"]) }
+    }
+
+    /// Takes those files out of their messages. Returns the paths to unlink after the log is truncated.
+    static func deleteFiles(_ db: Database, of plan: Plan) throws -> [String] {
+        try db.execute(
+            sql: "DELETE FROM ask_version_attachment WHERE version_id IN (SELECT value FROM json_each(?))",
+            arguments: [try list(plan.requests)])
+        return try AskStore.deleteUnusedFiles(db)
+    }
+
+    /// Replies anywhere that say the words. All of them are read: the search index keeps "Straße" apart from "STRASSE",
+    /// takes a sentence without spaces for one word, and does not hold a running reply yet.
     private static func repeating(_ db: Database, _ words: [String]) throws -> Set<String> {
+        let phrases = MemoryPhrases(words)
         var found: Set<String> = []
-        for words in words {
-            found.formUnion(
-                try String.fetchAll(
-                    db,
-                    sql: """
-                        SELECT ask_reply.id FROM ask_fts JOIN ask_version ON ask_version.rowid = ask_fts.rowid
-                        JOIN ask_reply ON ask_reply.version_id = ask_version.id WHERE ask_fts MATCH ?
-                        """, arguments: ["halo_words : \(phrase(words))"]))
-            if isUnspaced(words) {
-                found.formUnion(
-                    try String.fetchAll(
-                        db, sql: "SELECT id FROM ask_reply WHERE instr(text, ?) > 0", arguments: [words]))
-            }
+        let replies = try Row.fetchCursor(db, sql: "SELECT id, text FROM ask_reply WHERE text != ''")
+        while let reply = try replies.next() {
+            if phrases.isSaid(in: reply["text"]) { found.insert(reply["id"]) }
         }
-        let running = try Row.fetchAll(
-            db, sql: "SELECT id, text FROM ask_reply WHERE state IN ('waiting', 'writing') AND text != ''")
-        for reply in running where says(reply["text"], words) { found.insert(reply["id"]) }
         return found
+    }
+
+    /// The source cards that say the words, whatever item they quote. The item can say something else by now, so a card
+    /// can be the last place in the library that holds them.
+    private static func repeatingCards(_ db: Database, _ words: [String]) throws -> [(reply: String, number: Int)] {
+        let phrases = MemoryPhrases(words)
+        return try Row.fetchAll(
+            db,
+            sql: """
+                SELECT reply_id, number, excerpt, title FROM ask_source
+                WHERE excerpt IS NOT NULL OR title IS NOT NULL
+                """
+        ).filter { phrases.isSaid(in: $0["excerpt"]) || phrases.isSaid(in: $0["title"]) }
+            .map { ($0["reply_id"], $0["number"]) }
     }
 
     /// The source cards that quote a request message, in any chat, and those of a dictation that spoke one.
@@ -231,6 +253,7 @@ enum MemoryEraser {
                 """, arguments: [try list(plan.requests)])
         let made = Set(requests.map { AskThread.title(from: $0["text"]) })
         let chats = Set(requests.map { $0["conversation_id"] as String })
+        let phrases = MemoryPhrases(plan.words)
         var others: Set<String> = []
         for chat in try Row.fetchAll(db, sql: "SELECT id, title, created_at FROM ask_conversation") {
             let id: String = chat["id"]
@@ -238,7 +261,7 @@ enum MemoryEraser {
                 others.insert(id)
                 continue
             }
-            guard made.contains(chat["title"]) || says(chat["title"], plan.words) else { continue }
+            guard made.contains(chat["title"]) || phrases.isSaid(in: chat["title"]) else { continue }
             let date = StoreTime.date(from: chat["created_at"]) ?? .distantPast
             let title = date.formatted(date: .long, time: .omitted)
             try db.execute(sql: "UPDATE ask_conversation SET title = ? WHERE id = ?", arguments: [title, id])
@@ -247,7 +270,7 @@ enum MemoryEraser {
         for card in try Row.fetchAll(
             db, sql: "SELECT reply_id, number, item_id, title FROM ask_source WHERE kind = 'chat' AND title IS NOT NULL"
         )
-        where chats.contains(card["item_id"]) || says(card["title"], plan.words) {
+        where chats.contains(card["item_id"]) || phrases.isSaid(in: card["title"]) {
             try db.execute(
                 sql: """
                     UPDATE ask_source SET title = (SELECT title FROM ask_conversation WHERE id = item_id)
@@ -263,7 +286,7 @@ enum MemoryEraser {
         {
             let chat: String = field["object_id"]
             let values = [field["before_value"] as String?, field["after_value"] as String?].compactMap { $0 }
-            guard chats.contains(chat) || !others.contains(chat) && values.contains(where: { says($0, plan.words) })
+            guard chats.contains(chat) || !others.contains(chat) && values.contains(where: phrases.isSaid(in:))
             else { continue }
             try db.execute(
                 sql: "UPDATE change_field SET before_value = NULL, after_value = NULL WHERE id = ?",
@@ -271,28 +294,6 @@ enum MemoryEraser {
             try db.execute(
                 sql: "UPDATE change_set SET undo_state = 'tombstone' WHERE id = ?",
                 arguments: [field["change_set_id"] as String])
-        }
-    }
-
-    // MARK: Comparing words
-
-    static func phrase(_ words: String) -> String { "\"\(words.replacing("\"", with: " "))\"" }
-
-    /// Chinese, Japanese and Thai have no spaces, and the search index takes such a sentence for one word.
-    static func isUnspaced(_ words: String) -> Bool {
-        !words.contains(" ") && !words.allSatisfy(\.isASCII)
-    }
-
-    private static func says(_ text: String, _ words: [String]) -> Bool {
-        let text = MemoryStore.key(text)
-        return words.contains { words in
-            let key = MemoryStore.key(words)
-            guard let found = text.range(of: key) else { return false }
-            if isUnspaced(words) { return true }
-            let before = text[..<found.lowerBound].last
-            let after = text[found.upperBound...].first
-            return before?.isLetter != true && before?.isNumber != true && after?.isLetter != true
-                && after?.isNumber != true
         }
     }
 }

@@ -964,22 +964,30 @@ extension DictationsStore {
     /// Forget on a memory (add-agent-memory D6), with every copy here of the dictations that spoke it. When they are kept,
     /// only the copies in RAM go. False while the disk is not clean yet; throws when nothing was forgotten.
     func forgetMemory(
-        _ question: MemoryForgetQuestion, erasesDictation: Bool, in store: LocalStore,
+        _ question: MemoryForgetQuestion, chosen: Set<MemoryForgetState.Choice>, in store: LocalStore,
         onCommit: @escaping @MainActor (MemoryForgetReport) -> Void
     ) async throws -> Bool {
-        guard erasesDictation else {
-            let isClean = try await store.forgetMemory(question, eraseDictation: false) { report in
+        let (earlier, files) = (chosen.contains(.earlierText), chosen.contains(.files))
+        guard chosen.contains(.dictations) else {
+            let isClean = try await store.forgetMemory(
+                question, eraseDictation: false, removeEarlier: earlier, deleteFiles: files
+            ) { report in
                 self.evictDeleted(Set(report.dictationIDs))
                 onCommit(report)
             }
-            if !question.dictationIDs.isEmpty { await everythingChanged() }
+            // A replaced transcript can be gone too, with its Restore.
+            if !question.dictationIDs.isEmpty || question.alsoIn.contains(where: { $0.kind == .dictation }) {
+                await everythingChanged()
+            }
             return isClean
         }
         var isClean = false
         var refused: (any Error)?
         _ = await performDeletion { commit in
             do {
-                isClean = try await store.forgetMemory(question, eraseDictation: true) { report in
+                isClean = try await store.forgetMemory(
+                    question, eraseDictation: true, removeEarlier: earlier, deleteFiles: files
+                ) { report in
                     commit?(Set(report.dictationIDs))
                     onCommit(report)
                 }

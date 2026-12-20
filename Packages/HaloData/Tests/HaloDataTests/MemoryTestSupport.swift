@@ -173,7 +173,10 @@ extension LocalStore {
     }
 }
 
-func memoryToken() -> String { "zebra" + UUID().uuidString.filter(\.isHexDigit).lowercased().prefix(16) }
+/// Letters only, because a long row of random digits can pass for a card number.
+func memoryToken() -> String {
+    "zebra" + String((0..<16).compactMap { _ in "abcdefghijkmnopqrstuvwxyz".randomElement() })
+}
 
 /// Where a token can still be read: a text column, a decrypted page of either database, or a file's bytes.
 func remains(of token: String, _ store: LocalStore, _ fixture: StoreFixture) async throws -> [String] {

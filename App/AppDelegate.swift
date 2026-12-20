@@ -967,10 +967,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 turnOn: { askSettings.usesMemory = true },
                 post: { [weak self] in self?.notices?.postToast($0) },
                 retire: { [weak self] in self?.notices?.retireToast(key: $0) },
-                forget: { [weak self] question, erasesDictation in
+                forget: { [weak self] question, chosen in
                     guard let self, let dictations else { throw MemoryError.changed }
                     return try await dictations.forgetMemory(
-                        question, erasesDictation: erasesDictation, in: localStore
+                        question, chosen: chosen, in: localStore
                     ) { report in self.libraryModel.memoryForgotten(in: report.chatIDs) }
                 },
                 present: { [weak self] in self?.mainWindowController?.presentMemorySheet($0) }))

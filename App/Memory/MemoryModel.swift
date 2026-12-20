@@ -17,7 +17,7 @@ final class MemoryModel {
         var post: @MainActor (NoticeCenter.FeatureToast) -> Void = { _ in }
         var retire: @MainActor (_ key: String) -> Void = { _ in }
         /// Forget, dropping the app's own copies when it commits. False while the disk is not clean yet.
-        var forget: @MainActor (MemoryForgetQuestion, _ eraseDictation: Bool) async throws -> Bool
+        var forget: @MainActor (MemoryForgetQuestion, _ chosen: Set<MemoryForgetState.Choice>) async throws -> Bool
         /// Opens a sheet over the main window. Its builder gets the way to close it.
         var present: @MainActor (@escaping (@escaping @MainActor () -> Void) -> AnyView) -> Void = { _ in }
     }
@@ -406,7 +406,7 @@ final class MemoryModel {
         guard let shown = history.first(where: \.isOpen) ?? history.first(where: { $0.expiredAt == nil }) else {
             return nil
         }
-        let also = try await store.memoryForgetQuestion(id: id).alsoIn
+        let also = try await store.memoryPlaces(id: id)
             .filter { place in !shown.sources.contains { $0.kind == place.kind && $0.id == place.id } }
         let places = await places(
             shown.sources.compactMap { source in source.id.map { (source.kind, $0) } } + also.map { ($0.kind, $0.id) })

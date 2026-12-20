@@ -181,7 +181,8 @@ import Testing
             ("I have lived in Porto since 2019", "2019-01-01", "year"),
             ("I have run since yesterday", "2026-12-18", "day"),
             ("I have run since last week", nil, nil), ("I have run since college", nil, nil),
-            ("I have run since 2031", nil, nil), ("Since March 3 Jon leads Harbor", nil, nil),
+            ("I have run since 2031", nil, nil), ("I have run since 0203", nil, nil),
+            ("I have run since March 3, 203", nil, nil), ("Since March 3 Jon leads Harbor", nil, nil),
             ("Jon leads Harbor", nil, nil),
         ] as [(String, String?, String?)])
     func aStartIsReadOnlyWhenTheWordsName(words: String, day: String?, precision: String?) throws {

@@ -30,6 +30,26 @@ import Testing
         #expect(ask.session.transcript?.replies[version.id]?.preferences == 1)
     }
 
+    /// A cleared answer says why, also after a restart, and can be asked again without the memory (D6).
+    @Test func aClearedAnswerSaysWhy() async throws {
+        let ask = try await AskMemoryRig(tier: .gigabytes48)
+        defer { ask.end() }
+        let store = ask.fixture.store
+        _ = try await save("Jon leads the Harbor project", in: store)
+        try await ask.send("Who leads the Harbor project?")
+        let id = try #require(try await store.memories().first).memoryID
+        _ = try await store.forgetMemory(try await store.memoryForgetQuestion(id: id), eraseDictation: false)
+        try await waitUntil { ask.last?.reply?.text == "" }
+        let version = try #require(ask.last)
+        let details = try #require(ask.session.transcript?.replies[version.id])
+        let result = AskViewInputs.replyResult(version.reply, details: details, canRetry: true)
+        #expect(result == .forgotten)
+        #expect(result.notice?.message == "This answer used something you asked Halo to forget.")
+        #expect(result.notice?.recovery == nil)
+        let stopped = AskViewInputs.replyResult(version.reply, details: nil, canRetry: true)
+        #expect(stopped == .stopped && stopped.notice == nil)
+    }
+
     @Test func anOrdinaryQuestionGetsNoFact() async throws {
         let ask = try await AskMemoryRig(tier: .gigabytes48)
         defer { ask.end() }

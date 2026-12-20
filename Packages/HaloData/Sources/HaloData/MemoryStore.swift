@@ -35,22 +35,19 @@ enum MemoryStore {
         -> [MemoryVersion]
     {
         var sources: [String: [MemorySource]] = [:]
-        for row in try Row.fetchAll(
+        let places = try Row.fetchCursor(
             db,
             sql: """
                 SELECT memory_source.*, \(trashed) AS trashed
                 FROM memory_source JOIN memory ON memory.id = memory_source.version_id
                 WHERE \(clause) ORDER BY version_id, ordinal
                 """, arguments: arguments)
-        {
-            sources[row["version_id"], default: []].append(try source(row))
-        }
-        return try Row.fetchAll(
-            db,
-            sql: """
-                SELECT * FROM memory WHERE \(clause) ORDER BY rowid DESC
-                """, arguments: arguments
-        ).map { try version($0, sources: sources[$0["id"]] ?? []) }
+        while let row = try places.next() { sources[row["version_id"], default: []].append(try source(row)) }
+        var found: [MemoryVersion] = []
+        let rows = try Row.fetchCursor(
+            db, sql: "SELECT * FROM memory WHERE \(clause) ORDER BY rowid DESC", arguments: arguments)
+        while let row = try rows.next() { found.append(try version(row, sources: sources[row["id"]] ?? [])) }
+        return found
     }
 
     /// Whether the item of a `memory_source` row is in Trash. NULL when the library has no such item: it reached the end
@@ -127,6 +124,7 @@ enum MemoryStore {
     /// Halo answers as if every stored day had come, so a later one is refused for now (D3).
     static func requirePast(_ day: MemoryDate?, at time: Date) throws {
         guard let day else { return }
+        guard day.ifPlausible != nil else { throw MemoryError.notAYear }
         let today = MemoryDate.day(of: time, in: TimeZone(identifier: day.zone) ?? .current)
         guard day.day <= today else { throw MemoryError.inFuture }
     }

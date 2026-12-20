@@ -52,11 +52,13 @@
                     state: MemoryForgetState(
                         title: "Forget “Jon leads the Harbor project”?",
                         intro: ["The whole message where you said this will be erased, in every copy of the chat."],
-                        box: .init(
-                            title: "Also erase the whole dictation where you said it, and its audio.",
-                            blocked: MemoryForgetModel.saving(1)),
+                        boxes: [
+                            .init(
+                                .dictations, title: "Also erase the whole dictation where you said it, and its audio.",
+                                blocked: MemoryForgetModel.saving(1))
+                        ],
                         lines: [.init("This cannot be undone.")], problem: "Not forgotten. Try again."),
-                    erasesDictation: .constant(false), open: { _ in }, cancel: {}, confirm: {}))
+                    chosen: .constant([]), open: { _ in }, cancel: {}, confirm: {}))
         }
 
         private static func sheet(_ view: some View) -> NSWindow {
@@ -106,8 +108,11 @@
                 host: .init(
                     use: { [weak self] in self?.use ?? .on }, turnOn: { [weak self] in self?.use = .on },
                     post: { [weak self] in self?.toasts.append($0) },
-                    forget: { [store, library] question, erasesDictation in
-                        try await store.forgetMemory(question, eraseDictation: erasesDictation) {
+                    forget: { [store, library] question, chosen in
+                        try await store.forgetMemory(
+                            question, eraseDictation: chosen.contains(.dictations),
+                            removeEarlier: chosen.contains(.earlierText), deleteFiles: chosen.contains(.files)
+                        ) {
                             library.memoryForgotten(in: $0.chatIDs)
                         }
                     },
@@ -185,7 +190,7 @@
 
         private func present(_ id: String?, version: String? = nil, shown: Bool = false) async throws {
             let model = try await MemoryForgetModel(id: id, version: version, memories: memories)
-            let lines = shown ? Set(model.state.lines.map(\.text) + [model.state.box?.title ?? ""]) : []
+            let lines = shown ? Set(model.state.lines.map(\.text) + model.state.boxes.map(\.title)) : []
             controller.presentMemorySheet { close in
                 AnyView(MemoryForgetRoot(model: model, shown: lines, close: close))
             }
@@ -256,11 +261,14 @@
             let dictation = try await store.insertDictation(
                 rawText: spoken, cleanedText: nil, bundleID: nil, createdAt: at(11, 12))
             let words = (spoken as NSString).range(of: harbor)
+            let crew = AskDraftAttachment(
+                data: Data("Crew of five".utf8), kind: "text", extractedText: "Crew of five", lineCount: 1)
             let thread = AskThread.start(
-                text: spoken, origins: [AskInputSpan(0..<spoken.utf16.count, .dictated, dictationID: dictation)],
+                text: spoken, attachments: [AskAttachmentRef(blobHash: crew.hash, name: "Crew.txt")],
+                origins: [AskInputSpan(0..<spoken.utf16.count, .dictated, dictationID: dictation)],
                 lookIn: AskScope(shipped: [.dictations]), at: at(11, 12))
             guard let sent = thread.selectedPath().first else { return }
-            try await store.createConversation(id: thread.id, firstVersion: sent, attachments: [], at: at(11, 12))
+            try await store.createConversation(id: thread.id, firstVersion: sent, attachments: [crew], at: at(11, 12))
             let saved = try await store.saveMemory(
                 harbor, kind: .fact,
                 from: .asked(versionID: sent.id, range: words.location..<NSMaxRange(words)), confirmed: true,
@@ -284,6 +292,8 @@
 
             _ = try await store.createNote(
                 title: "Harbor notes", body: "\(harbor). The budget is open.", at: at(11, 16))
+            let crewNote = try await store.createNote(title: "Harbor crew", body: "\(harbor).", at: at(11, 16))
+            try await edit(crewNote, to: "Five people work on it.")
             _ = try await call("Harbor weekly", ["\(harbor) until spring."], at: at(11, 17))
             let old = try await store.createNote(title: "Old Harbor list", body: "\(harbor).", at: at(11, 18))
             _ = try await store.trashNote(id: old, at: at(11, 19))

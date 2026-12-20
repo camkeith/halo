@@ -282,6 +282,29 @@ import Testing
         }
     }
 
+    /// "12026" sorts before "2026" as text, so it would count as a day long ago.
+    @Test(arguments: [203, 999, 10_000, 12_026]) func aYearThatIsASlipIsRefused(year: Int) async throws {
+        try await withAskStore { store, _ in
+            let now = noon("2026-03-02")
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+            let date = try #require(calendar.date(from: DateComponents(year: year, month: 3, day: 3)))
+            let words = "Cameron leads Harbor"
+            let id = try await store.tell("Jon leads Harbor", at: now)
+            for precision in [MemoryDate.Precision.day, .month, .year] {
+                let day = MemoryDate(date, precision, in: calendar.timeZone)
+                await #expect(throws: MemoryError.notAYear) {
+                    try await store.save(words, from: .typed(typed(words)), since: day, at: now)
+                }
+                await #expect(throws: MemoryError.notAYear) {
+                    try await store.changeMemory(id: id, to: words, marks: typed(words), on: day, at: now)
+                }
+                await #expect(throws: MemoryError.notAYear) { try await store.endMemory(id: id, on: day, at: now) }
+            }
+            #expect(try await store.memoryHistory(id: id).count == 1, "nothing was written")
+        }
+    }
+
     @Test func theSameWordsAgainAreOneMemory() async throws {
         try await withAskStore { store, _ in
             let id = try await store.tell("Jon doesn't eat fish")
@@ -670,17 +693,14 @@ import Testing
                     question, query: AskQueryTerms.parse(question, now: askEpoch, calendar: calendar))
                 let all = try await store.memories(includingPast: asked.isAboutPast)
                 let matching = Set(all.filter { asked.matches($0.words) != nil }.map(\.memoryID))
-                let some = try await store.memories(for: asked)
+                let (some, held) = try await store.memories(for: asked)
                 #expect(
-                    some.filter { matching.contains($0.memoryID) } == all.filter { matching.contains($0.memoryID) },
+                    some == all.filter { matching.contains($0.memoryID) || $0.kind == .preference },
                     "\(question.prefix(80))")
+                #expect(all.allSatisfy { held[$0.id] == asked.matches($0.words) }, "\(question.prefix(80))")
                 #expect(some.contains { $0.words == wish }, "\(question.prefix(80))")
                 found += matching.count
                 if question.contains("cedar") { #expect(some.contains { $0.words == "The archive is in Lisbon" }) }
-                if question.contains("piano") {
-                    // Only those with other letters are read for nothing.
-                    #expect(some.allSatisfy { $0.words == wish || !$0.words.utf8.allSatisfy { $0 < 128 } })
-                }
             }
             #expect(found >= 22)
         }

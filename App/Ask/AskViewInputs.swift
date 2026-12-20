@@ -416,6 +416,7 @@ enum AskViewInputs {
         let canTryAgain = canRetry || canRetryFailedReply
         return switch reply?.state {
         case .searchOnly: .searchOnly
+        case .stopped where details?.isForgotten == true: .forgotten
         case .stopped where details?.failure == "interrupted":
             .interrupted("Halo quit while this was writing.", recovery: canRetry ? .retry : nil)
         case .stopped: .stopped

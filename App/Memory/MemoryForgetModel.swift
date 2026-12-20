@@ -11,7 +11,8 @@ final class MemoryForgetModel {
     /// What the title names, and the places with their names and where Open goes.
     private var words: String
     private var places: [String: MemoryModel.Place]
-    var erasesDictation: Bool
+    /// Everything that can go with it, until the owner keeps some.
+    var chosen: Set<MemoryForgetState.Choice>
     private(set) var isBusy = false
     private(set) var problem: String?
     /// Nothing is left to ask about.
@@ -21,7 +22,14 @@ final class MemoryForgetModel {
         self.memories = memories
         let asked = try await Self.ask(id, version, memories)
         (question, words, places) = asked
-        erasesDictation = asked.0.savingDictationIDs.isEmpty
+        chosen = Self.allowed(Set(MemoryForgetState.Choice.allCases), asked.0)
+    }
+
+    /// A dictation that is still being saved cannot go yet.
+    private static func allowed(
+        _ chosen: Set<MemoryForgetState.Choice>, _ question: MemoryForgetQuestion
+    ) -> Set<MemoryForgetState.Choice> {
+        question.savingDictationIDs.isEmpty ? chosen : chosen.subtracting([.dictations])
     }
 
     private static func ask(_ id: String?, _ version: String?, _ memories: MemoryModel) async throws -> (
@@ -45,9 +53,9 @@ final class MemoryForgetModel {
         isBusy = true
         defer { isBusy = false }
         do {
-            let keeps = question.memoryID == id && !erasesDictation
+            let isSame = question.memoryID == id
             (question, words, places) = try await Self.ask(id, version, memories)
-            erasesDictation = question.savingDictationIDs.isEmpty && !keeps
+            chosen = Self.allowed(isSame ? chosen : Set(MemoryForgetState.Choice.allCases), question)
             self.problem = problem
         } catch {
             isGone = (error as? MemoryError) == .notFound
@@ -65,7 +73,7 @@ final class MemoryForgetModel {
     /// Open on a place, or Forget… on another memory. True when the sheet should close.
     func open(_ item: String) async -> Bool {
         if let similar = question.similar.first(where: { $0.id == item }) {
-            await ask(similar.memoryID, version: nil)
+            await ask(similar.memoryID, version: similar.isOpen ? nil : similar.id)
             return false
         }
         guard let route = places[item]?.route else { return false }
@@ -78,7 +86,7 @@ final class MemoryForgetModel {
         isBusy = true
         problem = nil
         do {
-            let isClean = try await memories.host.forget(question, erasesDictation)
+            let isClean = try await memories.host.forget(question, chosen)
             memories.forgotten(question, isClean: isClean)
             return true
         } catch MemoryError.changed {
@@ -95,12 +103,12 @@ final class MemoryForgetModel {
 
     var state: MemoryForgetState {
         let count = question.dictationIDs.count
-        let erases = erasesDictation && count > 0
+        let erases = chosen.contains(.dictations) && count > 0
+        let earlier = question.alsoIn.filter(\.isEarlier)
         let isAll = question.memoryID == nil
         let one = question.version != nil
 
-        var answers = erases ? question.withDictations.answers : question.answers
-        answers = max(answers, 0)
+        let answers = question.answers(eraseDictation: erases, removeEarlier: chosen.contains(.earlierText))
         var intro: [String] = []
         if question.erasesMessages {
             intro.append(
@@ -110,15 +118,34 @@ final class MemoryForgetModel {
         }
         if answers > 0 { intro.append("\(MemoryWords.answers(answers)) will be cleared.") }
 
-        var box: MemoryForgetState.Box?
+        var boxes: [MemoryForgetState.Box] = []
         if count > 0 {
             let saving = question.savingDictationIDs.count
-            box = .init(
-                title: count == 1
-                    ? "Also erase the whole dictation where you said \(isAll ? "one of them" : "it"), and its audio."
-                    : "Also erase the \(count.formatted()) whole dictations where you said \(isAll ? "them" : "it"), and their audio.",
-                items: question.dictationIDs.map { .init(id: key(.dictation, $0), text: title(.dictation, $0)) },
-                blocked: saving == 0 ? nil : Self.saving(saving))
+            boxes.append(
+                .init(
+                    .dictations,
+                    title: count == 1
+                        ? "Also erase the whole dictation where you said \(isAll ? "one of them" : "it"), and its audio."
+                        : "Also erase the \(count.formatted()) whole dictations where you said \(isAll ? "them" : "it"), and their audio.",
+                    items: question.dictationIDs.map { .init(id: key(.dictation, $0), text: title(.dictation, $0)) },
+                    blocked: saving == 0 ? nil : Self.saving(saving)))
+        }
+        if !earlier.isEmpty {
+            boxes.append(
+                .init(
+                    .earlierText,
+                    title: "Also remove earlier text that says it from \(MemoryWords.count(earlier.map(\.kind))). "
+                        + "What \(earlier.count == 1 ? "it says" : "they say") now stays.",
+                    items: earlier.map(item)))
+        }
+        if !question.files.isEmpty {
+            let files = question.files.count
+            boxes.append(
+                .init(
+                    .files,
+                    title: "Also delete the \(files == 1 ? "file" : "\(files.formatted()) files") in "
+                        + "\(isAll ? "those messages" : "that message").",
+                    items: question.files.map { .init(id: $0.id, text: $0.name) }))
         }
 
         var lines: [MemoryForgetState.Line] = []
@@ -151,18 +178,23 @@ final class MemoryForgetModel {
         if isAll {
             lines.append(
                 .init(
-                    "Other notes, calls, dictations and messages that say the same stay, and Halo may answer from them."
+                    "Other notes, calls, dictations and messages that say the same or said it before stay, and Halo may answer from them."
                 ))
         }
-        let kept = question.alsoIn.filter { !$0.isInTrash }
+        if !earlier.isEmpty, !chosen.contains(.earlierText) {
+            lines.append(.init("Halo keeps that earlier text and may answer from it."))
+        }
+        let current = question.alsoIn.filter { !$0.isEarlier }
+        let kept = current.filter { !$0.isInTrash }
         if !kept.isEmpty {
             lines.append(
                 .init(
                     "Also said in \(MemoryWords.count(kept.map(\.kind))). "
-                        + "Halo keeps \(kept.count == 1 ? "it" : "those") and may answer from \(kept.count == 1 ? "it" : "them").",
+                        + "Halo keeps \(kept.count == 1 ? "it" : "those") and may answer from \(kept.count == 1 ? "it" : "them"). "
+                        + "To remove that too, change \(kept.count == 1 ? "it" : "them") before you forget this.",
                     items: kept.map(item)))
         }
-        let trashed = question.alsoIn.filter(\.isInTrash)
+        let trashed = current.filter(\.isInTrash)
         if !trashed.isEmpty {
             lines.append(
                 .init(
@@ -176,7 +208,11 @@ final class MemoryForgetModel {
                 .init(
                     "Halo also remembers \(count == 1 ? "a similar sentence" : "\(count.formatted()) similar sentences"). "
                         + "\(count == 1 ? "It stays" : "They stay") until you forget \(count == 1 ? "it" : "them") too.",
-                    items: question.similar.map { .init(id: $0.id, text: $0.words, action: "Forget…") }))
+                    items: question.similar.map {
+                        $0.isOpen
+                            ? .init(id: $0.id, text: $0.words, action: "Forget…")
+                            : .init(id: $0.id, text: "Before: \($0.words)", action: "Remove…")
+                    }))
         }
         lines.append(
             .init(
@@ -193,7 +229,7 @@ final class MemoryForgetModel {
         lines.append(.init("This cannot be undone."))
         return MemoryForgetState(
             title: isAll ? "Forget all memories?" : one ? "Remove “\(words)”?" : "Forget “\(words)”?",
-            intro: intro, box: box, lines: lines, confirm: one ? "Remove" : "Forget", problem: problem)
+            intro: intro, boxes: boxes, lines: lines, confirm: one ? "Remove" : "Forget", problem: problem)
     }
 
     static func saving(_ count: Int) -> String {
@@ -224,7 +260,7 @@ struct MemoryForgetRoot: View {
     var body: some View {
         @Bindable var model = model
         MemoryForgetSheet(
-            state: model.state, erasesDictation: $model.erasesDictation, isBusy: model.isBusy, shown: shown,
+            state: model.state, chosen: $model.chosen, isBusy: model.isBusy, shown: shown,
             open: { item in Task { if await model.open(item) { close() } } }, cancel: close,
             confirm: { Task { if await model.confirm() { close() } } }
         )
