@@ -283,16 +283,17 @@
                 ),
                 ("ask-memory-off", { memory("Remember that Jon leads the Harbor project", isOn: false) }),
                 ("ask-memory-undone", { memory("Remember that Jon leads the Harbor project") }),
-                ("ask-memory-refused", { memory("Remember that Jon has diabetes", spoken: true) }),
+                ("ask-memory-refused", { memory("Remember that my PIN is 4821", spoken: true) }),
+                ("ask-memory-health", { memory("Remember that Jon has diabetes") }),
                 ("ask-memory-editor", { memoryEditor(nil) }),
                 (
                     "ask-memory-editor-problem",
                     { memoryEditor(AskMemory.reason(StoreError.invalidText)) }
                 ),
-                ("ask-memory-delete", { memory("Remember that Jon has diabetes", spoken: true, deleting: true) }),
+                ("ask-memory-delete", { memory("Remember that my PIN is 4821", spoken: true, deleting: true) }),
                 (
                     "ask-memory-delete-more",
-                    { memory("Remember that Jon has diabetes", spoken: true, deleting: true, also: alsoDeleted) }
+                    { memory("Remember that my PIN is 4821", spoken: true, deleting: true, also: alsoDeleted) }
                 ),
                 (
                     "ask-memory-not-sent",

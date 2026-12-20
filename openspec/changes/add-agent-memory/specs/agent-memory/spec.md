@@ -76,11 +76,11 @@ Halo SHALL store where each part of a sent Ask message came from, and SHALL keep
 - **THEN** the words still count as typed, and the card offers How Halo answers
 
 ### Requirement: Some things are never remembered
-Halo SHALL refuse what it recognizes as a clear secret (password, code, key, login, or a card, bank, passport or identity number), or as the health or a private trait of somebody else in the sentence, from any source. What can be about somebody else and is of no known harmless kind, unknown words and unexplained digits SHALL need Save, and so SHALL own health, only when the owner typed or dictated it in the first person. The Memory section SHALL say that the check can miss something.
+Halo SHALL refuse what it recognizes as a clear secret (password, code, key, login, or a card, bank, passport or identity number) or a standing order, from any source. Health and private traits SHALL need Save, and for somebody else's the card SHALL say why. What can be about somebody else and is of no known harmless kind, unknown words and unexplained digits SHALL need Save. The Memory section SHALL say that the check can miss something.
 
 #### Scenario: A listed word in another sense
 - **WHEN** the owner writes "Remember that the backup disk has 4 TB"
-- **THEN** Halo saves it, and still refuses "Jon has TB"
+- **THEN** Halo saves it, and "Jon has TB" waits for Save
 
 #### Scenario: A listed word and nobody in the sentence
 - **WHEN** the owner writes "Remember that the flu season starts in October"
@@ -92,11 +92,15 @@ Halo SHALL refuse what it recognizes as a clear secret (password, code, key, log
 
 #### Scenario: Someone else's health
 - **WHEN** the owner sends "Remember that Jon has diabetes"
-- **THEN** it is not saved, and Ask says that it is still in this chat
+- **THEN** a Save card says "This may be about somebody's health.", and the fact is saved only after Save
 
 #### Scenario: The owner and someone else
 - **WHEN** the owner sends "Remember that Jon and I have diabetes"
-- **THEN** it is not saved, also not after Save
+- **THEN** the same Save card appears, and the fact is saved only after Save
+
+#### Scenario: A secret
+- **WHEN** the owner sends "Remember that my PIN is 4821"
+- **THEN** it is not saved, also not after Save, and Ask says that it is still in this chat
 
 #### Scenario: A private fact with no listed word
 - **WHEN** the owner sends "Remember that Cameron was fired last week"

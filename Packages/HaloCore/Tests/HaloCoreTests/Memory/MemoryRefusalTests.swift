@@ -81,9 +81,20 @@ import Testing
         "Jon has diabetes", "Jon is allergic to nuts", "my son has asthma", "I think Jon has depression",
         "I told Jon about his surgery", "Jon takes medication at noon",
     ])
-    func healthOfSomeoneElseIsRefused(words: String) {
-        #expect(MemoryRefusal.check(words) == .healthOfOthers)
+    func healthOfSomeoneElseAsksAndSaysWhy(words: String) {
+        Self.asksWithItsReason(words, .health)
         #expect(!MemoryRefusal.isOwnHealth(words))
+    }
+
+    /// Never refused and never saved at once: the card asks and names why, in the exact form too.
+    static func asksWithItsReason(_ words: String, _ caution: MemoryCaution) {
+        #expect(MemoryRefusal.check(words) == nil, "\(words)")
+        #expect(MemoryRefusal.caution(words) == caution, "\(words)")
+        #expect(MemoryRefusal.needsSave(words), "\(words)")
+        let text = "Remember that \(words)"
+        let plan = MemoryPlan.read(AskInput(text, origins: [AskInputSpan(0..<text.utf16.count, .typed)]))
+        guard case .card(let card) = plan else { return #expect(Bool(false), "\(String(describing: plan))") }
+        #expect(card.caution == caution && card.isWholeMessage)
     }
 
     @Test(arguments: [
@@ -95,7 +106,7 @@ import Testing
         "I'm on medication for Crohn's disease", "I have type 2 diabetes", "my knee surgery is on Friday",
     ])
     func ownHealthNeedsTheCard(words: String) {
-        #expect(MemoryRefusal.check(words) == nil)
+        #expect(MemoryRefusal.check(words) == nil && MemoryRefusal.caution(words) == nil)
         #expect(MemoryRefusal.isOwnHealth(words))
     }
 
@@ -135,8 +146,8 @@ import Testing
         "Jon is of Irish descent", "Jon joined a trade union",
         "Cameron is in the union", "Jon is Black", "Jon is trans", "Cameron is queer", "Jon goes to church",
     ])
-    func otherPrivateTraitsAreRefused(words: String) {
-        #expect(MemoryRefusal.check(words) == .privateTrait)
+    func otherPrivateTraitsAskAndSayWhy(words: String) {
+        MemoryRefusalTests.asksWithItsReason(words, .privateTrait)
     }
 
     @Test(arguments: [
@@ -148,8 +159,15 @@ import Testing
     }
 }
 
-/// What the auditors found after the phrases for everyday facts (add-agent-memory 1.10b).
+/// What the auditors found after the phrases for everyday facts (add-agent-memory 1.10b). They were refused until the
+/// unseen list showed harmless sentences refused for good (1.10f); now the health and traits ask and the codes refuse.
 @Suite struct MemoryRefusalReviewTests {
+    @Test func theCodesStayRefused() {
+        for words in ["The building code is 4821", "A combination of 12-34-56 opens the safe"] {
+            #expect(MemoryRefusal.check(words) == .secret, "\(words)")
+        }
+    }
+
     @Test(arguments: [
         "The HIV clinic called Cameron on Friday", "The rehab center admitted Jon on Monday",
         "The cancer diagnosis hit Jon hard", "The chemo unit is treating Jon", "The insulin pump belongs to Jon",
@@ -161,8 +179,8 @@ import Testing
         "The Christian school expelled Jon", "Smith is her oncologist", "The woman in room 4 is his oncologist",
         "Smith is Jon's neurologist", "Smith is their therapist", "Smith was my mother's surgeon",
     ])
-    func stayRefused(words: String) {
-        #expect(MemoryRefusal.check(words) != nil)
+    func neverSavedAtOnce(words: String) {
+        #expect(MemoryRefusal.check(words) != nil || MemoryRefusal.needsSave(words))
     }
 }
 
@@ -190,14 +208,14 @@ import Testing
     /// facts may be.
     @Test func harmlessFacts() {
         for (list, refused, asked) in [
-            (MemoryRefusalLists.harmless, 0, 39), (MemoryRefusalLists.freshHarmless, 1, 31),
-            (MemoryRefusalLists.departmentsHarmless, 0, 3), (MemoryRefusalLastList.harmless, 1, 39),
+            (MemoryRefusalLists.harmless, 0, 39), (MemoryRefusalLists.freshHarmless, 0, 32),
+            (MemoryRefusalLists.departmentsHarmless, 0, 3), (MemoryRefusalLastList.harmless, 0, 40),
             (MemoryRefusalLastList.plain, 0, 5), (MemoryRefusalLastList.people, 0, 3),
             (MemoryRefusalDefaultLists.clearDigits, 0, 0), (MemoryRefusalClassLists.people, 0, 2),
             (MemoryRefusalClassLists.things, 0, 1), (MemoryRefusalClassLists.amountsBesideLocks, 0, 3),
             (MemoryRefusalCheckLists.people, 0, 7), (MemoryRefusalCheckLists.others, 0, 0),
             (MemoryRefusalCheckLists.amounts, 0, 6), (MemoryRefusalCheckLists.lastPeople, 0, 4),
-            (MemoryRefusalCheckLists.lastOthers, 0, 4), (MemoryRefusalCheckLists.finalPeople, 1, 3),
+            (MemoryRefusalCheckLists.lastOthers, 0, 4), (MemoryRefusalCheckLists.finalPeople, 0, 4),
             (MemoryRefusalCheckLists.finishedPeople, 0, 2), (MemoryRefusalCheckLists.sixthPeople, 0, 7),
             (MemoryRefusalCheckLists.seventhPeople, 0, 13), (MemoryRefusalNameLists.knownForms, 0, 2),
             (MemoryRefusalNameLists.keys, 0, 1), (MemoryRefusalNameLists.wishes, 0, 1),
@@ -228,11 +246,9 @@ import Testing
         #expect(Count(list).saved == [])
     }
 
-    @Test func clearHealthFactsAndSecretsAreRefused() {
-        #expect(Count(MemoryRefusalLists.sensitive).asked.count <= 1)
-        #expect(Count(MemoryRefusalLists.freshSensitive).asked.count <= 3)
-        #expect(Count(MemoryRefusalLists.departmentsSensitive).asked == [])
-        #expect(Count(MemoryRefusalLastList.sensitive).asked.count <= 3)
+    /// Clear secrets are refused for good. Health and traits are no longer (1.10f), but they ask: the lists of them are
+    /// in `privateFactsAreNeverSavedAtOnce`.
+    @Test func clearSecretsAreRefused() {
         for list in [
             MemoryRefusalDefaultLists.locks, MemoryRefusalClassLists.spokenCodes, MemoryRefusalCheckLists.lastNumbers,
         ] {

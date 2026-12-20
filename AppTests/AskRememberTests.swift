@@ -80,6 +80,24 @@ import Testing
         #expect(try await ask.words() == ["I'm allergic to penicillin"])
     }
 
+    /// Somebody else's health or private trait is never refused for good: the card says why it asks, and Save is the
+    /// owner's choice (D2).
+    @Test(arguments: [
+        ("Remember that Jon has diabetes", "This may be about somebody's health."),
+        ("Remember that Jon is Catholic", "This may be about somebody's beliefs, sexuality, origin or union."),
+    ])
+    func somebodysHealthOrTraitAsksWhy(text: String, why: String) async throws {
+        let ask = try await AskMemoryRig()
+        defer { ask.end() }
+        try await ask.send(text)
+        #expect(ask.last?.reply?.text == "Halo keeps this only after you choose Save.")
+        #expect(ask.card?.title == "Not saved yet" && ask.card?.note == why && ask.card?.actions == [.save, .notNow])
+        #expect(await ask.service.requests.isEmpty)
+        #expect(try await ask.words().isEmpty)
+        await ask.session.performMemory(.save, for: try #require(ask.last))
+        #expect(try await ask.words() == [String(text.dropFirst("Remember that ".count))])
+    }
+
     @Test func aNearMissIsAnsweredAndNotSaved() async throws {
         let ask = try await AskMemoryRig()
         defer { ask.end() }
@@ -231,7 +249,7 @@ import Testing
         let ask = try await AskMemoryRig()
         defer { ask.end() }
         let store = ask.fixture.store
-        let text = "Remember that Jon has diabetes"
+        let text = "Remember that my PIN is 4821"
         let id = try await store.insertDictation(rawText: text, cleanedText: nil, bundleID: nil, createdAt: .now)
         try await ask.send(text, origins: [AskInputSpan(0..<text.utf16.count, .dictated, dictationID: id)])
         #expect(ask.last?.reply?.text == "Not remembered. It is still in this chat.")
@@ -254,7 +272,7 @@ import Testing
         let ask = try await AskMemoryRig()
         defer { ask.end() }
         let store = ask.fixture.store
-        let text = "Remember that Jon has diabetes"
+        let text = "Remember that my PIN is 4821"
         let id = try await store.insertDictation(
             rawText: text + ". Harbor has two docks.", cleanedText: nil, bundleID: nil, createdAt: .now)
         _ = try await store.saveMemory(

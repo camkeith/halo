@@ -133,8 +133,8 @@ import Testing
     @Test func whatMemoryRefusesStaysInTheSheet() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }
-        let id = try await rig.store.createNote(title: "Plan", body: "Jon has diabetes", at: rig.notes.instant)
-        let request = MemoryRequest("Jon has diabetes", in: MemoryItem(.note, id: id))
+        let id = try await rig.store.createNote(title: "Plan", body: "my PIN is 4821", at: rig.notes.instant)
+        let request = MemoryRequest("my PIN is 4821", in: MemoryItem(.note, id: id))
         await #expect(throws: MemoryError.self) { try await request.save(request.input, in: rig.store) }
         let long = AskInput(String(repeating: "word ", count: 80))
         await #expect(throws: StoreError.invalidText) { try await request.save(long, in: rig.store) }

@@ -120,8 +120,17 @@ import Testing
         let message = "My card is 4111 1111 1111 1111. Remember that Jon leads Harbor."
         #expect(MemoryPlan.read(typed(message)) == .refuse(.cardNumber, isWholeMessage: false))
         #expect(MemoryPlan.read("My card is 4111 1111 1111 1111.") == nil, "nobody asked to remember it")
-        #expect(
-            MemoryPlan.read(typed("Remember that Jon has diabetes")) == .refuse(.healthOfOthers, isWholeMessage: true))
+        #expect(MemoryPlan.read(typed("Remember that my PIN is 4821")) == .refuse(.secret, isWholeMessage: true))
+        var health = card(14..<30, own: true)
+        health.caution = .health
+        #expect(MemoryPlan.read(typed("Remember that Jon has diabetes")) == .card(health))
+        // First-person health in pasted words is somebody else's.
+        let pasted = "Remember that I have asthma"
+        let plan = MemoryPlan.read(AskInput(pasted, origins: [AskInputSpan(0..<pasted.utf16.count, .outside)]))
+        guard case .card(let card) = plan else { return #expect(Bool(false)) }
+        #expect(card.caution == .health && !card.isOwn)
+        guard case .card(let own) = MemoryPlan.read(typed(pasted)) else { return #expect(Bool(false)) }
+        #expect(own.caution == nil && own.isOwn)
     }
 
     private func card(_ words: Range<Int>, own: Bool, aboutAnswers: Bool = false) -> MemoryPlan.Card {

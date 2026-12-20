@@ -302,7 +302,7 @@ import Testing
         try await store.save("Harbor has two docks", from: .taken(MemoryItem(.note, id: note)))
         try await store.deleteNoteNow(id: note)
         try await heard.reaches(3)
-        let refused = try await store.ask(toRemember: "Jon has diabetes")
+        let refused = try await store.ask(toRemember: "my PIN is 4821")
         _ = try await store.eraseRefusedMessage(versionID: refused.version.id)
         try await heard.reaches(4)
     }
@@ -336,9 +336,9 @@ import Testing
         let store = fixture.store()
         try await store.open()
         let dictation = try await store.insertDictation(
-            rawText: "Remember that Jon has diabetes. Harbor has two docks.", cleanedText: nil, bundleID: nil,
+            rawText: "Remember that my PIN is 4821. Harbor has two docks.", cleanedText: nil, bundleID: nil,
             createdAt: askEpoch)
-        let refused = try await store.ask(toRemember: "Jon has diabetes", origin: .dictated, dictation: dictation)
+        let refused = try await store.ask(toRemember: "my PIN is 4821", origin: .dictated, dictation: dictation)
         let version = refused.version.id
         #expect(try await store.memoryLoss(fromRefusedMessage: version).memories.isEmpty)
         let id = try await store.save("Harbor has two docks", from: .taken(MemoryItem(.dictation, id: dictation)))

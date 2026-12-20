@@ -1,16 +1,14 @@
 import Foundation
 
-/// What Halo does not keep in Memory when it recognizes it (add-agent-memory D2). Refused for good are secrets in a clear
-/// form, standing permission, and the health and private traits of a person who is in the sentence. Whatever is only
-/// doubtful asks for Save (`needsSave`). The number and key checks work in every language, the word lists are English
+/// What Halo does not keep in Memory when it recognizes it (add-agent-memory D2). Refused for good are only secrets in a
+/// clear form and standing permission. The health and private traits of somebody else ask, with the reason on the card
+/// (`caution`), because the same words often mean something else. Whatever is only doubtful asks for Save (`needsSave`). The number and key checks work in every language, the word lists are English
 /// (with the word for a password in a few more), and all of them can miss something. Nothing here is ever logged.
 public enum MemoryRefusal: Equatable, Sendable {
     /// Certain secrets: a message that asks to remember one is not even sent (D4).
     case cardNumber, key
     /// A password, a code, or a bank or identity number, as far as the words tell.
     case secret
-    case privateTrait
-    case healthOfOthers
     /// "Always send without asking": a memory is never permission.
     case permission
 
@@ -29,9 +27,16 @@ public enum MemoryRefusal: Equatable, Sendable {
         {
             return .secret
         }
-        if standingOrder.matches(rest) { return .permission }
-        guard let refusal = personal(rest), !isOwn(words) else { return nil }
-        if person.matches(streets.removed(from: rest)) { return refusal }
+        return standingOrder.matches(rest) ? .permission : nil
+    }
+
+    /// Somebody else's health or private trait, as far as the words tell. It is never refused, since a talk, a band or a
+    /// joke uses the same words: it asks, and the card says why. The owner's own is nil here and asks too (`needsSave`).
+    public static func caution(_ words: String) -> MemoryCaution? {
+        let words = onOneLine(words)
+        let rest = withoutEveryday(words)
+        guard let found = personal(rest), !isOwn(words) else { return nil }
+        if person.matches(streets.removed(from: rest)) { return found }
         // A first word with a capital can be a name or any other word, so a place or a thing beside it settles nothing.
         return maybePerson.matches(rest) ? personal(placesAndThings.removed(from: rest)) : nil
     }
@@ -43,9 +48,9 @@ public enum MemoryRefusal: Equatable, Sendable {
     }
 
     /// A listed illness or trait, whoever or whatever the words are about.
-    private static func personal(_ words: String) -> MemoryRefusal? {
+    private static func personal(_ words: String) -> MemoryCaution? {
         if privateTraitWords.matches(words) { return .privateTrait }
-        return health.matches(words) ? .healthOfOthers : nil
+        return health.matches(words) ? .health : nil
     }
 
     public static func certainSecret(in text: String) -> MemoryRefusal? {
@@ -66,6 +71,7 @@ public enum MemoryRefusal: Equatable, Sendable {
     /// that is private; own health and traits; an illness or a trait with nobody in the sentence; words of a secret or a
     /// permission; and four or more digits that are no date, time, price or amount.
     public static func needsSave(_ words: String) -> Bool {
+        if caution(words) != nil { return true }
         let words = onOneLine(words)
         // Written in capitals only, no word stands out as a name.
         let rest = withoutEveryday(words == words.uppercased() ? words.lowercased() : words)
@@ -721,6 +727,12 @@ public enum MemoryRefusal: Equatable, Sendable {
         #"\b(?:salar(?:y|ies)|wages?|income|earns?|net worth|paychecks?|debts?|mortgage|dentists?|doctors?|hospitals?"#
             + #"|clinics?|medicines?|meds|pills?|treatments?|patients?|pain(?:ful)?|hurts?|strokes?(?! order\b)|blind"#
             + #"|church|mosque|synagogue|temple|pray\w*|union|politic\w*)\b"#)
+}
+
+/// Why a card asks although the words look like a plain fact: they can be about somebody else's health or a private
+/// trait, such as religion, union membership, sexuality or origin (D2).
+public enum MemoryCaution: Equatable, Sendable {
+    case health, privateTrait
 }
 
 /// A regular expression checked when it is first used, over whole strings.

@@ -11,12 +11,6 @@ import Testing
 @Suite struct MemoryRefusedTests {
     @Test func aRefusedSentenceIsNotSavedFromAnywhere() async throws {
         try await withAskStore { store, _ in
-            let asked = try await store.ask(toRemember: "Jon has diabetes")
-            await #expect(throws: MemoryError.refused(.healthOfOthers)) {
-                try await store.saveMemory(
-                    "Jon has diabetes", kind: .fact, from: .asked(versionID: asked.version.id, range: asked.words),
-                    confirmed: true, at: askEpoch)
-            }
             let words = "my PIN is 4821"
             await #expect(throws: MemoryError.refused(.secret)) {
                 try await store.saveMemory(
@@ -28,7 +22,26 @@ import Testing
         }
     }
 
-    /// Own health needs Save, also in the exact form, and counts only in the owner's own words.
+    /// Somebody else's health is never refused for good (1.10f): it waits for Save on the card, and then it is kept.
+    @Test func healthOfSomebodyElseWaitsForSave() async throws {
+        try await withAskStore { store, _ in
+            let asked = try await store.ask(toRemember: "Jon has diabetes")
+            let origin = MemoryOrigin.asked(versionID: asked.version.id, range: asked.words)
+            await #expect(throws: MemoryError.needsSave) {
+                try await store.saveMemory(
+                    "Jon has diabetes", kind: .fact, from: origin, confirmed: false, at: askEpoch)
+            }
+            #expect(try await askCount(store, "memory") == 0)
+            let saved = try await store.saveMemory(
+                "Jon has diabetes", kind: .fact, from: origin, confirmed: true, at: askEpoch)
+            guard case .saved = saved else {
+                Issue.record("not saved")
+                return
+            }
+        }
+    }
+
+    /// Own health needs Save, also in the exact form. In words the owner did not type it is somebody's health, and asks too.
     @Test func ownHealthNeedsSaveAndOwnWords() async throws {
         try await withAskStore { store, _ in
             let words = "I'm allergic to penicillin"
@@ -38,10 +51,9 @@ import Testing
                 try await store.saveMemory(words, kind: .fact, from: origin, confirmed: false, at: askEpoch)
             }
             let pasted = try await store.ask(toRemember: words, origin: .outside)
-            await #expect(throws: MemoryError.refused(.healthOfOthers)) {
-                try await store.saveMemory(
-                    words, kind: .fact, from: .asked(versionID: pasted.version.id, range: pasted.words),
-                    confirmed: true, at: askEpoch)
+            let fromPaste = MemoryOrigin.asked(versionID: pasted.version.id, range: pasted.words)
+            await #expect(throws: MemoryError.needsSave) {
+                try await store.saveMemory(words, kind: .fact, from: fromPaste, confirmed: false, at: askEpoch)
             }
             let saved = try await store.saveMemory(words, kind: .fact, from: origin, confirmed: true, at: askEpoch)
             guard case .saved = saved else {
@@ -54,11 +66,9 @@ import Testing
                     version: version.id, to: "my password is tulip", marks: [AskInputSpan(0..<20, .typed)], at: askEpoch
                 )
             }
-            await #expect(throws: MemoryError.refused(.healthOfOthers)) {
-                try await store.correctMemory(
-                    version: version.id, to: "I'm allergic to nuts", marks: [AskInputSpan(0..<20, .outside)],
-                    at: askEpoch)
-            }
+            try await store.correctMemory(
+                version: version.id, to: "I'm allergic to nuts", marks: [AskInputSpan(0..<20, .outside)], at: askEpoch)
+            #expect(try await store.memories().map(\.taint) == [.thirdParty], "the pasted words keep their label")
         }
     }
 

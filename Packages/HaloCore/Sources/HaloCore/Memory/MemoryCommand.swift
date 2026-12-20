@@ -140,6 +140,9 @@ public enum MemoryPlan: Equatable, Sendable {
         public var isOwn: Bool
         /// The kind the card starts with.
         public var isAboutAnswers: Bool
+        /// Why the card asks, when the words can be about somebody else's health or private trait. Health in the first
+        /// person in words the owner did not type or dictate is somebody else's.
+        public var caution: MemoryCaution? = nil
     }
 
     public static func read(_ message: AskInput) -> MemoryPlan? {
@@ -158,7 +161,10 @@ public enum MemoryPlan: Equatable, Sendable {
             return .save(command.words)
         }
         return .card(
-            Card(words: command.words, isWholeMessage: isWhole, isOwn: isOwn, isAboutAnswers: isAboutAnswers))
+            Card(
+                words: command.words, isWholeMessage: isWhole, isOwn: isOwn, isAboutAnswers: isAboutAnswers,
+                caution: MemoryRefusal.caution(words)
+                    ?? (!isOwn && MemoryRefusal.isOwnHealth(words) ? .health : nil)))
     }
 
     /// The whole message is a request, so Ask answers it without a model.

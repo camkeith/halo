@@ -129,13 +129,6 @@ enum MemoryStore {
         guard day.day <= today else { throw MemoryError.inFuture }
     }
 
-    /// The owner's health is kept only in the owner's own words.
-    static func requireOwnHealth(_ words: String, _ made: MemoryMade) throws {
-        guard made != .taken || !MemoryRefusal.isOwnHealth(words) else {
-            throw MemoryError.refused(.healthOfOthers)
-        }
-    }
-
     /// Two sentences with one key say the same: case, spaces, curly quotes and the final mark do not count.
     static func key(_ words: String) -> String {
         let straight = words.replacing("\u{2019}", with: "'").replacing("\u{2018}", with: "'")

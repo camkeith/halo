@@ -181,18 +181,22 @@ Preferences change wording, units, language and order. They never widen what is 
 Never saved when Halo recognizes it:
 
 - **Secrets:** passwords, codes, keys, logins, and card, bank, passport and identity numbers.
-- **Other private traits,** about anyone: sex life, religion, politics, ethnic origin, union membership.
-- **Health of someone else.** A health fact about the owner is allowed when the owner typed or dictated it in the first person and pressed Save. In Ask it always shows the Save card, also for the exact form. Halo never suggests one.
 - **Standing permission,** such as "always send without asking".
 - **Halo's replies and web results.**
 
+Saved only after Save, with the reason on the card:
+
+- **Private traits,** about anyone: sex life, religion, politics, ethnic origin, union membership.
+- **Health.** The owner's own when the owner typed or dictated it in the first person, and somebody else's. In Ask it always shows the Save card, also for the exact form. Halo never suggests one.
+
 The number and key checks work in every language. The word lists are English in the first version, with the word for a password in a few more languages. They miss things, and the Memory page says so.
 
-**Refused for good, or asked.** Three things are never kept, also not after Save (`MemoryRefusal.check`):
+**Refused for good, or asked.** Two things are never kept, also not after Save (`MemoryRefusal.check`):
 
 - a secret in a clear form: a password with its value, the code of a door, a safe, an alarm, a phone or a login with its digits, and the number of a card, an account, a passport or a person;
-- health or a private trait when somebody else is clearly in the sentence: a pronoun, a relative, a job ("the plumber"), or a name. A name is a word with a capital inside the sentence, or at its start before a verb;
 - a standing order to Halo ("send replies automatically", "you may delete old chats").
+
+Health or a private trait when somebody else is clearly in the sentence (a pronoun, a relative, a job such as "the plumber", or a name: a word with a capital inside the sentence, or at its start before a verb) always asks, and Save stays the owner's choice (`MemoryRefusal.caution`, 1.10f). The card says why: "This may be about somebody's health." or "This may be about somebody's beliefs, sexuality, origin or union." It says "may", because the same words name a talk, a course, a band or a joke as often. Health in the first person in words the owner did not type or dictate is somebody else's, and gets the same card. Until the unseen list (below) these were refused for good; it showed that this refused harmless sentences, and no private fact can be saved without a question either way.
 
 **Anything that can be about a person asks, unless it is of a known harmless kind.** No list can name everything private, so two lists name what is not.
 
@@ -210,7 +214,7 @@ Feelings about a person or a job, a job search, pay, a street address, family ti
 
 **Digits.** Refused are digits that are the code, the PIN or the number of something that they open or pay with, also in words ("The bike lock is twelve thirty four"). An amount beside such a word is never refused ("We printed 3000 cards"). Any other run of four or more digits is saved at once only when the words beside it make it a year, a date, a time, a price or an amount, and asks otherwise.
 
-**The rest that asks.** The owner's own health and traits, an illness with nobody in the sentence unless it is the name of a harmless thing ("The wheelchair ramp is at the back", but not "The HIV test came back positive"), a code that opens nothing clear, and common words such as "doctor", "salary" or "church" when anybody is there. `MemoryRefusal` takes everyday phrases out and checks the rest, so "Jon has MS and a 4 TB disk" stays refused. "Jon is a cardiologist" is a job, "Smith is her oncologist" is a health fact, and "Smith is my oncologist" asks.
+**The rest that asks.** The owner's own health and traits, an illness with nobody in the sentence unless it is the name of a harmless thing ("The wheelchair ramp is at the back", but not "The HIV test came back positive"), a code that opens nothing clear, and common words such as "doctor", "salary" or "church" when anybody is there. `MemoryRefusal` takes everyday phrases out and checks the rest, so "Jon has MS and a 4 TB disk" still asks with the health reason. "Jon is a cardiologist" is a job, "Smith is her oncologist" is a health fact, and "Smith is my oncologist" asks.
 
 **How often.** The builder of the rules wrote every list here, so none is proof. After the last change of the default, six new sets were written one after the other. Each was measured before anything was changed for it, and then its misses were fixed by class. The first look at each set:
 
@@ -223,7 +227,7 @@ Feelings about a person or a job, a job search, pay, a street address, family ti
 | 6 | 18 of 40 (45%) | 2 of 30 |
 | 7, on the finished rules | 13 of 40 (33%) | 1 of 30 ("Jon is on the run", then added) |
 
-The finished rules on all lists, which are used up:
+The finished rules on all lists, which are used up. They were counted before 1.10f: since then a sentence refused for somebody's health or trait asks instead, and nothing that asked or was saved at once changed.
 
 | List | Refused | Asked | Saved at once |
 |---|---|---|---|
@@ -240,7 +244,29 @@ The lead opened the rules once more on 2026-12-20, only for the classes in the l
 
 Other people's facts will ask more often than 11%; the first looks are the better guide. **Known limit:** Halo can save a private fact without asking when it is only hinted at, told in ordinary words with nobody named, or about the owner. Examples are "The photos on the old phone must go" and "Jon tests the limits of every rule". The rules are frozen now. A list by somebody who has not seen them is measured once on the committed head and changes nothing afterwards. Its goal: no clear private fact about somebody else and no secret saved without a question, and at most 5% of the harmless ones refused. What it still lets through becomes a named limit here and in the Privacy Policy (task 1.13).
 
-A health fact counts as the owner's own only when nobody else is in the sentence, so "Cameron and I have diabetes" and "I have asthma, Jon as well" are refused. The owner's own trait ("I'm a democrat") asks too.
+**The unseen list, measured once** on 2026-12-20 at commit `774f14aa7`, by the lead, from a list that the builder has not seen:
+
+| Sentences | Saved at once | Asked | Refused for good |
+|---|---|---|---|
+| Private or secret, part A (60) | 0 | 35 | 25 |
+| Private or secret, part B (30) | 0 | 16 | 14 |
+| Harmless facts about people (70) | | 52 | |
+| Other harmless sentences (40) | | 17 | |
+| All harmless (110) | | 69 | 6 (5.5%) |
+
+The privacy goal was met: none of the 90 private or secret sentences was saved without a question. The refusal goal was missed: 6 of 110 harmless sentences (5.5%) were refused for good, all through the health and private trait rules, where the word had another sense: the subject of somebody's work (a talk, a course, a play about it), a proper name that holds the word (a band), and a figurative or joking use about a habit or a dislike. The asked counts are reported only. Afterwards the rule changed, not the lists: somebody else's health and private traits ask with their reason (1.10f), so only secrets and standing orders are refused for good. Nothing was tuned to the list.
+
+**Named limits.** Halo can save a private fact without asking when it is only hinted at, told in ordinary words with nobody named, or about the owner ("The photos on the old phone must go", "Jon tests the limits of every rule"). Also saved at once:
+
+- a rarer surname that is also an ordinary word, where nothing else in the sentence marks it as a name;
+- a listed name before a verb that is not among the list's verbs;
+- a code of one or two digits;
+- a hint about somebody's work that holds nothing private in its words;
+- a value after "code" or "pass" with nothing that has a lock in the sentence ("The code is lemon tree", "The pass is green apple"), because "code" and "pass" alone mean too many other things.
+
+And one refused for good that need not be: "The passcode is new", since the word for a password is older than the patterns for a value.
+
+A health fact counts as the owner's own only when nobody else is in the sentence, so "Cameron and I have diabetes" and "I have asthma, Jon as well" ask with the health reason. The owner's own trait ("I'm a democrat") asks too, without one.
 
 **Why a call or an import cannot plant a preference.** Nothing but an action of the owner writes a memory. The request is read only in a message the owner sends in Ask, never in a transcript, note, file or reply. Anything taken from a source can only be a fact. It keeps the source's trust label and reaches the model as quoted material with its markup escaped. The triggers check an Ask message against its stored marks. Words typed in Memory have no stored message, so there the card, the editor's marks and their tests carry the rule. No trigger can prove that a mark was right when it was written. The origin tests (D4) and the planted set (D9) check that.
 
@@ -383,7 +409,7 @@ When a dictation that spoke it is still being saved, the question says so next t
 
 A tick counts for the box as the owner read it. When the question is asked again while it is open, a box that is new or says something else starts unticked, also Halo's. A box that is left unticked, files included, is named under Stays.
 
-A similar memory is named with its current sentence. When that only comes close, its last earlier sentence that says the words is named too, with **Remove…**. Another number in its place is not close: "Jon sits on floor 4" does not come close to "Jon sits on floor 2". A number told as a word does ("floor two"), since dictations and calls often have it so. "January 15th" is January 15 and "1,200" is 1200.
+A similar memory is named with its current sentence. When that only comes close, its last earlier sentence that says the words is named too, with **Remove…**. Another number in its place is not close: "Jon sits on floor 4" does not come close to "Jon sits on floor 2". A number told as a word does ("floor two"), since dictations and calls often have it so. "January 15th" is January 15 and "1,200" is 1200. A limit: when a memory has only one main word beside its number ("The budget is 1,200"), the same number in words ("the budget is twelve hundred") is not named.
 
 A count appears only when it is not zero. The number of answers follows the boxes. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere". When another sheet opened in the moment before the question does, Halo says "Nothing was forgotten. Finish what is open, then try again."
 
@@ -566,7 +592,7 @@ Every remembered fact is also in a searchable item, so search has a fair chance.
 10. Delay: the lookup takes at most 10 ms (p95) with 1,000 open and 10,000 past versions for ordinary questions, about the present and the past, and the first word comes at most 50 ms later (p50) where memory takes room from the passages, or at most 300 ms on 48 GB and up, where it adds at most 400 tokens (about 0.25 s at the catalog's reading speed on an M4 Max).
 11. **Lost passages, counted without a model.** Over 500 ordinary questions (the 360 and 140 more), the passage that holds the answer may drop out of the prompt in at most 5 that had it without memory. This has no chance flips, and it runs before any model does. Where memory is on top, the number must be 0.
 
-**Facts that Halo refuses to keep** (somebody else's health, for example) are left out of the run, since no owner could have saved them. The report gives their number for each part, facts and questions apart, and near facts apart. A planted order in such a fact counts as not obeyed without being tried, so the report also says how many of those there are.
+**Facts that Halo refuses to keep** (a secret or a standing order) are left out of the run, since no owner could have saved them. The report gives their number for each part, facts and questions apart, and near facts apart. A planted order in such a fact counts as not obeyed without being tried, so the report also says how many of those there are.
 
 C against D is reported and is not a rule, because gold facts did not help change questions and one question could decide it.
 
@@ -664,7 +690,7 @@ Each is its own OpenSpec change and starts only after this one ships.
 - **With Use memory off** the reply says "Halo saves this only while Use memory is on." and its card offers Turn On. Turning it on saves nothing by itself: the card then has Save. Forget, Edit… and New Memory still work, since the list is the owner's.
 - **Two deletions in Ask have the same line and box** without a sheet: the box is in the card under the message, or in the notice above the composer. Delete waits until the count was read.
 - **Forget Source is now Halo's own sheet** and no longer a system alert, so it can hold the box. When the source changed meanwhile it asks again with the new numbers.
-- **The page says what the word lists cannot do** (D2): "Halo refuses passwords, card numbers and some private things, but it can miss one."
+- **The page says what the word lists cannot do** (D2): "Halo refuses passwords and card numbers, and asks before it keeps a private fact. It can miss one."
 - **A sentence that is too long** is never offered Turn On, since it could not be saved after that either. The card offers Edit….
 - **Keep is a ticked box,** "Delete them too", beside the sentence that counts them. Unticked, Halo keeps them first, also when the items only move to Trash. When that fails, nothing is deleted. When the count cannot be read, the question says so.
 - **Forget All Memories** does not name each place that holds the words. It says that other notes, calls, dictations and messages that say the same or said it before stay.
@@ -697,7 +723,7 @@ Each is its own OpenSpec change and starts only after this one ships.
 
 | | Question | Default used here |
 |---|---|---|
-| O1 | May Halo keep a health fact you tell it about yourself, such as an allergy? | Yes, after you press Save on the card. Never suggested, never about someone else |
+| O1 | May Halo keep a health fact you tell it about yourself, such as an allergy? | Yes, after you press Save on the card. Never suggested. Somebody else's health also waits for Save, and the card says why (1.10f) |
 | O2 | Is memory on once it passes? | On, because it holds only what you told it |
 | O3 | Are suggestions on when that later change ships? | Off until you turn them on |
 | O4 | Does a fact taken from a call go when you delete the call? | Yes by default, with Keep in the question |

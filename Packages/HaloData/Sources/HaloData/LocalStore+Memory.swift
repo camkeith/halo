@@ -83,7 +83,6 @@ extension LocalStore {
             }
             return try await self.write { db in
                 let found = try MemoryStore.provenance(db, of: origin, words: words)
-                try MemoryStore.requireOwnHealth(words, found.made)
                 guard confirmed || (kind == .fact && found.made == .told && !MemoryRefusal.needsSave(words)) else {
                     throw MemoryError.needsSave
                 }
@@ -257,7 +256,6 @@ extension MemoryStore {
     ) throws -> Draft {
         let typed = try typedSource(marks, words: words)
         let own = old.made != .taken && typed.taint == .firstParty
-        try requireOwnHealth(words, own ? .typed : .taken)
         let kind = kind ?? old.kind
         guard kind == .fact || own else { throw MemoryError.notOwnWords }
         return Draft(

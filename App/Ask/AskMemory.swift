@@ -371,9 +371,7 @@ nonisolated enum AskMemory {
                 note: choice.problem
                     ?? (isTooLong
                         ? "A memory holds at most \(MemoryLimits.characters) characters."
-                        : card.isOwn
-                            ? nil
-                            : "Save keeps it as a fact. Only words you typed or dictated can change how Halo answers."),
+                        : note(for: card)),
                 actions: (isTooLong ? [] : [.save]) + (canEdit ? [.edit] : []) + [.notNow], isBusy: choice.isBusy)
         case .save, .card:
             guard let saved else { return nil }
@@ -389,6 +387,23 @@ nonisolated enum AskMemory {
             }
             return AskMemoryCard(
                 title: savedLine(saved.kind), note: choice.problem, actions: actions, isBusy: choice.isBusy)
+        }
+    }
+
+    /// The reason the card asks, and for words the owner did not type or dictate, what Save keeps them as.
+    private static func note(for card: MemoryPlan.Card) -> String? {
+        let lines = [
+            card.caution.map(why),
+            card.isOwn ? nil : "Save keeps it as a fact. Only words you typed or dictated can change how Halo answers.",
+        ].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    /// Why the card asks. "May", because the same words name a talk, a band or a joke as often (D2).
+    static func why(_ caution: MemoryCaution) -> String {
+        switch caution {
+        case .health: "This may be about somebody's health."
+        case .privateTrait: "This may be about somebody's beliefs, sexuality, origin or union."
         }
     }
 

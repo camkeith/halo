@@ -183,7 +183,7 @@ import Vision
         defer { fixture.remove() }
         let store = fixture.store
         let library = await model(store)
-        let text = "Remember that Jon has diabetes"
+        let text = "Remember that my PIN is 4821"
         let thread = AskThread.start(text: text, attachments: [], lookIn: AskScope(shipped: []), at: .now)
         let sent = try #require(thread.selectedPath().first)
         try await store.createConversation(id: thread.id, firstVersion: sent, attachments: [], at: .now)
