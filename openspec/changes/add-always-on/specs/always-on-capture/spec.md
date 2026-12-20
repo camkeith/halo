@@ -76,7 +76,11 @@ Always-on SHALL NOT delay a dictation, and SHALL NOT keep what the owner dictate
 
 #### Scenario: Late key-down signal
 - **WHEN** the key-down's signal reaches Always-on 3 seconds after the key went down, after some of the dictation was written
-- **THEN** the written part is sealed again as silence and the rest is never written
+- **THEN** the written part is sealed again as silence and the rest is written as silence
+
+#### Scenario: Late key-down after Pause
+- **WHEN** the owner pauses Always-on and a key-down's signal from before the pause arrives afterwards, within 5 minutes
+- **THEN** the part of the dictation that was written is sealed again as silence
 
 ### Requirement: Transcripts on the Mac
 Halo SHALL write a conversation's transcript on the Mac after it ends, after any waiting meeting, and recover a conversation cut off by a crash.
