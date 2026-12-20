@@ -158,6 +158,13 @@ actor MeetingRepass: MeetingSessionHandling {
             HaloLog.speech.notice("meeting speakers failed reason=long")
             return (plain, nil)
         }
+        // The load (a hash check and four Core ML models) gives way to an open dictation or live meeting too.
+        do {
+            try await separation.gate.clear()
+        } catch {
+            HaloLog.speech.notice("meeting speakers failed reason=cancelled")
+            return nil
+        }
         guard let separator = await separation.load() else {
             if separation.gate.isCancelled { return nil }
             HaloLog.speech.notice("meeting speakers failed reason=model")

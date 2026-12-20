@@ -22,8 +22,9 @@ public struct SpeakerTurn: Sendable, Equatable {
 }
 
 /// Holds every read of a separation run while a dictation or live meeting is open, and for one second after the last
-/// one closed (add-meeting-speakers D3), so the run gives way without losing work. It polls in 50 ms steps. A cancel
-/// (or the run's task being cancelled) makes the next read, or the one waiting, throw `CancellationError`.
+/// one closed (add-meeting-speakers D3), so the run gives way without losing work. The model load waits the same way
+/// first (`clear()`), so no part of a run starts while a session is open. It polls in 50 ms steps. A cancel (or the
+/// run's task being cancelled) makes the next read, or the one waiting, throw `CancellationError`.
 public final class SeparationGate: Sendable {
     static let step: Duration = .milliseconds(50)
     static let afterLastSession: Duration = .seconds(1)
@@ -38,20 +39,23 @@ public final class SeparationGate: Sendable {
     private let lastClosed: @Sendable () -> ContinuousClock.Instant?
     private let now: @Sendable () -> ContinuousClock.Instant
     private let sleep: @Sendable (Duration) -> Void
+    private let pause: @Sendable (Duration) async throws -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// `openSessions` counts the open dictation and live meeting sessions; `lastClosed` is when the last of them
-    /// closed. Tests inject `now` and `sleep`.
+    /// closed. Tests inject `now`, `sleep` (the reads' blocking wait) and `pause` (the load's wait).
     init(
         openSessions: @escaping @Sendable () -> Int,
         lastClosed: @escaping @Sendable () -> ContinuousClock.Instant? = { nil },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-        sleep: @escaping @Sendable (Duration) -> Void = { Thread.sleep(forTimeInterval: $0 / .seconds(1)) }
+        sleep: @escaping @Sendable (Duration) -> Void = { Thread.sleep(forTimeInterval: $0 / .seconds(1)) },
+        pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.openSessions = openSessions
         self.lastClosed = lastClosed
         self.now = now
         self.sleep = sleep
+        self.pause = pause
     }
 
     /// Stops the run at its next read, also while a read waits.
@@ -67,21 +71,38 @@ public final class SeparationGate: Sendable {
     /// Returns once nothing holds the run; blocks the calling thread meanwhile, which is why the run has its own
     /// threads (`SeparationExecutor`).
     func waitUntilClear() throws {
-        while true {
-            if isCancelled || Task.isCancelled { throw CancellationError() }
-            let time = now()
-            let open = openSessions()
-            let lastSeen = state.withLock { state -> ContinuousClock.Instant? in
-                if open > 0 { state.lastSeenOpen = time }
-                return state.lastSeenOpen
-            }
-            let last = [lastClosed(), lastSeen].compactMap { $0 }.max()
-            let held = open > 0 || last.map { time - $0 < Self.afterLastSession } == true
-            guard held else { return }
+        while let time = try heldSince() {
             sleep(Self.step)
-            let waited = now() - time
-            state.withLock { $0.paused += waited }
+            record(since: time)
         }
+    }
+
+    /// The same wait without blocking a thread, for the model load, which runs on the pass's actor before the run's
+    /// own threads exist; a cancel during it throws.
+    func clear() async throws {
+        while let time = try heldSince() {
+            try await pause(Self.step)
+            record(since: time)
+        }
+    }
+
+    /// The time of this check when something holds the run, nil when nothing does; throws once cancelled.
+    private func heldSince() throws -> ContinuousClock.Instant? {
+        if isCancelled || Task.isCancelled { throw CancellationError() }
+        let time = now()
+        let open = openSessions()
+        let lastSeen = state.withLock { state -> ContinuousClock.Instant? in
+            if open > 0 { state.lastSeenOpen = time }
+            return state.lastSeenOpen
+        }
+        let last = [lastClosed(), lastSeen].compactMap { $0 }.max()
+        let held = open > 0 || last.map { time - $0 < Self.afterLastSession } == true
+        return held ? time : nil
+    }
+
+    private func record(since time: ContinuousClock.Instant) {
+        let waited = now() - time
+        state.withLock { $0.paused += waited }
     }
 }
 

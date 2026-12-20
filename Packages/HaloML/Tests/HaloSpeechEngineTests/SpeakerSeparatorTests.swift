@@ -49,6 +49,27 @@ import Testing
         #expect(free.pausedMilliseconds == 0)
     }
 
+    /// The load's wait polls without blocking a thread and keeps the same one-second rule; a cancel ends it.
+    @Test func theLoadWaitHoldsWithoutBlockingAThread() async throws {
+        let clock = ManualClock()
+        let gate = SeparationGate(
+            openSessions: { clock.now < clock.at(300) ? 1 : 0 }, now: { clock.now },
+            sleep: { _ in Issue.record("blocked a thread") }, pause: { clock.advance($0) })
+        try await gate.clear()
+        #expect(clock.elapsed.withLock { $0 } == .milliseconds(1_250))
+        #expect(gate.pausedMilliseconds == 1_250)
+        let held = SeparationGate(openSessions: { 1 }, pause: { _ in try await Task.sleep(for: .milliseconds(1)) })
+        let waiting = Task { try await held.clear() }
+        await eventually("the wait has started") { held.pausedMilliseconds > 0 }
+        held.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        let cancelledTask = Task {
+            try await SeparationGate(openSessions: { 1 }, pause: { try await Task.sleep(for: $0) }).clear()
+        }
+        cancelledTask.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelledTask.value }
+    }
+
     @Test func aCancelDuringTheWaitThrows() {
         let clock = ManualClock()
         let steps = Mutex(0)

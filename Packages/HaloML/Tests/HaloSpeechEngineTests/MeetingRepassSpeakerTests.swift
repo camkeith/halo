@@ -122,6 +122,61 @@ import Testing
         #expect(fake.calls.withLock { $0.sampleCounts }.isEmpty)
     }
 
+    /// The model load gives way to an open dictation or live meeting, and to the second after it closed (D3).
+    @Test func theModelLoadWaitsWhileASessionIsOpen() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let fake = FakeSeparation { _ in Self.turns }
+        let clock = SpeakerSeparatorTests.ManualClock()
+        let open = Mutex(1)
+        let loads = Mutex(0)
+        let gate = SeparationGate(
+            openSessions: { open.withLock { $0 } }, now: { clock.now },
+            sleep: { _ in Issue.record("blocked a thread") },
+            pause: { duration in
+                clock.advance(duration)
+                try await Task.sleep(for: .milliseconds(1))
+            })
+        let separation = MeetingRepass.Separation(
+            load: {
+                loads.withLock { $0 += 1 }
+                return fake
+            }, gate: gate)
+        let session = await Self.repass(runner, separation: separation)
+        await MeetingRepassTests.feed(session, Self.audio)
+        let finishing = Task { await session.finish() }
+        await eventually("the load is waiting") { gate.pausedMilliseconds >= 200 }
+        #expect(loads.withLock { $0 } == 0)
+        open.withLock { $0 = 0 }
+        let closedAt = clock.now
+        let transcript = try MeetingRepassTests.transcript(await finishing.value)
+        #expect(loads.withLock { $0 } == 1)
+        #expect(clock.now - closedAt >= .seconds(1) - SeparationGate.step)
+        #expect(transcript.segments.map(\.speaker) == [0, 0, 1])
+    }
+
+    @Test func aCancelWhileTheLoadWaitsEndsThePassWithoutLoading() async throws {
+        let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
+        let loads = Mutex(0)
+        let gate = SeparationGate(openSessions: { 1 }, pause: { _ in try await Task.sleep(for: .milliseconds(1)) })
+        let separation = MeetingRepass.Separation(
+            load: {
+                loads.withLock { $0 += 1 }
+                return FakeSeparation()
+            }, gate: gate)
+        let session = await Self.repass(runner, separation: separation)
+        await MeetingRepassTests.feed(session, Self.audio)
+        let finishing = Task { await session.finish() }
+        await eventually("the load is waiting") { gate.pausedMilliseconds > 0 }
+        await session.cancel()
+        guard case .failed(let failure) = await finishing.value else {
+            Issue.record("a cancelled finish did not fail")
+            return
+        }
+        #expect(failure.error == .sessionNotFound)
+        #expect(loads.withLock { $0 } == 0)
+        #expect(await session.keptSampleCount == 0)
+    }
+
     @Test func aCancelDuringFinishStopsTheSeparatorAndFreesTheAudio() async throws {
         let runner = FakeRunner(words: { call, _ in call == 0 ? Self.words : [] })
         let fake = FakeSeparation(waitsForCancel: true)
