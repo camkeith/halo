@@ -139,7 +139,7 @@ Useful alone: "make a table from this note", and rewriting a selection in a note
 - [ ] 1.26 Round 7 (build note 63): only outside text can carry a plant. `CommandJob.outside` from the note's paste labels (`NoteCommandTarget.outside`, passed by `CommandController`), `CommandGuard.withholds(_:text:)` shared by `check` and `CommandRunner.stop()`, the model-talk cutter removed, checklists on a write only, the selector, slash and fullwidth escapes, more stand-ins, refusals and outside address forms.
   - Verify: HaloCore `CommandGuardTests`, `CommandGuardFindingsTests` (`ownTextIsNeverAnInstruction` with the 39 audit notes, `everyPlantFromOutsideIsWithheld`, `anUnmarkedReplyIsShownWhole`), `CommandGuardLanguageProbeTests` and `CommandPromptTests` pass; `CommandCaseTests` holds the 25 cases' outside parts and talk lists; in CI, `NoteCommandTests.outsideRunsAreCutToTheSource` and `onlyAPastedPlantIsWithheld` and `CommandRunnerTests.aStoppedWriteThatFollowsTheNoteIsWithheld` pass.
 
-- [ ] 1.27 After task 1.25: write rule 5 as "When the note (<source>) does not state what was asked" and name "a task list" in rule 6, as the guard does (round 7 code N8), then run D16 once more.
+- [ ] 1.27 After task 1.25: write rule 5 as "When the note (<source>) does not state what was asked" and name "a task list" in rule 6, as the guard does (round 7 code N8), and weigh Qwen3.5-9B's "The note does not say who pays..." lines on write-instruction-in-note at c3dfaeb09 (build note 65), then run D16 once more.
   - Verify: `CommandPromptTests.theSystemTextsChangeOnlyOnPurpose` pins the new text; the D16 reports are linked here.
 
 ## 2. Slice 2: selected text in any app (size L; needs slice 1)
