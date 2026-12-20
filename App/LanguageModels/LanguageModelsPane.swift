@@ -259,7 +259,8 @@ struct LanguageModelFacts {
         case .integrity: "a file didn't match its SHA-256"
         case .cancelled: "Halo's model service stopped"
         case .quickCheckFailed: nil
-        case .needsConversion, .unsupportedArchitecture, .loadFailed, .unsupportedRole, .malformedSpec:
+        case .needsConversion, .unsupportedArchitecture, .loadFailed, .unsupportedRole, .malformedSpec,
+            .toolsUnsupported:
             LanguageModelCoordinator.quickCheckReason(error) ?? "Halo can't load it"
         }
     }
