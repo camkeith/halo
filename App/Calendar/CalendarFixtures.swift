@@ -470,7 +470,7 @@
             Event(
                 fields: fields(
                     "board-prep", "Board prep", calendar: "team", start: at(8, 9), minutes: 60, attendees: true),
-                organizer: "Cameron", invitees: ["Guest 1", "Jon"], reply: .accepted),
+                organizer: "Cameron", invitees: ["Cameron", "Jon"], reply: .accepted),
             Event(
                 fields: fields(
                     "offsite-planning", "Offsite planning", calendar: "team", start: at(9, 11), minutes: 45,
