@@ -15,6 +15,11 @@ public struct MeetingViewActions: Sendable {
     /// Erase what one transcript row says, with its audio and everything written from this meeting.
     public var redact: @MainActor @Sendable (_ segmentID: String) -> Void
     public var summary: @MainActor @Sendable (MeetingSummaryAction) -> Void
+    /// The Speakers sheet's Save: the changed names by speaker id, nil clearing one (add-meeting-speakers).
+    public var nameSpeakers: @MainActor @Sendable ([String: String?]) -> Void
+    /// Marks the meeting as one whose voices may be compared and writes its final transcript again.
+    public var tellSpeakersApart: @MainActor @Sendable () -> Void
+    public var downloadSpeakerModel: @MainActor @Sendable () -> Void
     /// Called as the lazy stack builds a row (the long-meeting test counts them).
     public var rowAppeared: (@MainActor @Sendable (String) -> Void)?
 
@@ -30,6 +35,9 @@ public struct MeetingViewActions: Sendable {
         delete: @escaping @MainActor @Sendable () -> Void = {},
         redact: @escaping @MainActor @Sendable (_ segmentID: String) -> Void = { _ in },
         summary: @escaping @MainActor @Sendable (MeetingSummaryAction) -> Void = { _ in },
+        nameSpeakers: @escaping @MainActor @Sendable ([String: String?]) -> Void = { _ in },
+        tellSpeakersApart: @escaping @MainActor @Sendable () -> Void = {},
+        downloadSpeakerModel: @escaping @MainActor @Sendable () -> Void = {},
         rowAppeared: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.rename = rename
@@ -43,6 +51,9 @@ public struct MeetingViewActions: Sendable {
         self.delete = delete
         self.redact = redact
         self.summary = summary
+        self.nameSpeakers = nameSpeakers
+        self.tellSpeakersApart = tellSpeakersApart
+        self.downloadSpeakerModel = downloadSpeakerModel
         self.rowAppeared = rowAppeared
     }
 }
@@ -52,6 +63,8 @@ public enum MeetingViewDialog: Sendable, Equatable {
     case renameCallAudio
     case delete
     case redact(segmentID: String)
+    /// The Speakers sheet, with the focus in one speaker's row.
+    case speakers(focus: String?)
 }
 
 /// What a finished meeting's page shows under its header.
@@ -226,6 +239,9 @@ public struct MeetingView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    if state.speakersShown {
+                        Button(MeetingSpeakersSheetState.menuTitle) { dialog = .speakers(focus: nil) }
+                    }
                     if state.renameShown {
                         Button(S.renameCallAudio) { dialog = .renameCallAudio }
                             .disabled(!state.renameEnabled)
@@ -247,6 +263,15 @@ public struct MeetingView: View {
             RenameCallAudioSheet(current: state.othersLabel) { label in
                 dialog = nil
                 if let label { actions.renameCallAudio(label) }
+            }
+        }
+        .sheet(isPresented: speakersPresented) {
+            MeetingSpeakersSheet(
+                state: state.speakers, focus: speakersFocus, replay: replay?.isAvailable == true ? replay : nil,
+                download: { actions.downloadSpeakerModel() }, tellApart: { actions.tellSpeakersApart() }
+            ) { names in
+                dialog = nil
+                if let names, !names.isEmpty { actions.nameSpeakers(names) }
             }
         }
         .sheet(isPresented: presented(.delete)) {
@@ -307,6 +332,21 @@ public struct MeetingView: View {
             set: { if !$0, case .redact = dialog { dialog = nil } })
     }
 
+    private var speakersPresented: Binding<Bool> {
+        Binding(
+            get: { if case .speakers = dialog { true } else { false } },
+            set: { if !$0, case .speakers = dialog { dialog = nil } })
+    }
+
+    private func openSpeakers(_ row: MeetingRow) -> (@MainActor () -> Void)? {
+        guard state.speakersShown, let speaker = row.speakerID else { return nil }
+        return { dialog = .speakers(focus: speaker) }
+    }
+
+    private var speakersFocus: String? {
+        if case .speakers(let focus) = dialog { focus } else { nil }
+    }
+
     private func presented(_ which: MeetingViewDialog) -> Binding<Bool> {
         Binding(get: { dialog == which }, set: { if !$0, dialog == which { dialog = nil } })
     }
@@ -320,6 +360,7 @@ public struct MeetingView: View {
                         MeetingRowView(
                             row: row, collapsed: collapsed, cited: citedSegments.contains(row.id),
                             replay: replay?.isAvailable == true ? replay : nil,
+                            openSpeakers: openSpeakers(row),
                             menuItems: {
                                 [
                                     MenuAction.item(S.redact, isEnabled: state.redactEnabled) {
@@ -501,6 +542,8 @@ private struct MeetingRowView: View {
     let cited: Bool
     /// Set while the meeting's audio is ready.
     let replay: MeetingReplayReader?
+    /// A click on a separated speaker's name opens the Speakers sheet at that speaker.
+    let openSpeakers: (@MainActor () -> Void)?
     let menuItems: @MainActor () -> [NSMenuItem]
 
     private static let speakerStyle = TypeStyle(
@@ -544,6 +587,7 @@ private struct MeetingRowView: View {
         .accessibilityHint(row.speakerHint ?? "")
         .accessibilityActions {
             if let play { Button(MeetingViewState.playFromHere, action: play) }
+            if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
         }
     }
 
@@ -565,7 +609,17 @@ private struct MeetingRowView: View {
         }
     }
 
-    private var speaker: some View {
+    @ViewBuilder private var speaker: some View {
+        if let openSpeakers {
+            Button(action: openSpeakers) { speakerText }
+                .buttonStyle(.plain)
+                .focusable(false)
+        } else {
+            speakerText
+        }
+    }
+
+    private var speakerText: some View {
         Text(row.speakerName)
             .haloTextStyle(Self.speakerStyle)
             .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.labelToken.color)

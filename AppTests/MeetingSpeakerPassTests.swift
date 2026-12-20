@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import HaloData
+import HaloUI
 import Testing
 
 @testable import Halo
@@ -103,6 +104,90 @@ import Testing
         #expect(others.map(\.speakerID) == [speakers[0].id, speakers[1].id, speakers[0].id])
     }
 
+    // MARK: The Speakers sheet (task 1.11)
+
+    private func page(_ rig: MeetingRig, _ id: String) async -> MeetingPageModel {
+        let page = MeetingPageModel(
+            id: id,
+            context: MeetingPageContext(
+                store: rig.temporary.store, coordinator: rig.coordinator, languageSupport: { _ in .live },
+                echoModel: { .notDownloaded }, downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {},
+                speakerModel: { .downloaded }))
+        await page.refresh()
+        return page
+    }
+
+    private func twoSpeakers(_ rig: MeetingRig) async throws -> String {
+        rig.speakerModelReady = true
+        rig.speech.script { state in
+            state.repass[.others] = .success([
+                LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 400, text: "Hi Cameron.", speaker: 0),
+                LiveTranscriptSegment(startMilliseconds: 400, endMilliseconds: 800, text: "Hi Jon.", speaker: 1),
+            ])
+        }
+        let id = try await call(rig)
+        await settle(rig)
+        return id
+    }
+
+    @Test func nameSpeakersSavesOneChangeWithUndoAndRedo() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await twoSpeakers(rig)
+        let store = rig.temporary.store
+        let page = await page(rig, id)
+        let undo = UndoManager()
+        page.undoManager = undo
+        let sheet = try #require(page.state?.speakers)
+        guard case .speakers(let rows) = sheet.content else {
+            Issue.record("no speaker rows")
+            return
+        }
+        #expect(rows.map(\.placeholder) == ["Speaker 1", "Speaker 2"])
+        let ids = rows.map(\.id)
+        await page.nameSpeakers(sheet.changes([ids[0]: "Jon", ids[1]: "Cameron"]))
+        await page.refresh()
+        #expect(try await store.meetingSpeakers(id: id).map(\.name) == ["Jon", "Cameron"])
+        #expect(page.state.map { rowsOf($0).map(\.speakerName) } == ["Jon", "Cameron"])
+        #expect(undo.undoActionName == MeetingSpeakersSheetState.undoName)
+        undo.undo()
+        #expect(await until { await names(store, id) == [nil, nil] })
+        undo.redo()
+        #expect(await until { await names(store, id) == ["Jon", "Cameron"] })
+        // Nothing changed: no write, no Undo.
+        await page.nameSpeakers([:])
+        #expect(undo.undoActionName == MeetingSpeakersSheetState.undoName)
+    }
+
+    @Test func tellSpeakersApartConsentsAndSeparatesAnOlderMeeting() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await call(rig)
+        await settle(rig)
+        let page = await page(rig, id)
+        #expect(page.state?.speakers.content == .tellApart)
+        await page.tellSpeakersApart()
+        #expect(try await rig.meeting(id)?.comparesVoices == true)
+        _ = await rig.until { rig.coordinator.postPass.isIdle && separated(rig).count == 4 }
+        #expect(separated(rig).suffix(2).contains { $0.0 == .others && $0.1 == true })
+    }
+
+    private func rowsOf(_ state: MeetingViewState) -> [MeetingRow] {
+        state.items.compactMap { if case .row(let row) = $0, row.speaker == .others { row } else { nil } }
+    }
+
+    private func names(_ store: LocalStore, _ id: String) async -> [String?] {
+        ((try? await store.meetingSpeakers(id: id)) ?? []).map(\.name)
+    }
+
+    private func until(_ condition: () async -> Bool) async -> Bool {
+        for _ in 0..<500 {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return await condition()
+    }
+
     @Test func cancellingTheRunningPassCancelsItsFinish() async throws {
         let speech = HangingFinish()
         let temporary = try await TemporaryStore()
@@ -127,13 +212,6 @@ import Testing
         #expect(try await store.meeting(id: id)?.state == .processing)
     }
 
-    private func until(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<500 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return condition()
-    }
 }
 
 /// A speech service whose final pass finish waits until the session is cancelled, as a long separation does.

@@ -124,6 +124,8 @@ public struct MeetingViewInput: Equatable, Sendable {
     public var othersLabel: String?
     /// The speakers the final pass told apart (add-meeting-speakers).
     public var speakers: [MeetingSpeakerNames.Speaker]
+    /// The speaker model's state, for the Speakers sheet.
+    public var speakerModel: MeetingEchoState
     public var segments: [MeetingSegmentInput]
     public var gaps: [MeetingGapInput]
     /// Display name of the final pass's engine ("Parakeet Ultra").
@@ -146,7 +148,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         sourceApp: String? = nil, language: MeetingLanguageOption, languages: [MeetingLanguageOption] = [],
         languageSupport: MeetingLanguageSupport = .live, redoLanguage: String? = nil, phase: MeetingPhase,
         inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
-        speakers: [MeetingSpeakerNames.Speaker] = [],
+        speakers: [MeetingSpeakerNames.Speaker] = [], speakerModel: MeetingEchoState = .notDownloaded,
         segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [], finalEngine: String? = nil,
         finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
         audioDeletedOn: Date? = nil, canResume: Bool = false, timeZone: TimeZone = .current,
@@ -167,6 +169,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.othersCaptured = othersCaptured
         self.othersLabel = othersLabel
         self.speakers = speakers
+        self.speakerModel = speakerModel
         self.segments = segments
         self.gaps = gaps
         self.finalEngine = finalEngine
@@ -298,6 +301,9 @@ public struct MeetingViewState: Equatable, Sendable {
     public var renameEnabled: Bool
     /// Rename Call Audio is hidden once the call's people were told apart: each has a name of their own.
     public var renameShown: Bool
+    /// Speakers… in the menu, and a click on a speaker's name: a finished meeting only.
+    public var speakersShown: Bool
+    public var speakers: MeetingSpeakersSheetState
     public var othersLabel: String
     public var redoTitle: String
     public var redoEnabled: Bool
@@ -431,7 +437,7 @@ public struct MeetingViewState: Equatable, Sendable {
             items: items(input, others: others), isLive: isLive, notes: notes(input, canRedo: canRedo),
             progress: input.phase == .writing ? writing : nil, hallmark: hallmark(input),
             renameEnabled: !input.inPerson, renameShown: !input.speakers.contains { $0.track == .others },
-            othersLabel: others, redoTitle: redo(in: input.redoLanguage),
+            speakersShown: input.phase == .done, speakers: .make(input), othersLabel: others, redoTitle: redo(in: input.redoLanguage),
             redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)
     }
 

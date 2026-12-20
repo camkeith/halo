@@ -59,16 +59,12 @@ public enum MeetingSpeakerNames {
         if track == .me, !inPerson { return Label(text: me, speakerID: nil) }
         let call = callLabel.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         let trackLabel = Label(text: track == .me ? inTheRoom : call ?? others, speakerID: nil)
-        let byID = Dictionary(speakers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = index(speakers)
         guard let speakerID, let speaker = shown(byID[speakerID], in: byID), speaker.track == track else {
             return trackLabel
         }
         let named = name(of: speaker)
-        if named == nil {
-            let shownOnTrack = Set(
-                speakers.filter { $0.track == track }.compactMap { shown($0, in: byID)?.id })
-            if shownOnTrack.count <= 1 { return trackLabel }
-        }
+        if named == nil, listed(speakers, track: track).count <= 1 { return trackLabel }
         return Label(text: named ?? numbered(speaker.ordinal), speakerID: speaker.id)
     }
 
@@ -80,13 +76,30 @@ public enum MeetingSpeakerNames {
         return filled(speaker.personName) ?? filled(speaker.name) ?? (speaker.isOwner ? me : nil)
     }
 
-    /// Follows joins to the speaker a line shows; a join that loops or leaves the meeting stops where it is.
+    /// The speaker a line of `speakerID` shows after joins; nil for an id the meeting does not have.
+    public static func resolve(_ speakerID: String, in speakers: [Speaker]) -> Speaker? {
+        let byID = index(speakers)
+        return shown(byID[speakerID], in: byID)
+    }
+
+    /// The speakers of `track` that lines show, the ones joined into another left out, in the order given.
+    public static func listed(_ speakers: [Speaker], track: MeetingTrack) -> [Speaker] {
+        let byID = index(speakers)
+        return speakers.filter { $0.track == track && shown($0, in: byID)?.id == $0.id }
+    }
+
+    private static func index(_ speakers: [Speaker]) -> [String: Speaker] {
+        Dictionary(speakers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Follows joins to the speaker a line shows. A join that leaves the track or the meeting stops where it is; a
+    /// join that loops is ignored, so every speaker in the loop shows itself.
     private static func shown(_ speaker: Speaker?, in byID: [String: Speaker]) -> Speaker? {
-        guard var current = speaker else { return nil }
+        guard let speaker else { return nil }
+        var current = speaker
         var seen: Set<String> = [current.id]
-        while let target = current.mergedInto, let next = byID[target], next.track == current.track,
-            seen.insert(next.id).inserted
-        {
+        while let target = current.mergedInto, let next = byID[target], next.track == current.track {
+            guard seen.insert(next.id).inserted else { return speaker }
             current = next
         }
         return current

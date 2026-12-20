@@ -1,0 +1,121 @@
+import Foundation
+import HaloCore
+import Testing
+
+@testable import HaloUI
+
+/// The Speakers sheet's state (add-meeting-speakers task 1.11).
+@Suite struct MeetingSpeakersSheetTests {
+    typealias Speaker = MeetingSpeakerNames.Speaker
+    typealias Sheet = MeetingSpeakersSheetState
+
+    private func input(
+        speakers: [Speaker] = [], segments: [MeetingSegmentInput] = [], inPerson: Bool = false,
+        audioKept: Bool = true, model: MeetingEchoState = .notDownloaded, phase: MeetingPhase = .done
+    ) -> MeetingViewInput {
+        MeetingViewInput(
+            id: "m1", title: "Weekly sync", startedAt: Date(timeIntervalSince1970: 1_796_652_120),
+            durationMilliseconds: 600_000, language: MeetingLanguageOption(id: "en", name: "English"), phase: phase,
+            inPerson: inPerson, speakers: speakers, speakerModel: model, segments: segments, audioKept: audioKept,
+            timeZone: .gmt, locale: Locale(identifier: "en_US"))
+    }
+
+    private func line(
+        _ id: String, _ speaker: String?, _ start: Int, _ end: Int, track: MeetingSpeaker = .others,
+        final: Bool = true
+    ) -> MeetingSegmentInput {
+        MeetingSegmentInput(
+            id: id, speaker: track, startMilliseconds: start, endMilliseconds: end, text: "words", isFinal: final,
+            speakerID: speaker)
+    }
+
+    private func rows(_ sheet: Sheet) -> [Sheet.Row] {
+        if case .speakers(let rows) = sheet.content { rows } else { [] }
+    }
+
+    @Test func rowsCountTimeSpokenAndFindTheLongestLine() {
+        let speakers = [
+            Speaker(id: "a", track: .others, ordinal: 1, name: "Jon"), Speaker(id: "b", track: .others, ordinal: 2),
+            Speaker(id: "c", track: .others, ordinal: 3, mergedInto: "b"),
+        ]
+        let sheet = Sheet.make(
+            input(
+                speakers: speakers,
+                segments: [
+                    line("1", "a", 0, 30_000), line("2", "b", 30_000, 150_000), line("3", "c", 150_000, 290_000),
+                    line("4", "a", 290_000, 300_000), line("5", nil, 300_000, 400_000),
+                    line("6", "a", 400_000, 900_000, final: false),
+                ]))
+        let result = rows(sheet)
+        #expect(result.map(\.id) == ["a", "b"])
+        #expect(result.map(\.timeSpoken) == ["1 minute", "4 minutes"])
+        #expect(result.map(\.longestLineID) == ["1", "3"])
+        #expect(result.map(\.name) == ["Jon", ""])
+        #expect(result[1].accessibilityLabel == "Speaker 2, 4 minutes")
+        #expect(result[1].playLabel == "Play Speaker 2")
+        #expect(result[0].playLabel == "Play Jon")
+    }
+
+    @Test func inPersonListsTheRoomFirstAndACallListsOnlyOthers() {
+        let speakers = [Speaker(id: "o", track: .others, ordinal: 1), Speaker(id: "m", track: .me, ordinal: 1)]
+        #expect(rows(Sheet.make(input(speakers: speakers, inPerson: true))).map(\.id) == ["m", "o"])
+        #expect(rows(Sheet.make(input(speakers: speakers))).map(\.id) == ["o"])
+    }
+
+    @Test func withoutSpeakersTheSheetSaysWhatIsMissing() {
+        #expect(Sheet.make(input()).content == .needsModel(downloading: false))
+        #expect(Sheet.make(input(model: .downloading)).content == .needsModel(downloading: true))
+        #expect(Sheet.make(input(model: .downloaded)).content == .tellApart)
+        #expect(Sheet.make(input(audioKept: false, model: .downloaded)).content == .audioDeleted)
+        #expect(Sheet.make(input(audioKept: false)).content == .audioDeleted)
+        // Speakers stay nameable after the audio went; Play is off.
+        let kept = Sheet.make(input(speakers: [Speaker(id: "a", track: .others, ordinal: 1)], audioKept: false))
+        #expect(rows(kept).count == 1 && !kept.audioKept)
+    }
+
+    @Test func speakersOnlyInAFinishedMeeting() {
+        #expect(MeetingViewState.make(input()).speakersShown)
+        #expect(!MeetingViewState.make(input(phase: .recording)).speakersShown)
+        #expect(!MeetingViewState.make(input(phase: .writing)).speakersShown)
+    }
+
+    @Test func reservedWordsAndEmptyFieldsStoreNoName() {
+        for text in ["", "   ", "Me", "me", " ME ", "Others", "OTHERS", "Speaker 2", "speaker2", "Speaker  14", "Ｍｅ"] {
+            #expect(Sheet.storedName(text) == nil, "\(text)")
+        }
+        #expect(Sheet.storedName("  Jon ") == "Jon")
+        #expect(Sheet.storedName("Speaker Jon") == "Speaker Jon")
+        #expect(Sheet.storedName("Speakers") == "Speakers")
+        #expect(Sheet.storedName("Mel") == "Mel")
+        #expect(Sheet.storedName("Speaker") == "Speaker")
+    }
+
+    @Test func saveSendsOnlyTheChangedNames() {
+        let sheet = Sheet.make(
+            input(speakers: [
+                Speaker(id: "a", track: .others, ordinal: 1, name: "Jon"), Speaker(id: "b", track: .others, ordinal: 2),
+                Speaker(id: "c", track: .others, ordinal: 3, name: "Cameron"),
+                Speaker(id: "p", track: .others, ordinal: 4, personName: "Jon Rivera"),
+            ]))
+        #expect(rows(sheet).first { $0.id == "p" }?.isEditable == false)
+        let changes = sheet.changes(["a": " Jon ", "b": "Cameron", "c": "Speaker 3", "p": "Someone"])
+        #expect(changes == ["b": "Cameron", "c": String?.none])
+        #expect(sheet.changes(["a": "Jon", "b": "", "c": "Cameron"]).isEmpty)
+        #expect(Sheet.make(input()).changes(["a": "Jon"]).isEmpty)
+    }
+
+    @Test func timeSpokenReadsInWords() {
+        #expect(Sheet.timeSpoken(0) == "Less than a minute")
+        #expect(Sheet.timeSpoken(29_999) == "Less than a minute")
+        #expect(Sheet.timeSpoken(30_000) == "1 minute")
+        #expect(Sheet.timeSpoken(-5) == "Less than a minute")
+        #expect(Sheet.timeSpoken(3_600_000) == "1 hour")
+        #expect(Sheet.timeSpoken(7_500_000) == "2 hours 5 minutes")
+        #expect(Sheet.timeSpoken(Int.max).hasSuffix("minutes"))
+    }
+
+    @Test func renameCallAudioAndSpeakersTogether() {
+        let state = MeetingViewState.make(input(speakers: [Speaker(id: "a", track: .others, ordinal: 1)]))
+        #expect(!state.renameShown && state.speakersShown)
+    }
+}

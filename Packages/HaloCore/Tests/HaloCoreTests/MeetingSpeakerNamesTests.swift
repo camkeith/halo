@@ -68,13 +68,26 @@ import Testing
             Speaker(id: "b", track: .others, ordinal: 2, mergedInto: "a"),
             Speaker(id: "c", track: .others, ordinal: 3),
         ]
-        #expect(label("a", loop).text.hasPrefix("Speaker"))
+        #expect(label("a", loop) == .init(text: "Speaker 1", speakerID: "a"))
+        #expect(label("b", loop) == .init(text: "Speaker 2", speakerID: "b"))
+        #expect(MeetingSpeakerNames.listed(loop, track: .others).map(\.id) == ["a", "b", "c"])
         let foreign = [
             Speaker(id: "a", track: .others, ordinal: 1, mergedInto: "m"), Speaker(id: "m", track: .me, ordinal: 1),
             Speaker(id: "c", track: .others, ordinal: 2),
         ]
         #expect(label("a", foreign) == .init(text: "Speaker 1", speakerID: "a"))
         #expect(label("m", foreign, track: .others) == .init(text: "Others", speakerID: nil))
+    }
+
+    @Test func resolveAndListedFollowJoins() {
+        let speakers = [
+            Speaker(id: "a", track: .others, ordinal: 1), Speaker(id: "b", track: .others, ordinal: 2, mergedInto: "c"),
+            Speaker(id: "c", track: .others, ordinal: 3, mergedInto: "a"), Speaker(id: "m", track: .me, ordinal: 1),
+        ]
+        #expect(MeetingSpeakerNames.resolve("b", in: speakers)?.id == "a")
+        #expect(MeetingSpeakerNames.resolve("x", in: speakers) == nil)
+        #expect(MeetingSpeakerNames.listed(speakers, track: .others).map(\.id) == ["a"])
+        #expect(MeetingSpeakerNames.listed(speakers, track: .me).map(\.id) == ["m"])
     }
 
     @Test func aPersonOrTheOwnerNamesBeforeATypedName() {

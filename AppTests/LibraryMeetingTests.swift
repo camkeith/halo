@@ -387,6 +387,10 @@ import Testing
         func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String? { nil }
         func undoChangeSet(id: String, at time: Date) async throws -> UndoResult { throw StoreError.conflict }
         func trashMeeting(id: String, at time: Date) async throws -> String { throw StoreError.conflict }
+        func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String? {
+            nil
+        }
+        func setMeetingComparesVoices(id: String) async throws {}
     }
 
     private final class PlaybackOutput: MeetingAudioOutput {

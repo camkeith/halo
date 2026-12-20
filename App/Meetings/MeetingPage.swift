@@ -14,6 +14,8 @@ nonisolated protocol MeetingPageStore: Sendable {
     func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String?
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
     func trashMeeting(id: String, at time: Date) async throws -> String
+    func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String?
+    func setMeetingComparesVoices(id: String) async throws
 }
 
 extension LocalStore: MeetingPageStore {}
@@ -33,6 +35,9 @@ extension LocalStore: MeetingPageStore {}
     /// A title, a label or the Trash changed: the library lists refresh (D16).
     var onChanged: @MainActor () -> Void
     var playback: MeetingPlaybackController? = nil
+    /// The speaker model's state and its download (add-meeting-speakers).
+    var speakerModel: @MainActor () -> MeetingEchoState = { .notDownloaded }
+    var downloadSpeakerModel: @MainActor () -> Void = {}
     /// Nil in a build or a snapshot without a language model service: the page is the transcript alone.
     var summaries: MeetingSummaries? = nil
     var now: @MainActor () -> Date = { Date() }
@@ -220,6 +225,9 @@ extension LocalStore: MeetingPageStore {}
             delete: { [weak self] in self?.run { await $0.delete() } },
             redact: { [weak self] segment in self?.run { await $0.redact(segment) } },
             summary: { [weak self] action in self?.run { await $0.perform(action) } },
+            nameSpeakers: { [weak self] names in self?.run { await $0.nameSpeakers(names) } },
+            tellSpeakersApart: { [weak self] in self?.run { await $0.tellSpeakersApart() } },
+            downloadSpeakerModel: { [weak self] in self?.context.downloadSpeakerModel() },
             rowAppeared: rowAppeared)
     }
 
@@ -244,6 +252,28 @@ extension LocalStore: MeetingPageStore {}
         await journal(actionName: "Rename Call Audio") { store, now in
             try await store.renameOthersSpeaker(id: self.id, label: value, at: now)
         }
+    }
+
+    /// The Speakers sheet's Save: one change set for every changed name, with Undo "Name Speakers".
+    func nameSpeakers(_ names: [String: String?]) async {
+        guard !names.isEmpty else { return }
+        await journal(actionName: MeetingSpeakersSheetState.undoName) { store, now in
+            try await store.nameMeetingSpeakers(meetingID: self.id, names: names, at: now)
+        }
+    }
+
+    /// Tell Speakers Apart for a meeting recorded before the model or with the switch off: the owner chose it, so
+    /// its voices may be compared from now on, and the final transcript is written again with speakers.
+    func tellSpeakersApart() async {
+        guard let coordinator = context.coordinator, input?.phase == .done else { return }
+        do {
+            try await context.store.setMeetingComparesVoices(id: id)
+        } catch {
+            HaloLog.app.notice("meeting speakers failed reason=consent")
+            return
+        }
+        redoLanguage = nil
+        await coordinator.redoFinalTranscript(meetingID: id)
     }
 
     func setInPerson(_ on: Bool) async {
@@ -456,6 +486,7 @@ extension LocalStore: MeetingPageStore {}
             languageSupport: context.languageSupport(language), redoLanguage: redoLanguage.map { option($0).name },
             phase: phase, inPerson: record.inPerson, othersCaptured: record.othersCaptured != .no,
             othersLabel: record.speakerOthers, speakers: speakers.map(Self.speaker),
+            speakerModel: context.speakerModel(),
             segments: segments.map { segment in
                 MeetingSegmentInput(
                     id: segment.id, speaker: segment.track == .me ? .me : .others,

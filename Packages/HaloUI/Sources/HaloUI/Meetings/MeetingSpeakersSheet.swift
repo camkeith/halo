@@ -1,0 +1,293 @@
+import HaloCore
+import SwiftUI
+
+/// The Speakers sheet's contents (add-meeting-speakers task 1.11): a row per speaker the transcript shows by name, or
+/// what stands between the meeting and its speakers.
+public struct MeetingSpeakersSheetState: Equatable, Sendable {
+    public struct Row: Equatable, Sendable, Identifiable {
+        public var id: String
+        /// "Speaker 2": the field's placeholder.
+        public var placeholder: String
+        /// The stored name; empty for none.
+        public var name: String
+        /// False for a linked person or the owner, who are named elsewhere.
+        public var isEditable: Bool
+        /// "4 minutes".
+        public var timeSpoken: String
+        /// The speaker's longest line: Play starts there.
+        public var longestLineID: String?
+
+        public init(
+            id: String, placeholder: String, name: String, isEditable: Bool = true, timeSpoken: String,
+            longestLineID: String?
+        ) {
+            self.id = id
+            self.placeholder = placeholder
+            self.name = name
+            self.isEditable = isEditable
+            self.timeSpoken = timeSpoken
+            self.longestLineID = longestLineID
+        }
+
+        var shownName: String { name.isEmpty ? placeholder : name }
+        /// "Speaker 2, 4 minutes".
+        public var accessibilityLabel: String { "\(shownName), \(timeSpoken)" }
+        /// "Play Speaker 2".
+        public var playLabel: String { "Play \(shownName)" }
+    }
+
+    public enum Content: Equatable, Sendable {
+        case speakers([Row])
+        /// The speaker model is not on this Mac.
+        case needsModel(downloading: Bool)
+        /// The model is here and the audio kept, and this meeting's people were never told apart.
+        case tellApart
+        case audioDeleted
+    }
+
+    public var content: Content
+    /// False once the meeting's audio is gone: Play is off.
+    public var audioKept: Bool
+
+    public init(content: Content, audioKept: Bool) {
+        self.content = content
+        self.audioKept = audioKept
+    }
+
+    public static let title = "Speakers"
+    public static let menuTitle = "Speakers\u{2026}"
+    public static let save = "Save"
+    public static let modelSentence =
+        "Halo can tell the people in a meeting apart by their voices. It compares them on this Mac and keeps nothing "
+        + "it compared."
+    public static let download = "Download (22 MB)"
+    public static let downloading = "Downloading the speaker model"
+    public static let downloadCaption = "Downloads from huggingface.co"
+    public static let tellApartSentence = "Tell the people in this meeting first."
+    public static let tellApart = "Tell Speakers Apart"
+    public static let audioDeletedSentence = "The audio of this meeting was deleted."
+    public static let undoName = "Name Speakers"
+
+    public static func make(_ input: MeetingViewInput) -> MeetingSpeakersSheetState {
+        var tracks: [MeetingTrack] = [.others]
+        if input.inPerson { tracks.insert(.me, at: 0) }
+        let listed = tracks.flatMap { MeetingSpeakerNames.listed(input.speakers, track: $0) }
+        if !listed.isEmpty {
+            return MeetingSpeakersSheetState(
+                content: .speakers(rows(listed, input: input)), audioKept: input.audioKept)
+        }
+        let content: Content =
+            if !input.audioKept {
+                .audioDeleted
+            } else {
+                switch input.speakerModel {
+                case .downloaded: .tellApart
+                case .downloading: .needsModel(downloading: true)
+                case .notDownloaded: .needsModel(downloading: false)
+                }
+            }
+        return MeetingSpeakersSheetState(content: content, audioKept: input.audioKept)
+    }
+
+    private static func rows(
+        _ listed: [MeetingSpeakerNames.Speaker], input: MeetingViewInput
+    ) -> [Row] {
+        var spoken: [String: Int] = [:]
+        var longest: [String: (id: String, milliseconds: Int)] = [:]
+        for segment in input.shownSegments where segment.isFinal {
+            guard let id = segment.speakerID, let speaker = MeetingSpeakerNames.resolve(id, in: input.speakers)
+            else { continue }
+            let length = max(0, segment.endMilliseconds - segment.startMilliseconds)
+            spoken[speaker.id, default: 0] += length
+            if length > longest[speaker.id]?.milliseconds ?? -1 { longest[speaker.id] = (segment.id, length) }
+        }
+        return listed.map { speaker in
+            let isEditable = speaker.personName == nil && !speaker.isOwner
+            return Row(
+                id: speaker.id, placeholder: MeetingSpeakerNames.numbered(speaker.ordinal),
+                name: isEditable ? speaker.name ?? "" : MeetingSpeakerNames.name(of: speaker) ?? "",
+                isEditable: isEditable, timeSpoken: timeSpoken(spoken[speaker.id] ?? 0),
+                longestLineID: longest[speaker.id]?.id)
+        }
+    }
+
+    /// "Less than a minute", "1 minute", "4 minutes", "1 hour 5 minutes".
+    public static func timeSpoken(_ milliseconds: Int) -> String {
+        let minutes = Int((Double(max(0, milliseconds)) / 60_000).rounded())
+        if minutes < 1 { return "Less than a minute" }
+        func count(_ value: Int, _ unit: String) -> String { "\(value) \(unit)\(value == 1 ? "" : "s")" }
+        if minutes < 60 { return count(minutes, "minute") }
+        let rest = minutes % 60
+        return rest == 0 ? count(minutes / 60, "hour") : "\(count(minutes / 60, "hour")) \(count(rest, "minute"))"
+    }
+
+    /// The name a field stores: nil for an empty field and for the words the transcript and the summary give their
+    /// own meaning ("Me", "Others", "Speaker 2").
+    public static func storedName(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        let folded = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        if folded == "me" || folded == "others" { return nil }
+        if folded.hasPrefix("speaker") {
+            let rest = folded.dropFirst("speaker".count).trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty, rest.allSatisfy(\.isNumber) { return nil }
+        }
+        return trimmed
+    }
+
+    /// The names that changed, by speaker id; nil clears a name. Rows that cannot be edited are left out.
+    public func changes(_ fields: [String: String]) -> [String: String?] {
+        guard case .speakers(let rows) = content else { return [:] }
+        var result: [String: String?] = [:]
+        for row in rows where row.isEditable {
+            guard let field = fields[row.id] else { continue }
+            let new = Self.storedName(field)
+            if new != (row.name.isEmpty ? nil : row.name) { result[row.id] = new }
+        }
+        return result
+    }
+}
+
+/// The Speakers sheet: Play, time spoken and a name per speaker, with Cancel and Save; or the model offer, Tell
+/// Speakers Apart, or the deleted audio.
+public struct MeetingSpeakersSheet: View {
+    private typealias S = MeetingSpeakersSheetState
+
+    private let state: MeetingSpeakersSheetState
+    private let replay: MeetingReplayReader?
+    private let download: @MainActor () -> Void
+    private let tellApart: @MainActor () -> Void
+    /// The changed names on Save, nil on Cancel.
+    private let finish: @MainActor ([String: String?]?) -> Void
+    private let focus: String?
+    @State private var fields: [String: String]
+    @FocusState private var focused: String?
+
+    public init(
+        state: MeetingSpeakersSheetState, focus: String? = nil, replay: MeetingReplayReader? = nil,
+        download: @escaping @MainActor () -> Void = {}, tellApart: @escaping @MainActor () -> Void = {},
+        finish: @escaping @MainActor ([String: String?]?) -> Void
+    ) {
+        self.state = state
+        self.focus = focus
+        self.replay = replay
+        self.download = download
+        self.tellApart = tellApart
+        self.finish = finish
+        var fields: [String: String] = [:]
+        if case .speakers(let rows) = state.content { for row in rows { fields[row.id] = row.name } }
+        _fields = State(initialValue: fields)
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+            Text(S.title)
+                .haloTextStyle(HaloTokens.Typography.titlePane)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .accessibilityAddTraits(.isHeader)
+            content
+        }
+        .frame(width: 380)
+        .padding(HaloTokens.Spacing.xl2)
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .onAppear { focused = focus ?? firstEditable }
+    }
+
+    private var firstEditable: String? {
+        guard case .speakers(let rows) = state.content else { return nil }
+        return rows.first(where: \.isEditable)?.id
+    }
+
+    @ViewBuilder private var content: some View {
+        switch state.content {
+        case .speakers(let rows):
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                ForEach(rows) { row in speakerRow(row) }
+            }
+            if !state.audioKept { sentence(S.audioDeletedSentence) }
+            buttons {
+                Button(S.save) { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(HaloButtonStyle(.primary, size: .regular))
+            }
+        case .needsModel(let downloading):
+            sentence(S.modelSentence)
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                if downloading {
+                    Text(S.downloading)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                } else {
+                    Button(S.download) { download() }
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .regular))
+                }
+                Text(S.downloadCaption)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+            buttons {}
+        case .tellApart:
+            sentence(S.tellApartSentence)
+            buttons {
+                Button(S.tellApart) {
+                    finish(nil)
+                    tellApart()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(HaloButtonStyle(.primary, size: .regular))
+            }
+        case .audioDeleted:
+            sentence(S.audioDeletedSentence)
+            buttons {}
+        }
+    }
+
+    private func speakerRow(_ row: S.Row) -> some View {
+        let canPlay = state.audioKept && row.longestLineID.map { replay?.line($0) != nil } == true
+        return HStack(spacing: HaloTokens.Spacing.sm) {
+            Button {
+                if let line = row.longestLineID { replay?.play(line, nil, true) }
+            } label: {
+                Image(systemName: "play.fill")
+            }
+            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            .disabled(!canPlay)
+            .accessibilityLabel(row.playLabel)
+            .help(row.playLabel)
+            Text(row.timeSpoken)
+                .haloTextStyle(HaloTokens.Typography.caption)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .frame(width: 110, alignment: .leading)
+                .accessibilityHidden(true)
+            TextField(row.placeholder, text: binding(row.id))
+                .textFieldStyle(.roundedBorder)
+                .focused($focused, equals: row.id)
+                .disabled(!row.isEditable)
+                .onSubmit { save() }
+                .accessibilityLabel(row.accessibilityLabel)
+        }
+    }
+
+    private func binding(_ id: String) -> Binding<String> {
+        Binding(get: { fields[id] ?? "" }, set: { fields[id] = $0 })
+    }
+
+    private func sentence(_ text: String) -> some View {
+        Text(text)
+            .haloTextStyle(HaloTokens.Typography.body)
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func buttons(@ViewBuilder _ trailing: () -> some View) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            Spacer()
+            Button("Cancel", role: .cancel) { finish(nil) }
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(HaloButtonStyle(.secondary, size: .regular))
+            trailing()
+        }
+    }
+
+    private func save() { finish(state.changes(fields)) }
+}
