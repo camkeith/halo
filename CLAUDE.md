@@ -69,7 +69,7 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Exists:** macOS 27.3 and Xcode 27.3 support (`openspec/changes/support-macos-27-3`)
 - **Partly exists:** agent memory, built and hidden while `MemoryOffer.models` is empty; the measurements and the owner's VoiceOver check are open (`openspec/changes/add-agent-memory`)
 - **Partly exists:** tools for Ask: the contract, the call reader and the limits of a run; Ask offers no tool yet (`openspec/changes/add-agent-tools`)
-- **Partly exists:** always-on's state, cutter, consent text, the standing capture role, the recorder and the pause sources; store, capture and speech only, the store and the speech session are not built, and nothing can start it (`openspec/changes/add-always-on`)
+- **Partly exists:** always-on's state, cutter, consent text, the standing capture role, the recorder with its late zeroing (`AlwaysOnRewrites`) and the pause sources; store, capture and speech only, the store and the speech session are not built, and nothing can start it (`openspec/changes/add-always-on`)
 - **Everything else is planned**, in the order listed in the synthesis, section 10.
 
 ## 3. Decided architecture
