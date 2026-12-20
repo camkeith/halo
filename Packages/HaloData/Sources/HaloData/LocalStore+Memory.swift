@@ -21,6 +21,8 @@ extension LocalStore {
     public func memories(for question: MemoryQuestion) async throws -> [MemoryVersion] {
         let current = question.isAboutPast ? "expired_at IS NULL" : "expired_at IS NULL AND valid_to IS NULL"
         let parts = question.parts
+        // SQLite refuses an expression with about a thousand parts, as a long pasted text would make it.
+        guard parts.count <= 200 else { return try await memories(includingPast: question.isAboutPast) }
         let held = parts.map { "(" + ($0.map { _ in "instr(said, ?) > 0" } + ["0"]).joined(separator: " OR ") + ")" }
         let holds = held.isEmpty ? "0" : "\(held.joined(separator: " + ")) >= \(min(2, held.count))"
         return try await exclusive {

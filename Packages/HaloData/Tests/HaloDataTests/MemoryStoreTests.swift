@@ -627,6 +627,13 @@ import Testing
                 "HARBOR PLANS ARE IN THE SAFE",
                 "\u{41C}\u{43E}\u{441}\u{43A}\u{432}\u{430} office opens at ten", "The 212A bus stops at the harbor",
                 "The bike lock code hangs by the door", "Tea is in the left cupboard",
+                "The \u{1F6B2} rack is full on Fridays", "The follow-up call is on Monday",
+                "The re\u{2011}entry form needs two stamps",
+                "\u{4F1A}\u{8B70}\u{306F}\u{6708}\u{66DC}\u{65E5}\u{3067}\u{3059}",
+                "\u{627}\u{644}\u{645}\u{643}\u{62A}\u{628} \u{645}\u{63A}\u{644}\u{642}",
+                "The STRA\u{1E9E}E sign is new",
+                "\u{130}stanbul office has a garden", "The caf\u{65}\u{301} menu changes weekly",
+                "The U.S. office opens at 8:30",
             ] { _ = try await store.tell(words) }
             let wish = "Answer in short sentences"
             _ = try await store.saveMemory(
@@ -638,6 +645,10 @@ import Testing
 
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = .gmt
+            // Around the number of parts where every memory is read, and far above what SQLite takes in one expression.
+            let long = [199, 200, 201, 1_200, 3_000].map { count in
+                "Where is Jon's bike? " + (0..<count).map { "word\($0)x" }.joined(separator: " ")
+            }
             var found = 0
             for question in [
                 "Where is Jon's bike?", "When does the OBrien contract end?", "When does the cafe Riva open?",
@@ -645,8 +656,16 @@ import Testing
                 "When are the harbor plans due?",
                 "\u{41C}\u{43E}\u{441}\u{43A}\u{432}\u{430} office?", "Which bus, 212A, stops where?",
                 "What is the \"bike lock\" code?", "Where were the cedar crates before?", "Tea?", "What changed?",
-                "Where is the piano?", "\"\"",
-            ] {
+                "Where is the piano?", "\"\"", "Is the \u{1F6B2} rack full?", "\u{1F6B2}?",
+                "When is the follow-up call?",
+                "When is the followup call?", "What does the re-entry form need?",
+                "\u{4F1A}\u{8B70}\u{306F}\u{6708}\u{66DC}\u{65E5}\u{3067}\u{3059}",
+                "\u{4F1A}\u{8B70}\u{306F}\u{3044}\u{3064}\u{FF1F}",
+                "\u{627}\u{644}\u{645}\u{643}\u{62A}\u{628} \u{645}\u{63A}\u{644}\u{642}\u{61F}",
+                "Which stra\u{DF}e sign?",
+                "Does the Istanbul office have a garden?", "Does the \u{130}stanbul office have a garden?",
+                "How often does the cafe menu change?", "When does the US office open, 8:30?",
+            ] + long {
                 let asked = MemoryQuestion(
                     question, query: AskQueryTerms.parse(question, now: askEpoch, calendar: calendar))
                 let all = try await store.memories(includingPast: asked.isAboutPast)
@@ -654,8 +673,8 @@ import Testing
                 let some = try await store.memories(for: asked)
                 #expect(
                     some.filter { matching.contains($0.memoryID) } == all.filter { matching.contains($0.memoryID) },
-                    "\(question)")
-                #expect(some.contains { $0.words == wish }, "\(question)")
+                    "\(question.prefix(80))")
+                #expect(some.contains { $0.words == wish }, "\(question.prefix(80))")
                 found += matching.count
                 if question.contains("cedar") { #expect(some.contains { $0.words == "The archive is in Lisbon" }) }
                 if question.contains("piano") {
@@ -663,7 +682,7 @@ import Testing
                     #expect(some.allSatisfy { $0.words == wish || !$0.words.utf8.allSatisfy { $0 < 128 } })
                 }
             }
-            #expect(found >= 9)
+            #expect(found >= 22)
         }
     }
 
