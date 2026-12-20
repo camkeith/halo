@@ -187,6 +187,41 @@ import Testing
         #expect(gate.process(Self.level(frames: 2, rms: 0.01)).count == 1)
     }
 
+    /// After a start under a 30 s mute, the room opens the gate once, then becomes its floor at once: it closes 2 s
+    /// later and a minute of the room never opens it again (the zeros would have held the floor at digital silence for
+    /// about that minute), while speech 20 dB above the room still opens it.
+    @Test func aGateThatStartsMutedLearnsTheRoomAtOnce() {
+        var gate = EnergyGate()
+        let zeros = [Float](repeating: 0, count: 937 * Self.frame)
+        #expect(gate.process(zeros, muted: [0..<zeros.count]).isEmpty)
+        let room = gate.process(Self.level(frames: 1_875, rms: 0.01))
+        let start = Int64(937 * Self.frame)
+        #expect(room == [.opened(keepFrom: start - 32_000), .closed(at: start + Int64((2 + 63) * Self.frame))])
+        #expect(gate.process(Self.level(frames: 2, rms: Self.decibels(20))).count == 1)
+    }
+
+    /// A run that restarts under a dictation (mutant G4): the restarted gate already heard the room, so 30 s of muted
+    /// frames stay out of its floor and a sound 6 dB above the room stays shut.
+    @Test func aRestartUnderAMuteKeepsMutedFramesOutOfTheFloor() {
+        var gate = Self.settledGate().restarted()
+        let zeros = [Float](repeating: 0, count: 937 * Self.frame)
+        #expect(gate.process(zeros, muted: [0..<zeros.count]).isEmpty)
+        #expect(gate.process(Self.level(frames: 31, rms: Self.decibels(6))).isEmpty)
+    }
+
+    /// A new gate learns its room from every frame for about 3 s: a room that gets 18 dB louder in its first
+    /// frames opens it once, then becomes its floor within those 3 s, where a floor refreshed only once a second
+    /// from the first frame would have stayed open on the room for longer.
+    @Test func aNewGateLearnsALouderRoomWithinThreeSeconds() {
+        var gate = EnergyGate()
+        _ = gate.process(Self.level(frames: 1, rms: 0.01))
+        var events = gate.process(Self.level(frames: EnergyGate.learningFrames, rms: Self.decibels(18)))
+        events += gate.process(Self.level(frames: 1_875, rms: Self.decibels(18)))
+        let closed = events.compactMap { event -> Int64? in if case .closed(let at) = event { at } else { nil } }
+        #expect(events.count == 2)
+        #expect(closed.allSatisfy { $0 <= Int64(80 * Self.frame) }, "\(events)")
+    }
+
     /// A muted frame is never loud, and an open gate counts it as quiet.
     @Test func aMutedFrameIsQuiet() {
         var gate = Self.settledGate()

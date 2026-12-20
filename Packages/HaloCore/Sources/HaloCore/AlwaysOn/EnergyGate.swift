@@ -4,10 +4,14 @@ import Foundation
 /// service's voice detector, so a quiet room costs one energy check per frame. 32 ms frames at 16 kHz; the floor
 /// adapts (the 10th percentile of frame RMS over the last 60 s); the gate opens when a frame exceeds the floor by 9 dB
 /// for 64 ms and closes after 2 s below. There is no absolute level clause. Positions are sample indices since the
-/// gate was made or restarted; the caller restarts it at a discontinuity (`restarted()`), which keeps the floor.
-/// Frames the caller muted (a dictation, Halo's own sound) count as quiet and, once the gate has heard an unmuted
-/// frame, stay out of the floor, so a long dictation does not pull the floor down to digital silence. Before that
-/// they still enter it, so a run that starts under a dictation has a floor when the room is heard.
+/// gate was made or restarted; the caller restarts it at a discontinuity (`restarted()`), which keeps the floor, and
+/// makes a new gate after a device change, so the new room is learned. Frames the caller muted (a dictation, Halo's
+/// own sound) count as quiet and, once the gate has heard an unmuted frame, stay out of the floor, so a long
+/// dictation does not pull the floor down to digital silence. Before that they still enter it, so a run that starts
+/// under a dictation has a floor and speech right after the dictation opens the gate; once `openFrames` unmuted
+/// frames were heard, those muted frames leave the history again. While fewer than `learningFrames` unmuted frames
+/// were heard since the gate was made, the floor is recomputed at every frame, so a new room is learned in about
+/// 3 s instead of the minute the window takes.
 public struct EnergyGate: Sendable {
     public static let sampleRate = 16_000
     /// 32 ms.
@@ -15,8 +19,10 @@ public struct EnergyGate: Sendable {
     /// 60 s of frames.
     public static let floorWindowFrames = 1_875
     public static let floorPercentile = 0.10
-    /// The floor is recomputed about once a second, not every frame.
+    /// The floor is recomputed about once a second, not every frame, once it is learned.
     public static let floorRefreshFrames = 31
+    /// About 3 s of unmuted frames: until then the floor is recomputed at every frame.
+    public static let learningFrames = 94
     public static let openMarginDecibels: Float = 9
     /// 64 ms above the margin opens the gate.
     public static let openFrames = 2
@@ -46,8 +52,10 @@ public struct EnergyGate: Sendable {
     private var loudStart: Int64 = 0
     /// Muted sample ranges, in positions, not yet passed.
     private var muted: [Range<Int64>] = []
-    /// An unmuted frame entered the history.
-    private var heardRoom = false
+    /// Unmuted frames heard since the gate was made, up to `learningFrames`.
+    private var heard = 0
+    /// Muted frames that entered the history before any unmuted frame.
+    private var mutedInHistory = 0
 
     public init() {}
 
@@ -59,7 +67,8 @@ public struct EnergyGate: Sendable {
         gate.historyNext = historyNext
         gate.floor = floor
         gate.framesSinceRefresh = framesSinceRefresh
-        gate.heardRoom = heardRoom
+        gate.heard = heard
+        gate.mutedInHistory = mutedInHistory
         return gate
     }
 
@@ -95,8 +104,7 @@ public struct EnergyGate: Sendable {
         let frameStart = position
         position += Int64(Self.frameSamples)
         let loud = !muted && (floor.map { rms > $0 * Self.openRatio } ?? false)
-        if !muted || !heardRoom { remember(rms) }
-        if !muted { heardRoom = true }
+        if !muted || heard == 0 { remember(rms, muted: muted) }
         if isOpen {
             quietRun = loud ? 0 : quietRun + 1
             guard quietRun >= Self.closeFrames else { return nil }
@@ -117,19 +125,37 @@ public struct EnergyGate: Sendable {
         return .opened(keepFrom: max(0, loudStart - Self.preRollSamples))
     }
 
-    private mutating func remember(_ rms: Float) {
+    private mutating func remember(_ rms: Float, muted: Bool) {
         if history.count < Self.floorWindowFrames {
             history.append(rms)
         } else {
             history[historyNext] = rms
             historyNext = (historyNext + 1) % Self.floorWindowFrames
         }
+        if muted {
+            mutedInHistory = min(mutedInHistory + 1, Self.floorWindowFrames)
+        } else if heard < Self.learningFrames {
+            heard += 1
+            // The room has been heard for as long as it takes to open: the muted frames from before leave the floor.
+            if heard == Self.openFrames, mutedInHistory > 0 { keepNewest(heard) }
+        }
         framesSinceRefresh += 1
-        guard floor == nil || framesSinceRefresh >= Self.floorRefreshFrames else { return }
+        let learning = heard > 0 && heard < Self.learningFrames
+        guard floor == nil || learning || framesSinceRefresh >= Self.floorRefreshFrames else { return }
         framesSinceRefresh = 0
         let sorted = history.sorted()
         let index = Int(Double(sorted.count - 1) * Self.floorPercentile)
         floor = max(sorted[index], Self.minimumFloorRMS)
+    }
+
+    /// Keeps only the newest `count` frames of the history, oldest first.
+    private mutating func keepNewest(_ count: Int) {
+        let ordered =
+            history.count < Self.floorWindowFrames
+            ? history : Array(history[historyNext...] + history[..<historyNext])
+        history = Array(ordered.suffix(count))
+        historyNext = 0
+        mutedInHistory = 0
     }
 
     private static func rms(_ frame: ArraySlice<Float>) -> Float {
