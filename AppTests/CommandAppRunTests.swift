@@ -36,8 +36,9 @@ import Testing
         let appURL = try #require(NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID))
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        let running = try await NSWorkspace.shared.open(
-            [file], withApplicationAt: appURL, configuration: configuration)
+        NSWorkspace.shared.open([file], withApplicationAt: appURL, configuration: configuration, completionHandler: nil)
+        #expect(await eventually { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty })
+        let running = try #require(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first)
         let pid = running.processIdentifier
         #expect(await eventually { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid })
 

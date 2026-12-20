@@ -310,13 +310,13 @@ import SwiftUI
     /// is captured by the actions only.
     private func postReplaced(_ original: CommandOriginal) {
         replacedPID = original.pid
-        let undo: (@MainActor () -> Bool)? =
-            original.location == nil
-            ? nil
-            : { [weak self] in
+        var undo: (@MainActor () -> Bool)?
+        if original.location != nil {
+            undo = { [weak self] in
                 self?.undo(original)
                 return self != nil
             }
+        }
         dependencies.postToast(Self.replacedToast(original.appName, undo: undo, copy: copyOriginal(original)))
     }
 

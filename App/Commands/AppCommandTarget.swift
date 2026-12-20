@@ -33,7 +33,7 @@ import Synchronization
         var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     }
 
-    enum Outcome: Equatable {
+    nonisolated enum Outcome: Equatable, Sendable {
         /// The field took the result. `undoAt` is where Halo's text starts when Undo can find it again; nil when the
         /// insertion could not be verified or the field has no range, so only Copy Original can help.
         case replaced(undoAt: Int?)
@@ -68,7 +68,8 @@ import Synchronization
         self.anchor = anchor
     }
 
-    static func name(of app: FrontmostApp) -> String { app.name ?? "the other app" }
+    /// Nonisolated, because `CommandOriginal` names its app off the main actor too.
+    nonisolated static func name(of app: FrontmostApp) -> String { app.name ?? "the other app" }
 
     /// Waits for a dictation, orders the panel out (`hide`), waits for the app to be in front, checks the field and
     /// the selection again, and inserts `text` over the selection.
