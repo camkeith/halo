@@ -5,70 +5,11 @@ import MLXLMCommon
 import Synchronization
 
 extension ToolCallFormat {
-    /// The dialect a model's chat template teaches it. Halo reads what the template prompts, so the gate's scores do
-    /// not rise with a parser that accepts more than one dialect.
+    /// Qwen's dialect when the model's chat template teaches it, else nil: `ToolCallReader` reads no other, and every
+    /// language model in the registry teaches this one.
     static func prompted(in directory: URL) -> ToolCallFormat? {
-        (try? String(contentsOf: directory.appending(path: "chat_template.jinja"), encoding: .utf8))
-            .flatMap(inferred(fromChatTemplate:))
-    }
-}
-
-/// Splits a reply into the text for the owner and the calls (add-agent-tools D2). The service and the gate read
-/// replies with it. Nothing it holds may be logged.
-struct ToolCallReader {
-    private let processor: ToolCallProcessor
-    /// The raw text since the last call, which holds the whole next one when it closes.
-    private var pending = ""
-    private(set) var calls: [ToolCall] = []
-    /// Calls that were cut off, that do not parse, that repeat a parameter, or that name a tool not in `tools`.
-    private(set) var malformed = 0
-
-    init(format: ToolCallFormat, tools: [LLMTool]) {
-        processor = ToolCallProcessor(format: format, tools: tools.map(\.parserSchema))
-    }
-
-    /// Adds the next piece of the reply; returns the text outside calls that is certain so far.
-    mutating func read(_ piece: String) -> String {
-        var visible = ""
-        var rest = Substring(piece)
-        while !rest.isEmpty {
-            // A call closes with ">", so a step ends at most one call and `pending` holds no part of the next.
-            let end = rest.firstIndex(of: ">").map(rest.index(after:)) ?? rest.endIndex
-            let step = String(rest[..<end])
-            rest = rest[end...]
-            pending += step
-            visible += take(processor.processChunkOutputs(step))
-        }
-        return visible
-    }
-
-    /// Ends the reply; returns the text it held back.
-    mutating func finish() -> String {
-        take(processor.processEOSOutputs())
-    }
-
-    private mutating func take(_ outputs: [ToolCallProcessor.Output]) -> String {
-        var visible = ""
-        for output in outputs {
-            switch output {
-            case .response(let text):
-                visible += text
-            case .toolCall(let call):
-                if Self.repeatsParameter(pending) { malformed += 1 } else { calls.append(call) }
-                pending = ""
-            case .rejectedToolCall:
-                malformed += 1
-                pending = ""
-            }
-        }
-        return visible
-    }
-
-    /// mlx-swift-lm keeps the last of two values for one parameter. Halo cannot know which one was meant. Only Qwen's
-    /// dialect is checked: no model in the registry teaches another.
-    private static func repeatsParameter(_ call: String) -> Bool {
-        let names = call.matches(of: /[\n>]\s*<parameter=([^>\s]+)>/).map(\.output.1)
-        return Set(names).count < names.count
+        let template = try? String(contentsOf: directory.appending(path: "chat_template.jinja"), encoding: .utf8)
+        return template.flatMap(inferred(fromChatTemplate:)) == .xmlFunction ? .xmlFunction : nil
     }
 }
 
@@ -93,7 +34,8 @@ final class ToolCallFilter: Sendable {
 }
 
 extension LLMTool {
-    /// The tool as a chat template receives it, with the schema's keys in their written order.
+    /// The tool as a chat template receives it, with the schema's keys in their written order. A schema that is not
+    /// one JSON object is refused; otherwise `{},"name":"x"` would rename the tool.
     func templateValue() throws(LLMServiceError) -> Value {
         func json(_ text: String) -> String { JSONValue.string(text).sortedJSON }
         let tool =
@@ -103,7 +45,7 @@ extension LLMTool {
     }
 
     /// The tool as mlx-swift-lm's parsers read it: the name they accept, and each parameter's type.
-    fileprivate var parserSchema: [String: any Sendable] {
+    var parserSchema: [String: any Sendable] {
         struct Schema: Decodable {
             struct Property: Decodable { var type: String }
             var properties: [String: Property]
@@ -144,7 +86,8 @@ extension JSONValue {
 }
 
 /// Parses JSON into `Jinja.Value` keeping each object's key order, so tool schemas render as written (swift-jinja's
-/// own decoding sorts keys, gap-hf 2.3).
+/// own decoding sorts keys, gap-hf 2.3). Strict, because connected tools bring schemas from outside: a repeated key,
+/// a number JSON does not have and deep nesting are refused.
 enum OrderedJSON {
     struct Malformed: Error {}
 

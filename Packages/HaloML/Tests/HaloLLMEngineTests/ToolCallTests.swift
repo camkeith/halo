@@ -63,6 +63,9 @@ import Testing
         try #"{{- '<tool_call>\n<function=example_function_name>\n' }}"#.write(
             to: template, atomically: true, encoding: .utf8)
         #expect(ToolCallFormat.prompted(in: folder) == .xmlFunction)
+        // Another dialect is one that Halo does not read.
+        try #"{{- '<|tool_call>call:' + call.name + '{' }}"#.write(to: template, atomically: true, encoding: .utf8)
+        #expect(ToolCallFormat.prompted(in: folder) == nil)
         try "{{- message.content }}".write(to: template, atomically: true, encoding: .utf8)
         #expect(ToolCallFormat.prompted(in: folder) == nil)
     }
