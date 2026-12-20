@@ -115,6 +115,8 @@ Opening the lid makes the notch available, so a meeting on the bar returns to th
 
 `SurfaceSelector.longRunningCaptureActive` is never set by the app. It is removed with its test.
 
+Known test gap (slice 1): no live link test moves the pointer to another display and checks that a pause moves the meeting to the bar. `IslandLiveLink.currentSurface()` reads `NSEvent.mouseLocation`, which has no seam. The rule is covered by the pure `MeetingSurfaceHold` tests and by a link test that a phase change runs `push()` while ten ticks do not. A pointer seam in the live link would close the gap; it is left for a later change.
+
 ### D8. The meeting dial
 
 New `DialInputs.Layout.meeting(paused: Bool)`, used while a meeting is open and no dictation captures. A dictation's own layout wins while it runs.
@@ -208,6 +210,7 @@ Table `meeting_mark`: `id`, `meeting_id` (cascade), `at_ms`, `created_at`. No la
 - **[The settled dot covers a menu title]** At most 30 pt, and clicks pass through. Checked on a real Mac (1.12), with a known next step (D2).
 - **[A person misses that recording runs]** The status item shows the timer for the whole meeting, and the full form stays when that item is hidden (D2).
 - **[Surface hold leaves the meeting on the wrong display]** It moves at the next boundary in D7. Pressing pause is enough.
+- **[Controls swap under a pinned dial]** A meeting that starts or stops, or a call offer that comes or goes, while the dial is open changes what a slot does. The focus ring returns to the first control when a meeting opens or closes, and the four meeting actions run only when the committed dial shows them and 300 ms have passed since the swap, for a click or a Return alike, so a late Stop never starts a meeting and a late "Record Zoom call" never records.
 - **[The captions card is visible in a shared screen]** macOS lets screen sharing capture Halo's panels. Settings and the Privacy Policy say so, and Hide While Presenting hides the card.
 - **[Other plans edit the same files]** `always-on`, `meeting-calendar`, `command-mode` and `speakers` touch the dial, the status menu or the meeting page. Merge slice 1 and 2 before them where possible. `always-on` gave up slot 4 (D9).
 
