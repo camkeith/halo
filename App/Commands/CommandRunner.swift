@@ -114,12 +114,18 @@ import Observation
         isChecking = true
         let run = run
         task = Task { [weak self] in
-            let warnings = await Task.detached(priority: .userInitiated) {
-                CommandGuard.warnings(job, text: shown)
+            let (warnings, withheld) = await Task.detached(priority: .userInitiated) {
+                (CommandGuard.warnings(job, text: shown), CommandGuard.withholds(job, text: shown))
             }.value
             guard let self, self.run == run else { return }
-            result.warnings = warnings
             isChecking = false
+            // A stop is no way around a withheld result: the same rule as the finished reply's.
+            if withheld {
+                result.warnings = []
+                state = .withheld(result)
+                return
+            }
+            result.warnings = warnings
             state = .stopped(result)
         }
     }

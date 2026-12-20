@@ -124,7 +124,8 @@ import SwiftUI
         copied = false
         isEditing = false
         announced = nil
-        runner.run(CommandJob(kind: target.kind, source: target.source, instruction: instruction))
+        runner.run(
+            CommandJob(kind: target.kind, source: target.source, instruction: instruction, outside: target.outside))
         announceChanges(presentation)
     }
 
