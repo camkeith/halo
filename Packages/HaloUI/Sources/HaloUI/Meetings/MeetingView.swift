@@ -12,6 +12,10 @@ public struct MeetingViewActions: Sendable {
     /// The new call audio label; empty goes back to "Others".
     public var renameCallAudio: @MainActor @Sendable (String) -> Void
     public var delete: @MainActor @Sendable () -> Void
+    /// A line's id and words, for Memory (add-agent-memory D4). Nil hides Remember….
+    public var remember: (@MainActor @Sendable (String, String) -> Void)?
+    /// The memories that redacting a line would take. Nil while Memory is not offered.
+    public var memoriesOfLine: (@MainActor @Sendable (_ segmentID: String) -> DeletionExtra?)?
     /// Erase what one transcript row says, with its audio and everything written from this meeting.
     public var redact: @MainActor @Sendable (_ segmentID: String) -> Void
     public var summary: @MainActor @Sendable (MeetingSummaryAction) -> Void
@@ -292,7 +296,8 @@ public struct MeetingView: View {
                     guard case .redact(let segment) = dialog else { return }
                     dialog = nil
                     actions.redact(segment)
-                })
+                },
+                extra: redactedLine.flatMap { actions.memoriesOfLine?($0) })
         }
         // A new final transcript may replace the line while the question is open.
         .onChange(of: redactedLineIsGone) { _, isGone in if isGone { dialog = nil } }
@@ -321,8 +326,12 @@ public struct MeetingView: View {
         }
     }
 
+    private var redactedLine: String? {
+        if case .redact(let segment) = dialog { segment } else { nil }
+    }
+
     private var redactedLineIsGone: Bool {
-        guard case .redact(let segment) = dialog else { return false }
+        guard let segment = redactedLine else { return false }
         return !state.items.contains { if case .row(let row) = $0 { row.id == segment } else { false } }
     }
 
@@ -336,6 +345,20 @@ public struct MeetingView: View {
         Binding(
             get: { if case .speakers = dialog { true } else { false } },
             set: { if !$0, case .speakers = dialog { dialog = nil } })
+    }
+
+    /// The replay text view's own menu: Remember… (when Memory is on), then Redact.
+    private func rowMenuItems(_ row: MeetingRow) -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if let remember = actions.remember {
+            items.append(MenuAction.item("Remember…") { remember(row.id, row.text) })
+        }
+        items.append(MenuAction.item(S.redact, isEnabled: state.redactEnabled) { dialog = .redact(segmentID: row.id) })
+        return items
+    }
+
+    private func remember(_ row: MeetingRow) -> (() -> Void)? {
+        actions.remember.map { remember in { remember(row.id, row.text) } }
     }
 
     private func openSpeakers(_ row: MeetingRow) -> (@MainActor () -> Void)? {
@@ -361,16 +384,14 @@ public struct MeetingView: View {
                             row: row, collapsed: collapsed, cited: citedSegments.contains(row.id),
                             replay: replay?.isAvailable == true ? replay : nil,
                             openSpeakers: openSpeakers(row),
-                            menuItems: {
-                                [
-                                    MenuAction.item(S.redact, isEnabled: state.redactEnabled) {
-                                        dialog = .redact(segmentID: row.id)
-                                    }
-                                ]
-                            }
+                            menuItems: { rowMenuItems(row) },
+                            remember: remember(row)
                         )
                         .id(item.id)
                         .contextMenu {
+                            if let remember = actions.remember {
+                                Button("Remember…") { remember(row.id, row.text) }
+                            }
                             Button(S.redact, role: .destructive) { dialog = .redact(segmentID: row.id) }
                                 .disabled(!state.redactEnabled)
                         }
@@ -545,6 +566,9 @@ private struct MeetingRowView: View {
     /// A click on a separated speaker's name opens the Speakers sheet at that speaker.
     let openSpeakers: (@MainActor () -> Void)?
     let menuItems: @MainActor () -> [NSMenuItem]
+    let remember: (() -> Void)?
+    @State private var isHovered = false
+    @FocusState private var isButtonFocused: Bool
 
     private static let speakerStyle = TypeStyle(
         face: .sfPro, size: 11, lineHeight: 14, weight: .semibold, wght: nil, wdth: nil, tracking: nil, textStyle: nil)
@@ -588,7 +612,10 @@ private struct MeetingRowView: View {
         .accessibilityActions {
             if let play { Button(MeetingViewState.playFromHere, action: play) }
             if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
+            if let remember { Button("Remember…", action: remember) }
         }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
     }
 
     /// Plays the meeting from this line; nil when its audio is gone.
@@ -631,6 +658,17 @@ private struct MeetingRowView: View {
     private var text: some View {
         words
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Selectable text shows the system's own menu, so the context menu alone would hide this over the words.
+            .padding(.trailing, remember == nil ? 0 : HaloTokens.Spacing.xl)
+            .overlay(alignment: .topTrailing) {
+                if let remember {
+                    Button("Remember…", systemImage: "bookmark", action: remember)
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .help("Remember…").focused($isButtonFocused)
+                        .opacity(isHovered || isButtonFocused ? 1 : 0)
+                }
+            }
     }
 
     @ViewBuilder private var words: some View {

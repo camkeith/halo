@@ -246,7 +246,8 @@ public actor ModelManager {
         }
         if background {
             guard isPaused(jobID) || waiters.contains(where: { $0.priority > .background }) else { return false }
-            HaloLog.llm.notice("llm preempted background step=\(progress.steps)")
+            // No step count: each decode step is one token of the owner's notes.
+            HaloLog.llm.notice("llm preempted background")
             jobs[jobID]?.events?(.phase(.waitingForTurn))
             release(jobID)
             try await acquire(jobID, .background, front: true)
@@ -358,7 +359,8 @@ public actor ModelManager {
     }
 
     /// Generates one reply. Cancellation (by `cancel`, an unload, critical pressure or the caller) returns finish
-    /// `.cancelled`. `events`, when set, gets the phase changes and the text as it is written (add-ask D4).
+    /// `.cancelled`. `events`, when set, gets the phase changes and the text as it is written (add-ask D4). With
+    /// tools, only text outside calls is sent, and the result holds the calls (add-agent-tools D2).
     public func generate(
         _ request: LLMRequest, privateDiagnostics: Bool = false,
         events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
@@ -366,13 +368,18 @@ public actor ModelManager {
         try await generate(
             request,
             render: { tokenizer in
-                try tokenizer.render(
-                    request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
+                let messages = try request.messages.map { message in
+                    var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
+                    if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
+                    return rendered
+                }
+                let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
+                return try tokenizer.render(messages, tools: tools.isEmpty ? nil : tools)
             }, privateDiagnostics: privateDiagnostics, events: events)
     }
 
     /// Generates one reply to the prompt `render` builds on the model's tokenizer. The gate runner (D15) renders
-    /// tool schemas and tool turns this way; the contract's requests render their messages without tools.
+    /// its own tool schemas and tool turns this way and reads the calls itself.
     func generate(
         _ request: LLMRequest, render: @escaping @Sendable (any ChatTemplateTokenizer) throws -> [Int],
         privateDiagnostics: Bool = false,
@@ -425,6 +432,8 @@ public actor ModelManager {
         }
         let loadMilliseconds = loaded ? (env.now() - loadStart).milliseconds : 0
         jobs[request.id]?.epoch = target.epoch
+        let format = target.model.toolCallFormat
+        if request.tools != nil, format == nil { throw LLMServiceError.toolsUnsupported }
         let prompt = try render(target.model.tokenizer)
         let step = interactive ? Generator.interactiveStepTokens : StepSizer.maximumTokens
         // The client's reply limit is bounded here, so the context sum and its bytes cannot overflow.
@@ -443,8 +452,13 @@ public actor ModelManager {
             seedMsPerToken: calibration.seed(for: target.spec)?.prefillMsPerToken ?? Generator.defaultSeedMsPerToken)
         env.mlx.resetPeak()
         let tokenizer = target.model.tokenizer
-        let stream = events.map { send in
-            GenerationStream(decode: { tokenizer.decode(tokenIds: $0, skipSpecialTokens: false) }, send: send)
+        let stream = events.map { events in
+            var send = events
+            if let tools = request.tools, let format {
+                let filter = ToolCallFilter(format: format, tools: tools, send: events)
+                send = { filter.pass($0) }
+            }
+            return GenerationStream(decode: { tokenizer.decode(tokenIds: $0, skipSpecialTokens: false) }, send: send)
         }
         let output = try await generator(jobID: request.id, background: !interactive).run(
             runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
@@ -468,7 +482,14 @@ public actor ModelManager {
         }
         if output.finish == .cancelled { throw CancellationError() }
         let text = target.model.tokenizer.decode(tokenIds: output.tokens, skipSpecialTokens: false)
-        return LLMResult(text: text, finish: output.finish, stats: stats)
+        guard let tools = request.tools, let format else {
+            return LLMResult(text: text, finish: output.finish, stats: stats)
+        }
+        var reader = ToolCallReader(format: format, tools: tools)
+        let visible = reader.read(text) + reader.finish()
+        return LLMResult(
+            text: visible, finish: output.finish, stats: stats, calls: reader.calls.map { LLMToolCall($0) },
+            malformedCalls: reader.malformed)
     }
 
     private func generator(jobID: UUID, background: Bool) -> Generator {

@@ -27,11 +27,16 @@ public struct AskComposerState: Equatable {
         public enum Tone: Equatable, Sendable { case info, warning, error }
         public var tone: Tone
         public var text: String
+        /// What else the action deletes, when the owner can keep it.
+        public var box: AskMemoryCard.Box?
         public var actionTitle: String?
 
-        public init(tone: Tone = .info, text: String, actionTitle: String? = nil) {
+        public init(
+            tone: Tone = .info, text: String, box: AskMemoryCard.Box? = nil, actionTitle: String? = nil
+        ) {
             self.tone = tone
             self.text = text
+            self.box = box
             self.actionTitle = actionTitle
         }
 
@@ -267,6 +272,7 @@ public struct AskComposerActions {
     public var micPopoverAction: @MainActor () -> Void
     public var dismissMicPopover: @MainActor () -> Void
     public var noticeAction: @MainActor () -> Void
+    public var tickNotice: @MainActor (Bool) -> Void
     public var openInHalo: @MainActor () -> Void
     public var dropTargeted: @MainActor (Bool) -> Void
     /// Files dropped on the composer; returns whether they were taken.
@@ -297,6 +303,7 @@ public struct AskComposerActions {
         micPopoverAction: @escaping @MainActor () -> Void = {},
         dismissMicPopover: @escaping @MainActor () -> Void = {},
         noticeAction: @escaping @MainActor () -> Void = {},
+        tickNotice: @escaping @MainActor (Bool) -> Void = { _ in },
         openInHalo: @escaping @MainActor () -> Void = {},
         dropTargeted: @escaping @MainActor (Bool) -> Void = { _ in },
         dropFiles: @escaping @MainActor ([URL]) -> Bool = { _ in false },
@@ -325,6 +332,7 @@ public struct AskComposerActions {
         self.micPopoverAction = micPopoverAction
         self.dismissMicPopover = dismissMicPopover
         self.noticeAction = noticeAction
+        self.tickNotice = tickNotice
         self.openInHalo = openInHalo
         self.dropTargeted = dropTargeted
         self.dropFiles = dropFiles
