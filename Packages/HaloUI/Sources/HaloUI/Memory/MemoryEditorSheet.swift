@@ -286,7 +286,7 @@ struct MemoryDayField: View {
                 }
             }
             Toggle("I don’t know when", isOn: Binding(get: { !knowsDay }, set: { knowsDay = !$0 }))
-                .toggleStyle(.checkbox)
+                .toggleStyle(.haloCheckbox)
         }
     }
 }

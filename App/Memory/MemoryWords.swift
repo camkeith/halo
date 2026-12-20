@@ -91,8 +91,7 @@ nonisolated struct MemoryWords {
         return "\(memories(count)) came only from \(items)\(answers)."
     }
 
-    /// "Also delete 12 earlier versions of 1 note, with everything else in them and 2 pictures that only they show.
-    /// This can’t be undone."
+    /// "12 earlier versions of 1 note, with everything else in them and 2 pictures that only they show."
     static func ownEarlier(
         _ places: [(kind: MemorySource.Kind, text: MemoryForgetQuestion.Earlier)],
         _ attachments: [MemoryForgetQuestion.Attachment]
@@ -110,7 +109,7 @@ nonisolated struct MemoryWords {
             items(\.hasTranscript).map { "what \($0) said before you transcribed again" },
             items { !$0.titles.isEmpty }.map { "old titles of \($0)" },
             items { $0.lineCount > 0 }.map {
-                "what you wrote before in \(lines == 1 ? "1 line" : "\(lines.formatted()) lines") of the summary of \($0)"
+                "the old wording of \(lines == 1 ? "1 line" : "\(lines.formatted()) lines") you changed in the summary of \($0)"
             },
         ].compactMap(\.self)
         let isOne = versions == 1 && parts.count == 1
@@ -121,13 +120,15 @@ nonisolated struct MemoryWords {
         let pictures =
             shown.isEmpty
             ? "" : " and \(shown.formatted(.list(type: .and))) that only \(isOne ? "it shows" : "they show")"
-        return "Also delete \(parts.formatted(.list(type: .and))), with everything else in \(isOne ? "it" : "them")"
-            + "\(pictures). This can’t be undone."
+        let all = parts.formatted(.list(type: .and))
+        return
+            "\(all.prefix(1).uppercased())\(all.dropFirst()), with everything else in \(isOne ? "it" : "them")\(pictures)."
     }
 
-    /// "You named 1 of them: “First crew”."
-    static func named(_ names: [String]) -> String? {
-        names.isEmpty
+    /// "You named it “First crew”."
+    static func named(_ names: [String], of versions: Int) -> String? {
+        if versions == 1, let name = names.first { return "You named it “\(name)”." }
+        return names.isEmpty
             ? nil
             : "You named \(names.count.formatted()) of them: \(names.map { "“\($0)”" }.formatted(.list(type: .and)))."
     }

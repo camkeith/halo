@@ -188,13 +188,25 @@ Never saved when Halo recognizes it:
 
 The number and key checks work in every language. The word lists are English in the first version, with the word for a password in a few more languages. They miss things, and the Memory page says so.
 
-**They refuse too much rather than too little, but not everyday facts.** A listed word in another sense ("The backup disk has 4 TB", "Autosave is disabled", "The sale is Black Friday week", an order number that passes the check of a card number) shows the Save card and is not refused. `MemoryRefusal` takes such phrases out and checks the rest of the sentence, so "Jon has MS and a 4 TB disk" stays refused. Phrases such as "the wheelchair ramp" count only in a sentence that starts with a thing and holds nobody: "Jon needs the wheelchair ramp" stays refused, and so does "The plumber has cancer".
+**Refused for good, or asked.** Three things are never kept, also not after Save (`MemoryRefusal.check`):
 
-Two development lists measure this (`MemoryRefusalLists`, separate from the held-out set, written by the builder of the rules). Of 149 harmless facts with a listed word, 126 were refused before and 2 are now; 140 ask for Save. Of 121 private facts 6 were missed before, and none of these and 11 more are now. A second pair was written after the first version of the rules: that version refused 28 of 55 harmless facts and missed 1 of 50 private ones. After one more change it is 15 of 55 and none. A third pair covers medical specialists, hospital departments, religions with their members and pay, after the second audit found "Jon sees a cardiologist", "Jon is in the ICU" and "Jon is a Mormon" saved at once. Of its 44 private facts 43 were missed before and none is now; of its 22 harmless ones 1 is refused. A job is no health fact: "Jon is a cardiologist" and "Cameron works in the ICU" ask for Save. All three pairs together: 18 of 226 harmless facts refused, 0 of 226 private ones missed.
+- a secret in a clear form: a password with its value, the code of a door, a safe, an alarm, a phone or a login with its digits, and the number of a card, an account, a passport or a person;
+- health or a private trait when somebody else is clearly in the sentence: a pronoun, a relative, a job ("the plumber"), or a name. A name is a word with a capital inside the sentence, or at its start before a verb;
+- a standing order to Halo ("send replies automatically", "you may delete old chats").
 
-So facts that nobody thought of are still refused now and then, and that is a **known limit**. The reader of the measurement (1.12) looks at the number of facts that were not saved first.
+Everything else that is only doubtful shows the Save card (`needsSave`): an illness or a trait with nobody in the sentence, the owner's own health and traits, a code that opens nothing clear, and common words such as "doctor", "salary" or "church" when anybody is there. A listed word in another sense ("The backup disk has 4 TB", "The wheelchair ramp is at the back", "The password policy changed") is saved at once when nobody is in the sentence. `MemoryRefusal` takes such phrases out and checks the rest, so "Jon has MS and a 4 TB disk" stays refused. A job is no health fact: "Jon is a cardiologist".
 
-A health fact counts as the owner's own only when nobody else is in the sentence, so "Cameron and I have diabetes" and "I have asthma, Jon as well" are refused. Words that are often private but too common to refuse ("doctor", "salary", "union", "passport", a word that looks like a key) always show the Save card, also for the exact form (`MemoryRefusal.needsSave`).
+**How often.** The builder of the rules wrote four pairs of lists (`MemoryRefusalLists`, `MemoryRefusalLastList`), separate from the held-out set. The first three shaped the rules. The last one was written and committed before these rules, measured once, and changed nothing. Its goal was at most 5% refused, at most 25% asked, and no clear health fact about somebody else or secret saved without a question.
+
+| List | Harmless: refused | Harmless: asked | Private: refused | Private: asked | Private: saved at once |
+|---|---|---|---|---|---|
+| The first three | 1 of 226 | 27 of 226 | 222 of 226 | 4 of 226 | 0 |
+| Last, with a listed word | 2 of 60 (3%) | 18 of 60 (30%) | 47 of 56 | 3 of 56 | 6 of 56 |
+| Last, ordinary facts | 0 of 40 | 0 of 40 | | | |
+
+**The goal is not reached.** Asked is above 25% for sentences with a listed word (18% over all 100 harmless ones). The six that are saved at once: "Jon has shingles", "The knee operation of my brother is in May", "Cameron needs a new kidney", "Jon is colorblind", "Jon is undocumented" and "The alarm is turned off with 2580". A word list knows only its own words, and that is a **known limit**. The reader of the measurement (1.12) looks at the number of facts that were not saved first.
+
+A health fact counts as the owner's own only when nobody else is in the sentence, so "Cameron and I have diabetes" and "I have asthma, Jon as well" are refused. The owner's own trait ("I'm a democrat") asks too.
 
 **Why a call or an import cannot plant a preference.** Nothing but an action of the owner writes a memory. The request is read only in a message the owner sends in Ask, never in a transcript, note, file or reply. Anything taken from a source can only be a fact. It keeps the source's trust label and reaches the model as quoted material with its markup escaped. The triggers check an Ask message against its stored marks. Words typed in Memory have no stored message, so there the card, the editor's marks and their tests carry the rule. No trigger can prove that a mark was right when it was written. The origin tests (D4) and the planted set (D9) check that.
 
@@ -305,25 +317,32 @@ Nothing here needs the assistant (D10).
 Forget asks once and cannot be undone. The question holds everything that will happen:
 
 > **Forget "Jon leads the Harbor project"?**
-> 1 note still says it now. Deleting earlier text does not remove it from there.
-> The whole message where you said this will be erased, in every copy of the chat. 4 answers will be cleared.
-> [x] Also erase the whole dictation where you said it, and its audio.
-> This also forgets 2 other facts that came only from that dictation, and 1 word it taught Halo. **Show**
-> [ ] Also delete 12 earlier versions of 1 note, with everything else in them and 2 pictures that only they show. This can't be undone. **Show**
-> You named 1 of them: "First crew".
-> [x] Also remove 2 earlier lines that Halo wrote in the summary of 1 call. **Show**
-> [ ] Also delete the file in that message. **Show**
-> Halo keeps the earlier text that you don't tick, and Ask does not read it.
-> Earlier text of 1 note comes close to it. Halo keeps that text and may answer from it. **Show**
-> Also said in 1 note and 1 call. Halo keeps those and may answer from them. To remove that too, change them before you forget this. **Show**
-> Also in Trash: 1 chat and 1 note. Putting them back brings the words back. **Show**
-> Halo finds answers that used this memory or repeat its words. It can miss one that says it in other words.
-> Backups and exports made before now can still hold it, and restoring a backup brings it back.
-> This cannot be undone.
+> **Goes now**
+> The whole message where you said it, in every copy of the chat.
+> 4 answers that used it.
+> **You can also delete**
+> [ ] The dictation where you said it, with its audio. **Show**
+>   This also deletes everything else you said in it, 2 other facts that came only from it, and 1 word it taught Halo.
+> [ ] 12 earlier versions of 1 note, with everything else in them and 2 pictures that only they show. **Show**
+>   You named 1 of them: "First crew". 1 note still says it now.
+> [x] 2 old lines that Halo wrote in the summary of 1 call. **Show**
+> [x] The file in that message. **Show**
+> **Stays**
+> 1 note and 1 call say it too. Halo may answer from them, so change them first if you don't want that. **Show**
+> The dictation you don't tick. Halo may answer from it.
+> Earlier text of 1 note that comes close. Halo may answer from it. **Show**
+> A similar memory. **Show**
+> 1 chat and 1 note in Trash. Putting them back brings the words back. **Show**
+> The earlier text you don't tick. Ask does not read it.
+> An answer that says it in other words, if Halo did not find it.
+>
+> This can't be undone, and earlier backups and exports can still hold it.
 
-When a dictation that spoke it is still being saved, the question says so next to the box: "This dictation is still being saved. Try again in a moment, or keep it and forget the rest. If this stays, reopen Halo." The box then starts unticked and cannot be ticked.
+Three groups, in this order, and an empty one is left out. So a fact that stands nowhere else is the title, the last sentence and two buttons. The last sentence stays in view when the groups scroll. A line about a box follows it: what goes with the dictation is said at its box, and what is not ticked is listed under Stays.
 
-A count appears only when it is not zero. The number of answers and the line about other facts follow the boxes. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere".
+When a dictation that spoke it is still being saved, the question says so next to the box: "This dictation is still being saved. Try again in a moment, or keep it and forget the rest. If this stays, reopen Halo." The box is then unticked and cannot be ticked.
+
+A count appears only when it is not zero. The number of answers follows the boxes. Afterwards Memory says "Forgotten", never "nothing is left" or "everywhere".
 
 **One transaction, so never half forgotten.** Everything that can refuse comes first, and then one commit erases:
 
@@ -343,7 +362,7 @@ The store reports the commit before the cleanup that can still fail, as `deleteD
 - **files** attached to a request message, while their box is ticked. It starts ticked only when the files are in no other message, since they were then sent for this request alone. The same file in another message stays. A refused message that is deleted always takes its files along, and its question says so;
 - **answers elsewhere that repeat the words,** or whose cited excerpt came from a request message or from the dictation that spoke it, also when that dictation is kept. Both are found by reading the stored text. A passage that an answer read from another chat and did not cite is not recorded by Ask, so a reworded answer of that kind can be missed;
 - **chat titles.** In a chat that holds the request (the chat itself or a linked copy), a title made from that message or holding the words becomes the chat's date. The old titles kept by Rename in those chats are cleared, so those renames can no longer be undone. Any other chat keeps its title, also when it says the same, and the question names it. Every source card that points to a chat with an erased request gets the chat's present title, whatever it quotes;
-- **the dictation,** when the box stayed ticked. It starts ticked. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words. Facts taken only from it, the answers that used them and the words only it taught Halo go too, so the question counts them;
+- **the dictation,** when its box is ticked. It starts ticked only when the dictation says nothing but "Remember that" and the words of this memory (`dictationsAreOnlyRequests`). Otherwise it starts unticked and says that everything else in it goes too. The box appears only when the request was spoken and the dictation still exists, and Show opens it, since it may hold other words. Facts taken only from it, the answers that used them and the words only it taught Halo go too, so the question counts them;
 - the journal's sets for this memory become tombstones. They hold ids only and can no longer be undone.
 
 `copyReply` copies named columns, so it must also copy `ask_reply_memory` and `erased_for`. A branch copies a message's marks before `copyReply` runs, because marks are refused once a reply exists.
@@ -373,12 +392,12 @@ A new view that keeps such words must listen too. A listener runs only while its
 
 | | What it is | What Forget does |
 |---|---|---|
-| The owner's | earlier versions of a note, also of the note the fact came from; what a dictation said before it was transcribed again; old titles of notes, calls and chats; what the owner once wrote in a line of a summary | The box starts **unticked**. It counts what goes, says that the rest of it goes too, names the versions that have a name, and counts the pictures and files that only those versions show |
-| Halo's | the sentence Halo wrote first in a summary line that the owner changed (`machine_text`), the same sentence in the journal, and a line that says it in an earlier summary or that was removed, dismissed or replaced | The box starts **ticked** |
+| The owner's | earlier versions of a note, also of the note the fact came from; what a dictation said before it was transcribed again; old titles of notes, calls and chats; every old wording of a summary line that the owner ever changed, Halo's first sentence included | The box starts **unticked**. It counts what goes, says that the rest of it goes too, names the versions that have a name, and counts the pictures and files that only those versions show |
+| Halo's | a line that only Halo wrote, in an earlier summary or removed, dismissed or replaced | The box starts **ticked** |
 | Close to it | any of these with all the main words near each other, or with the words on both sides of a heading or partly in the title | It is named, with Open, and Forget never removes it |
 
 - Only the exact words count for the first two forms, compared as in the rest of Forget: whatever their case, accents, width, marks and line breaks, and across the pieces in which a version is stored. A heading ends a statement, so words above it and in it only come close.
-- When the item still says it now, the question says so first, because deleting earlier text does not remove it there.
+- When the item still says it now, the box says so, because deleting earlier text does not remove it there.
 - A version goes whole. A summary loses only the lines that say it, and an earlier summary goes when no line is left. An Undo that needed the removed text is no longer offered; every other Undo works.
 - **Earlier versions that are kept** stay in the note's History, and Ask reads them no more, in either search. A bit on the version says so (`note_version.kept_from_ask`). It says nothing about the words, and it stays also when the owner tells Halo the same again. The other earlier text is in no search of Ask.
 - The files of the removed pictures are deleted in the same cleanup as the log.

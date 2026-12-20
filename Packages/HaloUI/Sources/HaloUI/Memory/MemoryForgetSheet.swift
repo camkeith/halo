@@ -1,7 +1,8 @@
 import HaloCore
 import SwiftUI
 
-/// The one question before Forget, with everything that will happen (add-agent-memory D6). The app counts and writes.
+/// The one question before Forget (add-agent-memory D6): what goes now, what the owner can delete too, and what stays. An
+/// empty group is left out, so a fact that stands nowhere else is one sentence and two buttons. The app counts and writes.
 public struct MemoryForgetState: Equatable, Sendable {
     public struct Line: Equatable, Sendable {
         /// Something that Show lists.
@@ -29,7 +30,7 @@ public struct MemoryForgetState: Equatable, Sendable {
 
     public typealias Choice = MemoryForgetChoice
 
-    /// "Also erase the whole dictation where you said it, and its audio."
+    /// "The dictation where you said it, with its audio."
     public struct Box: Equatable, Sendable {
         public let choice: Choice
         public let title: String
@@ -52,21 +53,25 @@ public struct MemoryForgetState: Equatable, Sendable {
     }
 
     public var title: String
-    public var intro: [String]
+    public var goes: [Line]
     public var boxes: [Box]
-    public var lines: [Line]
+    public var stays: [Line]
+    /// "This can’t be undone, and earlier backups and exports can still hold it."
+    public var end: String
     public var confirm: String
     /// "Not forgotten. Try again."
     public var problem: String?
 
     public init(
-        title: String, intro: [String], boxes: [Box] = [], lines: [Line], confirm: String = "Forget",
+        title: String, goes: [Line] = [], boxes: [Box] = [], stays: [Line] = [], end: String,
+        confirm: String = "Forget",
         problem: String? = nil
     ) {
         self.title = title
-        self.intro = intro
+        self.goes = goes
         self.boxes = boxes
-        self.lines = lines
+        self.stays = stays
+        self.end = end
         self.confirm = confirm
         self.problem = problem
     }
@@ -139,15 +144,21 @@ public struct MemoryForgetSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
             ScrollView {
-                VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
                     Text(verbatim: state.title)
                         .haloTextStyle(HaloTokens.Typography.titlePane)
                         .foregroundStyle(HaloTokens.Color.ink.color)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(state.intro, id: \.self) { text($0) }
-                    ForEach(state.boxes, id: \.choice, content: checkbox)
-                    ForEach(state.lines, id: \.text, content: line)
+                    if !state.goes.isEmpty {
+                        group("Goes now") { ForEach(state.goes, id: \.text, content: line) }
+                    }
+                    if !state.boxes.isEmpty {
+                        group("You can also delete") { ForEach(state.boxes, id: \.choice, content: checkbox) }
+                    }
+                    if !state.stays.isEmpty {
+                        group("Stays") { ForEach(state.stays, id: \.text, content: line) }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) {
@@ -158,6 +169,8 @@ public struct MemoryForgetSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: min(contentHeight, 440))
+            // Outside the list, so it is never scrolled away.
+            text(state.end)
             if let problem = state.problem {
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                     StatusGlyph(.problem)
@@ -186,6 +199,19 @@ public struct MemoryForgetSheet: View {
         }
     }
 
+    /// Below a box's words.
+    private static let indent = HaloCheckboxStyle.side + HaloTokens.Spacing.sm
+
+    private func group(_ title: String, @ViewBuilder _ rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            Text(title)
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .accessibilityAddTraits(.isHeader)
+            rows()
+        }
+    }
+
     private func checkbox(_ box: MemoryForgetState.Box) -> some View {
         let isOn = Binding {
             chosen.contains(box.choice)
@@ -195,7 +221,7 @@ public struct MemoryForgetSheet: View {
         return VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                 Toggle(isOn: isOn) { text(box.title) }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.haloCheckbox)
                     .disabled(box.blocked != nil)
                     .accessibilityHint([box.detail, box.blocked].compactMap(\.self).joined(separator: " "))
                 if !box.items.isEmpty {
@@ -204,11 +230,11 @@ public struct MemoryForgetSheet: View {
                 }
             }
             if let detail = box.detail {
-                text(detail, ink: HaloTokens.Color.ink2)
+                text(detail, ink: HaloTokens.Color.ink2).padding(.leading, Self.indent)
             }
             if shown.contains(box.title) { list(box.items) }
             if let blocked = box.blocked {
-                text(blocked, ink: HaloTokens.Color.ink2)
+                text(blocked, ink: HaloTokens.Color.ink2).padding(.leading, Self.indent)
             }
         }
     }

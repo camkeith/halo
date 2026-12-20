@@ -168,8 +168,10 @@ import Testing
     }
 
     /// The current summary keeps Halo's first words beside the owner's, every sentence in between for Undo, and the lines
-    /// that nobody sees (B1 of the audit of fc4ee1bd4).
-    @Test(arguments: ["once", "twice", "own words", "back", "removed", "dismissed", "replaced"])
+    /// that nobody sees (B1 of the audit of fc4ee1bd4). Whatever the owner ever wrote in needs their tick.
+    @Test(arguments: [
+        "once", "twice", "own words", "back", "own between", "own removed", "removed", "dismissed", "replaced",
+    ])
     func anEarlierLineOfTheCurrentSummary(how: String) async throws {
         try await withAskStore { store, fixture in
             let token = memoryToken()
@@ -177,7 +179,7 @@ import Testing
             let id = try await store.save(words, from: .typed(typed(words)))
             let call = try await store.call("It is them")
             let input = try #require(try await store.meetingSummaryInput(id: call))
-            let wrote = how == "own words" ? "The harbor" : words
+            let wrote = how.hasPrefix("own ") && how != "own removed" ? "The harbor" : words
             _ = try await store.saveMeetingSummary(
                 MeetingSummaryDraft(
                     template: "general", modelID: "test", milliseconds: 1, droppedLines: 0,
@@ -191,6 +193,8 @@ import Testing
                 case "twice": [.text("One"), .text("Two")]
                 case "own words": [.text(words), .text("Two")]
                 case "back": [.text("One"), .text(words), .text("Two")]
+                case "own between": [.text(words), .text("The harbor"), .remove]
+                case "own removed": [.text("One"), .text(words), .remove]
                 case "removed": [.remove]
                 case "replaced": []
                 default: [.status(.dismissed)]
@@ -211,7 +215,8 @@ import Testing
             }
             let shown = try await store.meetingSummary(meetingID: call)?.lines.map(\.text)
             let question = try await store.memoryForgetQuestion(id: id)
-            let form: MemoryForgetQuestion.Earlier.Form = how == "own words" ? .own : .halo
+            let form: MemoryForgetQuestion.Earlier.Form =
+                ["removed", "dismissed", "replaced"].contains(how) ? .halo : .own
             #expect(question.alsoIn.map(\.earlier?.form) == [form] && question.alsoIn.map(\.id) == [call])
             #expect(question.alsoIn.first?.earlier?.lineCount == 1)
             try await store.forgetMemory(question, choices: question.startingChoices)
@@ -320,6 +325,24 @@ import Testing
             "Harbor is what Jon leads the", "Jon", "The docks", "the crew", "", "Leads are for Jon", "hall on Fridays",
         ] {
             #expect(!phrases.isCutOff(in: text), "\(text)")
+        }
+    }
+
+    /// The dictation starts ticked only when it says nothing but the request.
+    @Test(arguments: [
+        ("Remember that Jon leads Harbor.", true), ("Please remember that jon leads harbor", true),
+        ("Remember that Jon leads Harbor. The docks open at 9.", false),
+        ("The docks open at 9, remember Jon leads Harbor", false),
+        ("Remember that Jon leads Harbor and the docks", false),
+    ])
+    func aDictationWithMoreInItStartsUnticked(said: String, isOnlyRequest: Bool) async throws {
+        try await withAskStore { store, _ in
+            let dictation = try await store.insertDictation(
+                rawText: said, cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let id = try await store.tell("Jon leads Harbor", dictation: dictation)
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(
+                question.dictationIDs == [dictation] && question.startingChoices.contains(.dictations) == isOnlyRequest)
         }
     }
 

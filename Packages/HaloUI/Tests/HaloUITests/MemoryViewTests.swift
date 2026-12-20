@@ -45,7 +45,7 @@ import Testing
         var forgotten = 0
         let sheet = MemoryForgetSheet(
             state: MemoryForgetState(
-                title: "Forget “Jon leads Harbor”?", intro: [], lines: [.init("This cannot be undone.")]),
+                title: "Forget “Jon leads Harbor”?", end: "This can’t be undone."),
             chosen: .constant([]), open: { _ in }, cancel: { cancelled += 1 },
             confirm: { forgotten += 1 })
         try press("\r", 36, in: sheet)

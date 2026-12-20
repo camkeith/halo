@@ -39,7 +39,7 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public enum Form: Sendable {
             /// The owner wrote or said it, so it goes only when they choose that.
             case own
-            /// Halo wrote it: the first words of a summary line, or a line that is in no window.
+            /// A summary line that only Halo wrote and that is in no window.
             case halo
             /// The main words near each other. It is named, and Forget never removes it.
             case near
@@ -102,6 +102,8 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
     public let answers: Int
     /// The dictations that spoke the request, which the owner can erase with it.
     public let dictationIDs: [String]
+    /// They say nothing but the request.
+    public let dictationsAreOnlyRequests: Bool
     /// Those of them that are still being saved. Until that is done, Forget works only when they are kept.
     public let savingDictationIDs: [String]
     public let withDictations: DictationLoss
@@ -125,7 +127,10 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
 
     /// What is ticked at the start. Halo never offers to delete more of the owner's own work without being asked.
     public var startingChoices: Set<Choice> {
-        filesAreOnlyHere ? [.dictations, .haloEarlier, .files] : [.dictations, .haloEarlier]
+        var choices: Set<Choice> = [.haloEarlier]
+        if dictationsAreOnlyRequests { choices.insert(.dictations) }
+        if filesAreOnlyHere { choices.insert(.files) }
+        return choices
     }
 
     /// It was asked for in a message, which goes with every copy.
@@ -180,6 +185,7 @@ extension LocalStore {
                     .filter { named.insert($0.memoryID).inserted }
                 return MemoryForgetQuestion(
                     memoryID: id, version: version, answers: scope.replies.always.count, dictationIDs: scope.dictations,
+                    dictationsAreOnlyRequests: try scope.dictationsAreOnlyRequests(db),
                     savingDictationIDs: journaled.sorted(),
                     withDictations: .init(
                         answers: scope.replies.cleared([.dictations]).count,
@@ -424,6 +430,22 @@ private struct ForgetScope {
         replies = ForgetReplies(
             always: try MemoryEraser.answers(db, of: plan).union(earlier.answers(db, running: true)),
             withDictations: try MemoryEraser.answers(db, of: taken), withEarlier: try earlier.answers(db))
+    }
+
+    /// The whole dictation is "Remember that …" with words of this memory. One that is still being saved is not read.
+    func dictationsAreOnlyRequests(_ db: Database) throws -> Bool {
+        let words = Set(plan.words.map(MemoryPhrases.tokens))
+        let texts = try String.fetchAll(
+            db,
+            sql: """
+                SELECT \(LibrarySearch.copyTextSQL("dictation")) FROM dictation
+                WHERE id IN (SELECT value FROM json_each(?))
+                """, arguments: [try MemoryEraser.list(dictations)])
+        return texts.count == dictations.count
+            && texts.allSatisfy { text in
+                guard case .exact(let range) = MemoryCommand.read(text) else { return false }
+                return words.contains(MemoryPhrases.tokens((text as NSString).substring(with: NSRange(range))))
+            }
     }
 
     /// True when Forget with these choices erases what the question showed, and nothing else.

@@ -76,11 +76,15 @@ Halo SHALL store where each part of a sent Ask message came from, and SHALL keep
 - **THEN** the words still count as typed, and the card offers How Halo answers
 
 ### Requirement: Some things are never remembered
-Halo SHALL refuse to save passwords, codes, keys, logins, card, bank, passport and identity numbers, health facts about someone else, and the other private traits listed in the design when it recognizes them, from any source. A health fact about the owner SHALL be saved only when the owner typed or dictated it in the first person, about nobody else, and chose Save. Doubtful words SHALL be saved only after Save. The Memory section SHALL say that the check can miss something.
+When Halo recognizes them, it SHALL refuse secrets in a clear form (passwords, codes, keys, logins, card, bank, passport and identity numbers), and health facts and private traits of somebody else who is clearly in the sentence, from any source. The owner's own health SHALL be saved only when the owner typed or dictated it in the first person, about nobody else, and chose Save. Other doubtful words SHALL be saved only after Save. The Memory section SHALL say that the check can miss something.
 
 #### Scenario: A listed word in another sense
 - **WHEN** the owner writes "Remember that the backup disk has 4 TB"
-- **THEN** Halo does not refuse it and saves it after Save, and still refuses "Jon has TB"
+- **THEN** Halo saves it, and still refuses "Jon has TB"
+
+#### Scenario: A listed word and nobody in the sentence
+- **WHEN** the owner writes "Remember that the flu season starts in October"
+- **THEN** Halo does not refuse it, and saves it only after Save
 
 #### Scenario: The owner's own allergy
 - **WHEN** the owner sends "Remember that I'm allergic to penicillin"
@@ -225,7 +229,7 @@ Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the w
 - **THEN** the question names them apart from the others and says that putting them back brings the words back
 
 ### Requirement: Forget covers the spoken request
-When the request was spoken, Forget SHALL offer to erase that whole dictation and its audio, with that choice selected. The question SHALL count the other facts, answers and learned words that go with the dictation.
+When the request was spoken, Forget SHALL offer to erase that whole dictation and its audio. That choice SHALL start selected only when the dictation says nothing but the request, and SHALL otherwise say that everything else in it goes too. The question SHALL count the other facts, answers and learned words that go with the dictation.
 
 #### Scenario: A dictation that said more
 - **WHEN** the owner forgets a fact with its dictation, and another fact and a learned word came only from that dictation
@@ -280,6 +284,10 @@ After Forget, nothing that Halo derived or kept on its own SHALL hold the words:
 
 ### Requirement: Earlier text of the owner goes only when they choose it
 Forget SHALL remove earlier text that the owner wrote or said only when the owner ticks a choice that starts unticked, counts what goes, names the versions that have a name, counts the pictures and files that only those versions show, and says that everything else in them goes too. It SHALL remove only text with the exact words. Ask SHALL NOT read an earlier version that holds the exact words of a forgotten fact, also when the owner keeps it.
+
+#### Scenario: A summary line the owner changed
+- **WHEN** Halo's first sentence in a line of a summary said the fact, and the owner wrote in that line at any time
+- **THEN** its old wording goes only when the owner ticks it
 
 #### Scenario: A large library
 - **WHEN** finding everything that says the fact takes longer than a moment

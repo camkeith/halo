@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// Text that an item said before and that the library still keeps (add-agent-memory D6): a note's earlier versions, what
-/// a retry replaced in a dictation, old titles, and the lines of a call's summary that Halo wrote first or nobody sees.
+/// a retry replaced in a dictation, old titles, and the old wording of a call's summary.
 struct MemoryEarlierText {
     typealias Place = MemoryForgetQuestion.Place
     typealias Form = MemoryForgetQuestion.Earlier.Form
@@ -138,6 +138,7 @@ struct MemoryEarlierText {
 
     /// Every line keeps Halo's own sentence beside the owner's, and the journal keeps each sentence in between. A line of
     /// an earlier summary, and one that was removed, dismissed or replaced, is in no window and still keeps its text.
+    /// A line is the owner's as soon as they ever wrote in it, because removing it takes all its wording.
     private mutating func readSummaries(_ db: Database, _ mentions: MemoryMentions) throws {
         let edits = Dictionary(
             grouping: try Row.fetchAll(
@@ -161,22 +162,25 @@ struct MemoryEarlierText {
             let heading: String = line["heading"] ?? ""
             let isShown: Bool = line["is_shown"]
             let hidden = isShown ? nil : "\(heading) \(text)"
+            let values = (edits[id] ?? []).flatMap { edit in
+                ["before_value", "after_value"].compactMap { column in
+                    (edit[column] as String?).map { (edit: edit["id"] as String, column: column, text: $0) }
+                }
+            }
+            let form: Form = text == written && values.allSatisfy { $0.text == written } ? .halo : .own
             var old = [hidden]
             if mentions.isSaid(in: hidden) {
-                add(.meeting, line, text == written ? .halo : .own) { $0.lines.append(id) }
+                add(.meeting, line, form) { $0.lines.append(id) }
             }
             if text != written {
                 old.append(written)
-                if mentions.isSaid(in: written) { add(.meeting, line, .halo) { $0.originals.append(id) } }
+                if mentions.isSaid(in: written) { add(.meeting, line, form) { $0.originals.append(id) } }
             }
-            for edit in edits[id] ?? [] {
-                for column in ["before_value", "after_value"] {
-                    guard let value = edit[column] as String?, value != text else { continue }
-                    old.append(value)
-                    guard mentions.isSaid(in: value) else { continue }
-                    add(.meeting, line, value == written ? .halo : .own) {
-                        $0.edits.append(.init(id: edit["id"], column: column, line: id))
-                    }
+            for value in values where value.text != text {
+                old.append(value.text)
+                guard mentions.isSaid(in: value.text) else { continue }
+                add(.meeting, line, form) {
+                    $0.edits.append(.init(id: value.edit, column: value.column, line: id))
                 }
             }
             if !old.contains(where: mentions.isSaid), old.contains(where: mentions.isNear) {

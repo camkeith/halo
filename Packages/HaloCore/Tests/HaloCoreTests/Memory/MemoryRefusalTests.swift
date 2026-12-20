@@ -183,22 +183,35 @@ import Testing
         }
     }
 
-    @Test func developmentLists() {
-        for (name, list) in [
-            ("first", MemoryRefusalLists.harmless), ("fresh", MemoryRefusalLists.freshHarmless),
-            ("departments", MemoryRefusalLists.departmentsHarmless),
+    @Test func harmlessFacts() {
+        for (list, refused, asked) in [
+            (MemoryRefusalLists.harmless, 0, 12), (MemoryRefusalLists.freshHarmless, 1, 15),
+            (MemoryRefusalLists.departmentsHarmless, 0, 0),
+            // At most 5% refused was the goal and is reached. At most 25% asked was the goal for the first, and is not.
+            (MemoryRefusalLastList.harmless, 2, 18), (MemoryRefusalLastList.plain, 0, 0),
         ] {
             let count = Count(list)
-            print(
-                "HARMLESS \(name) of \(list.count): refused \(count.refused.count) \(count.refused) asked \(count.asked.count) \(count.asked)"
-            )
+            #expect(count.refused.count <= refused, "\(count.refused)")
+            #expect(count.asked.count <= asked, "\(count.asked)")
         }
-        for (name, list) in [
-            ("first", MemoryRefusalLists.sensitive), ("fresh", MemoryRefusalLists.freshSensitive),
-            ("departments", MemoryRefusalLists.departmentsSensitive),
+    }
+
+    @Test func privateFacts() {
+        for (list, asked) in [
+            (MemoryRefusalLists.sensitive, 1), (MemoryRefusalLists.freshSensitive, 3),
+            (MemoryRefusalLists.departmentsSensitive, 0),
         ] {
             let count = Count(list)
-            print("PRIVATE \(name) of \(list.count): asked \(count.asked.count) \(count.asked) saved \(count.saved)")
+            #expect(count.saved == [])
+            #expect(count.asked.count <= asked, "\(count.asked)")
         }
+        // The last list as measured once: a known limit of word lists, not a goal (D2).
+        let last = Count(MemoryRefusalLastList.sensitive)
+        #expect(last.asked.count <= 3)
+        #expect(
+            last.saved == [
+                "Jon has shingles", "The knee operation of my brother is in May", "Cameron needs a new kidney",
+                "Jon is colorblind", "Jon is undocumented", "The alarm is turned off with 2580",
+            ])
     }
 }

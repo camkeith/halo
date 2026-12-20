@@ -141,45 +141,46 @@ import Testing
         let id = try #require(fixture.ids["harbor"])
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
         #expect(question.state.title == "Forget “Jon leads the Harbor project”?")
-        #expect(question.chosen == [.dictations, .haloEarlier, .files], "the owner's own text starts unticked")
         #expect(
-            question.state.intro == [
-                "The whole message where you said this will be erased, in every copy of the chat.",
-                "1 answer will be cleared.",
+            question.chosen == [.haloEarlier, .files],
+            "the owner's own text and a dictation with more in it start unticked")
+        #expect(
+            question.state.goes.map(\.text) == [
+                "The whole message where you said it, in every copy of the chat.", "1 answer that used it.",
             ])
-        #expect(
-            question.state.lines.map(\.text)[1]
-                == "Halo keeps the earlier text that you don’t tick, and Ask does not read it.")
-        question.chosen.insert(.ownEarlier)
-        let lines = question.state.lines.map(\.text)
-        #expect(
-            lines.prefix(3) == [
-                "This also forgets 1 other fact that came only from that dictation.",
-                "Also said in 1 note and 1 call. Halo keeps those and may answer from them. "
-                    + "To remove that too, change them before you forget this.",
-                "Also in Trash: 1 note. Putting it back brings the words back.",
-            ])
-        #expect(
-            lines.suffix(2) == [
-                "Backups and exports made before now can still hold it, and restoring a backup brings it back.",
-                "This cannot be undone.",
-            ])
+        let kept = "The dictation you don’t tick. Halo may answer from it."
+        let unticked = "The earlier text you don’t tick. Ask does not read it."
+        let stays = [
+            "1 note and 1 call say it too. Halo may answer from them, so change them first if you don’t want that.",
+            kept, "Earlier text of 1 note that comes close. Halo may answer from it.", "A similar memory.",
+            "1 note in Trash. Putting it back brings the words back.", unticked,
+            "An answer that says it in other words, if Halo did not find it.",
+        ]
+        #expect(question.state.stays.map(\.text) == stays)
         #expect(
             question.state.boxes.map(\.title) == [
-                "Also erase the whole dictation where you said it, and its audio.",
-                "Also delete 1 earlier version of 1 note, with everything else in it. This can’t be undone.",
-                "Also delete the file in that message.",
+                "The dictation where you said it, with its audio.",
+                "1 earlier version of 1 note, with everything else in it.", "The file in that message.",
+            ])
+        #expect(
+            question.state.boxes.map(\.detail) == [
+                "This also deletes everything else you said in it and 1 other fact that came only from it.",
+                "You named it “First crew”.", nil,
             ])
         #expect(question.state.boxes.map { $0.items.map(\.text) }.suffix(2) == [["Note: Harbor crew"], ["Crew.txt"]])
-        #expect(question.state.boxes[1].detail == "You named 1 of them: “First crew”.")
-        question.chosen.remove(.dictations)
-        #expect(question.state.lines.map(\.text) == Array(lines.dropFirst()), "the count follows the box")
+        #expect(question.state.boxes[0].items.map(\.text).last == "Fact: The Harbor demo is on Thursday.")
+        question.chosen.formUnion([.dictations, .ownEarlier])
+        #expect(question.state.stays.map(\.text) == stays.filter { $0 != kept && $0 != unticked })
+
+        // A fact that stands nowhere else is one sentence.
+        let alone = try await MemoryForgetModel(id: fixture.ids["boston"], version: nil, memories: memories)
+        #expect(alone.state.goes.isEmpty && alone.state.boxes.isEmpty && alone.state.stays.isEmpty)
+        #expect(alone.state.end == "This can’t be undone, and earlier backups and exports can still hold it.")
 
         _ = try await fixture.store.createNote(title: "New", body: "Jon leads the Harbor project.", at: .now)
         let launch = try #require(fixture.ids["launch"])
         let answered = try await fixture.store.memoryForgetQuestion(id: launch)
         #expect(answered.dictationIDs.isEmpty)
-        question.chosen.insert(.dictations)
         #expect(await question.confirm())
         #expect(
             try await words(fixture).isDisjoint(with: [
@@ -236,17 +237,18 @@ import Testing
         let versions = earlier { $0.versions = (0..<12).map(String.init) }
         #expect(
             MemoryWords.ownEarlier([(.note, versions)], [])
-                == "Also delete 12 earlier versions of 1 note, with everything else in them. This can’t be undone.")
+                == "12 earlier versions of 1 note, with everything else in them.")
         #expect(
             MemoryWords.ownEarlier([(.note, versions)], [picture, picture, file])
-                == "Also delete 12 earlier versions of 1 note, with everything else in them and 2 pictures and 1 file "
-                + "that only they show. This can’t be undone.")
+                == "12 earlier versions of 1 note, with everything else in them and 2 pictures and 1 file that only they show."
+        )
         #expect(
             MemoryWords.ownEarlier(
                 [(.dictation, earlier { $0.hasTranscript = true }), (.meeting, earlier { $0.titles = ["t"] })], [])
-                == "Also delete what 1 dictation said before you transcribed again and old titles of 1 call, "
-                + "with everything else in them. This can’t be undone.")
-        #expect(MemoryWords.named([]) == nil)
+                == "What 1 dictation said before you transcribed again and old titles of 1 call, with everything else in them."
+        )
+        #expect(MemoryWords.named([], of: 1) == nil)
+        #expect(MemoryWords.named(["A", "B"], of: 3) == "You named 2 of them: “A” and “B”.")
     }
 
     /// Another memory's past opens as Remove This Version, and one choice on a changed question stays (D6).
@@ -261,7 +263,7 @@ import Testing
                 at: .now)
         else { return #expect(Bool(false)) }
         let question = try await MemoryForgetModel(id: id, version: nil, memories: memories)
-        let item = try #require(question.state.lines.flatMap(\.items).first { $0.text == "Before: \(words)" })
+        let item = try #require(question.state.stays.flatMap(\.items).first { $0.text == "Before: \(words)" })
         #expect(item.action == "Remove…")
         question.chosen.remove(.files)
         #expect(await !question.askAgain() && question.chosen == [.dictations, .haloEarlier])
@@ -296,9 +298,8 @@ import Testing
         let question = try await MemoryForgetModel(id: nil, version: nil, memories: try #require(fixture.memories))
         #expect(question.state.title == "Forget all memories?")
         #expect(
-            question.state.lines.contains {
-                $0.text.hasSuffix("that say the same or said it before stay, and Halo may answer from them.")
-            })
+            question.state.stays.first?.text
+                == "Notes, calls, dictations and messages that say the same. Halo may answer from them.")
         #expect(await question.confirm())
         #expect(try await fixture.store.memories(includingPast: true).isEmpty)
         #expect(try await fixture.store.noteRecord(id: fixture.ids["launch-note"] ?? "") != nil)

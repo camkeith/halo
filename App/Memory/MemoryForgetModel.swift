@@ -102,43 +102,45 @@ final class MemoryForgetModel {
     }
 
     var state: MemoryForgetState {
-        let count = question.dictationIDs.count
-        let erases = chosen.contains(.dictations) && count > 0
-        let current = question.alsoIn.filter { !$0.isEarlier }
-        let own = question.alsoIn.filter { $0.earlier?.form == .own }
-        let halo = question.alsoIn.filter { $0.earlier?.form == .halo }
         let isAll = question.memoryID == nil
         let one = question.version != nil
+        let it = isAll ? "them" : "it"
+        return MemoryForgetState(
+            title: isAll ? "Forget all memories?" : one ? "Remove “\(words)”?" : "Forget “\(words)”?",
+            goes: goes(isAll), boxes: boxes(isAll), stays: stays(isAll),
+            end: "This can’t be undone, and earlier backups and exports can still hold \(it).",
+            confirm: one ? "Remove" : "Forget", problem: problem)
+    }
 
+    private func goes(_ isAll: Bool) -> [MemoryForgetState.Line] {
         let answers = question.answers(chosen)
-        var intro: [String] = []
-        let stillSaying = current.filter { now in own.contains { $0.kind == now.kind && $0.id == now.id } }
-        if !stillSaying.isEmpty {
-            intro.append(
-                "\(MemoryWords.count(stillSaying.map(\.kind))) still \(stillSaying.count == 1 ? "says" : "say") it now. "
-                    + "Deleting earlier text does not remove it from there.")
-        }
+        var lines: [MemoryForgetState.Line] = []
         if question.erasesMessages {
-            intro.append(
-                isAll
-                    ? "The whole messages where you said these will be erased, in every copy of their chats."
-                    : "The whole message where you said this will be erased, in every copy of the chat.")
-        }
-        if answers > 0 { intro.append("\(MemoryWords.answers(answers)) will be cleared.") }
-
-        var boxes: [MemoryForgetState.Box] = []
-        if count > 0 {
-            let saving = question.savingDictationIDs.count
-            boxes.append(
+            lines.append(
                 .init(
-                    .dictations,
-                    title: count == 1
-                        ? "Also erase the whole dictation where you said \(isAll ? "one of them" : "it"), and its audio."
-                        : "Also erase the \(count.formatted()) whole dictations where you said \(isAll ? "them" : "it"), and their audio.",
-                    items: question.dictationIDs.map { .init(id: key(.dictation, $0), text: title(.dictation, $0)) },
-                    blocked: saving == 0 ? nil : Self.saving(saving)))
+                    isAll
+                        ? "The whole messages where you said these, in every copy of their chats."
+                        : "The whole message where you said it, in every copy of the chat."))
         }
+        if answers > 0 {
+            lines.append(.init("\(MemoryWords.answers(answers)) that used \(isAll ? "them" : "it")."))
+        }
+        return lines
+    }
+
+    private func boxes(_ isAll: Bool) -> [MemoryForgetState.Box] {
+        let own = question.alsoIn.filter { $0.earlier?.form == .own }
+        let halo = question.alsoIn.filter { $0.earlier?.form == .halo }
+        var boxes: [MemoryForgetState.Box] = []
+        if !question.dictationIDs.isEmpty { boxes.append(dictations(isAll)) }
         if !own.isEmpty {
+            let stillSaying = question.alsoIn.filter { now in
+                !now.isEarlier && own.contains { $0.kind == now.kind && $0.id == now.id }
+            }
+            let now =
+                stillSaying.isEmpty
+                ? nil
+                : "\(MemoryWords.count(stillSaying.map(\.kind))) still \(stillSaying.count == 1 ? "says" : "say") it now."
             boxes.append(
                 .init(
                     .ownEarlier,
@@ -148,14 +150,18 @@ final class MemoryForgetModel {
                         + question.attachments.map {
                             .init(id: $0.id, text: "\($0.isPicture ? "Picture" : "File"): \($0.name)")
                         },
-                    detail: MemoryWords.named(own.flatMap { $0.earlier?.names ?? [] })))
+                    detail: Self.sentences([
+                        MemoryWords.named(
+                            own.flatMap { $0.earlier?.names ?? [] },
+                            of: own.reduce(0) { $0 + ($1.earlier?.versions.count ?? 0) }), now,
+                    ])))
         }
         if !halo.isEmpty {
             let count = halo.reduce(0) { $0 + ($1.earlier?.lineCount ?? 0) }
             boxes.append(
                 .init(
                     .haloEarlier,
-                    title: "Also remove \(count == 1 ? "1 earlier line" : "\(count.formatted()) earlier lines") "
+                    title: "\(count == 1 ? "1 old line" : "\(count.formatted()) old lines") "
                         + "that Halo wrote in the \(halo.count == 1 ? "summary" : "summaries") "
                         + "of \(MemoryWords.count(halo.map(\.kind))).",
                     items: halo.map(item)))
@@ -165,100 +171,108 @@ final class MemoryForgetModel {
             boxes.append(
                 .init(
                     .files,
-                    title: "Also delete the \(files == 1 ? "file" : "\(files.formatted()) files") in "
+                    title: "The \(files == 1 ? "file" : "\(files.formatted()) files") in "
                         + "\(isAll ? "those messages" : "that message").",
                     items: question.files.map { .init(id: $0.id, text: $0.name) }))
         }
+        return boxes
+    }
 
-        var lines: [MemoryForgetState.Line] = []
-        if erases {
-            let others = question.withDictations.memories
-            let learned = question.withDictations.learnedWords
-            var parts: [String] = []
-            // A memory has one row for each of its versions.
-            var seen: Set<String> = []
-            let facts = others.filter { seen.insert($0.memoryID).inserted }
-            let source = count == 1 ? "that dictation" : "those dictations"
-            if !facts.isEmpty {
-                parts.append(
-                    "\(facts.count.formatted()) other \(facts.count == 1 ? "fact" : "facts") that came only from \(source)"
-                )
-            }
-            if !learned.isEmpty {
-                parts.append(
-                    "\(learned.count.formatted()) \(learned.count == 1 ? "word" : "words") "
-                        + (facts.isEmpty ? "that \(source) taught Halo" : "\(count == 1 ? "it" : "they") taught Halo"))
-            }
-            if !parts.isEmpty {
-                lines.append(
-                    .init(
-                        "This also forgets \(parts.joined(separator: ", and ")).",
-                        items: facts.map { .init(id: $0.id, text: $0.words) }
-                            + learned.enumerated().map { .init(id: "learned-\($0.offset)", text: $0.element) }))
-            }
+    /// What goes with the dictations is said here, because it stays when they do.
+    private func dictations(_ isAll: Bool) -> MemoryForgetState.Box {
+        let count = question.dictationIDs.count
+        let (it, they) = count == 1 ? ("it", "it") : ("them", "they")
+        let learned = question.withDictations.learnedWords
+        // A memory has one row for each of its versions.
+        var seen: Set<String> = []
+        let facts = question.withDictations.memories.filter { seen.insert($0.memoryID).inserted }
+        var parts: [String] = []
+        if !question.dictationsAreOnlyRequests { parts.append("everything else you said in \(it)") }
+        if !facts.isEmpty {
+            parts.append(
+                "\(facts.count.formatted()) other \(facts.count == 1 ? "fact" : "facts") that came only from \(it)")
         }
+        if !learned.isEmpty {
+            parts.append("\(learned.count.formatted()) \(learned.count == 1 ? "word" : "words") \(they) taught Halo")
+        }
+        let saving = question.savingDictationIDs.count
+        return .init(
+            .dictations,
+            title: count == 1
+                ? "The dictation where you said \(isAll ? "one of them" : "it"), with its audio."
+                : "The \(count.formatted()) dictations where you said \(isAll ? "them" : "it"), with their audio.",
+            items: question.dictationIDs.map { .init(id: key(.dictation, $0), text: title(.dictation, $0)) }
+                + facts.map { .init(id: $0.id, text: "Fact: \($0.words)") }
+                + learned.enumerated().map { .init(id: "learned-\($0.offset)", text: "Word: \($0.element)") },
+            detail: parts.isEmpty ? nil : "This also deletes \(parts.formatted(.list(type: .and))).",
+            blocked: saving == 0 ? nil : Self.saving(saving))
+    }
+
+    /// What Halo may still answer from comes first.
+    private func stays(_ isAll: Bool) -> [MemoryForgetState.Line] {
+        func places(_ isShown: (MemoryForgetQuestion.Place) -> Bool) -> [MemoryForgetQuestion.Place] {
+            question.alsoIn.filter(isShown)
+        }
+        var lines: [MemoryForgetState.Line] = []
         if isAll {
             lines.append(
+                .init("Notes, calls, dictations and messages that say the same. Halo may answer from them."))
+        }
+        let kept = places { !$0.isEarlier && !$0.isInTrash }
+        if !kept.isEmpty {
+            let (says, them) = kept.count == 1 ? ("says", "it") : ("say", "them")
+            lines.append(
                 .init(
-                    "Other notes, calls, dictations and messages that say the same or said it before stay, and Halo may answer from them."
-                ))
+                    "\(MemoryWords.count(kept.map(\.kind))) \(says) it too. Halo may answer from \(them), "
+                        + "so change \(them) first if you don’t want that.", items: kept.map(item)))
         }
-        if !own.isEmpty && !chosen.contains(.ownEarlier) || !halo.isEmpty && !chosen.contains(.haloEarlier) {
-            lines.append(.init("Halo keeps the earlier text that you don’t tick, and Ask does not read it."))
+        if !question.dictationIDs.isEmpty, !chosen.contains(.dictations) {
+            lines.append(
+                .init(
+                    question.dictationIDs.count == 1
+                        ? "The dictation you don’t tick. Halo may answer from it."
+                        : "The dictations you don’t tick. Halo may answer from them."))
         }
-        let near = question.alsoIn.filter { $0.earlier?.form == .near }
+        let near = places { $0.earlier?.form == .near }
         if !near.isEmpty {
             lines.append(
                 .init(
-                    "Earlier text of \(MemoryWords.count(near.map(\.kind))) comes close to it. "
-                        + "Halo keeps that text and may answer from it.",
+                    "Earlier text of \(MemoryWords.count(near.map(\.kind))) that comes close. Halo may answer from it.",
                     items: near.map(item)))
-        }
-        let kept = current.filter { !$0.isInTrash }
-        if !kept.isEmpty {
-            lines.append(
-                .init(
-                    "Also said in \(MemoryWords.count(kept.map(\.kind))). "
-                        + "Halo keeps \(kept.count == 1 ? "it" : "those") and may answer from \(kept.count == 1 ? "it" : "them"). "
-                        + "To remove that too, change \(kept.count == 1 ? "it" : "them") before you forget this.",
-                    items: kept.map(item)))
-        }
-        let trashed = current.filter(\.isInTrash)
-        if !trashed.isEmpty {
-            lines.append(
-                .init(
-                    "Also in Trash: \(MemoryWords.count(trashed.map(\.kind))). "
-                        + "Putting \(trashed.count == 1 ? "it" : "them") back brings the words back.",
-                    items: trashed.map(item)))
         }
         if !question.similar.isEmpty {
             let count = question.similar.count
             lines.append(
                 .init(
-                    "Halo also remembers \(count == 1 ? "a similar sentence" : "\(count.formatted()) similar sentences"). "
-                        + "\(count == 1 ? "It stays" : "They stay") until you forget \(count == 1 ? "it" : "them") too.",
+                    count == 1 ? "A similar memory." : "\(count.formatted()) similar memories.",
                     items: question.similar.map {
                         $0.isOpen
                             ? .init(id: $0.id, text: $0.words, action: "Forget…")
                             : .init(id: $0.id, text: "Before: \($0.words)", action: "Remove…")
                     }))
         }
-        lines.append(
-            .init(
-                isAll
-                    ? "Halo finds answers that used these memories or repeat their words. "
-                        + "It can miss one that says it in other words."
-                    : "Halo finds answers that used this memory or repeat its words. "
-                        + "It can miss one that says it in other words."))
-        lines.append(
-            .init(
-                "Backups and exports made before now can still hold \(isAll ? "them" : "it"), "
-                    + "and restoring a backup brings \(isAll ? "them" : "it") back."
-            ))
-        lines.append(.init("This cannot be undone."))
-        return MemoryForgetState(
-            title: isAll ? "Forget all memories?" : one ? "Remove “\(words)”?" : "Forget “\(words)”?",
-            intro: intro, boxes: boxes, lines: lines, confirm: one ? "Remove" : "Forget", problem: problem)
+        let trashed = places { !$0.isEarlier && $0.isInTrash }
+        if !trashed.isEmpty {
+            lines.append(
+                .init(
+                    "\(MemoryWords.count(trashed.map(\.kind))) in Trash. Putting \(trashed.count == 1 ? "it" : "them") back "
+                        + "brings the words back.", items: trashed.map(item)))
+        }
+        let unticked = places {
+            $0.earlier?.form == .own && !chosen.contains(.ownEarlier)
+                || $0.earlier?.form == .halo && !chosen.contains(.haloEarlier)
+        }
+        if !unticked.isEmpty { lines.append(.init("The earlier text you don’t tick. Ask does not read it.")) }
+        if question.answers(chosen) > 0 {
+            lines.append(
+                .init("An answer that says \(isAll ? "them" : "it") in other words, if Halo did not find it."))
+        }
+        return lines
+    }
+
+    private static func sentences(_ parts: [String?]) -> String? {
+        let said = parts.compactMap(\.self)
+        return said.isEmpty ? nil : said.joined(separator: " ")
     }
 
     static func saving(_ count: Int) -> String {

@@ -119,6 +119,6 @@ struct AskMemoryBox: View {
 
     var body: some View {
         Toggle(box.title, isOn: Binding(get: { box.isOn }, set: { tick($0) }))
-            .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink.color)
+            .toggleStyle(.haloCheckbox).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink.color)
     }
 }

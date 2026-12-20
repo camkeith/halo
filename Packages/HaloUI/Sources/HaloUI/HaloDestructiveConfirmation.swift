@@ -76,7 +76,7 @@ public struct HaloDestructiveConfirmation: View {
                     Text(verbatim: line.text)
                         .haloTextStyle(HaloTokens.Typography.body)
                         .fixedSize(horizontal: false, vertical: true)
-                    Toggle(line.box, isOn: $takesExtra).toggleStyle(.checkbox)
+                    Toggle(line.box, isOn: $takesExtra).toggleStyle(.haloCheckbox)
                     if keepFailed {
                         Text("Nothing was deleted. Halo could not keep them. Try again.")
                             .haloTextStyle(HaloTokens.Typography.body)
