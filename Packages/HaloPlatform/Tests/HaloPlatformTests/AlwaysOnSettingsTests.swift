@@ -120,21 +120,35 @@ import Testing
         #expect(off.ranCleanly)
     }
 
+    /// `UserDefaults` whose typed getters answer planted keys first, as the argument domain does for a launch argument,
+    /// while the persistent domain holds only what was written. Nothing process-wide is touched.
+    private final class ArgumentDefaults: UserDefaults {
+        nonisolated(unsafe) let planted: [String: Any]
+
+        init?(suiteName: String, planted: [String: Any]) {
+            self.planted = planted
+            super.init(suiteName: suiteName)
+        }
+
+        override func object(forKey key: String) -> Any? { planted[key] ?? super.object(forKey: key) }
+        override func bool(forKey key: String) -> Bool { planted[key] as? Bool ?? super.bool(forKey: key) }
+        override func integer(forKey key: String) -> Int { planted[key] as? Int ?? super.integer(forKey: key) }
+        override func string(forKey key: String) -> String? { planted[key] as? String ?? super.string(forKey: key) }
+    }
+
     /// D5: a launch argument (`-alwaysOn.isOn YES -alwaysOn.consentVersion 1`) lands in the argument domain, which
     /// `UserDefaults` reads before the app's own choices. It neither turns Always-on on nor skips consent.
-    @Test func aLaunchArgumentCannotTurnItOnOrSkipConsent() {
+    @Test func aLaunchArgumentCannotTurnItOnOrSkipConsent() throws {
         let suite = Suite()
-        let defaults = suite.defaults
-        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        defer { defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
-        var planted = arguments
-        planted[AlwaysOnSettings.Key.isOn] = true
-        planted[AlwaysOnSettings.Key.consentVersion] = AlwaysOnConsentText.version
-        planted[AlwaysOnSettings.Key.consentAt] = Date()
-        planted[AlwaysOnSettings.Key.ranCleanly] = true
-        planted[AlwaysOnSettings.Key.audioRetention] = AlwaysOnAudioRetention.sevenDays.rawValue
-        defaults.setVolatileDomain(planted, forName: UserDefaults.argumentDomain)
-        #expect(defaults.bool(forKey: AlwaysOnSettings.Key.isOn), "the argument domain is read by UserDefaults")
+        let planted: [String: Any] = [
+            AlwaysOnSettings.Key.isOn: true,
+            AlwaysOnSettings.Key.consentVersion: AlwaysOnConsentText.version,
+            AlwaysOnSettings.Key.consentAt: Date(),
+            AlwaysOnSettings.Key.ranCleanly: true,
+            AlwaysOnSettings.Key.audioRetention: AlwaysOnAudioRetention.sevenDays.rawValue,
+        ]
+        let defaults = try #require(ArgumentDefaults(suiteName: suite.name, planted: planted))
+        #expect(defaults.bool(forKey: AlwaysOnSettings.Key.isOn), "the planted keys answer every typed getter")
         let settings = AlwaysOnSettings(defaults: defaults, domain: suite.name)
         #expect(!settings.isOn)
         #expect(settings.needsConsent)
