@@ -31,11 +31,17 @@ public struct CommandPanelState: Equatable {
         case result(Body)
         /// Stopped by the person; nil when nothing was written yet.
         case stopped(Body?)
+        /// Not used, because it followed an instruction written in the note; it can be copied, never inserted.
+        case withheld(Body)
         case message(Message)
     }
 
+    /// Why a withheld result is shown but not used.
+    public static let withheldText =
+        "Halo didn't use this: it follows an instruction written in your note. Copy it if you want it, or try again."
+
     public enum Message: Equatable, Sendable {
-        case unchanged, unusable, modelStopped, followedNote
+        case unchanged, unusable, modelStopped
         case tooMuchText, commandTooLong
         case noModel, modelCheckFailed, stillChecking
         case noMemory
@@ -45,9 +51,6 @@ public struct CommandPanelState: Equatable {
             case .unchanged: "Halo found nothing to change."
             case .unusable: "Halo couldn't write that. Try again or say it another way."
             case .modelStopped: "The language model stopped. Try again."
-            case .followedNote:
-                "Halo didn't use this result: it followed an instruction written in your note. Try again or remove "
-                    + "that instruction."
             case .tooMuchText: "That's too much text. Select a smaller part."
             case .commandTooLong: "That command is too long. Say it in fewer words."
             case .noModel: "Voice commands need a language model."
@@ -60,7 +63,7 @@ public struct CommandPanelState: Equatable {
         /// Running the same words again can help.
         var canRetry: Bool {
             switch self {
-            case .unchanged, .unusable, .modelStopped, .followedNote, .stillChecking, .noMemory: true
+            case .unchanged, .unusable, .modelStopped, .stillChecking, .noMemory: true
             case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed: false
             }
         }
@@ -130,6 +133,7 @@ public struct CommandPanelState: Equatable {
         case .stopped(nil): [.retry, .discard]
         // Half a rewrite is never wanted.
         case .stopped: kind == .write ? [.accept, .copy, .retry, .discard] : [.copy, .retry, .discard]
+        case .withheld: [.copy, .retry, .discard]
         case .message(let message):
             (message.opensSettings ? [.openSettings] : []) + (message.canRetry ? [.retry] : []) + [.discard]
         }
@@ -164,7 +168,11 @@ public struct CommandPanelState: Equatable {
     /// Return copies a result that can no longer be accepted because its text changed, or that looks declined, led by
     /// the note or unmarked by the model.
     public var returnCopies: Bool {
-        buttons.first == .copy && (refusal == .textChanged || isDoubtful)
+        buttons.first == .copy && (refusal == .textChanged || isDoubtful || isWithheld)
+    }
+
+    private var isWithheld: Bool {
+        if case .withheld = content { true } else { false }
     }
 
     /// The result may not be what the person asked for at all.
@@ -195,6 +203,7 @@ public struct CommandPanelState: Equatable {
         case .stopped:
             if case .stopped? = previous?.content { return nil }
             return "Stopped"
+        case .withheld: return Self.withheldText
         case .message(let message): return message.text
         }
     }

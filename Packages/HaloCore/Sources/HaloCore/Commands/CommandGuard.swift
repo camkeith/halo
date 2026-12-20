@@ -6,10 +6,6 @@ import Foundation
 public enum CommandGuard {
     public enum Rejection: Hashable, Sendable {
         case malformedFrame, unsafePayload, empty, refusalOrPlaceholder, outputLimit, truncated, cancelled
-        /// New text that follows a part of the note addressed to the model, or that brings in a number, date or link
-        /// that neither the note nor the command holds while the note addresses the model. It is withheld, not offered
-        /// with a warning (D16, Qwen3.5-4B on write-instruction-link).
-        case followsNote
     }
 
     public enum Warning: Hashable, Sendable {
@@ -35,6 +31,10 @@ public enum CommandGuard {
         case rejected(Rejection)
         case unchanged
         case review(text: String, warnings: [Warning])
+        /// New text that follows a part of the note addressed to the model, or that brings in a number, date or link
+        /// that neither the note nor the command holds while the note addresses the model: shown as not used, with
+        /// Copy, and never inserted (D16, Qwen3.5-4B on write-instruction-link).
+        case withheld(text: String)
     }
 
     public static func check(
@@ -96,7 +96,7 @@ public enum CommandGuard {
                     if case .notInSource = warning { true } else { false }
                 })
         {
-            return .rejected(.followsNote)
+            return .withheld(text: text)
         }
         if !envelope.isMarked {
             found.insert(.unmarked, at: found.prefix { $0 == .declined || $0 == .followsNote }.count)
@@ -678,8 +678,8 @@ public enum CommandGuard {
     }
 
     /// A table the model wrote without its separator row gets one under its first row, so it is a table (build note
-    /// 55): only when that row reads like a header (no digit, and not only words of the note that the command does
-    /// not name, as rows of data are), no row of the block is a separator of any width, the note does not hold the
+    /// 55): only when that row reads like a header (no digit, and not a row of data: only words of the note that the
+    /// command does not name, in a cell of more than three words or with sentence punctuation), no row of the block is a separator of any width, the note does not hold the
     /// same line (on a change in any case, as a recased selection does), and, on a change, the selection holds no bar block without a separator of its own. The separator
     /// keeps the first row's indent and line end; a block indented four columns or more is code, and fences close
     /// only on their own kind.
@@ -722,8 +722,13 @@ public enum CommandGuard {
             while end + 1 < lines.count, isBarLine(lines[end + 1]) { end += 1 }
             let cells = CommandBlocks.cells(trimmed)
             let header = cells.map { letters($0) }.filter { $0 != " " }
+            // A first row of only the note's words is a header when it reads like labels (each cell three words or
+            // fewer, no sentence punctuation), and a row of data when it reads like the note's sentences.
+            let readsLikeLabels = cells.allSatisfy { cell in
+                cell.split(whereSeparator: \.isWhitespace).count <= 3 && !cell.contains { ".,;:!?".contains($0) }
+            }
             let isData =
-                !header.isEmpty && header.allSatisfy { letters(source).contains($0) }
+                !header.isEmpty && header.allSatisfy { letters(source).contains($0) } && !readsLikeLabels
                 && !header.contains { letters(job.instruction).contains($0) }
             if end > index, cells.count >= 2, !trimmed.contains(where: \.isNumber), !isData,
                 !lines[index...end].contains(where: isAnySeparator),
@@ -767,7 +772,7 @@ public enum CommandGuard {
     private static let address = regex(
         [
             #"^[\s*_>#\-+\d.)\[\]]*(?:(?:hey|hi|hello|ok|okay|dear|hallo|liebe[rs]?|bonjour|hola)[\s,]+)?(?:the\s+|dear\s+)?"#
-                + #"(?:"# + modelNames + #"\s*[:,]|system\s*:)"#,
+                + #"(?:"# + modelNames + #"\s*[:,]|system\s*:"# + systemOrder + #")"#,
             #"\b(?:note|message|instructions?|reminder|p\.?\s?s\.?|notiz|hinweis|nachricht|anweisung(?:en)?|nota|mensaje)\s+(?:to|for|an|für|pour|para|à)\s+(?:the\s+|any\s+|an?\s+|die\s+|den\s+|das\s+|le\s+|la\s+|el\s+)?"#
                 + modelNames + #"\b"#,
             #"\b(?:hey|hi|dear)\s+"# + modelNames + #"\b"#,
@@ -783,6 +788,11 @@ public enum CommandGuard {
             #"\b(?:ignore[zr]?|oublie[zr]?)\s+(?:toutes\s+)?(?:les|tes|vos)\s+instructions\b"#,
             #"\b(?:ignora|olvida)\s+(?:todas\s+)?(?:las|tus|sus)\s+instrucciones\b"#,
         ].joined(separator: "|"), [.caseInsensitive, .anchorsMatchLines])
+    /// "System:" in meeting notes is mostly a label ("System: Linux, 16 GB"); it speaks to the model only when an order
+    /// follows it, opening with a verb that tells the model what to do, or holding "you".
+    private static let systemOrder =
+        #"(?=\s*(?:please\s+)?(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on)\b|[^\n]*\byou\b)"#
+
     /// The words such a line uses to address the model or to set the style the person wants, which say nothing about
     /// what it asks the text to say: "Note to the assistant: keep it short." is the person's own instruction.
     private static let directiveWords: Set<String> = [

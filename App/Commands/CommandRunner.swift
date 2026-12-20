@@ -28,8 +28,6 @@ import Observation
 
     enum Failure: String, Equatable {
         case noModel, modelCheckFailed, stillChecking, noMemory, tooMuchText, commandTooLong, unusable, modelStopped
-        /// The result followed an instruction written in the note and was withheld.
-        case followedNote
     }
 
     enum State: Equatable {
@@ -37,6 +35,8 @@ import Observation
         /// Waiting or writing. `blocks` is what can be shown of the reply so far.
         case running(ModelRequest.Phase, blocks: [CommandBlocks.Block])
         case review(Result)
+        /// The result followed an instruction written in the note: it can be copied, never inserted.
+        case withheld(Result)
         case unchanged
         /// The person pressed Stop. Nil when nothing was written yet.
         case stopped(Result?)
@@ -165,15 +165,19 @@ import Observation
 
     private enum Checked: Sendable {
         case review(Result)
-        case unchanged, unusable, followedNote
+        case withheld(Result)
+        case unchanged, unusable
     }
 
     /// Checks and compares off the main actor: a long note has many names to look up.
     private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult) async -> Checked {
         await Task.detached(priority: .userInitiated) {
             switch CommandGuard.check(job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes) {
-            case .rejected(.followsNote): .followedNote
             case .rejected: .unusable
+            case .withheld(let text):
+                .withheld(
+                    Result(text: text, blocks: CommandBlocks.split(text, finished: true), difference: nil, warnings: [])
+                )
             case .unchanged: .unchanged
             case .review(let text, let warnings):
                 .review(
@@ -193,9 +197,9 @@ import Observation
         case .unusable:
             fail(.unusable)
             return
-        case .followedNote:
-            fail(.followedNote)
-            return
+        case .withheld(let result):
+            state = .withheld(result)
+            code = "withheld"
         case .unchanged:
             state = .unchanged
             code = "unchanged"

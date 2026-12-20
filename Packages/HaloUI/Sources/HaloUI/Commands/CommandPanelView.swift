@@ -144,6 +144,11 @@ public struct CommandPanelView: View {
         case .result(let body): content(body)
         case .stopped(let body):
             if let body { content(body) } else { message("Stopped before anything was written.") }
+        case .withheld(let body):
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                message(CommandPanelState.withheldText)
+                content(body)
+            }
         case .message(let text): message(text.text)
         }
     }
