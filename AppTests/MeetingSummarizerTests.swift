@@ -281,6 +281,8 @@ import Testing
             break
         }
         rig.summarizer.cancel(id)
+        #expect(await eventually { rig.service.cancels.count == 1 })
+        rig.service.endUnheard()
         await rig.summarizer.settle()
         #expect(rig.summarizer.activities.isEmpty && rig.summarizer.failures.isEmpty)
         #expect(try await rig.temporary.store.meetingSummary(meetingID: id) == nil)

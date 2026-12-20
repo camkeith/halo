@@ -220,6 +220,8 @@ import Testing
         #expect(await eventually { blocks(runner) == [.text("One")] })
         runner.stop()
         #expect(await eventually { service.cancels.count == 1 })
+        // Without the cancel the steps would never end: end them, so the test fails instead of hanging.
+        service.endUnheard()
         await runner.settle()
         runner.run(table)
         #expect(await eventually { blocks(runner) == [.text("Two")] })
@@ -228,6 +230,8 @@ import Testing
         runner.run(table)
         #expect(await eventually { blocks(runner) == [.text("Three")] })
         runner.run(table)
+        #expect(await eventually { service.cancels.count == 3 })
+        service.endUnheard()
         await runner.settle()
         #expect(runner.acceptableText == "Four")
         #expect(service.cancels == service.requests.prefix(3).map(\.id))
