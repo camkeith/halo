@@ -136,6 +136,18 @@ final class FakeRunner: StepRunner {
     }
 }
 
+/// How many fake models anything still refers to, and the most at one time.
+final class ModelsInMemory: Sendable {
+    private let state = Mutex((now: 0, most: 0))
+    var most: Int { state.withLock { $0.most } }
+    func change(by count: Int) {
+        state.withLock {
+            $0.now += count
+            $0.most = max($0.most, $0.now)
+        }
+    }
+}
+
 final class FakeResidentModel: ResidentModel {
     let spec: ModelSpec
     let bytes: Int64
@@ -145,11 +157,14 @@ final class FakeResidentModel: ResidentModel {
     let log: StepLog
     let reply: [Int]
     let toolCallFormat: ToolCallFormat?
+    let inMemory: ModelsInMemory
 
     init(
         spec: ModelSpec, tokenizer: any ChatTemplateTokenizer, log: StepLog, reply: [Int],
-        toolCallFormat: ToolCallFormat?
+        toolCallFormat: ToolCallFormat?, inMemory: ModelsInMemory
     ) {
+        self.inMemory = inMemory
+        inMemory.change(by: 1)
         self.spec = spec
         self.tokenizer = tokenizer
         self.log = log
@@ -157,6 +172,8 @@ final class FakeResidentModel: ResidentModel {
         self.toolCallFormat = toolCallFormat
         bytes = spec.files.reduce(0) { $0 + $1.size }
     }
+
+    deinit { inMemory.change(by: -1) }
 
     func makeRunner(temperature: Double) -> any StepRunner { FakeRunner(log: log, reply: reply) }
 
@@ -172,6 +189,9 @@ final class FakeLoader: ModelLoading {
     let toolCallFormat = Mutex<ToolCallFormat?>(nil)
     let failing = Mutex<Set<String>>([])
     let loads = Mutex<[String]>([])
+    let inMemory = ModelsInMemory()
+    /// Called when a load starts, with the model's id.
+    let willLoad = Mutex<@Sendable (String) async -> Void>({ _ in })
     let architectureChecks = Recorder<String>()
     let embedSteps = Recorder<[Int]>()
     let willEmbedStep = Mutex<@Sendable () -> Void>({})
@@ -197,9 +217,10 @@ final class FakeLoader: ModelLoading {
     ) async throws -> any ResidentModel {
         if failing.withLock({ $0.contains(spec.id) }) { throw LLMServiceError.loadFailed(spec.id) }
         loads.withLock { $0.append(spec.id) }
+        await willLoad.withLock { $0 }(spec.id)
         return FakeResidentModel(
             spec: spec, tokenizer: tokenizer, log: log, reply: reply.withLock { $0 },
-            toolCallFormat: toolCallFormat.withLock { $0 })
+            toolCallFormat: toolCallFormat.withLock { $0 }, inMemory: inMemory)
     }
 
     func loadEmbedder(

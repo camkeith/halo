@@ -47,7 +47,9 @@ import Testing
         }
         pieces += streamed.finish()
         #expect(pieces == visible)
-        #expect(streamed.calls == whole.calls && streamed.malformed == whole.malformed)
+        // The library gives each call it reads a random id.
+        #expect(streamed.calls.map(\.function) == whole.calls.map(\.function))
+        #expect(streamed.malformed == whole.malformed)
         return (visible, whole.calls.map { LLMToolCall($0) }, whole.malformed)
     }
 

@@ -34,6 +34,9 @@ actor AskRunner: AskQuitWork {
         let contextTokens: Int
         let waitUntilReady: (@Sendable () async throws -> Bool)?
 
+        /// The model's check took longer than a question waits, for no known lack of memory.
+        struct StillChecking: Error, Equatable {}
+
         init(id: ModelSpec.ID, contextTokens: Int, waitUntilReady: (@Sendable () async throws -> Bool)? = nil) {
             self.id = id
             self.contextTokens = contextTokens
@@ -1089,10 +1092,16 @@ actor AskRunner: AskQuitWork {
             case .notEnoughMemory(let neededBytes, let freeBytes):
                 failure = .notEnoughMemory
                 modelID = run.model?.id
-                memoryRefusal = AskMemoryRefusal(neededBytes: neededBytes, freeBytes: freeBytes)
+                // Numbers only when they explain the refusal; a wait under memory pressure ends without any.
+                if neededBytes > freeBytes {
+                    memoryRefusal = AskMemoryRefusal(neededBytes: neededBytes, freeBytes: freeBytes)
+                }
             case .cancelled: failure = .serviceQuit
             default: failure = .other
             }
+        } catch is Model.StillChecking {
+            failure = .modelCheckRunning
+            modelID = run.model?.id
         } catch is ServiceClientError {
             // Peer signing refused the connection, or the reply could not be read: the model service, not the library.
             failure = .serviceQuit

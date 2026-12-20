@@ -190,6 +190,10 @@ public struct MeetingSummaryViewState: Equatable, Sendable {
         public var topics: [Topic]
         public var hallmark: String
 
+        public var isEmpty: Bool {
+            overview.isEmpty && decisions.isEmpty && actions.isEmpty && suggestions.isEmpty && topics.isEmpty
+        }
+
         public init(
             overview: [MeetingSummaryLineState], decisions: [MeetingSummaryLineState], actions: [MeetingActionState],
             suggestions: [MeetingActionState] = [], topics: [Topic], hallmark: String
@@ -228,8 +232,8 @@ public struct MeetingSummaryViewState: Equatable, Sendable {
     }
 
     public static let citationUnavailable = "The transcript changed here, so Halo can't show the words behind this."
-    public static let noDecisions = "Halo found no decisions."
-    public static let noActions = "No action items."
+    /// The person removed or dismissed every line.
+    public static let nothing = "There is nothing in this summary."
     public static let suggestionsCaution =
         "Halo can miss or misread tasks. Check the words, then add the ones you want to keep."
 

@@ -81,6 +81,16 @@
       "match": [
         "plumber"
       ]
+    },
+    {
+      "id": "A6",
+      "owner": "Cameron",
+      "match": [
+        "sign the quote",
+        "signs the quote",
+        "sign the updated quote",
+        "signs the updated quote"
+      ]
     }
   ],
   "decoys": [

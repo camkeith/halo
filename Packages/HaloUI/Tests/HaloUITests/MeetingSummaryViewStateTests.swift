@@ -36,4 +36,17 @@ import Testing
         let held = MeetingSummaryAnchor(id: "1", segmentIDs: ["s"], startMilliseconds: 724_000, quote: "Me: Yes.")
         #expect(held.isAvailable && held.help == "Me: Yes." && held.accessibilityLabel.contains("12:04"))
     }
+
+    /// Only a summary without any line says that nothing is in it. A missing section is just left out.
+    @Test func onlyASummaryWithoutLinesIsEmpty() {
+        let line = MeetingSummaryLineState(id: "1", text: "Ship on Thursday", anchors: [])
+        func content(
+            overview: [MeetingSummaryLineState] = [], suggestions: [MeetingActionState] = []
+        ) -> MeetingSummaryViewState.Content {
+            .init(overview: overview, decisions: [], actions: [], suggestions: suggestions, topics: [], hallmark: "")
+        }
+        #expect(content().isEmpty)
+        #expect(!content(overview: [line]).isEmpty)
+        #expect(!content(suggestions: [.init(line: line)]).isEmpty)
+    }
 }

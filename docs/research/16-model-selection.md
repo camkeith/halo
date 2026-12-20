@@ -29,11 +29,12 @@ The owner asked for the best model each Mac can hold, by Artificial Analysis. A 
 | Mac | Pick | Earlier pick |
 |---|---|---|
 | 8 GB and 16 GB | Qwen3.5-4B, 4-bit | the same |
-| 24 GB | Qwen3.5-9B, 4-bit | the same |
-| 32 GB | Qwen4-35B-A3B, 3-bit experts (`Thuul/Qwen4-35B-A3B-mlx-3bit-dwq`) | Qwen3.5-9B, 4-bit |
+| 24 GB and 32 GB | Qwen3.5-9B, 4-bit | the same |
 | 48 GB and up | Qwen4-35B-A3B, 4-bit (`mlx-community/Qwen4-35B-A3B-4bit-text`) | Qwen3.6-35B-A3B, 4-bit |
 
-**Where the 48 GB pick is weaker.** Qwen4 4-bit passes 29 of 30 Ask tasks; Qwen3.6 passes 30. The missed task (C07) failed in all five runs. On Notes it found 12 of 12 action items in all five runs, where Qwen3.6 found 10 or 11, and 5 in one run whose reference answer was not valid JSON. Over both sets Qwen4 is no worse. On Ask alone it is one task worse, so a strict set-by-set reading of the rule would keep Qwen3.6. The 3-bit build also passes 29 of 30 (it misses C04), against 27 for Qwen3.5-9B, the model it replaces. The gate records which task failed, not why.
+**32 GB, revised on 2026-12-19.** The first pick here was the 3-bit build (`Thuul/Qwen4-35B-A3B-mlx-3bit-dwq`). It fits the budget and passes more Ask tasks than the 9B. But it needs about 19.2 GB of free memory to load, against 7.9 GB for the 9B, and nobody has run it on a 32 GB Mac. So the 9B stays the pick, and the 3-bit build can be installed by hand. A run on a 32 GB Mac can change this.
+
+**Where the 48 GB pick is weaker.** Qwen4 4-bit passes 29 of 30 Ask tasks; Qwen3.6 passes 30. The missed task (C07) failed in all five runs. On Notes it found 12 of 12 action items in all five runs, where Qwen3.6 found 10 or 11, and 5 in one run whose reference answer was not valid JSON. Over both sets Qwen4 is no worse. On Ask alone it is one task worse, so a strict set-by-set reading of the rule would keep Qwen3.6. The 3-bit build also passes 29 of 30 (it misses C04), against 27 for Qwen3.5-9B. The gate records which task failed, not why.
 
 ### Scores
 
@@ -63,9 +64,9 @@ Artificial Analysis Progress Index v1, read on 2026-12-18 from its [index page](
 | Model | Runs | Ask, of 30 | Notes items found, of 12 | Result |
 |---|---|---|---|---|
 | Qwen4-35B-A3B 4-bit | 5 | 29 | 12 | 48 GB pick |
-| Qwen4-35B-A3B 3-bit DWQ | 4 | 29 | 12 | 32 GB pick |
+| Qwen4-35B-A3B 3-bit DWQ | 4 | 29 | 12 | stays installable; first pick for 32 GB |
 | Qwen3.6-35B-A3B 4-bit | 5 | 30 | 10 to 11, and 5 once (invalid JSON) | stays installable |
-| Qwen3.5-9B 4-bit | 4 | 27 | 11 to 12 | 24 GB pick |
+| Qwen3.5-9B 4-bit | 4 | 27 | 11 to 12 | 24 and 32 GB pick |
 | Qwen3.5-4B 4-bit | 3 | 29 | 11 to 12 | 16 GB pick |
 | Qwen3.8-27B 4-bit | 1 | 28 | 11 | rejected |
 | Qwen4-35B-A3B plain 3-bit | 1 | 19 | 8 | rejected |
@@ -98,7 +99,7 @@ Estimated time for an Ask step of 2,000 prompt and 100 answer tokens, from the l
 | Qwen4 3-bit DWQ | 22 s | 16 s | 14 s | 12 s | 7 s |
 | Qwen4 4-bit | 19 s | 13 s | 12 s | 10 s | 5 s |
 
-Halo's target is 6 s. On base M1 to M4 chips no model meets it, so the ranking in Settings names Qwen3.5-4B as Best there at every memory size, and the tier's model as the alternative. That was already so. The 32 GB pick is estimated to be faster than the 9B it replaces on every base chip.
+Halo's target is 6 s. On base M1 to M4 chips no model meets it, so the ranking in Settings names Qwen3.5-4B as Best there at every memory size, and the tier's model as the alternative. That was already so. On a base M5 below 48 GB it is Qwen3.5-4B as well: it meets the target and the 9B does not. The 3-bit Qwen4 build is estimated to be faster than the 9B on M1 to M4.
 
 ### Rejected
 

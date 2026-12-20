@@ -259,7 +259,8 @@
   --bar-height: 36px;
   --bar-radius: 12px;
   --bar-well: 28px;
-  --bar-well-radius: 8px;
+  --bar-well-width: 40px;
+  --bar-button-radius: 8px;
   --bar-mark: 18px;
   --bar-card-width: 320px;
   --bar-card-height: 56px;

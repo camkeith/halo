@@ -310,6 +310,7 @@ extension LocalStore: MeetingPageStore {}
         case nothingErased
         /// Nothing was erased: a new final transcript replaced the line.
         case transcriptChanged
+        case inTrash
         /// The store committed the erasure, and an encrypted copy of the old audio is left.
         case cleanupLeft
         case unknown
@@ -319,6 +320,7 @@ extension LocalStore: MeetingPageStore {}
                 switch error as? MeetingRedactionFailure {
                 case .cleanupLeft: .cleanupLeft
                 case .unknown: .unknown
+                case .inTrash: .inTrash
                 case nil: error as? StoreError == .conflict ? .transcriptChanged : .nothingErased
                 }
         }
@@ -330,6 +332,7 @@ extension LocalStore: MeetingPageStore {}
             switch self {
             case .nothingErased: "Nothing was erased. Try again in a moment."
             case .transcriptChanged: "The transcript changed and nothing was erased. Find the words again."
+            case .inTrash: "The meeting is in Trash and nothing was erased. Restore it first."
             case .cleanupLeft: "Halo finishes clearing the old audio the next time it opens."
             case .unknown: "Look at the transcript to see whether the words are still there."
             }

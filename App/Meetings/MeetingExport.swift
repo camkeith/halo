@@ -39,6 +39,7 @@ enum MeetingExport {
                 }
             }
             for topic in summary.topics { add(topic.heading, topic.lines) }
+            if summary.isEmpty { blocks.append(.meta(MeetingSummaryViewState.nothing)) }
             blocks.append(.meta(summary.hallmark))
         }
         blocks.append(.heading("Transcript"))

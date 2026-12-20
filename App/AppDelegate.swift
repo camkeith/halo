@@ -1151,7 +1151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, undoManager: { [weak self] in self?.libraryModel.undoManager() }),
             machine: {
                 .init(
-                    model: languageModels.summaryModel, memoryBytes: HardwareMemory.bytes ?? 0,
+                    model: languageModels.summaryModel, choices: languageModels.summaryChoices,
+                    memoryBytes: HardwareMemory.bytes ?? 0,
                     freeBytes: languageModels.freeBytes())
             },
             openModels: { [weak self] in self?.showSettings(tab: "Models") },
@@ -2043,7 +2044,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             })
                     },
                     models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
-                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) }),
+                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) },
+                    summaryNote: { [weak self] in
+                        self?.languageModels.flatMap {
+                            MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
+                        }
+                    }),
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 

@@ -7,7 +7,7 @@ Halo's recommended language models date from synthesis D10. Newer open models sc
 ## What Changes
 
 - 48 GB and up: Qwen4-35B-A3B, 4-bit, instead of Qwen3.6-35B-A3B.
-- 32 GB: Qwen4-35B-A3B with 3-bit experts, instead of Qwen3.5-9B. 24 GB becomes its own tier and keeps Qwen3.5-9B.
+- 24 GB and 32 GB: unchanged (Qwen3.5-9B). On 32 GB, Qwen4-35B-A3B with 3-bit experts can be installed by hand (design D1).
 - 16 GB and 8 GB: unchanged (Qwen3.5-4B). Nothing tested beats it there within memory.
 - Qwen3.6-35B-A3B stays in the registry: it can still be installed, and an installed copy keeps working and stays selected.
 - A prefill step's lookup table rows are read from disk before the step's GPU work starts (design D2).
