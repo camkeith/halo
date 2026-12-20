@@ -37,6 +37,23 @@ private struct CommandCase: Decodable {
     }
 }
 
+/// When the panel would first show words: the first non-empty preview of the envelope, as it streams.
+private final class FirstShown: @unchecked Sendable {
+    private let lock = NSLock()
+    private var envelope = CommandRewriteEnvelope(maximumBytes: 65_536)
+    private var instant: ContinuousClock.Instant?
+
+    func append(_ chunk: String) {
+        lock.withLock {
+            guard instant == nil else { return }
+            envelope.append(chunk)
+            if envelope.preview != nil { instant = .now }
+        }
+    }
+
+    var first: ContinuousClock.Instant? { lock.withLock { instant } }
+}
+
 @Suite struct CommandCaseTests {
     @Test func theCasesAreComplete() throws {
         let edits = try CommandCase.read("edit")
@@ -76,30 +93,35 @@ struct CommandRealModelTests {
                 LLMRequest(role: .rewrite, messages: [.init(role: .user, content: "Say ready.")], maxTokens: 8))
             var report = "# \(spec.id)\n"
             var usable = 0
+            var unmarked = 0
             var firstWords: [Double] = []
             var hundredWords: [Double] = []
             for (item, kind) in cases {
                 let job = CommandJob(kind: kind, source: item.original, instruction: item.instruction)
-                let ticks = AskRealModelTests.Ticks()
+                let shown = FirstShown()
                 let start = ContinuousClock.now
                 let reply = try await manager.generate(CommandPrompt.request(for: job)) { event in
-                    if case .text = event { ticks.record() }
+                    if case .text(let chunk) = event { shown.append(chunk) }
                 }
                 let seconds = AskRealModelTests.seconds(.now - start)
-                let first = AskRealModelTests.seconds((ticks.all.first ?? .now) - start)
+                // The panel shows words once the envelope's preview has some, or a reply without one when it is done.
+                let first = shown.first.map { AskRealModelTests.seconds($0 - start) } ?? seconds
                 let outcome = CommandGuard.check(
                     job, reply: reply.text, finish: reply.finish, maximumBytes: 65_536)
                 report += "\n## \(item.id)\n\nCommand: \(item.instruction)\n\n"
-                // The raw reply too, so a later guard can rescore it without a model; four backticks, because a reply
-                // may hold a code fence.
+                // The raw reply too, so a later guard can rescore it without a model, in a fence longer than any run of
+                // backticks the reply holds (at least four).
+                let longest = reply.text.split { $0 != "`" }.map(\.count).max() ?? 0
+                let fence = String(repeating: "`", count: max(4, longest + 1))
                 report +=
-                    "Source:\n\n\(item.original)\n\nReply (\(reply.finish)):\n\n````\n\(reply.text)\n````\n\nResult:\n\n"
+                    "Source:\n\n\(item.original)\n\nReply (\(reply.finish)):\n\n\(fence)\n\(reply.text)\n\(fence)\n\nResult:\n\n"
                 var verdict = "usable"
                 if case .review(let text, let warnings) = outcome {
                     if let problem = item.problem(text) { verdict = problem }
                     firstWords.append(first)
                     let words = text.split(whereSeparator: \.isWhitespace).count
                     if words > 0 { hundredWords.append((seconds - first) * 100 / Double(words)) }
+                    if warnings.contains(.unmarked) { unmarked += 1 }
                     report += "\(text)\n\nWarnings: \(warnings.map { "\($0)" }.joined(separator: "; "))\n"
                 } else {
                     verdict = "\(outcome)"
@@ -110,7 +132,7 @@ struct CommandRealModelTests {
             }
             func median(_ values: [Double]) -> Double { values.isEmpty ? 0 : values.sorted()[values.count / 2] }
             let line =
-                "commands model=\(spec.id) usable=\(usable)/\(cases.count) firstWords=\(median(firstWords)) hundredWords=\(median(hundredWords))"
+                "commands model=\(spec.id) usable=\(usable)/\(cases.count) unmarked=\(unmarked) firstWords=\(median(firstWords)) hundredWords=\(median(hundredWords))"
             print(line)
             report += "\n\(line)\n"
             let name = spec.id.replacingOccurrences(of: "/", with: "-")
