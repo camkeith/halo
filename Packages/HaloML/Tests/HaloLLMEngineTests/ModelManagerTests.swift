@@ -264,6 +264,32 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await h.residency().isEmpty)
     }
 
+    /// With nothing loaded and too little memory a check ends, so a question that waits for it can say why. It loads
+    /// nothing, also once dictation lets go.
+    @Test func aCheckWithoutMemoryEndsAfterItsWait() async throws {
+        let clock = ManualClock()
+        let h = try await Harness(gibibytes: 16, clock: clock)
+        h.memory.free.withLock { $0 = 1_000_000_000 }
+        let manager = h.manager
+        let start = clock.now()
+        let check = Task { try await manager.quickCheck(spec9B) }
+        while clock.now() - start < ModelManager.checkMemoryWait {
+            await eventually { clock.sleeperCount >= 1 }
+            clock.advance(by: ModelManager.memoryPoll)
+        }
+        let needed = spec9B.files.reduce(Int64(0)) { $0 + $1.size }
+        await #expect(throws: LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: 1_000_000_000)) {
+            try await check.value
+        }
+        #expect(h.loader.loads.withLock { $0 }.isEmpty)
+        // A question may wait for one other model's check and then its own.
+        #expect(ModelManager.checkMemoryWait * 2 <= ModelManager.interactiveMemoryWait)
+
+        h.memory.free.withLock { $0 = 1 << 40 }
+        #expect(try await manager.quickCheck(spec9B).passed)
+        #expect(await h.residency().isEmpty)
+    }
+
     /// Review finding: MLX's cache is cleared after a prompt over 8,000 tokens and kept after a short one (D10).
     @Test func theCacheIsClearedAfterALongPromptOnly() async throws {
         let h = try await Harness()

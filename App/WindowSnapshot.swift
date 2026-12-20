@@ -806,6 +806,26 @@
             ("meeting-echo-note", { M.window(.echoNote) }),
             ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),
             ("meeting-rename-call-audio", { M.window(.final, dialog: .renameCallAudio) }),
+            ("meeting-redact-confirmation", { MeetingSummaryFixtures.redact() }),
+            ("meeting-summary", { MeetingSummaryFixtures.window(.written) }),
+            ("meeting-summary-suggestions", { MeetingSummaryFixtures.window(.suggested) }),
+            ("meeting-summary-suggestions-added", { MeetingSummaryFixtures.window(.partlyAdded) }),
+            ("meeting-summary-suggestions-none", { MeetingSummaryFixtures.window(.noTasks) }),
+            ("meeting-summary-empty", { MeetingSummaryFixtures.window(.empty) }),
+            ("meeting-summary-cited", { MeetingSummaryFixtures.cited() }),
+            ("meeting-summary-transcript-changed", { MeetingSummaryFixtures.window(.changed) }),
+            ("meeting-summary-writing", { MeetingSummaryFixtures.window(.writing) }),
+            ("meeting-summary-paused", { MeetingSummaryFixtures.window(.paused) }),
+            ("meeting-summary-memory", { MeetingSummaryFixtures.window(.memory) }),
+            ("meeting-summary-no-model", { MeetingSummaryFixtures.window(.missing) }),
+            ("meeting-summary-8gb", { MeetingSummaryFixtures.window(.missingSmall) }),
+            ("meeting-summary-model-inaccurate", { MeetingSummaryFixtures.window(.inaccurate) }),
+            ("meeting-summary-model-untested", { MeetingSummaryFixtures.window(.untested) }),
+            ("meeting-summary-model-inaccurate-written", { MeetingSummaryFixtures.window(.inaccurateWritten) }),
+            ("meeting-summary-too-short", { MeetingSummaryFixtures.window(.short) }),
+            ("meeting-summary-unsupported", { MeetingSummaryFixtures.window(.unsupported) }),
+            ("meeting-action-items", { MeetingSummaryFixtures.actionItems() }),
+            ("meeting-action-items-empty", { MeetingSummaryFixtures.actionItems(empty: true) }),
             ("meeting-setup-consent", { M.window(.consent) }),
             ("meeting-setup-not-requested", { M.window(.notRequested) }),
             ("meeting-setup-waiting", { M.window(.waiting) }),
@@ -816,6 +836,23 @@
             ("settings-meetings", { S.meetingsWindow(installed: false) }),
             ("settings-meetings-installed", { S.meetingsWindow(installed: true) }),
             ("settings-meetings-top", { S.meetingsWindow(installed: false, atTop: true) }),
+            (
+                "settings-meetings-summary-model",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(
+                            model: .unsuitable(ModelRegistry.qwen35_4B), choices: [ModelRegistry.qwen35_9B]))
+                }
+            ),
+            (
+                "settings-meetings-summary-memory",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(model: .missing, choices: []))
+                }
+            ),
             ("settings-privacy-meetings", { S.privacyMeetingsWindow(shortening: false) }),
             ("settings-privacy-meetings-shorten", { S.privacyMeetingsWindow(shortening: true) }),
             // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,

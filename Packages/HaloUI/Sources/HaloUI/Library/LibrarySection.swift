@@ -153,12 +153,14 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home, Calendar (add-calendar-views D2), Ask, Notes, Meetings, Dictations, People, Graph and Inbox
-    /// (add-knowledge-graph, add-graph-view), Folders, Tags, Trash and Sources (add-notes-vault).
+    /// This build: Home, Calendar (add-calendar-views D2), Ask, Notes, Meetings, Dictations, People, Graph, Action items
+    /// and Inbox (add-knowledge-graph, add-graph-view, add-meeting-notes), Folders, Tags, Trash and Sources
+    /// (add-notes-vault).
     /// The live sidebar shows Trash while it holds deleted items.
     public static let shipping = LibrarySectionRegistry(
         shipped: [
-            .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .inbox, .folders, .tags, .trash,
+            .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox, .folders,
+            .tags, .trash,
             .sources,
         ])
 

@@ -14,6 +14,8 @@ import Testing
         let controller = MainWindowController(model: library, calendar: section)
         let window = controller.window
         defer { window.close() }
+        // Above other apps' windows, which would hide the calendar from its reads (see `showUnoccluded`).
+        window.level = .floating
         library.state.select(.section(.calendar))
         try await PickerRig.activate(window)
         try #require(await harness.model.drawn(["review"]))

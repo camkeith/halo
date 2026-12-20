@@ -73,7 +73,7 @@ struct LLMRealModelTests {
                 let base = try JSONDecoder.json5().decode(BaseConfiguration.self, from: config)
                 let reference = try await LLMTypeRegistry.shared.createModel(
                     configuration: config, modelType: base.modelType)
-                try loadWeights(
+                try await loadWeights(
                     modelDirectory: directory, model: reference, perLayerQuantization: base.perLayerQuantization)
                 let theirs = Self.digests(reference.parameters().flattened())
                 #expect(ours.count == theirs.count, "\(spec.id)")

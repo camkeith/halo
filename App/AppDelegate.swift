@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var damagedAtLaunch: Set<ModelSpec.ID>?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
+    private var llmClient: LLMServiceClient?
     /// Ask runs over the open library in every launch except a test host's own launch (add-ask D23).
     private var asksEnabled = false
     private var libraryDefaults = UserDefaults.standard
@@ -270,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let coordinator = producers.resources
             resourceCoordinator = coordinator
             let llmClient = LLMServiceClient.embedded()
+            self.llmClient = llmClient
             let llm = LanguageModelCoordinator(
                 client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
                 defaults: .standard)
@@ -1145,7 +1147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
             onChanged: { [weak self] in Task { await self?.libraryModel.reload() } },
-            playback: playback)
+            playback: playback, summaries: startSummaries(store, coordinator: coordinator))
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
         // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
         coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }
@@ -1177,11 +1179,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { [weak self] in
                 await recovery.run()
                 await self?.libraryModel.reload()
+                await self?.libraryModel.meetingPages?.summaries?.summarizer.recover()
             },
         ]
         observeMeetingActivity()
         observeMeetingStatus()
         updateDictationStatus()
+    }
+
+    /// Summaries of finished meetings over the one language model service (add-meeting-notes).
+    private func startSummaries(_ store: LocalStore, coordinator: MeetingCoordinator) -> MeetingSummaries? {
+        guard let languageModels, let llmClient else { return nil }
+        let summarizer = MeetingSummarizer(
+            .init(
+                store: store, service: llmClient, model: { languageModels.summaryModel },
+                isRecording: { [weak coordinator] in coordinator?.currentMeetingID != nil }, settings: meetingSettings))
+        coordinator.onTranscript = { [weak summarizer] id in Task { await summarizer?.transcriptWritten(id) } }
+        return MeetingSummaries(
+            summarizer: summarizer,
+            editor: MeetingSummaryEditor(
+                store: store, undoManager: { [weak self] in self?.libraryModel.undoManager() }),
+            machine: {
+                .init(
+                    model: languageModels.summaryModel, choices: languageModels.summaryChoices,
+                    memoryBytes: HardwareMemory.bytes ?? 0,
+                    freeBytes: languageModels.freeBytes())
+            },
+            openModels: { [weak self] in self?.showSettings(tab: "Models") },
+            window: { [weak self] in self?.mainWindowController?.window })
     }
 
     /// The status item's meeting header and items follow the meeting's state, timer and offer (D18).
@@ -1276,6 +1301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
+        libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
@@ -2070,7 +2096,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             })
                     },
                     models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
-                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) }),
+                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) },
+                    summaryNote: { [weak self] in
+                        self?.languageModels.flatMap {
+                            MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
+                        }
+                    }),
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 

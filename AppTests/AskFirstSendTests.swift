@@ -166,7 +166,7 @@ import Testing
         let resources = ResourceCoordinator(store: modelStore, models: [])
         let models = LanguageModelCoordinator(
             client: UnusedService(), installs: resources,
-            probes: LanguageModelCoordinatorTests().probes(memory: 32 * HardwareModelTiers.gibibyte),
+            probes: LanguageModelCoordinatorTests().probes(memory: 24 * HardwareModelTiers.gibibyte),
             defaults: LibraryTestStore.defaults())
         let settingsWorld = SettingsWindowTests.FakeWorld()
         var sources = SettingsWindowTests.sources(settingsWorld)

@@ -180,7 +180,8 @@ public enum Wilson {
 public struct MainModelPick: Hashable, Sendable {
     /// The model id of Best for this Mac.
     public var best: String
-    /// Up to two further eligible entries, in ranking order.
+    /// Up to two further eligible entries, in ranking order. Like Best, never a 35B model on a Mac with 32 to
+    /// under 48 GB.
     public var alternatives: [String]
     /// Eligible entries beyond Best and the alternatives ("N more fit this Mac").
     public var moreCount: Int
@@ -232,7 +233,7 @@ public enum CatalogRanking {
             guard quickChecks[entry.spec.id]?.passed != false,
                 let ask = qualifiedResult(entry, .ask), let notes = qualifiedResult(entry, .notes)
             else { return nil }
-            let memory = FitEstimator.resident(geometry: entry.geometry, context: FitEstimator.notesContext)
+            let memory = notesMemory(entry)
             guard memory <= budgetBytes else { return nil }
             let rates = SpeedEstimator.rates(
                 model: entry.spec.id, geometry: entry.geometry, architecture: entry.architecture, chip: chip,
@@ -242,10 +243,11 @@ public enum CatalogRanking {
                 notesF1: notes.referenceSet?.f1 ?? 0, askReference: ask.referenceSet?.fraction ?? 0, memory: memory,
                 rates: rates, ask: ask, notes: notes)
         }
-        var ordered = eligible.sorted(by: rankedBefore)
+        let tierDefault = HardwareModelTiers.recommend(memoryBytes: memoryBytes).assistantModelID
+        let offered = eligible.filter { isOffered($0.entry, memoryBytes: memoryBytes, budgetBytes: budgetBytes) }
+        var ordered = offered.sorted(by: rankedBefore)
         guard let leader = ordered.first else { return nil }
         // Within a tie Halo's tests cannot order the entries, so this Mac's tier default (D10) leads.
-        let tierDefault = HardwareModelTiers.recommend(memoryBytes: memoryBytes).assistantModelID
         if let index = ordered.firstIndex(where: { $0.entry.spec.id == tierDefault }), index > 0,
             ordered[index].clean == leader.clean, tied(ordered[index], leader)
         {
@@ -267,8 +269,21 @@ public enum CatalogRanking {
         let alternatives = others.prefix(2).map(\.entry.spec.id)
         let ties = others.filter { tied($0, best) }.map(\.entry.spec.id)
         return MainModelPick(
-            best: best.entry.spec.id, alternatives: alternatives, moreCount: others.count - alternatives.count,
+            best: best.entry.spec.id, alternatives: alternatives,
+            moreCount: eligible.count - 1 - alternatives.count,
             slowerThanTarget: slower, ties: ties)
+    }
+
+    private static func notesMemory(_ entry: CatalogEntry) -> Int64 {
+        FitEstimator.resident(geometry: entry.geometry, context: FitEstimator.notesContext)
+    }
+
+    /// Whether the entry fits this Mac's budget and Halo offers it there. A 35B build (the MoE models) can fit the
+    /// 32 GB tier's budget but has not run on such a Mac, so it is counted and not offered (update-model-picks D1).
+    public static func isOffered(_ entry: CatalogEntry, memoryBytes: UInt64, budgetBytes: Int64) -> Bool {
+        notesMemory(entry) <= budgetBytes
+            && (HardwareModelTiers.recommend(memoryBytes: memoryBytes).tier != .gigabytes32
+                || entry.architecture != .moe)
     }
 
     /// A passing Swift-gate result for `job` on the linked engine.

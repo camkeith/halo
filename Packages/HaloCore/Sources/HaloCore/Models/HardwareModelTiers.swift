@@ -4,7 +4,9 @@ public enum HardwareTier: String, Sendable, Equatable {
     case essentials
     /// 16 GB.
     case gigabytes16
-    /// 32 GB. A 24 GiB Mac uses this tier as well.
+    /// 24 GB.
+    case gigabytes24
+    /// 32 GB.
     case gigabytes32
     /// 48 GB and up.
     case gigabytes48
@@ -67,7 +69,12 @@ public enum HardwareModelTiers {
     public static let qwen4B = "mlx-community/Qwen3.5-4B-MLX-4bit"
     /// `mlx-community/Qwen3.5-9B-4bit` (D10).
     public static let qwen9B = "mlx-community/Qwen3.5-9B-4bit"
-    /// `mlx-community/Qwen3.6-35B-A3B-4bit` (D10). The 27B model is an opt-in swap, not this recommendation.
+    /// `Thuul/Qwen4-35B-A3B-mlx-3bit-dwq` (D10): the smaller Qwen4 build. No tier recommends
+    /// it: it can be installed by hand, also on a 32 GB Mac, where it has not run yet (update-model-picks D1).
+    public static let qwen4Compact = "Thuul/Qwen4-35B-A3B-mlx-3bit-dwq"
+    /// `mlx-community/Qwen4-35B-A3B-4bit-text` (D10).
+    public static let qwen4 = "mlx-community/Qwen4-35B-A3B-4bit-text"
+    /// `mlx-community/Qwen3.6-35B-A3B-4bit`, the 48 GB default before Qwen4. It stays installable.
     public static let qwen35B = "mlx-community/Qwen3.6-35B-A3B-4bit"
     /// EmbeddingGemma 2 text path (D12).
     public static let embeddingGemma = "mlx-community/embeddinggemma-2-bf16"
@@ -79,15 +86,16 @@ public enum HardwareModelTiers {
 
     /// The largest documented tier for `memoryBytes`.
     ///
-    /// 24 GiB has no row in synthesis section 2.5. The 32 GB tier's meeting need (10 to 12.5 GB) fits in
-    /// 24 GiB. The 48 GB tier's need (about 26.5 GB) does not. Report 16 keeps the existing 24 GB default,
-    /// Qwen3.5-9B, pending measurements, so a 24 GiB Mac uses the 32 GB tier.
+    /// 24 and 32 GiB share Qwen3.5-9B. They stay separate because a 35B build can fit the budget from 32 GiB up,
+    /// and `CatalogRanking` must not offer one below 48 GiB (update-model-picks D1).
     public static func recommend(memoryBytes: UInt64) -> HardwareModelRecommendation {
         let tier: HardwareTier
         if memoryBytes >= 48 * gibibyte {
             tier = .gigabytes48
-        } else if memoryBytes >= 24 * gibibyte {
+        } else if memoryBytes >= 32 * gibibyte {
             tier = .gigabytes32
+        } else if memoryBytes >= 24 * gibibyte {
+            tier = .gigabytes24
         } else if memoryBytes >= 16 * gibibyte {
             tier = .gigabytes16
         } else {
@@ -132,12 +140,12 @@ public enum HardwareModelTiers {
         case .essentials, .gigabytes16:
             assistant = (qwen4B, "Qwen3.5-4B")
             agentAndRewrite = tier == .essentials ? nil : qwen4B
-        case .gigabytes32:
+        case .gigabytes24, .gigabytes32:
             assistant = (qwen9B, "Qwen3.5-9B")
             agentAndRewrite = qwen9B
         case .gigabytes48:
-            assistant = (qwen35B, "Qwen3.6-35B-A3B")
-            agentAndRewrite = qwen35B
+            assistant = (qwen4, "Qwen4-35B-A3B")
+            agentAndRewrite = qwen4
         }
         let roles = [
             RoleRecommendation(role: .cleanup, modelID: cleanupModelID),

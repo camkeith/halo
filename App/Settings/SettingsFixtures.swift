@@ -152,9 +152,12 @@
 
         /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
         /// The Meetings pane at its model rows, or with `atTop` at its first rows (detection and auto-stop).
-        static func meetingsWindow(installed: Bool, atTop: Bool = false) -> NSWindow {
-            let window = SettingsFixtures.window(
-                dictation, startsAtBottom: !atTop, meetings: meetingsState(installed: installed))
+        static func meetingsWindow(
+            installed: Bool, atTop: Bool = false, summaryNote: String? = nil
+        ) -> NSWindow {
+            var state = meetingsState(installed: installed)
+            state.summaryNote = summaryNote
+            let window = SettingsFixtures.window(dictation, startsAtBottom: !atTop, meetings: state)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
             return window
         }
@@ -1019,7 +1022,7 @@
 
         static let small = ModelRegistry.qwen35_4B
         static let mid = ModelRegistry.qwen35_9B
-        static let large = ModelRegistry.qwen36_35BA3B
+        static let large = ModelRegistry.qwen4_35BA3B
         static let eight = build("mlx-community/Qwen3-8B-4bit", bytes: 4_610_000_000)
         static let two = build("mlx-community/Qwen3.5-2B-MLX-4bit", bytes: 1_230_000_000)
 

@@ -38,20 +38,22 @@ public struct Calibration: Sendable {
     /// `prompt` must hold at least 512 tokens. `pause` runs before every step and returns once the dictation guard
     /// is open (D9), or throws to stop the measurement; time spent in it is not measured.
     public func seed(
-        for spec: ModelSpec, makeRunner: () -> any StepRunner, prompt: [Int],
+        for spec: ModelSpec, makeRunner: () throws -> any StepRunner, prompt: [Int],
         now: @Sendable () -> ContinuousClock.Instant = { .now }, pause: () async throws -> Void = {},
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> Seed {
         if let stored = seed(for: spec) { return stored }
         // Warm-up: compiles kernels and touches the weights; its timing is discarded.
-        let warmUp = makeRunner()
+        let warmUp = try makeRunner()
         try await pause()
+        if try warmUp.prepare(prompt.prefix(Self.warmUpTokens)) { try await pause() }
         try warmUp.prefill(prompt.prefix(Self.warmUpTokens))
         try await pause()
         _ = try warmUp.decode(after: prompt[Self.warmUpTokens])
 
-        let runner = makeRunner()
+        let runner = try makeRunner()
         try await pause()
+        if try runner.prepare(prompt.prefix(Self.prefillTokens)) { try await pause() }
         let prefillStart = now()
         try runner.prefill(prompt.prefix(Self.prefillTokens))
         let prefill = (now() - prefillStart).seconds * 1_000 / Double(Self.prefillTokens)

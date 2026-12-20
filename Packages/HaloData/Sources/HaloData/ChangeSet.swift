@@ -559,6 +559,9 @@ enum ChangeJournal {
         if try MeetingJournal.isMeetingSet(db, changeSetID: changeSetID) {
             return try MeetingJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
         }
+        if try MeetingSummaryJournal.isSummarySet(db, changeSetID: changeSetID) {
+            return try MeetingSummaryJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
+        }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
             let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID, at: createdAt)
             try db.execute(
@@ -1589,6 +1592,15 @@ public enum ChangeMessage {
         case "meeting.trash": "Deleted a meeting"
         case "meeting.restore": "Restored a meeting"
         case "meeting.undone": "Undid a meeting change"
+        case "meeting.summarize": "Summarized a meeting again"
+        case "meeting.editSummary": "Edited a meeting summary"
+        case "meeting.removeSummaryLine": "Removed a line from a meeting summary"
+        case "meeting.actionOwner": "Changed who has an action item"
+        case "meeting.actionDue": "Changed when an action item is due"
+        case "meeting.actionStatus": "Changed an action item's status"
+        case "meeting.addAction": "Added a suggested action item"
+        case "meeting.dismissAction": "Dismissed a suggested action item"
+        case "meeting.summaryUndone": "Undid a meeting summary change"
         case "added-word": "Added a word"
         case "edited-word": "Edited a word"
         case "starred-word": "Starred a word"

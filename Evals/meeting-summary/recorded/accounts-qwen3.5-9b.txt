@@ -1,0 +1,9 @@
+{"kind":"overview","text":"Me will send contracts to Acme and Globex, book the venue for March, and draft a case study, while Others will call Jon about the Acme discount and send usage numbers for Acme.","refs":[3,5,7,14,18]}
+{"kind":"decision","text":"Priya finished the case study for the website.","refs":[8]}
+{"kind":"action","text":"Call Jon about the discount for Acme","owner":"Others","due":null,"refs":[14]}
+{"kind":"action","text":"Send usage numbers for Acme","owner":"Others","due":"before Thursday","refs":[17,18]}
+{"kind":"topic","heading":"Contracts","text":"Me will send the contract to Acme and the contract to Globex tonight.","refs":[3,4]}
+{"kind":"topic","heading":"Venue","text":"Me will book the venue for March.","refs":[5]}
+{"kind":"topic","heading":"Case study","text":"Priya finished the case study for the website yesterday.","refs":[8]}
+{"kind":"topic","heading":"Invoices","text":"Globex paid the March invoice this morning and automatic reminders are off.","refs":[11,13]}
+{"kind":"topic","heading":"Pricing","text":"Others suggested raising the price for new customers in the summer but are not sure the market is ready.","refs":[15,16]}

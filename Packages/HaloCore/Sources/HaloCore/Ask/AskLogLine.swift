@@ -5,7 +5,8 @@ import Foundation
 public enum AskLogLine {
     /// Why a run failed.
     public enum FailureReason: String, Sendable, CaseIterable {
-        case serviceQuit, notEnoughMemory, modelCheckFailed, noModel, tooLong, libraryUnavailable, other
+        case serviceQuit, notEnoughMemory, modelCheckFailed, modelCheckRunning, noModel, tooLong, libraryUnavailable,
+            other
     }
 
     /// The kind of file an attachment was read as.

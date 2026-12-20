@@ -34,7 +34,6 @@ import Testing
             (KeyChord("1", .control), "add-meeting-notes"),
             (KeyChord("2", .control), "add-meeting-notes"),
             (KeyChord("3", .control), "add-meeting-notes"),
-            (KeyChord(KeyChord.returnKey, [.shift, .command]), "add-meeting-notes"),
         ]
         for (chord, owner) in expected {
             let row = dictationsOnly.first { $0.chord == chord }
@@ -156,7 +155,7 @@ import Testing
         #expect(shipping.first { $0.chord == KeyChord("6", .command) }?.meaning == "Dictations")
         #expect(shipping.first { $0.chord == KeyChord("7", .command) }?.meaning == "People")
         #expect(shipping.first { $0.chord == KeyChord("8", .command) }?.meaning == "Graph")
-        #expect(shipping.first { $0.chord == KeyChord("9", .command) }?.meaning == "Inbox")
+        #expect(shipping.first { $0.chord == KeyChord("9", .command) }?.meaning == "Action items")
         // Home's and Meetings' Calendar mode retired; its digit stays reserved so it is not reused
         // (add-calendar-views D2).
         let retired = shipping.first { $0.chord == KeyChord("3", [.option, .command]) }
@@ -230,7 +229,7 @@ import Testing
         let view = shipping.filter { $0.scope == .view }.map(\.chord.display)
         #expect(
             view == [
-                "T", "D", "W", "M", "Y", "⌫", "⌘↓", "⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "↑", "↓", "←", "→", "↩", "⎋",
+                "T", "D", "W", "M", "Y", "⌫", "⌘↓", "⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⇧⌘↩", "↑", "↓", "←", "→", "↩", "⎋",
                 "Space",
             ])
         #expect(LibraryShortcuts.inAppChords(registry: .shipping)[KeyChord("t", [])] == nil)

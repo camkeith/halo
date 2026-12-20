@@ -70,6 +70,30 @@ clean:
 build test test-tsan:
 	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
 
+# macOS 26 tests what Xcode 27 builds (xcode-27-canary.yml): no Xcode that compiles the pinned MLX packages is on
+# GitHub's macOS 26 image. The first target builds every test of the Halo scheme; the second runs them, building
+# nothing, on another Mac with the same checkout path, build/DerivedData/Build/Products and $(TESTING_RUNTIME).
+# Test bundles for the Mac take Swift Testing from the Xcode that runs them, and an older one lacks symbols that newer
+# macros call, so the builder's copy (it supports macOS 14) goes beside the tests, where dyld looks first.
+TESTING_RUNTIME := build/testing-runtime
+.PHONY: build-for-testing test-without-building
+build-for-testing:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ Debug "$(DERIVED)" -project Halo.xcodeproj -scheme Halo \
+		-configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
+		-packageAuthorizationProvider netrc CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
+		$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO)
+	mkdir -p $(TESTING_RUNTIME)
+	platform="$$(xcrun --sdk macosx --show-sdk-platform-path)/Developer" && cp -R \
+		"$$platform"/Library/Frameworks/Testing.framework "$$platform"/Library/Frameworks/_Testing_*.framework \
+		"$$platform"/usr/lib/lib_TestingInterop.dylib $(TESTING_RUNTIME)/
+
+# ONLY="<bundle>[/<suite>] ..." runs a selection.
+test-without-building:
+	cp -R $(TESTING_RUNTIME)/ "$(DERIVED)/Build/Products/Debug/"
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )xcodebuild $@ \
+		-xctestrun "$$(ls $(DERIVED)/Build/Products/Halo_*.xctestrun)" -destination 'platform=macOS,arch=arm64' \
+		-resultBundlePath build/Test.xcresult $(addprefix -only-testing:,$(ONLY))
+
 # Synthetic data only. Never part of test or CI. Leave the Mac on AC and idle during packing.
 .PHONY: vault-acceptance
 vault-acceptance:
@@ -189,14 +213,18 @@ release-lane-build:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
-# build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
-# default -HaloGateModels root), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+# build, then HaloLLM's headless gate runner over every registry language model installed in Halo's store, or under
+# MODELS (a folder laid out like the store), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+# Only the gate run holds LOCK, never the build.
+MODELS ?=
+LOCK ?= build/llm-gate.lock
 CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
 LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
 catalog:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
-	$(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+	lockf -k $(LOCK) $(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+		$(if $(MODELS),-HaloGateModels "$(MODELS)") \
 		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
 

@@ -37,6 +37,7 @@ import Testing
         "v35-meeting-calendar-proof",
         "v36-graph-inbox-seed",
         "v37-graph-name-review",
+        "v39-meeting-summaries",
         "v41-semantic-index",
         "v43-learned-sources",
         "v44-agent-memory",

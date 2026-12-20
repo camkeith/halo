@@ -88,7 +88,8 @@ def shipping_pins(resolved, lane):
 
 def pin_heading(pin):
     state = pin["state"]
-    return f"{pin['identity']} {state.get('version', '')} ({state['revision']}) {pin['location']}"
+    version = f" {state['version']}" if "version" in state else ""  # a revision pin has no version
+    return f"{pin['identity']}{version} ({state['revision']}) {pin['location']}"
 
 
 def at_revision(checkout, pin):

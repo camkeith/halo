@@ -1,0 +1,5 @@
+{"kind":"topic","heading":"Sign-up page","text":"The form on phones was cutting off the last field; a fix was shipped yesterday afternoon and has been clean since. Three people wrote in about it and all were already answered.","refs":[4,6]}
+{"kind":"topic","heading":"Pricing","text":"Seven out of nine interviewees could not say what the bigger plan was for, which led to choosing a single plan.","refs":[8,9]}
+{"kind":"topic","heading":"Support inbox","text":"Messages dropped from thirty-one on Monday to nine yesterday. About half ask whether old notes come across when switching, and a help page already exists but sits at the very bottom of the sign-up page under the footer.","refs":[22,24]}
+{"kind":"topic","heading":"Performance on old laptop","text":"The app opened in under two seconds with ten thousand notes. The first search took about four seconds before the index was warm, but this only happens once after import.","refs":[28,30]}
+{"kind":"topic","heading":"Interviews","text":"All nine interviews are done. Recordings and notes were placed in the shared folder last Thursday.","refs":[34]}

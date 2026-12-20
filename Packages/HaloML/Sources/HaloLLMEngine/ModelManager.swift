@@ -77,6 +77,9 @@ public actor ModelManager {
     public static let criticalDrain: Duration = .milliseconds(300)
     /// An interactive generation waits this long for memory (D6).
     public static let interactiveMemoryWait: Duration = .seconds(30)
+    /// A check waits this long for memory once nothing is loaded. Half of `interactiveMemoryWait`, because a question
+    /// can wait for another model's check first and then for its own.
+    static let checkMemoryWait: Duration = .seconds(15)
     static let memoryPoll: Duration = .seconds(1)
     /// Decode steps an interactive job runs before it yields to another waiting interactive job (add-ask D5).
     static let decodeQuantum = 16
@@ -180,7 +183,7 @@ public actor ModelManager {
     }
 
     private func acquire(_ id: UUID, _ priority: Priority, front: Bool = false) async throws {
-        if holder == nil, waiters.isEmpty, priority != .background || !backgroundPaused {
+        if holder == nil, waiters.isEmpty, priority != .background || !isPaused(id) {
             holder = id
             return
         }
@@ -212,7 +215,7 @@ public actor ModelManager {
 
     private func grantNext() {
         guard holder == nil else { return }
-        let eligible = waiters.indices.filter { waiters[$0].priority != .background || !backgroundPaused }
+        let eligible = waiters.indices.filter { waiters[$0].priority != .background || !isPaused(waiters[$0].id) }
         let next = eligible.min { a, b in
             let x = waiters[a]
             let y = waiters[b]
@@ -226,6 +229,13 @@ public actor ModelManager {
         waiter.continuation.resume()
     }
 
+    /// Whether a memory warning holds the background job `id`. Never a check that loaded its own model: it gives the
+    /// memory back by finishing, and paused it would keep the warning up.
+    private func isPaused(_ id: UUID) -> Bool {
+        guard backgroundPaused, let checking else { return backgroundPaused }
+        return jobs[id]?.epoch != checking.epoch
+    }
+
     /// Called by a running job at each step boundary. A background job yields the token while higher-priority work
     /// waits or background work is paused, then waits for it again ahead of other background work. An interactive
     /// job yields when another interactive job waits and its quantum is used, then waits at the back of its class
@@ -235,7 +245,7 @@ public actor ModelManager {
             reservations[jobID]?.allocated = reservation.kvBytesPerToken * Int64(progress.tokens)
         }
         if background {
-            guard backgroundPaused || waiters.contains(where: { $0.priority > .background }) else { return false }
+            guard isPaused(jobID) || waiters.contains(where: { $0.priority > .background }) else { return false }
             HaloLog.llm.notice("llm preempted background step=\(progress.steps)")
             jobs[jobID]?.events?(.phase(.waitingForTurn))
             release(jobID)
@@ -488,6 +498,7 @@ public actor ModelManager {
         guard let spec = ModelRegistry.languageModels.first(where: { $0.id == id }) else {
             throw LLMServiceError.loadFailed("model changed")
         }
+        try await evictCheck()
         let memoryBytes = env.memory.memoryBytes
         let free = env.memory.freeBytes() + embedderBytes - outstandingReservations(excluding: nil)
         let mainBytes = main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0
@@ -524,13 +535,7 @@ public actor ModelManager {
         if borrowing { try await returnMainHoldingToken() }
         if let main { return (main, false) }
         guard let selection else { throw LLMServiceError.loadFailed("no main model") }
-        if let checking {
-            // A check may have unloaded the idle main model to make room (D12); background work gives the memory
-            // back, and the coordinator runs the check again later.
-            HaloLog.llm.notice("llm cancelled a check for the main model")
-            cancelJobs(boundTo: checking.epoch)
-            endCheck(checking.epoch)
-        }
+        try await evictCheck()
         willLoad()
         try await admit(peak: predictedBytes(selection, context: 0), interactive: true, id: nil)
         await env.gate.waitUntilOpen()
@@ -786,13 +791,26 @@ public actor ModelManager {
     private func outcome(_ result: Result<Int, LLMServiceError>) -> SwitchOutcome {
         switch result {
         case .success(let milliseconds): .ready(loadMilliseconds: milliseconds, beside: false)
+        // The memory went while the switch waited for its turn; nothing was unloaded for it.
+        case .failure(.notEnoughMemory(let needed, let free)): .queued(neededBytes: needed, freeBytes: free)
         case .failure(let error): .refused(error)
         }
     }
 
+    private func requireMemory(_ needed: Int64, free: Int64) throws {
+        guard Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: env.memory.memoryBytes) else {
+            throw LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: free)
+        }
+    }
+
     /// Steps 6 to 8 of the switch, holding the token: stamp-check and unload the previous main model, load the new
-    /// one, and on a failure load the previous one again.
+    /// one, and on a failure load the previous one again. `activate` tested the memory before its turn, when a check
+    /// may still have been reading its weights, so it is tested again first.
     private func switchMain(to spec: ModelSpec, initiator: LoadInitiator) async throws -> Int {
+        try await evictCheck()
+        try requireMemory(
+            predictedBytes(spec, context: 0),
+            free: env.memory.freeBytes() + embedderBytes + (main?.model.bytes ?? 0))
         let previous = main
         var previousVerified = false
         if let previous {
@@ -818,7 +836,12 @@ public actor ModelManager {
         }
     }
 
+    /// Loads the second model, in place of the main one with `borrow`. Tests the memory first, as `switchMain` does.
     private func loadSecond(_ spec: ModelSpec, borrow: Bool, initiator: LoadInitiator) async throws -> Int {
+        try await evictCheck()
+        try requireMemory(
+            predictedBytes(spec, context: 0),
+            free: env.memory.freeBytes() + embedderBytes + (borrow ? main?.model.bytes ?? 0 : 0))
         if let second {
             cancelJobs(boundTo: second.epoch)
             self.second = nil
@@ -883,6 +906,7 @@ public actor ModelManager {
         env.mlx.clearCache()
         updateTransaction()
         if let selection, main == nil {
+            try await evictCheck()
             await env.gate.waitUntilOpen()
             try Task.checkCancellation()
             main = try await load(selection, slot: .main, initiator: .background)
@@ -949,7 +973,7 @@ public actor ModelManager {
             try Task.checkCancellation()
             _ = try model.makeRunner(temperature: 0).decode(after: filler[0])
             _ = try await calibration.seed(
-                for: spec, makeRunner: { model.makeRunner(temperature: 0) }, prompt: filler, now: env.now,
+                for: spec, makeRunner: { try model.makeRunner(temperature: 0) }, prompt: filler, now: env.now,
                 pause: {
                     await gate.waitUntilOpen()
                     try Task.checkCancellation()
@@ -1077,14 +1101,17 @@ public actor ModelManager {
     /// Makes `spec` resident for a check without ever borrowing the main slot (D12). A resident model is used as
     /// is. Otherwise it loads into `checking` when it fits beside the resident models or nothing is resident;
     /// else it waits, without the token, until the main slot has been idle for 5 minutes, then unloads the idle
-    /// main model (it loads again when needed). Holds the token.
+    /// main model (it loads again when needed). With nothing resident it waits `checkMemoryWait` for memory, then
+    /// throws `notEnoughMemory`. Holds the token.
     private func checkTarget(_ spec: ModelSpec, id: UUID) async throws -> Loaded {
-        if let main, main.spec == spec { return main }
-        if let second, second.spec == spec { return second }
         let needed = predictedBytes(spec, context: 0)
         var evicted = false
+        var deadline: ContinuousClock.Instant?
         while true {
             try Task.checkCancellation()
+            // Looked at on every turn: it may have loaded while the check waited.
+            if let main, main.spec == spec { return main }
+            if let second, second.spec == spec { return second }
             let free = env.memory.freeBytes()
             let memoryBytes = env.memory.memoryBytes
             let fits = Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: memoryBytes)
@@ -1098,9 +1125,16 @@ public actor ModelManager {
             }
             if main == nil, second == nil {
                 if fits { break }
+                // Waiting on would hold up a question and every other model's check; the app asks again later.
+                let end = deadline ?? env.now() + Self.checkMemoryWait
+                deadline = end
+                guard env.now() < end else {
+                    throw LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: free)
+                }
                 try await waitWithoutToken(Self.memoryPoll, id: id)
                 continue
             }
+            deadline = nil
             let budget = LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes)
             let residentBytes = [main, second].compactMap(\.self).reduce(Int64(0)) {
                 $0 + predictedBytes($1.spec, context: FitEstimator.notesContext)
@@ -1143,11 +1177,24 @@ public actor ModelManager {
         updateTransaction()
     }
 
+    /// Ends a running check that loaded its own model and waits until its job has let go of it, before another model
+    /// loads; the app runs the check again later. Holds the token, so the check's job waits for a turn and ends here.
+    private func evictCheck() async throws {
+        guard let epoch = checking?.epoch else { return }
+        HaloLog.llm.notice("llm cancelled a check for another model")
+        cancelJobs(boundTo: epoch)
+        while jobs.values.contains(where: { $0.epoch == epoch }) { await Task.yield() }
+        endCheck(epoch)
+        await env.gate.waitUntilOpen()
+        try Task.checkCancellation()
+    }
+
     // MARK: Memory pressure
 
-    /// The shedding ladder (D10). A warning clears MLX's cache and pauses background work until 10 s of normal
-    /// pressure. A critical notice cancels all work, unloads (when the token frees within 300 ms), records
-    /// `lastExit`, ends the transaction, drains for 300 ms and exits; the next request relaunches the service.
+    /// The shedding ladder (D10). A warning clears MLX's cache and pauses background work, except a check that loaded
+    /// its own model, until 10 s of normal pressure. A critical notice cancels all work, unloads (when the token frees
+    /// within 300 ms), records `lastExit`, ends the transaction, drains for 300 ms and exits; the next request
+    /// relaunches the service.
     public func handlePressure(_ level: LLMPressure) async {
         HaloLog.llm.notice("llm pressure level=\(level.rawValue, privacy: .public)")
         switch level {

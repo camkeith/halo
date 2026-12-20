@@ -331,7 +331,8 @@ enum MeetingModelRows {
 /// Settings › Meetings from the stored meeting settings, the calendar's authorization and the models' rows.
 enum MeetingsPaneBuilder {
     static func state(
-        settings: MeetingSettings, calendar: CalendarAccess, models: [MeetingModelRow]
+        settings: MeetingSettings, calendar: CalendarAccess, models: [MeetingModelRow],
+        summaryNote: String? = nil
     ) -> MeetingsSettingsViewState {
         let audio: MeetingsSettingsViewState.Permission =
             switch settings.lastProbe {
@@ -347,6 +348,10 @@ enum MeetingsPaneBuilder {
             }
         return MeetingsSettingsViewState(
             askWhenCallStarts: settings.askWhenCallStarts, autoStopSilence: settings.autoStopSilence,
-            consentReminder: settings.consentReminder, meetingAudio: audio, calendar: calendarRow, models: models)
+            consentReminder: settings.consentReminder, summarizes: settings.summarizeAutomatically,
+            summaryNote: summaryNote,
+            template: settings.summaryTemplate.rawValue,
+            templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+            meetingAudio: audio, calendar: calendarRow, models: models)
     }
 }

@@ -5,9 +5,9 @@ import Testing
 @testable import Halo
 
 /// The bundled catalog (add-llm-service D15, task 10.5): `ModelCatalog.json` ships in Halo.app, decodes, holds the
-/// three tier defaults, and each tier default's spec equals its compiled registry spec.
+/// registry's language models, and each entry's spec equals its compiled registry spec.
 @Suite struct CatalogResourceTests {
-    @Test func theBundledCatalogDecodesWithTheTierDefaults() throws {
+    @Test func theBundledCatalogDecodesWithTheLanguageModels() throws {
         let catalog = try #require(LanguageModelCoordinator.bundledCatalog())
         #expect(catalog.schema == ModelCatalog.schemaVersion)
         #expect(catalog.engine == .current)
@@ -16,7 +16,7 @@ import Testing
         #expect(catalog.entries.map(\.spec.id) == ModelRegistry.languageModels.map(\.id))
     }
 
-    @Test func eachTierDefaultMatchesTheRegistry() throws {
+    @Test func eachEntryMatchesTheRegistry() throws {
         let catalog = try #require(LanguageModelCoordinator.bundledCatalog())
         for spec in ModelRegistry.languageModels {
             let entry = try #require(catalog.entries.first { $0.spec.id == spec.id }, "\(spec.id)")
