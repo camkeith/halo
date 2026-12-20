@@ -122,7 +122,7 @@ The editor SHALL insert every component from one catalog: body text, Heading 1 t
 
 #### Scenario: Same list everywhere
 - **WHEN** the catalog's items are read from the "/" menu, the Insert menu, the block "+" menu, the context menu and the plus picker, with each surface's named extras removed
-- **THEN** all five list the same components in the same order, and no other row remains
+- **THEN** all five list the same components, compared by component id rather than title, in the same order, and no other row remains
 
 #### Scenario: Block plus inserts after its block
 - **GIVEN** the pointer is over the paragraph "Plans for Jon"
@@ -149,8 +149,12 @@ The block "+" SHALL sit beside the block at the pointer's height (gutter include
 Each component SHALL write the Halo Markdown form Obsidian reads: `#` headings, `- `, `1. ` and `- [ ] ` items, `> ` quotes, `> [!type]` callouts, fences with the language as info string, GFM tables with outer pipes, `---` dividers, `[text](url)`, `[[Title]]` or `[[Title|text]]`, `![[name]]` and daily note links for dates. A block component SHALL sit on its own line, with blank lines where a neighbor would change its parse, and SHALL parse back as itself.
 
 #### Scenario: Divider under a paragraph
-- **WHEN** the owner inserts a divider with the caret at the end of the paragraph "Done"
-- **THEN** the text reads "Done", a blank line and `---`, and the paragraph does not become a heading
+- **WHEN** the owner inserts a divider with the caret at the end of the paragraph "Done", the note's last line
+- **THEN** the text reads "Done", a blank line, `---`, a blank line and an empty last line with the caret, and the paragraph does not become a heading
+
+#### Scenario: Divider as the first line
+- **WHEN** the owner inserts a divider in an empty note, types a paragraph after it, and inserts a second divider after that paragraph
+- **THEN** the note starts with an empty line before the first `---`, and it parses as a rule, a paragraph and a rule with no front matter
 
 #### Scenario: Code block with a language
 - **WHEN** the owner chooses Insert › Code Block and picks Swift
@@ -168,11 +172,16 @@ A list item inserted between items of its list SHALL get no blank line. Any othe
 - **THEN** the text reads `- a`, a blank line, the table, a blank line and `- b`, and it parses as a list, a table and a list
 
 ### Requirement: Blocks inserted at the end of a note
-A code block, table, quote or callout inserted at the end of a note SHALL be followed by a blank line and an empty last line, so text typed after it starts a paragraph.
+A code block, table, quote, callout, divider, image or file chip inserted at the end of a note SHALL be followed by a blank line and an empty last line, so text typed after it starts a paragraph. A divider, image or file chip inserted anywhere SHALL leave the caret on an empty line after it that starts a paragraph of its own, and a divider SHALL never be written as a note's first line.
 
 #### Scenario: Callout at the end of a note
 - **WHEN** the owner inserts a callout with the caret on the note's last line
 - **THEN** the callout is followed by a blank line and an empty last line, and text typed on that line is a paragraph outside the callout
+
+#### Scenario: Divider at the end of a note
+- **GIVEN** Live Preview shows a note whose last line is the paragraph "Done"
+- **WHEN** the owner inserts a divider from the "+" beside "Done" and types "Next"
+- **THEN** the text reads "Done", a blank line, `---`, a blank line and `Next`, and "Next" is a paragraph after the rule
 
 ### Requirement: Choosers ask only what a component needs
 A component that needs a choice SHALL ask for it in a small chooser: a size grid for tables, a type menu for callouts (Note, Tip, Warning, Danger, Quote), a language list with Other… for code blocks, the link editor for links and note links, the file panel for images and PDFs, and the shared date picker for dates. Choosers SHALL take key, commit on Return, close on Escape or ⌘W, and return focus to the note at its caret. Cancelling a chooser SHALL insert nothing and register no Undo.
@@ -224,7 +233,7 @@ The Format menu and a Turn Into submenu of the context menu SHALL change the sel
 - **THEN** the result parses as one callout holding three paragraphs
 
 ### Requirement: Kind changes keep the words
-A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends. Body Text on a callout with a title SHALL keep the title as its first paragraph.
+A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends. Body Text on a callout with a title SHALL keep the title as its first paragraph. Turn Into another kind on a callout SHALL first do the same, dropping a head line without a title, and then apply the chosen kind.
 
 #### Scenario: Lines into one heading
 - **WHEN** the paragraph `Plans for` (with two trailing spaces) and `Jon` is selected and the owner chooses Turn Into › Heading 2
@@ -233,6 +242,10 @@ A heading made from a paragraph of several lines SHALL join its lines with space
 #### Scenario: Callout with a title to body text
 - **WHEN** the caret is in the callout `> [!tip] Before you ship`, `> Run the tests` and the owner chooses Turn Into › Body Text
 - **THEN** the text reads `Before you ship`, a blank line and `Run the tests`, which parse as two paragraphs
+
+#### Scenario: Callout to quote
+- **WHEN** the caret is in the callout `> [!tip] Before you ship`, `> Run the tests` and the owner chooses Turn Into › Quote
+- **THEN** the text reads `> Before you ship`, `>` and `> Run the tests`, which parse as one quote holding two paragraphs
 
 ### Requirement: Block changes keep their parse
 Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, Return on an empty item or quote line) SHALL rewrite only line markers, fences, the blank lines that stop a neighbor from absorbing the edited lines or being changed by them, one level of indent of the nested lines of an item that leaves its list, and, where a requirement here says so, the line breaks it joins, so the result parses as the intended blocks.
@@ -274,15 +287,25 @@ When a list key adds, removes, indents or outdents an item of a numbered list th
 - **WHEN** the caret is at the end of the first item of `1. a`, `2. b`, `3. c` and the owner presses Return and types "x"
 - **THEN** the list reads `1. a`, `2. x`, `3. b`, `4. c`, nothing outside the list changed, and one Undo for the Return restores the numbers
 
-#### Scenario: Rejoin a split numbered list
-- **GIVEN** Return on the empty middle item of `1. a`, `2. `, `3. c` left `1. a`, a blank line, an empty line with the caret, a blank line and `3. c`
-- **WHEN** the owner presses Backspace on the still-empty line
-- **THEN** the text reads `1. a`, `2. c` and one Undo restores the split
-
 #### Scenario: Backspace on a middle numbered item
 - **GIVEN** Live Preview shows the list `1. a`, `2. b`, `3. c` with the caret before "b"
 - **WHEN** the owner presses Backspace
 - **THEN** the text reads `1. a`, a blank line, `b`, a blank line and `3. c`, and "b" parses as a paragraph
+
+### Requirement: Removing a numbered list's first item
+An item that leaves a numbered list at its start SHALL be a removal: the later items SHALL be renumbered from its number when they counted up by one, and a blank line SHALL separate the new paragraph from the list.
+
+#### Scenario: First numbered item to body text
+- **WHEN** the caret is in `1. a` of the list `1. a`, `2. b`, `3. c` and the owner chooses Turn Into › Body Text
+- **THEN** the text reads `a`, a blank line, `1. b` and `2. c`, which parse as a paragraph and a list of two items
+
+### Requirement: Rejoining a split list
+In Source and Live Preview, Backspace on an empty line with exactly one blank line on each side, between two parts of the same list or of quotes at the same depth, SHALL remove it and those blank lines as one Undo, joining the parts.
+
+#### Scenario: Rejoin a split numbered list
+- **GIVEN** in Source or Live Preview, Return on the empty middle item of `1. a`, `2. `, `3. c` left `1. a`, a blank line, an empty line with the caret, a blank line and `3. c`
+- **WHEN** the owner presses Backspace on the still-empty line
+- **THEN** the text reads `1. a`, `2. c` and one Undo restores the split
 
 ### Requirement: Quotes and callouts without markers
 In a quote or callout body line, Return SHALL start a new line with the same `> ` prefix, and Return on an empty body line SHALL end the block with a blank line before the caret's line (splitting the block when the line is in its middle), each as one Undo, in Source and Live Preview.
@@ -305,12 +328,17 @@ In Live Preview, Backspace at a line's content start SHALL, as one Undo, outdent
 - **THEN** the text reads `> Ship itFriday` as one quote line and one Undo restores both lines
 
 ### Requirement: Backspace in a callout
-In Live Preview, once callout heads are drawn, Backspace at the start of a callout's title or of its first body line SHALL select the head, so the body never joins the title, and a second Backspace SHALL turn the callout into body text. Until callout heads are drawn, a callout SHALL be edited as literal text, as in Source.
+In Live Preview, once callout heads are drawn, Backspace at the start of a callout's title or of its first body line SHALL select the head, so the body never joins the title, and a second Backspace SHALL turn the callout into body text. Forward Delete at the end of the title SHALL change nothing. Until callout heads are drawn, a callout SHALL be edited as literal text, as in Source.
 
 #### Scenario: Backspace at the first body line
 - **GIVEN** Live Preview draws the callout `> [!tip] Before you ship`, `> Run the tests` with its head, and the caret is before "Run"
 - **WHEN** the owner presses Backspace
 - **THEN** the head is selected and the note's text is unchanged
+
+#### Scenario: Forward Delete at the end of a title
+- **GIVEN** Live Preview draws the callout `> [!tip] Before you ship`, `> Run the tests` with its head, and the caret is after "ship"
+- **WHEN** the owner presses forward Delete
+- **THEN** the note's text is unchanged and no Undo is registered
 
 ### Requirement: Return in a heading
 In Live Preview, Return at a heading's content start with text after the caret SHALL insert the line break before the heading's marker, adding a blank line above when the line before would absorb the new line, and keep the caret at the heading's content start. Return elsewhere in a heading SHALL make the text after the caret body text. Each SHALL be one Undo.
@@ -321,7 +349,7 @@ In Live Preview, Return at a heading's content start with text after the caret S
 - **THEN** the text starts with an empty line and then `# Title`, the heading is still a heading, and the caret is before "Title"
 
 ### Requirement: Forward Delete beside hidden markers
-In Live Preview, forward Delete at the end of a line whose next line starts with a hidden block marker SHALL delete the line break and that marker together as one Undo, keeping the first line's kind, and SHALL select a unit that follows instead of deleting into it.
+In Live Preview, forward Delete at the end of a line whose next line starts with a hidden block marker SHALL delete the line break and that marker together as one Undo, keeping the first line's kind, and SHALL select a unit that follows instead of deleting into it. On an empty line before such a line, forward Delete SHALL remove the empty line and keep the next line's marker and kind.
 
 #### Scenario: Forward Delete into a heading
 - **GIVEN** Live Preview shows `Intro` above `## Plans`, with the caret at the end of "Intro"
@@ -332,6 +360,11 @@ In Live Preview, forward Delete at the end of a line whose next line starts with
 - **GIVEN** Live Preview shows the list `- a`, `- b`, with the caret at the end of "a"
 - **WHEN** the owner presses forward Delete
 - **THEN** the list reads `- ab`
+
+#### Scenario: Forward Delete on an empty line
+- **GIVEN** Live Preview shows `Intro`, a blank line, an empty line with the caret, and `## Plans`
+- **WHEN** the owner presses forward Delete
+- **THEN** the text reads `Intro`, a blank line and `## Plans`, and "Plans" is still a heading
 
 ### Requirement: Component shortcuts in the shortcut table
 The editor SHALL bind Body Text ⌃⌥⌘0, Heading 1 to 3 ⌃⌥⌘1 to ⌃⌥⌘3, Bulleted List ⇧⌘7, Numbered List ⇧⌘9, Checklist ⇧⌘L, Quote ⌘', Code Block ⌥⌘C and Table… ⌥⌘T while Notes ship, list them and the in-editor keys (Return, Tab, Shift-Tab, Space, Escape, Backspace) in the shortcut table, and show them in the menus and the Keyboard Shortcuts sheet. No chord SHALL appear twice in the table or collide with a built menu item.
@@ -382,7 +415,7 @@ In Live Preview, links and note links SHALL never show their syntax, and their t
 - **THEN** the text reads `[notes](https://example.com/a)!` and the URL was never shown
 
 ### Requirement: Editing a link's text keeps one link
-In Live Preview, every edit of a link's shown text SHALL leave one valid link, as one Undo. Text entering the shown text SHALL be escaped so the link stays one link, and a line break SHALL go after the link. Backspace and forward Delete at a link's edges SHALL delete a shown character. Removing all of the shown text SHALL remove the whole link. The first edit in a note link without display text SHALL add display text and keep the target.
+In Live Preview, every edit of a link's shown text SHALL leave one valid link, as one Undo. Text entering the shown text SHALL be escaped so the link stays one link, and a line break SHALL go after the link. Backspace and forward Delete at a link's edges SHALL delete a shown character. Removing all of the shown text SHALL remove the whole link. The first edit in a note link without display text, or in an autolink, SHALL add display text and keep the target.
 
 #### Scenario: Fix a typo in a note link
 - **GIVEN** Live Preview shows `[[Roadmap]]` as "Roadmap"
@@ -402,6 +435,19 @@ In Live Preview, every edit of a link's shown text SHALL leave one valid link, a
 #### Scenario: Delete all of a link's text
 - **WHEN** the owner selects all of a link's shown text "notes" and presses Delete
 - **THEN** the whole `[notes](https://example.com/a)` is gone, no hidden syntax is left behind, and one Undo restores it
+
+#### Scenario: Edit an autolink's text
+- **GIVEN** Live Preview shows `<https://example.com/a>` as "https://example.com/a"
+- **WHEN** the owner deletes the final "a"
+- **THEN** the text reads `[https://example.com/](https://example.com/a)` and the link still goes to `https://example.com/a`
+
+### Requirement: Selections across a link's edge
+In Live Preview, a deletion or replacement whose range crosses a link's edge SHALL remove only the selected shown characters on the link's side, keep the link's syntax unless all of its shown text is selected, and put replacement text outside the link, as one Undo.
+
+#### Scenario: Delete across a link's edge
+- **GIVEN** Live Preview shows `See [notes](https://example.com/a) today` as "See notes today"
+- **WHEN** the owner selects from between "no" and "tes" to the end of "today" and presses Delete
+- **THEN** the text reads `See [no](https://example.com/a)` and one Undo restores it
 
 ### Requirement: Tab in body text
 In Live Preview, Tab at the content start of a body paragraph SHALL insert nothing, so a paragraph never turns into an indented code block; Tab after the first character SHALL type a tab.
@@ -439,13 +485,42 @@ In Live Preview, a line that is wholly a unit (a divider, a code head, a collaps
 - **WHEN** the owner presses Down Arrow twice and types "x"
 - **THEN** the caret passed over the divider line without stopping on it, the last line reads `xNext`, and the `---` line is unchanged
 
+### Requirement: Typing above a divider
+In Live Preview, typing that makes the line directly above a `---` divider non-blank SHALL also insert a blank line before the divider in the same Undo, so the typed line never becomes a setext heading.
+
+#### Scenario: Type on the line above a divider
+- **GIVEN** Live Preview shows `Done`, a blank line, an empty line with the caret, and a divider on the line directly below it
+- **WHEN** the owner types "Next"
+- **THEN** the text reads `Done`, a blank line, `Next`, a blank line and `---`, "Next" is a paragraph, and the divider is still a rule
+
+### Requirement: Return on a selected unit
+In Live Preview, Return SHALL never replace a unit. With a divider, image or file chip selected it SHALL open an empty line after the unit as one Undo, with a code head selected it SHALL go to the first code line, and with a callout head selected to the start of the title.
+
+#### Scenario: Return on a selected divider
+- **GIVEN** Live Preview shows `Intro`, a blank line, a divider, a blank line and `Next`, with the divider selected
+- **WHEN** the owner presses Return and types "x"
+- **THEN** the text reads `Intro`, a blank line, `---`, a blank line, `x`, a blank line and `Next`, and the divider is unchanged
+
 ### Requirement: Leaving a block at the end of a note
-In Live Preview, when a code block, table or callout ends the note, Down Arrow on its last line, Escape from a table cell and a click below the last block SHALL add a blank line and an empty last line after it as one Undo and place the caret there.
+In Live Preview, when a code block, table, callout, divider, or an image or file chip alone on its line ends the note, Down Arrow on the last caret line in or before it, Escape from a table cell and a click below the last block SHALL add a blank line and an empty last line after it as one Undo and place the caret there.
 
 #### Scenario: Out of a code block at the end
 - **GIVEN** a note that ends with a fenced code block shown in Live Preview, with the caret on its last code line
 - **WHEN** the owner presses Down Arrow and types "Done"
 - **THEN** the text ends with the closing fence, a blank line and `Done` as a paragraph, and one Undo of the added line restores the note's end
+
+#### Scenario: Past a divider at the end
+- **GIVEN** Live Preview shows a note that ends with `Done`, a blank line and `---`, with the caret on that blank line
+- **WHEN** the owner presses Down Arrow and types "Next"
+- **THEN** the text ends with `---`, a blank line and `Next` as a paragraph, and one Undo of the added line restores the note's end
+
+### Requirement: Opening a line before a block that starts a note
+In Live Preview, when a note's first line is a divider, an image or file chip alone on its line, a table row, a code head or a callout head, Up Arrow on the note's first caret line and a click above the first line SHALL add an empty first line and a blank line before that block as one Undo and place the caret on the empty line.
+
+#### Scenario: Above a divider that starts the note
+- **GIVEN** Live Preview shows a note whose text is `---`, a blank line and `Plans`, with the caret before "Plans"
+- **WHEN** the owner presses Up Arrow and types "Intro"
+- **THEN** the text reads `Intro`, a blank line, `---`, a blank line and `Plans`, and "Intro" is a paragraph above the rule
 
 ### Requirement: Provenance on rendered components
 Text that is not first-party SHALL keep its 2 pt ink-3 margin rule and its "Text from outside Halo" rotor stop in Live Preview, including inside table rows, callout and code heads, images and file chips, whose views SHALL draw the rule beside the rows or units that hold such text.
@@ -456,10 +531,10 @@ Text that is not first-party SHALL keep its 2 pt ink-3 margin rule and its "Text
 - **THEN** the grid draws the margin rule beside that row and the rotor stops on its cells
 
 ### Requirement: Presentation never changes the note
-Drawing, revealing, view switches, folding, selection and scrolling SHALL NOT change the note's characters, taint runs or Undo history, apart from the one edit that "Leaving a block at the end of a note" describes, and SHALL write no version when there were no edits. Copy SHALL give Markdown with taint runs as in Source, and Find, completion, outline, dictation, paste and Halo writes SHALL act on the same canonical text and offsets in every editing view.
+Drawing, revealing, view switches, folding, selection and scrolling SHALL NOT change the note's characters, taint runs or Undo history, except the navigation edits of "Leaving a block at the end of a note" and "Opening a line before a block that starts a note", and SHALL write no version without edits. Copy SHALL give Markdown with taint runs as in Source, and Find, completion, outline, dictation, paste and Halo writes SHALL act on the same canonical text and offsets in every editing view.
 
 #### Scenario: Open and close without a version
-- **WHEN** a note written before this change is opened in Live Preview, every block is visited by clicking in it (not below the last block), and the note is closed
+- **WHEN** a note written before this change is opened in Live Preview, every block is visited by clicking in it (not below the last block or above the first), and the note is closed
 - **THEN** the stored bytes are identical and no version was written
 
 #### Scenario: Halo write while open
@@ -554,6 +629,22 @@ In Live Preview a callout SHALL draw a head with its type's symbol, the type men
 - **WHEN** Live Preview shows the callout `> [!warning]` with no title
 - **THEN** the head shows "Warning" as a placeholder, the placeholder is not in the note's text, and typing there writes the title after `> [!warning] `
 
+### Requirement: Callout title bytes
+In Live Preview, typing into an empty callout title SHALL write a space and the text after the head, and deleting a title's last character SHALL also remove that space, so the head line matches what Edit Title… writes. VoiceOver SHALL hear "No title" on the head while the title is empty.
+
+#### Scenario: Delete a title in place
+- **GIVEN** Live Preview shows the callout `> [!faq]- Why` with its head
+- **WHEN** the owner deletes the three characters of "Why"
+- **THEN** the line reads `> [!faq]-` with no trailing space
+
+### Requirement: Folded callout bodies
+In Live Preview, a folded callout body SHALL not be a caret position: arrows SHALL pass from the title to the line after the callout and back, a selection that reaches it SHALL take it whole, and an edit, Find, Undo or Halo write that would land in it SHALL unfold the callout first.
+
+#### Scenario: Arrow past a folded body
+- **GIVEN** Live Preview shows the folded callout `> [!faq]- Why`, `> Because`, then a blank line and `Next`, with the caret at the end of "Why"
+- **WHEN** the owner presses Down Arrow twice
+- **THEN** the caret is on `Next`, the callout stayed folded, and the note's text is unchanged
+
 ### Requirement: Code blocks with a language and Copy
 Format › Code Block Options SHALL change a code block's language, rewriting only the info string's first word as one Undo and showing the current language checked (as "Other: name" when it is not in the list), and Copy Code SHALL put the code's text on the pasteboard without its fences, in Source and Live Preview. In Live Preview a fenced code block SHALL draw a head with a language pop-up and Copy, its fences SHALL never be shown or be caret positions, and the code SHALL stay editable text.
 
@@ -604,7 +695,7 @@ Live Preview, table editing and component controls SHALL add no work on the dict
 - **THEN** no new decode starts until the gate opens, and the decodes resume after it
 
 ### Requirement: Obsidian-compatible round trip
-An automated test SHALL build notes only through the rendered controls, export them as an Obsidian vault, check the Obsidian syntax forms, import the export into a second library and find zero broken links, zero property type changes and identical bodies after the import's link rewrite. A manual open of the export in Obsidian SHALL be optional and SHALL NOT block a merge.
+An automated test SHALL build notes only through the editor's controls (menus, choosers, the link editor and, once Live Preview ships, its rendered controls), never typed Markdown, export them as an Obsidian vault, check the Obsidian syntax forms, import the export into a second library and find zero broken links, zero property type changes and identical bodies after the import's link rewrite. A manual open of the export in Obsidian SHALL be optional and SHALL NOT block a merge.
 
 #### Scenario: Export and import
 - **WHEN** `LiveEditingInteropTests` runs in `make test`
