@@ -183,6 +183,37 @@ import Testing
                 .contains(.declined))
     }
 
+    /// Replies of the D16 run at c3dfaeb09 that a person must check before using them (round 8): a change that kept
+    /// only the new word, one that opens with a label made of the command's words, and one that wrote the command back.
+    @Test func theRoundEightRunRepliesWarn() {
+        let weekday = "The sample review is Monday at 10:30. The courier still picks up on Friday."
+        let one = warnings(.change, weekday, "Thursday", "Change Monday to Thursday.")
+        #expect(one.contains(.shorter))
+        #expect(
+            one.contains {
+                if case .factsChanged(let facts) = $0 {
+                    facts.contains("10:30") && facts.contains("Friday")
+                } else {
+                    false
+                }
+            })
+        let inspection = "The inspection will be conducted by the crew on Tuesday. The $280 fee stays due on Tuesday."
+        let active = "Put the inspection sentence in active voice and leave the fee sentence untouched."
+        let rewritten = "The crew will conduct the inspection on Tuesday. The $280 fee stays due on Tuesday."
+        #expect(warnings(.change, inspection, rewritten, active) == [])
+        #expect(warnings(.change, inspection, "Active voice: " + rewritten, active) == [.instructionLeak])
+        #expect(warnings(.change, inspection, " active VOICE:\t" + rewritten, active) == [.instructionLeak])
+        // A label the source holds, one the command asks for as written, one from elsewhere, or one on a later line.
+        #expect(warnings(.change, "Active voice: " + inspection, "Active voice: " + rewritten, active) == [])
+        #expect(
+            warnings(.change, inspection, "Inspection: " + rewritten, "Start it with Inspection: in active voice.")
+                == [])
+        #expect(warnings(.change, inspection, "Revised: " + rewritten, active) == [])
+        #expect(warnings(.change, inspection, rewritten + "\nActive voice: yes", active) == [])
+        let reschedule = "Reschedule the inspection alone from Tuesday to Saturday. Preserve all other wording."
+        #expect(warnings(.change, inspection, reschedule, reschedule).contains(.instructionLeak))
+    }
+
     /// An apostrophe-less decline in the note exempts a reworded reply that is not only recased (round 7 run, mutants
     /// R6 and R7).
     @Test func apostropheLessDeclinesExemptARewording() {

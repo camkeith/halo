@@ -240,8 +240,9 @@ public enum CommandGuard {
                 warnings.append(.shorter)
             }
         }
-        if instruction.count >= 4,
-            !fourGrams(after).subtracting(fourGrams(before)).isDisjoint(with: fourGrams(instruction))
+        if instruction.count >= 4
+            && !fourGrams(after).subtracting(fourGrams(before)).isDisjoint(with: fourGrams(instruction))
+            || borrowsLabel(job, text)
         {
             warnings.append(.instructionLeak)
         }
@@ -991,6 +992,17 @@ public enum CommandGuard {
         guard !letters(opening).hasPrefix(letters(line)) else { return text }
         return String(text[range.upperBound...])
     }
+    /// The change opens with a label made of the command's words ("Active voice: The crew ..." for "Put it in active
+    /// voice", D16 round 8) that the source does not hold and the command does not ask for as written ("Summary:").
+    private static func borrowsLabel(_ job: CommandJob, _ text: String) -> Bool {
+        guard let match = leadingLabel.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let range = Range(match.range(at: 1), in: text)
+        else { return false }
+        let name = text[range].lowercased()
+        return !job.source.lowercased().contains(name + ":") && !job.instruction.lowercased().contains(name + ":")
+            && Set(words(name)).isSubset(of: Set(words(job.instruction)))
+    }
+    private static let leadingLabel = regex(#"\A(\p{L}[\p{L}\p{N} '\x{2019}-]{0,39}):[ \t]"#)
     private static let greeting = regex(
         #"^\s*(?:(?:dear|hi|hello)(?:[ \t]+[^\r\n,!:]+)?[,!:]|(?:regards|best regards|kind regards|sincerely|cheers)[,!]?[ \t]*(?:$|\r?$))"#,
         [.caseInsensitive, .anchorsMatchLines])
