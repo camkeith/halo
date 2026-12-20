@@ -479,8 +479,8 @@ extension MeetingReplayReaderTests {
     }
 
     /// Rename a call, then click beside the words or in the empty space under a short transcript: the name is kept and
-    /// Space plays.
-    @Test(arguments: [3, 60], [NSPoint(x: 790, y: 300), NSPoint(x: 790, y: 110)])
+    /// Space plays. The click is left of the scroll bar, which a Mac without a trackpad shows beside a long page.
+    @Test(arguments: [3, 60], [NSPoint(x: 770, y: 300), NSPoint(x: 770, y: 110)])
     func aClickBesideTheWordsEndsAnEditOfTheTitle(_ lines: Int, _ point: NSPoint) async throws {
         let segments = Self.call(lines)
         let page = try Page(segments)
@@ -498,6 +498,7 @@ extension MeetingReplayReaderTests {
                 field = Self.all(NSTextField.self, in: page.host).first { $0.stringValue == "Weekly sync" }
                 return field != nil
             })
+        page.scroll.scrollerStyle = .legacy
         try await page.play(for: 0.2)
         let title = try #require(field)
         #expect(page.window.makeFirstResponder(title))
