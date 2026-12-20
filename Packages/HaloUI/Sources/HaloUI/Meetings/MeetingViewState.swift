@@ -14,14 +14,18 @@ public struct MeetingSegmentInput: Equatable, Sendable, Identifiable {
     public var id: String
     public var speaker: MeetingSpeaker
     public var startMilliseconds: Int
+    public var endMilliseconds: Int
     public var text: String
     /// From the final pass; live caption segments are false.
     public var isFinal: Bool
 
-    public init(id: String, speaker: MeetingSpeaker, startMilliseconds: Int, text: String, isFinal: Bool) {
+    public init(
+        id: String, speaker: MeetingSpeaker, startMilliseconds: Int, endMilliseconds: Int, text: String, isFinal: Bool
+    ) {
         self.id = id
         self.speaker = speaker
         self.startMilliseconds = startMilliseconds
+        self.endMilliseconds = endMilliseconds
         self.text = text
         self.isFinal = isFinal
     }
@@ -165,6 +169,12 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.timeZone = timeZone
         self.locale = locale
     }
+
+    /// The segments the page shows: a track that has final segments shows only those. Playback follows the same ones.
+    public var shownSegments: [MeetingSegmentInput] {
+        let finalTracks = Set(segments.filter(\.isFinal).map(\.speaker))
+        return segments.filter { $0.isFinal == finalTracks.contains($0.speaker) }
+    }
 }
 
 /// A button inside the meeting page's notes.
@@ -303,6 +313,9 @@ public struct MeetingViewState: Equatable, Sendable {
         + "summary and action items go too, because they may repeat them, and so do answers in Ask that used this "
         + "meeting. This can't be undone. Files you exported are not changed."
     public static let redactButton = "Redact"
+    public static let playFromHere = "Play from Here"
+    /// "Play from 12:04".
+    static func playFrom(_ time: String) -> String { "Play from \(time)" }
     public static let nothingSaid = "Nothing said yet."
     public static let jumpToLive = "Jump to live"
     public static let readLatestCaption = "Read latest caption"
@@ -409,10 +422,9 @@ public struct MeetingViewState: Equatable, Sendable {
             redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)
     }
 
-    /// Rows and gap rows in time order. A track that has final segments shows only those; a gap ends a turn.
+    /// Rows and gap rows in time order, from the segments the page shows; a gap ends a turn.
     private static func items(_ input: MeetingViewInput, me: String, others: String) -> [MeetingTranscriptItem] {
-        let finalTracks = Set(input.segments.filter(\.isFinal).map(\.speaker))
-        let segments = input.segments.filter { $0.isFinal == finalTracks.contains($0.speaker) }
+        let segments = input.shownSegments
         let gaps = input.gaps.filter { gap in
             guard gap.reason == .callAudioLost else { return true }
             return !input.inPerson && input.othersCaptured

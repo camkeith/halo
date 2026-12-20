@@ -28,6 +28,39 @@
                     DictationsFixtures.state(.list), meeting: MeetingViewState.make(input(page)), dialog: dialog))
         }
 
+        /// A finished meeting with its player (add-meeting-replay task 1.10).
+        enum Replay {
+            /// Never played: the page reads as it does without a player.
+            case ready
+            case playing
+            /// The person scrolled back to the top while a later line plays.
+            case jump
+            case narrow
+        }
+
+        static func replay(_ replay: Replay) -> NSWindow {
+            let long = replay == .jump
+            let input = make(
+                phase: .done, duration: long ? 360_000 : 90_000,
+                segments: segments(final: true, repeats: long ? 4 : 1), gaps: [dictation])
+            let playback: MeetingPlaybackController =
+                switch replay {
+                case .ready: .fixture(input)
+                case .playing, .narrow: .fixture(input, at: 47)
+                case .jump: .fixture(input, at: 317, isScrolledAway: true)
+                }
+            var state = LibraryFixtures.shipped(.section(.meetings))
+            state.path = [.item(.meeting, input.id)]
+            let owners = LibraryOwnerViews.fixed(
+                DictationsFixtures.state(.list), meeting: MeetingViewState.make(input), playback: playback)
+            let window = LibraryFixtures.window(state, ownerView: owners)
+            if replay == .narrow {
+                window.setContentSize(
+                    NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
+            }
+            return window
+        }
+
         static func window(_ step: Step) -> NSWindow {
             MeetingAudioStepWindowController.makeWindow(state: state(step))
         }
@@ -103,9 +136,11 @@
         private static func segments(final: Bool, repeats: Int = 1) -> [MeetingSegmentInput] {
             (0..<repeats).flatMap { pass in
                 lines.enumerated().map { index, line in
-                    MeetingSegmentInput(
+                    let next = index + 1 < lines.count ? lines[index + 1].1 : 90
+                    return MeetingSegmentInput(
                         id: "\(final ? "final" : "live")-\(pass)-\(index)", speaker: line.0,
-                        startMilliseconds: (pass * 90 + line.1) * 1_000, text: line.2, isFinal: final)
+                        startMilliseconds: (pass * 90 + line.1) * 1_000,
+                        endMilliseconds: (pass * 90 + next) * 1_000, text: line.2, isFinal: final)
                 }
             }
         }

@@ -15,6 +15,8 @@ import Observation
     private(set) var refreshRevision = 0
     private(set) var volumeMe: Float = 1
     private(set) var volumeOthers: Float = 1
+    /// Lets the page's transcript follow what plays (add-meeting-replay D2).
+    @ObservationIgnored let reader = MeetingReplayReader()
 
     @ObservationIgnored private let queue: MeetingPlaybackQueue
     @ObservationIgnored private let defaults: UserDefaults
@@ -32,6 +34,8 @@ import Observation
     @ObservationIgnored var canPlay: @MainActor () -> Bool = { true }
     @ObservationIgnored var willPlay: @MainActor () -> Void = {}
     @ObservationIgnored private var speech: [Range<Int>] = []
+    /// The lines the page shows.
+    @ObservationIgnored private var lines: [MeetingReplayReader.Line] = []
     private(set) var silences = MeetingSilences()
     private(set) var skipSilences = false
     private var duration = 0.0
@@ -54,15 +58,24 @@ import Observation
             self?.isPlaying = false
             self?.isEngaged = false
             self?.position = 0
+            self?.syncReader()
         }
         queue.onFailure = { [weak self] in
             self?.isPlaying = false
             self?.unavailable = true
+            self?.syncReader()
         }
         queue.onInterruption = { [weak self] frame in
             if let frame { self?.position = Double(frame) / Self.sampleRate }
             self?.isPlaying = false
             self?.resumeAfterScrub = false
+            self?.syncReader()
+        }
+        reader.toggle = { [weak self] in self?.toggle() }
+        reader.play = { [weak self] id, _, plays in
+            guard let self, let line = reader.line(id) else { return }
+            seek(to: Double(line.startMilliseconds) / 1_000)
+            if plays { play() }
         }
         sleepObserver = sleepCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
@@ -113,8 +126,12 @@ import Observation
         if owner != nil { refreshRevision += 1 }
     }
 
-    /// A title or live transcript update does not discard a source whose audio membership is still current.
-    func present(_ record: MeetingRecord?, segments: [MeetingSegment] = [], owner: UUID, store: LocalStore) {
+    /// A title or live transcript update does not discard a source whose audio membership is still current. `shown` is
+    /// the segments the page shows, the only ones playback follows.
+    func present(
+        _ record: MeetingRecord?, segments: [MeetingSegment] = [], shown: Set<String> = [], owner: UUID,
+        store: LocalStore
+    ) {
         guard self.owner == owner, !suspended else { return }
         guard let record, record.id == meetingID, record.hasAudio, record.trashedAt == nil,
             [.done, .interrupted, .failed].contains(record.state)
@@ -129,7 +146,12 @@ import Observation
             else { return nil }
             return (max(0, segment.startMs) * framesPerMs)..<(segment.endMs * framesPerMs)
         }
+        let lines = segments.filter { shown.contains($0.id) }.map {
+            MeetingReplayReader.Line(id: $0.id, startMilliseconds: $0.startMs, endMilliseconds: $0.endMs)
+        }
         if generation == record.redactionGeneration, recordings == record.recordings {
+            self.lines = lines
+            giveLines()
             guard speech != spans else { return }
             speech = spans
             if let source {
@@ -145,6 +167,7 @@ import Observation
         }
         clear()
         speech = spans
+        self.lines = lines
         generation = record.redactionGeneration
         recordings = record.recordings
         loading = true
@@ -157,6 +180,8 @@ import Observation
                 self.silences = MeetingSilences(speech: self.speech, sampleCount: source.sampleCount)
                 self.duration = Double(source.sampleCount) / Self.sampleRate
                 self.loading = false
+                self.giveLines()
+                self.syncReader()
                 for track in MeetingTrack.allCases {
                     let envelope = try await source.envelope(for: track)
                     guard loadToken == token, !Task.isCancelled else { return }
@@ -191,7 +216,24 @@ import Observation
         position = 0
         envelopes = [:]
         version += 1
+        lines = []
+        giveLines()
+        syncReader()
     }
+
+    /// Nothing plays from a line that starts where the audio that is left has ended, so the reader does not get it.
+    private func giveLines() {
+        reader.setLines(lines.filter { Double($0.startMilliseconds) < duration * 1_000 })
+    }
+
+    /// Tells the reader what plays, after every change of it.
+    private func syncReader() {
+        reader.update(
+            isAvailable: ready, isEngaged: isEngaged, isPlaying: isPlaying, rate: speed.rate, seeks: seeks)
+    }
+
+    /// The player's position on one frame.
+    func frame(_ seconds: Double) { reader.advance(to: seconds) }
 
     func retry() {
         guard unavailable else { return }
@@ -228,6 +270,7 @@ import Observation
         queue.play(source, from: frame, skipping: skipSilences ? silences : MeetingSilences())
         isPlaying = true
         isEngaged = true
+        syncReader()
     }
 
     func setSkipSilences(_ enabled: Bool) {
@@ -242,6 +285,7 @@ import Observation
         position = playbackPosition
         queue.stop()
         isPlaying = false
+        syncReader()
     }
 
     func toggle() { isPlaying ? pause() : play() }
@@ -252,6 +296,7 @@ import Observation
         if wasPlaying { pause() }
         position = min(max(seconds, 0), duration)
         seeks += 1
+        syncReader()
         if wasPlaying, position < duration { play() }
     }
 
@@ -272,11 +317,13 @@ import Observation
         self.speed = speed
         queue.rate = Float(speed.rate)
         defaults.set(speed.rate, forKey: PlaybackKind.meeting.speedDefaultsKey)
+        syncReader()
     }
 
     func resetSpeed() {
         speed = .normal
         queue.rate = Float(speed.rate)
+        syncReader()
     }
 
     func setVolume(_ gain: Float, for track: MeetingTrack) {
@@ -309,3 +356,54 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
     func wordStart(at location: Int) -> Double? { nil }
     func wordStart(from seconds: Double, forward: Bool) -> Double? { nil }
 }
+
+#if DEBUG
+    extension MeetingPlaybackController {
+        /// A player over `input` for snapshots and tests, with a drawn contour and no audio. Without a position it was
+        /// never played; with one it plays there and stays there. `isScrolledAway` is the page after the person
+        /// scrolled.
+        static func fixture(
+            _ input: MeetingViewInput, at position: Double? = nil, isScrolledAway: Bool = false
+        ) -> MeetingPlaybackController {
+            let playback = MeetingPlaybackController(
+                defaults: UserDefaults(suiteName: "io.github.camkeith.halo.meeting-replay-fixture") ?? .standard)
+            playback.meetingID = input.id
+            playback.duration = Double(input.durationMilliseconds) / 1_000
+            for (index, track) in MeetingTrack.allCases.enumerated() {
+                playback.envelopes[track] = fixtureEnvelope(
+                    input.shownSegments.filter { ($0.speaker == .me) == (track == .me) },
+                    milliseconds: input.durationMilliseconds, phase: index)
+            }
+            playback.lines = input.shownSegments.map {
+                .init(id: $0.id, startMilliseconds: $0.startMilliseconds, endMilliseconds: $0.endMilliseconds)
+            }
+            if let position {
+                playback.position = position
+                playback.isEngaged = true
+                playback.isPlaying = true
+            }
+            playback.giveLines()
+            playback.syncReader()
+            if isScrolledAway {
+                playback.reader.showsTranscript = true
+                playback.reader.userScrolled()
+            }
+            return playback
+        }
+
+        private static func fixtureEnvelope(
+            _ segments: [MeetingSegmentInput], milliseconds: Int, phase: Int
+        ) -> WaveformEnvelope {
+            var peaks = [Float](repeating: 0.004, count: milliseconds * WaveformEnvelope.peaksPerSecond / 1_000)
+            for segment in segments {
+                let start = segment.startMilliseconds * WaveformEnvelope.peaksPerSecond / 1_000
+                let end = segment.endMilliseconds * WaveformEnvelope.peaksPerSecond / 1_000
+                for index in max(0, start)..<max(start, min(end, peaks.count)) {
+                    let syllable = abs(sin(Double(index + phase * 7) / 9))
+                    peaks[index] = Float(0.06 + 0.3 * syllable * abs(sin(Double(index) / 61)))
+                }
+            }
+            return WaveformEnvelope(peaks: peaks)
+        }
+    }
+#endif

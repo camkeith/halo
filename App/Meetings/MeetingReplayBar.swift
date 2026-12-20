@@ -10,8 +10,10 @@ struct MeetingReplayBar: View {
         Group {
             if let state = playback.state {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                    TranscriptPlayerRow(state: state, actions: playback.actions, source: playback)
-                        .frame(height: TranscriptPlayerView.meetingHeight)
+                    TranscriptPlayerRow(
+                        state: state, actions: playback.actions, source: playback, onFrame: playback.frame
+                    )
+                    .frame(height: TranscriptPlayerView.meetingHeight)
                     HStack(spacing: HaloTokens.Spacing.md) {
                         Button {
                             playback.skip(by: -15)

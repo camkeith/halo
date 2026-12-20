@@ -524,6 +524,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
+    /// A dictation's detail takes this itself, so it reaches the window only for a meeting (add-meeting-replay).
+    @objc func jumpToPlaying(_ sender: Any?) {
+        meetingPlayback?.reader.jumpToPlaying()
+    }
+
     private var meetingPlayback: MeetingPlaybackController? {
         guard case .item(.meeting, let id) = model.state.path.last,
             let playback = model.meetingPages?.playback, playback.meetingID == id,
@@ -613,6 +618,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard NSApp.keyWindow === window else { return false }
             return Self.playbackEnabled(
                 canControl: canPerformPlayback(action), firstResponder: window.firstResponder)
+        }
+        if menuItem.action == #selector(jumpToPlaying(_:)) {
+            return NSApp.keyWindow === window
+                && Self.playbackEnabled(
+                    canControl: meetingPlayback?.reader.canJump == true, firstResponder: window.firstResponder)
         }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)

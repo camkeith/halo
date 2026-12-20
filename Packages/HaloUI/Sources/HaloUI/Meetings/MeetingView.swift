@@ -78,6 +78,8 @@ public struct MeetingView: View {
     private let citedSegmentID: String?
     /// Nil until the meeting ended: then the page is the live transcript with no tabs.
     private let summary: MeetingSummaryViewState?
+    /// Lets the transcript follow playback; nil for a live meeting.
+    private let replay: MeetingReplayReader?
     @State private var tab: MeetingTab
     /// The citation the person followed from the Summary tab.
     @State private var followed: MeetingSummaryAnchor?
@@ -91,9 +93,11 @@ public struct MeetingView: View {
 
     public init(
         state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil,
-        citedSegmentID: String? = nil, summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil
+        citedSegmentID: String? = nil, summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil,
+        replay: MeetingReplayReader? = nil
     ) {
         self.summary = summary
+        self.replay = replay
         _tab = State(initialValue: tab ?? (citedSegmentID == nil ? .summary : .transcript))
         self.state = state
         self.actions = actions
@@ -116,6 +120,7 @@ public struct MeetingView: View {
         followed = anchor
         tab = .transcript
         transcriptFocused = true
+        replay?.holdTarget()
         actions.summary(.play(anchor))
     }
 
@@ -127,6 +132,11 @@ public struct MeetingView: View {
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                     proxy.scrollTo(citedRowID, anchor: .center)
+                }
+                .background {
+                    if let replay {
+                        FollowPlayback(replay: replay, showsTranscript: !showsSummary, proxy: proxy)
+                    }
                 }
         }
     }
@@ -168,6 +178,16 @@ public struct MeetingView: View {
         .focusEffectDisabled()
         .focused($transcriptFocused)
         .defaultFocus($transcriptFocused, true)
+        .onKeyPress(keys: [.space], phases: .down) { press in
+            guard let replay, replay.isAvailable, press.modifiers.isEmpty, !keysAreTaken else { return .ignored }
+            replay.toggle()
+            return .handled
+        }
+        // A key scrolls the page without a live scroll of its scroll view.
+        .onKeyPress(keys: [.pageUp, .pageDown, .home, .end, .upArrow, .downArrow]) { _ in
+            if !keysAreTaken { replay?.userScrolled() }
+            return .ignored
+        }
         // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
         .defaultScrollAnchor(state.isLive ? .bottom : .top, for: .sizeChanges)
         .defaultScrollAnchor(.top, for: .alignment)
@@ -192,6 +212,9 @@ public struct MeetingView: View {
                     .buttonStyle(.glass)
                     .padding(.bottom, HaloTokens.Spacing.lg)
             }
+        }
+        .overlay(alignment: .bottom) {
+            if let replay, !showsSummary { JumpToPlaying(replay: replay) }
         }
         .accessibilityAction(named: S.readLatestCaption) {
             guard let latest = state.latestCaption else { return }
@@ -270,6 +293,12 @@ public struct MeetingView: View {
         }
     }
 
+    /// The title, the summary's lines and the header's controls are on this page too, and their keys are theirs.
+    private var keysAreTaken: Bool {
+        let responder = NSApp.keyWindow?.firstResponder
+        return responder is NSControl || (responder as? NSTextView)?.isEditable == true
+    }
+
     private var redactedLineIsGone: Bool {
         guard case .redact(let segment) = dialog else { return false }
         return !state.items.contains { if case .row(let row) = $0 { row.id == segment } else { false } }
@@ -291,13 +320,23 @@ public struct MeetingView: View {
                 ForEach(state.items) { item in
                     switch item {
                     case .row(let row):
-                        MeetingRowView(row: row, collapsed: collapsed, cited: citedSegments.contains(row.id))
-                            .id(item.id)
-                            .contextMenu {
-                                Button(S.redact, role: .destructive) { dialog = .redact(segmentID: row.id) }
-                                    .disabled(!state.redactEnabled)
+                        MeetingRowView(
+                            row: row, collapsed: collapsed, cited: citedSegments.contains(row.id),
+                            replay: replay?.isAvailable == true ? replay : nil,
+                            menuItems: {
+                                [
+                                    MenuAction.item(S.redact, isEnabled: state.redactEnabled) {
+                                        dialog = .redact(segmentID: row.id)
+                                    }
+                                ]
                             }
-                            .onAppear { actions.rowAppeared?(row.id) }
+                        )
+                        .id(item.id)
+                        .contextMenu {
+                            Button(S.redact, role: .destructive) { dialog = .redact(segmentID: row.id) }
+                                .disabled(!state.redactEnabled)
+                        }
+                        .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
                         MeetingGapView(gap: gap, collapsed: collapsed)
                     }
@@ -463,6 +502,9 @@ private struct MeetingRowView: View {
     let collapsed: Bool
     /// The words behind a citation: gold-wash, and the time in ink so it stays readable on it.
     let cited: Bool
+    /// Set while the meeting's audio is ready.
+    let replay: MeetingReplayReader?
+    let menuItems: @MainActor () -> [NSMenuItem]
 
     private static let speakerStyle = TypeStyle(
         face: .sfPro, size: 11, lineHeight: 14, weight: .semibold, wght: nil, wdth: nil, tracking: nil, textStyle: nil)
@@ -503,9 +545,29 @@ private struct MeetingRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(cited ? "Cited. \(row.accessibilityLabel)" : row.accessibilityLabel)
         .accessibilityHint(row.speakerHint ?? "")
+        .accessibilityActions {
+            if let play { Button(MeetingViewState.playFromHere, action: play) }
+        }
     }
 
-    private var time: some View {
+    /// Plays the meeting from this line; nil when its audio is gone.
+    private var play: (() -> Void)? {
+        guard let replay, replay.line(row.id) != nil else { return nil }
+        return { replay.play(row.id, nil, true) }
+    }
+
+    @ViewBuilder private var time: some View {
+        if let play {
+            Button(action: play) { timeText }
+                .buttonStyle(TimeButtonStyle())
+                .focusable(false)
+                .help(MeetingViewState.playFrom(row.time))
+        } else {
+            timeText
+        }
+    }
+
+    private var timeText: some View {
         Text(row.time)
             .haloTextStyle(HaloTokens.Typography.monoMeta)
             .foregroundStyle(cited ? HaloTokens.Color.ink.color : HaloTokens.Color.ink3.color)
@@ -521,12 +583,88 @@ private struct MeetingRowView: View {
     }
 
     private var text: some View {
-        Text(row.text)
-            .haloTextStyle(HaloTokens.Typography.readingHuman)
-            .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.textToken.color)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+        words
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var words: some View {
+        if let replay {
+            MeetingRowText(row: row, cited: cited, reader: replay, menuItems: menuItems)
+                // The speaker and the time beside it stand on its first line, as they do beside a `Text`.
+                .alignmentGuide(.firstTextBaseline) { _ in MeetingRowText.firstBaseline }
+        } else {
+            Text(row.text)
+                .haloTextStyle(HaloTokens.Typography.readingHuman)
+                .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.textToken.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// A line's time while it can be played: the same words in the same place, with the soft fill of Halo's other bare
+/// controls under the pointer.
+private struct TimeButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { TimeButtonBody(configuration: configuration) }
+}
+
+private struct TimeButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+                    .fill(
+                        HaloTokens.Color.sidebarSelection.color.opacity(
+                            configuration.isPressed ? AskWash.pressed : hovering ? AskWash.hover : 0)
+                    )
+                    .padding(.horizontal, -HaloTokens.Spacing.xs)
+            }
+            .contentShape(Rectangle())
+            .pointerStyle(.link)
+            .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Following playback
+
+/// Scrolls the page to the line being spoken. A view of its own, so a new target does not build the page again.
+private struct FollowPlayback: View {
+    let replay: MeetingReplayReader
+    let showsTranscript: Bool
+    let proxy: ScrollViewProxy
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: showsTranscript, initial: true) { _, shows in replay.showsTranscript = shows }
+            .onChange(of: replay.target) { _, target in
+                guard let target, showsTranscript else { return }
+                withAnimation(PlayerMotion.reduceMotion ? nil : .easeInOut(duration: HaloTokens.Motion.snap)) {
+                    proxy.scrollTo(
+                        "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
+                }
+            }
+    }
+}
+
+/// Shown where Jump to live sits, once the person scrolled away from what plays.
+private struct JumpToPlaying: View {
+    let replay: MeetingReplayReader
+
+    var body: some View {
+        if replay.isPlaying, !replay.isFollowing {
+            Button {
+                replay.jumpToPlaying()
+            } label: {
+                Label("Jump to Playing", systemImage: PlayerSymbols.jumpToPlaying)
+            }
+            .buttonStyle(.glass)
+            .help("Scroll back to the words being played.")
+            .padding(.bottom, HaloTokens.Spacing.lg)
+        }
     }
 }
 

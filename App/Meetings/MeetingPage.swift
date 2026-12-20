@@ -201,7 +201,8 @@ extension LocalStore: MeetingPageStore {}
             })
         if let store = context.store as? LocalStore, mounted {
             playback?.present(
-                snapshot?.record, segments: snapshot?.segments ?? [], owner: playbackOwner, store: store)
+                snapshot?.record, segments: snapshot?.segments ?? [],
+                shown: Set((input?.shownSegments ?? []).map(\.id)), owner: playbackOwner, store: store)
         }
         if mounted, needsTicks { startTicks() }
     }
@@ -456,7 +457,8 @@ extension LocalStore: MeetingPageStore {}
             segments: segments.map { segment in
                 MeetingSegmentInput(
                     id: segment.id, speaker: segment.track == .me ? .me : .others,
-                    startMilliseconds: segment.startMs, text: segment.text, isFinal: segment.pass == .final)
+                    startMilliseconds: segment.startMs, endMilliseconds: segment.endMs, text: segment.text,
+                    isFinal: segment.pass == .final)
             },
             gaps: record.spans.compactMap(Self.gap),
             finalEngine: record.finalEngine.flatMap(SpeechEngineID.init(rawValue:))?.displayName,

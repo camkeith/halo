@@ -24,7 +24,8 @@ import Testing
         _ id: String, _ speaker: MeetingSpeaker, _ seconds: Int, _ text: String, final: Bool = true
     ) -> MeetingSegmentInput {
         MeetingSegmentInput(
-            id: id, speaker: speaker, startMilliseconds: seconds * 1_000, text: text, isFinal: final)
+            id: id, speaker: speaker, startMilliseconds: seconds * 1_000, endMilliseconds: seconds * 1_000 + 1_500,
+            text: text, isFinal: final)
     }
 
     private func rows(_ state: MeetingViewState) -> [MeetingRow] {
@@ -43,6 +44,16 @@ import Testing
             ]))
         #expect(rows(state).map(\.id) == ["m1", "o1", "m2", "o2"])
         #expect(rows(state).map(\.time) == ["0:02", "0:05", "0:09", "0:09"])
+    }
+
+    /// Playback follows the rows the page shows and no live line a final one replaced.
+    @Test func theShownSegmentsAreTheRows() {
+        let input = input(segments: [
+            segment("live", .me, 1, "One", final: false), segment("m1", .me, 2, "One"),
+            segment("o1", .others, 3, "Two", final: false),
+        ])
+        #expect(input.shownSegments.map(\.id) == ["m1", "o1"])
+        #expect(rows(MeetingViewState.make(input)).map(\.id) == ["m1", "o1"])
     }
 
     @Test func speakerLabelOnlyOnAChange() {

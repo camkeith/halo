@@ -399,17 +399,23 @@ public final class DictationDetailScrollView: NSScrollView {
     }
 
     /// SF Pro 15/22 in `ink`: dictated words are the user's words (DESIGN.md), so not New York. Each replacement's
-    /// words carry a 1 pt dotted underline in `ink-3` (D10); the letters keep `ink`.
-    static func reading(_ text: String, markers: [DictationReplacementMarker] = []) -> NSAttributedString {
+    /// words carry a 1 pt dotted underline in `ink-3` (D10); the letters keep `ink`. A meeting's line passes its own
+    /// size, with no gap between paragraphs, and its speaker's color (add-meeting-replay D1).
+    static func reading(
+        _ text: String, markers: [DictationReplacementMarker] = [], size: CGFloat = 15, lineHeight: CGFloat = 22,
+        lineSpacing: CGFloat = 0, paragraphGap: CGFloat = HaloTokens.Layout.paragraphGap,
+        color: ColorToken = HaloTokens.Color.ink
+    ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = 22
-        paragraph.maximumLineHeight = 22
-        paragraph.paragraphSpacing = HaloTokens.Layout.paragraphGap
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        paragraph.lineSpacing = lineSpacing
+        paragraph.paragraphSpacing = paragraphGap
         let result = NSMutableAttributedString(
             string: text,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 15),
-                .foregroundColor: HaloTokens.Color.ink.nsColor,
+                .font: NSFont.systemFont(ofSize: size),
+                .foregroundColor: color.nsColor,
                 .paragraphStyle: paragraph,
             ])
         let length = result.length
@@ -553,6 +559,14 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     }
     /// A key scrolled the page (Page Up and Down, Home, End), so the detail stops following playback.
     var scrolledByKey: () -> Void = {}
+    /// The ink of words already spoken where the text itself rests in another ink (a meeting's Others lines are
+    /// `ink-2`); nil shows the text's own color (add-meeting-replay D4).
+    var playedColor: NSColor?
+    /// Items the owner adds under the text's own menu, made new each time it opens (a menu item fits one menu).
+    var extraItems: () -> [NSMenuItem] = { [] }
+    /// False keeps the text out of the Tab order, where a page holds one text view for each line; a click still
+    /// selects in it.
+    var isKeyView = true
     /// The end of the played prefix the rendering attributes describe; -1 when the text is plain.
     private(set) var appliedBound = -1
     private(set) var currentRange: NSRange?
@@ -577,9 +591,10 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
 
     /// Played words (through the current one) in ink, the rest in ink-2, through TextKit 2 rendering attributes on the
     /// changed range only, never the text storage; the current word on a soft `sunken` fill (never gold, no outline).
-    func apply(_ highlight: ReadingHighlight?, rate: Double) {
+    /// `fades` is false for a line that only now scrolls into view.
+    func apply(_ highlight: ReadingHighlight?, rate: Double, fades: Bool = true) {
         guard let highlight, let manager = textLayoutManager else {
-            if appliedBound != -1 { fadeAll() }
+            if appliedBound != -1, fades { fadeAll() }
             resetHighlight()
             return
         }
@@ -590,11 +605,10 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
             if let range = textRange(NSRange(location: bound, length: length - bound)) {
                 manager.setRenderingAttributes([.foregroundColor: unplayed], for: range)
             }
-            fadeAll()
-        } else if bound > appliedBound,
-            let range = textRange(NSRange(location: appliedBound, length: bound - appliedBound))
-        {
-            manager.removeRenderingAttribute(.foregroundColor, for: range)
+            if playedColor != nil { showPlayed(NSRange(location: 0, length: bound), in: manager) }
+            if fades { fadeAll() }
+        } else if bound > appliedBound {
+            showPlayed(NSRange(location: appliedBound, length: bound - appliedBound), in: manager)
         } else if bound < appliedBound, let range = textRange(NSRange(location: bound, length: appliedBound - bound)) {
             manager.setRenderingAttributes([.foregroundColor: unplayed], for: range)
         }
@@ -602,6 +616,15 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
         // A timeline aligned to the text before an edit can point past the end until the new one arrives.
         let current = highlight.current.flatMap { NSMaxRange($0) <= length ? $0 : nil }
         moveFill(to: current, milliseconds: highlight.currentMilliseconds, rate: rate)
+    }
+
+    private func showPlayed(_ range: NSRange, in manager: NSTextLayoutManager) {
+        guard range.length > 0, let range = textRange(range) else { return }
+        if let playedColor {
+            manager.setRenderingAttributes([.foregroundColor: playedColor], for: range)
+        } else {
+            manager.removeRenderingAttribute(.foregroundColor, for: range)
+        }
     }
 
     /// The engage and end-of-playback change explained with motion: a short crossfade of the whole text over `quick`
@@ -698,6 +721,8 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
         super.keyDown(with: event)
     }
 
+    override var canBecomeKeyView: Bool { isKeyView && super.canBecomeKeyView }
+
     private static let scrollCommands: Set<Selector> = [
         #selector(scrollPageUp(_:)), #selector(scrollPageDown(_:)), #selector(pageUp(_:)), #selector(pageDown(_:)),
         #selector(pageUpAndModifySelection(_:)), #selector(pageDownAndModifySelection(_:)),
@@ -713,6 +738,11 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
+        let extra = extraItems()
+        if !extra.isEmpty {
+            menu.addItem(.separator())
+            extra.forEach(menu.addItem)
+        }
         guard timed else { return menu }
         let point = convert(event.locationInWindow, from: nil)
         let index = characterIndexForInsertion(at: point)
