@@ -270,14 +270,6 @@ public struct InputEnvironment: Sendable, Equatable {
     /// the frontmost app's (add-ask D13). It reads a stored flag and never walks the responder chain.
     public var inProcessTarget: (@MainActor () -> InProcessTarget?)?
 
-    /// Held while a voice command writes into another app (add-voice-commands slice 2). A dictation about to write
-    /// there checks it once, synchronously; only while it is held does it wait, at most `commandWriteLimit`, and then
-    /// reads its target again as after cleanup (D7). Nil: nothing to wait for.
-    @ObservationIgnored public var insertionGate: InsertionGate?
-    /// The longest a dictation waits for a voice command's write, the same limit as the command's own wait for a
-    /// dictation (`AppCommandTarget.dictationWait`).
-    public static let commandWriteLimit: Duration = .seconds(3)
-
     /// What shows the session: `.composer` from the key-down of a session into Halo's own field until the state is
     /// idle again, when the floating bar and the island stay hidden (add-ask D13).
     public private(set) var presenter = DictationPresenter.system
@@ -765,6 +757,11 @@ public struct InputEnvironment: Sendable, Equatable {
             defer { pendingPastes[id] = nil }
             guard permit.open.withLock({ $0 }) else { return }
             if inserter.insertInProcess(text) != nil { return }
+            // One job on the insertion queue: after a voice command's write and its restore, never during them
+            // (add-voice-commands round 2). The target is read once its turn comes.
+            await inserter.queue.enter()
+            defer { inserter.queue.leave() }
+            guard permit.open.withLock({ $0 }) else { return }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility,
                 ownWindow: inserter.ownWindow)
@@ -1327,6 +1324,8 @@ public struct InputEnvironment: Sendable, Equatable {
         if session.isCommand { return await deliverCommand(session, result: result) }
         var insertion: InsertionResult?
         var outcome: DictationOutcome
+        // Whether this dictation holds the insertion queue; it lets go after its insertion, restore included.
+        var queued = false
         switch result {
         case .failure(let failure):
             // A password field at either read keeps no audio to transcribe later (fix-secure-field-history D1).
@@ -1385,7 +1384,21 @@ public struct InputEnvironment: Sendable, Equatable {
                     // refuses the words, whether or not Esc came meanwhile (D1).
                     var refusal: DictationOutcome?
                     let asked = session.cleaned.map(Self.askedTheModel) ?? false
-                    if asked, let field = inProcessTarget?() {
+                    // Words for another app go on the insertion queue, one writer of the clipboard at a time
+                    // (add-voice-commands round 2). With nothing ahead the dictation takes it at once, with no await;
+                    // behind a voice command or Paste Last it waits its turn, then reads its target again below as
+                    // after a model request: a password field refuses, the hands-free focus rule applies, and
+                    // push-to-talk cleans again for a new app.
+                    var waited = false
+                    if now != nil {
+                        queued = true
+                        if !inserter.queue.tryEnter() {
+                            waited = true
+                            await waitForTurn()
+                        }
+                    }
+                    let reread = asked || waited
+                    if reread, let field = inProcessTarget?() {
                         // The focus moved into Halo's own field during the request (add-ask D13).
                         if now != nil, !session.cancelled {
                             now = nil
@@ -1400,7 +1413,7 @@ public struct InputEnvironment: Sendable, Equatable {
                                 }
                             }
                         }
-                    } else if asked, released != nil || composer != nil, let app = frontmost() ?? start?.app {
+                    } else if reread, released != nil || composer != nil, let app = frontmost() ?? start?.app {
                         let fresh = await InsertionTarget.capture(
                             app: app, readFocus: typingAllowed(app), accessibility: accessibility,
                             ownWindow: inserter.ownWindow)
@@ -1483,19 +1496,8 @@ public struct InputEnvironment: Sendable, Equatable {
                                     outcome = .failed(
                                         .notInserted(.focusChanged, appName: startApp?.name ?? composer.app.name))
                                 }
-                            } else if var now {
-                                // A voice command writing into another app goes first; then the target is read again.
-                                // From the last check to the insert nothing suspends.
-                                var held: DictationOutcome?
-                                while held == nil, let gate = insertionGate, gate.isHeld {
-                                    switch await waitForCommandWrite(gate, session: session, from: now) {
-                                    case .target(let fresh): now = fresh
-                                    case .refused(let refusal): held = refusal
-                                    }
-                                }
-                                if let held {
-                                    outcome = held
-                                } else if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
+                            } else if let now {
+                                if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
                                     outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
                                 } else {
                                     session.appName = now.app.name
@@ -1519,6 +1521,7 @@ public struct InputEnvironment: Sendable, Equatable {
                 }
             }
         }
+        if queued { inserter.queue.leave() }
         if insertion == nil { session.snapshot?.cancel() }
         // A late Esc must not relabel an insertion that already landed. A cancel that never wrote,
         // including one that arrived inside the AX or paste call, still flags the kept transcript.
@@ -1580,35 +1583,18 @@ public struct InputEnvironment: Sendable, Equatable {
         logDone(session, outcome: outcome, insertion: nil)
     }
 
-    /// Refuses a dictation whose target is a password field (fix-secure-field-history D1): history gets `discarded`,
-    /// never the words, and the last transcript stays as it was.
-    private enum CommandWriteWait {
-        case target(InsertionTarget)
-        case refused(DictationOutcome)
-    }
-
-    /// Waits for a voice command's write to end, then reads the target again (D7): a password field there refuses the
-    /// words, and a command that did not finish within `commandWriteLimit` holds them for Paste Last. Logs codes only.
-    private func waitForCommandWrite(_ gate: InsertionGate, session: Session, from target: InsertionTarget) async
-        -> CommandWriteWait
-    {
+    /// Waits for the jobs ahead on the insertion queue (a voice command's write, Paste Last), then holds it. Logs codes
+    /// and milliseconds only.
+    private func waitForTurn() async {
         let started = clock.now
-        let released = await gate.waitForRelease(limit: Self.commandWriteLimit) { [clock] in
-            await clock.sleep(for: $0)
-        }
+        await inserter.queue.enter()
         let waited = clock.now - started
         let milliseconds = waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000
-        HaloLog.app.notice(
-            "dictation insert waited reason=commandPaste ms=\(milliseconds, privacy: .public) released=\(released ? 1 : 0, privacy: .public)"
-        )
-        guard released else { return .refused(.failed(.notInserted(.interrupted, appName: target.app.name))) }
-        let app = frontmost() ?? target.app
-        let fresh = await InsertionTarget.capture(
-            app: app, readFocus: typingAllowed(app), accessibility: accessibility, ownWindow: inserter.ownWindow)
-        if fresh.isSecure { return .refused(refuseSecure(session, fresh)) }
-        return .target(fresh)
+        HaloLog.app.notice("dictation insert waited reason=queue ms=\(milliseconds, privacy: .public)")
     }
 
+    /// Refuses a dictation whose target is a password field (fix-secure-field-history D1): history gets `discarded`,
+    /// never the words, and the last transcript stays as it was.
     private func refuseSecure(_ session: Session, _ target: InsertionTarget?) -> DictationOutcome {
         session.refusedSecure = true
         historyEnded(session, keepingAudio: false)

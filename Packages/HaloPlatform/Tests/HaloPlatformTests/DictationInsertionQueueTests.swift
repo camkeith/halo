@@ -1,0 +1,181 @@
+import Foundation
+import HaloCore
+import Testing
+
+@testable import HaloPlatform
+
+/// add-voice-commands round 2: every write into another app is one job on the inserter's `InsertionQueue`. A dictation
+/// with nothing ahead takes it at once; one behind a voice command's write or Paste Last waits its turn, then reads its
+/// target again (D7).
+@MainActor
+struct DictationInsertionQueueTests {
+    private let history = DictationControllerTests.HistoryTexts()
+    private let rig: DictationRig
+    private var controller: DictationController { rig.controller }
+    private var queue: InsertionQueue { rig.inserter.queue }
+
+    init() {
+        rig = DictationRig(history: history.sink)
+    }
+
+    private func dictate() async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+    }
+
+    /// Holds the queue as a voice command's write does, until the test lets go.
+    private func holdTheQueue() {
+        #expect(queue.tryEnter())
+    }
+
+    @Test func withNothingAheadTheQueueIsTakenAtOnceAndNothingWaits() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+        #expect(queue.waits == 0)
+        #expect(await eventually { !queue.isBusy })
+    }
+
+    @Test func aDictationFinishedDuringACommandWriteInsertsAfterIt() async {
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        if case .finalizing = controller.state {} else { Issue.record("not finalizing: \(controller.state)") }
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        // The command's text lands, then it lets go.
+        rig.world.update { $0.value = TextState(value: "Hi Sure, Friday works.", caret: 22) }
+        queue.leave()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi Sure, Friday works.hello there")
+        #expect(queue.waits == 1)
+        #expect(await eventually { !queue.isBusy })
+    }
+
+    /// The queue goes straight to the dictation that waited: nothing can take it between the command letting go and
+    /// the dictation's turn (mutant D5).
+    @Test func theQueueGoesToTheWaitingDictationFirst() async {
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        queue.leave()
+        #expect(!queue.tryEnter())
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        // A second job queued behind the dictation goes once the dictation is done, restore included.
+        #expect(await eventually { !queue.isBusy })
+    }
+
+    /// A second job waiting while the dictation waits goes after it, in order.
+    @Test func jobsQueuedBehindADictationGoInOrder() async {
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        var seen: String?
+        let later = Task { @MainActor in
+            await queue.enter()
+            seen = rig.world.snapshot.value.value
+            queue.leave()
+        }
+        #expect(await eventually { queue.queued == 2 })
+        queue.leave()
+        await later.value
+        #expect(seen == "Hi hello there")
+    }
+
+    /// After the wait the target is read again (D7): a password field there refuses the words through the password
+    /// rule, so history discards them and Last Transcript stays as it was (mutant D2).
+    @Test func afterTheWaitAPasswordFieldRefusesTheWords() async {
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        queue.leave()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: "Notes")) })
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(controller.lastTranscript == nil)
+    }
+
+    /// A hands-free dictation whose focus moves to another app while it waits is held for Paste Last, never written
+    /// into the field it started in (mutant D3).
+    @Test func aHandsFreeFocusMoveDuringTheWaitHoldsTheWords() async {
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { controller.target?.app == DictationRig.notes })
+        holdTheQueue()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await eventually { queue.queued == 1 })
+        rig.frontmost = DictationRig.mail
+        queue.leave()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.focusChanged, appName: "Notes")) })
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(controller.lastTranscript?.text == "hello there")
+    }
+
+    /// Push-to-talk follows the focus: when another app has it after the wait, the words are cleaned again for that
+    /// app and written there.
+    @Test func pushToTalkCleansAgainForTheAppInFrontAfterTheWait() async {
+        rig.speech.setDefaultText("um hello there")
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        let calls = rig.cleanup.calls
+        rig.frontmost = DictationRig.mail
+        rig.ax.setFocus(focus(.native, token: 8, window: 200), pid: DictationRig.mail.pid)
+        queue.leave()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Mail") })
+        #expect(rig.cleanup.calls == calls + 1)
+    }
+
+    /// Paste Last is a job on the queue too: it waits for a voice command's write and its restore.
+    @Test func pasteLastWaitsForACommandWrite() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { !queue.isBusy })
+        holdTheQueue()
+        controller.pasteLast()
+        #expect(await eventually { queue.queued == 1 })
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+        queue.leave()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello therehello there" })
+        #expect(await eventually { controller.pendingPasteCount == 0 && !queue.isBusy })
+    }
+
+    /// A voice command's write queued behind Paste Last starts only after Paste Last's clipboard was put back.
+    @Test func aCommandWriteWaitsForPasteLastAndItsRestore() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { !queue.isBusy })
+        // A web field takes a paste, and it is slow to show it: Paste Last's restore waits its second.
+        rig.ax.setFocus(focus(.web), pid: DictationRig.notes.pid)
+        rig.world.update { $0.readable = false }
+        controller.pasteLast()
+        #expect(await eventually { queue.isBusy && rig.world.snapshot.chordAt != nil })
+        var clipAtTurn: Clip?
+        let command = Task { @MainActor in
+            await queue.enter()
+            clipAtTurn = rig.world.snapshot.clip
+            queue.leave()
+        }
+        #expect(await eventually { queue.queued == 1 })
+        #expect(
+            await eventually {
+                rig.advance(.milliseconds(100))
+                return controller.pendingPasteCount == 0
+            })
+        await command.value
+        #expect(clipAtTurn == .restored)
+    }
+}

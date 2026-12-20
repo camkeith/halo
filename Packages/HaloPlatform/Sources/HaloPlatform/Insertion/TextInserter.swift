@@ -3,6 +3,7 @@ import Carbon
 import CoreGraphics
 import Foundation
 import HaloCore
+import Synchronization
 
 /// The clock insertion waits on: monotonic time since an arbitrary origin, and sleeping.
 /// Tests pass a fake that advances at once.
@@ -106,6 +107,9 @@ public final class TextInserter {
     private let pasteGate: (@MainActor (pid_t) -> Bool)?
     /// Halo's own windows, which take the words on the main actor (`OwnWindowText`).
     public let ownWindow: OwnWindowText
+    /// The one line of writes into other apps: a dictation, Paste Last, and a voice command's Replace and Undo each
+    /// hold it from before their last target read until their insertion, restore included, has returned.
+    public let queue = InsertionQueue()
 
     /// Halo's own focused text view, when there is one (add-notes-editor D8). Consulted first,
     /// before the control-scope check, the planner, any AX call and any pasteboard write, and by
@@ -185,7 +189,13 @@ public final class TextInserter {
     ///     the clipboard writes nothing and ends `cancelled`; a paste is sent only when the previous clipboard can be
     ///     put back, and one that the read-back cannot confirm is read once more after `unverifiedRestoreDelay`,
     ///     then the clipboard is put back whatever it shows (`cancelled` when the field still reads as before). When
-    ///     it cannot be put back (`clipboardNotRestored`), the borrowed text is cleared from it instead.
+    ///     it cannot be put back (`clipboardNotRestored`), the borrowed text is cleared from it instead. A typed
+    ///     insertion the read-back cannot confirm is read once more after `unverifiedRestoreDelay` too.
+    ///
+    /// Cancelling the calling task stops the insertion only until the chord, the typed text or the AX write is sent,
+    /// as `proceed` does. From there every wait keeps its full time, so a slow app is never handed the person's
+    /// earlier clipboard (add-voice-commands round 2). The caller holds `queue` around the insertion when it writes
+    /// into another app.
     public func insert(
         _ text: String,
         into target: InsertionTarget,
@@ -193,6 +203,27 @@ public final class TextInserter {
         onLanded: (DictationOutcome) -> Void = { _ in },
         proceed: @escaping @Sendable () -> Bool = { true },
         returnsClipboard: Bool = false
+    ) async -> InsertionResult {
+        let cancelled = CancelFlag()
+        return await withTaskCancellationHandler {
+            await insertNow(
+                text, into: target, snapshot: snapshot, onLanded: onLanded,
+                proceed: { !cancelled.isSet && proceed() }, returnsClipboard: returnsClipboard)
+        } onCancel: {
+            cancelled.set()
+        }
+    }
+
+    /// Set once when the inserting task is cancelled; read on the AX and poster queues through `proceed`.
+    private final class CancelFlag: Sendable {
+        private let value = Mutex(false)
+        var isSet: Bool { value.withLock { $0 } }
+        func set() { value.withLock { $0 = true } }
+    }
+
+    private func insertNow(
+        _ text: String, into target: InsertionTarget, snapshot: PendingSnapshot?, onLanded: (DictationOutcome) -> Void,
+        proceed: @escaping @Sendable () -> Bool, returnsClipboard: Bool
     ) async -> InsertionResult {
         // Only a target in Halo's own window may become the note editor: words captured for another app never land
         // in a note that took the focus while they were cleaned (add-notes-editor M27).
@@ -350,8 +381,12 @@ public final class TextInserter {
             if !allowed { snapshot?.cancel() }
             let saved = allowed ? await resolveSnapshot(snapshot) : nil
             guard proceed() else { return stopped(&result) }
-            // Borrowed text goes on the clipboard only when the clipboard can be given back.
-            if borrow, saved == nil { return stopped(&result) }
+            // Borrowed text goes on the clipboard only when the clipboard can be given back. The restore code says why
+            // not: the clipboard privacy setting (`skippedPolicy`), or a clipboard too large or too slow to copy.
+            if borrow, saved == nil {
+                result.restore = allowed ? .skippedLarge : .skippedPolicy
+                return stopped(&result)
+            }
             let token = target.element?.token
             let before = await readBefore(token)
             guard proceed() else { return stopped(&result) }
@@ -376,7 +411,7 @@ public final class TextInserter {
                 // A slow app can take the paste after the read-back window: look once more, as late as the
                 // unverified restore, before the clipboard is given back.
                 let wait = result.dispatchedAt.map { $0 + Self.unverifiedRestoreDelay - clock.now } ?? .zero
-                if wait > .zero { await clock.sleep(for: wait) }
+                if wait > .zero { await pause(wait) }
                 verify = Self.judge(await accessibility.readBack(token: token), before: before) {
                     terminal ? Self.terminalLanded($0, text: shaped) : Self.landedAtCaret($0, text: shaped)
                 }
@@ -414,7 +449,16 @@ public final class TextInserter {
             let typed = await poster.type(text, to: target.app.pid, proceed: proceed)
             guard typed else { return stopped(&result) }
             result.dispatchedAt = clock.now
-            let verify = await readBackKeyed(token, before: before, text: text, terminal: false)
+            var verify = await readBackKeyed(token, before: before, text: text, terminal: false)
+            if borrow, verify.code == .failed, let token {
+                // A slow app can show typed text after the read-back window too: look once more, as the paste does,
+                // so a failed Undo is never reported while its text appears (round 2, note 8).
+                let wait = result.dispatchedAt.map { $0 + Self.unverifiedRestoreDelay - clock.now } ?? .zero
+                if wait > .zero { await pause(wait) }
+                verify = Self.judge(await accessibility.readBack(token: token), before: before) {
+                    Self.landedAtCaret($0, text: text)
+                }
+            }
             if verify.code == .failed {
                 result.verify = .failed
                 guard !borrow else { return stopped(&result) }
@@ -569,7 +613,7 @@ public final class TextInserter {
         var last: TextState?
         var wait = !immediate
         repeat {
-            if wait { await clock.sleep(for: Self.readBackInterval) }
+            if wait { await pause(Self.readBackInterval) }
             wait = true
             last = await accessibility.readBack(token: token)
             // A field that already ended with the text, and did not change, is not proof the
@@ -624,7 +668,7 @@ public final class TextInserter {
         guard restore.snapshot != nil else { return .skippedLarge }
         if verify == .unverified, let dispatchedAt {
             let wait = dispatchedAt + Self.unverifiedRestoreDelay - clock.now
-            if wait > .zero { await clock.sleep(for: wait) }
+            if wait > .zero { await pause(wait) }
         }
         return restoreIfOwned(restore.snapshot, written: restore.written, allowed: true)
     }
@@ -634,6 +678,14 @@ public final class TextInserter {
     private func clearBorrowed(written: Int) {
         guard pasteboard.changeCount == written else { return }
         _ = pasteboard.restore(ClipboardSnapshot(changeCount: written, items: []))
+    }
+
+    /// A wait from the chord on keeps its full time even in a cancelled task: `SystemInsertionClock.sleep` would return
+    /// at once there, the read-back would spin and the clipboard would go back before a slow app takes the paste
+    /// (round 2, blocker 2). The unstructured task does not inherit the caller's cancellation.
+    private func pause(_ duration: Duration) async {
+        let clock = clock
+        await Task { await clock.sleep(for: duration) }.value
     }
 
     /// A restore that Halo meant to make and could not: the setting stopped it, or the pasteboard refused it.

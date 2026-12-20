@@ -72,6 +72,8 @@ final class World: AccessibilityClient {
         var targetReadAt: Duration?
         var restoresWhenTargetRead: Int?
         var chordAt: Duration?
+        /// The first typed key, for a typed insertion that lands `.late`.
+        var typedAt: Duration?
         var copyAtFirstRead = false
         var heldPolls = 0
         var flagCalls = 0
@@ -118,6 +120,7 @@ final class World: AccessibilityClient {
                 update { state in
                     if state.flagCallsAtFirstPost == nil { state.flagCallsAtFirstPost = state.flagCalls }
                     if posted.down, posted.keyCode == 9 { state.chordAt = now }
+                    if posted.down, posted.keyCode == 0, state.typedAt == nil { state.typedAt = now }
                     state.events.append(posted)
                 }
             })
@@ -191,8 +194,8 @@ final class World: AccessibilityClient {
     func selectedText(token: ElementToken) async -> String? { nil }
 
     private func applyEvents(_ state: inout State, now: Duration) {
-        if case .late(let delay) = state.keyLanding, let text = state.latePending, let chord = state.chordAt,
-            now - chord >= delay
+        if case .late(let delay) = state.keyLanding, let text = state.latePending,
+            let chord = state.chordAt ?? state.typedAt, now - chord >= delay
         {
             state.latePending = nil
             Self.insert(text, into: &state.value)
