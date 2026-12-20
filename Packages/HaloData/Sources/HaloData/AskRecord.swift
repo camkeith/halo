@@ -224,6 +224,10 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let preferences: Int
     /// Forget cleared it: it used a memory, or repeated its words.
     public let isForgotten: Bool
+    /// What its tools read, changed or offered, in order (add-agent-tools D8).
+    public let steps: [AskStepRecord]
+    /// Nil before add-agent-tools, and for a reply that has not finished: the next message counts it as third-party.
+    public let taint: TaintLabel?
 }
 
 public struct AskConversationSnapshot: Equatable, Sendable {

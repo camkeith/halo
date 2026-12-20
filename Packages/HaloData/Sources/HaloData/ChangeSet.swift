@@ -38,7 +38,7 @@ enum ChangeJournal {
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
         folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil,
-        noteID: String = LocalStore.newID()
+        noteID: String = LocalStore.newID(), author: ChangeAuthor = .owner
     ) throws -> String {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
         try Folders.requireFolder(db, id: folderID)
@@ -53,12 +53,13 @@ enum ChangeJournal {
                 try db.execute(sql: "UPDATE note SET daily_date = NULL WHERE daily_date = ?", arguments: [dailyDate])
             }
         }
+        // The owner's text without runs is first-party. Halo's never is (add-agent-tools D7).
         let taint =
-            try runs.map {
-                TaintRuns.encode(
-                    try TaintRuns.stored(
-                        previousBody: "", previousRuns: [], nextBody: body, claimed: $0, author: .owner))
-            } ?? "[]"
+            runs == nil && author == .owner
+            ? "[]"
+            : TaintRuns.encode(
+                try TaintRuns.stored(
+                    previousBody: "", previousRuns: [], nextBody: body, claimed: runs, author: author))
         try db.execute(
             sql: """
                 INSERT INTO note (
@@ -94,7 +95,7 @@ enum ChangeJournal {
         _ = try insertSet(
             db,
             refs: noteRefs(noteID),
-            author: .owner,
+            author: author,
             turnID: nil,
             messageKey: "created-note",
             createdAt: createdAt,
@@ -497,7 +498,7 @@ enum ChangeJournal {
     /// reverts an undone graph edit whose result stands once more, because undoing a later edit restored it.
     static func undo(
         _ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false,
-        graphCreatedAt: String? = nil, again: Bool = false
+        graphCreatedAt: String? = nil, again: Bool = false, keeping: Set<String> = []
     ) throws
         -> UndoResult
     {
@@ -568,7 +569,7 @@ enum ChangeJournal {
                 sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
             return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: nil)
         }
-        let fields = try storedFields(db, changeSetID: changeSetID)
+        let fields = try storedFields(db, changeSetID: changeSetID).filter { !keeping.contains($0.name) }
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         if fields.allSatisfy({ $0.kind == "property" }) {
             return try undoProperty(db, changeSetID: changeSetID, fields: fields, createdAt: createdAt)
@@ -648,6 +649,69 @@ enum ChangeJournal {
         for id in ids {
             results.append(
                 try undo(db, changeSetID: id, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk))
+        }
+        return results
+    }
+
+    /// Undoes one Ask step's available sets, newest first (add-agent-tools D7). The journal's Undo of `created-note`
+    /// would leave an empty note without a title, so a note this step created goes to Trash with its text whole while
+    /// it still holds the version and title the step wrote last. Once the owner changed it, the merge takes Halo's
+    /// text out, and the title and the note stay (`keptFields` then names `title`). A note already in Trash stays
+    /// there. Every other set is undone as the journal's Undo does.
+    static func undoStep(
+        _ db: Database, turnID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
+    ) throws -> [UndoResult] {
+        var results: [UndoResult] = []
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, message_key FROM change_set
+                WHERE turn_id = ? AND undo_state = 'available' ORDER BY seq DESC
+                """, arguments: [turnID])
+        {
+            let setID: String = row["id"]
+            guard row["message_key"] as String == "created-note" else {
+                let result = try undo(
+                    db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk)
+                results.append(result)
+                continue
+            }
+            guard
+                let noteID = try String.fetchOne(
+                    db,
+                    sql: "SELECT object_id FROM change_field WHERE change_set_id = ? AND object_kind = 'note' LIMIT 1",
+                    arguments: [setID]),
+                let note = try Row.fetchOne(
+                    db, sql: "SELECT title, current_version_id, trashed_at FROM note WHERE id = ?", arguments: [noteID])
+            else { throw StoreError.invalidJournal }
+            func written(_ field: String, _ column: String) throws -> String? {
+                try String.fetchOne(
+                    db,
+                    sql: """
+                        SELECT change_field.\(column) FROM change_field
+                        JOIN change_set ON change_set.id = change_field.change_set_id
+                        WHERE change_set.turn_id = ? AND change_field.object_kind = 'note'
+                          AND change_field.object_id = ? AND change_field.field_name = ?
+                        ORDER BY change_set.seq DESC LIMIT 1
+                        """, arguments: [turnID, noteID, field])
+            }
+            let unchanged =
+                try note["current_version_id"] as String? == written("body", "after_version_id")
+                && note["title"] as String? == written("title", "after_value")
+            guard unchanged else {
+                var result = try undo(
+                    db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk,
+                    keeping: ["title"])
+                result.keptFields = Array(Set(result.keptFields + ["title"])).sorted()
+                results.append(result)
+                continue
+            }
+            let trashed: String? =
+                (note["trashed_at"] as String?) == nil
+                ? try trash(db, noteID: noteID, createdAt: createdAt) : nil
+            try db.execute(sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [setID])
+            results.append(
+                UndoResult(changeSetID: setID, state: .undone, keptFields: [], recordedChangeSetID: trashed))
         }
         return results
     }
@@ -1549,6 +1613,7 @@ public enum ChangeMessage {
         "restored-version": ("Restored an earlier version of", "Restored an earlier version"),
         "named-version": ("Named a version of", "Named a version"),
         "moved-tags-to-text": ("Moved tags into the text of", "Moved tags into a note's text"),
+        "added-to-note": ("Added to", "Added to a note"),
     ]
 
     /// Keys `commitNotes` accepts with a note subject, and with a tag subject (library-views' tag sentences).

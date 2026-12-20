@@ -424,12 +424,13 @@ import Testing
         ask_blob: hash file_id wrapped_file_key kind uti byte_count page_count line_count created_at
         ask_conversation: id created_at updated_at last_model_id
         ask_reply: id version_id state started_at finished_at model_id duration_ms evidence_kinds \
-          evidence_passages evidence_items failure evidence_dates
+          evidence_passages evidence_items failure evidence_dates taint
         ask_reply_meeting_input: reply_id meeting_id generation
         ask_reply_memory: reply_id version_id
         ask_reply_retrieval_input: reply_id chunk_id
         ask_retrieval_citation: reply_id number chunk_id span_offsets folder_scope
         ask_source: reply_id number kind item_id span_start span_end item_date meeting_generation
+        ask_step: id reply_id ordinal turn_id tool server_id state item_kind item_id item_count created_at
         ask_turn: id conversation_id parent_version_id created_at
         agent_input_span: version_id ordinal start_utf16 end_utf16 origin taint source_kind source_id source_revision
         ask_version: id turn_id ordinal sent_at selected copied_from
@@ -718,6 +719,10 @@ import Testing
             id: reply, state: .done, text: word, modelID: "test-model", durationMs: 1,
             sources: [AskSourceRecord(number: 1, kind: "note", itemID: note, excerpt: word, title: word), transcript],
             at: start)
+        // A card that waits holds its frozen call (add-agent-tools D8).
+        try await store.saveStep(
+            AskStepWrite(replyID: reply, tool: "add_to_note"), state: .proposed, itemKind: "note", itemID: note,
+            arguments: #"{"item":1,"text":"\#(word) step"}"#, at: start)
         // Names.
         func person(_ name: String) async throws -> GraphOwnerIdentity {
             try await store.createGraphIdentity(kind: .person, displayName: name, at: start).identity

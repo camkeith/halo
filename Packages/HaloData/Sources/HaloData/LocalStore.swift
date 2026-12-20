@@ -617,6 +617,36 @@ public actor LocalStore {
         }
     }
 
+    /// Undoes what one Ask step changed (add-agent-tools D7), newest first, in one transaction. A note the step created
+    /// goes to Trash while the owner has not changed it. An unknown step throws `invalidChat`; a step with nothing
+    /// left to undo returns an empty list.
+    public func undoStep(id: String, at time: Date) async throws -> [UndoResult] {
+        try await exclusiveWithGraphWithdrawal {
+            guard
+                let turn = try await self.read({ db in
+                    try String.fetchOne(db, sql: "SELECT turn_id FROM ask_step WHERE id = ?", arguments: [id])
+                })
+            else { throw StoreError.invalidChat }
+            try await self.invalidateMeetingPlaybackForUndo(id: turn, turn: true)
+            let stamp = StoreTime.string(from: time)
+            let indexer = self.noteIndexer
+            let includesAsk = self.includesAsk
+            let checkRecovery = self.notesRecoveryCheck()
+            return try await self.write { db in
+                let setIDs = try String.fetchAll(
+                    db, sql: "SELECT id FROM change_set WHERE turn_id = ? AND undo_state = 'available'",
+                    arguments: [turn])
+                let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: setIDs)
+                if !noteIDs.isEmpty { try checkRecovery(db) }
+                let results = try ChangeJournal.undoStep(
+                    db, turnID: turn, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp,
+                    includesAsk: includesAsk)
+                if let indexer { try Self.reindexInside(db, noteIDs: noteIDs, indexer: indexer) }
+                return results
+            }
+        }
+    }
+
     /// Moves a note to Trash and returns the change set id. Search hides it. The body stays readable until purge.
     @discardableResult
     public func trashNote(id: String, at time: Date) async throws -> String {
@@ -2814,10 +2844,15 @@ public actor LocalStore {
     func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
         guard let pool else { throw StoreError.notOpen }
         let flag = writeFlag
+        // Read on this task: GRDB runs the closure on its own queue, where no task-local value is set (D7).
+        let step = Self.stepWrite
         return try await pool.write { db in
             flag.withLock { $0 = true }
             defer { flag.withLock { $0 = false } }
-            return try updates(db)
+            guard let mark = try AskSteps.open(db, step) else { return try updates(db) }
+            let value = try updates(db)
+            try AskSteps.close(db, mark)
+            return value
         }
     }
 

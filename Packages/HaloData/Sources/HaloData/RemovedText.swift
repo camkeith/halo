@@ -63,6 +63,8 @@ public final class RemovedText: Sendable {
         // Memory (add-agent-memory): an expired version and an earlier note version kept from Ask are not read.
         "memory": Columns(words: ["words"], hides: ["expired_at"]),
         "note_version": Columns(words: [], hides: ["kept_from_ask"]),
+        // A waiting card's frozen call holds library text (add-agent-tools D8).
+        "ask_step": Columns(words: ["arguments"]),
         // What it does not read today. Counting costs at most a warm start.
         "change_field": Columns(words: ["object_id", "before_value", "after_value"]),
         "dictionary_entry": Columns(words: ["term", "folded"], hides: ["trashed_at"]),

@@ -42,12 +42,13 @@ public enum ChangeSubject: Sendable, Equatable {
 
 extension LocalStore {
     /// Creates a note with one `created-note` change set. Throws `StoreError.titleTaken` when a note not in Trash
-    /// holds the title under `TitleKey`. `runs` nil labels the body first-party. `folderID` files the note there
+    /// holds the title under `TitleKey`. `runs` nil labels the body first-party for the owner and third-party for
+    /// `agent`, which may not claim first-party text (`invalidJournal`). `folderID` files the note there
     /// (`invalidFolder` when no such folder). `dailyDate` is `YYYY-MM-DD`.
     @discardableResult
     public func createNote(
         title: String, body: String = "", runs: [TaintRun]? = nil, folderID: String? = nil,
-        dailyDate: String? = nil, isTemplate: Bool = false, at time: Date
+        dailyDate: String? = nil, isTemplate: Bool = false, author: ChangeAuthor = .owner, at time: Date
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
         let body = body.nativeUTF8
@@ -56,8 +57,9 @@ extension LocalStore {
             return try await self.writeNote { db in
                 let id = try ChangeJournal.createNote(
                     db, title: title, body: body, createdAt: stamp, runs: runs, folderID: folderID,
-                    dailyDate: dailyDate, isTemplate: isTemplate, indexedAt: input == nil ? nil : stamp)
-                if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
+                    dailyDate: dailyDate, isTemplate: isTemplate, indexedAt: input == nil ? nil : stamp,
+                    author: author)
+                if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
                 return id
             }
         }
