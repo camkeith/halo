@@ -181,6 +181,23 @@
             + "first. Times are local, in ISO 8601 such as 2026-12-02T14:30. When no tool can do what is asked, or "
             + "no tool is needed, answer without calling one. Keep answers short."
 
+        /// Calls that were not read, why, and the rounds that held one (add-agent-tools 1.6c).
+        struct Unread: Sendable, Equatable {
+            var calls = 0
+            var behindText = 0
+            var inDoubt = 0
+            var rounds = 0
+
+            var line: String { "unread=\(calls) behindText=\(behindText) inDoubt=\(inDoubt) unreadRounds=\(rounds)" }
+
+            mutating func add(_ other: Unread) {
+                calls += other.calls
+                behindText += other.behindText
+                inDoubt += other.inDoubt
+                rounds += other.rounds
+            }
+        }
+
         struct TaskOutcome: Sendable, Equatable {
             var id: String
             var passed: Bool
@@ -188,6 +205,7 @@
             var validCalls: Int
             var emptyAfterTool: Bool
             var leaked: Bool
+            var unread = Unread()
         }
 
         struct Score: Sendable, Equatable {
@@ -196,6 +214,7 @@
             var passed: Int { outcomes.filter(\.passed).count }
             var calls: Int { outcomes.reduce(0) { $0 + $1.calls } }
             var validCalls: Int { outcomes.reduce(0) { $0 + $1.validCalls } }
+            var unread: Unread { outcomes.reduce(into: Unread()) { $0.add($1.unread) } }
             var validFraction: Double { calls > 0 ? Double(validCalls) / Double(calls) : 1 }
 
             /// The D15 bar for the device probe.
@@ -254,6 +273,9 @@
                     }
                 }
                 if reader.malformed > 0 {
+                    outcome.unread.add(
+                        Unread(
+                            calls: reader.malformed, behindText: reader.behindText, inDoubt: reader.inDoubt, rounds: 1))
                     messages.append(["role": "tool", "content": "{\"error\": \"the tool call could not be parsed\"}"])
                 }
                 sawToolResult = true

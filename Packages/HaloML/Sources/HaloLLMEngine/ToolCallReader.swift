@@ -180,6 +180,10 @@ struct ToolCallReader {
     /// Calls that were cut off, that do not parse, that repeat a parameter, that stand without their frame, in doubt
     /// or after an unreadable call, or that name a tool not in `tools`.
     private(set) var malformed = 0
+    /// Of these, whole calls that were refused only because text stands before them in their line, and those that could
+    /// be a quotation for another reason. `make catalog` shows what each rule costs.
+    private(set) var behindText = 0
+    private(set) var inDoubt = 0
 
     init(format: ToolCallFormat, tools: [LLMTool]) {
         self.format = format
@@ -720,8 +724,11 @@ struct ToolCallReader {
         case .whole(let end, let names):
             let marks = openings(in: start..<end)
             // Everywhere else a Markdown parser could take it for a part of code, a link or raw HTML.
-            let isPlain = isFirst(start) && !hasBacktick && !hasTag && !hasHTML && !isUnclear && !isQuote
-            if !isPlain { isBroken = true }
+            let isPlain = !hasBacktick && !hasTag && !hasHTML && !isUnclear && !isQuote
+            if !isPlain || !isFirst(start) {
+                if !isBroken { if isPlain { behindText += 1 } else { inDoubt += 1 } }
+                isBroken = true
+            }
             blockEnd = end
             if marks > 1 {
                 // One of two calls lost its end, or a value holds the marks of a call.

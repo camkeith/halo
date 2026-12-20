@@ -348,6 +348,25 @@ import Testing
         #expect(last.calls.isEmpty && last.malformed >= test.calls.count)
     }
 
+    static let refused: [(String, Int, Int)] = [
+        ("Sure. " + item, 1, 0), ("Sure. " + item + "\n" + note, 1, 0), ("- " + item, 1, 0),
+        ("Use `x`:\n" + item, 0, 1), ("The ` key. " + item, 0, 1), ("> It says\n" + item, 0, 1),
+        ("<pre>\n" + item, 0, 1), (item + "\n" + note, 0, 0), (unreadable + " " + item, 0, 0),
+        ("<think>Maybe " + item + "</think>", 0, 0), ("`" + item + "`", 0, 0),
+    ]
+
+    /// Why a whole call was refused, for the gate. One that follows a refused call has no reason of its own.
+    @Test(arguments: refused) func aRefusedCallNamesItsReason(reply: String, behindText: Int, inDoubt: Int) {
+        for size in [reply.count, 1] {
+            var reader = ToolCallReader(format: .xmlFunction, tools: ToolCallTests.tools)
+            for piece in Self.split(reply, at: Array(stride(from: size, to: reply.unicodeScalars.count, by: size))) {
+                _ = reader.read(piece)
+            }
+            _ = reader.finish()
+            #expect(reader.behindText == behindText && reader.inDoubt == inDoubt)
+        }
+    }
+
     /// In closed code a call is a quotation: it stays as written, is not run and is not counted.
     @Test(arguments: [
         "Use `\(item)` so.", "Use `` a ` \(item) `` so.", "Write `<tool_call>` first.", "```xml\n\(item)\n```\nok",
