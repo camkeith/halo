@@ -56,9 +56,13 @@ public final class RemovedText: Sendable {
         "ask_version": Columns(words: ["text", "look_in"]),
         "ask_version_attachment": Columns(words: ["name"]),
         "ask_reply": Columns(
-            words: ["text"], hides: ["meeting_inputs_erased"], settled: "OLD.state NOT IN ('waiting', 'writing')"),
+            words: ["text"], hides: ["meeting_inputs_erased", "erased_for"],
+            settled: "OLD.state NOT IN ('waiting', 'writing')"),
         "ask_source": Columns(words: ["excerpt", "title"], hides: ["excerpt_removed"]),
         "ask_blob": Columns(words: ["extracted_text", "thumbnail"]),
+        // Memory (add-agent-memory): an expired version and an earlier note version kept from Ask are not read.
+        "memory": Columns(words: ["words"], hides: ["expired_at"]),
+        "note_version": Columns(words: [], hides: ["kept_from_ask"]),
         // What it does not read today. Counting costs at most a warm start.
         "change_field": Columns(words: ["object_id", "before_value", "after_value"]),
         "dictionary_entry": Columns(words: ["term", "folded"], hides: ["trashed_at"]),

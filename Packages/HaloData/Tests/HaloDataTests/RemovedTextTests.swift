@@ -426,11 +426,13 @@ import Testing
         ask_reply: id version_id state started_at finished_at model_id duration_ms evidence_kinds \
           evidence_passages evidence_items failure evidence_dates
         ask_reply_meeting_input: reply_id meeting_id generation
+        ask_reply_memory: reply_id version_id
         ask_reply_retrieval_input: reply_id chunk_id
         ask_retrieval_citation: reply_id number chunk_id span_offsets folder_scope
         ask_source: reply_id number kind item_id span_start span_end item_date meeting_generation
         ask_turn: id conversation_id parent_version_id created_at
-        ask_version: id turn_id ordinal sent_at selected
+        agent_input_span: version_id ordinal start_utf16 end_utf16 origin taint source_kind source_id source_revision
+        ask_version: id turn_id ordinal sent_at selected copied_from
         ask_version_attachment: version_id ordinal blob_hash own_writing
         attachment: id note_id content_type byte_count sha256 file_key relative_path taint created_at
         calendar_graph_cursor: generation source_id calendar_id next_start
@@ -499,6 +501,9 @@ import Testing
           redaction_generation dropped_lines
         meeting_summary_evidence: line_id ordinal block_id
         meeting_summary_line: id summary_id kind position due_day status taint touched written_in
+        memory: id memory_id kind made taint valid_from from_precision from_zone valid_to to_precision to_zone \
+          recorded_at replace_answered
+        memory_source: version_id ordinal kind source_id revision block_id start_utf16 end_utf16 observed_at taint
         mention: id lineage_id member_id source_kind taint entity_id resolved
         note: id created_at current_version_id folder_id daily_date indexed_at retrieval_revision
         note_alias: note_id
@@ -700,10 +705,14 @@ import Testing
             lookIn: scope, attachments: [], reply: nil)
         try await store.appendTurn(
             conversationID: thread.id, parentVersionID: first.id, version: version, attachments: [])
+        // Memory (add-agent-memory): a fact the owner typed in Ask, which the reply reads.
+        let memory = try await store.tell("\(word) leads the harbor", at: start)
+        let remembered = try #require(try await store.memories().first { $0.memoryID == memory })
         let reply = try await store.beginReply(versionID: version.id, at: start)
         let transcript = AskSourceRecord(
             number: 2, kind: "meeting", itemID: meeting, excerpt: word, title: word, meetingGeneration: 0)
-        try await store.registerAskMeetingInputs(replyID: reply, sources: [transcript], previousReplies: [])
+        try await store.registerAskMeetingInputs(
+            replyID: reply, sources: [transcript], previousReplies: [], memories: [remembered.id])
         try await store.registerAskRetrievalInputs(replyID: reply, citations: [1: passage.citation])
         try await store.finishReply(
             id: reply, state: .done, text: word, modelID: "test-model", durationMs: 1,
