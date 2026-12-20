@@ -375,6 +375,8 @@ import Testing
         "![a][r`] ` \(line) `\n\n[r`]: /u",
         "<pre>\n\(item)\n</pre>", "<pre><code>\n\(item)\n</code></pre>", "<pre>\(line)</pre>",
         "Use <code>\(line)</code> so.", "<code>\n\(item)\n</code>", "<!--\n\(item)\n-->", "a <!-- \(line) --> b",
+        // A line begins after its list and quote marks.
+        "- <pre>\n\n\(item)", "> <pre>\n\n\(item)", "> 1. <pre>\n\n\(item)",
         "<kbd>\n\(item)\n</kbd>", "<samp>\(line)</samp>", "<script>\n\(item)\n</script>",
         "<example>\n\n\(item)\n\n</example>", "<blockquote>\n\(item)\n</blockquote>",
         "<thinking>\n\(item)\n</thinking>", "<THINK>\n\n\(item)\n</THINK>", "<think >\n\(item)\n</think >",
