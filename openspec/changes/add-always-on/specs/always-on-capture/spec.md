@@ -68,11 +68,15 @@ Always-on SHALL store sound only around detected speech, from 2 seconds before i
 - **THEN** the conversations together hold every second
 
 ### Requirement: Dictation comes first
-Always-on SHALL NOT delay a dictation, and SHALL NOT store what the owner dictates.
+Always-on SHALL NOT delay a dictation, and SHALL NOT keep what the owner dictates. A key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, for signals up to 5 minutes late.
 
 #### Scenario: Dictating
 - **WHEN** the owner dictates while Always-on records
 - **THEN** the words are in Dictations and that time is silent in the conversation
+
+#### Scenario: Late key-down signal
+- **WHEN** the key-down's signal reaches Always-on 3 seconds after the key went down, after some of the dictation was written
+- **THEN** the written part is sealed again as silence and the rest is never written
 
 ### Requirement: Transcripts on the Mac
 Halo SHALL write a conversation's transcript on the Mac after it ends, after any waiting meeting, and recover a conversation cut off by a crash.
