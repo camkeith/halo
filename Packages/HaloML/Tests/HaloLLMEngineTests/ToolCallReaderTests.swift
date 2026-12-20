@@ -135,9 +135,39 @@ import Testing
             name: "a parameter twice in one line",
             reply: "<tool_call>\n<function=open_item>\n<parameter=item>1</parameter><parameter=item>2</parameter>"
                 + "</function></tool_call>", text: "", malformed: 1),
+        // Thinking. A call in it was only considered.
         Case(
-            name: "after <think>", reply: "<think>\n" + item + item, text: "<think>\n",
-            calls: ["open_item", "open_item"]),
+            name: "closed thinking", reply: "<think>\nMaybe " + item + ", no.\n</think>\nHi.",
+            text: "<think>\nMaybe , no.\n</think>\nHi."),
+        Case(
+            name: "a call after closed thinking", reply: "<think>\nMaybe " + note + "\n</think>\n" + item + " b",
+            text: "<think>\nMaybe \n</think>\n b", calls: ["open_item"]),
+        Case(
+            name: "an unreadable call in thinking", reply: "<think>" + unreadable + open + "</think>" + item,
+            text: "<think></think>", calls: ["open_item"]),
+        Case(
+            name: "a call that thinking cuts off",
+            reply: "<think>a <tool_call>\n<function=create_note>\n<parameter=text>\nb</think> c " + item,
+            text: "<think>a </think> c ", calls: ["open_item"]),
+        Case(
+            name: "an unreadable call before thinking", reply: unreadable + "<think>" + item + "</think>" + item,
+            text: "<think></think>", malformed: 2),
+        Case(
+            name: "code in thinking", reply: "<think>Use `" + item + "` or `x</think>" + item + " `",
+            text: "<think>Use `` or `x</think> `", calls: ["open_item"]),
+        Case(
+            name: "thinking without an end", reply: "Hi. <think>\n" + item + " or " + note, text: "Hi. <think>\n or ",
+            malformed: 2),
+        Case(
+            name: "thinking without a beginning", reply: "Maybe " + item + ", no.\n</think>\n" + note + " b",
+            text: "Maybe , no.\n</think>\n b", calls: ["create_note"], malformed: 1),
+        Case(
+            name: "thinking in code", reply: "Write `<think>`. " + item + " Or `</think>`.",
+            text: "Write `<think>`.  Or `</think>`.", calls: ["open_item"]),
+        Case(
+            name: "thinking in a value",
+            reply: ToolCallTests.call("create_note", [("title", "<think>"), ("text", "</think>")]) + item,
+            text: "", calls: ["create_note", "open_item"]),
         // What only looks like a mark.
         Case(
             name: "angle brackets", reply: "x < y, <b>a</b> <t> <tool> <to a> </t> 1<2",
@@ -184,6 +214,15 @@ import Testing
         #expect(reader.read("\n```\nlet a = 1") == "\n```\nlet a = 1")
     }
 
+    /// Thinking streams as before; only a mark in it waits.
+    @Test func thinkingIsNotHeldBack() {
+        var reader = ToolCallReader(format: .xmlFunction, tools: ToolCallTests.tools)
+        #expect(reader.read("<think>Let me see") == "<think>Let me see")
+        #expect(reader.read(" `it` " + Self.item + " no") == " `it` ")
+        #expect(reader.read("</think>Hi") == " no</think>Hi")
+        #expect(reader.finish().isEmpty && reader.calls.isEmpty && reader.malformed == 0)
+    }
+
     @Test func aCallOverTheLibrarysLimitIsNotShown() {
         let long = ToolCallTests.call(
             "create_note", [("title", "T"), ("text", String(repeating: "word ", count: 14_000))])
@@ -206,7 +245,9 @@ import Testing
             }
         }
         var random = Generator()
-        let parts = Self.marks + ["open_item>", "title>", "\n", " ", "3", "{", "word", Self.item, Self.note, Self.bare]
+        let parts =
+            Self.marks + ["<think>", "</think>", "open_item>", "title>", "\n", " ", "3", "{", "word"]
+            + [Self.item, Self.note, Self.bare]
         for code in [[], ["`", "``", "```", "\n```\n", "\n\n", "\\"]] {
             for _ in 0..<1_500 {
                 let reply = (0..<Int.random(in: 1...12, using: &random))

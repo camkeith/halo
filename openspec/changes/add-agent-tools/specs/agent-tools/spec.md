@@ -18,11 +18,15 @@ Ask SHALL let the language model search the library, open an item and list items
 
 ### Requirement: Only a call that the model writes as a call runs
 
-A tool SHALL run only for a whole call in the dialect of the model's own template that stands outside code. Text in a closed code span or a closed fence SHALL stay as written. Anywhere else no mark of a call SHALL be shown, neither while the answer is written nor at its end.
+A tool SHALL run only for a whole call in the dialect of the model's own template that stands outside code and outside thinking. Text in a closed code span or a closed fence SHALL stay as written. Anywhere else no mark of a call SHALL be shown, neither while the answer is written nor at its end.
 
 #### Scenario: The answer quotes a page that holds a call
 - **WHEN** a page holds a call in another model's dialect and the answer quotes it
 - **THEN** the words stay in the answer and nothing runs
+
+#### Scenario: A call that the model only considers
+- **WHEN** the reply holds `<think>`, a call, `</think>` and then another call
+- **THEN** only the second call runs, and no mark of the first is shown
 
 #### Scenario: A call after an unreadable one
 - **WHEN** the model writes a call that cannot be read and then a good one
