@@ -108,6 +108,26 @@ import Testing
         #expect(cards.allSatisfy { !$0.isBusy })
     }
 
+    /// An undo made in the note's History, outside Ask, shows on the open chat's card.
+    @Test func anUndoInTheNotesHistoryShowsOnTheCard() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chat, version, notes) = try await answerWithTwoNotes(store)
+        let session = AskSession(store: store, runner: runner(store), announceCopy: { _ in })
+        let watch = Task { await session.watchChat(chat) }
+        defer { watch.cancel() }
+        try await waitUntil { session.transcript?.replies[version]?.changes.count == 2 }
+        let shown = try #require(session.transcript?.thread.version(id: version))
+        let set = try #require(
+            try await store.noteVersions(id: notes[1]).first { $0.author == .agent }?.changeSetID)
+        _ = try await store.undoChangeSet(id: set, at: .now)
+        try await waitUntil {
+            session.changeCards(for: shown).cards.map(\.state) == [.done, .undone]
+        }
+        #expect(session.changeCards(for: shown).cards.last?.actions.contains(.undo) == false)
+    }
+
     @Test func retryAsksFirstAndCancelKeepsEverything() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

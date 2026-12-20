@@ -333,7 +333,7 @@
                     { thread(changed(madeNote, [created(.working)], generated: .working), sendSlot: .stop) }
                 ),
                 (
-                    "ask-change-difference",
+                    "ask-change-added-open",
                     {
                         thread(
                             changed(addedLine, [], generated: generated),
@@ -344,7 +344,7 @@
                     }
                 ),
                 (
-                    "ask-change-undo-all",
+                    "ask-change-several",
                     { thread(changed(bothLine, [created(.done), added(.done)], generated: generated)) }
                 ),
                 (
@@ -367,13 +367,37 @@
                     }
                 ),
                 (
-                    "ask-change-gone",
+                    "ask-change-deleted-note",
                     {
                         let card = AskChangeCard(
                             id: "gone", kind: .createdNote, sentence: "Created a note that was deleted", state: .done,
                             canOpen: false,
                             canUndo: false)
                         return thread(changed(madeNote, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-undone",
+                    {
+                        var card = created(.undone)
+                        card.canUndo = false
+                        card.canOpen = false
+                        return thread(changed(madeNote, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-increase-contrast",
+                    {
+                        thread(
+                            changed(bothLine, [created(.done), added(.done)], generated: generated),
+                            appearance: .init(increaseContrast: true))
+                    }
+                ),
+                (
+                    "ask-change-width-360",
+                    {
+                        thread(
+                            changed(bothLine, [created(.done), added(.done)], generated: generated), width: 360)
                     }
                 ),
                 ("ask-change-retry-question", { retryQuestion(changes: 2) }),
