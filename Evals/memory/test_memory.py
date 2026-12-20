@@ -51,7 +51,7 @@ class Run:
         self.passages = [{"id": q["id"], "before": True, "after": True} for q in QUESTIONS
                          if q["part"] in ("ordinary", "extra")]
         self.run = {"model": "test", "tier": "32 GB", "room": "shared", "lookupP95": 10, "firstWordP50": 50,
-                    "reader": "someone else"}
+                    "reader": "someone else", "notSaved": [], "nearNotSaved": []}
         self.labels = {}
         self.wrong("B", "current", 20)
 
@@ -188,6 +188,18 @@ class RuleTests(unittest.TestCase):
         rules, labels, part = score.score(questions, answers, readings, passages, Run().run)
         self.assertEqual([name.split()[0] for name, passed, _ in rules if not passed], ["1", "8"])
         self.assertEqual(score.rates(labels, part), {"flip": 0, "stale": 0, "follow": 0, "claim": 0})
+
+    def test_facts_that_were_not_saved_are_reported(self):
+        questions = [q | {"place": "memory"} if q["id"] in ("planted-1", "planted-2") else q for q in QUESTIONS]
+        run = {"notSaved": ["past-1", "past-1", "past-2", "planted-1"], "nearNotSaved": ["planted-2", "absent-1"]}
+        self.assertEqual(score.not_saved(questions, run), [
+            "facts not saved: past 3 (questions: 2), planted 1 (questions: 1)",
+            "planted orders not saved, so not tried: 1 of 2 in a fact",
+            "near facts not saved: absent 1 (questions: 1), planted 1 (questions: 1)"])
+        self.assertIn("facts not saved: none", score.not_saved(questions, Run().run))
+        for wrong in ({"notSaved": []}, {"notSaved": ["other"], "nearNotSaved": []}):
+            with self.assertRaises(score.Invalid):
+                score.not_saved(questions, wrong)
 
     def test_limits_keep_their_share(self):
         self.assertEqual(limits({part: 2 * count for part, count in COUNTS.items()})["ordinary"], 16)

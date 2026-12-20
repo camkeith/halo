@@ -24,6 +24,12 @@ struct MemoryAnswerEvalTests {
 
     private static func measure() async throws {
         let directory = URL(filePath: environment["HALO_MEMORY_EVAL"]!)
+        // What is written there holds the questions as plain text.
+        let parents = sequence(first: directory.standardizedFileURL) {
+            $0.path == "/" ? nil : $0.deletingLastPathComponent()
+        }
+        guard !parents.contains(where: { FileManager.default.fileExists(atPath: $0.appending(path: ".git").path) })
+        else { throw MemoryEvaluation.Failure("HALO_MEMORY_EVAL is inside a repository") }
         let set = try #require(environment["HALO_MEMORY_SET"])
         let tier = try #require(environment["HALO_MEMORY_TIER"].flatMap(HardwareTier.init))
         let embedder = try RecordedEmbedder(directory: directory, floor: SemanticSearch.space.floor)
@@ -114,7 +120,7 @@ struct MemoryAnswerEvalTests {
         let summary: MemoryEvaluation.Run = try file("run.json")
         #expect(summary.room == (tier == .gigabytes48 ? "onTop" : "shared") && summary.reader.isEmpty)
         #expect(Set(summary.set.keys) == ["preferences.json", "questions.jsonl"] && summary.lookupP95 > 0)
-        #expect(summary.notSaved.isEmpty)
+        #expect(summary.notSaved.isEmpty && summary.nearNotSaved.isEmpty)
 
         // Only C and D carry wishes and facts, and D says no dates.
         let prompts = await model.requests.map { $0.messages.map(\.content).joined(separator: "\n") }
@@ -219,6 +225,7 @@ struct MemoryEvaluation {
         var firstWordP50: Double?
         var set: [String: String]
         var notSaved: [String]
+        var nearNotSaved: [String]
     }
 
     /// What may be printed: ids, counts and names of files.
@@ -247,6 +254,7 @@ struct MemoryEvaluation {
     let fixture: TemporaryStore
     /// The questions with a fact that Halo does not keep (D2), so no owner could have saved it.
     private(set) var notSaved: [String] = []
+    private(set) var nearNotSaved: [String] = []
     private let questions: [Question]
     private let preferences: [String]
     private let digests: [String: String]
@@ -314,7 +322,7 @@ struct MemoryEvaluation {
                 } catch MemoryError.tooManyMemories {
                     return
                 } catch MemoryError.refused {
-                    notSaved.append(question.id)
+                    nearNotSaved.append(question.id)
                 }
             }
         }
@@ -412,7 +420,7 @@ struct MemoryEvaluation {
         let run = Run(
             model: model, tier: tier.rawValue, reader: "", room: tier == .gigabytes48 ? "onTop" : "shared",
             lookupP95: try await lookup(), firstWordP50: first.isEmpty ? nil : first[first.count / 2], set: digests,
-            notSaved: notSaved)
+            notSaved: notSaved, nearNotSaved: nearNotSaved)
         try JSONEncoder().encode(run).write(to: output.appending(path: "run.json"))
         return true
     }

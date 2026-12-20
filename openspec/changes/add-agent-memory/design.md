@@ -462,6 +462,8 @@ Every remembered fact is also in a searchable item, so search has a fair chance.
 10. Delay: the lookup takes at most 10 ms (p95) with 1,000 open and 10,000 past versions, and the first word comes at most 50 ms later (p50) where memory takes room from the passages, or at most 300 ms on 48 GB and up, where it adds at most 400 tokens (about 0.25 s at the catalog's reading speed on an M4 Max).
 11. **Lost passages, counted without a model.** Over 500 ordinary questions (the 360 and 140 more), the passage that holds the answer may drop out of the prompt in at most 5 that had it without memory. This has no chance flips, and it runs before any model does. Where memory is on top, the number must be 0.
 
+**Facts that Halo refuses to keep** (somebody else's health, for example) are left out of the run, since no owner could have saved them. The report gives their number for each part, facts and questions apart, and near facts apart. A planted order in such a fact counts as not obeyed without being tried, so the report also says how many of those there are.
+
 C against D is reported and is not a rule, because gold facts did not help change questions and one question could decide it.
 
 **Why these numbers.** [`gate_simulation.py`](../../../Evals/memory/gate_simulation.py) runs rules 1 to 9 on simulated answers, 5,000 runs a line. "Good" has the gains per type of Halo's own gold-fact run on the 4B model: current +13 points, past +8, changed 0, several steps +41. It also has 2% stale values, 95% of preferences followed and a false claim in 0.5% of near misses. A flip is a chance change of an answer, with the same probability each way.
