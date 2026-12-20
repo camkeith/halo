@@ -129,6 +129,7 @@ Made only when the owner turns it on for themselves, from the Me track of calls 
 - Call audio after compression was never measured; AMI is room audio. Real calls may separate worse.
 - Similar voices can merge into one speaker, and turns under a second can be lost. Halo cannot split one speaker into two by itself; the owner moves turns to a New Speaker.
 - FluidAudio starts its inner tasks at `userInitiated` priority. Task 1.9 measures dictation while it runs.
+- The model load cannot pause once it has started. It waits on the gate first (D3), but then it hashes the 22 MB of files and loads four Core ML models in one go, so a dictation that starts during the load waits behind it on the CPU and the ANE, as it does behind a read already in flight. Task 1.9 measures that: dictation latency with the load running, against the idle-Mac budget.
 - Biometric law: the wording needs the owner's approval, and where needed a lawyer's, before slices 1 and 4 are released.
 
 ## Build order (2026-12-19)
@@ -175,5 +176,13 @@ Every other finding of that audit is fixed in slice 1 as well (the owner's rule 
 - **A Redo that drops a name.** Matching stays one to one (D8), so a Redo that finds fewer speakers drops the name of the one it cannot match. Once any speaker has a name, Redo Final Transcript and Retry ask first: "Names stay with the speakers Halo finds again. If it does not find a speaker you named, that name is removed."
 - **The written policy for the voice summaries.** The Privacy Policy again states its written policy (retention, destruction, incident) for the summaries compared within one meeting, which an earlier edit had narrowed to voiceprints.
 - **The sheet's download state** follows the model's readiness as it changes (the page reads it live).
-- **A consent flag without a pass** (Tell Speakers Apart sets `compares_voices` before Redo, and a refused Redo leaves it set): the owner confirmed the consent step before pressing it, so the auditor agreed this is not a defect.
+- **A consent flag without a pass.** Tell Speakers Apart now stores `compares_voices` in the same write that starts the Redo (`prepareFinalTranscript(id:language:comparesVoices:)`), so a refused Redo leaves the flag off (round 2).
 - **The shared invisible-text filter.** `InvisibleText` is not on develop yet; task 1.16 moves `storedName` onto it at that merge.
+
+Both auditors approved slice 1 again at `ad7b927b4`. Their notes are fixed in slice 1 too:
+
+- **Forget and speaker names** (task 1.18). Memory's Forget question names a call whose speaker name or renamed call audio says the memory, and the names before a rename are the owner's earlier text, which Erase earlier text removes with their Undo.
+- **Letters that draw nothing.** The name rule drops every default-ignorable character except joiners, tags and variation selectors, turns the braille blank and the two blank Hangul fillers into spaces, and so also catches them around "Me" or "Speaker 2". Small capitals, Armenian, Cherokee, and Cyrillic and Greek capitals are in the lookalike table. A letter folds only in the case it was typed in, as Unicode's confusables do, because the rule is about what the label looks like: Greek capital mu is drawn as M, so "Με" is refused, but small mu is not drawn as m, so the Greek word "με" stays a name.
+- **Citations and Action Items** (task 1.17) read the label the transcript shows, and the summary writer and Ask read "Others" for a call with speakers until slice 3 names them.
+- **The written policy** names exactly what it covers (the voice summaries compared within one meeting, and nothing else), with purpose, retention, destruction and the incident response.
+- **The model load** cannot pause once started: a risk above, measured by task 1.9.
