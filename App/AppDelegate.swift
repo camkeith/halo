@@ -1054,7 +1054,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sleep: SystemSleepNotifier(), freeBytes: { freeSpace(at: root) }, route: { route.route },
                 hideState: { controller.hideState }, presentingChord: { nil },
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
-                clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live))
+                clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live,
+                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
         meetings = coordinator
         let playback = MeetingPlaybackController()
         meetingPlayback = playback
@@ -1107,6 +1108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             libraryModel.meetingDeleted(id: id, changeSet: changeSet)
             Task { await self.libraryModel.reload() }
         }
+        coordinator.onTermsNeeded = { [weak self] in self?.askForTerms() }
         coordinator.onFirstUse = { [weak self] in self?.showMeetingSetup(.firstUse) }
         coordinator.onOpenSettings = { [weak self] in self?.showSettings(tab: "Meetings") }
         meetingRetention.store = store
@@ -1972,6 +1974,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     default: false
                     }
                 },
+                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent },
                 makeCapture: { hub.client() },
                 loginItem: .live,
                 recorder: { [weak self] shortcut in
@@ -2155,6 +2158,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openPrivacy: { [weak self] in self?.showLegal("privacy") },
             agree: { [weak self] in self?.agreeToTerms() },
             quit: { NSApp.terminate(nil) })
+    }
+
+    /// A meeting was started before the Terms were accepted: setup comes forward, or Agree over the main window.
+    private func askForTerms() {
+        if let onboardingWindowController { onboardingWindowController.show() } else { showMainWindow() }
+        presentTermsAssentIfNeeded()
     }
 
     /// Records the bundled terms version and date, then starts the hotkey listener if listening is allowed.

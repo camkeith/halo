@@ -193,8 +193,8 @@ After cleanup, Halo SHALL adjust the leading space, the first letter and the tra
 - **THEN** the inserted text has no final period
 
 #### Scenario: Proper noun at mid-sentence
-- **WHEN** the field reads "Ask " before the caret and the cleaned text is "Siobhan about it."
-- **THEN** "Siobhan" keeps its capital
+- **WHEN** the field reads "Ask " before the caret and the cleaned text is "Cameron about it."
+- **THEN** "Cameron" keeps its capital
 
 ### Requirement: Rules-only apps keep the cleaned text
 Rules-only apps SHALL get no context read and no casing or spacing change, French spacing included.

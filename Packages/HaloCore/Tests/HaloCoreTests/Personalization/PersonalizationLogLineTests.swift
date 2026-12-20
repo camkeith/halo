@@ -36,11 +36,11 @@ import Testing
 
     @Test func noLineCarriesAWord() {
         let glossary = Glossary(entries: [
-            GlossaryEntry(canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .manual)]),
+            GlossaryEntry(canonical: "Szaphir", aliases: [GlossaryAlias(text: "Safeer", source: .manual)]),
             GlossaryEntry(canonical: "pgvector"),
         ])
         let snap = SnapPass.apply(
-            "send Shivon the PG vector notes", glossary: glossary, commonWords: CommonWords(notCommon: ["pg"]))
+            "send Safeer the PG vector notes", glossary: glossary, commonWords: CommonWords(notCommon: ["pg"]))
         #expect(snap.replacements.count == 2)
         let vocabulary = BoostVocabulary.make(glossary: glossary, language: .en)
         let aliases = glossary.entries.reduce(0) { $0 + $1.aliases.count }
@@ -57,7 +57,7 @@ import Testing
                 snippetFallback: false, contextRead: false, learnRead: false),
         ]
         for line in lines {
-            for word in ["siobhan", "pgvector", "shivon", "pg vector"] {
+            for word in ["szaphir", "pgvector", "safeer", "pg vector"] {
                 #expect(!line.lowercased().contains(word), "\(line)")
             }
         }

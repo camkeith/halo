@@ -17,11 +17,11 @@ import Testing
     private static func daysAgo(_ days: Double) -> Date { now.addingTimeInterval(-days * 86_400) }
 
     private static let rows: [S.Row] = [
-        S.Row(id: "1", word: "Siobhan", aliases: ["Shivon"], uses: 4, searchKeys: ["siobhan", "shivon"]),
+        S.Row(id: "1", word: "Szaphir", aliases: ["Safeer"], uses: 4, searchKeys: ["szaphir", "safeer"]),
         S.Row(id: "2", word: "pgvector", uses: 9, searchKeys: ["pgvector"]),
         S.Row(
-            id: "3", word: "Shevaun", aliases: ["Siobhan"], source: .imported, uses: 4,
-            searchKeys: ["shevaun", "siobhan"]),
+            id: "3", word: "Saphyre", aliases: ["Szaphir"], source: .imported, uses: 4,
+            searchKeys: ["saphyre", "szaphir"]),
         S.Row(
             id: "4", word: "Joaquín", source: .learned, learned: S.Learned(date: daysAgo(1), path: .field),
             uses: 0, searchKeys: ["joaquin"]),
@@ -54,20 +54,20 @@ import Testing
 
     @Test func allSortsByUseThenWord() {
         let state = state()
-        #expect(state.visibleRows.map(\.word) == ["pgvector", "Shevaun", "Siobhan", "Mairéad", "Eoin", "Joaquín"])
+        #expect(state.visibleRows.map(\.word) == ["pgvector", "Saphyre", "Szaphir", "Mairéad", "Eoin", "Joaquín"])
         #expect(state.visibleSuggestions.isEmpty)
         #expect(state.addedText(Self.rows[0]) == "Added by you")
         #expect(state.addedText(Self.rows[2]) == "Imported")
         #expect(state.addedText(Self.rows[3]) == "Learned")
-        #expect(Self.rows[0].soundsLike == "Shivon")
+        #expect(Self.rows[0].soundsLike == "Safeer")
     }
 
     @Test func searchMatchesTheWordAndTheAliasesByKey() {
         let found = state {
-            $0.search = "Sio"
-            $0.searchKey = "sio"
+            $0.search = "Sza"
+            $0.searchKey = "sza"
         }.visibleRows
-        #expect(Set(found.map(\.word)) == ["Siobhan", "Shevaun"])
+        #expect(Set(found.map(\.word)) == ["Szaphir", "Saphyre"])
         let none = state { $0.searchKey = "zzz" }.visibleRows
         #expect(none.isEmpty)
     }
@@ -76,12 +76,13 @@ import Testing
         let state = state {
             $0.filter = .learned
             $0.suggestions = [
-                S.Suggestion(id: "c1", wrong: "Shivon", right: "Siobhan", searchKeys: ["shivon", "siobhan"]),
-                S.Suggestion(id: "c2", wrong: "Nieve", right: "Niamh", count: 2, searchKeys: ["nieve", "niamh"]),
+                S.Suggestion(id: "c1", wrong: "Safeer", right: "Szaphir", searchKeys: ["safeer", "szaphir"]),
+                S.Suggestion(
+                    id: "c2", wrong: "Cubectl", right: "kubectl", count: 2, searchKeys: ["cubectl", "kubectl"]),
             ]
         }
         #expect(
-            state.visibleSuggestions.map(\.title) == ["Shivon → Siobhan, seen once", "Nieve → Niamh, seen 2 times"])
+            state.visibleSuggestions.map(\.title) == ["Safeer → Szaphir, seen once", "Cubectl → kubectl, seen 2 times"])
         #expect(state.visibleRows.map(\.word) == ["Eoin", "Mairéad", "Joaquín"])
         #expect(state.addedText(Self.rows[5]) == "Today, from a correction")
         #expect(state.addedText(Self.rows[3]) == "Yesterday, from the same field")
@@ -202,7 +203,7 @@ import Testing
     @Test func voiceOverLabel() {
         var row = Self.rows[0]
         row.starred = true
-        #expect(state().accessibilityLabel(row) == "Siobhan, starred, sounds like Shivon, Added by you, used 4 times")
+        #expect(state().accessibilityLabel(row) == "Szaphir, starred, sounds like Safeer, Added by you, used 4 times")
     }
 
     /// A locked library, a search with no match and an empty Learned filter each say so instead of a bare table.
@@ -227,15 +228,15 @@ import Testing
         }
         #expect(learned.content == .learnedEmpty)
         #expect(state { _ in }.content == .table)
-        let suggestion = S.Suggestion(id: "s", wrong: "Nev", right: "Niamh")
-        #expect(S.addSuggestionLabel(suggestion) == "Add Niamh for Nev")
-        #expect(S.dismissSuggestionLabel(suggestion) == "Dismiss Nev \u{2192} Niamh")
+        let suggestion = S.Suggestion(id: "s", wrong: "Cubectl", right: "kubectl")
+        #expect(S.addSuggestionLabel(suggestion) == "Add kubectl for Cubectl")
+        #expect(S.dismissSuggestionLabel(suggestion) == "Dismiss Cubectl \u{2192} kubectl")
     }
 
     /// A first sighting writes a suggestion and no entry: All points to Learned instead of "No words match “”.",
     /// and Learned shows the suggestion with no learned row.
     @Test func suggestionsOnlyPointToLearned() {
-        let suggestion = S.Suggestion(id: "s", wrong: "Nev", right: "Niamh")
+        let suggestion = S.Suggestion(id: "s", wrong: "Cubectl", right: "kubectl")
         var only = S(suggestions: [suggestion], boosting: .ready, now: Self.now, calendar: Self.calendar)
         #expect(!only.isEmpty)
         #expect(only.content == .suggestionsWaiting)
@@ -244,7 +245,7 @@ import Testing
             S.suggestionsWaitingSentence
                 == "Halo saw you fix a word once. Add it to your dictionary or dismiss it under Learned.")
         #expect(S.showSuggestionsTitle == "Show Suggestions")
-        only.suggestions.append(S.Suggestion(id: "t", wrong: "Shivon", right: "Siobhan"))
+        only.suggestions.append(S.Suggestion(id: "t", wrong: "Safeer", right: "Szaphir"))
         #expect(only.suggestionsWaitingTitle == "Halo has 2 suggestions for you.")
         only.search = "zzz"
         only.searchKey = "zzz"

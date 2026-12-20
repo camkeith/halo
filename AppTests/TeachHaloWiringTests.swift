@@ -39,20 +39,20 @@ import Testing
         let library = try await TemporaryStore()
         defer { library.remove() }
         let selection = TeachHalo.accept(
-            text: "Siobhan", lastText: "send it to Shivon", spelling: Self.spelling, language: .en)
-        #expect(selection == .aliased("Siobhan", alias: "Shivon"))
-        let (wiring, notices) = make(library, read: selection, lastText: "send it to Shivon")
+            text: "Szaphir", lastText: "send it to Safeer", spelling: Self.spelling, language: .en)
+        #expect(selection == .aliased("Szaphir", alias: "Safeer"))
+        let (wiring, notices) = make(library, read: selection, lastText: "send it to Safeer")
 
         await wiring.run()
         let notice = try #require(notices.shown.first)
         #expect(notices.shown.count == 1)
-        #expect(notice.notice == .learned(term: "Siobhan", alias: "Shivon"))
-        #expect(notice.notice.message == "Halo will write \u{201C}Siobhan\u{201D} for \u{201C}Shivon\u{201D}.")
+        #expect(notice.notice == .learned(term: "Szaphir", alias: "Safeer"))
+        #expect(notice.notice.message == "Halo will write \u{201C}Szaphir\u{201D} for \u{201C}Safeer\u{201D}.")
         let entries = try await library.store.dictionaryEntries()
-        #expect(entries.map(\.term) == ["Siobhan"])
+        #expect(entries.map(\.term) == ["Szaphir"])
         #expect(entries.first?.source == .manual)
         let aliases = try await library.store.aliases()
-        #expect(aliases.map(\.text) == ["Shivon"])
+        #expect(aliases.map(\.text) == ["Safeer"])
         #expect(aliases.first?.learnedVia == .teach)
 
         // One Undo removes both rows: they were one change set.
@@ -65,19 +65,19 @@ import Testing
     @Test func theClipboardIsOnlyAddedAfterAdd() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
-        let (wiring, notices) = make(library, read: .confirm("Siobhan"))
+        let (wiring, notices) = make(library, read: .confirm("Szaphir"))
 
         await wiring.run()
         let notice = try #require(notices.shown.first)
-        #expect(notice.notice == .teachHaloConfirm(text: "Siobhan"))
+        #expect(notice.notice == .teachHaloConfirm(text: "Szaphir"))
         #expect(notice.notice.actionTitle == "Add")
         #expect(try await library.store.dictionaryEntries().isEmpty)
 
         let add = try #require(notice.action)
         add()
-        #expect(await eventuallyAsync { (try? await library.store.dictionaryEntries().map(\.term)) == ["Siobhan"] })
+        #expect(await eventuallyAsync { (try? await library.store.dictionaryEntries().map(\.term)) == ["Szaphir"] })
         #expect(await eventually { notices.shown.count == 2 })
-        #expect(notices.shown.last?.notice == .learned(term: "Siobhan", alias: nil))
+        #expect(notices.shown.last?.notice == .learned(term: "Szaphir", alias: nil))
     }
 
     @Test func hintsStoreNothing() async throws {
@@ -99,11 +99,11 @@ import Testing
     @Test func aKnownWordAndALockedLibrarySaySo() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
-        _ = try await library.store.addWord(term: "Siobhan")
-        let (wiring, notices) = make(library, read: .added("Siobhan"))
+        _ = try await library.store.addWord(term: "Szaphir")
+        let (wiring, notices) = make(library, read: .added("Szaphir"))
         await wiring.run()
-        #expect(notices.shown.map(\.notice) == [.teachHaloKnown(term: "Siobhan")])
-        #expect(notices.shown.first?.notice.message == "\u{201C}Siobhan\u{201D} is already in your dictionary.")
+        #expect(notices.shown.map(\.notice) == [.teachHaloKnown(term: "Szaphir")])
+        #expect(notices.shown.first?.notice.message == "\u{201C}Szaphir\u{201D} is already in your dictionary.")
         #expect(notices.shown.first?.action == nil)
         #expect(try await library.store.dictionaryEntries().count == 1)
 
@@ -122,13 +122,13 @@ import Testing
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-tests-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
-        pasteboard.setString("Siobhan", forType: .string)
+        pasteboard.setString("Szaphir", forType: .string)
         var error: NSString?
 
         service.addToDictionary(pasteboard, userData: nil, error: &error)
         #expect(error == nil)
-        #expect(await eventuallyAsync { (try? await library.store.dictionaryEntries().map(\.term)) == ["Siobhan"] })
-        #expect(await eventually { notices.shown.first?.notice == .learned(term: "Siobhan", alias: nil) })
+        #expect(await eventuallyAsync { (try? await library.store.dictionaryEntries().map(\.term)) == ["Szaphir"] })
+        #expect(await eventually { notices.shown.first?.notice == .learned(term: "Szaphir", alias: nil) })
 
         let empty = NSPasteboard(name: NSPasteboard.Name("halo-tests-\(UUID().uuidString)"))
         defer { empty.releaseGlobally() }

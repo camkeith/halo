@@ -158,6 +158,10 @@ The owner asked for sensible choices without questions. These are the choices ma
 | S22 | Separate ends the merge of exactly the two records shown, not the newest open merge of that person. A merge can also end after a company it carried was erased; only that workplace is missing. Merging again by Redo still needs every name it brought. |
 | S23 | Merging again, by Redo of a merge or Undo of a Separate, does nothing when the person is no longer as the Separate left them, or when the one they went into is no longer shown. Another window may have merged the two the other way round, and then each would lie inside the other, missing from People and from Trash. The command is used up, and the notice says that a later change was kept. A rename of the one who stays does not stop it. |
 
+**In the code.** `GraphMentionAdapter` (`App/Graph/`) finds the names (S1). `RetrievalBackfillRunner` has the owner-waiting mode that reads them on battery (S8). Every graph, People and Inbox read waits on `GraphCanvasAdmission` (`@Environment(\.graphAdmission)`, S9). The switch is `NotesSettings.suggestsNames`, which calls `LocalStore.setFindsGraphNames` (S10).
+
+**Not built:** relations suggested by a language model, state cards and graph tools for Ask, projects and decisions, and graph data in exports.
+
 ## Dependency pins
 
 No new packages, models or vendored code. System `NaturalLanguage` (`NLTagger`), EventKit, Contacts, Foundation and AppKit are [Apple SDK](https://developer.apple.com/xcode/) APIs under the SDK terms at the verified integrated Xcode pin (baseline 26.0.1, deployment macOS 26.0; row 3 owns any promotion). Record SDK and macOS versions with G5 since NL results can vary. There is no independent graph database or copied Graphiti dependency. Preserve `Package.resolved` from the integrated predecessor, not an earlier lockfile.

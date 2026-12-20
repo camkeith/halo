@@ -56,12 +56,12 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let (store, ids) = try await interrupted(fixture, count: 1)
-        let speech = ScriptedSpeech([.success("send it to Shivon")])
+        let speech = ScriptedSpeech([.success("send it to Safeer")])
         let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let glossary = Glossary(entries: [
             GlossaryEntry(
-                canonical: "Siobhan", source: .dictionary, starred: false, lastUsed: nil,
-                aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
+                canonical: "Szaphir", source: .dictionary, starred: false, lastUsed: nil,
+                aliases: [GlossaryAlias(text: "Safeer", source: .manual)])
         ])
         let recovery = makeRecovery(
             store, speech: speech, history: history, glossary: AppGlossary(glossary: glossary, termWords: CommonWords())
@@ -69,9 +69,9 @@ import Testing
         readiness.ready.withLock { $0 = true }
         await recovery.run()
         let record = try #require(try await store.dictation(id: ids[0]))
-        #expect(record.rawText == "send it to Siobhan")
-        #expect(record.shownText == "send it to Siobhan")
-        #expect(record.replacements.map(\.original) == ["Shivon"])
+        #expect(record.rawText == "send it to Szaphir")
+        #expect(record.shownText == "send it to Szaphir")
+        #expect(record.replacements.map(\.original) == ["Safeer"])
     }
 
     /// A recovered dictation stores its transcript's speech time and spoken word count (add-speech-timing D7).

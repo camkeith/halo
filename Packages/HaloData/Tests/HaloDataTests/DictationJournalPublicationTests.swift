@@ -12,7 +12,7 @@
         private let group = UUID()
         private let at = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded() + 0.375)
         private let replacement = StoredReplacement(
-            original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+            original: "Safeer", replacement: "Szaphir", occurrence: 0, kind: .alias, source: .dictionary)
 
         private var id: String { LocalStore.key(session) }
 
@@ -26,8 +26,8 @@
             }
             let path = try await journal.read { try String.fetchOne($0, sql: "SELECT relative_path FROM recording") }
             #expect(path == "PendingDictationAudio/\(recording).haloaudio")
-            var fields = textFields("Shivon peregrine")
-            fields.cleanedText = "Siobhan peregrine"
+            var fields = textFields("Safeer peregrine")
+            fields.cleanedText = "Szaphir peregrine"
             fields.replacements = [replacement]
             fields.speechMilliseconds = 950
             fields.wordCount = 2
@@ -44,7 +44,7 @@
             #expect(row.state == .done && row.outcome == .inserted && !row.recovered)
             #expect(row.mode == "pushToTalk" && row.language == "en" && row.bundleID == "com.apple.Notes")
             #expect(row.appName == "Notes" && row.engine == "parakeetUltra")
-            #expect(row.rawText == "Shivon peregrine" && row.cleanedText == "Siobhan peregrine")
+            #expect(row.rawText == "Safeer peregrine" && row.cleanedText == "Szaphir peregrine")
             #expect(row.decodeMilliseconds == 120 && row.audioMilliseconds == 2000)
             #expect(row.speechMilliseconds == 950 && row.wordCount == 2)
             #expect(row.cleanupModel == "rules" && row.cleanupMilliseconds == 4)
@@ -100,7 +100,7 @@
             let wrapped = try await journal.read { db in
                 try #require(try Data.fetchOne(db, sql: "SELECT wrapped_file_key FROM recording"))
             }
-            let marker = Data("Siobhan peregrine".utf8)
+            let marker = Data("Szaphir peregrine".utf8)
             let before = try await journal.read { db in
                 try Data.fetchAll(db, sql: "SELECT data FROM sqlite_dbpage WHERE schema = 'main'")
             }
@@ -167,7 +167,7 @@
             try await store.emptyTrash()
             let wal = URL(filePath: fixture.databaseURL.path + "-wal")
             #expect(((try? wal.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) == 0)
-            #expect(!contains(Data("Siobhan peregrine".utf8), in: try await decryptedPages(store)))
+            #expect(!contains(Data("Szaphir peregrine".utf8), in: try await decryptedPages(store)))
             await store.close()
             try await store.openJournalFixture()
             #expect(try await store.search(.dictation, query: "peregrine").isEmpty)
@@ -187,7 +187,7 @@
             let generation = try await store.vaultExportGeneration()
             #expect(try await store.vaultDictationExportExpiry(at: at) != nil)
             let page = try await store.vaultDictationExportPage(at: at)
-            #expect(page.map(\.id) == [id] && page.first?.text == "Siobhan peregrine")
+            #expect(page.map(\.id) == [id] && page.first?.text == "Szaphir peregrine")
             try await store.setDictationOutcome(id: pending, .inserted)
             try await store.publishDictation(id: LocalStore.key(pending))
             await #expect(throws: VaultExportError.invalidated) {
@@ -202,7 +202,7 @@
                 id: reply, state: .done, text: "[1]", modelID: nil, durationMs: 1,
                 sources: [source], at: at)
             let details = try await store.replyDetails(conversationID: thread.id)
-            #expect(details[version.id]?.sources.first?.excerpt == "Siobhan peregrine")
+            #expect(details[version.id]?.sources.first?.excerpt == "Szaphir peregrine")
             await store.close()
         }
 
@@ -342,7 +342,7 @@
             for reopen in [false, true] {
                 if reopen { try await restored.open() }
                 let row = try #require(try await restored.dictation(id: id))
-                #expect(row.createdAt == at && row.cleanedText == "Siobhan peregrine" && row.outcome == .inserted)
+                #expect(row.createdAt == at && row.cleanedText == "Szaphir peregrine" && row.outcome == .inserted)
                 #expect(row.recordingID == nil && row.replacements == [replacement])
                 #expect(try await restored.dictationSummary(id: id)?.fieldGroupID == group)
                 #expect(try await restored.search(.dictation, query: "peregrine") == [id])
@@ -404,7 +404,7 @@
             for _ in 0..<2 {
                 try await store.openJournalFixture()
                 let row = try #require(try await store.dictation(id: id))
-                #expect(row.state == .done && row.cleanedText == "Siobhan peregrine")
+                #expect(row.state == .done && row.cleanedText == "Szaphir peregrine")
                 #expect(try await store.search(.dictation, query: "peregrine") == [id])
                 let kept = try #require(try await store.dictation(id: LocalStore.key(other))?.recordingID)
                 #expect(try await store.readSamples(recordingID: kept) == sineSamples(16_000))
@@ -574,7 +574,7 @@
             await store.close()
             try await store.openJournalFixture()
             let row = try #require(try await store.dictation(id: id))
-            #expect(row.outcome == nil && row.recordingID == nil && row.cleanedText == "Siobhan peregrine")
+            #expect(row.outcome == nil && row.recordingID == nil && row.cleanedText == "Szaphir peregrine")
             await store.close()
         }
 

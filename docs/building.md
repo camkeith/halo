@@ -78,7 +78,7 @@ open -W -n build/DerivedData/Build/Products/Debug/Halo.app --args -HaloLLMPrompt
 log stream --predicate 'subsystem == "io.github.camkeith.halo" AND category == "llm"'
 ```
 
-`-HaloLLMModel <id>` picks another installed model. `-HaloLLMDemo preemption` runs a 16k-token background request and, 1 s later, an interactive one, and logs the preemption and the resume. `-HaloLLMPressure warning` or `critical` makes the service run its memory-pressure handler. `-HaloLLMLoad background-prefill`, `switch-loop` or `load-loop` runs a GPU load until Halo quits, for the dictation-under-load check.
+`-HaloLLMModel <id>` picks another installed model. `-HaloLLMDemo preemption` runs a 16k-token background request and, 1 s later, an interactive one, and logs the preemption and the resume. `-HaloLLMPressure warning` or `critical` makes the service run its memory-pressure handler. `-HaloLLMLoad background-prefill`, `switch-loop`, `load-loop` or `ask-two-streams` (Ask's chat load, also `make g0 G0_LOAD=ask-two-streams`) runs a GPU load until Halo quits, for the dictation-under-load check.
 
 To try the speech service on a recording (Debug builds only; Release builds have none of these arguments), make a 16 kHz mono WAV file and pass it at launch. Halo streams it to `HaloSpeech` at real-time pace, cleans the transcript with the app's cleanup settings and writes the cleaned text next to the file as `<file>.txt`:
 

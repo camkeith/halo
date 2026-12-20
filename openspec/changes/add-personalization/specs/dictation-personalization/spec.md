@@ -10,8 +10,8 @@ Defines how Halo spells the user's words: the dictionary and its aliases, foldin
 Halo SHALL store each dictionary entry in the encrypted library with its term (1 to 60 characters, at least one letter or digit), its source (`manual`, `learned` or `imported`), a starred flag, its creation time, its last use and a hit count, and each alias (a "sounds like" or a learned wrong spelling, 1 to 60 characters) with its source, how it was learned, its count and its last sighting.
 
 #### Scenario: Entries survive a relaunch
-- **WHEN** the user adds "Siobhan" with the alias "Shivon" and relaunches Halo
-- **THEN** the Dictionary pane lists "Siobhan" with "Shivon" under Sounds like, source Added by you
+- **WHEN** the user adds "Szaphir" with the alias "Safeer" and relaunches Halo
+- **THEN** the Dictionary pane lists "Szaphir" with "Safeer" under Sounds like, source Added by you
 
 ### Requirement: Each dictionary entry has a unique key
 Each entry SHALL have a non-empty key: the match fold for a term written in the Latin script, and a Unicode case fold for a term in any other script. Two entries SHALL NOT share a key.
@@ -28,8 +28,8 @@ Each entry SHALL have a non-empty key: the match fold for a term written in the 
 Every add, edit, star change, removal, import and learned pair for dictionary entries, aliases and snippets, and every Clear Learned Words and Delete All Words, SHALL be one change set in the change journal with an author, a message and the before and after value of each changed row. The journal's Undo SHALL restore the rows exactly as they were, including learn candidates and tombstones that the change removed, except what a later edit changed since (see the next requirement).
 
 #### Scenario: Undo a removal
-- **WHEN** the user removes "Siobhan" (with two aliases) and chooses Edit › Undo Remove Word
-- **THEN** "Siobhan" and both aliases are back with their sources, counts and starred flag
+- **WHEN** the user removes "Szaphir" (with two aliases) and chooses Edit › Undo Remove Word
+- **THEN** "Szaphir" and both aliases are back with their sources, counts and starred flag
 
 #### Scenario: Undo an import
 - **WHEN** the user imports a file of 212 words and then undoes "Import Words"
@@ -43,8 +43,8 @@ Every add, edit, star change, removal, import and learned pair for dictionary en
 Like the note journal, a personalization Undo SHALL remove an added row and write back an edited value only while it still holds what the change wrote, ignoring usage counts. An entry SHALL stay while it has an alias the change did not add, and the Undo SHALL report what it kept.
 
 #### Scenario: Undo a learn after a later edit
-- **WHEN** a correction learns "Siobhan" with the alias "Shivon", the user then adds the alias "Shiv" in Settings, and then chooses Undo on the learned line
-- **THEN** "Shivon" is removed, "Siobhan" and "Shiv" stay, the result reports the kept entry, and the later edit can still be undone
+- **WHEN** a correction learns "Szaphir" with the alias "Safeer", the user then adds the alias "Saf" in Settings, and then chooses Undo on the learned line
+- **THEN** "Safeer" is removed, "Szaphir" and "Saf" stay, the result reports the kept entry, and the later edit can still be undone
 
 ### Requirement: Folding is for matching only
 Halo SHALL compare terms by a match fold that removes accents, case, spaces, hyphens and non-Latin characters, and SHALL insert the canonical spelling of the term, with its accents and casing, whenever a replacement is made.
@@ -135,8 +135,8 @@ When the user has at least one boostable dictionary term, the dictation language
 The speech service SHALL rescore a transcript that has a vocabulary with CTC keyword spotting at `cbw 1` and `minSimilarity 0.6`, on the CPU and Neural Engine only, inside the dictation's scheduler slot for batch dictations and on the sliding window for longer ones, and SHALL return the replacements it made with the transcript in both cases. A failure or a late vocabulary SHALL leave the plain transcript unchanged.
 
 #### Scenario: Boosted name
-- **WHEN** the dictionary holds "Siobhan", the boosting model is ready, the language is English, and the speaker says "send it to Siobhan"
-- **THEN** the service receives a vocabulary containing "Siobhan" and the transcript's replacements list any change it made
+- **WHEN** the dictionary holds "Szaphir", the boosting model is ready, the language is English, and the speaker says "send it to Szaphir"
+- **THEN** the service receives a vocabulary containing "Szaphir" and the transcript's replacements list any change it made
 
 #### Scenario: Long dictation
 - **WHEN** a boosted dictation runs past 15 seconds and is finished by the sliding window
@@ -232,8 +232,8 @@ Halo SHALL store with each dictation the replacements made by CTC boosting, snap
 Undo of a replacement SHALL restore the original words in the kept text, record a tombstone for that pair (except snippets) so that it is not made again, update Paste Last Transcript when it is the last dictation, and say that the text already inserted in the other app stays as it is.
 
 #### Scenario: Undo a snap replacement
-- **WHEN** a dictation turned "Shivon" into "Siobhan", it is the last dictation, and the user chooses Undo in its popover
-- **THEN** the kept text says "Shivon", the marker is gone, Paste Last Transcript pastes "Shivon", and the next dictation that says "Shivon" is not replaced
+- **WHEN** a dictation turned "Safeer" into "Szaphir", it is the last dictation, and the user chooses Undo in its popover
+- **THEN** the kept text says "Safeer", the marker is gone, Paste Last Transcript pastes "Safeer", and the next dictation that says "Safeer" is not replaced
 
 #### Scenario: Undo a tombstoned CTC replacement next time
 - **WHEN** the user has undone a CTC replacement of "Neve whether" by "Bellwether" and a later transcript from the service contains that same replacement
@@ -261,8 +261,8 @@ Retry and the first transcription of a recovered dictation SHALL apply the curre
 With Learn from my corrections on, saving a corrected dictation in Dictations SHALL learn at most three pairs of one to three words each, only when at least half of the inserted words survive, only when the corrected side looks like a name or term, never from a lowercase common word, never a tombstoned pair; each learned pair SHALL be applied at once as one journaled change, shown under the text with Undo.
 
 #### Scenario: One correction
-- **WHEN** the user corrects "Shivon" to "Siobhan" in a dictation and saves
-- **THEN** "Siobhan" is a learned entry with the learned alias "Shivon", and the detail says "Halo will write “Siobhan” for “Shivon”." with Undo
+- **WHEN** the user corrects "Safeer" to "Szaphir" in a dictation and saves
+- **THEN** "Szaphir" is a learned entry with the learned alias "Safeer", and the detail says "Halo will write “Szaphir” for “Safeer”." with Undo
 
 #### Scenario: A capital that starts a sentence is grammar
 - **WHEN** the user capitalizes only the first word of a sentence, such as "so" to "So" at the start or after a period, or lowercases a common word, and saves
@@ -309,8 +309,8 @@ Halo SHALL NOT use accessibility observers, polling or keystroke watching of oth
 Halo SHALL offer a recordable Teach Halo shortcut, a status menu item and an "Add to Halo Dictionary" system Service. Outside a dictation, the shortcut and menu item SHALL read the focused element's selected text once. Teach Halo SHALL accept 1 to 60 characters and at most three words, add the text as a dictionary entry, add a learned alias when the last dictation holds a near miss for it, and show a notice with Undo on the floating bar or the island.
 
 #### Scenario: Teach a name after a miss
-- **WHEN** the last dictation inserted "Shivon", the user selects "Siobhan" in Notes and uses Teach Halo
-- **THEN** the notice says "Halo will write “Siobhan” for “Shivon”." with Undo, and the entry and alias are stored as one change
+- **WHEN** the last dictation inserted "Safeer", the user selects "Szaphir" in Notes and uses Teach Halo
+- **THEN** the notice says "Halo will write “Szaphir” for “Safeer”." with Undo, and the entry and alias are stored as one change
 
 #### Scenario: Nothing selected
 - **WHEN** the user uses Teach Halo with nothing selected in a readable app
@@ -320,8 +320,8 @@ Halo SHALL offer a recordable Teach Halo shortcut, a status menu item and an "Ad
 When Halo cannot read the frontmost app, Teach Halo SHALL read the clipboard's plain text once, SHALL NOT read an item marked concealed or transient, and SHALL ask before adding clipboard text.
 
 #### Scenario: Clipboard in an app Halo cannot read
-- **WHEN** the frontmost app is not trusted for Halo and the clipboard holds "Siobhan"
-- **THEN** the notice asks "Add “Siobhan” to your dictionary?" and nothing is stored until the user chooses Add
+- **WHEN** the frontmost app is not trusted for Halo and the clipboard holds "Szaphir"
+- **THEN** the notice asks "Add “Szaphir” to your dictionary?" and nothing is stored until the user chooses Add
 
 #### Scenario: A copied password
 - **WHEN** the frontmost app is not trusted for Halo and the clipboard item is marked concealed by a password manager
