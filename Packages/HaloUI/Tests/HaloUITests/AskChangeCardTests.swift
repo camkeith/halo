@@ -130,4 +130,44 @@ import Testing
         guard element.responds(to: selector) else { return nil }
         return element.perform(selector)?.takeUnretainedValue()
     }
+
+    /// On a `surface` panel (Quick Ask) the card steps to `sunken`, so it keeps an edge without an outline; in the main
+    /// window it stays `surface` on `ground`. Checked in both appearances.
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    func theCardStepsItsFillOnAPanel(_ name: NSAppearance.Name) throws {
+        func fill(panel: Bool) throws -> NSColor {
+            let view = AskChangeCardView(card: card(.done), appearance: .init(), perform: { _ in })
+                .environment(\.askCardFill, panel ? HaloTokens.Color.sunken : HaloTokens.Color.surface)
+                .frame(width: 320)
+                .padding(20)
+                .background(HaloTokens.Color.surface.color)
+            let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: name)
+            host.setFrameSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            // Inside the card's padding, below its rounded corner, where no text or control is drawn.
+            let x = Int(24 * CGFloat(bitmap.pixelsWide) / host.bounds.width)
+            let y = bitmap.pixelsHigh / 2
+            return try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+        }
+        let dark = name == .darkAqua
+        func hex(_ value: Int) -> (Int, Int, Int) { ((value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff) }
+        func rgb(_ color: NSColor) -> (Int, Int, Int) {
+            (
+                Int((color.redComponent * 255).rounded()), Int((color.greenComponent * 255).rounded()),
+                Int((color.blueComponent * 255).rounded())
+            )
+        }
+        func value(_ token: ColorToken) -> (Int, Int, Int) { hex(Int(dark ? token.dark : token.light)) }
+        let sunken = value(HaloTokens.Color.sunken)
+        let surface = value(HaloTokens.Color.surface)
+        func near(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Bool {
+            abs(a.0 - b.0) <= 2 && abs(a.1 - b.1) <= 2 && abs(a.2 - b.2) <= 2
+        }
+        #expect(near(rgb(try fill(panel: true)), sunken), "\(name.rawValue)")
+        #expect(near(rgb(try fill(panel: false)), surface), "\(name.rawValue)")
+        #expect(EnvironmentValues().askCardFill == HaloTokens.Color.surface)
+    }
 }

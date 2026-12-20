@@ -429,6 +429,10 @@
                                 generated: generated))
                     }
                 ),
+                (
+                    "quick-ask-memory",
+                    { memory("Remember that Jon leads the Harbor project", saved: true, inQuickAsk: true) }
+                ),
                 ("quick-ask-at-cap", { quickAsk(chat: true, placeholder: nil, cards: allCards, height: 720) }),
                 ("quick-ask-width-360", { quickAsk(chat: true, placeholder: nil, width: 360) }),
                 (
@@ -650,7 +654,7 @@
         /// much of it the owner typed, and the rest was pasted.
         private static func memory(
             _ text: String, typed: Int? = nil, saved: Bool = false, spoken: Bool = false, deleting: Bool = false,
-            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil
+            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil, inQuickAsk: Bool = false
         )
             -> NSWindow
         {
@@ -673,16 +677,17 @@
                     result: AskReplyResult.generated(model: "Qwen3.5-9B-4bit", mode: "Ask"))
             var shown = answer
             shown.sources = []
-            return thread(
-                shown, asked: text,
-                memory: card
-                    ?? AskMemory.card(
-                        for: version, plan: plan,
-                        saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
-                        isInDictations: spoken, choice: .init(isDeleting: deleting, alsoDeleted: also), isLast: true,
-                        isOn: isOn,
-                        canOpen: true,
-                        canEdit: true))
+            let memory =
+                card
+                ?? AskMemory.card(
+                    for: version, plan: plan,
+                    saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
+                    isInDictations: spoken, choice: .init(isDeleting: deleting, alsoDeleted: also), isLast: true,
+                    isOn: isOn,
+                    canOpen: true,
+                    canEdit: true)
+            if inQuickAsk { return quickAsk(chat: true, placeholder: nil, reply: shown, memory: memory) }
+            return thread(shown, asked: text, memory: memory)
         }
 
         /// The Ask section with one turn (or the landing composer alone when `reply` is nil), the composer docked.
@@ -760,7 +765,8 @@
         private static func quickAsk(
             chat: Bool, placeholder: String?, reply: AskReplyInput? = nil,
             sendSlot: AskComposerState.SendSlot = .send, cards: [AskCardInput] = [], height: CGFloat? = nil,
-            width: CGFloat = HaloTokens.Layout.quickAskWidth, appearance: AskAppearance = .init()
+            width: CGFloat = HaloTokens.Layout.quickAskWidth, appearance: AskAppearance = .init(),
+            memory: AskMemoryCard? = nil
         ) -> NSWindow {
             let composer = composerState(
                 host: .quickAsk, sendSlot: sendSlot, cards: cards, lookIn: nil, mic: .idle, micPopover: nil,
@@ -782,6 +788,11 @@
                                                 .text("."),
                                             ])
                                         ], result: .searchOnly), appearance: appearance)
+                            if let memory {
+                                AskMemoryCardView(
+                                    card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
+                                    perform: { _ in })
+                            }
                         }
                         .padding(HaloTokens.Spacing.lg)
                     }
@@ -792,6 +803,7 @@
                 .padding(HaloTokens.Spacing.lg)
             }
             .frame(width: width)
+            .environment(\.askCardFill, HaloTokens.Color.sunken)
             .background(
                 RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble, style: .continuous)
                     .fill(HaloTokens.Color.surface.color))
