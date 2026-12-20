@@ -66,7 +66,7 @@
                     record: nil, activity: activity, failure: failure, tooShort: short,
                     machine: .init(
                         model: model, choices: choices, memoryBytes: gigabytes << 30, freeBytes: 3_000_000_000),
-                    othersName: "Others", defaultTemplate: .general)
+                    speakers: .init(), defaultTemplate: .general)
             }
             switch summary {
             case .written:

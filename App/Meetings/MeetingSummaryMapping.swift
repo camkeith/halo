@@ -16,10 +16,10 @@ enum MeetingSummaryMapping {
 
     static func state(
         record: MeetingSummaryRecord?, activity: MeetingSummarizer.Activity?, failure: MeetingSummarizer.Failure?,
-        tooShort: Bool, machine: Machine, othersName: String, defaultTemplate: MeetingSummaryTemplate,
+        tooShort: Bool, machine: Machine, speakers: Speakers, defaultTemplate: MeetingSummaryTemplate,
         timeZone: TimeZone = .current, locale: Locale = .autoupdatingCurrent
     ) -> MeetingSummaryViewState {
-        let content = record.map { self.content($0, othersName: othersName, timeZone: timeZone, locale: locale) }
+        let content = record.map { self.content($0, speakers: speakers, timeZone: timeZone, locale: locale) }
         // A summary that waited for a model that may not write it ends by itself.
         let activity = machine.model.isUnsuitable ? nil : activity
         return MeetingSummaryViewState(
@@ -149,16 +149,31 @@ enum MeetingSummaryMapping {
 
     // MARK: Lines
 
+    /// Who said a cited block, named as the transcript names that line: a speaker's name or number, "Others" once the
+    /// call audio has speakers, the renamed call audio before that, and "Me" or "In the room".
+    struct Speakers {
+        var speakers: [MeetingSpeakerNames.Speaker] = []
+        var callLabel: String? = nil
+        var inPerson = false
+
+        func name(_ citation: TranscriptCitation) -> String {
+            MeetingSpeakerNames.label(
+                speakerID: citation.speakerID, track: citation.track, speakers: speakers, callLabel: callLabel,
+                inPerson: inPerson
+            ).text
+        }
+    }
+
     static func content(
-        _ record: MeetingSummaryRecord, othersName: String, timeZone: TimeZone, locale: Locale
+        _ record: MeetingSummaryRecord, speakers: Speakers, timeZone: TimeZone, locale: Locale
     ) -> MeetingSummaryViewState.Content {
         func lines(_ kind: MeetingSummaryLineKind) -> [MeetingSummaryLineState] {
-            record.lines.filter { $0.kind == kind }.map { line($0, othersName: othersName) }
+            record.lines.filter { $0.kind == kind }.map { line($0, speakers: speakers) }
         }
         var topics: [MeetingSummaryViewState.Topic] = []
         for stored in record.lines where stored.kind == .topic {
             let heading = stored.heading ?? ""
-            let state = line(stored, othersName: othersName)
+            let state = line(stored, speakers: speakers)
             if let index = topics.firstIndex(where: { $0.heading == heading }) {
                 topics[index].lines.append(state)
             } else {
@@ -167,7 +182,7 @@ enum MeetingSummaryMapping {
         }
         func actions(suggested: Bool) -> [MeetingActionState] {
             record.lines.filter { $0.kind == .action && ($0.status == .suggested) == suggested }
-                .map { action($0, othersName: othersName) }
+                .map { action($0, speakers: speakers) }
         }
         return .init(
             overview: lines(.overview), decisions: lines(.decision),
@@ -178,20 +193,20 @@ enum MeetingSummaryMapping {
                 timeZone: timeZone, locale: locale))
     }
 
-    static func line(_ line: MeetingSummaryLine, othersName: String) -> MeetingSummaryLineState {
+    static func line(_ line: MeetingSummaryLine, speakers: Speakers) -> MeetingSummaryLineState {
         MeetingSummaryLineState(
             id: line.id, text: line.text, isReworded: line.isReworded,
             anchors: line.citations.map { citation in
-                let speaker = citation.track == .me ? MeetingViewState.meLabel : othersName
+                let speaker = speakers.name(citation)
                 return MeetingSummaryAnchor(
                     id: citation.blockID, segmentIDs: citation.segmentIDs, startMilliseconds: citation.startMs,
                     quote: citation.quote.map { "\(speaker): \($0)" })
             })
     }
 
-    static func action(_ line: MeetingSummaryLine, othersName: String) -> MeetingActionState {
+    static func action(_ line: MeetingSummaryLine, speakers: Speakers) -> MeetingActionState {
         MeetingActionState(
-            line: self.line(line, othersName: othersName),
+            line: self.line(line, speakers: speakers),
             status: line.status.flatMap { MeetingActionStatus(rawValue: $0.rawValue) } ?? .open, owner: line.owner,
             duePhrase: line.duePhrase, dueDay: line.dueDay)
     }

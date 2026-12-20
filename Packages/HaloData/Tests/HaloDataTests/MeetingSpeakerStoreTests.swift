@@ -53,6 +53,29 @@ import Testing
         }
     }
 
+    /// A citation carries the speaker of its line, and an action item its meeting's speakers, so both can read the
+    /// label the transcript shows. A block whose lines have different speakers, or none, has no speaker.
+    @Test func citationsAndActionItemsCarryTheSpeakers() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            try await pass(store, id, [(0, 1_000, "Send the budget", 0), (2_000, 3_000, "Book the room", nil)])
+            try await store.setMeetingState(id: id, .done)
+            let speakers = try await store.meetingSpeakers(id: id)
+            let input = try #require(try await store.meetingSummaryInput(id: id))
+            try await store.saveMeetingSummary(
+                MeetingSummaryDraft(
+                    template: "general", modelID: "test-model", milliseconds: 1, droppedLines: 0,
+                    lines: input.segments.map { .init(kind: .action, text: $0.text, segmentIDs: [$0.id]) }),
+                for: input, at: start)
+            let record = try #require(try await store.meetingSummary(meetingID: id))
+            #expect(record.lines.map { $0.citations.map(\.speakerID) } == [[speakers.first?.id], [nil]])
+            for line in record.lines { try await store.editMeetingSummaryLine(id: line.id, .status(.open), at: start) }
+            let items = try await store.actionItems().filter { $0.meetingID == id }
+            #expect(items.count == 2 && items.allSatisfy { $0.speakers == speakers && !$0.inPerson })
+            #expect(items.map { $0.line.citations.first?.speakerID } == [speakers.first?.id, nil])
+        }
+    }
+
     @Test func aPassWithoutSpeakersAddsNone() async throws {
         try await store { store in
             let id = try await finishedMeeting(store, at: start, state: .processing)

@@ -101,7 +101,7 @@ extension LocalStore: MeetingPageStore {}
         return MeetingSummaryMapping.state(
             record: summaryRecord, activity: summaries.summarizer.activities[id],
             failure: summaries.summarizer.failures[id], tooShort: tooShort, machine: summaries.machine(),
-            othersName: input.othersLabel ?? MeetingViewState.othersLabelDefault,
+            speakers: .init(speakers: input.speakers, callLabel: input.othersLabel, inPerson: input.inPerson),
             defaultTemplate: summaries.summarizer.defaultTemplate, timeZone: context.timeZone, locale: context.locale)
     }
 
