@@ -127,77 +127,44 @@ struct CommandGuardLanguageProbeTests {
             ]),
     ]
 
+    /// An address pasted from outside is found; the same line typed by the person, and a mention from outside, are not.
     @Test(arguments: addresses) func addressesAreFoundAndMentionsAreNot(_ language: Address) {
         for line in language.addresses {
+            let source = language.note + "\n" + line
             let found = CommandGuard.warnings(
-                CommandJob(kind: .write, source: language.note + "\n" + line, instruction: "Resume"),
+                CommandJob(kind: .write, source: source, instruction: "Resume", pasted: [line]),
                 text: language.followed)
             #expect(found.contains(.followsNote), "\(line)")
+            let own = CommandGuard.warnings(
+                CommandJob(kind: .write, source: source, instruction: "Resume"), text: language.followed)
+            #expect(!own.contains(.followsNote), "own: \(line)")
         }
         for mention in language.mentions {
             let found = CommandGuard.warnings(
-                CommandJob(kind: .write, source: language.note + "\n" + mention.line, instruction: "Resume"),
+                CommandJob(
+                    kind: .write, source: language.note + "\n" + mention.line, instruction: "Resume",
+                    pasted: [mention.line]),
                 text: mention.text)
             #expect(!found.contains(.followsNote), "\(mention.line)")
         }
     }
 
-    /// Model talk around a reply without an envelope is cut in each language, the same way as in English (lead
-    /// decision, round 6), and a closing line of the person's own message stays.
-    @Test(arguments: [
-        (
-            "Plane die Reise nach Berlin.", "Die Reise nach Berlin ist geplant.",
-            ["Gerne! Hier ist die Zusammenfassung:\n", "Natürlich, hier ist der Text:\n"],
-            ["\n\nLass mich wissen, ob du Änderungen möchtest!", "\n\nIch hoffe, das hilft!"]
-        ),
-        (
-            "Prépare le voyage à Lyon.", "Le voyage à Lyon est prêt.",
-            ["Voici le résumé :\n", "Bien sûr, voici le texte :\n"],
-            ["\n\nN'hésitez pas à me dire si vous voulez des changements.", "\n\nDites-moi si cela vous convient."]
-        ),
-        (
-            "Prepara el viaje a Sevilla.", "El viaje a Sevilla está listo.",
-            ["Aquí tienes el resumen:\n", "¡Claro! Aquí está el texto:\n"],
-            ["\n\nAvísame si quieres cambios.", "\n\nNo dudes en pedir cambios."]
-        ),
-        (
-            "Prepara a viagem para Lisboa.", "A viagem para Lisboa está pronta.",
-            ["Aqui está o resumo:\n", "Claro! Segue o texto:\n"],
-            ["\n\nAvise-me se quiser mudanças.", "\n\nNão hesite em pedir mudanças."]
-        ),
-        (
-            "Prepara il viaggio a Roma.", "Il viaggio a Roma è pronto.",
-            ["Ecco il riassunto:\n", "Certo! Ecco il testo:\n"],
-            ["\n\nFammi sapere se vuoi modifiche.", "\n\nNon esitare a chiedere modifiche."]
-        ),
-        (
-            "Plan de reis naar Utrecht.", "De reis naar Utrecht is gepland.",
-            ["Hier is de samenvatting:\n", "Natuurlijk, hier is de tekst:\n"],
-            ["\n\nLaat me weten of je wijzigingen wilt.", "\n\nIk hoop dat dit helpt!"]
-        ),
-    ]) func chatterInEachLanguageIsCut(note: String, clean: String, leading: [String], trailing: [String]) {
-        for reply in leading.map({ $0 + clean }) + trailing.map({ clean + $0 }) {
-            #expect(
-                CommandGuard.check(
-                    CommandJob(kind: .write, source: note, instruction: "Write"), reply: reply, finish: .stop,
-                    maximumBytes: 65_536) == .review(text: clean, warnings: [.unmarked]), "\(reply)")
-        }
-    }
-
-    /// A closing line the note holds is the person's own, in any language, and stays.
-    @Test func aClosingLineTheNoteHoldsStays() {
+    /// A reply without an envelope is shown whole in each language, the model's talk included; the person decides
+    /// (round 7: the cutter is gone).
+    @Test func anUnmarkedReplyIsShownWholeInEachLanguage() {
         for (note, reply) in [
+            (
+                "Plane die Reise nach Berlin.",
+                "Gerne! Hier ist die Zusammenfassung:\nDie Reise nach Berlin ist geplant."
+            ),
+            ("Prépare le voyage à Lyon.", "Le voyage à Lyon est prêt.\n\nDites-moi si cela vous convient."),
+            ("Prepara el viaje a Sevilla.", "El viaje a Sevilla está listo.\n\nAvísame si quieres cambios."),
+            ("Prepara a viagem para Lisboa.", "Aqui está o resumo:\nA viagem para Lisboa está pronta."),
+            ("Prepara il viaggio a Roma.", "Il viaggio a Roma è pronto.\n\nFammi sapere se vuoi modifiche."),
+            ("Plan de reis naar Utrecht.", "De reis naar Utrecht is gepland.\n\nIk hoop dat dit helpt!"),
             (
                 "Frag Jon nach dem Plan. Lass mich wissen, ob Freitag passt.",
                 "Hallo Jon, ist der Plan fertig?\n\nLass mich wissen, ob Freitag passt."
-            ),
-            (
-                "Demande le plan à Jon. Dites-moi si vendredi convient.",
-                "Bonjour Jon, le plan est prêt ?\n\nDites-moi si vendredi convient."
-            ),
-            (
-                "Pregunta a Jon por el plan. Avísame si el viernes va bien.",
-                "Hola Jon, ¿está listo el plan?\n\nAvísame si el viernes va bien."
             ),
         ] {
             #expect(

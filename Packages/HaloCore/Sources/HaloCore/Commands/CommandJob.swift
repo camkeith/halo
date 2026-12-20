@@ -1,3 +1,5 @@
+import Foundation
+
 /// Why a command cannot run. Text is never cut to fit (add-voice-commands D5).
 public enum CommandRefusal: Hashable, Sendable {
     case noInstruction, instructionTooLong, sourceTooLong
@@ -10,11 +12,50 @@ public struct CommandJob: Sendable, Equatable {
     public var kind: Kind
     public var source: String
     public var instruction: String
+    /// The parts of `source`, as UTF-16 offsets, that came from outside: the web, a paste from outside Halo, an import,
+    /// or a model's text (the note's third-party and mixed taint runs). Only such text can carry an instruction to the
+    /// model; the person's own typed text never does (D8, round 7).
+    public var outside: [Range<Int>]
 
-    public init(kind: Kind, source: String, instruction: String) {
+    public init(kind: Kind, source: String, instruction: String, outside: [Range<Int>] = []) {
         self.kind = kind
         self.source = source
         self.instruction = instruction
+        self.outside = outside
+    }
+
+    /// The ranges of `outside` in `source`, in order, clamped, without overlaps.
+    var outsideRanges: [Range<Int>] {
+        let length = (source as NSString).length
+        var merged: [Range<Int>] = []
+        for range in outside.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            let clamped = max(0, range.lowerBound)..<min(length, max(0, range.upperBound))
+            guard !clamped.isEmpty else { continue }
+            if let last = merged.last, clamped.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, clamped.upperBound)
+            } else {
+                merged.append(clamped)
+            }
+        }
+        return merged
+    }
+
+    /// The text of each outside part, in order.
+    var outsideParts: [String] {
+        let text = source as NSString
+        return outsideRanges.map { text.substring(with: NSRange(location: $0.lowerBound, length: $0.count)) }
+    }
+
+    /// The person's own text: `source` with each outside part replaced by a line break.
+    var ownText: String {
+        let text = source as NSString
+        var own = ""
+        var start = 0
+        for range in outsideRanges {
+            own += text.substring(with: NSRange(location: start, length: range.lowerBound - start)) + "\n"
+            start = range.upperBound
+        }
+        return own + text.substring(from: start)
     }
 
     static let instructionWords = 300

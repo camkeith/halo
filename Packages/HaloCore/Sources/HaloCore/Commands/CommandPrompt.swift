@@ -58,7 +58,16 @@ public enum CommandPrompt {
         return replace("&amp;(?=(?:amp;)*\(escape)\(tag))", in: restored, with: "&")
     }
 
-    private static let tag = #"\s*[/／]?\s*(?:source|instruction|rewrite)\b"#
+    /// A tag name after `<`, also with a lookalike slash ("／", "∕", "⁄") or in fullwidth letters ("ｓｏｕｒｃｅ").
+    private static let tag =
+        #"\s*[/\x{FF0F}\x{2215}\x{2044}]?\s*(?:"#
+        + ["source", "instruction", "rewrite"].map { name in
+            name.unicodeScalars.map { scalar in
+                let wide = String(format: "%04X", scalar.value + 0xFEE0)
+                let wideUpper = String(format: "%04X", scalar.value - 0x20 + 0xFEE0)
+                return "[\(Character(scalar))\\x{\(wide)}\\x{\(wideUpper)}]"
+            }.joined()
+        }.joined(separator: "|") + #")(?![\p{L}\p{N}_])"#
     /// The lookalikes of `<` that `CommandGuard` reads as marks: fullwidth, small, angle quotation and the two angle
     /// brackets.
     private static let lookalikes: [Unicode.Scalar] = ["\u{FF1C}", "\u{FE64}", "\u{2039}", "\u{2329}", "\u{3008}"]

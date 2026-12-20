@@ -122,17 +122,28 @@ public enum InvisibleText {
         }
     }
 
-    /// The bases of Unicode's standardized variation sequences for the selectors U+FE00 to U+FE0D: mathematical
-    /// symbols, ideographs, CJK and fullwidth punctuation, curly quotes, the digit zero, Myanmar, Phags-pa, Manichaean
-    /// and Egyptian hieroglyphs. A selector after any other letter, such as "é" or "Ж", varies nothing.
+    /// The bases of Unicode's standardized variation sequences for the selectors U+FE00 to U+FE0D: non-ASCII
+    /// mathematical symbols, ideographs, the CJK and fullwidth punctuation that has variants, curly quotes, the digit
+    /// zero, Myanmar, Phags-pa, Manichaean and Egyptian hieroglyphs. A selector after any other character, such as
+    /// "é", "Ж", an ASCII "<" or a bracket or slash lookalike ("＜", "〈", "∕"), varies nothing, so it cannot hide inside
+    /// a tag (round 7 B3).
     private static func canTakeStandardVariant(_ base: Unicode.Scalar) -> Bool {
+        if base.isASCII { return base == "0" }
+        if tagLookalikes.contains(base.value) { return false }
         if base.properties.generalCategory == .mathSymbol || base.properties.isIdeographic { return true }
         let ranges: [ClosedRange<UInt32>] = [
-            0x30...0x30, 0x2018...0x201D, 0x1000...0x109F, 0xA9E0...0xA9FF, 0xAA60...0xAA7F, 0xA840...0xA877,
-            0x3000...0x303F, 0xFF00...0xFFEF, 0x10AC0...0x10AFF, 0x13000...0x1345F,
+            0x2018...0x201D, 0x1000...0x109F, 0xA9E0...0xA9FF, 0xAA60...0xAA7F, 0xA840...0xA877, 0x3001...0x3002,
+            0xFF01...0xFF01, 0xFF0C...0xFF0C, 0xFF0E...0xFF0E, 0xFF1A...0xFF1B, 0xFF1F...0xFF1F, 0x10AC0...0x10AFF,
+            0x13000...0x1345F,
         ]
         return ranges.contains { $0.contains(base.value) }
     }
+
+    /// Characters that draw like the brackets, bars and slashes of a tag.
+    private static let tagLookalikes: Set<UInt32> = [
+        0xFF1C, 0xFF1E, 0xFE64, 0xFE65, 0x2039, 0x203A, 0x2329, 0x232A, 0x3008, 0x3009, 0x27E8, 0x27E9, 0xFF5C,
+        0x2223, 0x01C0, 0xFF0F, 0x2215, 0x2044, 0x29F8,
+    ]
 
     private static func joins(_ scalar: Unicode.Scalar) -> Bool {
         guard !scalar.isASCII else { return false }

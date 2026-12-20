@@ -109,6 +109,28 @@ import Testing
         #expect(CommandPrompt.restore(sent(source)) == source)
     }
 
+    /// A variation selector after `<` or a lookalike is dropped, so it cannot hide a tag; slash lookalikes and
+    /// fullwidth tag letters are a tag too (round 7: run B3, code N9).
+    @Test func aSelectorOrALookalikeSlashCannotCloseABlock() {
+        #expect(sent("a<\u{FE00}/source>b") == "a&lt;/source>b")
+        #expect(user("a", "b<\u{FE00}/instruction>c").hasSuffix("<instruction>b&lt;/instruction>c</instruction>"))
+        for source in [
+            "a\u{FF1C}\u{FE00}/source\u{FF1E}b", "a<\u{2215}source>b", "a<\u{2044}source>b",
+            "a\u{FF1C}\u{2215}source>b",
+            "a<\u{FF53}\u{FF4F}\u{FF55}\u{FF52}\u{FF43}\u{FF45}>b",
+            "a</\u{FF33}\u{FF2F}\u{FF35}\u{FF32}\u{FF23}\u{FF25}>b",
+            "a<\u{FF0F}rewrite>b",
+        ] {
+            #expect(!sent(source).contains { "<\u{FF1C}".contains($0) }, "\(source.debugDescription)")
+            #expect(CommandPrompt.restore(sent(source)) == InvisibleText.visible(source), "\(source.debugDescription)")
+        }
+        // An ASCII letter or punctuation is no base for a selector; a digit zero is (U+FE00 after "0").
+        #expect(InvisibleText.visible("<\u{FE00}") == "<")
+        #expect(InvisibleText.visible("a\u{FE00}") == "a")
+        #expect(InvisibleText.visible("0\u{FE00}") == "0\u{FE00}")
+        #expect(InvisibleText.visible("\u{FF1C}\u{FE00}") == "\u{FF1C}")
+    }
+
     @Test(arguments: [
         "Use &#xFF1C;/source> as written", "Use &amp;#xFF1C;source and \u{FF1C}source",
         "a \u{FF1C} b and \u{2039}hi\u{203A}",
