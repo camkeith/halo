@@ -69,9 +69,29 @@ import Testing
         }
     }
 
-    /// Joins that loop (slice 2 writes `merged_into`; the schema only refuses a join to itself): cleanup ends, and
-    /// the meeting's deletion still takes every row.
-    @Test func aJoinLoopEndsCleanupAndDeletionTakesIt() async throws {
+    /// A loop a speaker with lines joins into keeps its names, and a speaker outside it with no line goes.
+    @Test func aLoopReachedFromHeardLinesStays() async throws {
+        try await store { store in
+            let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
+            try await pass(
+                store, id,
+                [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1), (2_000, 3_000, "c", 2), (3_000, 4_000, "d", 3)])
+            let s = try await store.meetingSpeakers(id: id).map(\.id)
+            try await store.withWrite { db in
+                for (from, to) in [(0, 1), (1, 2), (2, 1)] {
+                    try db.execute(
+                        sql: "UPDATE meeting_speaker SET merged_into = ? WHERE id = ?", arguments: [s[to], s[from]])
+                }
+            }
+            // Only the first speaker is heard again; its chain reaches the loop of the second and third.
+            try await pass(store, id, [(0, 4_000, "a b c d", 0)])
+            #expect(Set(try await store.meetingSpeakers(id: id).map(\.id)) == Set(s[0...2]))
+        }
+    }
+
+    /// Joins that loop (slice 2 writes `merged_into`; the schema only refuses a join to itself): once no line is
+    /// left, cleanup takes the whole loop and its names, and the meeting's deletion still takes every row.
+    @Test func aJoinLoopWithoutLinesIsRemovedByCleanup() async throws {
         try await store { store in
             let id = try await finishedMeeting(store, at: start, seconds: 6, state: .processing)
             try await pass(store, id, [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1), (2_000, 3_000, "c", 2)])
@@ -82,10 +102,10 @@ import Testing
                 try db.execute(sql: "UPDATE meeting_speaker SET merged_into = ? WHERE id = ?", arguments: [s[2], s[1]])
                 try db.execute(sql: "UPDATE meeting_speaker SET merged_into = ? WHERE id = ?", arguments: [s[0], s[2]])
             }
-            // Nobody is heard any more: the loop keeps all three (each has a speaker joined into it).
+            // Nobody is heard any more: the loop has no line, so cleanup ends and takes all three with their names.
             try await pass(store, id, [(5_000, 6_000, "later", nil)])
-            let left = try await store.meetingSpeakers(id: id)
-            #expect(left.count == 3)
+            #expect(try await store.meetingSpeakers(id: id).isEmpty)
+            #expect(try await textHit(store, token: "Cameron") == nil)
             try await store.setMeetingState(id: id, .done)
             try await store.deleteMeetingNow(id: id)
             #expect(try await speakerCount(store) == 0)

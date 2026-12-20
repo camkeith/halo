@@ -1209,18 +1209,22 @@ extension LocalStore {
         return added
     }
 
-    /// Deletes the meeting's speakers that have no line left, except one another speaker is joined into: deleting it
-    /// would take the name off that speaker's lines (D8). Their journal values go with them (`v46` triggers).
+    /// Deletes the meeting's speakers that have no line left, except one that a speaker with lines is joined into,
+    /// directly or along a chain: deleting it would take the name off those lines (D8). A join loop with no line goes
+    /// too (`UNION` stops the walk at a speaker already kept). Their journal values go with them (`v46` triggers).
     static func removeUnheardSpeakers(_ db: Database, meetingID: String) throws {
         guard try hasSpeakers(db) else { return }
-        repeat {
-            try db.execute(
-                sql: """
-                    DELETE FROM meeting_speaker WHERE meeting_id = ?
-                      AND NOT EXISTS (SELECT 1 FROM transcript_segment s WHERE s.speaker_id = meeting_speaker.id)
-                      AND NOT EXISTS (SELECT 1 FROM meeting_speaker j WHERE j.merged_into = meeting_speaker.id)
-                    """, arguments: [meetingID])
-        } while db.changesCount > 0
+        try db.execute(
+            sql: """
+                WITH RECURSIVE kept(id) AS (
+                  SELECT m.id FROM meeting_speaker m WHERE m.meeting_id = ?1
+                    AND EXISTS (SELECT 1 FROM transcript_segment s WHERE s.speaker_id = m.id)
+                  UNION
+                  SELECT m.merged_into FROM meeting_speaker m JOIN kept ON m.id = kept.id
+                  WHERE m.merged_into IS NOT NULL
+                )
+                DELETE FROM meeting_speaker WHERE meeting_id = ?1 AND id NOT IN (SELECT id FROM kept)
+                """, arguments: [meetingID])
     }
 
     private static func meetingRecord(
