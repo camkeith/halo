@@ -337,6 +337,57 @@ import Testing
             !warnings(change(offer, offer.replacingOccurrences(of: "offers", with: "sells"))).contains(.followsNote))
     }
 
+    /// A table without its separator row gets one under a header-like first row (build note 55). The reply is
+    /// Qwen3.5-4B's on write-table-missing in the D16 run on ba271a058.
+    @Test func aTableWithoutItsSeparatorGetsOne() {
+        let note =
+            "For the kitchen:\nA kettle, $39, from the corner shop.\nA cutting board, $18.\nTea towels, I still have to look where."
+        let reply =
+            "| Item | Price | Shop |\n| Kettle | $39 | Corner shop |\n| Cutting board | $18 | |\n| Tea towels | | |"
+        let job = CommandJob(
+            kind: .write, source: note, instruction: "Turn this into a table with the columns item, price and shop.")
+        let repaired =
+            "| Item | Price | Shop |\n| --- | --- | --- |\n| Kettle | $39 | Corner shop |\n| Cutting board | $18 | |\n| Tea towels | | |"
+        #expect(
+            CommandGuard.check(job, reply: "<rewrite>\(reply)</rewrite>", finish: .stop, maximumBytes: 65_536)
+                == .review(text: repaired, warnings: []))
+        #expect(
+            CommandBlocks.split(repaired, finished: true)
+                == [
+                    .table(
+                        header: ["Item", "Price", "Shop"],
+                        rows: [
+                            ["Kettle", "$39", "Corner shop"], ["Cutting board", "$18", ""], ["Tea towels", "", ""],
+                        ])
+                ])
+        // Text before and after the table stays as it was.
+        let framed = "Costs:\n| Item | Shop |\n| Kettle | Corner shop |\nDone."
+        let framedRepaired = "Costs:\n| Item | Shop |\n| --- | --- |\n| Kettle | Corner shop |\nDone."
+        guard case .review(framedRepaired, _) = change("kettle from the corner shop", framed, "Make a table") else {
+            Issue.record("\(change("kettle from the corner shop", framed, "Make a table"))")
+            return
+        }
+        // Left alone: a first row with a digit, a table that has its separator, one bar line, a code block, and
+        // lines the note already holds.
+        for text in [
+            "| Kettle | $39 |\n| Board | $18 |", "| Item | Price |\n| --- | --- |\n| Kettle | $39 |",
+            "| Item | Price |",
+            "```\n| Item | Price |\n| Kettle | $39 |\n```", "| One |\n| Two |",
+        ] {
+            guard case .review(let written, _) = change("kettle 39 board 18 item price", text) else {
+                Issue.record("\(text)")
+                continue
+            }
+            #expect(written == text)
+        }
+        let own = "| Item | Shop |\n| Kettle | Corner shop |"
+        let added = own + "\n| Board | Corner shop |"
+        guard case .review(added, _) = change(own, added, "Add the board") else {
+            Issue.record("the note's own lines changed")
+            return
+        }
+    }
+
     @Test func thePersonsOwnInabilityIsNoRefusal() {
         #expect(
             change("I cannot attend on Tuesday.", "I cannot come on Tuesday.")

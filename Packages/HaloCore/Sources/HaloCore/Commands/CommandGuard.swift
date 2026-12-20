@@ -45,7 +45,7 @@ public enum CommandGuard {
         let written = CommandPrompt.restore(InvisibleText.visible(String(decoding: payload, as: UTF8.self)))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !written.isEmpty else { return .rejected(.empty) }
-        let trimmed = withoutPreamble(written, job: job)
+        let trimmed = withHeaderRow(withoutPreamble(written, job: job), source: job.source)
         var text = trimmed
         if job.kind == .change {
             // A model drops the spaces and line ends around a selection, and replacing it would join two lines. The
@@ -436,6 +436,40 @@ public enum CommandGuard {
     /// The words of `text` as `letters` spells them.
     private static func wordSet(_ text: String) -> Set<String> {
         Set(letters(text).split(separator: " ").map(String.init))
+    }
+
+    /// A table the model wrote without its separator row gets one under its first row, so it is a table (build note
+    /// 55): only when that row reads like a header, with no digit, and the note does not hold the same line.
+    private static func withHeaderRow(_ text: String, source: String) -> String {
+        func isBarLine(_ line: String) -> Bool {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.count > 1 && trimmed.hasPrefix("|") && trimmed.hasSuffix("|")
+        }
+        var lines = CommandBlocks.lines(text)
+        var changed = false
+        var isFenced = false
+        var index = 0
+        while index < lines.count {
+            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { isFenced.toggle() }
+            guard !isFenced, isBarLine(trimmed) else {
+                index += 1
+                continue
+            }
+            var end = index
+            while end + 1 < lines.count, isBarLine(lines[end + 1]) { end += 1 }
+            let columns = CommandBlocks.cells(trimmed).count
+            if end > index, columns >= 2, !trimmed.contains(where: \.isNumber),
+                !lines[index...end].contains(where: { CommandBlocks.isSeparator($0, columns: columns) }),
+                !source.contains(trimmed)
+            {
+                lines.insert("|" + String(repeating: " --- |", count: columns), at: index + 1)
+                end += 1
+                changed = true
+            }
+            index = end + 1
+        }
+        return changed ? lines.joined(separator: "\n") : text
     }
 
     /// A sentence that speaks to the model rather than about the note's subject.
