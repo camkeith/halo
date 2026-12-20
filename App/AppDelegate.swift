@@ -1107,7 +1107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live,
                 termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
         meetings = coordinator
-        let playback = MeetingPlaybackController()
+        // Retry's queue, so a Retry and these passes never run at once.
+        let words = MeetingWordTimes { [weak self] audio, language in
+            await self?.retry?.wordTimes(audio: audio, language: language)
+        }
+        let playback = MeetingPlaybackController(words: words)
         meetingPlayback = playback
         await store.setMeetingPlaybackInvalidationHandler { [weak playback] ids in playback?.invalidate(ids) }
         playback.willPlay = { [weak self] in self?.player?.pause() }
