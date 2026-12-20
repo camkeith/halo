@@ -10,7 +10,7 @@ protocol MeetingStore: Sendable {
     func meetingCalendarPermit() async throws -> MeetingCalendarPermit?
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?, comparesVoices: Bool
     ) async throws -> String
     func beginMeetingJournal(
         id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?) async throws

@@ -51,6 +51,8 @@ enum MeetingStartSource: Sendable, Equatable {
         var timebase: MachTimebase
         /// Whether the current Terms are accepted: nothing records before that, as with dictation.
         var termsAccepted: @MainActor () -> Bool
+        /// Whether the speaker model is installed and verified (add-meeting-speakers D11).
+        var speakerModelReady: @MainActor () -> Bool
     }
 
     /// A stopped meeting that Resume can continue for 2 minutes after `availableAt` (D12). The gap stored on
@@ -540,12 +542,14 @@ enum MeetingStartSource: Sendable, Equatable {
         let link = dependencies.calendar.linkAtStart(permit: permit)
         let language = dependencies.language()
         let now = dependencies.now()
+        // Fixed at the start, so the consent notice and the pass agree (D11).
+        let comparesVoices = dependencies.settings.separateSpeakers && dependencies.speakerModelReady()
         let id: String
         do {
             id = try await dependencies.store.createMeeting(
                 createdAt: now, title: link?.title, sourceApp: candidate?.name, inPerson: inPerson,
                 language: language.rawValue, calendarSeriesKey: link?.seriesKey, occurrenceDate: link?.occurrenceDate,
-                calendarProof: link?.proof)
+                calendarProof: link?.proof, comparesVoices: comparesVoices)
         } catch {
             HaloLog.app.notice("meeting state=notStarted")
             return

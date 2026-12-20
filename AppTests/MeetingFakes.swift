@@ -320,12 +320,13 @@ final class GatedMeetingStore: MeetingStore {
 
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?, comparesVoices: Bool
     ) async throws -> String {
         onCreate?()
         return try await base.createMeeting(
             createdAt: createdAt, title: title, sourceApp: sourceApp, inPerson: inPerson, language: language,
-            calendarSeriesKey: calendarSeriesKey, occurrenceDate: occurrenceDate, calendarProof: calendarProof)
+            calendarSeriesKey: calendarSeriesKey, occurrenceDate: occurrenceDate, calendarProof: calendarProof,
+            comparesVoices: comparesVoices)
     }
 
     func beginMeetingJournal(
@@ -487,6 +488,8 @@ final class GatedMeetingStore: MeetingStore {
     private(set) var trashed: [(id: String, changeSet: String)] = []
     private(set) var firstUses = 0
     var termsAccepted = true
+    /// The speaker model's readiness; off by default.
+    var speakerModelReady = false
     private(set) var termsAsked = 0
     private(set) var coordinator: MeetingCoordinator!
 
@@ -536,7 +539,8 @@ final class GatedMeetingStore: MeetingStore {
                     announcements.append((text, priority))
                 },
                 clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase,
-                termsAccepted: { [unowned self] in termsAccepted }))
+                termsAccepted: { [unowned self] in termsAccepted },
+                speakerModelReady: { [unowned self] in speakerModelReady }))
         coordinator.onNotice = { [unowned self] notice in
             notices.append(notice)
             barNotices.append(notice)

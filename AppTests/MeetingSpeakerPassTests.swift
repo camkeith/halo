@@ -1,0 +1,176 @@
+import Foundation
+import HaloCore
+import HaloData
+import Testing
+
+@testable import Halo
+
+/// Which meetings and tracks the final pass tells speakers apart (add-meeting-speakers task 1.8, D11): the setting and
+/// the model at the start decide, and the decision stays with the meeting through Redo.
+@MainActor @Suite(.serialized) struct MeetingSpeakerPassTests {
+    private func call(_ rig: MeetingRig) async throws -> String {
+        rig.coordinator.callActivityChanged(MeetingRig.zoom(output: true))
+        await rig.coordinator.perform(.record)
+        return try #require(rig.coordinator.currentMeetingID)
+    }
+
+    private func room(_ rig: MeetingRig) async throws -> String {
+        await rig.coordinator.toggle()
+        return try #require(rig.coordinator.currentMeetingID)
+    }
+
+    private func settle(_ rig: MeetingRig) async {
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    /// The `separateSpeakers` of each final pass session, by track.
+    private func separated(_ rig: MeetingRig) -> [(MeetingTrack?, Bool?)] {
+        rig.speech.snapshot.begins.filter { $0.kind == .meetingRepass }.map { ($0.track, $0.separateSpeakers) }
+    }
+
+    @Test(arguments: [(true, true), (true, false), (false, true), (false, false)])
+    func theFlagFollowsTheSettingAndTheModelAtTheStart(setting: Bool, ready: Bool) async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.settings.separateSpeakers = setting
+        rig.speakerModelReady = ready
+        let id = try await call(rig)
+        // A change during the meeting does not change it.
+        rig.settings.separateSpeakers.toggle()
+        rig.speakerModelReady.toggle()
+        #expect(try await rig.meeting(id)?.comparesVoices == (setting && ready))
+        await settle(rig)
+    }
+
+    @Test func aCallSeparatesTheOthersTrackOnly() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speakerModelReady = true
+        let id = try await call(rig)
+        await settle(rig)
+        let sessions = separated(rig)
+        #expect(sessions.count == 2)
+        #expect(sessions.contains { $0.0 == .others && $0.1 == true })
+        #expect(sessions.contains { $0.0 == .me && $0.1 == nil })
+        #expect(try await rig.meeting(id)?.state == .done)
+    }
+
+    @Test func inPersonTheRoomTrackIsSeparated() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speakerModelReady = true
+        let id = try await room(rig)
+        await settle(rig)
+        #expect(try await rig.meeting(id)?.inPerson == true)
+        #expect(separated(rig).map(\.1) == [true])
+    }
+
+    @Test func aMeetingRecordedBeforeTheDownloadIsNotSeparatedEvenOnRedo() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await call(rig)
+        await settle(rig)
+        rig.speakerModelReady = true
+        await rig.coordinator.redoFinalTranscript(meetingID: id)
+        _ = await rig.until { rig.coordinator.postPass.isIdle && separated(rig).count == 4 }
+        #expect(separated(rig).count == 4)
+        #expect(separated(rig).allSatisfy { $0.1 == nil })
+
+        // Tell Speakers Apart sets the flag, and the next pass separates.
+        try await rig.temporary.store.setMeetingComparesVoices(id: id)
+        await rig.coordinator.redoFinalTranscript(meetingID: id)
+        _ = await rig.until { rig.coordinator.postPass.isIdle && separated(rig).count == 6 }
+        #expect(separated(rig).suffix(2).contains { $0.0 == .others && $0.1 == true })
+    }
+
+    @Test func theSpeakerIndexReachesTheStore() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speakerModelReady = true
+        rig.speech.script { state in
+            state.repass[.others] = .success([
+                LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 400, text: "Hi Cameron.", speaker: 0),
+                LiveTranscriptSegment(startMilliseconds: 400, endMilliseconds: 800, text: "Hi Jon.", speaker: 1),
+                LiveTranscriptSegment(startMilliseconds: 800, endMilliseconds: 900, text: "Shall we?", speaker: 0),
+            ])
+        }
+        let id = try await call(rig)
+        await settle(rig)
+        let speakers = try await rig.temporary.store.meetingSpeakers(id: id)
+        #expect(speakers.map(\.ordinal) == [1, 2])
+        let others = try await rig.temporary.store.meetingSegments(id: id).filter { $0.track == .others }
+        #expect(others.map(\.speakerID) == [speakers[0].id, speakers[1].id, speakers[0].id])
+    }
+
+    @Test func cancellingTheRunningPassCancelsItsFinish() async throws {
+        let speech = HangingFinish()
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await store.createMeeting(
+            createdAt: Date(), title: nil, sourceApp: "Zoom", inPerson: false, language: "en", calendarSeriesKey: nil,
+            occurrenceDate: nil, comparesVoices: true)
+        for track in MeetingTrack.allCases {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
+            try await store.appendMeetingAudio(id: id, track: track, samples: [Float](repeating: 0, count: 16_000))
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .processing, endedAt: Date(), durationMs: 1_000, autoStopReason: nil)
+        let pass = MeetingPostPass(store: store, speech: speech)
+        let finished = Task { await pass.finished(id) }
+        #expect(await until { speech.waiting })
+        pass.cancel(id)
+        #expect(await finished.value == false)
+        #expect(await until { speech.cancelled })
+        #expect(try await store.meeting(id: id)?.state == .processing)
+    }
+
+    private func until(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<500 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+}
+
+/// A speech service whose final pass finish waits until the session is cancelled, as a long separation does.
+private final class HangingFinish: MeetingSpeech, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var didCancel = false
+
+    var waiting: Bool { lock.withLock { continuation != nil } }
+    var cancelled: Bool { lock.withLock { didCancel } }
+
+    func beginSession(_ request: SpeechSessionRequest) async throws -> SpeechEngineID { .ultra }
+    func appendAudio(sessionID: UUID, samples: [Float]) async {}
+    func appendAudioForUpdate(sessionID: UUID, samples: [Float]) async throws -> LiveTranscriptUpdate {
+        LiveTranscriptUpdate(confirmed: [], volatile: "", speech: [])
+    }
+    func appendMeetingReference(sessionID: UUID, samples: [Float]) async {}
+    func setMeetingGate(sessionID: UUID, on: Bool) async {}
+
+    func finishMeetingSession(sessionID: UUID, kind: SpeechSessionKind) async throws -> MeetingTranscript {
+        await withCheckedContinuation { continuation in
+            let cancelledFirst = lock.withLock {
+                if didCancel { return true }
+                self.continuation = continuation
+                return false
+            }
+            if cancelledFirst { continuation.resume() }
+        }
+        throw MeetingPassFailure(error: .sessionNotFound, stoppedMilliseconds: 0)
+    }
+
+    func cancelSession(sessionID: UUID) async {
+        let waiting = lock.withLock {
+            didCancel = true
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume()
+    }
+}
