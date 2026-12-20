@@ -107,7 +107,7 @@ import Testing
         "Jon has a dentist on Elm Road",
         // The owner's own trait, nobody in the sentence, and codes and orders that are not clear.
         "I vote for the greens", "I'm a democrat", "jon has cancer", "the flu season starts in October",
-        "the code is 4821", "the promo code is HARBOR10", "you can order lunch until 11",
+        "Smith is my oncologist", "the code is 4821", "the promo code is HARBOR10", "you can order lunch until 11",
     ])
     func doubtfulWordsNeedTheCard(words: String) {
         #expect(MemoryRefusal.check(words) == nil)
@@ -157,6 +157,9 @@ import Testing
         "The catholic church baptized Jon in May", "The accident disabled my uncle",
         "The stroke disabled both of Jon's arms", "The building code is 4821",
         "A combination of 12-34-56 opens the safe", "Mac was infected in March",
+        "The oncology ward admitted Jon", "The cardiology unit called Cameron", "The Methodist church baptised Jon",
+        "The Christian school expelled Jon", "Smith is her oncologist", "The woman in room 4 is his oncologist",
+        "Smith is Jon's neurologist", "Smith is their therapist", "Smith was my mother's surgeon",
     ])
     func stayRefused(words: String) {
         #expect(MemoryRefusal.check(words) != nil)

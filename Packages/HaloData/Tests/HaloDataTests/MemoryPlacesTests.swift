@@ -315,14 +315,17 @@ import Testing
 
     /// The end of an excerpt has no mark, and can be inside a word.
     @Test func theCutEndOfACard() {
-        let phrases = MemoryPhrases(["Jon leads Harbor", "The crew meets in the north hall on Fridays"])
+        let phrases = MemoryPhrases([
+            "Jon leads Harbor", "The docks open", "The crew meets in the north hall on Fridays",
+        ])
         for text in [
             "Jon leads Har…", "So Jon leads", "…leads Harbor, they said", "eads harbor",
             "we know the crew meets in the n",
             "leads Har",
         ] { #expect(phrases.isCutOff(in: text), "\(text)") }
         for text in [
-            "Harbor is what Jon leads the", "Jon", "The docks", "the crew", "", "Leads are for Jon", "hall on Fridays",
+            "Harbor is what Jon leads the", "Jon", "Docks", "the crew", "", "Leads are for Jon", "hall on Fridays",
+            "look at the d", "s open",
         ] {
             #expect(!phrases.isCutOff(in: text), "\(text)")
         }

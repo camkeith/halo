@@ -42,21 +42,30 @@ struct MemoryPhrases {
     }
 
     /// True when a text that was cut at its start or end holds the words as far as they go, and at least two of them and
-    /// half. The cut can be inside a word, and an excerpt has no mark where it was cut.
+    /// half. The cut can be inside a word, and an excerpt has no mark where it was cut. Beside only one whole word, less
+    /// than three letters of the next say too little.
     func isCutOff(in text: String?) -> Bool {
         guard let text else { return false }
         let tokens = Self.tokens(text)
         return phrases.values.joined().contains { phrase in
             let least = max(2, (phrase.count + 1) / 2)
             guard least <= min(phrase.count, tokens.count) else { return false }
-            if tokens.count <= phrase.count, phrase.joined(separator: " ").contains(tokens.joined(separator: " ")) {
+            func fits(_ part: String, beside whole: Int) -> Bool {
+                whole > 1 || part.count > 2 || phrase.contains(part)
+            }
+            if tokens.count <= phrase.count, tokens.allSatisfy({ fits($0, beside: tokens.count - 1) }),
+                phrase.joined(separator: " ").contains(tokens.joined(separator: " "))
+            {
                 return true
             }
             return (least...min(phrase.count, tokens.count)).contains { count in
                 let (start, end) = (tokens.prefix(count), tokens.suffix(count))
-                return end.dropLast() == phrase.prefix(count - 1) && phrase[count - 1].hasPrefix(end[end.endIndex - 1])
+                let (last, first) = (end[end.endIndex - 1], start[0])
+                return end.dropLast() == phrase.prefix(count - 1) && phrase[count - 1].hasPrefix(last)
+                    && fits(last, beside: count - 1)
                     || start.dropFirst() == phrase.suffix(count - 1)
-                        && phrase[phrase.count - count].hasSuffix(start[0])
+                        && phrase[phrase.count - count].hasSuffix(first)
+                        && fits(first, beside: count - 1)
             }
         }
     }

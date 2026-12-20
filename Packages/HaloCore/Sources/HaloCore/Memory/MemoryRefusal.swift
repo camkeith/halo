@@ -56,7 +56,9 @@ public enum MemoryRefusal: Equatable, Sendable {
     /// a permission, and words that are often private when anybody is there.
     public static func needsSave(_ words: String) -> Bool {
         let rest = withoutEveryday(words)
-        if doubtful.matches(rest) || holdsCardNumber(words) || isOwnHealth(words) { return true }
+        if doubtful.matches(rest) || holdsCardNumber(words) || isOwnHealth(words) || ownCare.matches(words) {
+            return true
+        }
         if person.matches(streets.removed(from: rest)) || hasUser.matches(rest) {
             return personal(rest) != nil || oftenPrivate.matches(rest)
         }
@@ -138,7 +140,8 @@ public enum MemoryRefusal: Equatable, Sendable {
             #"\bbroken (?:arm|leg|foot) of (?:the|an?) (?:\w+ )?"# + furniture + #"\b"#,
             #"\b"# + furniture + #" (?:has|had|with) an? broken (?:arm|leg|foot)\b"#,
             // A job: "Jon is a cardiologist", "Cameron works in the ICU".
-            #"\b(?:is|are|was|were|becomes?|became|as|be) (?:an? |the )?(?:(?!(?:seeing|with)\b)\w+ )?"# + specialists
+            #"\b(?:is|are|was|were|becomes?|became|as|be) (?:an? |the )?(?:(?!(?:seeing|with|his|her|their|our|your)\b)\w+ )?"#
+                + specialists
                 + #"\b"#,
             #"\bwork(?:s|ed|ing)? (?:in|at|on|for) (?:the |an? )?(?:"# + departments + #"|icu|nicu|er)\b"#,
             // Codes, numbers and pages that open nothing.
@@ -405,6 +408,8 @@ public enum MemoryRefusal: Equatable, Sendable {
         #"(?<![\w'’])(?:(?:[Mm]y|[Ii](?:['’](?:m|ve)|\s+"# + state + #"))\s+(?:"# + between + #"\s+)*"# + detail
             + #"|[Ii](?:['’]ll)?\s+(?:"# + action + #"\s+)?(?:"# + between + #"\s+)*)"# + healthWords + #"\b"#,
         caseSensitive: true)
+    /// "Smith is my oncologist" names somebody, and says it about the owner.
+    private static let ownCare = Pattern(#"\bmy (?:\w+ )?"# + specialists + #"\b"#)
     /// Somebody else in the same words makes it unclear whose health it is, so it is not the owner's own.
     private static let otherPeople = Pattern(
         #"\b(?i:he|she|they|his|her|hers|him|them|their|theirs|we|our|ours|you|your|"# + people
