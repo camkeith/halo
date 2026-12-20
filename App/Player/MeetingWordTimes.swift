@@ -253,10 +253,11 @@ import HaloUI
         let clip = start * perMillisecond..<(line.endMilliseconds + margin) * perMillisecond
         guard let samples = try? await source.samples(track: line.track, in: clip) else { return .noAnswer }
         let audio = DecryptedAudio(samples: samples)
-        defer { audio.unload() }
-        // A cancelled pass may still wait behind a long Retry. Its audio does not wait with it.
+        // A cancelled pass may still wait behind a long Retry. Its audio does not wait with it. The clip is zeroed
+        // before the handler goes, so a cancel that comes after the words zeroes nothing late.
         let words = await withTaskCancellationHandler {
-            Task.isCancelled ? nil : await transcribe(audio, language)
+            defer { audio.unload() }
+            return Task.isCancelled ? nil : await transcribe(audio, language)
         } onCancel: {
             audio.unload()
         }

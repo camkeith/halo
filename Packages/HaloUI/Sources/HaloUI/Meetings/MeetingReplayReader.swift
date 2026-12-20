@@ -242,6 +242,9 @@ import Observation
         bounds.origin.y +=
             line.minY + share * line.height - shown.lowerBound
             - share * (shown.upperBound - shown.lowerBound)
+        // On a whole point, as SwiftUI lays the page out: from a fraction it moves the page by a point after the
+        // scroll, and that move would count as the person's.
+        bounds.origin.y.round()
         let origin = clip.constrainBoundsRect(bounds).origin
         goal = origin.y
         if PlayerMotion.reduceMotion {
@@ -266,9 +269,10 @@ import Observation
     private func stopScroll() {
         guard goal != nil, let clip = scrollView?.contentView else { return }
         goal = nil
+        let origin = NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y.rounded())
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
-            clip.animator().setBoundsOrigin(clip.bounds.origin)
+            clip.animator().setBoundsOrigin(origin)
         }
     }
 

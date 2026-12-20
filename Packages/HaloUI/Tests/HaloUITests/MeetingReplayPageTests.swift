@@ -180,9 +180,16 @@ extension MeetingReplayReaderTests {
         let page = try Page(Self.call(300))
         defer { page.window.close() }
         page.seek(to: 200.5, 1)
-        #expect(try await page.settles { page.shows(50) })
-        // Past the reader's own scroll.
-        try await page.play(for: 0.6)
+        try #require(try await page.settles { page.shows(50) })
+        // Past the reader's own scroll and the layouts after it, also on a busy Mac: the page holds still for a while.
+        var still = 0
+        var last = page.y
+        try #require(
+            try await page.settles {
+                still = abs(page.y - last) < 1 ? still + 1 : 0
+                last = page.y
+                return still >= 40
+            })
         #expect(page.reader.isFollowing)
         let before = page.y
         switch way {

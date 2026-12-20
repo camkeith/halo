@@ -407,7 +407,7 @@ import Testing
     }
 
     static func settle(_ view: NSView, until done: () -> Bool) async throws -> Bool {
-        let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
         while ContinuousClock.now < deadline {
             view.layoutSubtreeIfNeeded()
             if done() { return true }

@@ -130,7 +130,8 @@ import os
         let call = try await Call()
         defer { call.temporary.remove() }
         let speech = Speech { _ in Self.words("nothing like that at all") }
-        let times = MeetingWordTimes(transcribe: speech.transcribe)
+        var now = ContinuousClock.now
+        let times = MeetingWordTimes(now: { now }, transcribe: speech.transcribe)
         var ready: [String] = []
         times.onReady = { ready.append($0) }
         times.use(
@@ -146,10 +147,26 @@ import os
                 #expect(times.highlight(id: id, at: 0.5) == nil)
             }
             times.prepare(from: 0)
+            // Not after the wait for a line without an answer either.
+            now += MeetingWordTimes.retryInterval * 2
         }
         #expect(speech.clips.count == 2)
         #expect(speech.isZeroed)
         #expect(ready.isEmpty)
+    }
+
+    /// A line without an answer waits before it is asked again, but not once its transcript is new.
+    @Test func aNewTranscriptIsAskedAtOnce() async throws {
+        let call = try await Call()
+        defer { call.temporary.remove() }
+        let speech = Speech { $0 == 0 ? nil : Self.words("we ship on monday") }
+        let now = ContinuousClock.now
+        let times = MeetingWordTimes(now: { now }, transcribe: speech.transcribe)
+        times.use(call.source, segments: [call.segment("a", 0, 1_000, "we ship on sunday")], language: .en)
+        #expect(await times.timeline(for: "a") == nil)
+        times.use(call.source, segments: [call.segment("a", 0, 1_000)], language: .en)
+        #expect(await times.timeline(for: "a") != nil)
+        #expect(speech.clips.count == 2 && speech.isZeroed)
     }
 
     /// While the speech model loads the service gives no words. The lines get theirs later, and are not asked for

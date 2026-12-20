@@ -104,6 +104,7 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
   Verify: `MeetingReplayReaderTests`: `aJumpThatNeverArrivesIsGivenUp`, `spaceGoesToTheFocusedControl`. `LibraryMeetingTests`: `anOvertakenReadLeavesThePageToTheNewerOne`. `MeetingReplayTests`: the hidden live line, the new transcript and the player's height. `MeetingReplayWindowTests`: `spaceOnAFocusedControlDoesNotPlay`.
   Done 2026-12-20: the HaloUI tests pass, and each fails when broken on purpose. The app tests are compiled, not yet run.
   The full CI at 81b199fe9 then failed `aClickBesideTheWordsEndsAnEditOfTheTitle` with 60 lines: on that Mac the scroll bar stands under the click. The test now shows the scroll bar on every Mac and clicks left of it (design.md, After the app suites).
+  The run audit of 4b81b39e7: the page scrolls to whole points (`aReturnToALongLineIsNotThePersons`, fails without), a cancel zeroes a clip before it returns, `MeetingWordTimesTests` asks no line with other words again and asks a new transcript at once (compiled, not yet run), and the VoiceOver move test waits for a still page.
 
 ## 2. Words follow the audio
 
