@@ -164,6 +164,8 @@ When EventKit is read, all on demand, never on a timer and never by a change obs
 
 ### D14. First meeting use: consent first, then the rest while recording
 
+Added after 0.0.2: no meeting starts before the Terms are accepted, whoever starts it. The start brings setup forward, or the Agree sheet over the main window, and nothing records; the owner starts again after Agree (`MeetingCoordinator.onTermsNeeded`).
+
 The first time a meeting starts (from any entry point), `MeetingAudioStep` opens one titled window (the onboarding plate language, 720 by 580, so the rows and a two-model ledger fit without scrolling; task 11.2). Consent is the only gate before audio (synthesis 8 item 7, R14, 03 section 4.13), so a call already under way loses no more than the time to read one paragraph:
 
 1. Consent: "Halo records your microphone and the call's audio on this Mac. Some places require everyone's consent before you record a call, including several US states. Let people know." Continue stores `meetings.consentShown` and starts the meeting at once: the Me track records from that instant, and the Others track waits for the next row.
