@@ -44,6 +44,14 @@ A tool SHALL run only for a whole call in the dialect of the model's own templat
 - **WHEN** a paragraph holds one backtick and a call follows after a blank line
 - **THEN** the call runs
 
+### Requirement: A call runs only in a plain place
+
+The call SHALL begin its line or directly follow the call or the thinking before it, with no backtick and no tag before it in its paragraph, and no earlier line of the reply SHALL have begun with a tag. Any other call SHALL be hidden, SHALL NOT run, and the model SHALL be told.
+
+#### Scenario: A call behind text in its line
+- **WHEN** the reply holds a call in a table cell, in `<pre>` or after words in the same line
+- **THEN** it does not run, and the model is told to write only the call again
+
 ### Requirement: Ask can change the library
 
 Ask SHALL be able to create notes, add to them, edit, rename, move, tag and trash them, create and rename folders, change action items, and save people, companies, words and snippets. Each change SHALL be recorded in the change journal together with its card, in one transaction.

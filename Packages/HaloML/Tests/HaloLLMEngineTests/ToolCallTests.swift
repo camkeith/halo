@@ -71,8 +71,8 @@ import Testing
     }
 
     @Test func textBeforeACallStaysText() {
-        let reply = Self.read("Let me look. " + Self.call("open_item", [("item", "3")]))
-        #expect(reply.text == "Let me look. ")
+        let reply = Self.read("Let me look.\n\n" + Self.call("open_item", [("item", "3")]))
+        #expect(reply.text == "Let me look.\n\n")
         #expect(reply.calls == [LLMToolCall(name: "open_item", arguments: #"{"item":3}"#)])
         #expect(reply.malformed == 0)
     }
@@ -160,12 +160,12 @@ import Testing
             LLMToolCall(name: "open_item", arguments: #"{"item":3}"#),
         ]
         let messages: [[String: any Sendable]] = [
-            ["role": "assistant", "content": "Let me look.", "tool_calls": try calls.templateValue()]
+            ["role": "assistant", "content": "Let me look.\n\n", "tool_calls": try calls.templateValue()]
         ]
         let rendered = tokenizer.decode(
             tokenIds: try tokenizer.render(messages, tools: nil), skipSpecialTokens: false)
         #expect(
-            rendered == "Let me look." + Self.call("create_note", [("text", "a \"b\"\nc"), ("title", "Pier")])
+            rendered == "Let me look.\n\n" + Self.call("create_note", [("text", "a \"b\"\nc"), ("title", "Pier")])
                 + Self.call("open_item", [("item", "3")]))
         #expect(Self.read(rendered).calls == calls)
     }

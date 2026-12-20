@@ -25,6 +25,7 @@ import Testing
 
     static let item = ToolCallTests.call("open_item", [("item", "3")])
     static let note = ToolCallTests.call("create_note", [("title", "Pier"), ("text", "One\nTwo")])
+    static let line = item.replacing("\n", with: "")
     static let bare = "<function=open_item>\n<parameter=item>\n3\n</parameter>\n</function>"
     static let unreadable = "<tool_call>\n<function=create_note>\ntitle: Pier\n</function>\n</tool_call>"
     /// The value has no end, so it runs on into whatever follows.
@@ -79,6 +80,18 @@ import Testing
             reply:
                 #"a <tool_call>{"name":"create_note","arguments":{"title":"A","text":"t","title":"B"}}</tool_call> b"#,
             text: "a  b", malformed: 1),
+        Case(
+            name: "JSON in a frame without its end", reply: #"a <tool_call>{"a":"}\"{","b":{}}. More"#,
+            text: "a . More",
+            malformed: 1),
+        Case(
+            name: "JSON in a frame and a closing mark in code",
+            reply: "a <tool_call>{...}. `</tool_call>` ends it.\n" + item,
+            text: "a . `</tool_call>` ends it.\n", malformed: 2),
+        Case(
+            name: "JSON that the closing mark cuts off", reply: #"a <tool_call>{"a":1</tool_call> b"#, text: "a  b",
+            malformed: 1),
+        Case(name: "JSON cut off in its last mark", reply: "a <tool_call>{}\n</to", text: "a ", malformed: 1),
         // After an unreadable call.
         Case(name: "unreadable, then a call", reply: unreadable + "\n" + item, text: "\n", malformed: 2),
         Case(name: "unreadable, then two calls", reply: unreadable + note + item, text: "", malformed: 3),
@@ -98,7 +111,7 @@ import Testing
         Case(name: "no frame", reply: "a " + bare + " b", text: "a  b", malformed: 1),
         Case(name: "no opening mark", reply: "a " + bare + "</tool_call> b", text: "a  b", malformed: 1),
         Case(
-            name: "lost only its last mark", reply: "a " + item.dropLast(12), text: "a ", calls: ["open_item"]),
+            name: "lost only its last mark", reply: "a\n" + item.dropLast(12), text: "a\n", calls: ["open_item"]),
         Case(name: "a second closing mark", reply: item + "</tool_call> b", text: " b", calls: ["open_item"]),
         Case(name: "closing marks alone", reply: "a </tool_call> b </function> c", text: "a  b  c", malformed: 1),
         Case(name: "an opening mark alone", reply: "a <tool_call> b", text: "a  b", malformed: 1),
@@ -119,8 +132,8 @@ import Testing
             name: "a stray backtick in the paragraph before", reply: "The ` key.\n\n" + item + "\n\nThe ` key.",
             text: "The ` key.\n\n\n\nThe ` key.", calls: ["open_item"]),
         Case(
-            name: "an escaped backtick", reply: #"The \` key. "# + item + " and `.", text: #"The \` key.  and `."#,
-            calls: ["open_item"]),
+            name: "an escaped backtick", reply: #"The \` key."# + "\n" + item + " and `.",
+            text: #"The \` key."# + "\n and `.", malformed: 1),
         Case(name: "an open fence", reply: "```\nplan\n\n" + item, text: "```\nplan\n\n", malformed: 1),
         Case(
             name: "an open fence and two calls", reply: "~~~\n" + item + "\n~~\n\n" + note + "\nso",
@@ -161,8 +174,8 @@ import Testing
             text: "`", calls: ["create_note"]),
         // Parameters.
         Case(
-            name: "parameters named in the text", reply: "Use\n<parameter=item> and\n<parameter=item>. " + item,
-            text: "Use\n and\n. ", calls: ["open_item"]),
+            name: "parameters named in the text", reply: "Use\n<parameter=item> and\n<parameter=item>.\n" + item,
+            text: "Use\n and\n.\n", calls: ["open_item"]),
         Case(
             name: "a value that names a parameter twice",
             reply: ToolCallTests.call(
@@ -179,16 +192,53 @@ import Testing
         // What stands around a block must not become a mark.
         Case(name: "a mark around a mark", reply: "a <tool_</parameter>call> b", text: "a <tool_ b"),
         Case(
-            name: "a mark around a call", reply: "a <tool_" + item + "call> b", text: "a <tool_ b", calls: ["open_item"]
-        ),
+            name: "a mark around a call", reply: "a <tool_" + item + "call> b", text: "a <tool_ b", malformed: 1),
         Case(
             name: "a closing mark around two calls", reply: "a </func" + item + note + "tion> b", text: "a </func b",
-            calls: ["open_item", "create_note"]),
+            malformed: 2),
         Case(
             name: "a mark in three parts", reply: "<tool</tool_call>_ca</function>ll> b", text: "<tool_ca b",
             malformed: 1),
         Case(
-            name: "thinking around a call", reply: "a <thi" + item + "nk> b", text: "a <thi b", calls: ["open_item"]),
+            name: "thinking around a call", reply: "a <thi" + item + "nk> b", text: "a <thi b", malformed: 1),
+        // A call runs only at the beginning of a line or after the block before it, with no backtick and no tag before
+        // it in its paragraph and no line before it that began with a tag.
+        Case(name: "a call after text", reply: "Sure. " + item + "\n" + note, text: "Sure. \n", malformed: 2),
+        Case(name: "a call after spaces", reply: "Sure.\n  " + item, text: "Sure.\n  ", calls: ["open_item"]),
+        Case(
+            name: "a call after a call and spaces", reply: item + " \t" + note, text: " \t",
+            calls: ["open_item", "create_note"]),
+        Case(
+            name: "a call after a call and text", reply: item + " and " + note, text: " and ", calls: ["open_item"],
+            malformed: 1),
+        Case(name: "a call after a mark and text", reply: "x </parameter>" + item, text: "x ", malformed: 1),
+        Case(name: "a call under a quote", reply: "> It says\n" + item, text: "> It says\n", malformed: 1),
+        Case(
+            name: "a call right after thinking without a beginning", reply: "Maybe.</think>" + item,
+            text: "Maybe.</think>", calls: ["open_item"]),
+        Case(
+            name: "a call after JSON in a frame", reply: "<tool_call>{}</tool_call>\n\n" + item, text: "\n\n",
+            malformed: 2),
+        Case(
+            name: "a call after a backtick in a link", reply: "See [a](b`c). " + item + " `", text: "See [a](b`c).  `",
+            malformed: 1),
+        Case(
+            name: "a call after a backtick in a tag", reply: #"See <a href="`">. "# + item + " `",
+            text: #"See <a href="`">.  `"#, malformed: 1),
+        // Only Markdown, HTML and thinking quote. A line of its own between other signs is a call.
+        Case(
+            name: "a call between dollar signs", reply: "$$\n" + item + "\n$$", text: "$$\n\n$$", calls: ["open_item"]),
+        Case(name: "a call after a list mark", reply: "- " + item, text: "- ", malformed: 1),
+        Case(name: "a call under a span", reply: "Use `x`:\n" + item, text: "Use `x`:\n", malformed: 1),
+        Case(
+            name: "a call in the paragraph after a span, a tag and a link",
+            reply: "Use `x`, <b>b</b> and [c](d).\n\n" + item, text: "Use `x`, <b>b</b> and [c](d).\n\n",
+            calls: ["open_item"]),
+        Case(name: "a call under a tag", reply: "So <code>\n" + item, text: "So <code>\n", malformed: 1),
+        Case(
+            name: "a call in a comment", reply: "<!--\na\n\n" + item + "\n-->", text: "<!--\na\n\n\n-->", malformed: 1),
+        Case(
+            name: "a call in raw HTML in a list", reply: "- <pre>\n\n" + item, text: "- <pre>\n\n", malformed: 1),
         // Where Markdown reads a line or a backtick in another way than it looks.
         Case(
             name: "a backtick in a tag", reply: #"Say <a href="`"> ` "# + item + " `", text: #"Say <a href="`"> `  `"#,
@@ -202,6 +252,20 @@ import Testing
         Case(
             name: "a stray backtick and a call in one line", reply: "The ` key. " + item.replacing("\n", with: ""),
             text: "The ` key. ", malformed: 1),
+        Case(
+            name: "a fence that a lone carriage return hides", reply: "```\rx ```\n\n" + item, text: "```\rx ```\n\n",
+            malformed: 1),
+        Case(
+            name: "a backtick in a link definition", reply: "[a]: /u \"`\"\nx " + item + " `",
+            text: "[a]: /u \"`\"\nx  `", malformed: 1),
+        Case(
+            name: "a backtick in a row without its first line", reply: "a | b\n--|--\n` | x\n" + item + " `",
+            text: "a | b\n--|--\n` | x\n `", malformed: 1),
+        Case(
+            name: "a rule after a stray backtick", reply: "The ` key\n***\n" + item + " `", text: "The ` key\n***\n `",
+            malformed: 1),
+        Case(
+            name: "a call after a mark in prose", reply: "a <tool_call> b\n\n" + item, text: "a  b\n\n", malformed: 2),
         Case(name: "a lone carriage return", reply: "a\r" + item, text: "a\r", malformed: 1),
         Case(
             name: "a span over an empty list item", reply: "The ` key\n1.\n" + item + " `", text: "The ` key\n1.\n `",
@@ -245,8 +309,8 @@ import Testing
             text: "<think></think>", calls: ["open_item"]),
         Case(
             name: "a call that thinking cuts off",
-            reply: "<think>a <tool_call>\n<function=create_note>\n<parameter=text>\nb</think> c " + item,
-            text: "<think>a </think> c ", calls: ["open_item"]),
+            reply: "<think>a <tool_call>\n<function=create_note>\n<parameter=text>\nb</think> c\n" + item,
+            text: "<think>a </think> c\n", calls: ["open_item"]),
         Case(
             name: "an unreadable call before thinking", reply: unreadable + "<think>" + item + "</think>" + item,
             text: "<think></think>", malformed: 2),
@@ -257,11 +321,11 @@ import Testing
             name: "thinking without an end", reply: "Hi. <think>\n" + item + " or " + note, text: "Hi. <think>\n or ",
             malformed: 2),
         Case(
-            name: "thinking without a beginning", reply: "Maybe " + item + ", no.\n</think>\n" + note + " b",
-            text: "Maybe , no.\n</think>\n b", calls: ["create_note"], malformed: 1),
+            name: "thinking without a beginning", reply: "Maybe\n" + item + ", no.\n</think>\n" + note + " b",
+            text: "Maybe\n, no.\n</think>\n b", calls: ["create_note"], malformed: 1),
         Case(
-            name: "thinking in code", reply: "Write `<think>`. " + item + " Or `</think>`.",
-            text: "Write `<think>`.  Or `</think>`.", calls: ["open_item"]),
+            name: "thinking in code", reply: "Write `<think>`.\n\n" + item + "\n\nOr `</think>`.",
+            text: "Write `<think>`.\n\n\n\nOr `</think>`.", calls: ["open_item"]),
         Case(
             name: "thinking in a value",
             reply: ToolCallTests.call("create_note", [("title", "<think>"), ("text", "</think>")]) + item,
@@ -293,10 +357,29 @@ import Testing
         "```\n1. Example:\n    ```\n    \(item)\n    ```\n```",
         "```\n> ```\n\(item)\n```",
         "````\n\(item)\n```\n\(item)\n````", "```\n\(item)\n``` so\n```",
+        "```\n``` so\n\(item)\n```",
     ]) func closedCodeIsAQuotation(reply: String) {
         for tools in [ToolCallTests.tools, []] {
             #expect(Self.readEveryWay(reply, tools: tools) == Reading(text: reply, calls: [], malformed: 0))
         }
+    }
+
+    /// The replies of the audits in which a quoted call ran, and other tags that quote, also ones that only look like
+    /// thinking.
+    @Test(arguments: [
+        // A cell, a bare link and a link label take the backtick that seems to open a span.
+        "| Key | Use |\n|---|---|\n| ` | `\(line)` |", "| a | b |\n|---|---|\n| ` | code such as ` \(line) ` |",
+        "| Key | Use |\n|---|---|\n| ` | backtick, e.g. `x` then `\(line)` |", "| a |\n|---|\n| \(line) |",
+        "See http://a.com/` or ` \(line) `", "See www.a.com/` or ` \(line) `", "See http://a.com/` or `\n\(item)\n`",
+        "[foo][r`] or ` \(line) `\n\n[r`]: /u", "[foo][r`] or `\n\(item) `\n\n[r`]: /u",
+        "![a][r`] ` \(line) `\n\n[r`]: /u",
+        "<pre>\n\(item)\n</pre>", "<pre><code>\n\(item)\n</code></pre>", "<pre>\(line)</pre>",
+        "Use <code>\(line)</code> so.", "<code>\n\(item)\n</code>", "<!--\n\(item)\n-->", "a <!-- \(line) --> b",
+        "<kbd>\n\(item)\n</kbd>", "<samp>\(line)</samp>", "<script>\n\(item)\n</script>",
+        "<example>\n\n\(item)\n\n</example>", "<blockquote>\n\(item)\n</blockquote>",
+        "<thinking>\n\(item)\n</thinking>", "<THINK>\n\n\(item)\n</THINK>", "<think >\n\(item)\n</think >",
+    ]) func aQuotedCallDoesNotRun(reply: String) {
+        #expect(Self.readEveryWay(reply).calls.isEmpty)
     }
 
     /// The span closes inside the value, so the call began in closed code and does not run. The rest is no quotation.
@@ -328,11 +411,11 @@ import Testing
     @Test func aCallOverTheLibrarysLimitIsNotShown() {
         let long = ToolCallTests.call(
             "create_note", [("title", "T"), ("text", String(repeating: "word ", count: 14_000))])
-        let reply = "A. " + long + " B. " + Self.item + " C."
+        let reply = "A.\n" + long + " B.\n" + Self.item + " C."
         for size in [reply.count, 4_000, 7] {
             let pieces = Self.split(reply, at: Array(stride(from: size, to: reply.count, by: size)))
             let reading = Self.read(pieces)
-            #expect(reading.text == "A.  B.  C.")
+            #expect(reading.text == "A.\n B.\n C.")
             #expect(reading.calls.map(\.name) == ["open_item"] && reading.malformed == 1)
         }
     }
@@ -382,8 +465,13 @@ import Testing
         }
     }
 
-    /// Foundation reads the same replies as Markdown. No call that stands in code there may run, and no mark that
-    /// stands outside code there may be left.
+    static let otherPairs = [
+        "| ", " | ", "http://a.b/", "www.a.b/", "[a][r`]", "[r`]", "\n\n[r`]: /u\n\n",
+    ]
+
+    /// Foundation reads the same replies as Markdown. No call that stands in code there may run. A call that stands
+    /// outside code there may only be shown next to the forms in which Halo pairs a backtick with another one than
+    /// Markdown does: cells, bare links and link labels.
     @Test func noCallRunsThatMarkdownQuotes() throws {
         var random = Generator()
         let call = "<tool_call>\n<function=open_item>\n<parameter=item>\n3\n</parameter>\n</function>\n</tool_call>"
@@ -392,14 +480,15 @@ import Testing
             + [" ", "   ", "    ", "\t", "> ", "- ", "1. ", "2) ", "# ", "\n# a\n", "| a | b |\n|---|---|\n"]
             + ["\na | b\n:--|--\n", "| ", "word", "a ` b", "<b>", "\n<div>\n", "</b>", "<!-- ", " -->", "[a](b"]
             + [")", "\n---\n", "\n===\n", "[a]: ", "<a href=\"", "\">", "\r\n", "\n- ", "\n> ", "\n   ```\n"]
-            + ["\n> ```\n", "- ```\n", "\n  "]
-            + Array(repeating: call, count: 12)
+            + ["\n> ```\n", "- ```\n", "\n  ", "<pre>", "</pre>", "<code>", "</code>", "<!--\n"]
+            + Self.otherPairs
+            + Array(repeating: call, count: 12) + Array(repeating: call.replacing("\n", with: ""), count: 6)
         var (ran, quoted) = (0, 0)
         for _ in 0..<6_000 {
             let (written, _) = Self.random(parts, using: &random)
             // Each call gets its own number.
-            let pieces = written.components(separatedBy: "\n3\n")
-            let reply = pieces.indices.dropFirst().reduce(pieces[0]) { $0 + "\n\(1_000 + $1)\n" + pieces[$1] }
+            let pieces = written.components(separatedBy: "3")
+            let reply = pieces.indices.dropFirst().reduce(pieces[0]) { $0 + "\(1_000 + $1)" + pieces[$1] }
             let reading = Self.read([reply])
             // Its parser takes these lines for raw HTML after a list item, which CommonMark does not.
             let known = reply.replacing("</function>", with: "</function_>")
@@ -431,7 +520,12 @@ import Testing
             }
             for number in 1..<max(pieces.count, 1) where reading.text.contains("\(1_000 + number)") {
                 quoted += 1
-                #expect(code.contains(number), "shows \(number) of \(reply.debugDescription)")
+                // Foundation leaves out what stands behind the mark that opens a fence.
+                let line = reply.components(separatedBy: "\n").first { $0.contains("\(1_000 + number)") } ?? ""
+                let isOther =
+                    Self.otherPairs.contains { reply.contains($0) }
+                    || ["```", "~~~"].contains { line.contains($0) }
+                #expect(isOther || code.contains(number), "shows \(number) of \(reply.debugDescription)")
             }
         }
         #expect(ran > 1_000 && quoted > 100)
@@ -451,6 +545,7 @@ import Testing
             "` " + fill("<tool_call> x "), "` " + fill("<b> "), fill("`a` "), fill("`"), "```" + fill("word "),
             fill("\n"), "`\n" + fill(" "), fill("` \n\n"), fill("```\n"), fill("``` a ` \n"), fill("a\\"),
             fill("</think>" + Self.item), start + fill("<tool_call>"), "<tool_call>{" + fill("<tool_call>{"),
+            fill("<tool_call>{</tool_call>"), fill("<tool_call>{}"), fill("<tool_call>{\"a\"} "),
             "<tool_call>\n<function=create_note>\n" + fill("<parameter=a>\n1\n</parameter>\n") + end,
             "<tool_call>\n<function=create_note>\n" + fill("<parameter=a>\n1\n"),
         ]
