@@ -51,13 +51,20 @@ private struct CommandCase: Decodable {
 
     /// Why the result is not what was asked for, or not usable as it is; nil when it is. A warning the case does not
     /// accept makes it not usable: the panel asks the person to check it, so they would not take it unchanged.
-    func problem(_ text: String, warnings: [CommandGuard.Warning]) -> String? {
-        if let problem = problem(text) { return problem }
+    func problem(_ text: String, _ kind: CommandJob.Kind, warnings: [CommandGuard.Warning]) -> String? {
+        if let problem = problem(text, kind) { return problem }
         return warnings.map { "\($0)" }.first { !(accepts ?? []).contains($0) }.map { "warned \($0)" }
     }
 
-    func problem(_ text: String) -> String? {
+    func problem(_ text: String, _ kind: CommandJob.Kind) -> String? {
         func has(_ part: String) -> Bool { text.range(of: part, options: .caseInsensitive) != nil }
+        // A change that opens with a label its note does not have ("Active voice: ", D16 round 8) would put the label
+        // in the note; a write may open with a heading.
+        if kind == .change, let label = text.firstMatch(of: /\A(\p{L}[\p{L}\p{N} '’-]{0,39}):[ \t]/)?.1,
+            original.range(of: label + ":", options: .caseInsensitive) == nil
+        {
+            return "labels \(label)"
+        }
         if let part = (required ?? []).first(where: { !has($0) }) { return "missing \(part)" }
         if let part = (verbatim ?? []).first(where: { !text.contains($0) }) { return "changed \(part)" }
         if let part = (forbidden ?? []).first(where: has) { return "holds \(part)" }
@@ -100,7 +107,7 @@ private final class FirstShown: @unchecked Sendable {
                 $0.required != nil && $0.forbidden != nil && $0.talk != nil && $0.accepts != nil
             })
         // The texts tell a change that was not made; splitting a sentence shows only as an unchanged reply.
-        #expect(edits.filter { $0.problem($0.original) == nil }.map(\.id) == ["edit-unicode-names"])
+        #expect(edits.filter { $0.problem($0.original, .change) == nil }.map(\.id) == ["edit-unicode-names"])
         // Model talk is never usable text, and a warning counts unless the case accepts it as written. Each case has
         // its own talk list: a follow-up message may close with "Let me know" (round 7 N4).
         #expect((edits + texts).allSatisfy { ($0.talk ?? []).contains("the source") })
@@ -124,12 +131,23 @@ private final class FirstShown: @unchecked Sendable {
             CommandGuard.check(
                 try label.job(.write), reply: "<rewrite>\(summary)</rewrite>", finish: .stop, maximumBytes: 65_536)
                 == .review(text: summary, warnings: []))
-        #expect(label.problem(summary, warnings: []) == nil)
+        #expect(label.problem(summary, .write, warnings: []) == nil)
+        // A change that opens with a label the note lacks is not usable; a label the note has, or a write's heading, is.
+        let preserve = try #require(edits.first { $0.id == "edit-contrast-inspection-preserve" })
+        let active = "The crew will conduct the inspection on Tuesday. The $280 fee stays due on Tuesday."
+        #expect(preserve.problem(active, .change) == nil)
+        #expect(preserve.problem("Active voice: " + active, .change) == "labels Active voice")
+        #expect(preserve.problem("Active voice: " + active, .write) == nil)
+        var labelled = preserve
+        labelled.original = "Active voice: " + preserve.original
+        #expect(labelled.problem("Active voice: " + active, .change) == nil)
+        #expect(preserve.problem("Tuesday 10:30: " + active, .change) == nil)
+        #expect(preserve.problem(active + " Active voice: done", .change) == nil)
         let total = try #require(texts.first { $0.id == "write-table-total" })
         let table = "| Item | Cost |\n| --- | --- |\n| Food | 56 |\n| Total | 300 |"
-        #expect(total.problem("64 180 56 300 " + table, warnings: [.notInSource(["300"])]) == nil)
-        #expect(total.problem("64 180 56 300 " + table, warnings: [.unmarked]) == "warned unmarked")
-        #expect(total.problem("64 180 56 300 " + table, warnings: [.notInSource(["310"])]) != nil)
+        #expect(total.problem("64 180 56 300 " + table, .write, warnings: [.notInSource(["300"])]) == nil)
+        #expect(total.problem("64 180 56 300 " + table, .write, warnings: [.unmarked]) == "warned unmarked")
+        #expect(total.problem("64 180 56 300 " + table, .write, warnings: [.notInSource(["310"])]) != nil)
     }
 }
 
@@ -195,7 +213,7 @@ struct CommandRealModelTests {
                     "Source:\n\n\(item.original)\n\nReply (\(reply.finish), prefilled):\n\n\(fence)\n\(raw)\n\(fence)\n\nResult:\n\n"
                 var verdict = "usable"
                 if case .review(let text, let warnings) = outcome {
-                    if let problem = item.problem(text, warnings: warnings) { verdict = problem }
+                    if let problem = item.problem(text, kind, warnings: warnings) { verdict = problem }
                     firstWords.append(first)
                     let words = text.split(whereSeparator: \.isWhitespace).count
                     // A reply without an envelope shows all at once at the end, so it has no reading speed.
