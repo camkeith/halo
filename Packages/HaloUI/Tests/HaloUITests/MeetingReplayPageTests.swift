@@ -179,10 +179,12 @@ extension MeetingReplayReaderTests {
         startMilliseconds: 600_000, endMilliseconds: 900_000, title: "Thermal", source: .topic)
 
     /// Waits until the page has held still for a while, past the reader's own scroll and the layouts after it.
+    /// The page stops moving with the playhead held where it is, so a new line cannot start meanwhile (a loaded Mac
+    /// polls slower, and a playhead that kept going could reach the next line before 40 still polls).
     private static func holdsStill(_ page: Page) async throws -> Bool {
         var still = 0
         var last = page.y
-        return try await page.settles {
+        return try await settle(page.host) {
             still = abs(page.y - last) < 1 ? still + 1 : 0
             last = page.y
             return still >= 40
