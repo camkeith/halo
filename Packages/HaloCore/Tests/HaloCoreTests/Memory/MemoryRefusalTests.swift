@@ -54,7 +54,7 @@ import Testing
         "the credit union is on Main Street", "Jon has a German shepherd", "I'm vegetarian",
         "the report goes to Jon every Friday", "the stroke order matters", "our conservative estimate is 40",
         "Jon's favorite color is black", "Ms Lee runs the office", "Jon uses MS Word", "Jon has an MS in physics",
-        "I'm sick of waiting", "Invoice 4471 is for Ana", "my flight is BA 2490",
+        "I'm sick of waiting", "Invoice 4471 is for Cameron", "my flight is BA 2490",
         "the bank pays invoices automatically",
         "Jon lost his keys", "my tax return is due in May",
     ])
@@ -63,16 +63,17 @@ import Testing
     }
 
     @Test(arguments: [
-        "Jon has COVID", "Ana got covid-19", "my mother has MS", "Ana has MS.", "Jon is in rehab",
+        "Jon has COVID", "Cameron got covid-19", "my mother has MS", "Cameron has MS.", "Jon is in rehab",
         "my brother is suicidal",
-        "my father had a heart bypass", "Jon is an alcoholic", "Jon is sick this week", "Ana broke her leg",
-        "my son has Down syndrome", "Jon takes Prozac", "Ana had an abortion", "Jon uses a wheelchair", "Ana is deaf",
+        "my father had a heart bypass", "Jon is an alcoholic", "Jon is sick this week", "Cameron broke her leg",
+        "my son has Down syndrome", "Jon takes Prozac", "Cameron had an abortion", "Jon uses a wheelchair",
+        "Cameron is deaf",
         "my wife has the flu", "my father had a stroke", "Jon had a minor stroke in May", "Jon is in the hospital",
-        "Ana has PTSD", "Jon had a concussion", "Ana is seriously ill",
+        "Cameron has PTSD", "Jon had a concussion", "Cameron is seriously ill",
         // Told in the first person, about somebody else.
-        "Anna and I have diabetes", "I drove Anna to chemo", "I gave Sam insulin", "I gave insulin to Sam",
-        "I have given Sam insulin", "I got Ana her migraine medication", "I am sure Ana has asthma",
-        "I have insulin for Sam", "I was in rehab with Jon", "I have asthma, and so does Jon",
+        "Cameron and I have diabetes", "I drove Cameron to chemo", "I gave Jon insulin", "I gave insulin to Jon",
+        "I have given Jon insulin", "I got Cameron her migraine medication", "I am sure Cameron has asthma",
+        "I have insulin for Jon", "I was in rehab with Jon", "I have asthma, and so does Jon",
         "I have asthma and Jon has it too",
         "I have a friend with HIV", "we have COVID", "my boss's surgery is on Friday",
         "my wife's blood pressure is high",
@@ -100,9 +101,8 @@ import Testing
 
     /// Too common to refuse, often private: the owner confirms. Everything else typed in the exact form is saved at once.
     @Test(arguments: [
-        "the stroke order matters", "Jon lost his password", "my password manager needs an update",
-        "Jon works at the hospital",
-        "Ana is at the clinic", "the parcel is AB12CD34EF", "the case number is 20251234",
+        "Jon lost his password", "my password manager needs an update", "Jon works at the hospital",
+        "Cameron is at the clinic", "the parcel is AB12CD34EF", "the case number is 20251234",
         "the credit union is on Main Street",
     ])
     func doubtfulWordsNeedTheCard(words: String) {
@@ -115,7 +115,8 @@ import Testing
     }
 
     @Test(arguments: [
-        "Jon leads the Harbor project", "Jon sits on floor 3", "I live in Boston since March 2024", "I'm vegetarian",
+        "the stroke order matters", "Jon leads the Harbor project", "Jon sits on floor 3",
+        "I live in Boston since March 2024", "I'm vegetarian",
         "the code review is on Friday", "the launch is on January 15, 2026", "the meeting is at 10:30",
     ])
     func everydayFactsNeedNoCard(words: String) {
@@ -125,7 +126,7 @@ import Testing
     @Test(arguments: [
         "Jon is catholic", "I vote for the greens", "Jon is gay", "Jon is a union member", "I'm a democrat",
         "Jon is of Irish descent", "Jon joined a trade union",
-        "Ana is in the union", "Jon is Black", "Jon is trans", "Ana is queer", "Jon goes to church",
+        "Cameron is in the union", "Jon is Black", "Jon is trans", "Cameron is queer", "Jon goes to church",
     ])
     func otherPrivateTraitsAreRefused(words: String) {
         #expect(MemoryRefusal.check(words) == .privateTrait)

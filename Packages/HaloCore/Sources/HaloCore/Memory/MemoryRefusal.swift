@@ -181,7 +181,7 @@ public enum MemoryRefusal: Equatable, Sendable {
     private static let doubtful = Pattern(
         #"\b(?:"# + passwordWord
             + #"s?|pin|log-?ins?|credentials?|combination|tokens?|security question|maiden name|passport"#
-            + #"|doctors?|hospitals?|clinics?|medicines?|meds|pills?|treatments?|patients?|pain(?:ful)?|hurts?|strokes?|blind"#
+            + #"|doctors?|hospitals?|clinics?|medicines?|meds|pills?|treatments?|patients?|pain(?:ful)?|hurts?|strokes?(?! order\b)|blind"#
             + #"|church|mosque|synagogue|temple|pray\w*|union|politic\w*)\b"#
             // Something that looks like a key or a number of a document.
             + #"|\b(?=[A-Za-z_-]*\d)(?=[\d_-]*[A-Za-z])[\w-]{8,}\b|\d{7,}"#)
