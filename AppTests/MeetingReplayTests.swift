@@ -615,6 +615,121 @@ import Testing
         #expect(playback.state?.segments.allSatisfy(\.isSpoken) == true)
     }
 
+    // MARK: Chapters, attacks (audit of 2026-12-20)
+
+    /// New chapters in the middle of a seek storm: the chapter is the one where the last seek landed, on the last
+    /// chapters, set at most once a turn.
+    @Test func newChaptersInASeekStormEndWhereTheLastSeekLanded() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        let playback = call.playback
+        let other = [
+            MeetingChapter(startMilliseconds: 0, endMilliseconds: 1_600, title: "Hello", source: .firstWords),
+            MeetingChapter(startMilliseconds: 1_600, endMilliseconds: 2_000, title: "We ship", source: .firstWords),
+        ]
+        playback.setChapters(Self.chapters, marks: [], owner: owner)
+        playback.play()
+        playback.pause()
+        #expect(await eventually { playback.currentChapter?.title == "Mornings" })
+        var generator = SystemRandomNumberGenerator()
+        for round in 0..<20 {
+            for step in 0..<10 {
+                if step % 3 == 0 {
+                    playback.setChapters((round + step) % 2 == 0 ? other : Self.chapters, marks: [], owner: owner)
+                }
+                playback.seek(to: Double.random(in: 0...2, using: &generator))
+            }
+            await Self.settle()
+            let landed = Int((playback.playbackPosition * 1_000).rounded(.down))
+            #expect(playback.currentChapter == MeetingChapters.chapter(at: landed, in: playback.shownChapters))
+        }
+    }
+
+    /// Redact while a topic chapter plays: the summary is erased, and no title from it stays.
+    @Test func redactWhileAChapterPlaysLeavesNoTitleOfTheErasedSummary() async throws {
+        let (call, segments) = try await Self.summarized()
+        defer { call.close() }
+        let playback = call.playback
+        try await Self.save([("Mornings", segments[0]), ("Shipping", segments[1]), ("Hiring", segments[2])], in: call)
+        #expect(await eventually { playback.shownChapters.count == 3 })
+        playback.seek(to: 45)
+        playback.play()
+        #expect(await eventually { playback.currentChapter?.title == "Shipping" })
+        try await call.temporary.store.redactMeetingSegment(meetingID: call.id, segmentID: segments[1])
+        #expect(await eventually { call.page.summaryRecord == nil && playback.currentChapter == nil })
+        await call.page.refresh()
+        await Self.settle()
+        #expect(playback.currentChapter == nil && playback.shownChapters.isEmpty)
+    }
+
+    /// Closing the window suspends the player: its chapter goes, and the page's chapters do not come back until it
+    /// resumes.
+    @Test func aSuspendedPlayerHasNoChapterAndTakesNone() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        let playback = call.playback
+        playback.setChapters(Self.chapters, marks: [], owner: owner)
+        playback.play()
+        #expect(await eventually { playback.currentChapter?.title == "Mornings" })
+        playback.suspend()
+        await Self.settle()
+        #expect(playback.currentChapter == nil && playback.chapters.isEmpty)
+        playback.setChapters(Self.chapters, marks: [], owner: owner)
+        await Self.settle()
+        #expect(playback.chapters.isEmpty && playback.currentChapter == nil)
+    }
+
+    /// At the end of the audio, choosing the first chapter plays from 0:00.
+    @Test func theFirstChapterAfterTheEndPlaysFromTheStart() async throws {
+        let call = try await Self.calls()
+        defer { call.close() }
+        let owner = try await Self.own(call)
+        let playback = call.playback
+        playback.setChapters(Self.chapters, marks: [], owner: owner)
+        playback.play()
+        try #require(await eventually { !call.output.finish.isEmpty })
+        for finish in call.output.finish { for track in MeetingTrack.allCases { finish(track) } }
+        #expect(await eventually { !playback.isPlaying && playback.currentChapter == nil })
+        let first = try #require(playback.shownChapters.first)
+        playback.playChapter(first)
+        #expect(playback.isPlaying && playback.playbackPosition == 0)
+        #expect(await eventually { playback.currentChapter?.title == "Mornings" })
+    }
+
+    /// A topic with no visible heading makes no chapter, so the eval does not count it as covering the meeting.
+    @Test func theEvalsCoverageSkipsHeadingsThatDrawNothing() {
+        let record = MeetingSummaryRecord(
+            id: "v", meetingID: "m", createdAt: Date(), template: "general", modelID: "model", milliseconds: 1,
+            droppedLines: 0, isStale: false, isTouched: false,
+            lines: [
+                Self.line(.topic, heading: "Budget", [Self.citation(0)]),
+                Self.line(.topic, heading: " ", [Self.citation(300_000)]),
+                Self.line(.topic, heading: "\u{3164}", [Self.citation(400_000)]),
+                Self.line(.topic, heading: "Launch", [Self.citation(500_000)]),
+            ])
+        let coverage = MeetingSummaryEvalTests.coverage(record, milliseconds: 600_000)
+        #expect(coverage.chapters == 2 && coverage.longest == 500_000)
+    }
+
+    /// Stopped and started again, the page reads its summary again: one written meanwhile never shows first words.
+    @Test func aPageStartedAgainReadsTheSummaryBeforeFirstWords() async throws {
+        let call = try await Recorded(final: Self.turning, seconds: 310, summaries: true)
+        defer { call.close() }
+        let playback = call.playback
+        #expect(await eventually { playback.shownChapters.count == 3 })
+        call.page.stop()
+        let segments = try await Self.segmentIDs(call.temporary.store, call.id)
+        try await Self.save([("Budget", segments[0]), ("Launch", segments[2])], in: call)
+        let seen = Seen()
+        Self.record(playback, into: seen)
+        call.page.start()
+        #expect(await eventually { playback.shownChapters.map(\.title) == ["Budget", "Launch"] })
+        await Self.settle()
+        #expect(!seen.sources.contains { $0.contains(.firstWords) })
+    }
+
     // MARK: Chapters from the summary
 
     private static func citation(_ startMs: Int, available: Bool = true) -> TranscriptCitation {

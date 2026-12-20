@@ -76,7 +76,8 @@ import Testing
 
     /// The chapter count and the longest stretch without a topic point (add-meeting-replay task 3.10).
     static func coverage(_ record: MeetingSummaryRecord, milliseconds: Int) -> (chapters: Int, longest: Int) {
-        let points = MeetingChapterMapping.points(record)
+        // A point with no visible heading makes no chapter, so it covers nothing either.
+        let points = MeetingChapterMapping.points(record).filter { MeetingChapters.hasVisibleText($0.title) }
         let chapters = MeetingChapters.fromTopics(points, durationMilliseconds: milliseconds).count
         let times = [0] + points.map(\.milliseconds).filter { $0 < milliseconds }.sorted() + [milliseconds]
         return (chapters, zip(times, times.dropFirst()).map { $1 - $0 }.max() ?? 0)

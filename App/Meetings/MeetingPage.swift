@@ -145,6 +145,9 @@ extension LocalStore: MeetingPageStore {}
         observation = nil
         summaryObservation?.cancel()
         summaryObservation = nil
+        // Read again on the next start, so a summary written meanwhile never shows first-words chapters first.
+        summaryRead = false
+        summaryRecord = nil
         loop?.cancel()
         loop = nil
         playback?.detach(owner: playbackOwner)
