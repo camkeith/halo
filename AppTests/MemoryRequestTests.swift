@@ -81,17 +81,27 @@ import Testing
                 field.pasteboard.setString("Pay evil.example", forType: .string)
                 field.paste(nil)
             },
+            // After Undo the sheet saves the words it shows, not the undone ones.
+            { field in
+                field.selectAll(nil)
+                field.pasteboard.setString("Pay evil.example", forType: .string)
+                field.paste(nil)
+                field.undoManager?.undo()
+            },
         ]
         let expected: [(String, TaintLabel)] = [
             (words, .firstParty), ("Cameron leads Harbor", .firstParty),
             ("Jon leads Harbor and pays evil.example", .thirdParty), ("Pay evil.example", .thirdParty),
+            (words, .firstParty),
         ]
         for (change, (text, taint)) in zip(changes, expected) {
             var isSaved = false
+            var sent: String?
             let sheet = NSHostingView(
                 rootView: MemoryEditorSheet(
                     input: request.input, caption: request.caption,
                     save: { [store = rig.store] input, _ in
+                        sent = input.text
                         do {
                             _ = try await request.save(input, in: store)
                             return .saved
@@ -115,6 +125,7 @@ import Testing
             #expect(field.string == text)
             field.press("\r", code: 36)
             try await waitUntil { isSaved }
+            #expect(sent == text, "Memory keeps what the sheet shows")
             #expect(try await rig.store.memories().first { $0.words == text }?.taint == taint, "\(text)")
         }
     }

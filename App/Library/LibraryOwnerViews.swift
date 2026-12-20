@@ -355,6 +355,7 @@ private struct MeetingItemRoot: View {
     /// Remember… on a line once the transcript is final, so the line it names stays.
     private var actions: MeetingViewActions {
         var actions = model.actions
+        actions.memoriesOfLine = { [library, id = model.id] in library.memories(goingWithLine: $0, ofMeeting: id) }
         guard MemoryOffer.isEnabled, model.input?.phase == .done else { return actions }
         actions.remember = { [library, id = model.id] segment, words in
             library.host.remember(MemoryRequest(words, in: MemoryItem(.meeting, id: id, blockID: segment)))

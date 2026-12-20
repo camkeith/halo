@@ -336,6 +336,24 @@ import Testing
         #expect(try await words(fixture).contains("The harbor gate opens at seven.") == keeps)
     }
 
+    /// Redact on a line of a call counts only what came from that line, and an unticked box keeps it.
+    @Test func redactSaysWhichMemoriesGo() async throws {
+        let fixture = try await fixture()
+        defer { fixture.remove() }
+        let call = try #require(fixture.ids["venue-call"])
+        _ = try await fixture.store.restoreMeeting(id: call, at: .now)
+        let lines = try await fixture.store.meetingSegments(id: call).map(\.id)
+        try #require(lines.count == 2)
+        let other = try #require(fixture.library.memories(goingWithLine: lines[1], ofMeeting: call))
+        #expect(await other.load() == nil)
+        let extra = try #require(fixture.library.memories(goingWithLine: lines[0], ofMeeting: call))
+        let line = try #require(await extra.load())
+        #expect(line.text.hasPrefix("1 memory came only from this part of the call") && line.box == "Delete it too")
+        #expect(await extra.keep())
+        try await fixture.store.redactMeetingSegment(meetingID: call, segmentID: lines[0])
+        #expect(try await words(fixture).contains("The venue holds 80 people."))
+    }
+
     /// Templates has its own Move to Trash, and it says the same as the others.
     @Test func aTemplateInTrashSaysWhichMemoriesGo() async throws {
         let fixture = try await fixture()

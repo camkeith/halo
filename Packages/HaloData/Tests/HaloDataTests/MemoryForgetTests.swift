@@ -989,4 +989,27 @@ import Testing
             #expect(question.similar.map(\.memoryID) == [similar])
         }
     }
+
+    /// A summary can say it in words that the transcript does not have.
+    @Test func theQuestionNamesACallWhoseSummarySaysIt() async throws {
+        try await withAskStore { store, _ in
+            let id = try await store.tell("Jon leads the Harbor project")
+            let call = try await finishedMeeting(store, at: askEpoch, seconds: 2)
+            try await store.replaceSegments(
+                meetingID: call, track: .others, with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "It is Jon")],
+                engine: "ultra", ms: 1, redactionGeneration: 0)
+            #expect(try await store.memoryForgetQuestion(id: id).alsoIn.isEmpty)
+            let input = try #require(try await store.meetingSummaryInput(id: call))
+            try await store.saveMeetingSummary(
+                MeetingSummaryDraft(
+                    template: "general", modelID: "test", milliseconds: 1, droppedLines: 0,
+                    lines: [
+                        .init(
+                            kind: .decision, text: "The Harbor project: Jon leads it",
+                            segmentIDs: input.segments.map(\.id))
+                    ]), for: input, at: askEpoch)
+            let places = try await store.memoryForgetQuestion(id: id).alsoIn
+            #expect(places.map(\.id) == [call] && places.map(\.kind) == [.meeting])
+        }
+    }
 }

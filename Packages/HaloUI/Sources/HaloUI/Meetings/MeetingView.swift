@@ -14,6 +14,8 @@ public struct MeetingViewActions: Sendable {
     public var delete: @MainActor @Sendable () -> Void
     /// A line's id and words, for Memory (add-agent-memory D4). Nil hides Remember….
     public var remember: (@MainActor @Sendable (String, String) -> Void)?
+    /// The memories that redacting a line would take. Nil while Memory is not offered.
+    public var memoriesOfLine: (@MainActor @Sendable (_ segmentID: String) -> DeletionExtra?)?
     /// Erase what one transcript row says, with its audio and everything written from this meeting.
     public var redact: @MainActor @Sendable (_ segmentID: String) -> Void
     public var summary: @MainActor @Sendable (MeetingSummaryAction) -> Void
@@ -243,7 +245,8 @@ public struct MeetingView: View {
                     guard case .redact(let segment) = dialog else { return }
                     dialog = nil
                     actions.redact(segment)
-                })
+                },
+                extra: redactedLine.flatMap { actions.memoriesOfLine?($0) })
         }
         // A new final transcript may replace the line while the question is open.
         .onChange(of: redactedLineIsGone) { _, isGone in if isGone { dialog = nil } }
@@ -272,8 +275,12 @@ public struct MeetingView: View {
         }
     }
 
+    private var redactedLine: String? {
+        if case .redact(let segment) = dialog { segment } else { nil }
+    }
+
     private var redactedLineIsGone: Bool {
-        guard case .redact(let segment) = dialog else { return false }
+        guard let segment = redactedLine else { return false }
         return !state.items.contains { if case .row(let row) = $0 { row.id == segment } else { false } }
     }
 

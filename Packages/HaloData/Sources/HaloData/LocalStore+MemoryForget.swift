@@ -408,6 +408,16 @@ private struct MemoryMentions {
                 }
             }
         }
+        // A call's summary says it in its own lines, which no word index holds.
+        let summarized = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT coalesce(heading || ' ', '') || text AS said, meeting.id, meeting.trashed_at IS NOT NULL AS trashed
+                FROM meeting_summary_line JOIN meeting_summary ON meeting_summary.id = summary_id
+                JOIN meeting ON meeting.id = meeting_id
+                """
+        ).filter { matches($0["said"]) }
+        add(summarized, .meeting)
         let same = try Row.fetchAll(
             db,
             sql: """

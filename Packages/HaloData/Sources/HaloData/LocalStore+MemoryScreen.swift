@@ -48,7 +48,10 @@ extension LocalStore {
     /// say, and whether they are in Trash), and after each erasure. Changes while the reader is busy count as one.
     public func observeMemoryPlaces() throws -> AsyncThrowingStream<UUID, Error> {
         try observeLibrary { db in
-            for table in ["note", "meeting", "transcript_segment", "dictation", "ask_version", "ask_conversation"] {
+            for table in [
+                "note", "meeting", "transcript_segment", "meeting_summary_line", "dictation", "ask_version",
+                "ask_conversation",
+            ] {
                 try db.registerAccess(to: Table(table))
             }
             try db.registerAccess(to: MemoryEraser.erasedWords)

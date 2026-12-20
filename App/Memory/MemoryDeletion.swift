@@ -78,6 +78,13 @@ extension LibraryWindowModel {
         }
     }
 
+    /// What Redact on a line of a call says about memories.
+    func memories(goingWithLine segmentID: String, ofMeeting id: String) -> DeletionExtra? {
+        .memories(from: "this part of the call", in: memoryStore, isOffered: offersMemory) {
+            try await $0.memoryLoss(from: [.redaction(meetingID: id, segmentID: segmentID)])
+        }
+    }
+
     /// After a Move to Trash: how many memories Trash takes with it, in the window's notice or in a toast, with Show.
     func sayMemoriesGoing(with rows: [(kind: ItemKind, id: String)], on notice: Int? = nil) async {
         let (removals, items) = Self.memoryRemovals(rows)
