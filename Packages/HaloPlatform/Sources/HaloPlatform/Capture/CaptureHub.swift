@@ -12,6 +12,10 @@ public enum CaptureRole: Sendable, Equatable {
     case dictation
     /// Every other consumer: onboarding, Try it, the Settings meter.
     case standard
+    /// Always-on's reader (add-always-on D6): delivered last, never sets the device, and never holds back a
+    /// device change, which it gets as a discontinuity. While only `.standing` clients demand input, the Mac may
+    /// sleep.
+    case standing
 }
 
 /// The hub's waits (add-capture-hub D7, D9). Tests pass short values.
@@ -213,19 +217,29 @@ public final class CaptureHub: Sendable {
     private let input: any CaptureInput
     private let timing: CaptureTiming
     private let devices: CaptureDevices
+    /// Lets the Mac sleep while the input runs (true), or puts back what it was (false). Called only on the drain
+    /// thread, in order.
+    private let sleepingAllowed: @Sendable (Bool) -> Void
+    /// The last value given to `sleepingAllowed`; drain thread only.
+    private let sleepAllowedApplied = Atomic<Bool>(false)
     private let signal: CaptureDrainSignal
     private let timebase: mach_timebase_info_data_t
     private let state = Mutex(State())
 
-    /// The app's hub: the live `AVAudioEngine` sink input and the standard timing.
+    /// The app's hub: the live `AVAudioEngine` sink input, the standard timing and the system's sleep property.
     public convenience init() {
-        self.init(input: EngineInput(), timing: .standard, devices: .live)
+        self.init(
+            input: EngineInput(), timing: .standard, devices: .live, sleepingAllowed: EngineInput.liveSleepingAllowed())
     }
 
-    init(input: any CaptureInput, timing: CaptureTiming, devices: CaptureDevices = .live) {
+    init(
+        input: any CaptureInput, timing: CaptureTiming, devices: CaptureDevices = .live,
+        sleepingAllowed: @escaping @Sendable (Bool) -> Void = { _ in }
+    ) {
         self.input = input
         self.timing = timing
         self.devices = devices
+        self.sleepingAllowed = sleepingAllowed
         let signal = CaptureDrainSignal()
         self.signal = signal
         var timebase = mach_timebase_info_data_t()
@@ -250,6 +264,7 @@ public final class CaptureHub: Sendable {
             state.live?.ring.reset()
             state.live = nil
         }
+        if sleepAllowedApplied.load(ordering: .sequentiallyConsistent) { sleepingAllowed(false) }
         signal.released.store(true, ordering: .sequentiallyConsistent)
         signal.signal()
     }
@@ -302,6 +317,7 @@ public final class CaptureHub: Sendable {
                 lose(&state, effects: &effects)
             }
         }
+        signal.signal()
         run(effects)
     }
 
@@ -332,9 +348,9 @@ public final class CaptureHub: Sendable {
     func select(_ id: Int, deviceUID: String?) {
         var effects = Effects()
         state.withLock { state in
-            guard let client = state.clients[id] else { return }
+            guard let client = state.clients[id], client.role != .standing else { return }
             if client.role == .standard, state.clients.values.contains(where: { $0.role == .dictation }) { return }
-            if state.clients.values.contains(where: { $0.reader != nil }) {
+            if holdsSelection(state) {
                 state.pendingUID = .some(deviceUID)
                 return
             }
@@ -349,7 +365,11 @@ public final class CaptureHub: Sendable {
     func start(_ id: Int) throws {
         let instant = mach_absolute_time()
         var effects = Effects()
-        defer { run(effects) }
+        defer {
+            // The drain decides whether the Mac may sleep from the new demands.
+            signal.signal()
+            run(effects)
+        }
         try state.withLock { state in
             guard var client = state.clients[id] else { return }
             // A start on a client that already demands input (a re-press while the last session finishes, a Try it
@@ -576,6 +596,7 @@ public final class CaptureHub: Sendable {
         let request = signal.requested.load(ordering: .sequentiallyConsistent)
         let changes = signal.changes.exchange(0, ordering: .sequentiallyConsistent)
         var effects = Effects()
+        var allowSleep = false
         state.withLock { state in
             if let retryAt = state.retryAt, mach_absolute_time() >= retryAt { retryStart(&state, effects: &effects) }
             if state.live != nil, state.phase != .asleep {
@@ -594,6 +615,11 @@ public final class CaptureHub: Sendable {
             }
             if state.running, !demanded(state) { release(&state, effects: &effects) }
             applyPendingSelection(&state, effects: &effects)
+            allowSleep = onlyStandingDemands(state)
+        }
+        if allowSleep != sleepAllowedApplied.load(ordering: .sequentiallyConsistent) {
+            sleepAllowedApplied.store(allowSleep, ordering: .sequentiallyConsistent)
+            sleepingAllowed(allowSleep)
         }
         signal.completed.store(request, ordering: .sequentiallyConsistent)
         run(effects)
@@ -673,9 +699,7 @@ public final class CaptureHub: Sendable {
     /// demanding client's first buffer time. `final`: nothing more will arrive, so finishes end now.
     private func deliver(_ state: inout State, final: Bool, effects: inout Effects) {
         let order = state.clients.keys.sorted { lhs, rhs in
-            let left = state.clients[lhs]?.role == .dictation ? 0 : 1
-            let right = state.clients[rhs]?.role == .dictation ? 0 : 1
-            return (left, lhs) < (right, rhs)
+            (Self.rank(state.clients[lhs]?.role), lhs) < (Self.rank(state.clients[rhs]?.role), rhs)
         }
         for id in order {
             guard var client = state.clients[id] else { continue }
@@ -1001,9 +1025,30 @@ public final class CaptureHub: Sendable {
         rebuild(&state, reason: .stalled, effects: &effects)
     }
 
-    /// Applies a deferred selection once no reader records (D8).
+    /// Delivery order: `.dictation`, then `.standard`, then `.standing` (D4; add-always-on D6).
+    static func rank(_ role: CaptureRole?) -> Int {
+        switch role {
+        case .dictation: 0
+        case .standard, nil: 1
+        case .standing: 2
+        }
+    }
+
+    /// A reader other than a `.standing` one records, so a device change waits for it (D8). Always-on's reader
+    /// never holds one back: it would wait for hours.
+    private func holdsSelection(_ state: State) -> Bool {
+        state.clients.values.contains { $0.reader != nil && $0.role != .standing }
+    }
+
+    /// Only `.standing` clients demand input, so the Mac may sleep while it runs (add-always-on D6).
+    private func onlyStandingDemands(_ state: State) -> Bool {
+        let demanding = state.clients.values.filter(\.demanding)
+        return !demanding.isEmpty && demanding.allSatisfy { $0.role == .standing }
+    }
+
+    /// Applies a deferred selection once no reader that holds it records (D8).
     private func applyPendingSelection(_ state: inout State, effects: inout Effects) {
-        guard let pending = state.pendingUID, !state.clients.values.contains(where: { $0.reader != nil }) else {
+        guard let pending = state.pendingUID, !holdsSelection(state) else {
             return
         }
         state.pendingUID = nil
