@@ -28,20 +28,14 @@ public enum CommandPrompt {
     }
 
     /// Any `<` that would start one of the prompt's own tags becomes `&lt;`, so the text cannot open or close a
-    /// block. Everything else reaches the model as written.
+    /// block. The hidden characters go first, so none of them can split a tag; everything else reaches the model as
+    /// written.
     private static func body(_ text: String) -> String {
-        replace("<(?=\(tag))", in: readable(text), with: "&lt;")
+        replace("<(?=\(tag))", in: HiddenText.visible(text), with: "&lt;")
     }
 
     /// Turns exactly those escapes back, in a reply or a part of one.
     public static func restore(_ text: String) -> String { replace("&lt;(?=\(tag))", in: text, with: "<") }
-
-    /// The text without controls and direction marks, which the model cannot use and a person cannot see.
-    static func readable(_ text: String) -> String {
-        var scalars = String.UnicodeScalarView()
-        scalars.append(contentsOf: text.unicodeScalars.lazy.filter { !CommandGuard.disallowsControl($0) })
-        return String(scalars)
-    }
 
     private static let tag = #"\s*/?\s*(?:source|instruction|rewrite)\b"#
 

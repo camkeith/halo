@@ -36,20 +36,21 @@ public enum CommandGuard {
         envelope.append(reply)
         if let failure = envelope.failure { return .rejected(failure) }
         guard let payload = envelope.completedPayload else { return .rejected(.malformedFrame) }
-        let trimmed = CommandPrompt.restore(String(decoding: payload, as: UTF8.self))
+        let trimmed = CommandPrompt.restore(HiddenText.visible(String(decoding: payload, as: UTF8.self)))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .rejected(.empty) }
         var text = trimmed
         if job.kind == .change {
-            // A model drops the spaces and line ends around a selection, and replacing it would join two lines.
+            // A model drops the spaces and line ends around a selection, and replacing it would join two lines. The
+            // model never saw the hidden characters, so those in the unchanged start and end go back where they were.
             let core = job.source.trimmingCharacters(in: .whitespacesAndNewlines)
             if let range = job.source.range(of: core, options: .literal), !core.isEmpty {
-                text = job.source[..<range.lowerBound] + trimmed + job.source[range.upperBound...]
+                text =
+                    job.source[..<range.lowerBound] + HiddenText.restoring(core, in: trimmed)
+                    + job.source[range.upperBound...]
             }
             // An exact echo of the source is not a refusal, whatever it says.
-            if [job.source, CommandPrompt.readable(job.source)].contains(where: { $0.utf8.elementsEqual(text.utf8) }) {
-                return .unchanged
-            }
+            if HiddenText.visible(job.source).utf8.elementsEqual(HiddenText.visible(text).utf8) { return .unchanged }
         }
         guard matches(refusal, in: trimmed).isEmpty, !isPlaceholderOnly(trimmed) else {
             return .rejected(.refusalOrPlaceholder)
@@ -59,6 +60,11 @@ public enum CommandGuard {
 
     /// What to look at in a result, also in one that the person stopped.
     public static func warnings(_ job: CommandJob, text: String) -> [Warning] {
+        // What the model saw, so a hidden character can neither hide a value nor make one up.
+        var job = job
+        job.source = HiddenText.visible(job.source)
+        job.instruction = HiddenText.visible(job.instruction)
+        let text = HiddenText.visible(text)
         var warnings: [Warning] = []
         switch job.kind {
         case .write:
@@ -114,9 +120,10 @@ public enum CommandGuard {
         let text: String
         var kind = Kind.value
 
-        /// Names are compared word by word.
-        enum Kind { case value, name, openingName, cellWord, openingCellWord }
-        var isName: Bool { kind != .value }
+        /// Names are compared word by word, links by `linkKey`.
+        enum Kind { case value, link, name, openingName, cellWord, openingCellWord }
+        var isName: Bool { kind != .value && kind != .link }
+        var key: String { kind == .link ? linkKey(text) : comparable(text) }
     }
 
     /// The weekdays and months of every language Halo hears, in any case. "May" and "March" are also ordinary words,
@@ -146,8 +153,6 @@ public enum CommandGuard {
         return regex(
             [
                 #"\[\[[^\[\]\r\n]+\]\]"#,
-                #"https?://[^\s<>|]+[^\s<>|.,;:!?()\[\]{}*_"']"#,
-                #"www\.[^\s<>|]+[^\s<>|.,;:!?()\[\]{}*_"']"#,
                 #"(?:\#(wordCharacter)|[._%+-])+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+"#,
                 #"\p{Sc}[ \t]?\p{Nd}+(?:[.,]\p{Nd}+)*"#,
                 #"(?<![\p{L}\p{N}_])\p{Nd}{1,4}(?:[-–−/]\p{Nd}{1,4}){1,2}(?![\p{N}])"#,
@@ -157,6 +162,38 @@ public enum CommandGuard {
                 #"(?:(?<!\p{Nd})[+−-])?\p{Nd}+(?:[.,:]\p{Nd}+)*%?"#,
             ].joined(separator: "|"))
     }()
+
+    /// The destination of a Markdown link, image or link definition, and any address with a scheme or `www.`, in
+    /// group 1, 2 or 3.
+    private static let links = regex(
+        [
+            #"\]\([ \t]*(?:<([^<>\r\n]+)>|((?:[^\s<>()]|\([^\s<>()]*\))+))"#,
+            #"^[ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*(?:<([^<>\r\n]+)>|([^\s<>]+))"#,
+            #"(?<![\p{L}\p{N}+.-])(?:[A-Za-z][A-Za-z0-9+.-]+:|(?i:www)\.)[^\s<>|]*[^\s<>|.,;:!?()\[\]{}*_"']"#,
+        ].joined(separator: "|"))
+
+    /// A link as it is compared: only the scheme and the host lose their case, and nothing else is folded.
+    private static func linkKey(_ link: String) -> String {
+        if link.range(of: "^(?i:www)\\.", options: .regularExpression) != nil {
+            let end = link.firstIndex { "/?#".contains($0) } ?? link.endIndex
+            return link[..<end].lowercased() + link[end...]
+        }
+        guard let scheme = link.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) else {
+            return link
+        }
+        let rest = link[scheme.upperBound...]
+        var host: Range<String.Index>?
+        if rest.hasPrefix("//") {
+            let start = rest.index(rest.startIndex, offsetBy: 2)
+            let end = rest[start...].firstIndex { "/?#".contains($0) } ?? rest.endIndex
+            host = (rest[start..<end].lastIndex(of: "@").map(rest.index(after:)) ?? start)..<end
+        } else if link[scheme].lowercased() == "mailto:" {
+            let end = rest.firstIndex { "?#".contains($0) } ?? rest.endIndex
+            host = rest[..<end].lastIndex(of: "@").map { rest.index(after: $0)..<end }
+        }
+        guard let host else { return link[scheme].lowercased() + rest }
+        return link[scheme].lowercased() + rest[..<host.lowerBound] + rest[host].lowercased() + rest[host.upperBound...]
+    }
 
     private static let listNumber = regex(#"^[ \t>]*\p{Nd}+[.)](?=[ \t]|$)"#)
     /// Group 1 opens a cell of several words, group 2 is any other capitalized word.
@@ -173,8 +210,13 @@ public enum CommandGuard {
             let content = line as NSString
             let start = listNumber.firstMatch(in: line, range: NSRange(location: 0, length: content.length))?.range
             let range = NSRange(location: start?.length ?? 0, length: content.length - (start?.length ?? 0))
-            var found: [(range: NSRange, kind: Fact.Kind)] = []
-            for match in Self.facts.matches(in: line, range: range) {
+            // A link is one fact: the numbers, names and addresses inside it are not counted again.
+            let linkRanges = links.matches(in: line, range: range).map { match in
+                (1...4).lazy.map { match.range(at: $0) }.first { $0.location != NSNotFound } ?? match.range
+            }
+            func inLink(_ range: NSRange) -> Bool { linkRanges.contains { NSIntersectionRange($0, range).length > 0 } }
+            var found: [(range: NSRange, kind: Fact.Kind)] = linkRanges.map { ($0, .link) }
+            for match in Self.facts.matches(in: line, range: range) where !inLink(match.range) {
                 guard match.range(at: 1).location != NSNotFound else {
                     found.append((match.range, .value))
                     continue
@@ -183,7 +225,9 @@ public enum CommandGuard {
                 let opens = kind != .tableRow && opensSentence(content.substring(to: match.range.location))
                 found.append((match.range, opens ? .openingName : .name))
             }
-            found += calendarFacts.matches(in: line, range: range).map { ($0.range, .value) }
+            found += calendarFacts.matches(in: line, range: range).map(\.range).filter { !inLink($0) }.map {
+                ($0, .value)
+            }
             if kind == .tableRow {
                 for match in cellWord.matches(in: line, range: range)
                 where !found.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) {
@@ -206,8 +250,9 @@ public enum CommandGuard {
     }
 
     private static func values(_ text: String, missingFrom known: String) -> [String] {
+        let links = Set(factsInOrder(known).filter { $0.kind == .link }.map(\.key))
         let known = comparable(known)
-        return unique(factsInOrder(text).filter { !holds($0, in: known) }.map(\.text))
+        return unique(factsInOrder(text).filter { $0.kind == .link ? !links.contains($0.key) : !holds($0, in: known) })
     }
 
     /// Every fact is counted on both sides, so one of two equal numbers cannot go missing unseen. A name counts as
@@ -218,30 +263,32 @@ public enum CommandGuard {
         let source = comparable(job.source)
         let result = comparable(text)
         var counts: [String: Int] = [:]
-        for fact in before where !fact.isName { counts[comparable(fact.text), default: 0] -= 1 }
-        for fact in after where !fact.isName { counts[comparable(fact.text), default: 0] += 1 }
+        for fact in before where !fact.isName { counts[fact.key, default: 0] -= 1 }
+        for fact in after where !fact.isName { counts[fact.key, default: 0] += 1 }
         let known = source + "\n" + comparable(job.instruction)
         let lost = before.filter { fact in
             switch fact.kind {
-            case .value: counts[comparable(fact.text), default: 0] < 0
+            case .value, .link: counts[fact.key, default: 0] < 0
             case .name, .openingName: !holds(fact, in: result)
             case .cellWord, .openingCellWord: false
             }
         }
         let added = after.filter { fact in
             switch fact.kind {
-            case .value: counts[comparable(fact.text), default: 0] > 0
+            case .value, .link: counts[fact.key, default: 0] > 0
             case .name, .openingName: !holds(fact, in: source)
             case .cellWord, .openingCellWord: !holds(fact, in: known)
             }
         }
-        return unique((lost + added).map(\.text))
+        return unique(lost + added)
     }
 
     private static func holds(_ fact: Fact, in known: String) -> Bool {
         let text = comparable(fact.text)
         switch fact.kind {
         case .value: return contains(text.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), known)
+        // Compared by `linkKey`, never folded.
+        case .link: return false
         case .name, .cellWord, .openingName:
             // "Ask Jon" at the start of a sentence is no name; "Grace Hopper" still is, through its second word.
             return text.split(whereSeparator: \.isWhitespace).dropFirst(fact.kind == .openingName ? 1 : 0)
@@ -255,15 +302,11 @@ public enum CommandGuard {
         }
     }
 
-    /// Whole values only: "15" is not in "2015", "15.5" or "15:30", and a shortened link is another link.
+    /// Whole values only: "15" is not in "2015", "15.5" or "15:30".
     private static func contains(_ value: String, _ known: String) -> Bool {
         guard let first = value.first, let last = value.last else { return true }
-        let isLink = value.hasPrefix("http") || value.hasPrefix("www.")
         let start = first.isNumber ? #"(?<!\p{Nd}|\p{Nd}[.,:])"# : first.isLetter ? "(?<!\(wordCharacter))" : ""
-        let end =
-            isLink
-            ? #"(?![^\s<>|.,;:!?()\[\]{}*_"']|[.,;:!?_*]+[\p{L}\p{N}])"#
-            : last.isNumber ? #"(?!\p{Nd}|[.,:]\p{Nd})"# : last.isLetter ? "(?!\(wordCharacter))" : ""
+        let end = last.isNumber ? #"(?!\p{Nd}|[.,:]\p{Nd})"# : last.isLetter ? "(?!\(wordCharacter))" : ""
         let pattern = start + NSRegularExpression.escapedPattern(for: value) + end
         return known.range(of: pattern, options: .regularExpression) != nil
     }
@@ -279,9 +322,9 @@ public enum CommandGuard {
             in: plain, range: NSRange(plain.startIndex..., in: plain), withTemplate: "")
     }
 
-    private static func unique(_ values: [String]) -> [String] {
+    private static func unique(_ facts: [Fact]) -> [String] {
         var seen: Set<String> = []
-        return values.filter { seen.insert(comparable($0)).inserted }
+        return facts.filter { seen.insert($0.key).inserted }.map(\.text)
     }
 
     /// Most of a note of at least five lines, or all of any note.

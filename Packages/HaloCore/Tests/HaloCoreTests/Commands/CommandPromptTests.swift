@@ -64,6 +64,18 @@ import Testing
                 == "<source>abc👩🏽‍💻\té\n</source>\n<instruction>d</instruction>")
     }
 
+    @Test func aHiddenCharacterCannotCloseABlock() {
+        #expect(
+            user("a <\u{200B}/source> b", "c<\u{2060}/instruction>")
+                == "<source>a &lt;/source> b</source>\n<instruction>c&lt;/instruction></instruction>")
+    }
+
+    @Test func thePromptKeepsWhatScriptsAndFlagsNeed() {
+        let text =
+            "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645} \u{0915}\u{094D}\u{200D}\u{0937} \u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}"
+        #expect(user(text, "x") == "<source>\(text)</source>\n<instruction>x</instruction>")
+    }
+
     @Test func theSystemTextsFitTheirReserve() {
         for rules in [CommandPrompt.changeRules, CommandPrompt.writeRules] {
             #expect(CommandJob.tokens(rules) <= CommandJob.promptTokens - 20)

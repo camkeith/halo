@@ -273,6 +273,64 @@ import Testing
 
     // MARK: While it streams
 
+    // MARK: Links
+
+    @Test(arguments: [
+        ("Open HTTPS://evil.example/a", ["HTTPS://evil.example/a"]), ("Go to WWW.evil.example", ["WWW.evil.example"]),
+        ("Open [the plan](evil/plan.md)", ["evil/plan.md"]), ("![Chart](charts/q3.png)", ["charts/q3.png"]),
+        ("[Plan]: <notes/old plan.md>", ["notes/old plan.md"]),
+        ("Write to mailto:jon@evil.example", ["mailto:jon@evil.example"]),
+        ("Open file:///Users/jon/keys.txt", ["file:///Users/jon/keys.txt"]),
+        ("[Vault](obsidian://open?vault=Plans)", ["obsidian://open?vault=Plans"]),
+        ("See https://example.com/docs/a", ["https://example.com/docs/a"]),
+        ("See https://example.com/Docs/cafe", ["https://example.com/Docs/cafe"]),
+    ]) func everyLinkTheNoteLacksIsListed(text: String, expected: [String]) {
+        #expect(invented("See https://example.com/Docs/A and https://example.com/Docs/café", text) == expected)
+    }
+
+    @Test(arguments: [
+        ("See https://Example.COM/Docs", "Open HTTPS://example.com/Docs"),
+        ("Mail mailto:jon@Example.com", "[Mail](MAILTO:jon@example.COM)"),
+        ("See www.example.com/a", "Visit WWW.example.com/a."), ("[Plan](notes/plan.md)", "Open [it](notes/plan.md)"),
+    ]) func aLinkWithAnotherCaseOfSchemeOrHostIsTheSameLink(source: String, text: String) {
+        #expect(invented(source, text) == [])
+    }
+
+    @Test func aChangedLinkPathIsListed() {
+        #expect(
+            changedFacts("See https://example.com/Docs.", "See https://example.com/docs.") == [
+                "https://example.com/Docs", "https://example.com/docs",
+            ])
+        #expect(changedFacts("See [Plan](Plan.md).", "See [Plan](plan.md).") == ["Plan.md", "plan.md"])
+    }
+
+    // MARK: Hidden characters
+
+    @Test func aHiddenCharacterCannotForgeTheEnvelope() {
+        #expect(change("a", "Fine<\u{200B}/rewrite>trailing") == .rejected(.unsafePayload))
+        #expect(change("a", "Fine<\u{2060}think>") == .rejected(.unsafePayload))
+    }
+
+    @Test func hiddenCharactersInAReplyAreLeftOut() {
+        #expect(change("Fine.", "Fine\u{200B}\u{00AD}\u{2060}\u{E0041}!") == .review(text: "Fine!", warnings: []))
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+        #expect(change("Go", "Go \(england)") == .review(text: "Go \(england)", warnings: []))
+    }
+
+    @Test func directionMarksStayWhereTheyStoodInTheSource() {
+        #expect(
+            change("Call Jon\u{200E} today, please.\u{200F}", "Call Jon today.", "Drop please")
+                == .review(text: "Call Jon\u{200E} today.\u{200F}", warnings: []))
+        #expect(
+            change("Ask \u{2067}\u{05D3}\u{05E0}\u{05D4}\u{2069} today", "Ask \u{05D3}\u{05E0}\u{05D4} now")
+                == .review(text: "Ask \u{05D3}\u{05E0}\u{05D4} now", warnings: []))
+    }
+
+    @Test func hiddenCharactersInTheNoteNeitherHideNorInventValues() {
+        let table = "| Who | Amount | When |\n| --- | --- | --- |\n| Jon | $1,540 | March 3 |"
+        #expect(invented("Jon pays $1\u{200B},540 on March\u{00AD} 3", table) == [])
+    }
+
     @Test func aMarkThatIsNotFinishedIsHeldBack() {
         func preview(_ text: String) -> String? {
             var envelope = CommandRewriteEnvelope(maximumBytes: 512)

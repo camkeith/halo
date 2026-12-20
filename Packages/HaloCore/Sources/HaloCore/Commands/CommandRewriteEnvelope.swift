@@ -15,7 +15,7 @@ public struct CommandRewriteEnvelope {
 
     /// Partial payload only. This is never an actionable result.
     public var preview: String? {
-        let text = String(decoding: payload, as: UTF8.self)
+        let text = HiddenText.visible(String(decoding: payload, as: UTF8.self))
         let visible = closed ? text : CommandGuard.visibleRewritePrefix(text)
         return visible.isEmpty ? nil : visible
     }
@@ -48,7 +48,8 @@ public struct CommandRewriteEnvelope {
             }
             if failure != nil { return }
         }
-        let text = String(decoding: payload, as: UTF8.self)
+        // A hidden character between `<` and a name must not hide a mark.
+        let text = HiddenText.visible(String(decoding: payload, as: UTF8.self))
         if CommandGuard.containsProtocolMarker(closed ? text : CommandGuard.visibleRewritePrefix(text)) {
             fail(.unsafePayload)
         }
