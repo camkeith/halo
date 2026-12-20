@@ -228,8 +228,8 @@ import Testing
     }
 
     /// Japanese and Chinese decode with Apple; with separation, Apple gives word times (and Japanese joins them without
-    /// spaces). When it gives none, times only part of its text or its timed finish fails, the block is one span with
-    /// all of Apple's text and no speaker.
+    /// spaces). Untimed full stops join the word before them. When it gives no times, leaves a letter untimed or its
+    /// timed finish fails, the block is one span with all of Apple's text and no speaker.
     @Test(arguments: TimedAppleBackend.Mode.allCases) func appleDecodesWithWordTimesWhenSeparating(
         mode: TimedAppleBackend.Mode
     ) async throws {
@@ -243,11 +243,11 @@ import Testing
         await MeetingRepassTests.feed(session, [Float](repeating: 0.25, count: 2 * Self.second))
         let transcript = try MeetingRepassTests.transcript(await session.finish())
         switch mode {
-        case .timed:
+        case .timed, .partial:
             #expect(transcript.segments.map(\.text) == ["こんにちは。", "はい。"])
             #expect(transcript.segments.map(\.speaker) == [0, 1])
             #expect(transcript.speakers?.count == 2)
-        case .partial:
+        case .letters:
             // Apple's own text, every character of it, rather than only the timed runs.
             #expect(transcript.segments.map(\.text) == ["こんにちは。はい。"])
             #expect(transcript.segments.map(\.speaker) == [nil])
@@ -259,20 +259,35 @@ import Testing
         }
     }
 
-    @Test func coverageIgnoresWhitespaceButNotText() {
-        #expect(MeetingRepass.covers(["Hi", "there."], "Hi there."))
-        #expect(MeetingRepass.covers(["こんにちは", "。"], "こんにちは。\n"))
-        #expect(!MeetingRepass.covers(["こんにちは"], "こんにちは。"))
-        #expect(!MeetingRepass.covers(["there", "Hi"], "Hi there"))
-        #expect(MeetingRepass.covers([], " "))
+    /// Untimed punctuation joins the timed word beside it; an untimed letter, digit or reordering is no join.
+    @Test func untimedPunctuationJoinsItsNeighbour() {
+        func words(_ texts: String...) -> [TimedWord] {
+            texts.enumerated().map {
+                TimedWord(text: $1, startMilliseconds: $0 * 100, endMilliseconds: $0 * 100 + 50)
+            }
+        }
+        func join(_ words: [TimedWord], _ text: String) -> [String]? {
+            MeetingRepass.joiningUntimed(words, text)?.map(\.text)
+        }
+        #expect(join(words("こんにちは", "はい"), "こんにちは。はい。") == ["こんにちは。", "はい。"])
+        #expect(join(words("こんにちは", "。"), "こんにちは。\n") == ["こんにちは", "。"])
+        #expect(join(words("こんにちは"), "「こんにちは」") == ["「こんにちは」"])
+        #expect(join(words("Hi", "Jon"), "Hi, Jon!") == ["Hi,", "Jon!"])
+        #expect(join(words("Hi", "there."), "Hi there.") == ["Hi", "there."])
+        #expect(join(words("こんにちは"), "こんにちは。はい。") == nil)
+        #expect(join(words("Hi"), "Hi 2") == nil)
+        #expect(join(words("there", "Hi"), "Hi there") == nil)
+        #expect(join([], " ") == [])
+        #expect(join([], "。") == nil)
+        #expect(MeetingRepass.joiningUntimed(words("Hi"), "Hi.")?.first?.startMilliseconds == 0)
     }
 }
 
 /// An Apple backend whose timed sessions return two Japanese sentences with every character timed, leave the full
-/// stops untimed, fail to finish, or that has no timed session.
+/// stops untimed, leave a word untimed, fail to finish, or that has no timed session.
 final class TimedAppleBackend: SpeechRecognizerBackend {
     enum Mode: CaseIterable, Sendable {
-        case timed, partial, finishFails, none
+        case timed, partial, letters, finishFails, none
     }
 
     let mode: Mode
@@ -314,7 +329,11 @@ final class TimedAppleBackend: SpeechRecognizerBackend {
                 TranscriptWord(text: "はい", startMilliseconds: 1_100, endMilliseconds: 1_500),
                 TranscriptWord(text: "。", startMilliseconds: 1_500, endMilliseconds: 1_600),
             ]
-            return ("こんにちは。はい。", mode == .partial ? words.filter { $0.text != "。" } : words)
+            switch mode {
+            case .partial: return ("こんにちは。はい。", words.filter { $0.text != "。" })
+            case .letters: return ("こんにちは。はい。", words.filter { $0.text != "はい" })
+            default: return ("こんにちは。はい。", words)
+            }
         }
     }
 }

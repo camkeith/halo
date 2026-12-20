@@ -66,7 +66,8 @@ actor MeetingRepass: MeetingSessionHandling {
     /// span, which gets no speaker), kept while `separation` is set (segments are cut at the end).
     private var words: [(word: TimedWord, gated: Bool, timed: Bool)] = []
     /// The segments the pass would write without separation, cut block by block as that path cuts them: written when
-    /// separation cannot run, so the transcript is the one it would have been.
+    /// separation cannot run. For Parakeet that is the transcript the pass would have written; an Apple block keeps
+    /// the text of its timed session, which the unseparated path does not open.
     private var plainSegments: [LiveTranscriptSegment] = []
     /// The decoded audio as 16-bit samples, kept for separation until the track passes the limit.
     private var kept: [Int16] = []
@@ -334,19 +335,20 @@ actor MeetingRepass: MeetingSessionHandling {
                     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     return text.isEmpty ? [] : [TimedWord(text: text, startMilliseconds: 0, endMilliseconds: end)]
                 }
-                // Telling speakers apart needs word times. When Apple gives none, times only part of its text (an
-                // untimed `。`, say), or its timed finish fails, the block is one span without a speaker, as before.
+                // Telling speakers apart needs word times. Punctuation Apple left untimed (a `。`, say) joins the timed
+                // word beside it. When Apple gives no times, leaves a letter or digit untimed, or its timed finish
+                // fails, the block is one span without a speaker, as before.
                 if timed, let session = try? await backend.makeTimedSession(language: language) {
                     await session.append(block)
                     do {
                         let (text, words) = try await session.finishWithWords(isCancelled: { false })
-                        guard Self.covers(words.map(\.text), text) else { return (span(text), false) }
                         let timedWords = words.map {
                             TimedWord(
                                 text: $0.text, startMilliseconds: $0.startMilliseconds,
                                 endMilliseconds: $0.endMilliseconds)
                         }
-                        return (timedWords, true)
+                        guard let joined = Self.joiningUntimed(timedWords, text) else { return (span(text), false) }
+                        return (joined, true)
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -385,10 +387,48 @@ actor MeetingRepass: MeetingSessionHandling {
         blockStart += count
     }
 
-    /// True when the timed words hold every character of the text apart from whitespace, in order.
-    static func covers(_ words: [String], _ text: String) -> Bool {
-        let visible = { (text: String) in text.unicodeScalars.filter { !$0.properties.isWhitespace } }
-        return Array(visible(words.joined())) == Array(visible(text))
+    /// The timed words with every character of `text` they leave out joined to the word before it (or, before the
+    /// first word, to the first): nil when the words are not `text` in order, whitespace aside, or what they leave
+    /// out holds anything but punctuation and symbols. An empty text with no words is no words.
+    static func joiningUntimed(_ words: [TimedWord], _ text: String) -> [TimedWord]? {
+        let visible = text.unicodeScalars.filter { !$0.properties.isWhitespace }
+        var result = words
+        var cursor = visible.startIndex
+        var leading = ""
+        for index in result.indices {
+            let word = Array(result[index].text.unicodeScalars.filter { !$0.properties.isWhitespace })
+            var gap = String.UnicodeScalarView()
+            while !visible[cursor...].starts(with: word) {
+                guard cursor < visible.endIndex else { return nil }
+                gap.append(visible[cursor])
+                cursor = visible.index(after: cursor)
+            }
+            cursor = visible.index(cursor, offsetBy: word.count)
+            guard isUntimable(gap) else { return nil }
+            if index == result.startIndex {
+                leading = String(gap)
+            } else {
+                result[index - 1].text += String(gap)
+            }
+        }
+        let trailing = String.UnicodeScalarView(visible[cursor...])
+        guard isUntimable(trailing) else { return nil }
+        if result.isEmpty { return leading.isEmpty && trailing.isEmpty ? [] : nil }
+        result[0].text = leading + result[0].text
+        result[result.count - 1].text += String(trailing)
+        return result
+    }
+
+    /// Punctuation and symbols: what Apple may leave untimed without the speakers losing a word.
+    private static func isUntimable(_ scalars: String.UnicodeScalarView) -> Bool {
+        scalars.allSatisfy {
+            switch $0.properties.generalCategory {
+            case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation,
+                .finalPunctuation, .otherPunctuation, .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol:
+                true
+            default: false
+            }
+        }
     }
 
     private func isGated(_ millisecond: Int) -> Bool {
