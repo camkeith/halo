@@ -37,11 +37,32 @@ WHEN new.excerpt_removed = 1 BEGIN
   WHERE reply_id = new.reply_id AND arguments IS NOT NULL;
 END;
 
--- The note a card would change was deleted.
+-- The item a card would change was deleted: a note, meeting, dictation, folder or tag. A memory goes through Forget,
+-- which erases the replies and cards that say it.
 CREATE TRIGGER ask_step_note_deleted AFTER DELETE ON note BEGIN
   UPDATE ask_step SET arguments = NULL,
     state = CASE WHEN state IN ('proposed','running') THEN 'declined' ELSE state END
   WHERE item_kind = 'note' AND item_id = old.id AND arguments IS NOT NULL;
+END;
+CREATE TRIGGER ask_step_meeting_deleted AFTER DELETE ON meeting BEGIN
+  UPDATE ask_step SET arguments = NULL,
+    state = CASE WHEN state IN ('proposed','running') THEN 'declined' ELSE state END
+  WHERE item_kind = 'meeting' AND item_id = old.id AND arguments IS NOT NULL;
+END;
+CREATE TRIGGER ask_step_dictation_deleted AFTER DELETE ON dictation BEGIN
+  UPDATE ask_step SET arguments = NULL,
+    state = CASE WHEN state IN ('proposed','running') THEN 'declined' ELSE state END
+  WHERE item_kind = 'dictation' AND item_id = old.id AND arguments IS NOT NULL;
+END;
+CREATE TRIGGER ask_step_folder_deleted AFTER DELETE ON folder BEGIN
+  UPDATE ask_step SET arguments = NULL,
+    state = CASE WHEN state IN ('proposed','running') THEN 'declined' ELSE state END
+  WHERE item_kind = 'folder' AND item_id = old.id AND arguments IS NOT NULL;
+END;
+CREATE TRIGGER ask_step_tag_deleted AFTER DELETE ON tag BEGIN
+  UPDATE ask_step SET arguments = NULL,
+    state = CASE WHEN state IN ('proposed','running') THEN 'declined' ELSE state END
+  WHERE item_kind = 'tag' AND item_id = old.id AND arguments IS NOT NULL;
 END;
 
 -- v25's two triggers, created again. A reply with a `running` step is changing what it read, so neither ends it.
