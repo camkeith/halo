@@ -185,6 +185,19 @@ With a selection, a block component from a caret surface SHALL go after the last
 - **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
 - **THEN** the paragraph still reads "Plans for Q3", a blank line and the table follow it, and the caret is in the table
 
+### Requirement: Block components from a caret inside a line
+A block component from a caret surface SHALL go after the line that holds a bare caret, wherever in that line the caret sits, and SHALL keep that line's text together; only on an empty line, or a line holding nothing but a list, task, quote or heading marker, SHALL it take that line. From the "/" menu the `/query` SHALL be removed and the same rule SHALL apply from the query's start.
+
+#### Scenario: Table from the middle of a line
+- **GIVEN** the caret is between "Plans" and " for Q3" in the paragraph "Plans for Q3"
+- **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
+- **THEN** the paragraph still reads "Plans for Q3", a blank line and the table follow it, and the caret is in the table
+
+#### Scenario: Slash command with text after it
+- **GIVEN** the note's last line reads `Plans /divider for Q3` with the caret after `/divider`
+- **WHEN** the owner presses Return
+- **THEN** the line reads `Plans  for Q3`, followed by a blank line, `---`, a blank line and an empty line with the caret, and one Undo restores the line as typed
+
 ### Requirement: Blocks inserted between list items
 A list item inserted between items of its list SHALL get no blank line. Any other block inserted after a list item SHALL get a blank line on each side, so it never becomes the item's continuation, and the list SHALL resume after it.
 
@@ -254,12 +267,17 @@ A block component SHALL never be placed inside front matter, a code block or a t
 - **THEN** in both, Table, Divider, Image or PDF…, Template… and every other block component are disabled or not listed, Today's Date is available, a disabled item's tooltip reads "Move out of the table to add this. The + beside the table adds it after the table." and its accessibility help "Move out of the table to add this.", and the table is unchanged apart from the typed `/`
 
 ### Requirement: Disabled insert items say why
-An insert item that is off because of where the caret is SHALL say why in its tooltip, and that the block "+" adds it after that block; its accessibility help SHALL say only why it is off.
+An insert item that is off because of where the caret is SHALL say why in its tooltip and, when the block "+" lists that item, that the "+" adds it after that block; its accessibility help SHALL say only why it is off.
 
 #### Scenario: Help in front matter
 - **GIVEN** the caret is in a note's front matter in Source
 - **WHEN** the owner points at the disabled Insert › Table item, then VoiceOver reads it
 - **THEN** the tooltip reads "Move out of the properties to add this. The + beside the properties adds it after the properties." and the accessibility help reads "Move out of the properties to add this."
+
+#### Scenario: Help on Template…
+- **GIVEN** the caret is in a body row of a table in Source
+- **WHEN** the owner points at the disabled Insert › Template… item
+- **THEN** its tooltip reads only "Move out of the table to add this.", because the "+" has no Template… item
 
 ### Requirement: Only plain text in front matter and code
 In front matter and a code block, the insert surfaces SHALL also offer no item that writes link syntax (Link…, Note Link…, Date…, and the plus picker's Related, Recent and Results rows), only Today's Date and Current Time, and the "/" menu SHALL stay closed there, as it is today.
@@ -270,12 +288,17 @@ In front matter and a code block, the insert surfaces SHALL also offer no item t
 - **THEN** Table, Divider, Link…, Note Link… and Date… are disabled with help that names the code block, Current Time is available, and the code block is unchanged
 
 ### Requirement: Inline items in a table row
-In a table's lines the inline items and the plus picker's note rows SHALL stay available, and every `|` they write there SHALL be stored as `\|`, so the row keeps its cell count and a note link with display text reads as one link.
+In a table's lines the inline items and the plus picker's note rows SHALL stay available, and every `|` they write there SHALL be stored as `\|`, so the row keeps its cell count and a note link with display text reads as one link wherever the note is read: drawn, followed and opened in the link editor.
 
 #### Scenario: Note link in a table row
 - **GIVEN** the caret is in a body row of a table in Source, in its second column
 - **WHEN** the owner inserts a note link to "Roadmap" with the text "the plan" from Insert › Note Link…
 - **THEN** the cell holds `[[Roadmap\|the plan]]`, the row keeps its cell count, and the note reads one link to "Roadmap" showing "the plan"
+
+#### Scenario: Follow and edit a note link in a table row
+- **GIVEN** a body row of a table in Source holds `[[Roadmap\|the plan]]` and the caret is in that link
+- **WHEN** the owner presses ⌘↩, goes Back, then presses ⌘K, changes Text to "our plan" and presses Done
+- **THEN** ⌘↩ opened the note "Roadmap", the link editor showed Target "Roadmap" and Text "the plan", and the row holds `[[Roadmap\|our plan]]` with its cell count kept
 
 ### Requirement: Image or PDF as one Undo
 The embed, its added lines and the removal of a `/query` SHALL be one Undo named "Insert Image or PDF". The embed SHALL keep its third-party run and the added lines SHALL be first-party. Cancelling the file panel SHALL change nothing and register no Undo. A `/query` SHALL be removed only when the embed goes in its place.
@@ -587,7 +610,7 @@ In Live Preview, a line that is wholly a unit (a divider, a code head, a collaps
 - **THEN** the caret passed over the divider line without stopping on it, the last line reads `xNext`, and the `---` line is unchanged
 
 ### Requirement: A unit being typed
-In Live Preview, when typing, a paste, a dictation or a completion at the caret makes the caret's own line part of a unit, that unit SHALL be drawn as its Markdown text, with the caret where the edit left it and its characters as caret positions, until the selection leaves the unit's lines, and SHALL then draw as a unit. Nothing SHALL be written for it.
+In Live Preview, when an edit at the caret makes the caret's line part of a whole-line unit or a table, that unit SHALL draw as its Markdown text, its characters caret positions, until the selection leaves its lines or an Undo or Redo is made. This rule SHALL write nothing; the separator and front matter rules still apply. A checkbox or callout head finished by typing SHALL draw at once.
 
 #### Scenario: Typing a divider
 - **GIVEN** Live Preview shows `Plans`, a blank line and an empty last line with the caret
@@ -598,6 +621,11 @@ In Live Preview, when typing, a paste, a dictation or a completion at the caret 
 - **GIVEN** Live Preview shows an empty line with the caret
 - **WHEN** the owner types `***both***`
 - **THEN** the text reads `***both***` and "both" draws bold and italic
+
+#### Scenario: Typing a task
+- **GIVEN** Live Preview shows an empty line with the caret
+- **WHEN** the owner types `- [ ] Buy milk`
+- **THEN** the box draws as soon as the space after `]` is typed, with the caret after it, and the line reads as a task "Buy milk"
 
 ### Requirement: A note with no caret position
 In Live Preview, whenever a note has no caret position left, after it opens or after an edit, an Undo, a Redo or a Halo write, its first unit SHALL be selected.
