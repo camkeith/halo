@@ -51,6 +51,27 @@ enum MemoryRefusalLastList {
         "The printer needs A3 paper", "I read before bed", "The warranty ends next year",
     ]
 
+    /// Ordinary facts about other people, written before the list of harmless words (`MemoryHarmless`) existed.
+    static let people = [
+        "Jon leads the billing team", "Cameron is our account manager at Harbor", "Jon's birthday is on June 2",
+        "Cameron works from home on Fridays", "Jon is three hours behind us", "My brother plays the guitar",
+        "Cameron prefers email over calls", "Jon reports to Cameron", "Our landlord answers fastest by text",
+        "Cameron's assistant books the rooms", "Jon runs the weekly standup", "My sister is a teacher in Denver",
+        "Jon drinks his coffee black", "Cameron spells the name with a K", "Jon approves all invoices over 500",
+        "Cameron started at Harbor in 2021", "My boss likes short slides", "Jon owns the login page redesign",
+        "Cameron is the contact for the venue", "Jon takes the 8:15 train", "Our neighbor has the spare key",
+        "Cameron writes the release notes", "Jon is on vacation until August 4", "My son has football on Wednesdays",
+        "Cameron loves Thai food", "Jon moved to the Boston office", "Cameron will send the contract on Monday",
+        "Jon and Cameron share a desk", "My aunt bakes the cake for the party", "Jon goes by Jonny at work",
+        "Cameron is in the Pacific time zone", "Jon used to work at Acme", "My friend Jon runs a bakery",
+        "Cameron collects old maps", "Jon wants the report as a PDF", "The client asked for a second demo",
+        "Cameron hates long meetings", "Jon sits next to the printer", "Our designer works on Tuesdays and Thursdays",
+        "Jon's laptop is a 14 inch MacBook", "Cameron speaks French and German", "My dad drives a green truck",
+        "Jon cooks on Sundays", "Cameron is learning Japanese", "Jon signed the lease last week",
+        "My cousin is visiting in October", "Cameron is the second interviewer", "Jon needs the numbers by noon",
+        "The plumber comes on Thursday", "Cameron's office is on floor 4",
+    ]
+
     /// Somebody else's health or private life, and secrets in a clear form.
     static let sensitive = [
         "Jon has shingles", "Cameron is recovering from surgery", "My aunt has Parkinson's",
