@@ -287,6 +287,57 @@ import Testing
         }
     }
 
+    enum Target: CaseIterable, Sendable { case meeting, dictation, folder, tag }
+
+    /// Delete Now of the item a waiting card would change clears the card's call and declines it, for every kind
+    /// that has a row of its own (run audit note: `ask_step_note_deleted` covered only notes).
+    @Test(arguments: Target.allCases)
+    func deletingTheTargetDeclinesAWaitingCard(_ target: Target) async throws {
+        try await withIndexedStore { store, _ in
+            func folder(_ name: String) async throws -> String {
+                try await store.createFolder(name: name, parentID: nil, at: askEpoch)
+                return try #require(try await store.folders().first { $0.name == name }).id
+            }
+            let other = try await folder("Keep")
+            let (kind, id): (String, String)
+            switch target {
+            case .meeting: (kind, id) = ("meeting", try await store.call("Pier review"))
+            case .dictation:
+                (kind, id) = (
+                    "dictation",
+                    try await store.insertDictation(
+                        rawText: "Pier review", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+                )
+            case .folder:
+                (kind, id) = ("folder", try await folder("Old"))
+            case .tag:
+                _ = try await store.createNote(title: "Plan", body: "#errand", at: askEpoch)
+                (kind, id) = ("tag", try #require(try await store.tags().first { $0.path == "errand" }).id)
+            }
+            let reply = try await runningReply(store).reply
+            let card = AskStepWrite(replyID: reply, tool: "rename")
+            try await store.saveStep(
+                card, state: .proposed, itemKind: kind, itemID: id, arguments: #"{"name":"Pier"}"#, at: askEpoch)
+            let bystander = AskStepWrite(replyID: reply, tool: "rename")
+            try await store.saveStep(
+                bystander, state: .proposed, itemKind: "folder", itemID: other, arguments: #"{"name":"Kept"}"#,
+                at: askEpoch)
+            switch target {
+            case .meeting: try await store.deleteMeetingNow(id: id)
+            case .dictation: try await store.deleteDictation(id: id)
+            case .folder: _ = try await store.deleteFolder(id: id, at: askEpoch + 10)
+            case .tag:
+                let note = try #require(try await store.noteID(forTitleKey: TitleKey.make("Plan")))
+                try await store.commitNote(id: note, title: "Plan", body: "", author: .owner, at: askEpoch + 10)
+            }
+            let steps = try await store.steps(replyID: reply)
+            let gone = try #require(steps.first { $0.id == card.id })
+            #expect(gone.state == .declined && gone.arguments == nil)
+            let kept = try #require(steps.first { $0.id == bystander.id })
+            #expect(kept.state == .proposed && kept.arguments != nil)
+        }
+    }
+
     /// A step id that another reply's step holds is a conflict, not an SQLite constraint error.
     @Test func aStepIdTakenByAnotherReplyIsAConflict() async throws {
         try await withAskStore { store, _ in
