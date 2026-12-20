@@ -52,6 +52,14 @@ import Testing
         #expect(state.languages.isEmpty == false)
     }
 
+    /// The switch and the line under it (add-voice-commands D13).
+    @Test func voiceCommandsReachTheState() {
+        #expect(Self.state(Self.inputs()).commands && !Self.state(Self.inputs()).commandsNeedModel)
+        var off = Self.inputs { $0.commands = false }
+        off.commandsNeedModel = true
+        #expect(!Self.state(off).commands && Self.state(off).commandsNeedModel)
+    }
+
     @Test func modelsAndAboutListTheBoostingModel() {
         let choice = DownloadChoice(
             progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.boost.\(UUID())")!),
