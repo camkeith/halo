@@ -21,7 +21,7 @@ import Testing
 
     /// One text field of another app, as AX reports it. Counts every call.
     final class FieldAX: AccessibilityClient {
-        struct State {
+        struct State: Sendable {
             var focus: FocusRead
             var value: String
             var selection: Range<Int>
@@ -61,7 +61,7 @@ import Testing
             }
         }
 
-        func edit(_ change: (inout State) -> Void) { state.withLock(change) }
+        func edit(_ change: (inout State) -> Void) { state.withLock { change(&$0) } }
 
         func focusedTarget(pid: pid_t) async -> FocusRead {
             state.withLock {
@@ -321,8 +321,9 @@ import Testing
             let rig = try Rig([Self.reply()])
             defer { rig.close() }
             await rig.give("make this friendlier")
-            let before = rig.ax.value
             move(rig)
+            // What the field holds after the move: Accept must leave it so.
+            let before = rig.ax.value
             await rig.accept()
             #expect(rig.inserts.isEmpty && rig.ax.value == before, "\(name)")
             #expect(rig.controller.isPresented && rig.controller.refusal == .selectionChanged, "\(name)")
