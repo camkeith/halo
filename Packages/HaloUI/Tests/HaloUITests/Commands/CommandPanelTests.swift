@@ -76,6 +76,14 @@ import Testing
         #expect(
             CommandPanelState.lines(declined.warnings).first
                 == "This looks like the model declined. Check it before you insert.")
+        #expect(declined.help(.copy) == "Copy (Return)" && declined.help(.accept) == "Insert")
+        var change = state(.result(text), kind: .change, warnings: [.declined])
+        #expect(
+            CommandPanelState.lines(change.warnings, kind: change.kind)
+                == ["This looks like the model declined. Check it before you replace."])
+        #expect(change.help(.accept) == "Replace" && change.help(.copy) == "Copy (Return)")
+        change.warnings = []
+        #expect(change.help(.accept) == "Replace (Return)" && change.help(.copy) == "Copy (⌘C)")
         var stopped = state(.stopped(text))
         stopped.warnings = [.declined]
         #expect(stopped.buttons.prefix(2) == [.copy, .accept] && stopped.returnCopies)

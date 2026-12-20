@@ -143,6 +143,18 @@ public struct CommandPanelState: Equatable {
         }
     }
 
+    /// The tooltip: the title and the key that presses it. Only the button Return presses names Return.
+    public func help(_ button: Button) -> String {
+        let title = title(button)
+        return switch button {
+        case .accept: returnCopies ? title : "\(title) (Return)"
+        case .copy: returnCopies ? "\(title) (Return)" : "\(title) (⌘C)"
+        case .discard: "\(title) (Esc)"
+        case .stop: "\(title) (⌘.)"
+        case .retry, .openSettings: title
+        }
+    }
+
     /// Return accepts a finished result and nothing else.
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
 
@@ -170,7 +182,7 @@ public struct CommandPanelState: Equatable {
             if case .working(phase, _)? = previous?.content { return nil }
             return phase.text
         case .result:
-            return (["Command result ready"] + Self.lines(warnings)).joined(separator: ". ")
+            return (["Command result ready"] + Self.lines(warnings, kind: kind)).joined(separator: ". ")
         case .stopped:
             if case .stopped? = previous?.content { return nil }
             return "Stopped"
@@ -182,9 +194,12 @@ public struct CommandPanelState: Equatable {
 
     static let listed = 5
 
-    public static func lines(_ warnings: [CommandGuard.Warning]) -> [String] { warnings.map(line) }
+    /// One line per warning; `kind` names the button the declined line points at.
+    public static func lines(_ warnings: [CommandGuard.Warning], kind: CommandJob.Kind = .write) -> [String] {
+        warnings.map { line($0, kind: kind) }
+    }
 
-    private static func line(_ warning: CommandGuard.Warning) -> String {
+    private static func line(_ warning: CommandGuard.Warning, kind: CommandJob.Kind) -> String {
         switch warning {
         case .factsChanged(let values): "Check these changed facts: \(list(values))"
         case .notInSource(let values) where values.count == 1:
@@ -192,7 +207,8 @@ public struct CommandPanelState: Equatable {
         case .notInSource(let values):
             "Check \(list(values, and: true)): Halo added them, and they aren't in your note."
         case .repeatsSource: "This repeats your note. To change text, select it first."
-        case .declined: "This looks like the model declined. Check it before you insert."
+        case .declined:
+            "This looks like the model declined. Check it before you \(kind == .change ? "replace" : "insert")."
         case .languageChanged: "The language changed."
         case .longer: "This is much longer than your text."
         case .shorter: "This is much shorter than your text."

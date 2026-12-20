@@ -54,6 +54,15 @@
                 }
             ),
             (
+                "command-panel-declined",
+                {
+                    window(
+                        write(
+                            .result(.blocks([.text("I'm sorry, but I can't help with that.")])),
+                            warnings: [.declined]))
+                }
+            ),
+            (
                 "command-panel-text-changed",
                 {
                     var state = change(

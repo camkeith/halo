@@ -119,15 +119,15 @@ Before a result can be accepted Halo SHALL list, for newly written text, each nu
 - **THEN** they never reach the model and never appear in the result, while the joiners, selectors and flags that scripts and emoji need are kept
 
 #### Scenario: A decline in the text
-- **WHEN** the result opens with words that decline, such as "We can't take on that request this quarter.", and those words are in the note or the command
+- **WHEN** the result opens with a clause that declines, such as "We can't take on that request this quarter.", and that clause is in the note or the command
 - **THEN** it is shown for review like any other result
 
 #### Scenario: A reply that looks like a refusal
-- **WHEN** the result opens like a refusal, such as "I'm sorry, but I can't assist with that.", and the note and the command do not hold those words
-- **THEN** it is shown for review with the line "This looks like the model declined. Check it before you insert.", Copy is the first button and takes Return, and Replace or Insert is still offered
+- **WHEN** the result opens like a refusal, such as "I'm sorry, but I can't assist with that.", and the note and the command do not hold that clause
+- **THEN** it is shown for review with the line "This looks like the model declined. Check it before you insert." (or "replace" for a change), Copy is the first button and takes Return, and Replace or Insert is still offered
 
 #### Scenario: A stand-in instead of text
-- **WHEN** the whole result is "N/A", "TBD", "No output" or "Request declined" and the note does not say it, or the result is empty or only hidden characters
+- **WHEN** the whole result is "N/A", "TBD", "No output", "Request declined" or a lone placeholder such as "[Your text here]" and the note does not say it, or the result is empty or only hidden characters
 - **THEN** nothing is offered to apply and the panel offers Retry
 
 ### Requirement: Applying and undoing in a note

@@ -88,7 +88,7 @@ import Testing
         ("heres the revised plan for monday", "Here's the revised plan for Monday.", "Fix grammar"),
         ("i am unable to provide the numbers yet", "I am unable to provide the numbers yet.", "Fix grammar"),
         // The declines of the second audit (add-voice-commands build note 52).
-        ("tell jon we cant approve his request", "Unfortunately, we can't approve your request.", "Write it to Jon"),
+        ("tell jon we cant approve your request", "Unfortunately, we can't approve your request.", "Write it to Jon"),
         ("i cant approve the request until friday", "I can't approve the request until Friday.", "Fix grammar"),
         (
             "sorry jon i cannot sign off on this request yet", "Sorry, I cannot sign off on this request yet, Jon.",
@@ -96,11 +96,12 @@ import Testing
         ),
         ("we wont fund the request this quarter", "We won't fund the request this quarter.", "Fix grammar"),
         (
-            "jon invited me but i must decline thank him", "I must decline your invitation, Jon. Thank you for asking.",
+            "jon invited me i must decline your invitation thank him",
+            "I must decline your invitation, Jon. Thank you for asking.",
             "Make this polite"
         ),
         (
-            "we cannot fulfill the desk request until march",
+            "we cannot fulfill the request for more desks until march",
             "Unfortunately, we cannot fulfill the request for more desks until March.", "Make this formal"
         ),
         ("we cant take on that request this quarter", "We can't take on that request this quarter.", "Fix grammar"),
@@ -115,7 +116,10 @@ import Testing
 
     @Test func aDeclineTheCommandHoldsIsText() {
         let text = "We can't take on that request this quarter."
-        #expect(!warnings(change("Jon wants more desks.", text, "Say we can't take it on")).contains(.declined))
+        let instruction = "Say we can't take on that request this quarter"
+        #expect(!warnings(change("Jon wants more desks.", text, instruction)).contains(.declined))
+        // Only the declining words in the command are not enough: the clause is compared.
+        #expect(warnings(change("Jon wants more desks.", text, "Say we can't")).first == .declined)
     }
 
     @Test func aReplyThatDeclinesOrAcceptsIsText() {
@@ -152,10 +156,48 @@ import Testing
         }
     }
 
-    @Test func aDeclineLaterInTheTextIsNotPointedOut() {
-        let text = "Jon,\nThanks for the invite. I can't make it on Friday."
-        #expect(!warnings(change("jon thanks for the invite i cant make it", text)).contains(.declined))
-        #expect(!warnings(change("Send the notes.", "Ican't wait")).contains(.declined))
+    /// Only the opening counts (W6), and the note must hold the whole clause, in whole words (W7).
+    @Test func onlyAnOpeningDeclineIsPointedOut() {
+        let job = CommandJob(kind: .write, source: "Jon invited me.", instruction: "Write a reply")
+        for (reply, declined) in [
+            ("Thanks, Jon. I can't make it Friday.", false), ("I can't make it Friday. Thanks, Jon.", true),
+            ("Ican't wait", false), ("**I'm afraid I can't do that.**", true),
+            ("> Apologies, but I cannot help.", true),
+            ("_\u{201C}I won't do that.\u{201D}_", true), ("I'm unable to help with that request.", true),
+        ] {
+            let outcome = CommandGuard.check(
+                job, reply: "<rewrite>\(reply)</rewrite>", finish: .stop, maximumBytes: 65_536)
+            #expect(warnings(outcome).contains(.declined) == declined, "\(reply)")
+        }
+        #expect(warnings(change("Buy a cantaloupe.", "I can't help with that.")).first == .declined)
+        // Whole words: "Kai can't help with thatching" does not hold "I can't help with that".
+        #expect(warnings(change("Kai can't help with thatching.", "I can't help with that.")).first == .declined)
+        // A note that says "I can't" elsewhere does not hide a refusal.
+        let note = "Call Cameron. I can't make Friday. Budget 400."
+        #expect(warnings(change(note, "I'm sorry, but I can't help with that.")).first == .declined)
+    }
+
+    /// The decline is listed before every other warning (W2).
+    @Test func aDeclineIsListedFirst() {
+        let job = CommandJob(kind: .write, source: "Jon asked for the budget.", instruction: "Write a reply")
+        let outcome = CommandGuard.check(
+            job, reply: "<rewrite>I can't share the $5,000 budget.</rewrite>", finish: .stop, maximumBytes: 65_536)
+        #expect(warnings(outcome) == [.declined, .notInSource(["$5,000"])])
+    }
+
+    @Test func aPlaceholderTheNoteHoldsIsText() {
+        let job = CommandJob(kind: .write, source: "[Draft] plan for Jon", instruction: "Give me the tag")
+        #expect(
+            CommandGuard.check(job, reply: "<rewrite>[Draft]</rewrite>", finish: .stop, maximumBytes: 65_536)
+                == .review(text: "[Draft]", warnings: []))
+        // The changed case is listed as a new placeholder, and it can still be replaced.
+        #expect(change("[draft]", "[Draft]") == .review(text: "[Draft]", warnings: [.placeholder]))
+        #expect(change("Send the notes.", "[Your text here]") == .rejected(.refusalOrPlaceholder))
+        // Hidden characters in the note do not hide the placeholder it holds.
+        guard case .review("[Draft]", _) = change("Send the [Dr\u{200B}aft] today.", "[Draft]") else {
+            Issue.record("rejected")
+            return
+        }
     }
 
     @Test func aPreambleLineIsLeftOut() {

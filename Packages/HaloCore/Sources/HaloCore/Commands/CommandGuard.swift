@@ -58,7 +58,7 @@ public enum CommandGuard {
                 return .unchanged
             }
         }
-        guard !isPlaceholderOnly(trimmed), !isStandIn(trimmed, job.source) else {
+        guard !isPlaceholderOnly(trimmed, job.source), !isStandIn(trimmed, job.source) else {
             return .rejected(.refusalOrPlaceholder)
         }
         return .review(text: text, warnings: warnings(job, text: text))
@@ -373,21 +373,31 @@ public enum CommandGuard {
     /// "[Your name]" or "{{date}}", but no task box, note link or Markdown link.
     private static let placeholder = regex(
         #"(?<!\[)\[(?![xX]\])[\p{L}][^\[\]\r\n]{0,80}\](?![\](\[])|\{\{[^{}\r\n]{1,80}\}\}"#)
-    /// The opening of a decline: an apology, then the words that decline, in group 1. "Sorry, I can't do that on Friday"
-    /// is text a person may want as much as a model's refusal, so a match only warns.
+    /// The opening of a decline, after any Markdown or quote marks and an apology: the words that decline start group
+    /// 1. "Sorry, I can't do that on Friday" is text a person may want as much as a model's refusal, so a match only
+    /// warns.
     private static let decline = regex(
-        #"\A\s*(?:(?:i['’]m sorry|i am sorry|sorry|unfortunately|i apologi[sz]e)[,.!]?\s*(?:but\s*)?)?((?:i|we)(?:['’]m|['’]re|\s+am|\s+are)?\s+(?:cannot|can['’]t|can\s+not|won['’]t|will\s+not|must\s+(?:decline|refuse)|unable\s+to|not\s+able\s+to)\b|as\s+an\s+ai\b)"#,
+        #"\A[\s*_>"“”'‘]*(?:(?:i['’]m sorry|i am sorry|sorry|unfortunately|i apologi[sz]e|apologies|i['’]m afraid|i am afraid)[,.!]?\s*(?:but\s*)?)?((?:i|we)(?:['’]m|['’]re|\s+am|\s+are)?\s+(?:cannot|can['’]t|can\s+not|won['’]t|will\s+not|must\s+(?:decline|refuse)|unable\s+to|not\s+able\s+to)\b|as\s+an\s+ai\b)"#,
         [.caseInsensitive])
     /// A whole reply that stands in for text, rejected unless the source says it too.
     private static let standIn = regex(#"^(?:n/a|tbd|no output|request declined)[.!]?$"#, [.caseInsensitive])
 
-    /// The text opens with a decline whose words are in neither the note nor the command.
+    /// The text opens with a decline whose clause, from its declining words to the next punctuation mark, is in
+    /// neither the note nor the command: "I can't make Friday" in the note leaves "I can't help with that" pointed out.
+    /// A change of a selection that itself opens with the same declining words is the person's own sentence reworded.
     private static func declines(_ text: String, _ job: CommandJob) -> Bool {
+        guard let words = declining(text) else { return false }
+        if job.kind == .change, declining(job.source)?.words == words.words { return false }
+        return !letters(job.source).contains(words.clause) && !letters(job.instruction).contains(words.clause)
+    }
+
+    /// The declining words that open `text` ("i cant") and their clause up to the next punctuation mark, as `letters`.
+    private static func declining(_ text: String) -> (words: String, clause: String)? {
         guard let match = decline.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
             let range = Range(match.range(at: 1), in: text)
-        else { return false }
-        let words = letters(String(text[range]))
-        return !letters(job.source).contains(words) && !letters(job.instruction).contains(words)
+        else { return nil }
+        let clause = text[range.lowerBound...].prefix { !".!?;:,\n\r".contains($0) }
+        return (letters(String(text[range])), letters(String(clause)))
     }
 
     /// Lower-case letters and digits, one space between words, so "I can't" and "i cant" are the same.
@@ -403,7 +413,7 @@ public enum CommandGuard {
         [.caseInsensitive])
 
     private static func isStandIn(_ text: String, _ source: String) -> Bool {
-        !matches(standIn, in: text).isEmpty && !letters(source).contains(letters(text))
+        !matches(standIn, in: text).isEmpty && !letters(InvisibleText.visible(source)).contains(letters(text))
     }
 
     /// The text without a preamble line. Kept in a change of text that opens with a line ending in ":", which the
@@ -447,10 +457,12 @@ public enum CommandGuard {
         }
     }
 
-    private static func isPlaceholderOnly(_ text: String) -> Bool {
+    /// Only placeholders, such as "[Your text here]", that the note does not hold (D8).
+    private static func isPlaceholderOnly(_ text: String, _ source: String) -> Bool {
         let remaining = placeholder.stringByReplacingMatches(
             in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         return remaining.allSatisfy { $0.isWhitespace || $0.isPunctuation } && !matches(placeholder, in: text).isEmpty
+            && !letters(InvisibleText.visible(source)).contains(letters(text))
     }
 
     /// The person asked for another language, by the word or by the language's English or own name.

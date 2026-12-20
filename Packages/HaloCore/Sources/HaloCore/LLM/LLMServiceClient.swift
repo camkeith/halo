@@ -132,8 +132,9 @@ public actor LLMServiceClient {
         }
     }
 
-    /// One way, over a live connection only: with no connection nothing is running to cancel. The service ignores an
-    /// id it has not received, so a generation still waiting for its connection to answer is cancelled here.
+    /// One way, over a live connection only: with no connection nothing is running to cancel. A generation still
+    /// waiting for its connection to answer is cancelled here; the service keeps a cancel for an id that reaches it
+    /// first for 30 s (`ModelManager.earlyCancelLifetime`).
     public func cancel(requestID: UUID) {
         if waitingGenerations[requestID] != nil {
             waitingGenerations[requestID] = true
