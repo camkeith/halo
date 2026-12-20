@@ -695,7 +695,7 @@ public enum MemoryRefusal: Equatable, Sendable {
             #"\b(?:as|is|was|are) (?:the|my|our) "# + openingWord
                 + #" (?:for|to|of|on) (?:(?:the|my|our|your) )?(?:[\w-]+ ){0,2}"# + locked + #"\b"#,
             #"\b(?:as|is|was|are) (?:the|my|our) "# + locked + " " + openingWord + #"\b"#,
-            #"\b(?:the|my|our) code ?words?"# + codeValue,
+            #"\b(?:the|my|our) (?:code ?words?|pass codes?)"# + codeValue,
         ].joined(separator: "|"))
     /// Events of private life, told with ordinary words or where a name could stand. Most others are no ordinary words.
     private static let privateLife = Pattern(

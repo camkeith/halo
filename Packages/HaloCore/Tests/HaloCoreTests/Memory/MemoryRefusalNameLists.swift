@@ -212,7 +212,9 @@ enum MemoryRefusalNameLists {
         "Our code word is blue teapot", "My codeword: marble", "The code word for the alarm is lemon",
         "The locker code is three small boats", "The code on the keypad is summer rain",
         "The entry code is now silver spoon", "The padlock code is cotton", "The code to the back door is apple tree",
-        "The network pass is garden path",
+        "The network pass is garden path", "The passcode is orange window", "My PIN is lemon tree",
+        "The pin for the tablet is green apple", "Paper boat is the passcode", "Our pass code is slow river",
+        "The tablet PIN is now silver spoon", "The alarm code is lemon tree", "Cotton is the PIN for the safe",
     ]
     static let codes = [
         "The gate code is on the fridge", "The door code is new", "The alarm code is needed at night",
@@ -221,6 +223,7 @@ enum MemoryRefusalNameLists {
         "The code in the file is short", "The code is clean", "The sample code is easy to follow",
         "The bus pass is cheap", "The pass is valid until June", "The lock on the door is broken",
         "The code word is in the letter", "The dress code is casual", "The door is open until six",
-        "The garage code is not needed on Sundays",
+        "The garage code is not needed on Sundays", "The pass is valid until May", "The code is in review",
+        "The bus pass is in my bag", "The code is ready", "Pins are in the top drawer",
     ]
 }
