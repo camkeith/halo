@@ -47,3 +47,4 @@ Read the result with the sets in mind: 18 of the 35 held-out questions with an a
 finds none of those by design. On the other 17, word search finds 14 and words with meaning find 17.
 
 The frozen files' SHA-256 values are in the change's `design.md`. Write a new set rather than editing these.
+Score the held-out set once per rule change and never tune on it.

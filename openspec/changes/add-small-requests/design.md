@@ -8,7 +8,7 @@ A recording matches an event by the calendar series key saved with it, and by th
 
 Open Meeting opens the newest recording. From ten minutes before the start until the end, an event with a call link keeps Join as the main button and Return, and Open Meeting is a plain button beside it: someone who dropped out of a call Halo is recording wants back in. With both, the four buttons are wider than the popover, so Join and Close stand on a second row. After the end Join is gone and Open Meeting is the main button. Earlier recordings and notes are rows above the buttons. The popover reads them again each minute, so a recording that starts while it is open appears. Without a recording or a linked note, nothing is drawn.
 
-The reads go through one optional closure on the calendar model, so the calendar still works without a library.
+The reads go through one optional closure on the calendar model (`CalendarModel.readEventLinks`, over `LocalStore.calendarLinks(seriesKey:occurrence:)`), so the calendar still works without a library.
 
 ## D2. Learned spellings follow their dictations
 
@@ -38,11 +38,15 @@ A note's link carries the note's label, read when it is inserted: from outside H
 
 A `halo://` link opens inside Halo without a question. One that names no note or meeting says that Halo can't open it; asking to open it outside would end in silence, because no other app takes the scheme. Imported notes keep their rule that links do not act.
 
+In the code: `NoteInsertSource` (`App/Notes/`) feeds `InsertPicker` (`HaloUI`), `LocalStore.noteLinkTarget` picks the form of a note's link, and `LinkPolicy` opens `halo://` links.
+
 ## D4. One note as a file
 
 Notes live in the encrypted library, so there is no file to show. The More menu offers Export and Show in Finder…. The panel says the copy is not encrypted before anything is written, and Finder then selects what was written.
 
 The note is written as its exact Markdown, one `.md` file. A note with images or PDFs becomes one new folder that holds the `.md` and its files, because the sandboxed edition may write only where the panel points. A save panel would offer to replace a folder, which Halo never does, so that note asks only for a place, and a name already there gets the next number. Finder selects the new folder and not the Markdown file inside it: the folder is the copy, and moving only the file would lose the images. A plain note uses the save panel, whose Replace is carried out. The Edit, File and context menus use the same action. The menu also carries Save Version…, Open As Of… and Move to Trash, which were only in other menus.
+
+In the code: `NoteExport` (`App/Notes/`).
 
 ## D5. The floating bar's pill and its hover
 
