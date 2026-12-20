@@ -47,6 +47,9 @@ import Testing
         #expect(PauseReason.meeting.words == "Paused during your meeting")
         #expect(PauseReason.callOnSpeakers.words == "Paused during a call on speakers")
         #expect(PauseReason.locked.words == "Paused while your Mac is locked")
+        #expect(PauseReason.displayAsleep.words == "Paused while your display is asleep")
+        #expect(PauseReason.asleep.words == "Paused while your Mac is asleep")
+        #expect(PauseReason.sessionInactive.words == "Paused while your login session isn't active")
         #expect(PauseReason.lidClosed.words == "Paused while the lid is closed")
         #expect(PauseReason.secureInput.words == "Paused while an app has secure typing on, as password fields do")
         #expect(
@@ -133,5 +136,23 @@ import Testing
         #expect(AlwaysOnState.recording.code == "recording")
         #expect(AlwaysOnState.paused([.locked]).code == "paused")
         #expect(AlwaysOnState.paused([.diskLow, .owner, .locked]).reasonCodes == ["owner", "locked", "diskLow"])
+    }
+
+    /// D4: the store edition does not offer Always-on, since it has no lock signal it may use; a stored intent
+    /// restores to Off there.
+    @Test func theStoreEditionDoesNotOfferIt() {
+        #expect(AlwaysOnState.isOffered(isAppStore: false))
+        #expect(!AlwaysOnState.isOffered(isAppStore: true))
+        #expect(
+            AlwaysOnState.restored(isOn: true, ownerPaused: false, ranCleanly: true, automatic: [], offered: false)
+                == .off)
+        #expect(
+            AlwaysOnState.restored(isOn: true, ownerPaused: false, ranCleanly: true, automatic: [], offered: true)
+                == .recording)
+        #if HALO_APP_STORE
+            #expect(!AlwaysOnState.isOffered())
+        #else
+            #expect(AlwaysOnState.isOffered())
+        #endif
     }
 }

@@ -47,7 +47,7 @@ public enum PauseReason: String, CaseIterable, Sendable, Comparable {
         case .locked: "Paused while your Mac is locked"
         case .displayAsleep: "Paused while your display is asleep"
         case .asleep: "Paused while your Mac is asleep"
-        case .sessionInactive: "Paused while another user is using this Mac"
+        case .sessionInactive: "Paused while your login session isn't active"
         case .lidClosed: "Paused while the lid is closed"
         case .secureInput: "Paused while an app has secure typing on, as password fields do"
         case .bluetoothMicrophone: "Paused: a Bluetooth microphone would lower your sound quality"
@@ -91,13 +91,20 @@ public enum AlwaysOnState: Hashable, Sendable {
         reasons.isEmpty ? .recording : .paused(reasons)
     }
 
-    /// The state at launch (D4). Off stays Off. On after a clean exit comes back with the owner's pause, if any;
-    /// on after an exit that was not clean comes back paused with `restartNeedsResume`, whatever it was doing, so
-    /// only a click on Resume starts recording again. `automatic` is the live automatic reasons.
+    /// Whether this edition offers Always-on (D4). The store edition does not for now: its sandbox gives it no lock
+    /// signal it may use, so a locked Mac with its display on would keep recording, against the locked pause and the
+    /// consent text's "awake and unlocked".
+    public static func isOffered(isAppStore: Bool = HaloEdition.isAppStore) -> Bool { !isAppStore }
+
+    /// The state at launch (D4). Off stays Off, and so does an edition that does not offer it. On after a clean exit
+    /// comes back with the owner's pause, if any; on after an exit that was not clean comes back paused with
+    /// `restartNeedsResume`, whatever it was doing, so only a click on Resume starts recording again. `automatic` is
+    /// the live automatic reasons.
     public static func restored(
-        isOn: Bool, ownerPaused: Bool, ranCleanly: Bool, automatic: Set<PauseReason>
+        isOn: Bool, ownerPaused: Bool, ranCleanly: Bool, automatic: Set<PauseReason>,
+        offered: Bool = isOffered()
     ) -> AlwaysOnState {
-        guard isOn else { return .off }
+        guard isOn, offered else { return .off }
         var reasons = automatic.filter { !$0.isOwnerReason }
         if ownerPaused { reasons.insert(.owner) }
         if !ranCleanly { reasons.insert(.restartNeedsResume) }
