@@ -52,7 +52,7 @@ public enum MeetingSpeakerNames {
 
     /// What a typed name becomes (add-meeting-speakers D9).
     public enum TypedName: Equatable, Sendable {
-        /// Empty or only spaces: the speaker goes back to "Speaker 2".
+        /// Empty or only White_Space: the speaker goes back to "Speaker 2".
         case none
         /// The name to store.
         case name(String)
@@ -65,43 +65,72 @@ public enum MeetingSpeakerNames {
 
     /// The one name rule for the Speakers sheet and the store. Only the owner names their speakers, so a name that
     /// merely looks like a label deceives nobody; the rule only keeps a name from being taken for one of the
-    /// transcript's labels, and keeps it one visible line. Characters that draw nothing go: format, control and other
-    /// default-ignorable characters; tag characters outside an emoji flag; a joiner or selector with nothing before
-    /// it (at the start, or after a space); and a joiner at the end. The Mongolian vowel separator and the free
+    /// transcript's labels, and keeps it one visible line. The name keeps every scalar as typed (no normalization),
+    /// except these, which go: format, control and other default-ignorable characters, apart from the direction marks
+    /// (LRM, RLM, ALM) and isolates that are closed (an isolate without its PDI goes, and so does a PDI without one);
+    /// tag characters outside an emoji tag flag (U+1F3F4, then one to seven tag letters or digits, then the cancel
+    /// tag); a joiner or selector with nothing before it (at the start, or after a space); and a joiner, the vowel
+    /// separator or a text or emoji selector after a letter at the end. The Mongolian vowel separator and the free
     /// variation selectors stay after a letter. The braille blank and the blank Hangul and Khitan fillers are spaces,
-    /// and spaces collapse to one. The name keeps the letters as typed (canonical composition only); it is a label
-    /// when, in compatibility form and without case, it is exactly "me", "others", "in the room" or "speaker"
-    /// followed by a number (with or without the space). Accents and other scripts are never folded, so "Mẹ" and "Με" stay names.
+    /// and spaces collapse to one. Unassigned and private-use characters stay and count as drawing (the Apple logo is
+    /// a name). Text of only White_Space is no name; text that draws nothing is refused. The name is a label when,
+    /// without the direction marks, isolates, joiners, selectors and tags, in compatibility form and without case, it
+    /// is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the space).
+    /// Accents and other scripts are never folded, so "Mẹ" and "Με" stay names.
     public static func typedName(_ text: String) -> TypedName {
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .none }
+        let typed = Array(text.unicodeScalars)
+        if typed.allSatisfy(\.properties.isWhitespace) { return .none }
+        let flagTags = flagTagIndexes(typed)
         var kept: [Unicode.Scalar] = []
-        for scalar in text.precomposedStringWithCanonicalMapping.unicodeScalars {
+        var openIsolates: [Int] = []
+        var closedIsolates: Set<Int> = []
+        for (index, scalar) in typed.enumerated() {
             let value = scalar.value
             if blanks.contains(value) || scalar.properties.isWhitespace {
                 kept.append(" ")
                 continue
             }
-            let base = kept.last.flatMap { $0 == " " ? nil : $0 }
+            let base = kept.last(where: { !isDirection($0.value) }).flatMap { $0 == " " ? nil : $0 }
             if isTag(value) {
-                if let base, base.value == 0x1F3F4 || isTag(base.value) { kept.append(scalar) }
+                if flagTags.contains(index) { kept.append(scalar) }
                 continue
             }
             if isModifier(value) {
                 if base != nil { kept.append(scalar) }
                 continue
             }
+            switch value {
+            case 0x200E, 0x200F, 0x061C:
+                kept.append(scalar)
+                continue
+            case 0x2066...0x2068:
+                openIsolates.append(kept.count)
+                kept.append(scalar)
+                continue
+            case 0x2069:
+                if let open = openIsolates.popLast() {
+                    closedIsolates.formUnion([open, kept.count])
+                    kept.append(scalar)
+                }
+                continue
+            default: break
+            }
             if scalar.properties.isDefaultIgnorableCodePoint { continue }
             switch scalar.properties.generalCategory {
-            case .format, .control, .unassigned, .surrogate: continue
+            case .format, .control, .surrogate: continue
             default: kept.append(scalar)
             }
         }
-        var words = String(String.UnicodeScalarView(kept)).split(separator: " ").joined(separator: " ").unicodeScalars
-            .map { $0 }
+        // An isolate left open would carry its direction into the rest of the line.
+        kept = kept.enumerated().filter { !isIsolate($0.element.value) || closedIsolates.contains($0.offset) }.map(
+            \.element)
+        var words = spaced(kept)
         while let last = words.last, endsNothing(last, after: words.dropLast().last) { words.removeLast() }
         let name = String(String.UnicodeScalarView(words))
         guard words.contains(where: drawsGlyph) else { return .invisible }
-        let plain = String(String.UnicodeScalarView(words.filter { !isModifier($0.value) && !isTag($0.value) }))
+        let plain = String(
+            String.UnicodeScalarView(
+                spaced(words.filter { !isModifier($0.value) && !isTag($0.value) && !isDirection($0.value) })))
         let folded = plain.precomposedStringWithCompatibilityMapping.folding(options: .caseInsensitive, locale: nil)
         if ["me", "others", "in the room"].contains(folded) { return .label(name) }
         if folded.hasPrefix("speaker") {
@@ -129,8 +158,38 @@ public enum MeetingSpeakerNames {
         }
     }
 
-    /// The tag characters that spell a subdivision flag after U+1F3F4.
+    /// The tag characters (U+E0020 to U+E007F).
     private static func isTag(_ value: UInt32) -> Bool { (0xE0020...0xE007F).contains(value) }
+
+    /// The indexes of the tags in a well-formed emoji tag flag: U+1F3F4, one to seven tag letters (lowercase) or
+    /// digits, then the cancel tag U+E007F.
+    private static func flagTagIndexes(_ scalars: [Unicode.Scalar]) -> Set<Int> {
+        var indexes: Set<Int> = []
+        for (start, scalar) in scalars.enumerated() where scalar.value == 0x1F3F4 {
+            var end = start + 1
+            while end < scalars.count, end - start <= 7,
+                (0xE0030...0xE0039).contains(scalars[end].value) || (0xE0061...0xE007A).contains(scalars[end].value)
+            {
+                end += 1
+            }
+            if end > start + 1, end < scalars.count, scalars[end].value == 0xE007F {
+                indexes.formUnion(start + 1...end)
+            }
+        }
+        return indexes
+    }
+
+    /// The direction marks (LRM, RLM, ALM) and the isolates (LRI, RLI, FSI, PDI): kept, but never part of a label.
+    private static func isDirection(_ value: UInt32) -> Bool {
+        value == 0x200E || value == 0x200F || value == 0x061C || isIsolate(value)
+    }
+
+    private static func isIsolate(_ value: UInt32) -> Bool { (0x2066...0x2069).contains(value) }
+
+    /// The words of `scalars` with one space between them, none at either end.
+    private static func spaced(_ scalars: [Unicode.Scalar]) -> [Unicode.Scalar] {
+        Array(String(String.UnicodeScalarView(scalars)).split(separator: " ").joined(separator: " ").unicodeScalars)
+    }
 
     /// A last character that changes nothing: a joiner or the vowel separator, or an emoji presentation selector after
     /// a letter that is not an emoji. Other selectors pick the form of the letter they follow and stay.
@@ -142,14 +201,16 @@ public enum MeetingSpeakerNames {
         }
     }
 
-    /// A letter, digit, punctuation or symbol, other than the object replacement character and the null notehead.
+    /// A letter, digit, punctuation or symbol, other than the object replacement character and the null notehead,
+    /// or a private-use or unassigned character (a Mac draws the Apple logo, and a newer system may draw a character
+    /// these tables do not know yet).
     private static func drawsGlyph(_ scalar: Unicode.Scalar) -> Bool {
         guard scalar.value != 0xFFFC, scalar.value != 0x1D159 else { return false }
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .decimalNumber,
             .letterNumber, .otherNumber, .connectorPunctuation, .dashPunctuation, .openPunctuation,
             .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation, .mathSymbol,
-            .currencySymbol, .modifierSymbol, .otherSymbol:
+            .currencySymbol, .modifierSymbol, .otherSymbol, .privateUse, .unassigned:
             return true
         default:
             return false

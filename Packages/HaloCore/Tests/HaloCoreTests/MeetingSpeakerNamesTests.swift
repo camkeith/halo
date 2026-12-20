@@ -127,6 +127,9 @@ import Testing
     /// The one rule for stored names (sheet and store, D9): a name is refused only when it is exactly one of the
     /// transcript's labels, in compatibility form and without case. Accents and other scripts are never folded, since
     /// only the owner names their speakers and a lookalike deceives nobody.
+    /// Swift's `==` treats canonically equivalent strings as equal, so stored names compare by scalars.
+    private func scalars(_ text: String?) -> [UInt32]? { text.map { $0.unicodeScalars.map(\.value) } }
+
     @Test func onlyTheTranscriptsOwnLabelsAreRefused() {
         for text in [
             "Me", "ME", "me", "\u{1D40C}\u{1D41E}", "\u{FF2D}\u{FF45}", "\u{24C2}e", "Others", "OTHERS", "In the room",
@@ -146,7 +149,8 @@ import Testing
             "\u{03BC}\u{03B5}", "\u{2764}\u{FE0F} Ana", "Ana \u{2764}\u{FE0F}", "\u{1820}\u{180B}\u{1821}",
             "\u{FF2A}on", "\u{3131}\u{314F}",
         ] {
-            #expect(MeetingSpeakerNames.storedName(name) == name, "\(name.unicodeScalars.map(\.value))")
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
         }
         // Nothing that draws, and nothing at all.
         for text in [
@@ -156,14 +160,78 @@ import Testing
         }
         #expect(MeetingSpeakerNames.typedName(" \n ") == MeetingSpeakerNames.TypedName.none)
         #expect(MeetingSpeakerNames.typedName("") == MeetingSpeakerNames.TypedName.none)
+        #expect(MeetingSpeakerNames.typedName("\u{3000}\u{00A0}\u{2029}") == MeetingSpeakerNames.TypedName.none)
+        // A zero-width space is not White_Space: alone it draws nothing, so the sheet says why and keeps the name.
+        #expect(MeetingSpeakerNames.typedName("\u{200B}") == .invisible)
+        #expect(MeetingSpeakerNames.typedName(" \u{200B}\u{FEFF} ") == .invisible)
         // What draws as a blank is a space, what draws nothing is gone, and the letters are kept as typed.
         #expect(MeetingSpeakerNames.storedName("Jon\u{3164}Rivera\u{2800}") == "Jon Rivera")
         #expect(MeetingSpeakerNames.storedName("Jo\u{034F}n\u{115F}") == "Jon")
         #expect(MeetingSpeakerNames.storedName("Ana\u{FE0F}") == "Ana")
         #expect(MeetingSpeakerNames.storedName("Jon\u{200D}") == "Jon")
         #expect(MeetingSpeakerNames.storedName("Jon\u{E0041}\u{E0042}") == "Jon")
-        #expect(MeetingSpeakerNames.storedName("Jose\u{0301}") == "Jos\u{00E9}")
+        #expect(scalars(MeetingSpeakerNames.storedName("Jose\u{0301}")) == scalars("Jose\u{0301}"))
+        #expect(scalars(MeetingSpeakerNames.storedName("Jos\u{00E9}")) == scalars("Jos\u{00E9}"))
         #expect(MeetingSpeakerNames.typedName(" Me\u{3000}") == .label("Me"))
+    }
+
+    /// Round 4: what the rule keeps and what it removes, scalar by scalar.
+    @Test func directionMarksAndClosedIsolatesStay() {
+        for name in [
+            "\u{200F}\u{05D3}\u{05D5}\u{05D3} 2", "Jon \u{200E}(\u{05D3}\u{05D5}\u{05D3})",
+            "\u{061C}\u{0639}\u{0644}\u{064A} 3",
+            "\u{2068}\u{05D3}\u{05D5}\u{05D3}\u{2069} Jon", "\u{2067}\u{05D3}\u{2066}A\u{2069}\u{2069}",
+        ] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+        // An isolate without its PDI, a PDI without an isolate, and embeddings and overrides go.
+        #expect(scalars(MeetingSpeakerNames.storedName("\u{2067}Jon")) == scalars("Jon"))
+        #expect(scalars(MeetingSpeakerNames.storedName("Jon\u{2069}")) == scalars("Jon"))
+        #expect(scalars(MeetingSpeakerNames.storedName("\u{2068}A\u{2068}B\u{2069}")) == scalars("A\u{2068}B\u{2069}"))
+        #expect(scalars(MeetingSpeakerNames.storedName("\u{202E}Jon\u{202C}")) == scalars("Jon"))
+        // They never hide a label, and alone they draw nothing.
+        for text in [
+            "\u{200F}Me", "M\u{200E}e", "\u{2068}Others\u{2069}", "Speaker \u{200F} 2", "\u{061C} In the room",
+        ] {
+            guard case .label = MeetingSpeakerNames.typedName(text) else {
+                Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
+                continue
+            }
+        }
+        #expect(MeetingSpeakerNames.typedName("\u{200E}\u{2066}\u{2069}") == .invisible)
+    }
+
+    @Test func onlyAWellFormedTagFlagKeepsItsTags() {
+        let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"
+        let seven = "\u{1F3F4}\u{E0061}\u{E0062}\u{E0063}\u{E0064}\u{E0065}\u{E0066}\u{E0031}\u{E007F}"
+        #expect(scalars(MeetingSpeakerNames.storedName("\(scotland) Ewan")) == scalars("\(scotland) Ewan"))
+        #expect(scalars(MeetingSpeakerNames.storedName(seven)) == scalars(seven))
+        // Eight tags, no cancel tag, a capital tag letter, a tag space, or tags with no flag: only the flag stays.
+        for tags in [
+            "\u{E0061}\u{E0062}\u{E0063}\u{E0064}\u{E0065}\u{E0066}\u{E0067}\u{E0068}\u{E007F}",
+            "\u{E0067}\u{E0062}", "\u{E0047}\u{E0042}\u{E007F}", "\u{E0067}\u{E0020}\u{E0062}\u{E007F}", "\u{E007F}",
+        ] {
+            #expect(scalars(MeetingSpeakerNames.storedName("\u{1F3F4}\(tags)")) == scalars("\u{1F3F4}"))
+        }
+        #expect(scalars(MeetingSpeakerNames.storedName("Jon\u{E0067}\u{E0062}\u{E007F}")) == scalars("Jon"))
+        #expect(scalars(MeetingSpeakerNames.storedName("\(scotland)\u{E0068}\u{E0069}")) == scalars(scotland))
+    }
+
+    @Test func privateUseAndUnassignedDraw() {
+        for name in ["\u{F8FF}", "\u{F8FF} Jon", "\u{0378}", "Jon\u{1FAFF}", "\u{EFFFD}"] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+        // Unassigned default-ignorable code points stay out: they are reserved to draw nothing.
+        #expect(MeetingSpeakerNames.typedName("\u{FFF0}\u{2065}\u{E0FFF}") == .invisible)
+    }
+
+    /// The Khitan filler draws a blank (C2), like the braille blank and the Hangul fillers.
+    @Test func theKhitanFillerIsASpace() {
+        #expect(scalars(MeetingSpeakerNames.storedName("Jon\u{16FE4}Rivera")) == scalars("Jon Rivera"))
+        #expect(MeetingSpeakerNames.typedName("Me\u{16FE4}") == .label("Me"))
+        #expect(MeetingSpeakerNames.typedName("\u{16FE4}") == .invisible)
     }
 
     @Test func hostileNamesPassThroughAsText() {

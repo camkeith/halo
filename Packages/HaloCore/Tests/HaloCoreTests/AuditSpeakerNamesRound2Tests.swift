@@ -27,13 +27,15 @@ import Testing
         ("\u{0405}peaker\u{00A0}\u{0662}", "\u{0405}peaker \u{0662}"),
     ])
     func lookalikesAreNames(_ text: String, _ stored: String) {
-        #expect(MeetingSpeakerNames.storedName(text) == stored, "\(text.unicodeScalars.map(\.value))")
+        #expect(
+            MeetingSpeakerNames.storedName(text)?.unicodeScalars.map(\.value) == stored.unicodeScalars.map(\.value),
+            "\(text.unicodeScalars.map(\.value))")
     }
 
     /// Ordinary names stay as typed.
     @Test(arguments: ["Me Lin", "Mei", "Omer", "Ōtsuka", "Speaker of the House", "李明", "José", "👩‍💻 Ana"])
     func ordinaryNamesStay(_ name: String) {
-        #expect(MeetingSpeakerNames.storedName(name) == name)
+        #expect(MeetingSpeakerNames.storedName(name)?.unicodeScalars.map(\.value) == name.unicodeScalars.map(\.value))
     }
 
     /// A renamed call label is not shown once the call has speakers, whether or not the line has a speaker id.

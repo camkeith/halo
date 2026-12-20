@@ -4,6 +4,9 @@ import Testing
 
 /// Audit round 3 (run): the new name rule. Kept from the audit.
 @Suite struct AuditSpeakerNamesRound3Tests {
+    /// Stored names compare by scalars: `==` would hide a canonical change (round 4).
+    private func scalars(_ text: String?) -> [UInt32]? { text.map { $0.unicodeScalars.map(\.value) } }
+
     /// Real names in Greek, Armenian, Cherokee, Cyrillic and scripts that need joiners stay exactly as typed.
     @Test(arguments: [
         // Greek
@@ -18,9 +21,13 @@ import Testing
         "علی‌رضا", "क्‍ष", "👩🏽‍💻 Ana", "🏴󠁧󠁢󠁳󠁣󠁴󠁿 Ewan", "1️⃣ Jon", "葛󠄀城",
         // Latin
         "Mé Lin", "Meé", "Otters", "Speakers 2", "Speaker Two", "Spe aker 2",
+        // CJK compatibility ideographs draw their own form (round 4): a Tsukamoto, a Shoko, and two more
+        "\u{FA10}\u{672C}", "\u{FA1A}\u{5B50}", "\u{FA19}\u{7530}", "\u{FA30}\u{5B50}",
+        // Decomposed accents stay decomposed
+        "Jose\u{0301}", "Nguye\u{0302}\u{0303}n",
     ])
     func realNamesStay(_ name: String) {
-        #expect(MeetingSpeakerNames.storedName(name) == name, "\(name.unicodeScalars.map(\.value))")
+        #expect(scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
     }
 
     /// Reserved words hidden with blanks, ignorables, modifiers next to spaces, or lookalikes.
@@ -47,18 +54,18 @@ import Testing
     /// The Mongolian vowel separator shapes the letter after it; dropping it changes how the name is drawn.
     @Test func mongolianVowelSeparatorStays() {
         let name = "\u{182A}\u{1820}\u{1837}\u{180E}\u{1820}"
-        #expect(MeetingSpeakerNames.storedName(name) == name)
+        #expect(scalars(MeetingSpeakerNames.storedName(name)) == scalars(name))
     }
 
     /// Since round 3 (D9) lookalike letters and accents are names; they never fold.
     @Test(arguments: ["ᴏᴛʜᴇʀs", "ΟΤΗΕRS", "Οthers", "Μe", "Ꮇe", "ᎷᎬ", "Mẹ", "Mệ", "Mễ"])
     func lookalikesAndAccentsAreNames(_ name: String) {
-        #expect(MeetingSpeakerNames.storedName(name) == name)
+        #expect(scalars(MeetingSpeakerNames.storedName(name)) == scalars(name))
     }
 
     /// A name that only contains a reserved word is a name.
     @Test func foldedButNotReserved() {
-        #expect(MeetingSpeakerNames.storedName("ᎷᎬ Rivera") == "ᎷᎬ Rivera")
-        #expect(MeetingSpeakerNames.storedName("με") == "με")
+        #expect(scalars(MeetingSpeakerNames.storedName("ᎷᎬ Rivera")) == scalars("ᎷᎬ Rivera"))
+        #expect(scalars(MeetingSpeakerNames.storedName("με")) == scalars("με"))
     }
 }
