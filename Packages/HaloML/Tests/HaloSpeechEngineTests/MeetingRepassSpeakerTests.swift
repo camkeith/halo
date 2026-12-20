@@ -67,7 +67,10 @@ import Testing
         #expect(transcript.segments.map(\.text) == ["Hi there.", "I agree with that.", "Yes."])
         #expect(transcript.segments.map(\.speaker) == [0, 0, 1])
         // Renumbered by first segment (FluidAudio's 1 is first), speech time from the turns; 2 owns no word.
-        #expect(transcript.speakers == [SeparatedSpeaker(speechMilliseconds: 2_500), SeparatedSpeaker(speechMilliseconds: 700)])
+        #expect(
+            transcript.speakers == [
+                SeparatedSpeaker(speechMilliseconds: 2_500), SeparatedSpeaker(speechMilliseconds: 700),
+            ])
         #expect(fake.calls.withLock { $0.sampleCounts } == [Self.audio.count])
         #expect(await session.keptSampleCount == 0)
     }
@@ -152,7 +155,9 @@ import Testing
     /// spaces); when it cannot, the block stays one span without a speaker.
     @Test(arguments: [true, false]) func appleDecodesWithWordTimesWhenSeparating(timed: Bool) async throws {
         let apple = TimedAppleBackend(timed: timed)
-        let fake = FakeSeparation { _ in [SpeakerTurn(speaker: 0, start: 0, end: 900), SpeakerTurn(speaker: 1, start: 1_000, end: 2_000)] }
+        let fake = FakeSeparation { _ in
+            [SpeakerTurn(speaker: 0, start: 0, end: 900), SpeakerTurn(speaker: 1, start: 1_000, end: 2_000)]
+        }
         let session = MeetingRepass(
             decoder: .apple(apple), scheduler: AneScheduler(), engine: .appleSpeech, language: .ja, echo: nil,
             voice: nil, gatedRanges: [], echoNotRemoved: false, separation: Self.separation(fake))

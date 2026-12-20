@@ -492,7 +492,8 @@ extension LocalStore {
     /// id to typed name, nil or blank to clear it. Returns the set for Undo, or nil when no name changed. Refused
     /// (`invalidJournal`) for a speaker of another meeting or a meeting in Trash.
     @discardableResult
-    public func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String? {
+    public func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String?
+    {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in
@@ -1241,7 +1242,8 @@ extension LocalStore {
             autoStopReason: row["auto_stop_reason"], trashedAt: date("trashed_at"), language: row["language"],
             durationMs: row["duration_ms"], finalEngine: row["final_engine"], finalMs: row["final_ms"],
             finalStoppedMs: row["final_stopped_ms"], speakerOthers: row["speaker_others"],
-            redactionGeneration: row["redaction_generation"], comparesVoices: (row["compares_voices"] as Bool?) ?? false,
+            redactionGeneration: row["redaction_generation"],
+            comparesVoices: (row["compares_voices"] as Bool?) ?? false,
             recordings: recordings,
             spans: spans)
     }

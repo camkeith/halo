@@ -437,7 +437,8 @@ public struct MeetingViewState: Equatable, Sendable {
             items: items(input, others: others), isLive: isLive, notes: notes(input, canRedo: canRedo),
             progress: input.phase == .writing ? writing : nil, hallmark: hallmark(input),
             renameEnabled: !input.inPerson, renameShown: !input.speakers.contains { $0.track == .others },
-            speakersShown: input.phase == .done, speakers: .make(input), othersLabel: others, redoTitle: redo(in: input.redoLanguage),
+            speakersShown: input.phase == .done, speakers: .make(input), othersLabel: others,
+            redoTitle: redo(in: input.redoLanguage),
             redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)
     }
 

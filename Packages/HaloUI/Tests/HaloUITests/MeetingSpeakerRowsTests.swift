@@ -64,9 +64,10 @@ import Testing
     @Test func inPersonTheRoomIsSplitAndMeIsNamedOnlyWhenNotInPerson() {
         let speakers = [Speaker(id: "a", track: .me, ordinal: 1), Speaker(id: "b", track: .me, ordinal: 2)]
         let lines = [line("1", .me, 0, "a"), line("2", .me, 1, "b"), line("3", .me, 2, nil)]
-        #expect(rows(state(lines, speakers: speakers, inPerson: true)).map(\.speakerName) == [
-            "Speaker 1", "Speaker 2", "In the room",
-        ])
+        #expect(
+            rows(state(lines, speakers: speakers, inPerson: true)).map(\.speakerName) == [
+                "Speaker 1", "Speaker 2", "In the room",
+            ])
         // Marked not in person after it was separated: Me again, one turn.
         let call = rows(state(lines, speakers: speakers))
         #expect(call.map(\.speakerName) == ["Me", "Me", "Me"])

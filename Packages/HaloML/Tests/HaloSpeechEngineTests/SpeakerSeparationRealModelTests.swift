@@ -52,7 +52,9 @@ struct SpeakerSeparationRealModelTests {
             if id == "data" {
                 let end = min(data.count, offset + 8 + size)
                 return data[(offset + 8)..<end].withUnsafeBytes { raw in
-                    (0..<(raw.count / 2)).map { Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) }
+                    (0..<(raw.count / 2)).map {
+                        Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))
+                    }
                 }
             }
             offset += 8 + size + size % 2
@@ -63,7 +65,8 @@ struct SpeakerSeparationRealModelTests {
     static func reference(_ rttm: String) -> [(String, Int, Int)] {
         rttm.split(separator: "\n").compactMap { line in
             let fields = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard fields.count >= 8, fields[0] == "SPEAKER", let start = Double(fields[3]), let length = Double(fields[4])
+            guard fields.count >= 8, fields[0] == "SPEAKER", let start = Double(fields[3]),
+                let length = Double(fields[4])
             else { return nil }
             return (String(fields[7]), Int(start * 1_000), Int((start + length) * 1_000))
         }
@@ -141,7 +144,9 @@ struct SpeakerSeparationRealModelTests {
             let clusterSeconds = (clock.now - clusterBegan) / .seconds(1)
             let seconds = (clock.now - began) / .seconds(1)
             let turns = SpeakerSeparator.turns(
-                from: result.segments.map { (speaker: $0.speakerId, start: $0.startTimeSeconds, end: $0.endTimeSeconds) })
+                from: result.segments.map {
+                    (speaker: $0.speakerId, start: $0.startTimeSeconds, end: $0.endTimeSeconds)
+                })
             let speakers = SpeakerAlignment.speakers(for: words, turns: turns)
             let error = Self.wordError(words: words, speakers: speakers, reference: meeting.reference)
             let found = Set(turns.map(\.speaker)).count
@@ -193,7 +198,9 @@ struct SpeakerSeparationRealModelTests {
         let hypotheses = Array(Set(pairs.compactMap(\.hypothesis))).sorted()
         let truths = Array(Set(pairs.map(\.reference))).sorted()
         var counts: [Int: [String: Int]] = [:]
-        for pair in pairs { if let hypothesis = pair.hypothesis { counts[hypothesis, default: [:]][pair.reference, default: 0] += 1 } }
+        for pair in pairs {
+            if let hypothesis = pair.hypothesis { counts[hypothesis, default: [:]][pair.reference, default: 0] += 1 }
+        }
         // Small sets: try every assignment of hypotheses to distinct references.
         func best(_ index: Int, _ used: Set<String>) -> Int {
             guard index < hypotheses.count else { return 0 }

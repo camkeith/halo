@@ -1084,7 +1084,8 @@ import Testing
         defer { rig.remove() }
         let id = try await startManual(rig)
         #expect(rig.notices.contains(.consentReminder(tellsSpeakersApart: false)))
-        #expect(MeetingNotice.consentReminder(tellsSpeakersApart: false).message == "Let everyone know you're recording.")
+        #expect(
+            MeetingNotice.consentReminder(tellsSpeakersApart: false).message == "Let everyone know you're recording.")
         #expect(MeetingNotice.consentReminder(tellsSpeakersApart: false).actions == [.copyMessage])
         #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
         #expect(rig.pasteboard.string(forType: .string) == "I'm recording this call on my Mac for my notes.")

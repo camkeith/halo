@@ -57,13 +57,20 @@ import Testing
             openSessions: { 1 }, now: { clock.now },
             sleep: { duration in
                 clock.advance(duration)
-                if steps.withLock({ $0 += 1; return $0 }) == 3 { gateBox.withLock { $0?.cancel() } }
+                if steps.withLock({
+                    $0 += 1
+                    return $0
+                }) == 3 {
+                    gateBox.withLock { $0?.cancel() }
+                }
             })
         gateBox.withLock { $0 = gate }
         let source = PausingSampleSource(samples: [1, 2, 3], gate: gate)
         var output = [Float](repeating: 0, count: 3)
         #expect(throws: CancellationError.self) {
-            try output.withUnsafeMutableBufferPointer { try source.copySamples(into: $0.baseAddress!, offset: 0, count: 3) }
+            try output.withUnsafeMutableBufferPointer {
+                try source.copySamples(into: $0.baseAddress!, offset: 0, count: 3)
+            }
         }
         #expect(steps.withLock { $0 } == 3)
         #expect(output == [0, 0, 0])
@@ -77,7 +84,9 @@ import Testing
         var output = [Float](repeating: 7, count: 3)
         try output.withUnsafeMutableBufferPointer { try source.copySamples(into: $0.baseAddress!, offset: 5, count: 3) }
         #expect(output == [7, 7, 7])
-        try output.withUnsafeMutableBufferPointer { try source.copySamples(into: $0.baseAddress!, offset: -1, count: 3) }
+        try output.withUnsafeMutableBufferPointer {
+            try source.copySamples(into: $0.baseAddress!, offset: -1, count: 3)
+        }
         #expect(output == [0.5, 0.5, 7])
         #expect(source.sampleCount == 2)
     }
