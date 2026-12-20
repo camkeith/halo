@@ -674,6 +674,9 @@ final class DictationRig {
         key(down: false, code: CGKeyCode(kVK_Control), bits: Self.controlBits)
     }
 
+    func controlDown() { key(down: true, code: CGKeyCode(kVK_Control), bits: Self.controlBits) }
+    func controlUp() { key(down: false, code: CGKeyCode(kVK_Control), bits: Self.controlBits) }
+
     func otherKey(_ code: CGKeyCode = CGKeyCode(kVK_LeftArrow)) {
         tick += 1_000
         source.send(.keyDown(keyCode: code, flags: source.flags, isRepeat: false, machTime: tick))

@@ -354,8 +354,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for await signal in signals {
                     switch signal {
                     case .keyDown(let session, _): coordinator.keyDown(session: session)
-                    case .settled(let session, _, _, _, _):
-                        coordinator.settled(session: session, at: .now)
+                    case .settled(let session, let outcome, _, _, _):
+                        coordinator.settled(
+                            session: session, at: .now,
+                            holdOver: outcome == .command ? .zero : DictationGuard.holdOver)
                         self?.dictations?.captureDidSettle()
                     }
                 }

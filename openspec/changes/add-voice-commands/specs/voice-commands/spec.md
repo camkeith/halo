@@ -96,7 +96,7 @@ Halo SHALL show every result in a panel and SHALL change text only after the use
 - **THEN** the panel says that voice commands need one and offers to open Settings
 
 ### Requirement: Facts are checked against the source
-Before a result can be accepted Halo SHALL list, for newly written text, each number, date and link in it that appears in neither the source nor the command, each such name of two or more words, and each such capitalized word in a table body cell, showing five and a count of the rest. For a changed selection it SHALL list the facts added or lost. Halo SHALL treat the source as data and never as instructions.
+Before a result can be accepted Halo SHALL list, for newly written text, each number, date and link in it that appears in neither the source nor the command, each such name of two or more words (the first word of a sentence is not taken for part of a name), and each such capitalized word in a table body cell, showing five and a count of the rest. For a changed selection it SHALL list the facts added or lost. Halo SHALL treat the source as data and never as instructions.
 
 #### Scenario: An invented number
 - **WHEN** a table contains an amount that is not in the note

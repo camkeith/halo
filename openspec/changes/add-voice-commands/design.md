@@ -176,3 +176,31 @@ The streaming, phase and cancel contract; `.rewrite` as a role for the main mode
 - Which apps report a selection well enough to replace and undo (2.8).
 - A single made-up name in running text is not flagged.
 - `make g0` is the lead's run (2.9), and it belongs before slice 1 ships too, because slice 1 changes the key path.
+
+## Build notes (slice 1)
+
+Where the code or a closer look changed the plan, and why.
+
+**Reading, checking and placing the reply (1.1 to 1.6)**
+
+1. `CommandPrompt.request(for:)` takes no language and does not throw. The instruction carries its own language, and every limit is in `CommandJob.refusal(for:contextTokens:)`.
+2. The write prompt already says to write from the instruction alone when the source is empty, because an empty note needs it now and not in slice 3. Rule 6 of the v5 text, about an empty selection, is gone: a change always has a source. "Keep the Markdown the source has" was added. The second example of a change is a reply to a selected message.
+3. `refusal` also limits the instruction to 600 estimated tokens, counts it against the context, and reserves 1,000 tokens for the prompt instead of 600, which is what both system texts need. It checks the context for a change too, and a Hangul character counts as one token like Han and kana.
+4. A changed selection gets its own leading and trailing whitespace back. Without it, replacing a selected line joins it to the next one. "Nothing changed" is decided after that. A write that returns the whole note gives the `repeatsSource` warning, not "nothing changed".
+5. Facts also cover email addresses, `www.` links, note links, and weekdays and months in every language Halo dictates with Latin, Greek or Cyrillic letters. "May" and "March" count only with a capital letter. Grouping commas, apostrophes and narrow spaces are ignored in numbers; a full stop is not, because "4.500" and "4500" can differ. A change also lists made-up capitalized words in table cells.
+6. Names are compared word by word. The first word of a sentence is not taken for part of a name, or "Ask Jon" would be listed. So a made-up first name at the start of a sentence, before a surname that is in the note, is not listed. The first word of a cell with several words may be an inflected form of a word in the note ("Order the tiles" from "orders").
+7. "Shorter", "summarize" and similar words in the command switch off the warning about a shorter text. The check for leftover codes does not reject `&lt;`, because the prompt's own escapes use it.
+8. A table starts only at a line that begins with a bar. Extra cells in a row are kept and shown. `CommandBlocks.shown` defines what Stop keeps: whole lines and whole rows.
+9. A block goes after the run of lines that holds the cursor, so a list or a table is never torn apart. Blank lines are never removed. A single line gets a space where it would touch a word, but not in Chinese or Japanese. CRLF is kept.
+10. A selection of nothing but spaces counts as no selection.
+
+**Gesture and session (1.7 to 1.11)**
+
+11. A command that settles within the second after a dictation does not cut that second short. `DictationGuard` keeps the latest end.
+12. `commandHeld` stays true until the hold ends. Letting Control go first therefore changes nothing, and Space still cancels.
+13. While VoiceOver runs, Right Option with Control is VoiceOver's own modifier, so it makes no command there. Fn and Right Command still do.
+14. `CommandUtterance` has no target. Nothing in slice 1 reads it, and slice 2 reads its own.
+15. The order is: keyDown, began, command, settled; a command without words gives settled, then ended. The plan said "began, keyDown", but a session that starts as a command is first a session.
+16. A command never becomes the last outcome, whatever its end. The dial and Paste Last read the last outcome to describe the last dictation, and a cancelled command would have marked that dictation as deleted. The notch knows a command by `lastCommandID`. A failed command shows the notice that a dictation shows for the same failure, through `NoticeCenter.commandFailed`, which leaves the last dictation's own notice actions alone.
+17. A command's log line has codes only. The line for a dictation has the length of its audio, which says something about the length of a command.
+18. If the hold becomes a command during the context read, the record for learning from the last dictation is put back, so the next dictation can still learn from it.
