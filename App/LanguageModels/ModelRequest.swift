@@ -8,6 +8,8 @@ nonisolated protocol ModelRequestService: Sendable {
     func generateStreaming(
         _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
     ) async throws -> LLMResult
+    /// Stops a generation in the service. Cancelling the caller's task does not reach the service by itself.
+    func cancel(requestID: UUID) async
 }
 
 extension LLMServiceClient: ModelRequestService {}
@@ -96,8 +98,17 @@ extension LLMServiceClient: ModelRequestService {}
                 streaming.cancel()
             }
             let result: LLMResult
+            let service = dependencies.service
+            let sent = request
+            try Task.checkCancellation()
             do {
-                result = try await dependencies.service.generateStreaming(request) { continuation.yield($0.kind) }
+                // The service writes on until it hears the cancel, holding the text and the GPU (add-voice-commands
+                // build note 46).
+                result = try await withTaskCancellationHandler {
+                    try await service.generateStreaming(sent) { continuation.yield($0.kind) }
+                } onCancel: {
+                    Task { await service.cancel(requestID: sent.id) }
+                }
             } catch let error as LLMServiceError where initiator == .background && Self.isMemory(error) {
                 // Waiting is no failure, so it never uses up the restarts.
                 isShortOfMemory = true

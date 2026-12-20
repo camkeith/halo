@@ -40,7 +40,7 @@ final class FakeSummaryService: ModelRequestService {
         case phases([LLMPhase], then: String)
         case cancelled
         case error(LLMServiceError)
-        /// Stays in this phase until the request is cancelled.
+        /// Stays in this phase until the service is told to cancel the request.
         case hang(LLMPhase)
     }
 
@@ -49,6 +49,7 @@ final class FakeSummaryService: ModelRequestService {
         var requests: [LLMRequest] = []
         var activations: [ActivateRequest] = []
         var outcomes: [SwitchOutcome] = []
+        var cancels: [UUID] = []
     }
     private let state: Mutex<State>
 
@@ -57,6 +58,13 @@ final class FakeSummaryService: ModelRequestService {
     }
 
     var requests: [LLMRequest] { state.withLock { $0.requests } }
+    /// The requests the summarizer told the service to stop.
+    var cancels: [UUID] { state.withLock { $0.cancels } }
+
+    func cancel(requestID: UUID) async {
+        state.withLock { $0.cancels.append(requestID) }
+        CancelBoard.shared.cancel(requestID)
+    }
     var activations: [ActivateRequest] { state.withLock { $0.activations } }
 
     func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome {
@@ -95,7 +103,7 @@ final class FakeSummaryService: ModelRequestService {
         case .error(let error): throw error
         case .hang(let phase):
             send(phase)
-            try? await Task.sleep(for: .seconds(600))
+            await CancelBoard.shared.wait(for: generation.id)
         }
         return done
     }

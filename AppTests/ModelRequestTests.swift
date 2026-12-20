@@ -106,6 +106,18 @@ import Testing
         #expect(service.activations.isEmpty && service.requests.isEmpty)
     }
 
+    /// A summary or a command that is cancelled tells the service, which would otherwise write to its token limit.
+    @Test(arguments: [LoadInitiator.owner, .background])
+    func cancellingWhileItWritesTellsTheService(_ initiator: LoadInitiator) async throws {
+        let world = World()
+        let service = FakeModelService([FakeModelService.hang(.phase(.writing))])
+        let running = Task { try await world.send(world.request(service, initiator: initiator)) }
+        while world.phases.count < 2 { await Task.yield() }
+        running.cancel()
+        await #expect(throws: CancellationError.self) { try await running.value }
+        #expect(service.cancels == service.requests.map(\.id) && service.cancels.count == 1)
+    }
+
     @Test func aLostRequestIsSentAgain() async throws {
         let world = World()
         let once = FakeModelService([FakeModelService.lost, FakeModelService.reply("Again")])

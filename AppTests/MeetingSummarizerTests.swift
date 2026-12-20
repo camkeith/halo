@@ -284,6 +284,8 @@ import Testing
         await rig.summarizer.settle()
         #expect(rig.summarizer.activities.isEmpty && rig.summarizer.failures.isEmpty)
         #expect(try await rig.temporary.store.meetingSummary(meetingID: id) == nil)
+        // The service hears it and stops writing (add-voice-commands build note 46).
+        #expect(rig.service.cancels.count == 1 && rig.service.cancels == rig.service.requests.map(\.id))
     }
 
     @Test func aLostServiceIsAskedAgainAndThenReported() async throws {

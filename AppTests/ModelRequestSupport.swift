@@ -4,7 +4,8 @@ import Synchronization
 
 @testable import Halo
 
-/// The language model service as a test scripts it: each request runs the next step, which may send events first.
+/// The language model service as a test scripts it: each request runs the next step, which may send events first. Like
+/// the real client, a step never sees the caller's task cancelled: only `cancel(requestID:)` reaches it.
 final class FakeModelService: ModelRequestService {
     typealias Send = @Sendable (LLMStreamEvent.Kind) -> Void
     typealias Step = @Sendable (LLMRequest, Send) async throws -> LLMResult
@@ -14,6 +15,7 @@ final class FakeModelService: ModelRequestService {
         var outcomes: [SwitchOutcome]
         var requests: [LLMRequest] = []
         var activations: [ActivateRequest] = []
+        var cancels: [UUID] = []
     }
     private let state: Mutex<State>
 
@@ -22,6 +24,13 @@ final class FakeModelService: ModelRequestService {
     }
 
     var requests: [LLMRequest] { state.withLock { $0.requests } }
+    /// The requests the caller told the service to stop, in order.
+    var cancels: [UUID] { state.withLock { $0.cancels } }
+
+    func cancel(requestID: UUID) async {
+        state.withLock { $0.cancels.append(requestID) }
+        CancelBoard.shared.cancel(requestID)
+    }
     var activations: [ActivateRequest] { state.withLock { $0.activations } }
 
     func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome {
@@ -39,9 +48,9 @@ final class FakeModelService: ModelRequestService {
             return state.steps.isEmpty ? nil : state.steps.removeFirst()
         }
         guard let step else { return .cancelled() }
-        return try await step(generation) {
-            onEvent(LLMStreamEvent(requestID: generation.id, sequence: 0, kind: $0))
-        }
+        return try await Task.detached {
+            try await step(generation) { onEvent(LLMStreamEvent(requestID: generation.id, sequence: 0, kind: $0)) }
+        }.value
     }
 
     /// Streams `parts` and ends with all of them.
@@ -54,16 +63,15 @@ final class FakeModelService: ModelRequestService {
         }
     }
 
-    /// Sends `events`, then stays until the request is cancelled.
+    /// Sends `events`, then stays until the service is told to cancel this request.
     static func hang(_ events: LLMStreamEvent.Kind...) -> Step {
-        { _, send in
+        { request, send in
             events.forEach(send)
-            try? await Task.sleep(for: .seconds(600))
+            await CancelBoard.shared.wait(for: request.id)
             return .cancelled()
         }
     }
 
-    /// Sends `events`, then answers only when `gate` opens: a service that never hears the cancel.
     static func deaf(_ gate: Gate, _ events: LLMStreamEvent.Kind...) -> Step {
         { request, send in
             events.forEach(send)
@@ -104,5 +112,30 @@ final class FakeModelService: ModelRequestService {
         result.text = text
         result.finish = finish
         return result
+    }
+}
+
+/// The service's side of a cancel: a request waits here until `cancel(requestID:)` names it, even one named first.
+nonisolated final class CancelBoard: Sendable {
+    static let shared = CancelBoard()
+
+    private let state = Mutex<(cancelled: Set<UUID>, waiting: [UUID: CheckedContinuation<Void, Never>])>(([], [:]))
+
+    func wait(for id: UUID) async {
+        await withCheckedContinuation { continuation in
+            let cancelled = state.withLock { state in
+                if !state.cancelled.contains(id) { state.waiting[id] = continuation }
+                return state.cancelled.contains(id)
+            }
+            if cancelled { continuation.resume() }
+        }
+    }
+
+    func cancel(_ id: UUID) {
+        let waiting = state.withLock { state in
+            state.cancelled.insert(id)
+            return state.waiting.removeValue(forKey: id)
+        }
+        waiting?.resume()
     }
 }

@@ -140,6 +140,8 @@ import Observation
     }
 
     private func perform(_ job: CommandJob, run: Int) async {
+        // A run replaced before its task began neither shows a phase nor starts the model check.
+        guard self.run == run else { return }
         do {
             if dependencies.model() == .preparing {
                 state = .running(.waitingForModel, blocks: [])

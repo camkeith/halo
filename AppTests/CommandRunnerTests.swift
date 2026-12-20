@@ -208,6 +208,31 @@ import Testing
         #expect(runner.acceptableText == "Third")
     }
 
+    /// Cancelling the task does not reach `HaloLLM.xpc`: Stop, Esc and a new command each tell the service to stop
+    /// the request it is writing, so it frees the model at once (add-voice-commands build note 46).
+    @Test func theServiceHearsStopCancelAndANewCommand() async {
+        let service = Fake([
+            Fake.hang(.text("<rewrite>One")), Fake.hang(.text("<rewrite>Two")), Fake.hang(.text("<rewrite>Three")),
+            Fake.reply("<rewrite>Four</rewrite>"),
+        ])
+        let runner = runner(service)
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("One")] })
+        runner.stop()
+        #expect(await eventually { service.cancels.count == 1 })
+        await runner.settle()
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("Two")] })
+        runner.cancel()
+        #expect(await eventually { service.cancels.count == 2 })
+        runner.run(table)
+        #expect(await eventually { blocks(runner) == [.text("Three")] })
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.acceptableText == "Four")
+        #expect(service.cancels == service.requests.prefix(3).map(\.id))
+    }
+
     @Test func cancelDropsEverything() async throws {
         let runner = runner(Fake([Fake.hang(.text("<rewrite>First"))]))
         runner.run(table)
