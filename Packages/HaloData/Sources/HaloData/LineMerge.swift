@@ -2,7 +2,9 @@ import Foundation
 
 /// Line Myers diff used to undo a body field. A newline stays on the line that had one.
 /// A missed after-sequence is left in place. It is not spliced into the line.
-/// Lines match by UTF-8 bytes, not by Swift String's canonical equivalence.
+/// Lines match by UTF-8 bytes, not by Swift String's canonical equivalence. When that leaves part of the change in
+/// place, lines are matched again without their line break: a last line that only gained one when text was added
+/// after it is the same line, so taking out that text and keeping a line the owner wrote after it do not conflict.
 enum LineMerge {
     struct Result {
         var body: String
@@ -15,20 +17,69 @@ enum LineMerge {
     static func revert(
         beforeBody: String, beforeRuns: [TaintRun], afterBody: String, currentBody: String, currentRuns: [TaintRun]
     ) throws -> Result {
+        let exact = try revert(
+            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
+            currentRuns: currentRuns, loose: false)
+        guard exact.kept else { return exact }
+        let loose = try revert(
+            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
+            currentRuns: currentRuns, loose: true)
+        return loose.kept ? exact : loose
+    }
+
+    private static func revert(
+        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, currentBody: String, currentRuns: [TaintRun],
+        loose: Bool
+    ) throws -> Result {
         let before = try lines(of: beforeBody)
         let after = try lines(of: afterBody)
         let current = try lines(of: currentBody)
-        let edits = try myers(before.map(\.text), after.map(\.text))
-        let applied = apply(edits, before: before, after: after, current: current)
+        let edits = try myers(before.map { key($0.text, loose) }, after.map { key($0.text, loose) })
+        let applied = apply(edits, before: before, after: after, current: current, loose: loose)
         let beforeLabels = try TaintRuns.labels(for: beforeBody, runs: beforeRuns)
         let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
-        let merged = try merge(
+        var merged = try merge(
             applied.pieces, before: before, beforeLabels: beforeLabels, current: current,
-            currentLabels: currentLabels)
+            currentLabels: currentLabels, joining: loose)
+        // The kept last line had its line break only for the text taken out after it.
+        if loose, case .current? = applied.pieces.last, merged.body.hasSuffix("\n"), !currentBody.hasSuffix("\n"),
+            !beforeBody.hasSuffix("\n")
+        {
+            var labels = try TaintRuns.labels(for: merged.body, runs: merged.runs)
+            labels.removeLast()
+            merged.body.removeLast()
+            merged.runs = TaintRuns.runs(from: labels)
+        }
         if currentBody.utf8.elementsEqual(afterBody.utf8) && !merged.body.utf8.elementsEqual(beforeBody.utf8) {
             throw StoreError.invalidJournal
         }
         return Result(body: merged.body, runs: merged.runs, kept: applied.kept)
+    }
+
+    /// Whether reverting would leave some of the added lines in place: a hunk was not found whole, and the text of one
+    /// of its added lines is still in a line of `currentBody` that `beforeBody` did not have (the owner may have written
+    /// more on Halo's line). Undo of Halo's text must not then be called done.
+    static func leavesAddedText(beforeBody: String, afterBody: String, currentBody: String) throws -> Bool {
+        let before = try lines(of: beforeBody)
+        let after = try lines(of: afterBody)
+        let current = try lines(of: currentBody)
+        let exact = try myers(before.map(\.text), after.map(\.text))
+        guard apply(exact, before: before, after: after, current: current, loose: false).kept else { return false }
+        let edits = try myers(before.map { key($0.text, true) }, after.map { key($0.text, true) })
+        guard apply(edits, before: before, after: after, current: current, loose: true).kept else { return false }
+        let added = edits.compactMap { edit -> String? in
+            guard case .insert(let line) = edit else { return nil }
+            let text = key(after[line].text, true)
+            return text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : text
+        }
+        let old = Set(before.map { key($0.text, true) })
+        let new = current.map { key($0.text, true) }.filter { !old.contains($0) }
+        return added.contains { line in new.contains { $0.contains(line) } }
+    }
+
+    /// A line as it is matched: without its line break when `loose`.
+    private static func key(_ text: String, _ loose: Bool) -> String {
+        loose && text.hasSuffix("\n") ? String(text.dropLast()) : text
     }
 
     private struct TextLine {
@@ -81,7 +132,9 @@ enum LineMerge {
         return lines
     }
 
-    private static func apply(_ edits: [Edit], before: [TextLine], after: [TextLine], current: [TextLine]) -> (
+    private static func apply(
+        _ edits: [Edit], before: [TextLine], after: [TextLine], current: [TextLine], loose: Bool
+    ) -> (
         pieces: [Piece], kept: Bool
     ) {
         var pieces: [Piece] = []
@@ -91,7 +144,7 @@ enum LineMerge {
         while index < edits.count {
             switch edits[index] {
             case .equal(let text):
-                consume(text, in: current, cursor: &cursor, pieces: &pieces)
+                consume(text, in: current, cursor: &cursor, pieces: &pieces, loose: loose)
                 index += 1
             case .delete, .insert:
                 let hunk = takeHunk(edits, from: &index)
@@ -99,7 +152,9 @@ enum LineMerge {
                     for line in hunk.before {
                         pieces.append(.before(line))
                     }
-                } else if let found = find(hunk.after.map { after[$0].text }, in: current, from: cursor) {
+                } else if let found = find(
+                    hunk.after.map { key(after[$0].text, loose) }, in: current, from: cursor, loose: loose)
+                {
                     for line in cursor..<found {
                         pieces.append(.current(line))
                     }
@@ -119,14 +174,16 @@ enum LineMerge {
     }
 
     /// Copies current lines through the next matching anchor. A missing anchor leaves the cursor where it is.
-    private static func consume(_ text: String, in lines: [TextLine], cursor: inout Int, pieces: inout [Piece]) {
-        if cursor < lines.count, lines[cursor].text.utf8.elementsEqual(text.utf8) {
+    private static func consume(
+        _ text: String, in lines: [TextLine], cursor: inout Int, pieces: inout [Piece], loose: Bool
+    ) {
+        if cursor < lines.count, key(lines[cursor].text, loose).utf8.elementsEqual(text.utf8) {
             pieces.append(.current(cursor))
             cursor += 1
             return
         }
         let rest = lines[cursor...]
-        guard let found = rest.firstIndex(where: { $0.text.utf8.elementsEqual(text.utf8) }) else { return }
+        guard let found = rest.firstIndex(where: { key($0.text, loose).utf8.elementsEqual(text.utf8) }) else { return }
         for line in cursor..<found {
             pieces.append(.current(line))
         }
@@ -134,7 +191,7 @@ enum LineMerge {
         cursor = found + 1
     }
 
-    private static func find(_ sequence: [String], in lines: [TextLine], from cursor: Int) -> Int? {
+    private static func find(_ sequence: [String], in lines: [TextLine], from cursor: Int, loose: Bool) -> Int? {
         let width = sequence.count
         guard width > 0 else { return nil }
         let last = lines.count - width
@@ -143,7 +200,7 @@ enum LineMerge {
         while start <= last {
             var matches = true
             for offset in 0..<width {
-                if !lines[start + offset].text.utf8.elementsEqual(sequence[offset].utf8) {
+                if !key(lines[start + offset].text, loose).utf8.elementsEqual(sequence[offset].utf8) {
                     matches = false
                     break
                 }
@@ -174,11 +231,16 @@ enum LineMerge {
 
     private static func merge(
         _ pieces: [Piece], before: [TextLine], beforeLabels: [TaintLabel], current: [TextLine],
-        currentLabels: [TaintLabel]
+        currentLabels: [TaintLabel], joining: Bool
     ) throws -> (body: String, runs: [TaintRun]) {
         var body = ""
         var labels: [TaintLabel] = []
         for piece in pieces {
+            // Loose matching can put a last line without its line break before another line.
+            if joining, !body.isEmpty, !body.hasSuffix("\n") {
+                body.append("\n")
+                labels.append(labels.last ?? .firstParty)
+            }
             let line: TextLine
             let source: [TaintLabel]
             switch piece {

@@ -96,8 +96,20 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **WHEN** the owner changed another line of the note before pressing Undo
 - **THEN** Halo's change is gone, the owner's line stays, and the card says "Undone. Your later edits are kept."
 
+#### Scenario: The owner wrote directly below
+- **WHEN** Ask added a line to a note, the owner added a line directly below it, and the owner presses Undo
+- **THEN** Halo's line is gone, the owner's line stays, and the card says "Undone. Your later edits are kept."
+
+#### Scenario: The owner rewrote Halo's lines
+- **WHEN** the owner changed the lines that Ask wrote before pressing Undo
+- **THEN** nothing is undone, the note keeps its text, the card stays undoable and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
 #### Scenario: Undo of a new note
 - **WHEN** the owner presses Undo on the card of a note that Ask created and nobody changed since
+- **THEN** the note is in Trash with its text, and no empty note stays in the library
+
+#### Scenario: Undo of a new note that Ask added to
+- **WHEN** one step of Ask created a note and then added to it, and the owner presses Undo
 - **THEN** the note is in Trash with its text, and no empty note stays in the library
 
 #### Scenario: Retry after changes

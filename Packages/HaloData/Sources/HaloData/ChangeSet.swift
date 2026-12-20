@@ -26,6 +26,16 @@ public struct UndoResult: Sendable, Equatable {
     var isChatTombstone = false
 }
 
+extension UndoResult {
+    /// For the App's tests.
+    public init(changeSetID: String, state: UndoState, keptFields: [String], recordedChangeSetID: String?) {
+        self.changeSetID = changeSetID
+        self.state = state
+        self.keptFields = keptFields
+        self.recordedChangeSetID = recordedChangeSetID
+    }
+}
+
 /// Change sets, field rows, and the sentences rendered from a template key plus the live title.
 enum ChangeJournal {
     private static let pinMonths = 12
@@ -433,6 +443,9 @@ enum ChangeJournal {
                     arguments: [noteID])
             }
             try walk(db, event: .purge, noteID: noteID, handlers: handlers)
+            // The versions are gone first (`JournalDerivedData`). No purge path may DELETE a note row before its
+            // versions: the row's cascade drops its retrieval chunks while the versions still exist, and v45's chunk
+            // trigger would then keep a reply with a running step that read them (add-agent-tools D7).
             try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
         }
         try NoteGraph.deleteUnusedAttachments(db, ids: touchedAttachments)
@@ -655,65 +668,133 @@ enum ChangeJournal {
 
     /// Undoes one Ask step's available sets, newest first (add-agent-tools D7). The journal's Undo of `created-note`
     /// would leave an empty note without a title, so a note this step created goes to Trash with its text whole while
-    /// it still holds the version and title the step wrote last. Once the owner changed it, the merge takes Halo's
-    /// text out, and the title and the note stay (`keptFields` then names `title`). A note already in Trash stays
-    /// there. Every other set is undone as the journal's Undo does.
+    /// it still holds the version and title the step wrote last, and every set of the step on it is marked undone
+    /// without reverting it. That is decided for each created note before any set is undone, so a step that created a
+    /// note and then added to it leaves no empty note. Once the owner changed it, the merge takes Halo's text out, and
+    /// the title and the note stay (`keptFields` then names `title`). A note already in Trash stays there. Every other
+    /// set is undone as the journal's Undo does. When the merge cannot take Halo's text out of a note (the owner
+    /// changed the lines Halo wrote), nothing of the step is undone: each set stays `available` and its result says so,
+    /// so a card never says "Undone" while Halo's words stand.
     static func undoStep(
         _ db: Database, turnID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
     ) throws -> [UndoResult] {
-        var results: [UndoResult] = []
-        for row in try Row.fetchAll(
+        let sets = try Row.fetchAll(
             db,
             sql: """
                 SELECT id, message_key FROM change_set
                 WHERE turn_id = ? AND undo_state = 'available' ORDER BY seq DESC
                 """, arguments: [turnID])
-        {
+        // Notes the step created and that still hold what it wrote last: they go to Trash whole.
+        var whole: [String: Bool] = [:]
+        for row in sets where row["message_key"] as String == "created-note" {
+            let noteID = try createdNote(db, setID: row["id"])
+            whole[noteID] = try holdsLastWrite(db, turnID: turnID, noteID: noteID)
+        }
+        let trashedWhole = Set(whole.filter(\.value).keys)
+        if try sets.contains(where: { row in
+            try leavesHalosText(db, setID: row["id"], skipping: trashedWhole)
+        }) {
+            return sets.map {
+                UndoResult(changeSetID: $0["id"], state: .available, keptFields: ["body"], recordedChangeSetID: nil)
+            }
+        }
+        var results: [UndoResult] = []
+        var trashed: [String: String?] = [:]
+        for row in sets {
             let setID: String = row["id"]
+            let notes = try String.fetchSet(
+                db, sql: "SELECT DISTINCT object_id FROM change_field WHERE change_set_id = ? AND object_kind = 'note'",
+                arguments: [setID])
+            if notes.count == 1, let noteID = notes.first, trashedWhole.contains(noteID),
+                try Int.fetchOne(
+                    db, sql: "SELECT count(*) FROM change_field WHERE change_set_id = ? AND object_kind != 'note'",
+                    arguments: [setID]) == 0
+            {
+                if trashed[noteID] == nil {
+                    let trashedAt = try String.fetchOne(
+                        db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
+                    trashed[noteID] = .some(
+                        trashedAt == nil ? try trash(db, noteID: noteID, createdAt: createdAt) : nil)
+                }
+                try db.execute(sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [setID])
+                let recorded = trashed[noteID] ?? nil
+                // The one Trash set belongs to the first result that names the note.
+                trashed[noteID] = .some(nil)
+                results.append(
+                    UndoResult(changeSetID: setID, state: .undone, keptFields: [], recordedChangeSetID: recorded))
+                continue
+            }
             guard row["message_key"] as String == "created-note" else {
-                let result = try undo(
-                    db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk)
-                results.append(result)
+                results.append(
+                    try undo(
+                        db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk))
                 continue
             }
-            guard
-                let noteID = try String.fetchOne(
-                    db,
-                    sql: "SELECT object_id FROM change_field WHERE change_set_id = ? AND object_kind = 'note' LIMIT 1",
-                    arguments: [setID]),
-                let note = try Row.fetchOne(
-                    db, sql: "SELECT title, current_version_id, trashed_at FROM note WHERE id = ?", arguments: [noteID])
-            else { throw StoreError.invalidJournal }
-            func written(_ field: String, _ column: String) throws -> String? {
-                try String.fetchOne(
-                    db,
-                    sql: """
-                        SELECT change_field.\(column) FROM change_field
-                        JOIN change_set ON change_set.id = change_field.change_set_id
-                        WHERE change_set.turn_id = ? AND change_field.object_kind = 'note'
-                          AND change_field.object_id = ? AND change_field.field_name = ?
-                        ORDER BY change_set.seq DESC LIMIT 1
-                        """, arguments: [turnID, noteID, field])
-            }
-            let unchanged =
-                try note["current_version_id"] as String? == written("body", "after_version_id")
-                && note["title"] as String? == written("title", "after_value")
-            guard unchanged else {
-                var result = try undo(
-                    db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk,
-                    keeping: ["title"])
-                result.keptFields = Array(Set(result.keptFields + ["title"])).sorted()
-                results.append(result)
-                continue
-            }
-            let trashed: String? =
-                (note["trashed_at"] as String?) == nil
-                ? try trash(db, noteID: noteID, createdAt: createdAt) : nil
-            try db.execute(sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [setID])
-            results.append(
-                UndoResult(changeSetID: setID, state: .undone, keptFields: [], recordedChangeSetID: trashed))
+            var result = try undo(
+                db, changeSetID: setID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk,
+                keeping: ["title"])
+            result.keptFields = Array(Set(result.keptFields + ["title"])).sorted()
+            results.append(result)
         }
         return results
+    }
+
+    private static func createdNote(_ db: Database, setID: String) throws -> String {
+        guard
+            let noteID = try String.fetchOne(
+                db,
+                sql: "SELECT object_id FROM change_field WHERE change_set_id = ? AND object_kind = 'note' LIMIT 1",
+                arguments: [setID])
+        else { throw StoreError.invalidJournal }
+        return noteID
+    }
+
+    /// The note still has the version and title that the turn wrote last.
+    private static func holdsLastWrite(_ db: Database, turnID: String, noteID: String) throws -> Bool {
+        guard
+            let note = try Row.fetchOne(
+                db, sql: "SELECT title, current_version_id FROM note WHERE id = ?", arguments: [noteID])
+        else { throw StoreError.invalidJournal }
+        func written(_ field: String, _ column: String) throws -> String? {
+            try String.fetchOne(
+                db,
+                sql: """
+                    SELECT change_field.\(column) FROM change_field
+                    JOIN change_set ON change_set.id = change_field.change_set_id
+                    WHERE change_set.turn_id = ? AND change_field.object_kind = 'note'
+                      AND change_field.object_id = ? AND change_field.field_name = ?
+                    ORDER BY change_set.seq DESC LIMIT 1
+                    """, arguments: [turnID, noteID, field])
+        }
+        return try note["current_version_id"] as String? == written("body", "after_version_id")
+            && note["title"] as String? == written("title", "after_value")
+    }
+
+    /// A body field of the set whose added lines the merge could not take out of the note as it is now.
+    private static func leavesHalosText(_ db: Database, setID: String, skipping: Set<String>) throws -> Bool {
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT change_field.object_id AS note_id, change_field.before_version_id AS before_id,
+                       change_field.after_version_id AS after_id, note.current_version_id AS current_id
+                FROM change_field JOIN note ON note.id = change_field.object_id
+                WHERE change_field.change_set_id = ? AND change_field.object_kind = 'note'
+                  AND change_field.field_name = 'body'
+                  AND change_field.before_version_id IS NOT NULL AND change_field.after_version_id IS NOT NULL
+                """, arguments: [setID])
+        {
+            guard !skipping.contains(row["note_id"] as String), let current: String = row["current_id"] else {
+                continue
+            }
+            if try LineMerge.leavesAddedText(
+                beforeBody: try SectionManifest.body(db, versionID: row["before_id"]),
+                afterBody: try SectionManifest.body(db, versionID: row["after_id"]),
+                currentBody: try SectionManifest.body(db, versionID: current))
+            {
+                return true
+            }
+        }
+        return false
     }
 
     /// Thirty days after a folder or tag was deleted (its latest deletion is at or before `cutoff`, and it was not

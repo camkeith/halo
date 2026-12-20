@@ -92,6 +92,91 @@ import Testing
         }
     }
 
+    /// The owner's line directly below Halo's addition stays, and Halo's line goes (audit B1).
+    @Test(arguments: ["Call Jon", "Call Jon\n", "\nCall Jon"])
+    func undoOfAnAdditionKeepsTheOwnersLineBelowIt(owner: String) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let step = try await addition("Milk", to: note, store)
+            try await store.commitNote(
+                id: note, title: "Plan", body: "One\nTwo\nMilk\n" + owner, author: .owner, at: askEpoch + 60)
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 90)
+            #expect(results.map(\.state) == [.undone])
+            let body = try #require(try await store.noteBody(id: note))
+            #expect(!body.contains("Milk") && body.contains("Call Jon") && body.hasPrefix("One\nTwo\n"))
+            #expect(try await store.steps(replyID: step.replyID).first?.undoState == .undone)
+        }
+    }
+
+    /// When the owner changed Halo's own line, Undo cannot take it out: nothing is undone, the step stays undoable,
+    /// and the note keeps its text (audit B1, backstop).
+    @Test func undoOfAnAdditionTheOwnerRewroteUndoesNothing() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let step = try await addition("Milk\nEggs", to: note, store)
+            let edited = "One\nTwo\nMilk, oat\nEggs"
+            try await store.commitNote(id: note, title: "Plan", body: edited, author: .owner, at: askEpoch + 60)
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 90)
+            #expect(!results.isEmpty && results.allSatisfy { $0.state == .available })
+            #expect(try await store.noteBody(id: note) == edited)
+            #expect(try await store.steps(replyID: step.replyID).first?.undoState == .available)
+            // Once the owner takes Halo's words out themselves, Undo is done with nothing left to remove.
+            try await store.commitNote(id: note, title: "Plan", body: "One\nTwo", author: .owner, at: askEpoch + 120)
+            #expect(try await store.undoStep(id: step.id, at: askEpoch + 150).map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: note) == "One\nTwo")
+        }
+    }
+
+    /// Attacks on the merge of an addition: words written onto Halo's line keep the step undoable; Halo's line deleted
+    /// by the owner is done; an older step undoes under a newer one; a line Halo repeated from the note stays once.
+    @Test func undoOfAnAdditionUnderOwnerEditsNeverClaimsTooMuch() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let step = try await addition("Milk", to: note, store)
+            try await store.commitNote(
+                id: note, title: "Plan", body: "One\nTwo\nMilk and bread", author: .owner, at: askEpoch + 60)
+            #expect(try await store.undoStep(id: step.id, at: askEpoch + 90).allSatisfy { $0.state == .available })
+            #expect(try await store.noteBody(id: note) == "One\nTwo\nMilk and bread")
+            try await store.commitNote(id: note, title: "Plan", body: "One\nTwo", author: .owner, at: askEpoch + 120)
+            #expect(try await store.undoStep(id: step.id, at: askEpoch + 150).map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: note) == "One\nTwo")
+
+            let other = try await store.createNote(title: "List", body: "Tea", at: askEpoch)
+            let older = try await addition("Milk", to: other, store)
+            let newer = try await addition("Eggs", to: other, store)
+            #expect(try await store.undoStep(id: older.id, at: askEpoch + 200).map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: other) == "Tea\nEggs")
+            #expect(try await store.undoStep(id: newer.id, at: askEpoch + 210).map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: other) == "Tea")
+
+            let echo = try await store.createNote(title: "Echo", body: "Tea", at: askEpoch)
+            let repeated = try await addition("Tea", to: echo, store)
+            #expect(try await store.undoStep(id: repeated.id, at: askEpoch + 220).map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: echo) == "Tea")
+        }
+    }
+
+    /// Undo straight after the addition gives back the exact text, line break included.
+    @Test func undoOfAnUntouchedAdditionRestoresTheBody() async throws {
+        try await withAskStore { store, _ in
+            for body in ["One\nTwo", "One\nTwo\n", "", "\n"] {
+                let note = try await store.createNote(title: "Plan \(body.utf16.count)", body: body, at: askEpoch)
+                let step = try await addition("Milk", to: note, store)
+                #expect(try await store.undoStep(id: step.id, at: askEpoch + 90).map(\.state) == [.undone])
+                #expect(try await store.noteBody(id: note) == body)
+            }
+        }
+    }
+
+    private func addition(_ line: String, to note: String, _ store: LocalStore) async throws -> AskStepWrite {
+        let reply = try await runningReply(store, "Add \(line)").reply
+        let step = AskStepWrite(replyID: reply, tool: "add_to_note")
+        try await store.beginStep(step, itemKind: "note", itemID: note, at: askEpoch)
+        try await LocalStore.recordingStep(step) { try await add(store, line, to: note) }
+        try await store.endStep(id: step.id)
+        return step
+    }
+
     @Test func undoStepKeepsANoteTheOwnerAlreadyTrashed() async throws {
         try await withAskStore { store, _ in
             let (step, note) = try await created(store, "Test plan", "Boxes")
@@ -127,17 +212,17 @@ import Testing
 }
 
 extension AgentNoteWriteTests {
-    /// A line added under Halo's last line: the journal cannot place Halo's text, so the note stays whole.
-    @Test func aCreatedNoteWithALineAddedBelowStaysWhole() async throws {
+    /// A line added under Halo's last line: Halo's lines go, and the owner's line and the title stay (audit B1).
+    @Test func aCreatedNoteWithALineAddedBelowKeepsTheOwnersLine() async throws {
         try await withAskStore { store, _ in
             let (step, note) = try await created(store, "Test plan", "1. Pack\n2. Move")
             try await store.commitNote(
                 id: note, title: "Test plan", body: "1. Pack\n2. Move\nCall Jon", author: .owner, at: askEpoch + 30)
             let results = try await store.undoStep(id: step.id, at: askEpoch + 60)
-            #expect(results.map(\.state) == [.undone] && results.first?.keptFields == ["body", "title"])
+            #expect(results.map(\.state) == [.undone] && results.first?.keptFields == ["title"])
             let record = try #require(try await store.noteRecord(id: note))
             #expect(!record.isTrashed && record.title == "Test plan")
-            #expect(try await store.noteBody(id: note) == "1. Pack\n2. Move\nCall Jon")
+            #expect(try await store.noteBody(id: note) == "Call Jon")
         }
     }
 }

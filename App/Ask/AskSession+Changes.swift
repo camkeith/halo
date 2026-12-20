@@ -14,6 +14,8 @@ extension AskSession {
     }
 
     static let undoProblem = "Couldn't undo. Try again."
+    /// The store left the change in place because the owner rewrote Halo's lines (add-agent-tools D7).
+    static let undoRewritten = "You changed these lines, so Halo left them. Edit the note to remove them."
 
     /// The cards of one answer, from the chat's details.
     func changeCards(for version: AskVersion) -> (cards: [AskChangeCard], note: String?) {
@@ -94,6 +96,10 @@ extension AskSession {
         defer { changeChoices[version.id]?.busy.remove(record.id) }
         do {
             let results = try await undoStep(record.id, record.step.itemID.map { [$0] } ?? [])
+            if !results.isEmpty, results.allSatisfy({ $0.state == .available }) {
+                changeChoices[version.id, default: .init()].problems[record.id] = Self.undoRewritten
+                return false
+            }
             guard results.contains(where: { $0.state == .undone }) else { throw StoreError.conflict }
             changeChoices[version.id]?.problems[record.id] = nil
             return true

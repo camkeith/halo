@@ -108,6 +108,26 @@ import Testing
         #expect(cards.allSatisfy { !$0.isBusy })
     }
 
+    /// When the owner rewrote Halo's lines, the store undoes nothing and the card says why, not "Try again".
+    @Test func anUndoThatLeavesRewrittenLinesSaysSo() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chat, version, _) = try await answerWithTwoNotes(store)
+        let session = AskSession(store: store, runner: runner(store), announceCopy: { _ in })
+        let kept = try #require(try await store.askChanges(replyID: replyID(store, chat, version)).first?.id)
+        session.undoStep = { id, _ in
+            [UndoResult(changeSetID: id, state: .available, keptFields: ["body"], recordedChangeSetID: nil)]
+        }
+        let watch = Task { await session.watchChat(chat) }
+        defer { watch.cancel() }
+        try await waitUntil { session.transcript?.replies[version]?.changes.count == 2 }
+        let shown = try #require(session.transcript?.thread.version(id: version))
+        await session.performChange(.card(kept, .undo), for: shown)
+        let card = try #require(session.changeCards(for: shown).cards.first { $0.id == kept })
+        #expect(card.problem == AskSession.undoRewritten && !card.isBusy)
+    }
+
     /// An undo made in the note's History, outside Ask, shows on the open chat's card.
     @Test func anUndoInTheNotesHistoryShowsOnTheCard() async throws {
         let fixture = try await TemporaryStore()
