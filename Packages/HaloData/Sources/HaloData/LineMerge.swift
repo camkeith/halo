@@ -40,7 +40,7 @@ enum LineMerge {
         let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
         var merged = try merge(
             applied.pieces, before: before, beforeLabels: beforeLabels, current: current,
-            currentLabels: currentLabels, joining: loose)
+            currentLabels: currentLabels)
         // The kept last line had its line break only for the text taken out after it.
         if loose, case .current? = applied.pieces.last, merged.body.hasSuffix("\n"), !currentBody.hasSuffix("\n"),
             !beforeBody.hasSuffix("\n")
@@ -231,13 +231,14 @@ enum LineMerge {
 
     private static func merge(
         _ pieces: [Piece], before: [TextLine], beforeLabels: [TaintLabel], current: [TextLine],
-        currentLabels: [TaintLabel], joining: Bool
+        currentLabels: [TaintLabel]
     ) throws -> (body: String, runs: [TaintRun]) {
         var body = ""
         var labels: [TaintLabel] = []
         for piece in pieces {
-            // Loose matching can put a last line without its line break before another line.
-            if joining, !body.isEmpty, !body.hasSuffix("\n") {
+            // A restored last line without its line break can come before another line on either path: loose
+            // matching, or an exact revert of a change that emptied the note after the owner wrote new lines.
+            if !body.isEmpty, !body.hasSuffix("\n") {
                 body.append("\n")
                 labels.append(labels.last ?? .firstParty)
             }
