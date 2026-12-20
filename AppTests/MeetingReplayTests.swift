@@ -698,6 +698,23 @@ import Testing
         #expect(await eventually { playback.currentChapter?.title == "Mornings" })
     }
 
+    /// Only a finished meeting whose audio is kept, with a player, keeps the strip's room; every other page has no
+    /// band above its header.
+    @Test func onlyAMeetingThatCanPlayKeepsTheStripsRoom() {
+        func input(_ phase: MeetingPhase, audioKept: Bool = true) -> MeetingViewInput {
+            MeetingViewInput(
+                id: "m", title: nil, startedAt: Date(), durationMilliseconds: 600_000,
+                language: .init(id: "en", name: "English"), phase: phase, segments: [], audioKept: audioKept)
+        }
+        #expect(MeetingChapterMapping.canShowChapters(input(.done), hasPlayer: true))
+        #expect(!MeetingChapterMapping.canShowChapters(input(.done), hasPlayer: false))
+        #expect(!MeetingChapterMapping.canShowChapters(input(.done, audioKept: false), hasPlayer: true))
+        for phase in [MeetingPhase.recording, .paused, .writing, .failed(stoppedMilliseconds: 1_000)] {
+            #expect(!MeetingChapterMapping.canShowChapters(input(phase), hasPlayer: true))
+        }
+        #expect(!MeetingChapterMapping.canShowChapters(nil, hasPlayer: true))
+    }
+
     /// A topic with no visible heading makes no chapter, so the eval does not count it as covering the meeting.
     @Test func theEvalsCoverageSkipsHeadingsThatDrawNothing() {
         let record = MeetingSummaryRecord(

@@ -187,7 +187,8 @@ enum LibraryOwnerViews {
                     AnyView(
                         MeetingItemColumn(
                             state: $0, actions: MeetingViewActions(), playback: playback, dialog: dialog,
-                            citedSegmentID: cited, summary: summary, tab: tab, showsChapters: showsChapters))
+                            citedSegmentID: cited, summary: summary, tab: tab, showsChapters: showsChapters,
+                            chapterRoom: playback != nil))
                 }
             case .section(.actionItems):
                 actionItems.map {
@@ -349,7 +350,8 @@ private struct MeetingItemRoot: View {
                 let panel = model.input?.phase == .done ? graphInspector?() : nil
                 MeetingItemColumn(
                     state: state, actions: model.actions, playback: model.playback,
-                    citedSegmentID: opened?.segmentIDs.first ?? citedSegmentID, summary: model.summary
+                    citedSegmentID: opened?.segmentIDs.first ?? citedSegmentID, summary: model.summary,
+                    chapterRoom: MeetingChapterMapping.canShowChapters(model.input, hasPlayer: model.playback != nil)
                 )
                 .toolbar {
                     if panel != nil {
@@ -463,6 +465,8 @@ struct MeetingItemColumn: View {
     var tab: MeetingTab? = nil
     /// Opens the Chapters list at once, for the snapshot fixtures.
     var showsChapters = false
+    /// Whether the page keeps the chapter strip's room; `MeetingView` takes it once, when the page opens.
+    var chapterRoom = false
 
     var body: some View {
         let owned = playback.flatMap { $0.meetingID == state.id ? $0 : nil }
@@ -471,7 +475,8 @@ struct MeetingItemColumn: View {
             replay: owned?.reader,
             chapters: owned.map {
                 MeetingChapterStrip(hasChapters: !$0.shownChapters.isEmpty, current: $0.currentChapter)
-            }
+            },
+            chapterRoom: chapterRoom
         )
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let playback, playback.meetingID != nil {

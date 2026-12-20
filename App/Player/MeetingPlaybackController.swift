@@ -518,6 +518,9 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
         /// A player over `input` for snapshots and tests, with a drawn contour and no audio. Without a position it was
         /// never played; with one it plays there and stays there, in the chapter there. `isScrolledAway` is the page
         /// after the person scrolled.
+        /// The owner of every fixture player, so a test can set its chapters as the page would.
+        static let fixtureOwner = UUID()
+
         static func fixture(
             _ input: MeetingViewInput, at position: Double? = nil, isScrolledAway: Bool = false,
             highlight: ((_ lineID: String, _ seconds: Double) -> ReadingHighlight?)? = nil,
@@ -526,6 +529,7 @@ extension MeetingPlaybackController: TranscriptPlaybackSource {
             let playback = MeetingPlaybackController(
                 defaults: UserDefaults(suiteName: "io.github.camkeith.halo.meeting-replay-fixture") ?? .standard)
             playback.meetingID = input.id
+            playback.owner = fixtureOwner
             playback.duration = Double(input.durationMilliseconds) / 1_000
             for (index, track) in MeetingTrack.allCases.enumerated() {
                 playback.envelopes[track] = fixtureEnvelope(

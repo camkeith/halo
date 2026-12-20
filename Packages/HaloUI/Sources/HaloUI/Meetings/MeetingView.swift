@@ -129,6 +129,9 @@ public struct MeetingView: View {
     private let replay: MeetingReplayReader?
     /// The current chapter's title above the transcript (add-meeting-replay D8); nil without a player.
     private let chapters: MeetingChapterStrip?
+    /// Whether the page keeps the chapter strip's room, decided once when it opens (a finished meeting whose audio
+    /// can play): a room that came or went later would move the line under the reader.
+    @State private var chapterRoom: Bool
     @State private var tab: MeetingTab
     /// The citation the person followed from the Summary tab.
     @State private var followed: MeetingSummaryAnchor?
@@ -146,11 +149,12 @@ public struct MeetingView: View {
     public init(
         state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil,
         citedSegmentID: String? = nil, summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil,
-        replay: MeetingReplayReader? = nil, chapters: MeetingChapterStrip? = nil
+        replay: MeetingReplayReader? = nil, chapters: MeetingChapterStrip? = nil, chapterRoom: Bool = false
     ) {
         self.summary = summary
         self.replay = replay
         self.chapters = chapters
+        _chapterRoom = State(initialValue: chapterRoom)
         _tab = State(initialValue: tab ?? (citedSegmentID == nil ? .summary : .transcript))
         self.state = state
         self.actions = actions
@@ -161,8 +165,8 @@ public struct MeetingView: View {
     private var collapsed: Bool { width > 0 && width < HaloTokens.Layout.transcriptCollapseBelow }
     private var showsSummary: Bool { summary != nil && tab == .summary }
     /// The chapter title strip's room at the top of the page (add-meeting-replay D8), on both tabs so the tabs do not
-    /// move when the person switches.
-    private var stripRoom: CGFloat { state.isLive ? 0 : MeetingChapterTitleStrip.height }
+    /// move when the person switches, and only on a page that can show chapters, so no other page has a blank band.
+    private var stripRoom: CGFloat { chapterRoom && !state.isLive ? MeetingChapterTitleStrip.height : 0 }
     private var citedSegments: Set<String> {
         followed.map { Set($0.segmentIDs) } ?? Set([citedSegmentID].compactMap { $0 })
     }
@@ -244,8 +248,8 @@ public struct MeetingView: View {
         } action: {
             height = $0
         }
-        // The page keeps the strip's room above its header on every meeting that is over, and on the Transcript tab
-        // the strip lies over that room once the meeting has chapters. Chapters come and go (the audio becomes ready,
+        // A page that can show chapters keeps the strip's room above its header from the moment it opens, and on the
+        // Transcript tab the strip lies over that room once the meeting has chapters. Chapters come and go (the audio becomes ready,
         // a summary is written, undone or redacted, a load fails, the player is lent to another page); a room that
         // came with them would move the line under the reader. No inset changes, so the page's scroll view, and the
         // reader on it, behave as they do without chapters; the reader follows a line to a third of the page, well

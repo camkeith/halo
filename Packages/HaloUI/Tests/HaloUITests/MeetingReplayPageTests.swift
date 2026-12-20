@@ -74,13 +74,14 @@ extension MeetingReplayReaderTests {
         init(
             _ segments: [MeetingSegmentInput], cited: String? = nil, summary: MeetingSummaryViewState? = nil,
             tab: MeetingTab? = nil, reached: Int? = nil, mouseIsDown: @escaping () -> Bool = { false },
-            chapters: MeetingChapterStrip? = nil
+            chapters: MeetingChapterStrip? = nil, room: Bool = true
         ) throws {
             reader = MeetingReplayReaderTests.reader(
                 Array(segments.prefix(reached ?? segments.count)), mouseIsDown: mouseIsDown)
             host = NSHostingView(
                 rootView: Self.view(
-                    segments, reader: reader, cited: cited, summary: summary, tab: tab, chapters: chapters))
+                    segments, reader: reader, cited: cited, summary: summary, tab: tab, chapters: chapters,
+                    room: room))
             window = KeyWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .resizable],
                 backing: .buffered, defer: false)
@@ -95,12 +96,13 @@ extension MeetingReplayReaderTests {
 
         static func view(
             _ segments: [MeetingSegmentInput], reader: MeetingReplayReader, cited: String? = nil,
-            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil, chapters: MeetingChapterStrip? = nil
+            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil, chapters: MeetingChapterStrip? = nil,
+            room: Bool = true
         ) -> AnyView {
             AnyView(
                 MeetingView(
                     state: state(segments), actions: MeetingViewActions(), citedSegmentID: cited, summary: summary,
-                    tab: tab, replay: reader, chapters: chapters
+                    tab: tab, replay: reader, chapters: chapters, chapterRoom: room
                 )
                 .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
         }
@@ -258,6 +260,41 @@ extension MeetingReplayReaderTests {
         #expect(try titles(.summary, strip) == 0)
         #expect(try titles(.transcript, MeetingChapterStrip(hasChapters: false, current: Self.chapter)) == 0)
         #expect(try titles(.transcript, nil) == 0)
+    }
+
+    /// The room is decided when the page opens: a page opened without it (a meeting that cannot play) shows no band
+    /// and no strip, and keeps its lines where they are when the answer changes later; a page opened with it keeps it.
+    @Test(arguments: [false, true]) func theRoomIsDecidedWhenThePageOpens(_ opensWithRoom: Bool) async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: opensWithRoom)
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        try #require(try await page.settles { page.shows(50) })
+        page.reader.userScrolled()
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 50, in: page))
+        let strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter)
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript, chapters: strip, room: !opensWithRoom)
+        page.host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        page.host.layoutSubtreeIfNeeded()
+        let after = try #require(Self.place(of: 50, in: page))
+        #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after)")
+        let titles = Self.assisted(page.host) { elements in
+            elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
+        }
+        #expect((titles > 0) == opensWithRoom)
+    }
+
+    /// A page with no room has nothing above its header: it lays out as a meeting page did before chapters.
+    @Test func aPageWithoutTheRoomHasNoBand() throws {
+        func top(_ room: Bool) throws -> CGFloat {
+            let page = try Page(Self.call(5), tab: .transcript, room: room)
+            defer { page.window.close() }
+            return try #require(Self.place(of: 0, in: page))
+        }
+        #expect(try top(true) - top(false) == 34)
     }
 
     // MARK: Audit attacks on the chapter strip
