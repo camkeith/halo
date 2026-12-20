@@ -48,6 +48,13 @@ import Testing
         #expect(ax.selectionReads == 1)
     }
 
+    /// Spelled too differently to match (0.43), and only 0.72 alike by sound: just over `phoneticMinimum`.
+    @Test func aMissJustOverThePhoneticMinimumGivesAnAlias() async {
+        #expect(
+            await Self.run(Self.ax(selection: "Szaphir"), last: "send it to Shafeer")
+                == .aliased("Szaphir", alias: "Shafeer"))
+    }
+
     @Test func aSelectionWithoutANearMissIsAdded() async {
         #expect(await Self.run(Self.ax(selection: " Szaphir "), last: "send it to Simon") == .added("Szaphir"))
         #expect(await Self.run(Self.ax(selection: "Szaphir"), last: "send it to Szaphir") == .added("Szaphir"))

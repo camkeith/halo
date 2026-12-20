@@ -17,7 +17,7 @@ Scores, gate results, measurements and rejected models are in [report 16](../../
 - Both Qwen4 builds keep their 11.5 GB of lookup tables in the file (upgrade-llm-engine D3). At 40,000 tokens the 3-bit build peaked at 18.56 GB against a 32 GB Mac's budget of 20.76 GB. The 4-bit build peaked at 21.83 GB, so it needs 48 GB.
 - "No worse on the Ask and Notes sets" is read over both sets together. Qwen4 4-bit has 41 of 42 in every run; Qwen3.6 has 40 or 41, and 35 once. On Ask alone Qwen4 is one task worse (29 against 30, C07, every run). A strict reading per set would keep Qwen3.6 on 48 GB.
 - The 3-bit build would also qualify on 48 GB, with the same totals and 3.3 GB less memory. The 4-bit build was preferred for its publisher and its older commit.
-- Elsewhere the ranking is unchanged. On base M1 to M4 chips it names Qwen3.5-4B as Best, because no larger model meets the 6 s target there.
+- Elsewhere the ranking is unchanged. On chips where the larger picks miss the 6 s target (M1 to M4 at every size, M5 below 48 GB), Settings names Qwen3.5-4B as Best. Every Pro, Max and Ultra but the M4 Max counts as its base chip (`LanguageModelCoordinator.chipProfile`).
 
 ### D2. Table rows are read before the GPU step
 

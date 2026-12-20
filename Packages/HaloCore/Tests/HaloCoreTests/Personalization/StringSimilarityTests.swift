@@ -27,6 +27,7 @@ import Testing
             "xavier": "SFR", "science": "SSNS", "which": "WX", "ghost": "KHST", "bough": "B", "thumb": "0M",
             "nation": "NXN", "caesar": "KSR", "quick": "KK", "yellow": "YL", "gnome": "NM", "aero": "ER", "hugh": "H",
             "tchaikovsky": "XKFSK", "barclays": "BRKLS", "barkleys": "BRKLS", "oluwaseun": "OLWSN",
+            "shovel": "XFL", "river": "RFR",
         ]
         for (word, key) in expected { #expect(StringSimilarity.metaphone(word) == key, "\(word)") }
     }
