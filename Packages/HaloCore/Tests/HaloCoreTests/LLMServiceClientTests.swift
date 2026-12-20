@@ -11,6 +11,7 @@ private enum LLMEvent: Equatable, Sendable {
     case embed
     case cancel(String)
     case pressure(String)
+    case textRemoved(Int)
 }
 
 /// Answers the LLM interface from fixed data and records what arrives on its connection.
@@ -172,6 +173,11 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
 
     func simulatePressure(level: String) {
         record(.pressure(level))
+    }
+
+    func textRemoved(count: Int, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record(.textRemoved(count))
+        Self.send(LLMReply.value(LLMAck()), to: reply)
     }
 }
 

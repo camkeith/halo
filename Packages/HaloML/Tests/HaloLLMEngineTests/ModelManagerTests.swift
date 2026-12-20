@@ -302,6 +302,179 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(h.cacheClears.all.count == before + 1)
     }
 
+    // MARK: Continuing from the last Ask prompt (speed-up-answers D3 to D6)
+
+    /// The prompt tokens the fake model read for a request with this much text.
+    private func prefilled(
+        _ h: Harness, _ characters: Int, role: ModelRole = .agent, removals: Int? = 0
+    ) async throws -> Int {
+        let before = h.log.all.count
+        var request = LLMRequest(
+            role: role, messages: userMessage(String(repeating: "a", count: characters)), maxTokens: 4)
+        request.removals = removals
+        #expect(try await h.manager.generate(request).text == "OK")
+        return h.log.all.dropFirst(before).reduce(0) {
+            if case .prefill(_, let tokens) = $1 { $0 + tokens } else { $0 }
+        }
+    }
+
+    private func ready(clock: ManualClock? = nil) async throws -> Harness {
+        let h = try await Harness(clock: clock)
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        return h
+    }
+
+    /// The kept states go at a memory warning, when memory is short and with their model. No other work touches them.
+    @Test func anAskStepContinuesFromTheLastPrompt() async throws {
+        let h = try await ready()
+        let whole = try await prefilled(h, 1_200)
+        #expect(whole > 1_200)
+        #expect(try await prefilled(h, 1_200) == 0)
+        #expect(try await prefilled(h, 1_200, role: .notes) == whole)
+        #expect(try await prefilled(h, 1_200, role: .rewrite) == whole)
+        // Without a count a request uses nothing and leaves nothing.
+        #expect(try await prefilled(h, 1_200, removals: nil) == whole)
+        #expect(try await prefilled(h, 1_100, removals: nil) == whole - 100)
+        #expect(try await prefilled(h, 1_200) == 0)
+
+        let clears = h.cacheClears.all.count
+        await h.manager.handlePressure(.warning)
+        #expect(h.cacheClears.all.count == clears + 1)
+        #expect(try await prefilled(h, 1_200) == whole)
+        #expect(try await prefilled(h, 1_200) == 0)
+
+        // Room for the request and the margin, but not for the states too: it neither waits nor keeps.
+        h.memory.free.withLock { $0 = (1 << 30) + 250_000_000 }
+        #expect(try await prefilled(h, 1_200) == whole)
+        #expect(try await prefilled(h, 1_200) == whole)
+        h.memory.free.withLock { $0 = 1 << 40 }
+        #expect(try await prefilled(h, 1_200) == whole)
+        #expect(try await prefilled(h, 1_200) == 0)
+
+        _ = await h.manager.activate(ActivateRequest(spec: spec9B, loadNow: true))
+        #expect(try await prefilled(h, 1_200) == whole)
+    }
+
+    /// Memory the kept states hold never decides which model is loaded: they go before the free memory is read.
+    @Test func loadingAnotherModelDropsWhatIsKeptFirst() async throws {
+        let h = try await ready()
+        _ = try await prefilled(h, 1_200)
+        let clears = h.cacheClears.all.count
+        let outcome = await h.manager.activate(ActivateRequest(spec: spec9B, slot: .second, loadNow: true))
+        guard case .ready(_, beside: true) = outcome else {
+            Issue.record("\(outcome)")
+            return
+        }
+        #expect(h.cacheClears.all.count == clears + 1)
+        _ = await h.manager.activate(ActivateRequest(spec: spec9B, slot: .second, loadNow: true))
+        #expect(h.cacheClears.all.count == clears + 1)
+    }
+
+    /// The same for the model a question names.
+    @Test func aQuestionForAnotherModelIsDecidedWithoutWhatIsKept() async throws {
+        let h = try await ready()
+        _ = try await prefilled(h, 1_200)
+        h.memory.free.withLock { $0 = 0 }
+        h.onCacheClear.run.withLock { $0 = { [memory = h.memory] in memory.free.withLock { $0 = 1 << 40 } } }
+        let other = try #require(ModelRegistry.languageModels.first)
+        var request = Self.ask(maxTokens: 4)
+        request.expectedModelID = other.id
+        #expect(try await h.manager.generate(request).text == "OK")
+        #expect(await h.residency() == [spec4B.id: .main, other.id: .second])
+    }
+
+    /// A request that does not fit takes the kept states' memory before it waits.
+    @Test func aRequestTakesTheKeptMemoryBeforeItWaits() async throws {
+        let clock = ManualClock()
+        let h = try await ready(clock: clock)
+        let whole = try await prefilled(h, 1_200)
+        h.memory.free.withLock { $0 = 0 }
+        h.onCacheClear.run.withLock { $0 = { [memory = h.memory] in memory.free.withLock { $0 = 1 << 40 } } }
+        #expect(try await prefilled(h, 1_200, role: .rewrite) == whole)
+        #expect(try await prefilled(h, 1_200) == whole)
+    }
+
+    @Test func whatIsKeptGoesFiveMinutesAfterTheLastReply() async throws {
+        let clock = ManualClock()
+        let h = try await ready(clock: clock)
+        let whole = try await prefilled(h, 1_200)
+        #expect(ModelManager.reuseIdle == .seconds(300))
+        await eventually { clock.sleeperCount == 1 }
+        clock.advance(by: .seconds(299))
+        #expect(try await prefilled(h, 1_200) == 0)
+
+        // That reply started the time again; a draft, which asks for no text, does not.
+        await eventually { clock.sleeperCount == 1 }
+        clock.advance(by: .seconds(299))
+        var draft = LLMRequest(role: .agent, messages: userMessage("Hello"), maxTokens: 0)
+        draft.expectedModelID = spec4B.id
+        draft.removals = 0
+        _ = try await h.manager.generate(draft)
+        let clears = h.cacheClears.all.count
+        clock.advance(by: .seconds(1))
+        await eventually { h.cacheClears.all.count == clears + 1 }
+        #expect(await h.residency() == [spec4B.id: .main])
+        #expect(try await prefilled(h, 1_200) == whole)
+    }
+
+    /// A cancelled question may have kept its prompt already, so it starts the five minutes too.
+    @Test func aCancelledQuestionStartsTheFiveMinutes() async throws {
+        let clock = ManualClock()
+        let h = try await Self.streaming(clock: clock)
+        var request = Self.ask(maxTokens: 2_000)
+        request.removals = 0
+        let (manager, sent) = (h.manager, request)
+        let before = h.log.all.count
+        h.log.stepSeconds.withLock { $0 = 0.001 }
+        let asking = Task { try await manager.generate(sent) }
+        await eventually { h.log.all.count > before + 3 }
+        await manager.cancel(requestID: request.id)
+        #expect(try await asking.value.finish == .cancelled)
+        await eventually { clock.sleeperCount == 1 }
+        let clears = h.cacheClears.all.count
+        clock.advance(by: .seconds(300))
+        await eventually { h.cacheClears.all.count == clears + 1 }
+    }
+
+    /// Text that was removed is gone from what is kept, and a prompt that had read it leaves nothing.
+    @Test func removedTextLeavesNothingBehind() async throws {
+        let h = try await ready()
+        let whole = try await prefilled(h, 1_200)
+        let clears = h.cacheClears.all.count
+        await h.manager.textRemoved(count: 1)
+        #expect(h.cacheClears.all.count == clears + 1)
+        #expect(try await prefilled(h, 1_200, removals: 1) == whole)
+        #expect(try await prefilled(h, 1_200, removals: 1) == 0)
+
+        // A question that began to read before the removal, and arrives after it.
+        #expect(try await prefilled(h, 1_200, removals: 0) == whole)
+        #expect(h.cacheClears.all.count == clears + 2)
+
+        // One that arrives before the signal does its work.
+        #expect(try await prefilled(h, 1_200, removals: 2) == whole)
+        #expect(h.cacheClears.all.count == clears + 3)
+        #expect(try await prefilled(h, 1_200, removals: 2) == 0)
+    }
+
+    /// The signal comes while a question is being answered and another one waits for its turn.
+    @Test func aRunningAndAWaitingQuestionLeaveNothingAfterARemoval() async throws {
+        let h = try await Self.streaming()
+        h.log.stepSeconds.withLock { $0 = 0.001 }
+        let requests = (0..<2).map { _ in
+            var request = Self.ask(String(repeating: "a", count: 1_200), maxTokens: 100)
+            request.removals = 0
+            return request
+        }
+        let before = h.log.all.count
+        let running = await Self.startTogether(h, requests)
+        await eventually { h.log.all.count > before + 8 }
+        await h.manager.textRemoved(count: 1)
+        let clears = h.cacheClears.all.count
+        for task in running { _ = try await task.value }
+        #expect(h.cacheClears.all.count == clears + 2)
+        #expect(await h.manager.keepsNothing)
+    }
+
     /// Review finding: a check that unloaded the idle main model gives way to an interactive request, which loads
     /// the main model again instead of waiting 30 s for memory the check holds.
     @Test func anInteractiveRequestDuringACheckThatUnloadedMainLoadsMainAgain() async throws {
