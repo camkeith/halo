@@ -88,6 +88,7 @@ public struct MeetingView: View {
     @State private var dialog: MeetingViewDialog?
     @State private var atEnd = true
     @State private var width: CGFloat = 0
+    @State private var height: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
     /// The transcript takes keyboard focus when the page opens, so the inline title is never put into editing with
     /// its text selected; the arrow and page keys scroll the transcript.
@@ -123,6 +124,7 @@ public struct MeetingView: View {
         shownCitation = nil
         tab = .transcript
         transcriptFocused = true
+        replay?.holdTarget()
         actions.summary(.play(anchor))
     }
 
@@ -178,7 +180,15 @@ public struct MeetingView: View {
             } action: {
                 width = $0
             }
-            .background { PageKeys(replay: replay).focused($transcriptFocused) }
+            .background(alignment: .top) {
+                // Also under a page shorter than the window, so a click there ends an edit of the title.
+                PageKeys(replay: replay).focused($transcriptFocused).frame(minHeight: height, maxHeight: .infinity)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            height = $0
         }
         .scrollPosition($position)
         .defaultFocus($transcriptFocused, true)
@@ -671,7 +681,10 @@ private struct PageKeys: View {
                 return .handled
             }
             .onKeyPress(keys: [.pageUp, .pageDown, .upArrow, .downArrow, .home, .end]) { press in
-                guard let scroll = anchor.enclosingScrollView else { return .ignored }
+                // With Command or Option an arrow is another command, such as the window's Back.
+                guard press.modifiers.isDisjoint(with: [.command, .option, .control]),
+                    let scroll = anchor.enclosingScrollView
+                else { return .ignored }
                 move(scroll, press.key)
                 return .handled
             }

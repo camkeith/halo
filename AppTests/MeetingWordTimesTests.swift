@@ -110,6 +110,8 @@ import os
 
         // "ship" runs from 5.1 s to 5.2 s.
         #expect(times.wordStart(id: "line", location: 4) == 5.1)
+        // Past the middle of the last letter.
+        #expect(times.wordStart(id: "line", location: 17) == 5.3)
         let highlight = try #require(times.highlight(id: "line", at: 5.15))
         #expect(highlight.current == NSRange(location: 3, length: 4) && highlight.playedUpperBound == 7)
         #expect(highlight.currentMilliseconds == 100)
@@ -124,23 +126,22 @@ import os
         #expect(speech.isZeroed)
     }
 
-    @Test func aLineThatCannotBeTimedIsNotTriedAgain() async throws {
+    @Test func aLineWithOtherWordsIsNotTriedAgain() async throws {
         let call = try await Call()
         defer { call.temporary.remove() }
-        // The first pass hears something else, the second one fails.
-        let speech = Speech { $0 == 0 ? Self.words("nothing like that at all") : nil }
+        let speech = Speech { _ in Self.words("nothing like that at all") }
         let times = MeetingWordTimes(transcribe: speech.transcribe)
         var ready: [String] = []
         times.onReady = { ready.append($0) }
         times.use(
             call.source,
             segments: [
-                call.segment("other words", 0, 1_000), call.segment("failed", 1_000, 2_000),
+                call.segment("other words", 0, 1_000), call.segment("silent", 1_000, 2_000),
                 call.segment("long", 2_000, 62_001), call.segment("no audio", 3_000, 4_000, track: .others),
                 call.segment("empty", 5_000, 5_000),
             ], language: .en)
         for _ in 0..<2 {
-            for id in ["other words", "failed", "long", "no audio", "empty", "unknown"] {
+            for id in ["other words", "silent", "long", "no audio", "empty", "unknown"] {
                 #expect(await times.timeline(for: id) == nil)
                 #expect(times.highlight(id: id, at: 0.5) == nil)
             }
@@ -149,6 +150,44 @@ import os
         #expect(speech.clips.count == 2)
         #expect(speech.isZeroed)
         #expect(ready.isEmpty)
+    }
+
+    /// While the speech model loads the service gives no words. The lines get theirs later, and are not asked for
+    /// again and again until then.
+    @Test func aLineWithoutAnAnswerIsTriedAgainLater() async throws {
+        let call = try await Call()
+        defer { call.temporary.remove() }
+        let speech = Speech { $0 < 2 ? nil : Self.words("we ship on monday") }
+        var now = ContinuousClock.now
+        let times = MeetingWordTimes(now: { now }, transcribe: speech.transcribe)
+        var ready: [String] = []
+        times.onReady = { ready.append($0) }
+        times.use(
+            call.source, segments: [call.segment("a", 0, 1_000), call.segment("b", 1_000, 2_000)], language: .en)
+        for _ in 0..<5 {
+            times.prepare(from: 0)
+            #expect(await times.timeline(for: "a") == nil)
+            #expect(await times.timeline(for: "b") == nil)
+        }
+        #expect(speech.clips.count == 2 && ready.isEmpty)
+        now += MeetingWordTimes.retryInterval
+        times.prepare(from: 0)
+        #expect(await eventually { ready == ["a", "b"] })
+        #expect(speech.clips.count == 4 && speech.isZeroed)
+    }
+
+    /// The clip starts before its line, so the first word can be heard there. Its start is then the line's.
+    @Test func aFirstWordHeardBeforeItsLineStartsWithIt() async throws {
+        let call = try await Call()
+        defer { call.temporary.remove() }
+        // The clip starts at 4.8 s, so "we" is heard at 4.9 s.
+        let speech = Speech { _ in Self.words("we ship on monday", every: 200, from: 100) }
+        let times = MeetingWordTimes(transcribe: speech.transcribe)
+        times.use(call.source, segments: [call.segment("line", 5_000, 6_000)], language: .en)
+        _ = await times.timeline(for: "line")
+        #expect(times.wordStart(id: "line", location: 0) == 5)
+        #expect(times.wordStart(from: 5.05, forward: false) == 5)
+        #expect(times.wordStart(id: "line", location: 4) == 5.1)
     }
 
     @Test func linesAheadAreTimedOneAtATimeAndAClickGoesFirst() async throws {
@@ -223,6 +262,8 @@ import os
         times.use(call.source, segments: [call.segment("line", 0, 1_000, "we ship on tuesday")], language: .en)
         #expect(times.highlight(id: "line", at: 0.1) == nil)
         #expect(await times.timeline(for: "line") != nil)
+        times.use(call.source, segments: [call.segment("line", 0, 1_000, "we ship on tuesday")], language: .de)
+        #expect(times.highlight(id: "line", at: 0.1) == nil)
         times.use(nil, segments: [], language: .en)
         #expect(times.highlight(id: "line", at: 0.1) == nil && times.spokenWords(near: 0.1).isEmpty)
         times.prepare(from: 0)
@@ -254,6 +295,76 @@ import os
         #expect(await eventually { started.withLockUnchecked { $0?.isUnloaded == true } })
         try await Task.sleep(for: .milliseconds(50))
         #expect(ready == 0 && times.highlight(id: "line", at: 0.1) == nil)
+    }
+
+    /// A pass that waits behind a long Retry does not hear the cancel until then; its audio is gone at once.
+    @Test func aCancelledPassLetsGoOfItsAudioAtOnce() async throws {
+        let call = try await Call()
+        defer { call.temporary.remove() }
+        let (retry, ended) = AsyncStream<Void>.makeStream()
+        let queue = Task.detached { for await _ in retry {} }
+        let clips = OSAllocatedUnfairLock<[DecryptedAudio]>(uncheckedState: [])
+        let times = MeetingWordTimes { audio, _ in
+            clips.withLockUnchecked { $0.append(audio) }
+            // A task's value is waited for also after a cancel.
+            await queue.value
+            return nil
+        }
+        times.use(call.source, segments: [call.segment("line", 0, 1_000)], language: .en)
+        times.prepare(from: 0)
+        #expect(await eventually { clips.withLockUnchecked { $0.count } == 1 })
+        let audio = try #require(clips.withLockUnchecked { $0.first })
+        #expect(!audio.isUnloaded)
+        times.cancel()
+        #expect(audio.isUnloaded)
+        // The next clip is not read before the cancelled pass has ended.
+        times.prepare(from: 0)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(clips.withLockUnchecked { $0.count } == 1)
+        ended.finish()
+        #expect(await eventually { clips.withLockUnchecked { $0.count } == 2 })
+        times.use(nil, segments: [], language: .en)
+    }
+
+    /// Both sides at once: the line that started last is the one whose words the player names, and each line is heard
+    /// on its own side.
+    @Test func twoLinesAtOnceAreHeardOnTheirOwnSides() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await store.createMeeting(
+            createdAt: Date(), title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        for (track, level) in [(MeetingTrack.me, Float(0.25)), (.others, 0.75)] {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
+            for _ in 0..<4 {
+                try await store.appendMeetingAudio(
+                    id: id, track: track, samples: Array(repeating: level, count: SpeechAudioFormat.sampleRate))
+            }
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .done)
+        let source = try await MeetingPlaybackAudio(record: try #require(try await store.meeting(id: id)), store: store)
+        let times = MeetingWordTimes { audio, _ in
+            let level = audio.withSamples(in: 1_000..<1_001) { $0[0] } ?? 0
+            return Self.words(level < 0.5 ? "we ship on monday" : "please call jon today")
+        }
+        func segment(_ id: String, _ start: Int, _ text: String, _ track: MeetingTrack) -> MeetingSegment {
+            MeetingSegment(
+                id: id, track: track, pass: .final, startMs: start, endMs: 3_000, text: text, taint: .firstParty,
+                gated: false)
+        }
+        times.use(
+            source,
+            segments: [
+                segment("mine", 1_000, "we ship on monday", .me),
+                segment("theirs", 1_200, "please call jon today", .others),
+            ], language: .en)
+        #expect(await times.timeline(for: "mine") != nil)
+        #expect(await times.timeline(for: "theirs") != nil)
+        #expect(times.spokenWords(near: 1.25).first == "please")
+        #expect(times.wordStart(from: 1.25, forward: true) == 1.3)
     }
 
     /// What is asked each second of playback looks at the lines near the playhead only.

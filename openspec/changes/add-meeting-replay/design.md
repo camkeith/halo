@@ -52,7 +52,7 @@ Part B had a different rule for the other side: ink-2 when spoken and ink-3 when
 
 ### D5. Following
 
-The line being spoken scrolls to about a third from the top when it is out of view, over `snap` (instant under Reduce Motion), at most twice a second. A line taller than the page counts as in view when its top is. Any move of the page that Halo did not ask for (a wheel, a scroller, a key, VoiceOver, a selection dragged past the edge) stops it and shows "Jump to Playing" in the player's bottom row. A new layout is not a move by the person, and nothing scrolls while the mouse button is down. Any seek starts it again. When both sides talk at once, the line that started last is the one followed; both lines darken. Nothing scrolls while the Summary tab shows.
+The line being spoken scrolls to about a third from the top when it is out of view, over `snap` (instant under Reduce Motion), at most twice a second. A line taller than the page counts as in view when its top is. Any move of the page that Halo did not ask for (a wheel, a scroller, a key, VoiceOver, a selection dragged past the edge) stops it and shows "Jump to Playing" in the player's bottom row. A new layout is not a move by the person, and nothing scrolls while the mouse button is down. Any seek starts it again. When both sides talk at once, the line that started last is the one followed; both lines darken. When that line ends and the other side still speaks an earlier one, following returns to that one (As built, after the second audit). Nothing scrolls while the Summary tab shows.
 
 A SwiftUI `ScrollView` on macOS is an `NSScrollView`, so the reader listens for `willStartLiveScrollNotification` and `didLiveScrollNotification` from the scroll view that holds its rows, as Dictations does. Keys, VoiceOver and a dragged selection post neither, so it also looks at every change of the clip view's bounds (As built, after the first audit). The builder confirms this with a trackpad, a wheel mouse and a scroller drag (task 1.12).
 
@@ -152,7 +152,7 @@ Where the code differs from the plan, and why:
 
 After the first audit (2026-12-20):
 
-- **Who moved the page.** The reader hears every bounds change of the rows' clip view. A move is the person's unless it lies between where the reader's own scroll was and where it goes, follows a jump to an unbuilt line or to a citation within half a second, comes within 100 ms of a new width or height, or takes a page that got shorter up to its new end.
+- **Who moved the page.** The reader hears every bounds change of the rows' clip view. A move is the person's unless it lies between where the reader's own scroll was and where it goes, belongs to the reader's jump to an unbuilt line, which ends when that line is in view, or follows a citation within half a second, comes within 100 ms of a new width or height, or takes a page that got shorter up to its new end.
 - **The reader scrolls the clip view itself** to a line that has a view. After an animated `ScrollViewProxy.scrollTo`, SwiftUI took the page back to its target on the next move from outside, even a second later. A line without a view is reached with `scrollTo`, not animated.
 - **A line can have two views.** SwiftUI keeps the views of some lines that left, hidden, and can show either again without an update. The reader writes to both and measures the one that shows. After a window resize it had measured none, and following stood still or scrolled three times for nothing.
 - **The page's focus sits on a view behind its content**, not on the `ScrollView`. With the focus on the whole page, a page that is scrolled gave it to the title, and the page heard Space for the buttons on it. The view handles Space, and the arrow and page keys itself: offscreen, SwiftUI did not scroll for them.
@@ -162,17 +162,29 @@ After the first audit (2026-12-20):
 - **Jump to Playing stands in the player's bottom row**, beside Volume, at a fixed row height, so it covers no line and the page does not move. Where the title does not fit it is the symbol alone.
 - **Increase Contrast** adds a 2 pt ink rule beside the lines already spoken. A line's time is `ink-2` on its fill.
 
+After the second audit (2026-12-20):
+
+- **A line breaks where `Text` broke it.** With AppKit's defaults 24 of 750 random rows put their last words on another line once the audio was ready, though every height was equal; the first comparison had only texts where both agree. A meeting's rows use the standard line break strategy and left alignment, and 0 of 750 differ. Dictations keep their own breaks.
+- **Back to a long line after a short reply.** The followed line is the last one that is still being spoken. If a later line has ended, the page asks only whether the long line's spoken row is in view (the whole line while it has no word times), and goes to that row when it is not. It comes back to the long line, and leaves it again for the next reply, only 3 s after its last scroll, so short replies do not take it back and forth. A seek or Jump to Playing does not wait.
+- **One wheel tick ends the page's own scroll.** The rule of the first audit covers it; it has a test now.
+- **A jump ends when its line is in view**, not after half a second: on a busy Mac it landed later, counted as the person, and stopped following. After three jumps without the line in view the page's moves are the person's again. A scroll to a citation has the same rule.
+- **The view with the page's focus is at least as tall as the window**, so a click under a short transcript also ends an edit of the title.
+- **A clicked citation holds following from the click**, not from its own scroll a moment later, or the page went to the line twice.
+
 Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel event, its `contentInsets` include the player below it, and VoiceOver reads a row as one element with Play from Here and does not see the text view in it. All three are tests. A trackpad and a scroller drag are for task 1.12.
 
 ## As built, slice 2 (2026-12-20)
 
 - **Words ahead are asked for once for each second of audio**, not when a new line starts. Both find the same lines, and this needs no signal from the reader. It also finds a line that comes within 20 seconds while a long one is still being spoken. The search starts 60 seconds before the playhead, the longest line that is timed, so its cost does not grow with the meeting (`askingAheadInALongCallCostsTheSame`).
 - **A pass waits for the one before it to end, also a cancelled one**, so two clips are never in memory at once.
-- **Nothing shows while a clicked word's time is worked out**, also after 300 ms. A clip is at most a minute and goes first; the click acts when the time is there, or at the line's start when there is none.
+- **Nothing shows while a clicked word's time is worked out**, also after 300 ms. A clip is at most a minute and goes first; the click acts when the time is there, or at the line's start when there is none. It waits at most a second, because the pass can stand behind a Retry of a long dictation; then it goes to the line's start, and another click, a seek or a pause ends the wait.
 - **Option and an arrow key on the contour** move by word in a timed line, and by line past its ends and everywhere else. The plan gave a line without times no step at all.
 - **While a dictation or a meeting captures**, a click on a word without a known time moves the playhead to its line, because no pass may start.
 - **The Play tooltip** says it plays from the word you clicked only after a click that moved to a word. After one that went to a line's start it stays "Play (Space)".
-- **A line that failed is not tried again** until the page opens again or the transcript changes, as planned. This includes a pass the speech service could not run, for example while its model loads.
+- **A line whose words did not match is not tried again** until the page opens again or the transcript changes, as planned. A line the service gave no answer for, for example while its model loads, is tried again after 5 seconds when playback next asks for it.
+- **A seek while paused times the new place**, once the playhead has been let go.
+- **A first word heard before its line starts with the line.** The clip begins 200 ms earlier, and the line is not lit there.
+- **A cancelled pass zeroes its clip at once**, also while it waits behind a Retry. The empty buffer, at most 3.9 MB, is freed when its turn comes.
 
 ## Review
 

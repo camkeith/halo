@@ -174,7 +174,12 @@ import Testing
         late.wantsLayer = true
         reader.register(late, lineID: "a")
         #expect(late.appliedBound == Self.length)
-        #expect(late.layer?.animation(forKey: "engage") == nil)
+        // A layer keeps a transition under its own key, whatever key it was added with.
+        #expect(late.layer?.animationKeys()?.isEmpty != false)
+        reader.update(isAvailable: true, isEngaged: false, isPlaying: false, rate: 1, seeks: 0)
+        #expect(late.layer?.animationKeys()?.isEmpty == false, "the end of playback fades")
+        reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 0)
+        reader.advance(to: 1.5)
         // New words in a row lose the old highlight and get it again.
         late.string = "We ship"
         late.resetHighlight()
@@ -265,6 +270,7 @@ import Testing
             [Self.line("a", 0, 60_000), Self.line("b", 1_000, 60_000), Self.line("c", 70_000, 80_000)], clock: clock)
         withExtendedLifetime(views) {}
         var serials: [Int] = []
+        var last = -Double.infinity
         for frame in 0..<600 {
             clock.now = Double(frame) / 60
             reader.advance(to: 2 + clock.now)
@@ -272,6 +278,8 @@ import Testing
             if let target = reader.target, target.serial != serials.last {
                 serials.append(target.serial)
                 #expect(target.lineID == "b" && !target.isTall)
+                #expect(clock.now - last >= 0.5)
+                last = clock.now
             }
         }
         #expect(serials.count == MeetingReplayReader.targetTries)

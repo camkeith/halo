@@ -16,11 +16,13 @@ import Testing
         var playedFrames: Int?
         var onInterruption: (@MainActor () -> Void)?
         var finish: [@MainActor @Sendable (MeetingTrack) -> Void] = []
+        var fails = false
         func setVolume(_ volume: Float, for track: MeetingTrack) {}
         func schedule(
             me: AVAudioPCMBuffer, others: AVAudioPCMBuffer,
             finished: @escaping @MainActor @Sendable (MeetingTrack) -> Void
         ) throws {
+            if fails { throw MeetingPlaybackError.invalidBuffer }
             finish.append(finished)
         }
         func start() throws {}
@@ -36,18 +38,19 @@ import Testing
         let page: MeetingPageModel
 
         @MainActor init(
-            final: [LiveTranscriptSegment], live: [MeetingTrack: [MeetingSegmentDraft]] = [:], speech: Speech? = nil
+            final: [LiveTranscriptSegment], live: [MeetingTrack: [MeetingSegmentDraft]] = [:], speech: Speech? = nil,
+            seconds: Int = 2, language: String = "en"
         ) async throws {
             temporary = try await TemporaryStore()
             let store = temporary.store
             let created = Date()
             id = try await store.createMeeting(
-                createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: "en",
+                createdAt: created, title: "Recorded call", sourceApp: nil, inPerson: false, language: language,
                 calendarSeriesKey: nil, occurrenceDate: nil)
             for track in MeetingTrack.allCases {
                 try await store.beginMeetingJournal(
                     id: id, track: track, startOffsetMs: 0, createdAt: created, audioExpiresAt: nil)
-                for _ in 0..<2 {
+                for _ in 0..<seconds {
                     try await store.appendMeetingAudio(
                         id: id, track: track, samples: Array(repeating: 0.5, count: SpeechAudioFormat.sampleRate))
                 }
@@ -57,13 +60,15 @@ import Testing
                 try await store.insertLiveSegments(meetingID: id, track: track, segments: segments, onSpeakers: false)
             }
             try await store.setMeetingState(
-                id: id, .processing, endedAt: created, durationMs: 2_000, autoStopReason: nil)
+                id: id, .processing, endedAt: created, durationMs: seconds * 1_000, autoStopReason: nil)
             try await Self.commit(final, id: id, store: store)
             playback = MeetingPlaybackController(
                 queue: MeetingPlaybackQueue(output: output),
                 words: speech.map { speech in
-                    MeetingWordTimes { audio, _ in await speech.transcribe(audio) }
+                    MeetingWordTimes { audio, language in await speech.transcribe(audio, language) }
                 }, defaults: LibraryTestStore.defaults())
+            // The tests that let a click wait too long say so.
+            playback.clickWait = .seconds(60)
             var context = MeetingPageContext(
                 store: store, coordinator: nil, languageSupport: { _ in .live }, echoModel: { .notDownloaded },
                 downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {})
@@ -95,6 +100,7 @@ import Testing
     private actor Speech {
         private(set) var passes = 0
         private(set) var cancelled = 0
+        private(set) var languages: [DictationLanguage] = []
         private var isOpen: Bool
         private let words: [String]
 
@@ -105,8 +111,9 @@ import Testing
 
         func open() { isOpen = true }
 
-        func transcribe(_ audio: DecryptedAudio) async -> [TranscriptWord]? {
+        func transcribe(_ audio: DecryptedAudio, _ language: DictationLanguage) async -> [TranscriptWord]? {
             passes += 1
+            languages.append(language)
             while !isOpen, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
             if Task.isCancelled {
                 cancelled += 1
@@ -157,19 +164,38 @@ import Testing
 
     /// Playback follows the lines the page shows: no live line that a final one replaced, and none past the audio.
     @Test func theReaderHasTheShownLinesThatTheAudioReaches() async throws {
+        // The final pass removes its track's live lines, so this one is stored after it.
         let call = try await Recorded(
             final: [Self.final(0, 800, "Good morning"), Self.final(2_000, 2_600, "Past the end")],
-            live: [
-                .me: [MeetingSegmentDraft(startMs: 0, endMs: 700, text: "Good mourning")],
-                .others: [MeetingSegmentDraft(startMs: 900, endMs: 1_500, text: "Hello")],
-            ])
+            live: [.others: [MeetingSegmentDraft(startMs: 900, endMs: 1_500, text: "Hello")]])
         defer { call.close() }
+        try await call.temporary.store.insertLiveSegments(
+            meetingID: call.id, track: .me,
+            segments: [MeetingSegmentDraft(startMs: 0, endMs: 700, text: "Good mourning")], onSpeakers: false)
+        await call.page.refresh()
         let input = try #require(call.page.input)
         #expect(Set(input.shownSegments.map(\.text)) == ["Good morning", "Hello", "Past the end"])
+        let hidden = try #require(input.segments.first { $0.text == "Good mourning" })
+        #expect(!input.shownSegments.contains(hidden))
         for segment in input.segments {
             let isShown = input.shownSegments.contains(segment) && segment.startMilliseconds < 2_000
             #expect((call.playback.reader.line(segment.id) != nil) == isShown)
         }
+    }
+
+    /// The audio device goes, or cannot start: the rows and the keys know that nothing plays.
+    @Test func aLostDeviceStopsTheReader() async throws {
+        let call = try await Recorded(final: [Self.final(0, 800, "Good morning")])
+        defer { call.close() }
+        let reader = call.playback.reader
+        call.playback.play()
+        #expect(reader.isPlaying)
+        call.output.onInterruption?()
+        #expect(!call.playback.isPlaying && !reader.isPlaying && reader.isAvailable)
+        call.output.fails = true
+        call.playback.play()
+        #expect(await eventually { call.playback.unavailable })
+        #expect(!reader.isPlaying && !reader.isAvailable)
     }
 
     /// A new final transcript can hear other words at the same times; its lines have other ids.
@@ -264,6 +290,100 @@ import Testing
         await held.open()
         try await Task.sleep(for: .milliseconds(100))
         #expect(paused.playback.playbackPosition == 0 && !paused.playback.isPlaying)
+
+        let late = Speech("We ship on Monday", isOpen: false)
+        let (sought, _, last) = try await Self.words(late)
+        defer { sought.close() }
+        sought.playback.reader.play(last, 4, true)
+        sought.playback.seek(to: 0.5)
+        await late.open()
+        #expect(await eventually { sought.playback.wordStart(from: 1.15, forward: true) == 1.2 })
+        #expect(sought.playback.playbackPosition == 0.5 && !sought.playback.isPlaying)
+    }
+
+    /// Lines past the first 20 seconds get their words as the call plays, in the call's language.
+    @Test func laterLinesAreTimedAsTheCallPlays() async throws {
+        let speech = Speech("We ship on Monday")
+        let call = try await Recorded(
+            final: [Self.final(1_000, 1_900, "We ship on Monday"), Self.final(30_000, 30_900, "We ship on Monday")],
+            speech: speech, seconds: 32, language: "de")
+        defer { call.close() }
+        let playback = call.playback
+        playback.play()
+        #expect(await eventually { !playback.spokenWords(near: 1.15).isEmpty })
+        playback.frame(9.5)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await speech.passes == 1)
+        playback.frame(10.6)
+        #expect(await eventually { !playback.spokenWords(near: 30.15).isEmpty })
+        #expect(await speech.languages == [.de, .de])
+        // Past the last word the arrow goes on to the next line, and before the first one to the line before.
+        #expect(playback.wordStart(from: 1.35, forward: true) == 30)
+        #expect(playback.wordStart(from: 30, forward: false) == 1)
+    }
+
+    /// The times can stand behind a Retry of a long dictation. The click goes to its line then, and the times that come
+    /// later move nothing.
+    @Test(arguments: [true, false]) func aClickOnAWordDoesNotWaitLong(_ plays: Bool) async throws {
+        let speech = Speech("We ship on Monday", isOpen: false)
+        let (call, _, second) = try await Self.words(speech)
+        defer { call.close() }
+        let (playback, reader) = (call.playback, call.playback.reader)
+        playback.clickWait = .milliseconds(50)
+        reader.play(second, 4, plays)
+        #expect(playback.playbackPosition == 0)
+        #expect(await eventually { playback.playbackPosition == 1 })
+        #expect(playback.isPlaying == plays && playback.state?.armedFromWord == false)
+        await speech.open()
+        #expect(await eventually { !playback.spokenWords(near: 1.15).isEmpty })
+        #expect(playback.playbackPosition == 1)
+
+        // A seek, a pause and another click each end the wait.
+        playback.pause()
+        let held = Speech("We ship on Monday", isOpen: false)
+        let (other, _, line) = try await Self.words(held)
+        defer { other.close() }
+        other.playback.clickWait = .milliseconds(200)
+        other.playback.reader.play(line, 4, false)
+        other.playback.seek(to: 0.5)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(other.playback.playbackPosition == 0.5)
+        other.playback.reader.play(line, 4, false)
+        other.playback.pause()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(other.playback.playbackPosition == 0.5)
+        // A time's own click, which has no word, counts too.
+        other.playback.reader.play(line, 4, false)
+        other.playback.reader.play(try #require(other.shown.first), nil, false)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(other.playback.playbackPosition == 0)
+    }
+
+    /// Paused, the words of the new place are timed too; while the playhead is dragged, not those it passes.
+    @Test(arguments: [true, false]) func aSeekWhilePausedTimesTheNewPlace(_ scrubs: Bool) async throws {
+        let speech = Speech("We ship on Monday")
+        let (call, _, _) = try await Self.words(speech)
+        defer { call.close() }
+        let playback = call.playback
+        playback.seek(to: 1.15)
+        playback.play()
+        #expect(await eventually { !playback.spokenWords(near: 1.15).isEmpty })
+        playback.pause()
+        // The line before has ended, so only a seek into it asks for it.
+        #expect(await speech.passes == 1)
+        if scrubs { playback.actions.scrubbing(true) }
+        playback.seek(to: 0.1)
+        if scrubs {
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(await speech.passes == 1)
+            playback.actions.scrubbing(false)
+        }
+        var passes = 0
+        for _ in 0..<200 where passes < 2 {
+            passes = await speech.passes
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(passes == 2 && !playback.isPlaying)
     }
 
     /// Pointing at the player and clicking a word time words while nothing plays, and a dictation that starts then
@@ -448,18 +568,24 @@ import Testing
     }
 
     /// Jump to Playing stands in the player's row: the player keeps its height, so the page does not move.
+    /// `MeetingReplayReaderTests` has the button itself.
     @Test(arguments: [700.0, 420]) func jumpToPlayingDoesNotChangeThePlayersHeight(_ width: CGFloat) async throws {
         let input = Self.input(200)
         let playback = MeetingPlaybackController.fixture(input, at: 5)
         let host = NSHostingView(rootView: MeetingReplayBar(playback: playback).frame(width: width))
         host.layoutSubtreeIfNeeded()
         let before = host.fittingSize
+        let image = try #require(host.snapshot())
         playback.reader.showsTranscript = true
         playback.reader.userScrolled()
         try #require(playback.reader.canJump)
         try await Task.sleep(for: .milliseconds(100))
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize == before)
+        #expect(try #require(host.snapshot()) != image, "the button is in the player")
+        playback.reader.jumpToPlaying()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try #require(host.snapshot()) == image, "and nothing else changed")
     }
 
     /// Controls, Jump to Playing, with a dictation shown: its detail takes the command before the window can.
@@ -506,5 +632,15 @@ import Testing
         #expect(controller.validateMenuItem(item))
         controller.jumpToPlaying(nil)
         #expect(reader.isFollowing && !controller.validateMenuItem(item))
+    }
+}
+
+extension NSView {
+    fileprivate func snapshot() -> Data? {
+        frame.size = fittingSize
+        layoutSubtreeIfNeeded()
+        guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        cacheDisplay(in: bounds, to: image)
+        return image.tiffRepresentation
     }
 }

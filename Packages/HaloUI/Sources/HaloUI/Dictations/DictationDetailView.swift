@@ -400,13 +400,18 @@ public final class DictationDetailScrollView: NSScrollView {
 
     /// SF Pro 15/22 in `ink`: dictated words are the user's words (DESIGN.md), so not New York. Each replacement's
     /// words carry a 1 pt dotted underline in `ink-3` (D10); the letters keep `ink`. A meeting's line passes its own
-    /// size, with no gap between paragraphs, and its speaker's color (add-meeting-replay D1).
+    /// size, with no gap between paragraphs, its speaker's color, and line breaks where SwiftUI's `Text` has them
+    /// (add-meeting-replay D1).
     static func reading(
         _ text: String, markers: [DictationReplacementMarker] = [], size: CGFloat = 15, lineHeight: CGFloat = 22,
         lineSpacing: CGFloat = 0, paragraphGap: CGFloat = HaloTokens.Layout.paragraphGap,
-        color: ColorToken = HaloTokens.Color.ink
+        color: ColorToken = HaloTokens.Color.ink, breaksAsText: Bool = false
     ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
+        if breaksAsText {
+            paragraph.lineBreakStrategy = .standard
+            paragraph.alignment = .left
+        }
         paragraph.minimumLineHeight = lineHeight
         paragraph.maximumLineHeight = lineHeight
         paragraph.lineSpacing = lineSpacing

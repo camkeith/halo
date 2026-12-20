@@ -13,18 +13,34 @@ extension MeetingReplayReaderTests {
         override var isMainWindow: Bool { true }
         override var canBecomeKey: Bool { true }
 
-        func press(_ code: UInt16, _ key: Int) {
+        func press(_ code: UInt16, _ key: Int, _ modifiers: NSEvent.ModifierFlags = []) {
             let characters = String(UnicodeScalar(key)!)
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 sendEvent(
                     NSEvent.keyEvent(
-                        with: type, location: .zero, modifierFlags: code == 49 ? [] : [.function], timestamp: 0,
+                        with: type, location: .zero, modifierFlags: code == 49 ? [] : modifiers.union(.function),
+                        timestamp: 0,
                         windowNumber: windowNumber, context: nil, characters: characters,
                         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
             }
         }
 
         func space() { press(49, 32) }
+
+        /// AppKit drops mouse events for a window that is not on screen, so this does what it does with one: the view
+        /// under the pointer takes the focus if it can, then it gets the click.
+        func click(_ point: NSPoint) throws {
+            func event(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0)!
+            }
+            let hit = try #require(contentView?.superview?.hitTest(point))
+            if hit !== firstResponder, hit.acceptsFirstResponder { makeFirstResponder(hit) }
+            hit.mouseDown(with: event(.leftMouseDown))
+            hit.mouseUp(with: event(.leftMouseUp))
+        }
     }
 
     /// Every place the page goes to.
@@ -276,6 +292,116 @@ extension MeetingReplayReaderTests {
         #expect(page.reader.isFollowing)
     }
 
+    /// One tick of a wheel, or any other move, in the middle of the page's own scroll ends it: the page stays there.
+    @Test(arguments: ["wheel", "VoiceOver"]) func aMoveEndsThePagesOwnScroll(_ way: String) async throws {
+        PlayerMotion.override = false
+        defer { PlayerMotion.override = nil }
+        let page = try Page(Self.call(300))
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        #expect(try await page.settles { page.shows(50) })
+        try await page.play(for: 0.7)
+        let start = page.y
+        let places = Places(page.scroll.contentView)
+        let hidden = try #require(
+            page.texts.filter { !$0.isHiddenOrHasHiddenAncestor }
+                .map { (Int($0.string.split(separator: " ")[1])!, $0.convert($0.bounds, to: page.scroll).maxY) }
+                .filter { $0.1 > page.bottom + 2 }.map(\.0).min())
+        page.seek(to: Double(hidden * 4) + 0.5, 2)
+        #expect(try await page.settles { places.ys.count > 1 })
+        let at = page.y
+        if way == "wheel" {
+            let wheel = try #require(
+                CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 10, wheel2: 0, wheel3: 0))
+            page.scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        } else {
+            page.scroll.contentView.scroll(to: NSPoint(x: 0, y: at - 30))
+        }
+        #expect(!page.reader.isFollowing)
+        try await page.play(for: 0.6)
+        #expect(at > start && !page.shows(hidden) && abs(page.y - at) <= 40, "\(start) \(at) \(page.y)")
+    }
+
+    /// A citation clicked on the Summary tab plays and shows its line: the page goes there once.
+    @Test func aCitationMovesThePageOnce() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let segments = Self.call(300)
+        let summary = MeetingSummaryViewState(
+            content: .init(
+                overview: [
+                    .init(
+                        id: "o", text: "They agreed on the plan.",
+                        anchors: [.init(id: "x", segmentIDs: ["s20"], startMilliseconds: 80_000, quote: "Segment 20")])
+                ], decisions: [], actions: [], topics: [], hallmark: "on this Mac"))
+        let page = try Page(segments, summary: summary, tab: .summary)
+        defer { page.window.close() }
+        // Nothing follows on this tab.
+        page.seek(to: 600.5, 1)
+        try await page.play(for: 0.7)
+        #expect(!page.reader.showsTranscript && page.reader.target == nil)
+        var actions = MeetingViewActions()
+        actions.summary = { action in
+            MainActor.assumeIsolated {
+                if case .play = action { page.seek(to: 80.5, 2) }
+            }
+        }
+        page.host.rootView = AnyView(
+            MeetingView(
+                state: Self.state(segments), actions: actions, summary: summary, tab: .summary, replay: page.reader))
+        try Self.assisted(page.host) { elements in
+            let anchor = try #require(
+                elements.first {
+                    (Self.value($0, "accessibilityLabel") as? String)?.hasPrefix("Play from 1:20") == true
+                })
+            anchor.perform(NSSelectorFromString("accessibilityPerformPress"))
+        }
+        #expect(page.seconds == 80.5)
+        #expect(try await page.settles { page.shows(20) })
+        let at = page.y
+        try await page.play(for: 0.8)
+        #expect(page.reader.target == nil && page.y == at)
+    }
+
+    /// The page's own jump to a far line is not the person's, also when a busy Mac makes it late. A jump that never
+    /// reaches its line does not take the person's moves for its own.
+    @Test(arguments: [0.1, 0.6, 1.5]) func aLateJumpIsNotThePersons(_ late: Double) async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let segments = Self.call(300)
+        let reader = MeetingReplayReader(now: { clock.now }, mouseIsDown: { false })
+        reader.setLines(segments.map { Self.line($0.id, $0.startMilliseconds, $0.endMilliseconds) })
+        reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 0)
+        let (window, host) = Self.host(Page.view(segments, reader: reader))
+        defer { window.close() }
+        let clip = try #require(Self.all(NSScrollView.self, in: host).first).contentView
+        for _ in 0..<40 {
+            clock.now += 0.02
+            reader.advance(to: 0.5)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let before = clip.bounds.minY
+        reader.advance(to: 800.5)
+        // The page gets to it later, with no frame between.
+        clock.now += late
+        #expect(try await Self.settle(host) { clip.bounds.minY > before + 1_000 })
+        #expect(reader.isFollowing && !reader.canJump)
+        // Once there, the next move is the person's.
+        let line = { Self.all(ReadingTextView.self, in: host).first { $0.string.hasPrefix("Segment 200 ") } }
+        #expect(
+            try await Self.settle(host) {
+                clock.now += 0.02
+                reader.advance(to: 800.5)
+                return line() != nil
+            })
+        clock.now += 1
+        reader.advance(to: 800.5)
+        clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - 300))
+        #expect(!reader.isFollowing)
+    }
+
     /// A seek over thousands of lines arrives, and the page keeps no view for each line it passed.
     @Test func aFarSeekArrivesAndLongFollowingKeepsFewRows() async throws {
         PlayerMotion.override = true
@@ -343,8 +469,46 @@ extension MeetingReplayReaderTests {
         #expect(!page.reader.isFollowing)
         page.window.press(115, NSHomeFunctionKey)
         #expect(try await Self.settle(page.host) { page.y == 0 })
+        for modifier in [NSEvent.ModifierFlags.command, .option, .control] {
+            page.window.press(125, NSDownArrowFunctionKey, modifier)
+        }
         page.window.press(125, NSDownArrowFunctionKey)
-        #expect(try await Self.settle(page.host) { page.y == 40 })
+        #expect(try await Self.settle(page.host) { page.y > 0 })
+        try await page.play(for: 0.1)
+        #expect(page.y == 40)
+    }
+
+    /// Rename a call, then click beside the words or in the empty space under a short transcript: the name is kept and
+    /// Space plays.
+    @Test(arguments: [3, 60], [NSPoint(x: 790, y: 300), NSPoint(x: 790, y: 110)])
+    func aClickBesideTheWordsEndsAnEditOfTheTitle(_ lines: Int, _ point: NSPoint) async throws {
+        let segments = Self.call(lines)
+        let page = try Page(segments)
+        defer { page.window.close() }
+        var renamed: [String] = []
+        page.host.rootView = AnyView(
+            MeetingView(
+                state: Self.state(segments), actions: MeetingViewActions(rename: { renamed.append($0) }),
+                replay: page.reader
+            )
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
+        var field: NSTextField?
+        #expect(
+            try await Self.settle(page.host) {
+                field = Self.all(NSTextField.self, in: page.host).first { $0.stringValue == "Weekly sync" }
+                return field != nil
+            })
+        try await page.play(for: 0.2)
+        let title = try #require(field)
+        #expect(page.window.makeFirstResponder(title))
+        let editor = try #require(title.currentEditor() as? NSTextView)
+        editor.insertText("Monday call", replacementRange: NSRange(location: 0, length: 11))
+        try await page.play(for: 0.1)
+        try page.window.click(point)
+        #expect(try await Self.settle(page.host) { title.currentEditor() == nil })
+        #expect(renamed == ["Monday call"])
+        page.window.space()
+        #expect(page.toggles == 1)
     }
 
     @Test func aSpaceTypedInTheTitleOrASummaryLineIsTyped() async throws {

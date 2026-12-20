@@ -55,7 +55,7 @@ struct MeetingRowText: NSViewRepresentable {
             view.textStorage?.setAttributedString(
                 DictationDetailScrollView.reading(
                     row.text, size: Self.style.size, lineHeight: Self.style.lineHeight - Self.lineSpacing,
-                    lineSpacing: Self.lineSpacing, paragraphGap: 0, color: color))
+                    lineSpacing: Self.lineSpacing, paragraphGap: 0, color: color, breaksAsText: true))
             view.resetHighlight()
         }
         view.extraItems = menuItems

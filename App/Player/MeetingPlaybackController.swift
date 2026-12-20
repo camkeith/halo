@@ -43,6 +43,10 @@ import Observation
     @ObservationIgnored private var preparedAt = -Double.infinity
     /// The last word click. Only that one acts once its line has times.
     @ObservationIgnored private var click = 0
+    /// How long a click on a word waits for its line's times before the line plays from its start. They can stand
+    /// behind a Retry of a long dictation.
+    @ObservationIgnored var clickWait = Duration.seconds(1)
+    @ObservationIgnored private var isScrubbing = false
     private var armedFromWord = false
     private(set) var silences = MeetingSilences()
     private(set) var skipSilences = false
@@ -222,6 +226,7 @@ import Observation
         isPlaying = false
         isEngaged = false
         resumeAfterScrub = false
+        isScrubbing = false
         loading = false
         unavailable = false
         duration = 0
@@ -273,8 +278,15 @@ import Observation
             return go(to: word, plays: plays, isWord: true)
         }
         let click = click
+        let wait = Task { [weak self, clickWait] in
+            try await Task.sleep(for: clickWait)
+            guard let self, self.click == click else { return }
+            go(to: start, plays: plays)
+        }
         Task { [weak self] in
             _ = await words.timeline(for: id)
+            wait.cancel()
+            // Another click, a seek, a pause or the end of the wait came first.
             guard let self, self.click == click else { return }
             let word = words.wordStart(id: id, location: location)
             go(to: word ?? start, plays: plays, isWord: word != nil)
@@ -362,11 +374,18 @@ import Observation
         seeks += 1
         syncReader()
         if wasPlaying, position < duration { play() }
+        prepareWhilePaused()
+    }
+
+    /// A paused player shows the words of its new place too, but not of each place a scrub passes.
+    private func prepareWhilePaused() {
+        if isEngaged, !isPlaying, !isScrubbing { prepareWords(from: position) }
     }
 
     func skip(by seconds: Double) { seek(to: playbackPosition + seconds) }
 
     private func scrub(_ active: Bool) {
+        isScrubbing = active
         if active {
             let wasPlaying = isPlaying
             pause()
@@ -375,6 +394,7 @@ import Observation
             resumeAfterScrub = false
             play()
         }
+        prepareWhilePaused()
     }
 
     func setSpeed(_ speed: PlaybackSpeed) {

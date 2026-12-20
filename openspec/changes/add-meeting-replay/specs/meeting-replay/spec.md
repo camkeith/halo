@@ -40,6 +40,10 @@ Halo SHALL keep the line being spoken in view while the Transcript tab shows. An
 - **WHEN** following is off and the person chooses Controls, Jump to Playing
 - **THEN** the line being spoken is in view and following is on
 
+#### Scenario: A short reply during a long line
+- **WHEN** one side replies briefly while the other goes on speaking a long line, and the reply took the page away from the words being spoken
+- **THEN** the page returns to those words, no sooner than 3 seconds after its last move, and does not move while they are in view
+
 #### Scenario: Summary tab
 - **WHEN** the meeting plays while the Summary tab shows
 - **THEN** the page does not scroll

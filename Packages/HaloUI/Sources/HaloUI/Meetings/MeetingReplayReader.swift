@@ -23,6 +23,8 @@ import Observation
         public var lineID: String
         /// A line taller than the page goes to the top of it; any other line to about a third.
         public var isTall: Bool
+        /// The page comes back to a long line for the words spoken now, and not for its start.
+        public var isReturn = false
         /// The same line can be asked for again.
         public var serial: Int
     }
@@ -92,6 +94,9 @@ import Observation
     static let targetInterval = 0.5
     /// A line that stays out of view after this many scrolls is left alone until the next line.
     static let targetTries = 3
+    /// Before the page comes back to a long line after a short reply, and before it leaves that line again while it is
+    /// still spoken.
+    static let returnInterval = 3.0
 
     public convenience init() {
         self.init(now: { ProcessInfo.processInfo.systemUptime })
@@ -155,6 +160,8 @@ import Observation
         if seeks != self.seeks {
             self.seeks = seeks
             isStale = true
+            // The person chose the place, so the page need not stay with the line it followed.
+            tries = ("", 0)
         }
         if self.isPlaying != isPlaying {
             self.isPlaying = isPlaying
@@ -218,11 +225,13 @@ import Observation
     func holdTarget() {
         heldAt = now()
         lastTargetAt = heldAt
+        // A busy Mac can take longer than that to get there.
+        isJumping = true
     }
 
     /// Scrolls to a line that has a view. False when it has none: the page then jumps there, which builds it.
     func scroll(to target: Target) -> Bool {
-        guard let line = frame(of: target.lineID), let scroll = scrollView else {
+        guard let line = frame(of: target.lineID, spokenPart: target.isReturn), let scroll = scrollView else {
             isJumping = true
             return false
         }
@@ -351,30 +360,41 @@ import Observation
         guard isFollowing, isPlaying, showsTranscript, !lines.isEmpty else { return }
         // The page holds still under a press: the person may be selecting words.
         if mouseIsDown() { return stopScroll() }
-        // The line that started last, or the first one while nothing was said yet.
-        let id = lines[max(started - 1, 0)].id
-        guard case .away(let isTall) = place(of: id) else {
+        // The line that started last, or the first one while nothing was said yet. When that has ended and the other
+        // side still speaks a longer line, that one again.
+        let index = spoken.last ?? max(started - 1, 0)
+        let isReturn = index < started - 1
+        let id = lines[index].id
+        guard case .away(let isTall) = place(of: id, isReturn: isReturn) else {
             tries.count = 0
             isJumping = false
             return
         }
         let time = now()
-        guard time - lastTargetAt >= Self.targetInterval else { return }
+        let leavesLongLine = target?.isReturn == true && spoken.contains { lines[$0].id == tries.lineID }
+        let isSwitch = !tries.lineID.isEmpty && tries.lineID != id && (isReturn || leavesLongLine)
+        guard time - lastTargetAt >= (isSwitch ? Self.returnInterval : Self.targetInterval) else { return }
         if tries.lineID != id { tries = (id, 0) }
-        guard tries.count < Self.targetTries else { return }
+        guard tries.count < Self.targetTries else {
+            isJumping = false
+            return
+        }
         tries.count += 1
         lastTargetAt = time
         serial += 1
-        let next = Target(lineID: id, isTall: isTall, serial: serial)
+        let next = Target(lineID: id, isTall: isTall, isReturn: isReturn, serial: serial)
         Task { [weak self] in
             guard let self, isFollowing, isPlaying, showsTranscript else { return }
             target = next
         }
     }
 
-    private func place(of id: String) -> Place {
-        guard let line = frame(of: id), let scroll = scrollView else { return .away(isTall: false) }
+    private func place(of id: String, isReturn: Bool) -> Place {
+        guard let line = frame(of: id, spokenPart: isReturn), let scroll = scrollView else {
+            return .away(isTall: false)
+        }
         let shown = visible(in: scroll)
+        if isReturn, line.maxY > shown.lowerBound, line.minY < shown.upperBound { return .inView }
         let isTall = line.height > shown.upperBound - shown.lowerBound
         let isShown =
             line.minY >= shown.lowerBound - 1
@@ -382,15 +402,20 @@ import Observation
         return isShown ? .inView : .away(isTall: isTall)
     }
 
-    /// A line in its scroll view; nil when it has no view. SwiftUI keeps the views of some lines that left, hidden.
-    private func frame(of id: String) -> NSRect? {
+    /// A line in its scroll view, or only the row of text with its last spoken word; a line without word times is
+    /// spoken as a whole. Nil when it has no view. SwiftUI keeps the views of some lines that left, hidden.
+    private func frame(of id: String, spokenPart: Bool = false) -> NSRect? {
         guard
             let view = rows[id]?.lazy.compactMap(\.view).first(where: {
                 !$0.isHiddenOrHasHiddenAncestor && $0.enclosingScrollView != nil
             }), let scroll = view.enclosingScrollView
         else { return nil }
         watch(scroll)
-        return view.convert(view.bounds, to: scroll)
+        var part = view.bounds
+        if spokenPart, view.appliedBound < (view.string as NSString).length {
+            part = view.rect(ofTextRange: NSRange(location: max(view.appliedBound - 1, 0), length: 1)) ?? part
+        }
+        return view.convert(part, to: scroll)
     }
 
     /// From top to bottom in the scroll view, which is flipped; its content runs under the toolbar and the player.
@@ -456,7 +481,8 @@ import Observation
         pageY = y
         pageResized()
         guard layout == nil, now() - heldAt >= Self.targetInterval else { return }
-        if isJumping, now() - lastTargetAt < Self.targetInterval { return }
+        // A jump ends when its line is in view, however late a busy Mac makes it.
+        if isJumping { return }
         if let goal, (min(last, goal) - 1...max(last, goal) + 1).contains(y) { return }
         // Content that got shorter takes the page up to its new end.
         let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
