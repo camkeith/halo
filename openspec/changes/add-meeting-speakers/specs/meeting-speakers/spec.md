@@ -51,9 +51,17 @@ Halo SHALL let the owner name a speaker, link a person from People, mark a speak
 - **WHEN** the owner moves a turn of Speaker 1 to New Speaker
 - **THEN** that turn reads Speaker 2, can be named, and one Undo brings it back
 
+#### Scenario: A name that reads as a label
+- **WHEN** the owner types "Me", "Others", "In the room" or "Speaker 2" (in any case) as a speaker's name, or a name with nothing that shows, and chooses Save
+- **THEN** the Speakers sheet stays open, a line under that field says why, and nothing is saved; a name in any script or with any accent, such as "Mẹ", is saved as typed
+
 #### Scenario: Redo Final Transcript
 - **WHEN** the transcript is written again
-- **THEN** names, links, joined speakers and moved lines are still there
+- **THEN** names, links, joined speakers and moved lines stay with the speakers Halo finds again, and the name of a speaker it does not find again is removed
+
+#### Scenario: Redo asks first
+- **WHEN** the owner chooses Redo Final Transcript or Retry for a meeting in which a speaker has a name
+- **THEN** Halo first asks "Write the final transcript again?" and says that names stay with the speakers it finds again and a name it cannot match is removed; Cancel changes nothing
 
 #### Scenario: A person is forgotten
 - **WHEN** the owner forgets a person who is linked to a speaker

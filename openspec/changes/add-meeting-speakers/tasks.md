@@ -122,14 +122,17 @@ Rules for every slice:
 - [x] 1.15 **Docs.** Tick 13.1 in `openspec/changes/add-meeting-capture/tasks.md` with a pointer here, without its roster part. Correct the lines about speaker labels in that change's `design.md` (D1, K3), and in `docs/research/00-synthesis.md` the sentences that the trait needs a toolchain upgrade (D6, R2).
   Verify: `make docs-check`.
 
-- [ ] 1.16 **Shared filter.** When `InvisibleText` (`Packages/HaloCore/Sources/HaloCore/Text/InvisibleText.swift`, now on `feature/add-voice-commands`) reaches develop, `MeetingSpeakerNames.storedName` uses it for the invisible and control characters and keeps only its own reserved-word and lookalike rules (audit 2026-12-20).
+- [ ] 1.16 **Shared filter.** When `InvisibleText` (`Packages/HaloCore/Sources/HaloCore/Text/InvisibleText.swift`, now on `feature/add-voice-commands`) reaches develop, `MeetingSpeakerNames.storedName` uses it for the invisible and control characters and keeps only its own label rule (audit 2026-12-20; the lookalike rules went in round 3, task 1.19).
   Verify: `MeetingSpeakerNamesTests` and `AuditSpeakerSheetAttackTests` unchanged and passing.
 
-- [x] 1.17 **Labels in citations and Action Items** (audit round 2, moved here from 3.3). `TranscriptCitation.speakerID` is the speaker every cited line shares (nil when they differ or have none), `ActionItemRecord` carries the meeting's speakers and `in_person`, and `MeetingSummaryMapping.Speakers` labels each quote with `MeetingSpeakerNames.label`, as the transcript does: a speaker's name or number, "Others" once the call audio has speakers, the renamed call audio before that, and "Me" or "In the room". Until slice 3 gives the model each speaker's name, the summary writer and Ask's meeting passages read "Others" for the call's lines once the call audio has speakers, not the renamed call audio.
+- [x] 1.17 **Labels in citations and Action Items** (audit round 2, moved here from 3.3). `TranscriptCitation.speakerID` is the speaker every cited line shares (nil when they differ or have none), `ActionItemRecord` carries the meeting's speakers and `in_person`, and `MeetingSummaryMapping.Speakers` labels each quote with `MeetingSpeakerNames.label`, as the transcript does: a speaker's name or number, "Others" once the call audio has speakers, the renamed call audio before that, and "Me" or "In the room". Until slice 3 gives the model each speaker's name, the summary writer and Ask's meeting passages read "Others" for the call's lines once the call audio has speakers, not the renamed call audio. The summary writer still reads the Me track as "Me" in an in-person meeting, where the page shows "In the room" or the speakers' names: task 3.2 changes that with the owner rule, since `MeetingCommitments` takes "Me" as the owner (audit round 3).
   Verify: `MeetingSpeakerStoreTests.citationsAndActionItemsCarryTheSpeakers`, `MeetingSummarizerTests.aSeparatedCallUsesTheLabelsTheTranscriptShows`, `AskRetrieverTests.aMeetingFoundByItsTranscriptGroundsAPassage`.
 
 - [x] 1.18 **Forget reads speaker names** (audit round 2). `MemoryMentions.places` reads `meeting_speaker.name` and `meeting.speaker_others`, and `MemoryEarlierText` reads their journal values (`meetingSpeaker`/`name`, `meeting`/`speaker_others`) as the owner's earlier text (`Earlier.speakerNames`, "old speaker names in 1 call"), so Erase earlier text tombstones them and the current name stays.
   Verify: `MemoryPlacesTests.aSpeakerName`, `AuditSpeakerRound2Tests.forgetQuestionAndASpeakerName`, `MemorySectionTests`.
+
+- [x] 1.19 **Audit round 3.** The name rule is simpler (D9): `MeetingSpeakerNames.typedName` drops what draws nothing and refuses only a name whose compatibility form, without case, is exactly "me", "others", "in the room" or "speaker" with a number; accents and other scripts are never folded, so "Mẹ" and "ᎷᎬ" are names. Save never refuses silently: the Speakers sheet stays open with the reason under the field (`MeetingSpeakersSheetState.problem`, snapshot `meeting-speakers-sheet-refused`). The first separation of the call track clears the renamed call audio through the journal, and Erase earlier text clears one an Undo put back while the call has speakers (`Earlier.hiddenCallLabel`). Punctuation Apple leaves untimed joins the timed word beside it (`MeetingRepass.joiningUntimed`), so a Japanese or Mandarin block keeps its speakers; an untimed letter still makes the block one span.
+  Verify: `MeetingSpeakerNamesTests`, `AuditSpeakerNamesRound2Tests`, `AuditSpeakerNamesRound3Tests`, `MeetingSpeakersSheetTests.aRefusedNameSaysWhy`, `AuditSpeakerRound3Tests` (`aHiddenCallLabel`, `anUndoneClearOfTheCallLabel`, `aShownCallLabelStays`), `MemoryPlacesTests.aSpeakerName`, `MeetingRepassSpeakerTests` (`appleDecodesWithWordTimesWhenSeparating`, `untimedPunctuationJoinsItsNeighbour`), `make snapshots ONLY=meeting-speakers`.
 
 ## 2. Slice 2: corrections
 
@@ -148,6 +151,9 @@ Rules for every slice:
 
 - [ ] 2.5 **Snapshots:** `meeting-speakers-sheet-person`, `meeting-speakers-sheet-joined`. Privacy Policy: links to People are stored with the meeting.
   Verify: `make snapshots ONLY=meeting-speakers`, guard 12.
+
+- [ ] 2.6 **Citations across joins** (audit round 3). `TranscriptCitation.speakerID` resolves each cited line's speaker through its joins (`merged_into`, as `MeetingSpeakerNames.resolve` does) before comparing, so a quote whose lines came from two speakers later joined reads the joined speaker's label, not "Others".
+  Verify: store test: two speakers, a citation over one line of each, join them, the citation's `speakerID` is the joined speaker.
 
 ## 3. Slice 3: names in summaries, tasks and Ask
 
