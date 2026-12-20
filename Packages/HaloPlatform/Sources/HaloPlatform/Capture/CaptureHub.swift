@@ -49,7 +49,9 @@ struct CaptureDevices: Sendable {
 
 /// The drain's wake: the Mach semaphore the realtime block signals, and the counters the drain and the
 /// tests share. The drain thread holds it strongly and the hub's `deinit` only marks it released, so the
-/// semaphore is destroyed after the last waiter is gone and its name is never reused under a waiter.
+/// semaphore is destroyed after the last waiter is gone and its name is never reused under a waiter. It also holds
+/// the sleep seam, so the drain thread itself puts the sleep value back when the hub goes, and every call to the
+/// seam is made on that thread.
 final class CaptureDrainSignal: Sendable {
     let semaphore: semaphore_t
     /// `CaptureInputChange` bits posted by the input, handled on the drain.
@@ -61,8 +63,13 @@ final class CaptureDrainSignal: Sendable {
     let wakes = Atomic<Int>(0)
     let released = Atomic<Bool>(false)
     let exited = Atomic<Bool>(false)
+    /// Lets the Mac sleep while the input runs (true), or puts back what it was (false). Drain thread only.
+    let sleepingAllowed: @Sendable (Bool) -> Void
+    /// The last value given to `sleepingAllowed`.
+    let sleepAllowedApplied = Atomic<Bool>(false)
 
-    init() {
+    init(sleepingAllowed: @escaping @Sendable (Bool) -> Void = { _ in }) {
+        self.sleepingAllowed = sleepingAllowed
         var semaphore: semaphore_t = 0
         let result = semaphore_create(mach_task_self_, &semaphore, SYNC_POLICY_FIFO, 0)
         precondition(result == KERN_SUCCESS, "semaphore_create failed")
@@ -72,6 +79,13 @@ final class CaptureDrainSignal: Sendable {
     deinit { semaphore_destroy(mach_task_self_, semaphore) }
 
     func signal() { semaphore_signal(semaphore) }
+
+    /// Gives `allow` to the seam when it differs from the last value. Drain thread only.
+    func applySleep(_ allow: Bool) {
+        guard allow != sleepAllowedApplied.load(ordering: .sequentiallyConsistent) else { return }
+        sleepAllowedApplied.store(allow, ordering: .sequentiallyConsistent)
+        sleepingAllowed(allow)
+    }
 }
 
 /// Halo's one microphone input and its independent readers (add-capture-hub D1 to D9, synthesis D32).
@@ -192,6 +206,8 @@ public final class CaptureHub: Sendable {
         var overrunsUnlogged = 0
         var lastOverrunLog: UInt64 = 0
         var rebuilds: [RebuildReason] = []
+        /// The clients with a reader, in the order the last pass delivered to them.
+        var lastDelivered: [Int] = []
         var failureCodes: [Int] = []
         var meterUpdates = 0
     }
@@ -217,12 +233,6 @@ public final class CaptureHub: Sendable {
     private let input: any CaptureInput
     private let timing: CaptureTiming
     private let devices: CaptureDevices
-    /// Lets the Mac sleep while the input runs (true), or puts back what it was (false). Called on the drain thread,
-    /// in order, and once more by `deinit` (false) when the hub goes while it had allowed sleep; the drain is
-    /// stopping then and makes no further call.
-    private let sleepingAllowed: @Sendable (Bool) -> Void
-    /// The last value given to `sleepingAllowed`; written on the drain thread only.
-    private let sleepAllowedApplied = Atomic<Bool>(false)
     private let signal: CaptureDrainSignal
     private let timebase: mach_timebase_info_data_t
     private let state = Mutex(State())
@@ -240,8 +250,7 @@ public final class CaptureHub: Sendable {
         self.input = input
         self.timing = timing
         self.devices = devices
-        self.sleepingAllowed = sleepingAllowed
-        let signal = CaptureDrainSignal()
+        let signal = CaptureDrainSignal(sleepingAllowed: sleepingAllowed)
         self.signal = signal
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
@@ -265,7 +274,6 @@ public final class CaptureHub: Sendable {
             state.live?.ring.reset()
             state.live = nil
         }
-        if sleepAllowedApplied.load(ordering: .sequentiallyConsistent) { sleepingAllowed(false) }
         signal.released.store(true, ordering: .sequentiallyConsistent)
         signal.signal()
     }
@@ -536,6 +544,11 @@ public final class CaptureHub: Sendable {
 
     var drainWakes: Int { signal.wakes.load(ordering: .sequentiallyConsistent) }
     var drainSignal: CaptureDrainSignal { signal }
+
+    /// The roles of the readers the last drain pass delivered to, in delivery order, for tests.
+    var lastDeliveredRoles: [CaptureRole?] {
+        state.withLock { state in state.lastDelivered.map { state.clients[$0]?.role } }
+    }
     var isRunningInput: Bool { state.withLock { $0.running } }
     /// The current build's staging ring, so a test can hold it and check that it was zeroed.
     var stagingRing: StagingRing? { state.withLock { $0.live?.ring } }
@@ -554,7 +567,11 @@ public final class CaptureHub: Sendable {
 
     private static func startDrain(hub: CaptureHub, signal: CaptureDrainSignal) {
         let thread = Thread { [weak hub] in
-            defer { signal.exited.store(true, ordering: .sequentiallyConsistent) }
+            defer {
+                // The hub is gone: put the sleep value back here, so the seam is only ever called on this thread.
+                signal.applySleep(false)
+                signal.exited.store(true, ordering: .sequentiallyConsistent)
+            }
             while true {
                 // The strong reference ends before the wait, so the hub can go while the thread waits.
                 let timeout: mach_timespec_t?
@@ -618,10 +635,7 @@ public final class CaptureHub: Sendable {
             applyPendingSelection(&state, effects: &effects)
             allowSleep = onlyStandingDemands(state)
         }
-        if allowSleep != sleepAllowedApplied.load(ordering: .sequentiallyConsistent) {
-            sleepAllowedApplied.store(allowSleep, ordering: .sequentiallyConsistent)
-            sleepingAllowed(allowSleep)
-        }
+        signal.applySleep(allowSleep)
         signal.completed.store(request, ordering: .sequentiallyConsistent)
         run(effects)
     }
@@ -702,9 +716,11 @@ public final class CaptureHub: Sendable {
         let order = state.clients.keys.sorted { lhs, rhs in
             (Self.rank(state.clients[lhs]?.role), lhs) < (Self.rank(state.clients[rhs]?.role), rhs)
         }
+        state.lastDelivered.removeAll(keepingCapacity: true)
         for id in order {
             guard var client = state.clients[id] else { continue }
             if var reader = client.reader {
+                state.lastDelivered.append(id)
                 let ended = advance(&reader, in: state, final: final && reader.finish != nil)
                 client.reader = ended ? nil : reader
             }

@@ -667,6 +667,46 @@ import Testing
         #expect(CaptureHub.rank(.standard) < CaptureHub.rank(.standing))
     }
 
+    /// Real readers in one pass: the dictation reader first, then a meter, then Always-on, whatever order the
+    /// clients were made in.
+    @Test func realReadersAreDeliveredDictationFirstAndStandingLast() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let standing = rig.hub.client(role: .standing)
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        try standing.start()
+        _ = standing.beginTimedRecording()
+        try meter.start()
+        _ = meter.beginRecording()
+        try dictation.start()
+        _ = dictation.beginRecording()
+        await rig.step(10)
+        #expect(rig.hub.lastDeliveredRoles == [.dictation, .standard, .standing])
+        dictation.stop()
+        meter.stop()
+        standing.stop()
+    }
+
+    /// The sleep seam is only ever called on the drain thread, the last call too: a released hub's drain puts the
+    /// value back as it exits.
+    @Test func aReleasedHubGivesTheSleepValueBackOnTheDrainThread() async throws {
+        let calls = Locked<[String]>([])
+        let input = SyntheticInput(sampleRate: HubRig.rate)
+        var hub: CaptureHub? = CaptureHub(
+            input: input, timing: .test, devices: HubRig.devices,
+            sleepingAllowed: { calls.append("\($0) \(Thread.current.name ?? "")") })
+        var standing = hub?.client(role: .standing)
+        try standing?.start()
+        await hub?.settle()
+        #expect(calls.value == ["true halo.capture"])
+        let signal = try #require(hub?.drainSignal)
+        // The demand stays: the hub goes while it still lets the Mac sleep.
+        standing = nil
+        hub = nil
+        #expect(await eventually { signal.exited.load(ordering: .sequentiallyConsistent) })
+        #expect(calls.value == ["true halo.capture", "false halo.capture"])
+    }
+
     /// The Mac may sleep only while Always-on is the only demand; any other demand puts the value back.
     @Test func theMacMaySleepOnlyWhileStandingIsTheOnlyDemand() async throws {
         let calls = Locked<[Bool]>([])
