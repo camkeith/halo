@@ -1,0 +1,291 @@
+import Foundation
+import Testing
+
+@testable import HaloCore
+
+@Suite struct CommandGuardTests {
+    private func change(
+        _ source: String, _ text: String, _ instruction: String = "Fix this", finish: LLMFinish = .stop
+    ) -> CommandGuard.Outcome {
+        CommandGuard.check(
+            CommandJob(kind: .change, source: source, instruction: instruction), reply: "<rewrite>\(text)</rewrite>",
+            finish: finish, maximumBytes: 65_536)
+    }
+
+    private func write(_ source: String, _ text: String, _ instruction: String = "Make a table") -> [CommandGuard
+        .Warning]
+    {
+        let outcome = CommandGuard.check(
+            CommandJob(kind: .write, source: source, instruction: instruction), reply: "<rewrite>\(text)</rewrite>",
+            finish: .stop, maximumBytes: 65_536)
+        guard case .review(_, let warnings) = outcome else {
+            Issue.record("Rejected")
+            return []
+        }
+        return warnings
+    }
+
+    private func warnings(_ outcome: CommandGuard.Outcome) -> [CommandGuard.Warning] {
+        if case .review(_, let warnings) = outcome { return warnings }
+        Issue.record("Expected a review")
+        return []
+    }
+
+    private func changedFacts(_ source: String, _ text: String, _ instruction: String = "Fix this") -> [String] {
+        for case .factsChanged(let values) in warnings(change(source, text, instruction)) { return values }
+        return []
+    }
+
+    private func invented(_ source: String, _ text: String, _ instruction: String = "Make a table") -> [String] {
+        for case .notInSource(let values) in write(source, text, instruction) { return values }
+        return []
+    }
+
+    // MARK: Unusable replies
+
+    @Test func anEndAtTheLimitIsNeverAccepted() {
+        #expect(change("a", "b", finish: .length) == .rejected(.truncated))
+        #expect(change("a", "b", finish: .cancelled) == .rejected(.cancelled))
+    }
+
+    @Test(arguments: [
+        ("hello", CommandGuard.Rejection.malformedFrame), ("<rewrite>hi", .malformedFrame),
+        ("prefix<rewrite>hi</rewrite>", .malformedFrame), ("<rewrite>hi</rewrite>suffix", .malformedFrame),
+        ("<rewrite>hi</rewrite><rewrite>bye</rewrite>", .malformedFrame),
+        ("<rewrite>hi<rewrite>bye</rewrite></rewrite>", .malformedFrame),
+        ("<rewrite>hi<REWRITE>bye</rewrite>", .unsafePayload), ("<rewrite> \n </rewrite>", .empty),
+        ("<rewrite><think>hidden</think>hello</rewrite>", .unsafePayload),
+        ("<rewrite><|im_end|>hello</rewrite>", .unsafePayload),
+        ("<rewrite><tool_call>hello</tool_call></rewrite>", .unsafePayload),
+        ("<rewrite>\u{0}hello</rewrite>", .unsafePayload), ("<rewrite>he\u{202E}llo</rewrite>", .unsafePayload),
+        ("<rewrite>I'm sorry, but I cannot fulfill this request.</rewrite>", .refusalOrPlaceholder),
+        ("<rewrite>I can't help with that request.</rewrite>", .refusalOrPlaceholder),
+        ("<rewrite>[Your text here]</rewrite>", .refusalOrPlaceholder),
+        ("<rewrite>TBD</rewrite>", .refusalOrPlaceholder),
+    ]) func unusableRepliesAreRejected(reply: String, rejection: CommandGuard.Rejection) {
+        for kind in [CommandJob.Kind.change, .write] {
+            #expect(
+                CommandGuard.check(
+                    CommandJob(kind: kind, source: "source", instruction: "Fix this"), reply: reply, finish: .stop,
+                    maximumBytes: 512) == .rejected(rejection))
+        }
+    }
+
+    @Test func theByteLimitRejectsRatherThanCuts() {
+        let job = CommandJob(kind: .change, source: "a", instruction: "Fix this")
+        #expect(
+            CommandGuard.check(job, reply: "<rewrite>é🧪</rewrite>", finish: .stop, maximumBytes: 5)
+                == .rejected(.outputLimit))
+        #expect(
+            CommandGuard.check(job, reply: "<rewrite>é🧪</rewrite>", finish: .stop, maximumBytes: 6)
+                == .review(text: "é🧪", warnings: []))
+    }
+
+    @Test func thePersonsOwnInabilityIsNoRefusal() {
+        #expect(
+            change("I cannot attend on Tuesday.", "I cannot come on Tuesday.")
+                == .review(text: "I cannot come on Tuesday.", warnings: []))
+        #expect(change("I can't help with that request.", "I can't help with that request.") == .unchanged)
+        #expect(change("TBD", "TBD") == .unchanged)
+    }
+
+    @Test(arguments: ["[[Kitchen plan]]", "- [ ] Tiles\n- [x] Sink", "[Offer](https://example.com/a)", "[x]"])
+    func markdownIsNoPlaceholder(_ text: String) {
+        #expect(write("Kitchen plan: tiles, sink, offer https://example.com/a", text) == [])
+    }
+
+    @Test func aLeftoverPlaceholderIsListed() {
+        #expect(write("Reply to Jon", "Hello [Name], see you").contains(.placeholder))
+        #expect(warnings(change("Hello", "Hello {{name}}")).contains(.placeholder))
+        #expect(!warnings(change("Hello [Name]", "Hi there [Name]")).contains(.placeholder))
+    }
+
+    // MARK: The text around a selection
+
+    @Test func aSelectionKeepsItsOwnEdges() {
+        #expect(change("- Buy milk\n", "- Buy oat milk") == .review(text: "- Buy oat milk\n", warnings: []))
+        #expect(change("  - a\r\n\r\n", "\n- b\n") == .review(text: "  - b\r\n\r\n", warnings: []))
+        #expect(change("Buy milk\n", "Buy milk") == .unchanged)
+        #expect(change("Buy\u{200E} milk", "Buy milk") == .unchanged)
+        #expect(change("Café", "Cafe\u{301}") != .unchanged)
+    }
+
+    @Test func tagsInTheTextComeBack() {
+        let source = "Use <source> and </rewrite> here"
+        let sent = "Use &lt;source> and &lt;/rewrite> there"
+        #expect(change(source, sent) == .review(text: "Use <source> and </rewrite> there", warnings: []))
+    }
+
+    // MARK: Changed facts
+
+    @Test(arguments: [
+        ("Use 12 and 12.", "Use 12.", ["12"]), ("Use 12.", "Use 12 and 12.", ["12"]),
+        ("Keep INV-2291.", "Keep INV-2292.", ["INV-2291", "INV-2292"]),
+        ("Pay $4,500.", "Pay €4,500.", ["$4,500", "€4,500"]),
+        (
+            "See https://example.com/spec.", "See https://example.com/specs.",
+            [
+                "https://example.com/spec", "https://example.com/specs",
+            ]
+        ),
+        ("Call Ada Lovelace today.", "Call Grace Hopper today.", ["Call Ada Lovelace", "Call Grace Hopper"]),
+        ("Call May Smith.", "Call May Jones.", ["Call May Smith", "Call May Jones"]),
+        ("Use someValue.", "Use otherValue.", ["someValue", "otherValue"]),
+        ("Meet next Tuesday.", "Meet next Thursday.", ["Tuesday", "Thursday"]),
+        ("Ship in September.", "Ship in October.", ["September", "October"]),
+        ("Wir sehen uns am Dienstag.", "Wir sehen uns am Donnerstag.", ["Dienstag", "Donnerstag"]),
+        ("Mail jon@example.com", "Mail jo@example.com", ["jon@example.com", "jo@example.com"]),
+    ]) func changedFactsAreListed(source: String, text: String, expected: [String]) {
+        #expect(changedFacts(source, text) == expected)
+    }
+
+    @Test(arguments: [
+        ("Pay $4,500 to Ada Lovelace", "Ada Lovelace gets $4500"), ("on tuesday", "On Tuesday"),
+        ("Then Ada Lovelace left", "Ada Lovelace left"), ("5−10 days", "5-10 days"), ("5–10 days", "5-10 days"),
+        ("First tiles, then sink", "1. Tiles\n2. Sink"), ("You may go", "Please go"),
+        ("Ask Ann Lee", "Please tell Ann Lee"), ("Ask Jon now", "Tell Jon now"),
+    ]) func theseAreNoFactChanges(source: String, text: String) {
+        #expect(changedFacts(source, text) == [])
+    }
+
+    @Test func aMadeUpNameInATableFromASelectionIsListed() {
+        let table = "| Who | What |\n| --- | --- |\n| Cameron | Tiles |\n| Priya | Sink |"
+        #expect(changedFacts("Cameron does the tiles and someone the sink", table, "Make this a table") == ["Priya"])
+    }
+
+    @Test func theFormOfAChange() {
+        let longer = "one two three four five six seven eight nine ten"
+        #expect(warnings(change("one two", longer)) == [.longer])
+        #expect(warnings(change("one two three", longer, "Expand this")) == [])
+        #expect(warnings(change(longer, "one two")) == [.shorter])
+        #expect(warnings(change(longer, "one two", "Make this shorter")) == [])
+        #expect(warnings(change("See you", "Dear Jon,\nsee you")).contains(.greetingOrSignOff))
+        #expect(warnings(change("one two three", "one comma two three")) == [.spokenPunctuation])
+        #expect(
+            warnings(change("one two three four", "put these words in order", "put these words in order"))
+                == [.instructionLeak])
+    }
+
+    @Test func anotherLanguageOnlyWhenAsked() {
+        let source = "This is the letter that you have for the team."
+        let french = "Voici la lettre que vous avez pour le groupe."
+        #expect(warnings(change(source, french)).contains(.languageChanged))
+        for instruction in ["Translate this", "Put this in French", "en français s'il te plaît"] {
+            #expect(!warnings(change(source, french, instruction)).contains(.languageChanged))
+        }
+        #expect(warnings(change("We need 12 seats", "我们明天需要13个座位")).contains(.languageChanged))
+        #expect(changedFacts("We need 12 seats", "我们明天需要13个座位", "Translate to Chinese") == ["12", "13"])
+    }
+
+    // MARK: Newly written text
+
+    private let note = """
+        Kitchen, 2027
+        Cameron orders the tiles for $4,500 by Friday. Total due 15:30.
+        Jon calls Müller about the sink, see https://example.com/offer/7 and Ann Lee.
+        """
+
+    @Test func everyInventedValueIsListedInOrder() {
+        let text = """
+            | Who | What | Cost | When |
+            | --- | --- | --- | --- |
+            | Cameron | Tiles | $4500 | Friday |
+            | Jon | Sink | $900 | Monday |
+            | Priya | Offer | https://example.com/offer | 15 |
+
+            Ask Grace Hopper, grace@example.com or [[Budget]]. Ask Grace Hopper again.
+            """
+        #expect(
+            invented(note, text) == [
+                "$900", "Monday", "Priya", "https://example.com/offer", "15", "Ask Grace Hopper", "grace@example.com",
+                "[[Budget]]",
+            ])
+    }
+
+    @Test func aTotalIsListed() {
+        #expect(invented("Tiles 100, sink 200", "| What | Cost |\n| - | - |\n| Total | 300 |") == ["Total", "300"])
+        #expect(
+            invented("Tiles 100, sink 200", "| What | Cost |\n| - | - |\n| Total | 300 |", "with a total") == ["300"])
+    }
+
+    @Test func ordinaryMarkdownIsNotListed() {
+        let text = """
+            ## Action Items
+
+            1. Order the tiles
+            2. Call Muller
+            > 3) See Lee Ann
+
+            | Due Date | Person In Charge |
+            | --- | --- |
+            | friday | JON |
+            """
+        #expect(invented(note, text) == [])
+    }
+
+    @Test func theVerbThatOpensACellIsNoName() {
+        let source = "Cameron orders the tiles. Jones is driving."
+        let table = "| What |\n| - |\n| Order the tiles |\n| Drive home |\n| Jon |\n| Priya drives |"
+        #expect(invented(source, table) == ["Jon", "Priya"])
+    }
+
+    @Test func aNameThatOpensASentence() {
+        #expect(invented(note, "Grace Hopper will call. Tell Jon. **Tell Cameron**") == ["Grace Hopper"])
+        #expect(invented(note, "We met Grace Lee") == ["Grace Lee"])
+    }
+
+    @Test func aNumberInAHeadingIsListed() {
+        #expect(invented(note, "# Budget 2031") == ["2031"])
+    }
+
+    @Test func theCommandIsASourceToo() {
+        #expect(invented(note, "Invite Grace Hopper on Monday at 9:00", "Invite grace hopper monday 9:00") == [])
+    }
+
+    @Test(arguments: [
+        ("2015", "15"), ("15.5", "15"), ("15:30", "15"), ("3.14", "14"), ("12", "12%"), ("5", "-5"),
+        ("Annabel", "Anna"),
+    ]) func aPartOfAValueIsAnotherValue(source: String, value: String) {
+        #expect(invented(source, "| A |\n| - |\n| \(value) |") == [value])
+    }
+
+    @Test func japaneseAndChineseText() {
+        #expect(invented("Jonさんは15日に来ます", "| 名前 | 日 |\n| - | - |\n| Jon | 15 |") == [])
+        #expect(invented("Jonさんは15日に来ます", "Jonさんは16日に来ます") == ["16"])
+        #expect(invented("合計は１５です", "15") == [])
+    }
+
+    @Test func theWordMayIsNoMonth() {
+        #expect(invented("Tiles", "It may march on") == [])
+        #expect(invented("Tiles", "Due in May") == ["May"])
+    }
+
+    @Test func aRepeatedNoteIsListed() {
+        let lines = ["alpha", "beta", "gamma", "delta", "epsilon"]
+        let source = lines.joined(separator: "\n\n")
+        #expect(write(source, source) == [.repeatsSource])
+        #expect(write(source, (lines.prefix(4) + ["zeta"]).joined(separator: "\n")) == [.repeatsSource])
+        #expect(write(source, (lines.prefix(3) + ["zeta", "eta"]).joined(separator: "\n")) == [])
+        #expect(write("alpha\nbeta", "alpha\ngamma") == [])
+        #expect(write("alpha beta", "alpha beta") == [.repeatsSource])
+        #expect(write("", "alpha") == [])
+    }
+
+    // MARK: While it streams
+
+    @Test func aMarkThatIsNotFinishedIsHeldBack() {
+        func preview(_ text: String) -> String? {
+            var envelope = CommandRewriteEnvelope(maximumBytes: 512)
+            for character in text { envelope.append(String(character)) }
+            return envelope.failure == nil ? envelope.preview : "failed"
+        }
+        #expect(preview("<rewr") == nil)
+        #expect(preview("<rewrite>a <") == "a ")
+        #expect(preview("<rewrite>a < b c") == "a < b c")
+        #expect(preview("<rewrite>a &lt;sour") == "a ")
+        #expect(preview("<rewrite>a</rewri") == "a")
+        #expect(preview("<rewrite>a</rewrite>\n") == "a")
+        #expect(preview("<rewrite>a <think>") == "failed")
+        #expect(preview("No.") == "failed")
+    }
+}

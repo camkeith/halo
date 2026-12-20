@@ -1,0 +1,379 @@
+import Foundation
+
+/// Checks a reply before the person can accept it (add-voice-commands D8). An unusable reply is rejected; anything
+/// doubtful is listed, and the person decides. A clean result is no proof of meaning, so the preview still has to be
+/// read.
+public enum CommandGuard {
+    public enum Rejection: Hashable, Sendable {
+        case malformedFrame, unsafePayload, empty, refusalOrPlaceholder, outputLimit, truncated, cancelled
+    }
+
+    public enum Warning: Hashable, Sendable {
+        /// The values a change added or lost, the lost ones first.
+        case factsChanged([String])
+        /// The values in newly written text that neither the note nor the command holds.
+        case notInSource([String])
+        /// Most of the note came back instead of new text.
+        case repeatsSource
+        case languageChanged, longer, shorter, instructionLeak, placeholder, greetingOrSignOff, spokenPunctuation
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        case rejected(Rejection)
+        case unchanged
+        case review(text: String, warnings: [Warning])
+    }
+
+    public static func check(
+        _ job: CommandJob, reply: String, finish: LLMFinish, maximumBytes: Int
+    ) -> Outcome {
+        switch finish {
+        case .length: return .rejected(.truncated)
+        case .cancelled: return .rejected(.cancelled)
+        case .stop: break
+        }
+        var envelope = CommandRewriteEnvelope(maximumBytes: maximumBytes)
+        envelope.append(reply)
+        if let failure = envelope.failure { return .rejected(failure) }
+        guard let payload = envelope.completedPayload else { return .rejected(.malformedFrame) }
+        let trimmed = CommandPrompt.restore(String(decoding: payload, as: UTF8.self))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .rejected(.empty) }
+        var text = trimmed
+        if job.kind == .change {
+            // A model drops the spaces and line ends around a selection, and replacing it would join two lines.
+            let core = job.source.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let range = job.source.range(of: core, options: .literal), !core.isEmpty {
+                text = job.source[..<range.lowerBound] + trimmed + job.source[range.upperBound...]
+            }
+            // An exact echo of the source is not a refusal, whatever it says.
+            if [job.source, CommandPrompt.readable(job.source)].contains(where: { $0.utf8.elementsEqual(text.utf8) }) {
+                return .unchanged
+            }
+        }
+        guard matches(refusal, in: trimmed).isEmpty, !isPlaceholderOnly(trimmed) else {
+            return .rejected(.refusalOrPlaceholder)
+        }
+        return .review(text: text, warnings: warnings(job, text: text))
+    }
+
+    /// What to look at in a result, also in one that the person stopped.
+    public static func warnings(_ job: CommandJob, text: String) -> [Warning] {
+        var warnings: [Warning] = []
+        switch job.kind {
+        case .write:
+            let invented = values(text, missingFrom: job.source + "\n" + job.instruction)
+            if !invented.isEmpty { warnings.append(.notInSource(invented)) }
+            if repeatsSource(job.source, text) { warnings.append(.repeatsSource) }
+        case .change:
+            let changed = changedFacts(job, text)
+            if !changed.isEmpty { warnings.append(.factsChanged(changed)) }
+            if !asksForLanguage(job.instruction), CommandLanguageShift.detectsChange(job.source, text) {
+                warnings.append(.languageChanged)
+            }
+            warnings += shapeWarnings(job, text)
+        }
+        if !Set(matches(placeholder, in: text)).isSubset(of: Set(matches(placeholder, in: job.source))) {
+            warnings.append(.placeholder)
+        }
+        return warnings
+    }
+
+    private static func shapeWarnings(_ job: CommandJob, _ text: String) -> [Warning] {
+        var warnings: [Warning] = []
+        let before = words(job.source)
+        let after = words(text)
+        let instruction = words(job.instruction)
+        func asks(_ stems: [String]) -> Bool {
+            instruction.contains { word in stems.contains { word.hasPrefix($0) } }
+        }
+        if !before.isEmpty {
+            let ratio = Double(after.count) / Double(before.count)
+            if ratio > 6 || (ratio > 2.5 && !asks(["expand", "elaborat", "longer", "extend", "detail"])) {
+                warnings.append(.longer)
+            } else if ratio < 0.5, !asks(["short", "condens", "summar", "concise", "brief", "trim"]) {
+                warnings.append(.shorter)
+            }
+        }
+        if instruction.count >= 4,
+            !fourGrams(after).subtracting(fourGrams(before)).isDisjoint(with: fourGrams(instruction))
+        {
+            warnings.append(.instructionLeak)
+        }
+        for (pattern, warning) in [(greeting, Warning.greetingOrSignOff), (spoken, .spokenPunctuation)]
+        where !Set(matches(pattern, in: text)).isSubset(of: Set(matches(pattern, in: job.source))) {
+            warnings.append(warning)
+        }
+        return warnings
+    }
+
+    // MARK: Facts
+
+    /// A number, date, link, name or code in a text.
+    private struct Fact {
+        let text: String
+        var kind = Kind.value
+
+        /// Names are compared word by word.
+        enum Kind { case value, name, openingName, cellWord, openingCellWord }
+        var isName: Bool { kind != .value }
+    }
+
+    /// The weekdays and months of every language Halo hears, in any case. "May" and "March" are also ordinary words,
+    /// so only their capitalized forms count.
+    private static let calendarFacts: NSRegularExpression = {
+        var names: Set<String> = []
+        for language in DictationLanguage.allCases where language != .ja && language != .zh {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.locale = Locale(identifier: language.rawValue)
+            names.formUnion(calendar.weekdaySymbols + calendar.monthSymbols + calendar.standaloneMonthSymbols)
+        }
+        names.subtract(["May", "March"])
+        let pattern = names.sorted { ($0.count, $0) > ($1.count, $1) }.map(NSRegularExpression.escapedPattern)
+            .joined(separator: "|")
+        return regex("(?<!\(wordCharacter))(?:(?i:\(pattern))|May|March)(?!\(wordCharacter))")
+    }()
+
+    /// A letter or digit that continues a word. Chinese and Japanese text has no spaces, so its characters do not.
+    private static let wordCharacter = #"[[\p{L}\p{M}\p{N}]--[\p{Han}\p{Hiragana}\p{Katakana}]]"#
+
+    private static let letter = #"[[\p{L}]--[\p{Han}\p{Hiragana}\p{Katakana}]]"#
+
+    /// Larger tokens first, then their parts. A heuristic on purpose, not entity recognition. Group 1 is a name.
+    private static let facts: NSRegularExpression = {
+        let word = #"\p{Lu}(?:['’]\p{Lu})?[\p{L}\p{M}]*\p{Ll}[\p{L}\p{M}]*(?:-\p{L}[\p{L}\p{M}]*)*"#
+        let name = #"(?:\#(word)|\p{Lu}\.)"#
+        return regex(
+            [
+                #"\[\[[^\[\]\r\n]+\]\]"#,
+                #"https?://[^\s<>|]+[^\s<>|.,;:!?()\[\]{}*_"']"#,
+                #"www\.[^\s<>|]+[^\s<>|.,;:!?()\[\]{}*_"']"#,
+                #"(?:\#(wordCharacter)|[._%+-])+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+"#,
+                #"\p{Sc}[ \t]?\p{Nd}+(?:[.,]\p{Nd}+)*"#,
+                #"(?<![\p{L}\p{N}_])\p{Nd}{1,4}(?:[-–−/]\p{Nd}{1,4}){1,2}(?![\p{N}])"#,
+                #"(?<!\#(wordCharacter)|_)(?:\#(letter)+[-_])+(?:\#(letter)*\p{Nd})(?:\#(wordCharacter)|[_-])*"#,
+                #"(?<!\#(wordCharacter)|_)(?:\#(letter)+\p{Nd}|\#(letter)+_|\p{Ll}+\p{Lu})(?:\#(wordCharacter)|_)*"#,
+                #"(?<!\#(wordCharacter))(\#(name)(?:[ \t]+\#(name))*[ \t]+\#(word))(?!\#(wordCharacter))"#,
+                #"(?:(?<!\p{Nd})[+−-])?\p{Nd}+(?:[.,:]\p{Nd}+)*%?"#,
+            ].joined(separator: "|"))
+    }()
+
+    private static let listNumber = regex(#"^[ \t>]*\p{Nd}+[.)](?=[ \t]|$)"#)
+    /// Group 1 opens a cell of several words, group 2 is any other capitalized word.
+    private static let cellWord = regex(
+        #"\|[ \t]*(\p{Lu}[\p{L}\p{M}]+)(?=[ \t]+\p{Ll})|(?<!\#(wordCharacter))(\p{Lu}[\p{L}\p{M}]+)(?!\#(wordCharacter))"#
+    )
+
+    /// The facts of a text in order, with the capitalized words in the body of its tables. Markdown's own numbers and
+    /// the names in headings and table headers are left out.
+    private static func factsInOrder(_ text: String) -> [Fact] {
+        var facts: [Fact] = []
+        let lines = CommandBlocks.lines(text)
+        for (line, kind) in zip(lines, CommandBlocks.kinds(lines, finished: true)) where kind != .tableSeparator {
+            let content = line as NSString
+            let start = listNumber.firstMatch(in: line, range: NSRange(location: 0, length: content.length))?.range
+            let range = NSRange(location: start?.length ?? 0, length: content.length - (start?.length ?? 0))
+            var found: [(range: NSRange, kind: Fact.Kind)] = []
+            for match in Self.facts.matches(in: line, range: range) {
+                guard match.range(at: 1).location != NSNotFound else {
+                    found.append((match.range, .value))
+                    continue
+                }
+                if kind == .heading || kind == .tableHeader { continue }
+                let opens = kind != .tableRow && opensSentence(content.substring(to: match.range.location))
+                found.append((match.range, opens ? .openingName : .name))
+            }
+            found += calendarFacts.matches(in: line, range: range).map { ($0.range, .value) }
+            if kind == .tableRow {
+                for match in cellWord.matches(in: line, range: range)
+                where !found.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) {
+                    // "Order the tiles" begins with a capital as any sentence does; "Jon" is the whole cell.
+                    let opens = match.range(at: 1).location != NSNotFound
+                    found.append((match.range(at: opens ? 1 : 2), opens ? .openingCellWord : .cellWord))
+                }
+            }
+            facts += found.sorted { $0.range.location < $1.range.location }.map {
+                Fact(text: content.substring(with: $0.range), kind: $0.kind)
+            }
+        }
+        return facts
+    }
+
+    /// Whether a word after this part of a line is capitalized only because it begins a sentence.
+    private static func opensSentence(_ before: String) -> Bool {
+        let rest = before.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "*_#>-[](\"“„«¿¡xX")))
+        return rest.last.map { ".!?:;。！？".contains($0) } ?? true
+    }
+
+    private static func values(_ text: String, missingFrom known: String) -> [String] {
+        let known = comparable(known)
+        return unique(factsInOrder(text).filter { !holds($0, in: known) }.map(\.text))
+    }
+
+    /// Every fact is counted on both sides, so one of two equal numbers cannot go missing unseen. A name counts as
+    /// kept while each of its words is there.
+    private static func changedFacts(_ job: CommandJob, _ text: String) -> [String] {
+        let before = factsInOrder(job.source)
+        let after = factsInOrder(text)
+        let source = comparable(job.source)
+        let result = comparable(text)
+        var counts: [String: Int] = [:]
+        for fact in before where !fact.isName { counts[comparable(fact.text), default: 0] -= 1 }
+        for fact in after where !fact.isName { counts[comparable(fact.text), default: 0] += 1 }
+        let known = source + "\n" + comparable(job.instruction)
+        let lost = before.filter { fact in
+            switch fact.kind {
+            case .value: counts[comparable(fact.text), default: 0] < 0
+            case .name, .openingName: !holds(fact, in: result)
+            case .cellWord, .openingCellWord: false
+            }
+        }
+        let added = after.filter { fact in
+            switch fact.kind {
+            case .value: counts[comparable(fact.text), default: 0] > 0
+            case .name, .openingName: !holds(fact, in: source)
+            case .cellWord, .openingCellWord: !holds(fact, in: known)
+            }
+        }
+        return unique((lost + added).map(\.text))
+    }
+
+    private static func holds(_ fact: Fact, in known: String) -> Bool {
+        let text = comparable(fact.text)
+        switch fact.kind {
+        case .value: return contains(text.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), known)
+        case .name, .cellWord, .openingName:
+            // "Ask Jon" at the start of a sentence is no name; "Grace Hopper" still is, through its second word.
+            return text.split(whereSeparator: \.isWhitespace).dropFirst(fact.kind == .openingName ? 1 : 0)
+                .allSatisfy { contains(String($0), known) }
+        case .openingCellWord:
+            // "Order the tiles" for "Jon orders the tiles".
+            return known.split { !$0.isLetter }.contains { word in
+                let shared = zip(text, word).prefix { $0 == $1 }.count
+                return shared >= min(3, text.count) && text.count - shared <= 3 && word.count - shared <= 3
+            }
+        }
+    }
+
+    /// Whole values only: "15" is not in "2015", "15.5" or "15:30", and a shortened link is another link.
+    private static func contains(_ value: String, _ known: String) -> Bool {
+        guard let first = value.first, let last = value.last else { return true }
+        let isLink = value.hasPrefix("http") || value.hasPrefix("www.")
+        let start = first.isNumber ? #"(?<!\p{Nd}|\p{Nd}[.,:])"# : first.isLetter ? "(?<!\(wordCharacter))" : ""
+        let end =
+            isLink
+            ? #"(?![^\s<>|.,;:!?()\[\]{}*_"']|[.,;:!?_*]+[\p{L}\p{N}])"#
+            : last.isNumber ? #"(?!\p{Nd}|[.,:]\p{Nd})"# : last.isLetter ? "(?!\(wordCharacter))" : ""
+        let pattern = start + NSRegularExpression.escapedPattern(for: value) + end
+        return known.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static let grouping = regex(#"(?<=\p{Nd})[,'’\x{00A0}\x{202F}](?=\p{Nd}{3}(?!\p{Nd}))"#)
+
+    /// Without case, accents, typographic variants and the separators inside large numbers.
+    private static func comparable(_ text: String) -> String {
+        let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .replacingOccurrences(of: "[−–]", with: "-", options: .regularExpression).replacingOccurrences(
+                of: "’", with: "'")
+        return grouping.stringByReplacingMatches(
+            in: plain, range: NSRange(plain.startIndex..., in: plain), withTemplate: "")
+    }
+
+    private static func unique(_ values: [String]) -> [String] {
+        var seen: Set<String> = []
+        return values.filter { seen.insert(comparable($0)).inserted }
+    }
+
+    /// Most of a note of at least five lines, or all of any note.
+    private static func repeatsSource(_ source: String, _ text: String) -> Bool {
+        func lines(_ text: String) -> [String] {
+            CommandBlocks.lines(text).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        let before = lines(source)
+        guard !before.isEmpty else { return false }
+        let after = lines(text)
+        if before == after { return true }
+        let returned = Set(after)
+        return before.count >= 5 && before.count(where: returned.contains) * 10 > before.count * 6
+    }
+
+    // MARK: Patterns
+
+    private static let marker = regex(
+        #"<\s*/?\s*(?:\||(?:rewrite|think|thinking|analysis|reasoning|tool[_-]?(?:call|response|result)|function[_-]?call|answer|final|system|assistant|user)\b)|\[/?INST\]|<<\s*/?SYS\s*>>"#,
+        [.caseInsensitive])
+    /// Hold back an unfinished markup-shaped suffix until the next chunk classifies it.
+    private static let markerPrefix = regex(
+        #"(?:<<\s*/?\s*(?:[A-Za-z]*|SYS\s*>?)|<\s*/?\s*[A-Za-z_-]*|&(?:l(?:t;?\s*/?\s*[A-Za-z_-]*)?)?|\[/?[A-Za-z]*)\z"#,
+        [.caseInsensitive])
+
+    static func containsProtocolMarker(_ text: String) -> Bool { !matches(marker, in: text).isEmpty }
+
+    static func visibleRewritePrefix(_ text: String) -> String {
+        guard let match = markerPrefix.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let range = Range(match.range, in: text)
+        else { return text }
+        return String(text[..<range.lowerBound])
+    }
+
+    /// "[Your name]" or "{{date}}", but no task box, note link or Markdown link.
+    private static let placeholder = regex(
+        #"(?<!\[)\[(?![xX]\])[\p{L}][^\[\]\r\n]{0,80}\](?![\](\[])|\{\{[^{}\r\n]{1,80}\}\}"#)
+    private static let refusal = regex(
+        #"^(?:(?:i['’]m sorry|sorry)[,.!]?\s*(?:but\s+)?)?i\s+(?:(?:cannot|can['’]t|won['’]t|am unable to)\s+(?:help(?: with| you with)?|fulfill|assist with|comply with|complete|rewrite|provide|do)\s+(?:that|this|your|the)\b|must decline\b)|^(?:i['’]m sorry|sorry|request declined|no output|n/a|tbd)[.!]?$|^(?:here(?:['’]s| is) (?:the|your) (?:rewrite|revised|edited)|sure[,!:]\s+here)"#,
+        [.caseInsensitive])
+    private static let greeting = regex(
+        #"^\s*(?:(?:dear|hi|hello)(?:[ \t]+[^\r\n,!:]+)?[,!:]|(?:regards|best regards|kind regards|sincerely|cheers)[,!]?[ \t]*(?:$|\r?$))"#,
+        [.caseInsensitive, .anchorsMatchLines])
+    private static let spoken = regex(
+        #"\b(?:comma|full stop|question mark|exclamation (?:mark|point)|new paragraph|open quote|close quote)\b"#,
+        [.caseInsensitive])
+
+    /// Characters a person cannot see that a prompt or a result must not carry: controls and text direction.
+    static func disallowsControl(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 9, 10, 13: false
+        case 0x061C, 0x200E...0x200F, 0x202A...0x202E, 0x2066...0x2069, 0xFEFF: true
+        default: scalar.properties.generalCategory == .control
+        }
+    }
+
+    private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
+        // swift-format-ignore: NeverUseForceTry
+        try! NSRegularExpression(pattern: pattern, options: options)
+    }
+
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> [String] {
+        let content = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: content.length)).map {
+            content.substring(with: $0.range)
+        }
+    }
+
+    private static func isPlaceholderOnly(_ text: String) -> Bool {
+        let remaining = placeholder.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        return remaining.allSatisfy { $0.isWhitespace || $0.isPunctuation } && !matches(placeholder, in: text).isEmpty
+    }
+
+    /// The person asked for another language, by the word or by the language's English or own name.
+    private static func asksForLanguage(_ instruction: String) -> Bool {
+        let words = Set(words(instruction).map(String.init))
+        if words.contains(where: { $0.hasPrefix("translat") }) { return true }
+        return DictationLanguage.allCases.contains { language in
+            [Locale(identifier: "en"), Locale(identifier: language.rawValue)].contains { locale in
+                locale.localizedString(forLanguageCode: language.rawValue).map { words.contains($0.lowercased()) }
+                    ?? false
+            }
+        }
+    }
+
+    private static func words(_ text: String) -> [Substring] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }
+    }
+
+    private static func fourGrams(_ words: [Substring]) -> Set<String> {
+        guard words.count >= 4 else { return [] }
+        return Set((0...(words.count - 4)).map { words[$0..<($0 + 4)].joined(separator: " ") })
+    }
+}
