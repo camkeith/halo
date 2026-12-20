@@ -46,7 +46,8 @@ public struct ConversationCutter: Sendable, Equatable {
     /// The last second fed.
     public private(set) var lastFed: Int?
     private var firstFed: Int?
-    private var lastSpeech = 0
+    /// The last second fed with speech (0 before any).
+    public private(set) var lastSpeech = 0
 
     public init() {}
 

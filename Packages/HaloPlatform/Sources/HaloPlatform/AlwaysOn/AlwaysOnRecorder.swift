@@ -1,5 +1,6 @@
 import Foundation
 import HaloCore
+import Synchronization
 
 /// Where Always-on's conversations go (add-always-on D6): the store's meeting journal in the app, a collecting fake in
 /// tests. Calls arrive in order, one at a time.
@@ -51,6 +52,12 @@ public enum AlwaysOnRecorderEvent: Sendable, Equatable {
 /// samples counted from the session's first sample and belongs to the second that holds its middle sample. The gate's
 /// pre-roll still in memory opens each session, so the detector hears the onset; a piece's end closes the session.
 ///
+/// Each second is anchored to the host time of its first sample (its chunk's `hostTime` plus its offset in the
+/// chunk), so mutes and cuts follow the hub's clock, not a sample count; a chunk more than 100 ms off where the last
+/// one ended starts a new run, as a discontinuity does. Each second is held back from the gate, the detector and the
+/// sink until the input is `holdback` (1 s) past its end, so a key-down, Pause or Off that reaches the actor within
+/// that time applies before any of it is sent or written.
+///
 /// A dictation zeroes the input from its `keyDown` to its `settled`, in what goes to the detector and the sink, and
 /// is written as a `dictation` span; Halo's own sound is zeroed the same way without a span. Pause, Off and quit end
 /// the open conversation at once with `stop(at:)`. A failed detector or sink ends it and stops the recorder, which
@@ -85,18 +92,32 @@ public actor AlwaysOnRecorder {
     static let flagWindow = 4_096
     /// A reply this many seconds late counts as a lost service.
     static let replyLimit = 30
+    /// How long past its end, on the input's host times, a second waits before the gate, the detector or the sink
+    /// sees it. The newest chunk's host time never runs ahead of now, so this is at least as long in wall time.
+    static let holdback = 1.0
+    /// A chunk that starts this far from where the last one ended is a new run.
+    static let jumpLimit = 0.1
 
-    /// Holds App Nap off without keeping the Mac awake (D6).
+    /// Holds App Nap off without keeping the Mac awake (D6). The returned end runs once.
     public static let liveActivity: @Sendable () -> @Sendable () -> Void = {
         let token = ActivityToken(
             ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep, reason: "Always-on records speech"))
-        return { ProcessInfo.processInfo.endActivity(token.value) }
+        return { token.end() }
     }
 
-    private final class ActivityToken: @unchecked Sendable {
-        let value: any NSObjectProtocol
-        init(_ value: any NSObjectProtocol) { self.value = value }
+    /// The activity token is not `Sendable`, so it lives in a `Mutex`.
+    private final class ActivityToken: Sendable {
+        private let value: Mutex<(any NSObjectProtocol)?>
+
+        init(_ value: sending any NSObjectProtocol) { self.value = Mutex(value) }
+
+        func end() {
+            value.withLock { token in
+                if let current = token { ProcessInfo.processInfo.endActivity(current) }
+                token = nil
+            }
+        }
     }
 
     private enum Phase { case idle, starting, running, finished }
@@ -105,6 +126,8 @@ public actor AlwaysOnRecorder {
         var samples: [Float]
         /// Ranges inside the second that a dictation zeroed.
         var dictation: [Range<Int>]
+        /// The host time of its first sample.
+        var host: UInt64
         /// A speech flag whose middle sample is in this second came.
         var heard = false
         /// Known once every flag whose middle is in it came, or false when it was not sent.
@@ -172,9 +195,18 @@ public actor AlwaysOnRecorder {
 
     // One run: the stream from the start or from a discontinuity.
     private var hasRun = false
-    private var baseHost: UInt64 = 0
+    /// The run sample and host time of each chunk's first sample still needed to anchor a second.
+    private var anchors: [(sample: Int, host: UInt64)] = []
+    /// The host time just past the newest chunk.
+    private var streamEnd: UInt64 = 0
     private var partial: [Float] = []
     private var nextSecond = 0
+    /// Whole seconds waiting out the holdback, mutes not applied yet.
+    private var held: [(index: Int, second: Second)] = []
+    /// The host time past the last second released to the gate.
+    private var releasedEnd: UInt64?
+    /// The host time past the last second written to the sink.
+    private var writtenEnd: UInt64?
     private var gate = EnergyGate()
     private var cutter = ConversationCutter()
     private var buffer: [Int: Second] = [:]
@@ -251,7 +283,7 @@ public actor AlwaysOnRecorder {
         let source = dependencies.source
         await MainActor.run { source.stopInput() }
         consumeTask?.cancel()
-        flushOpenPiece(through: index(at: hostTime))
+        flushOpenPiece(cut: hostTime)
         finish()
         await sinkTask?.value
     }
@@ -297,34 +329,60 @@ public actor AlwaysOnRecorder {
 
     func ingest(_ chunk: TimedChunk) {
         guard phase == .running else { return }
-        if !hasRun || chunk.discontinuity { newRun(at: chunk.hostTime) }
+        if !hasRun || chunk.discontinuity || jumped(chunk) { newRun(at: chunk.hostTime) }
+        guard phase == .running else { return }
+        anchors.append((nextSecond * Self.sampleRate + partial.count, chunk.hostTime))
         partial += chunk.samples
-        while partial.count >= Self.sampleRate, phase == .running {
-            var samples = Array(partial.prefix(Self.sampleRate))
+        streamEnd = chunk.hostTime &+ ticks(samples: chunk.samples.count)
+        while partial.count >= Self.sampleRate {
+            let samples = Array(partial.prefix(Self.sampleRate))
             partial.removeFirst(Self.sampleRate)
-            let second = nextSecond
+            let index = nextSecond
             nextSecond += 1
-            let dictation = applyMutes(to: &samples, from: second * Self.sampleRate)
-            process(second, Second(samples: samples, dictation: dictation))
+            let host = host(ofSample: index * Self.sampleRate)
+            held.append((index, Second(samples: samples, dictation: [], host: host)))
         }
+        release(through: streamEnd)
     }
 
-    /// A discontinuity: the open conversation ends, since it never spans a hole, and everything starts again.
+    /// True when `chunk` starts more than `jumpLimit` from where the last one ended.
+    private func jumped(_ chunk: TimedChunk) -> Bool {
+        guard hasRun else { return false }
+        return abs(offset(of: chunk.hostTime, from: streamEnd)) > Int(Self.jumpLimit * Double(Self.sampleRate))
+    }
+
+    /// A discontinuity: the open conversation ends, since it never spans a hole, and everything starts again. Held
+    /// seconds whose holdback ended by `hostTime` go through first; the rest are dropped.
     private func newRun(at hostTime: UInt64) {
         if hasRun {
+            release(through: hostTime)
+            held = []
             closeSession()
             feed()
             apply(cutter.end())
         }
         hasRun = true
         rotateSession = false
-        baseHost = hostTime
+        anchors = []
+        streamEnd = hostTime
         partial = []
         nextSecond = 0
         gate = EnergyGate()
         cutter = ConversationCutter()
         buffer = [:]
         nextFeed = 0
+    }
+
+    /// Releases, in order, each held second whose end plus the holdback is at or before `limit`, with its mutes.
+    private func release(through limit: UInt64) {
+        let wait = ticks(samples: Self.sampleRate + Int(Self.holdback * Double(Self.sampleRate)))
+        while phase == .running, let first = held.first, first.second.host &+ wait <= limit {
+            held.removeFirst()
+            var second = first.second
+            second.dictation = applyMutes(to: &second.samples, host: second.host)
+            releasedEnd = second.host &+ ticks(samples: Self.sampleRate)
+            process(first.index, second)
+        }
     }
 
     private func process(_ index: Int, _ second: Second) {
@@ -397,12 +455,11 @@ public actor AlwaysOnRecorder {
             let window = current.windows
             current.windows += 1
             guard flag else { continue }
-            buffer[current.start + Self.middle(of: window) / Self.sampleRate]?.heard = true
+            buffer[current.start + Self.second(ofFlag: window)]?.heard = true
         }
         if !current.pending.isEmpty { current.pending.removeFirst() }
-        // A second is decided once the next flag's middle is past its end.
         while current.undecided <= current.last,
-            Self.middle(of: current.windows) >= (current.undecided - current.start + 1) * Self.sampleRate
+            current.undecided - current.start < Self.decidedSeconds(afterFlags: current.windows)
         {
             decide(current.undecided)
             current.undecided += 1
@@ -421,6 +478,13 @@ public actor AlwaysOnRecorder {
 
     /// The session sample in the middle of flag window `window`.
     static func middle(of window: Int) -> Int { window * flagWindow + flagWindow / 2 }
+
+    /// The session second flag `window` belongs to: the one that holds its middle sample.
+    static func second(ofFlag window: Int) -> Int { middle(of: window) / sampleRate }
+
+    /// How many of the session's seconds are decided once `count` flags came: a second is decided when the next
+    /// flag's middle (flag `count`'s) is past its end, so no later flag can belong to it.
+    static func decidedSeconds(afterFlags count: Int) -> Int { middle(of: count) / sampleRate }
 
     private func detectorFailed(generation: Int) {
         guard phase == .running, session?.generation == generation else { return }
@@ -478,7 +542,7 @@ public actor AlwaysOnRecorder {
             case .beginPiece(let at):
                 if conversation == nil {
                     conversation = Conversation(start: at, written: at - 1)
-                    sinkOps?.yield(.beginConversation(hostTime(at: at * Self.sampleRate)))
+                    sinkOps?.yield(.beginConversation(host(ofSecond: at)))
                 }
                 guard var open = conversation else { continue }
                 open.pieceStart = at
@@ -490,7 +554,7 @@ public actor AlwaysOnRecorder {
                 var samples: [Float] = []
                 samples.reserveCapacity((through - open.written) * Self.sampleRate)
                 for index in (open.written + 1)...through {
-                    let second = buffer[index] ?? Second(samples: [], dictation: [])
+                    let second = buffer[index] ?? Second(samples: [], dictation: [], host: host(ofSecond: index))
                     let offset = (index - open.start) * Self.sampleRate
                     var whole = second.samples
                     if whole.count < Self.sampleRate {
@@ -498,6 +562,7 @@ public actor AlwaysOnRecorder {
                     }
                     samples += whole
                     note(second.dictation, at: offset, in: &open)
+                    writtenEnd = second.host &+ ticks(samples: Self.sampleRate)
                 }
                 open.written = through
                 conversation = open
@@ -551,32 +616,40 @@ public actor AlwaysOnRecorder {
     }
 
     /// At `stop(at:)`: while the open piece is still in its speech or tail with nothing waiting, its seconds not yet
-    /// answered (their flags were not back) are journaled up to `cut`, with zeros after it.
-    private func flushOpenPiece(through cut: Int) {
+    /// answered (their flags were not back, or they were still held) are journaled up to `cut` with their mutes, and
+    /// zeros after it, but never past the last speech second plus `tail` (D6.6, D15): what may be silence is dropped.
+    private func flushOpenPiece(cut: UInt64) {
         guard cutter.pieceOpen, cutter.lastJournaled == cutter.lastFed, var open = conversation else { return }
+        let last = cutter.lastSpeech + ConversationCutter.tail
         var samples: [Float] = []
         var index = nextFeed
-        while index * Self.sampleRate < cut {
-            var whole: [Float]
-            var dictation: [Range<Int>]
-            if let second = buffer[index] {
-                whole = second.samples
-                dictation = second.dictation
+        while index <= last {
+            var second: Second
+            if let released = buffer[index] {
+                second = released
+            } else if let waiting = held.first(where: { $0.index == index }) {
+                second = waiting.second
+                second.dictation = applyMutes(to: &second.samples, host: second.host)
             } else if index == nextSecond, !partial.isEmpty {
-                whole = partial + [Float](repeating: 0, count: Self.sampleRate - partial.count)
-                dictation = applyMutes(to: &whole, from: index * Self.sampleRate)
+                let whole = partial + [Float](repeating: 0, count: Self.sampleRate - partial.count)
+                second = Second(samples: whole, dictation: [], host: host(ofSample: index * Self.sampleRate))
+                second.dictation = applyMutes(to: &second.samples, host: second.host)
             } else {
                 break
             }
-            let keep = cut - index * Self.sampleRate
+            let keep = min(Self.sampleRate, offset(of: cut, from: second.host))
+            guard keep > 0 else { break }
+            if second.samples.count < Self.sampleRate {
+                second.samples += [Float](repeating: 0, count: Self.sampleRate - second.samples.count)
+            }
             if keep < Self.sampleRate {
-                for sample in keep..<Self.sampleRate { whole[sample] = 0 }
-                dictation = dictation.compactMap { range in
+                for sample in keep..<Self.sampleRate { second.samples[sample] = 0 }
+                second.dictation = second.dictation.compactMap { range in
                     range.lowerBound < keep ? range.lowerBound..<min(range.upperBound, keep) : nil
                 }
             }
-            samples += whole
-            note(dictation, at: (index - open.start) * Self.sampleRate, in: &open)
+            samples += second.samples
+            note(second.dictation, at: (index - open.start) * Self.sampleRate, in: &open)
             open.written = index
             index += 1
         }
@@ -634,6 +707,7 @@ public actor AlwaysOnRecorder {
         if let event { report(event) }
         closeSession()
         buffer = [:]
+        held = []
         partial = []
         mutes = []
         detectorOps?.finish()
@@ -657,33 +731,37 @@ public actor AlwaysOnRecorder {
         mutes[index].end = dependencies.now()
     }
 
-    /// Zeroes every muted sample of `samples`, which start at run sample `first`, and returns the ranges a dictation
-    /// zeroed. Mutes that ended within these samples are done.
-    private func applyMutes(to samples: inout [Float], from first: Int) -> [Range<Int>] {
-        let end = first + samples.count
+    /// Zeroes every muted sample of `samples`, whose first sample is at host time `host`, and returns the ranges a
+    /// dictation zeroed. Mutes that ended within these samples are done.
+    private func applyMutes(to samples: inout [Float], host: UInt64) -> [Range<Int>] {
+        let end = host &+ ticks(samples: samples.count)
         var dictation: [Range<Int>] = []
         for mute in mutes {
-            let lower = max(first, index(at: mute.start))
-            let upper = min(end, mute.end.map { index(at: $0) } ?? end)
+            let lower = max(0, offset(of: mute.start, from: host))
+            let upper = min(samples.count, mute.end.map { offset(of: $0, from: host) } ?? samples.count)
             guard lower < upper else { continue }
-            for sample in lower..<upper { samples[sample - first] = 0 }
-            if mute.kind == .dictation { dictation.append((lower - first)..<(upper - first)) }
+            for sample in lower..<upper { samples[sample] = 0 }
+            if mute.kind == .dictation { dictation.append(lower..<upper) }
         }
-        mutes.removeAll { mute in mute.end.map { index(at: $0) <= end } ?? false }
-        return dictation.sorted { $0.lowerBound < $1.lowerBound }
+        mutes.removeAll { mute in mute.end.map { $0 <= end } ?? false }
+        return Self.merged(dictation)
     }
 
-    /// A key-down that arrives after its second was assembled: the seconds still in memory and not yet written are
-    /// zeroed from it to their end, so the sink never gets them; only those few milliseconds may have reached the
-    /// detector. A second already written stays as it was.
+    /// A key-down whose instant is before the end of a second already released (sent to the detector, and perhaps
+    /// written): the released seconds not yet written are zeroed from it to their end, so the sink never gets them.
+    /// Held seconds and the partial second take the mute when they are released. A key-down later than the holdback
+    /// is logged with how late it was and whether a written second held it; a second already written stays as it was.
     private func zeroHeldSeconds(from start: UInt64) {
-        guard hasRun, phase == .running else { return }
-        let from = index(at: start)
-        let written = conversation?.written ?? Int.min
-        for key in buffer.keys.sorted() where key > written {
-            let first = key * Self.sampleRate
-            guard first + Self.sampleRate > from, var second = buffer[key] else { continue }
-            let lower = max(from, first) - first
+        guard hasRun, phase == .running, let releasedEnd, start < releasedEnd else { return }
+        let late = dependencies.timebase.nanoseconds(releasedEnd &- start) / 1_000_000
+        let written = writtenEnd.map { start < $0 } ?? false
+        HaloLog.app.notice(
+            "alwaysOn keyDown late ms=\(late, privacy: .public) written=\(written ? 1 : 0, privacy: .public)")
+        let writtenSecond = conversation?.written ?? Int.min
+        for key in buffer.keys.sorted() where key > writtenSecond {
+            guard var second = buffer[key] else { continue }
+            let lower = max(0, offset(of: start, from: second.host))
+            guard lower < second.samples.count else { continue }
             for sample in lower..<second.samples.count { second.samples[sample] = 0 }
             second.dictation = Self.merged(second.dictation + [lower..<Self.sampleRate])
             buffer[key] = second
@@ -703,19 +781,37 @@ public actor AlwaysOnRecorder {
         return result
     }
 
-    /// The run sample of `hostTime` (negative before the run).
-    private func index(at hostTime: UInt64) -> Int {
-        let ticks = Double(Int64(bitPattern: hostTime &- baseHost))
+    /// The host time of run sample `sample`, from the chunk that holds it. Anchors before that chunk are dropped, so
+    /// samples are asked for in order.
+    private func host(ofSample sample: Int) -> UInt64 {
+        while anchors.count > 1, anchors[1].sample <= sample { anchors.removeFirst() }
+        guard let anchor = anchors.first else { return streamEnd }
+        return anchor.host &+ ticks(samples: sample - anchor.sample)
+    }
+
+    /// The host time of second `index`'s first sample: its own anchor when it is in memory, else counted from the
+    /// nearest second that is.
+    private func host(ofSecond index: Int) -> UInt64 {
+        if let second = buffer[index] { return second.host }
+        guard let nearest = buffer.keys.min(by: { abs($0 - index) < abs($1 - index) }), let base = buffer[nearest]
+        else { return streamEnd }
+        let distance = ticks(samples: abs(index - nearest) * Self.sampleRate)
+        return index >= nearest ? base.host &+ distance : base.host &- distance
+    }
+
+    /// Mach ticks for `count` samples (at least 0).
+    private func ticks(samples count: Int) -> UInt64 {
+        let timebase = dependencies.timebase
+        let nanoseconds = Double(max(count, 0)) / Double(Self.sampleRate) * 1e9
+        return UInt64((nanoseconds * Double(timebase.denom) / Double(max(timebase.numer, 1))).rounded())
+    }
+
+    /// Samples from host time `origin` to `hostTime`, negative before it.
+    private func offset(of hostTime: UInt64, from origin: UInt64) -> Int {
+        let ticks = Double(Int64(bitPattern: hostTime &- origin))
         let timebase = dependencies.timebase
         let seconds = ticks * Double(timebase.numer) / Double(max(timebase.denom, 1)) / 1e9
         return Int((seconds * Double(Self.sampleRate)).rounded())
-    }
-
-    /// The host time of run sample `index`.
-    private func hostTime(at index: Int) -> UInt64 {
-        let timebase = dependencies.timebase
-        let nanoseconds = Double(index) / Double(Self.sampleRate) * 1e9
-        return baseHost &+ UInt64((nanoseconds * Double(timebase.denom) / Double(max(timebase.numer, 1))).rounded())
     }
 
     /// Uptime nanoseconds (`DispatchTime`) as mach host ticks through the timebase.

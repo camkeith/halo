@@ -389,12 +389,12 @@ import Testing
         try await rig.recorder.start()
         await rig.play(through: 30)
         #expect(await rig.sink.pieces.first?.samples == rig.expected(seconds: 8...12))
-        // Seconds 13 to 29 wait; second 30 waits for the next second's flags.
-        #expect(await rig.recorder.waitingSeconds == 17)
-        await rig.play(31..<33)
+        // Seconds 13 to 28 wait; second 29 waits for 30's flags, and 30 is held back.
+        #expect(await rig.recorder.waitingSeconds == 16)
+        await rig.play(31..<34)
         #expect(await rig.sink.pieces.first?.samples == rig.expected(seconds: 8...31))
         #expect(await rig.recorder.waitingSeconds == 0)
-        await rig.play(33..<72)
+        await rig.play(34..<72)
         #expect(await rig.sink.pieces.count == 1)
         #expect(await rig.sink.pieces.first?.samples == rig.expected(seconds: 8...33))
     }
@@ -653,19 +653,18 @@ import Testing
     @Test func stopWritesNothingLaterThanItsHostTime() async throws {
         var rig = Rig()
         rig.tape.quiet(10)
-        rig.tape.speech(10)
+        rig.tape.speech(2)
+        rig.tape.quiet(10)
         try await rig.recorder.start()
         await rig.play(0..<14)
-        await rig.detector.hold()
-        await rig.play(14..<16, settle: false)
-        // Half of second 16 has come.
-        await rig.play(16..<17, chunk: 8_000, settle: false)
-        await rig.recorder.stop(at: Self.host(16.25))
-        await rig.detector.release()
+        // Half of second 14 has come: 12 waits for 13's flags, and 13 is still held back.
+        await rig.recorder.ingest(
+            TimedChunk(samples: rig.tape.samples((14 * Self.rate)..<(14 * Self.rate + 8_000)), hostTime: Self.host(14)))
+        await rig.recorder.stop(at: Self.host(13.25))
         let samples = await rig.sink.pieces.first?.samples ?? []
-        #expect(samples.count == (16 - 8 + 1) * Self.rate)
-        let cut = (16 - 8) * Self.rate + 4_000
-        #expect(Array(samples.prefix(cut)) == Array(rig.expected(seconds: 8...16).prefix(cut)))
+        #expect(samples.count == (13 - 8 + 1) * Self.rate)
+        let cut = (13 - 8) * Self.rate + 4_000
+        #expect(Array(samples.prefix(cut)) == Array(rig.expected(seconds: 8...13).prefix(cut)))
         #expect(samples[cut...].allSatisfy { $0 == 0 })
         #expect(await rig.sink.shape == [.conversation(Self.host(8)), .piece(0), .endPiece, .endConversation])
         #expect(rig.source.stops == 1)
@@ -738,9 +737,10 @@ import Testing
         rig.tape.quiet(10)
         rig.tape.speech(10)
         try await rig.recorder.start()
-        await rig.play(0..<14)
+        // Through second 13 is released (14 is held back).
+        await rig.play(0..<15)
         await rig.detector.set(mode)
-        await rig.play(14..<20)
+        await rig.play(15..<21)
         #expect(
             await rig.eventsSoFar() == [.pieceEnded(seconds: 6), .conversationEnded(seconds: 6), .speechUnavailable])
         #expect(await rig.sink.shape == [.conversation(Self.host(8)), .piece(0), .endPiece, .endConversation])
@@ -761,18 +761,18 @@ import Testing
         #expect(await rig.eventsSoFar() == [.speechUnavailable])
     }
 
-    @Test func aReplyThatDoesNotComeForThirtySecondsEndsIt() async throws {
+    @Test(.timeLimit(.minutes(1))) func aReplyThatDoesNotComeForThirtySecondsEndsIt() async throws {
         var rig = Rig()
         rig.tape.quiet(10)
         rig.tape.speech(50)
         try await rig.recorder.start()
-        await rig.play(0..<14)
+        await rig.play(0..<15)
         await rig.detector.hold()
-        // The reply for second 14 is 29 s late.
-        await rig.play(14..<44, settle: false)
+        // The reply for second 14 is 29 s late (43 is released, 44 held back).
+        await rig.play(15..<45, settle: false)
         #expect(await rig.recorder.waitingSeconds == 0)
         #expect(await rig.recorder.reported.isEmpty)
-        await rig.play(44..<45, settle: false)
+        await rig.play(45..<46, settle: false)
         #expect(
             await rig.eventsSoFar() == [.pieceEnded(seconds: 6), .conversationEnded(seconds: 6), .speechUnavailable])
         #expect(await rig.sink.shape == [.conversation(Self.host(8)), .piece(0), .endPiece, .endConversation])
