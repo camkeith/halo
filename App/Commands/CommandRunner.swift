@@ -28,6 +28,8 @@ import Observation
 
     enum Failure: String, Equatable {
         case noModel, modelCheckFailed, stillChecking, noMemory, tooMuchText, commandTooLong, unusable, modelStopped
+        /// The result followed an instruction written in the note and was withheld.
+        case followedNote
     }
 
     enum State: Equatable {
@@ -163,13 +165,14 @@ import Observation
 
     private enum Checked: Sendable {
         case review(Result)
-        case unchanged, unusable
+        case unchanged, unusable, followedNote
     }
 
     /// Checks and compares off the main actor: a long note has many names to look up.
     private nonisolated static func check(_ job: CommandJob, _ reply: LLMResult) async -> Checked {
         await Task.detached(priority: .userInitiated) {
             switch CommandGuard.check(job, reply: reply.text, finish: reply.finish, maximumBytes: maximumBytes) {
+            case .rejected(.followsNote): .followedNote
             case .rejected: .unusable
             case .unchanged: .unchanged
             case .review(let text, let warnings):
@@ -189,6 +192,9 @@ import Observation
         switch outcome {
         case .unusable:
             fail(.unusable)
+            return
+        case .followedNote:
+            fail(.followedNote)
             return
         case .unchanged:
             state = .unchanged

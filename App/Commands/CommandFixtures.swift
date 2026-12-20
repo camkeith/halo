@@ -78,6 +78,7 @@
                 }
             ),
             ("command-panel-failed", { window(write(.message(.unusable))) }),
+            ("command-panel-followed-note", { window(write(.message(.followedNote))) }),
             ("command-panel-no-model", { window(write(.message(.noModel))) }),
             ("command-panel-too-long", { window(change("Make this shorter", .message(.tooMuchText))) }),
             (

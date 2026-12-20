@@ -35,7 +35,7 @@ public struct CommandPanelState: Equatable {
     }
 
     public enum Message: Equatable, Sendable {
-        case unchanged, unusable, modelStopped
+        case unchanged, unusable, modelStopped, followedNote
         case tooMuchText, commandTooLong
         case noModel, modelCheckFailed, stillChecking
         case noMemory
@@ -45,6 +45,9 @@ public struct CommandPanelState: Equatable {
             case .unchanged: "Halo found nothing to change."
             case .unusable: "Halo couldn't write that. Try again or say it another way."
             case .modelStopped: "The language model stopped. Try again."
+            case .followedNote:
+                "Halo didn't use this result: it followed an instruction written in your note. Try again or remove "
+                    + "that instruction."
             case .tooMuchText: "That's too much text. Select a smaller part."
             case .commandTooLong: "That command is too long. Say it in fewer words."
             case .noModel: "Voice commands need a language model."
@@ -57,7 +60,7 @@ public struct CommandPanelState: Equatable {
         /// Running the same words again can help.
         var canRetry: Bool {
             switch self {
-            case .unchanged, .unusable, .modelStopped, .stillChecking, .noMemory: true
+            case .unchanged, .unusable, .modelStopped, .followedNote, .stillChecking, .noMemory: true
             case .tooMuchText, .commandTooLong, .noModel, .modelCheckFailed: false
             }
         }
