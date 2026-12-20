@@ -47,6 +47,7 @@ import Testing
             "v41-semantic-index",
             "v43-learned-sources",
             "v44-agent-memory",
+            "v45-ask-steps",
         ]
         for pass in 0...2 {
             let store = fixture.store()

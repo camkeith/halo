@@ -41,6 +41,7 @@ import Testing
         "v41-semantic-index",
         "v43-learned-sources",
         "v44-agent-memory",
+        "v45-ask-steps",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
