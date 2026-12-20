@@ -458,9 +458,14 @@ import Observation
         observe(NSView.frameDidChangeNotification, scroll.documentView) { [weak self] in self?.pageResized() }
     }
 
-    /// The content's height is not in it: it changes with every scroll, as lines are built and measured.
+    /// The content's height is not in it: it changes with every scroll, as lines are built and measured. The insets
+    /// are: the chapter title strip above the transcript takes its room when chapters arrive, and SwiftUI moves the
+    /// page by its height.
     private func size(of scroll: NSScrollView) -> [CGFloat] {
-        [scroll.contentView.frame.width, scroll.contentView.frame.height, scroll.documentView?.frame.width ?? 0]
+        [
+            scroll.contentView.frame.width, scroll.contentView.frame.height, scroll.documentView?.frame.width ?? 0,
+            scroll.contentInsets.top, scroll.contentInsets.bottom,
+        ]
     }
 
     /// Another size wraps the lines again, and the page moves with them over the next layouts.

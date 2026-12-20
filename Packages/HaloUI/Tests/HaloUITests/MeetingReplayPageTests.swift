@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import SwiftUI
 import Testing
 
@@ -72,12 +73,14 @@ extension MeetingReplayReaderTests {
 
         init(
             _ segments: [MeetingSegmentInput], cited: String? = nil, summary: MeetingSummaryViewState? = nil,
-            tab: MeetingTab? = nil, reached: Int? = nil, mouseIsDown: @escaping () -> Bool = { false }
+            tab: MeetingTab? = nil, reached: Int? = nil, mouseIsDown: @escaping () -> Bool = { false },
+            chapters: MeetingChapterStrip? = nil
         ) throws {
             reader = MeetingReplayReaderTests.reader(
                 Array(segments.prefix(reached ?? segments.count)), mouseIsDown: mouseIsDown)
             host = NSHostingView(
-                rootView: Self.view(segments, reader: reader, cited: cited, summary: summary, tab: tab))
+                rootView: Self.view(
+                    segments, reader: reader, cited: cited, summary: summary, tab: tab, chapters: chapters))
             window = KeyWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .resizable],
                 backing: .buffered, defer: false)
@@ -92,12 +95,12 @@ extension MeetingReplayReaderTests {
 
         static func view(
             _ segments: [MeetingSegmentInput], reader: MeetingReplayReader, cited: String? = nil,
-            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil
+            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil, chapters: MeetingChapterStrip? = nil
         ) -> AnyView {
             AnyView(
                 MeetingView(
                     state: state(segments), actions: MeetingViewActions(), citedSegmentID: cited, summary: summary,
-                    tab: tab, replay: reader
+                    tab: tab, replay: reader, chapters: chapters
                 )
                 .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
         }
@@ -168,6 +171,90 @@ extension MeetingReplayReaderTests {
     private static func value(_ element: NSObject, _ name: String) -> Any? {
         let selector = NSSelectorFromString(name)
         return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+    }
+
+    // MARK: The chapter title
+
+    private static let chapter = MeetingChapter(
+        startMilliseconds: 600_000, endMilliseconds: 900_000, title: "Thermal", source: .topic)
+
+    /// Waits until the page has held still for a while, past the reader's own scroll and the layouts after it.
+    private static func holdsStill(_ page: Page) async throws -> Bool {
+        var still = 0
+        var last = page.y
+        return try await page.settles {
+            still = abs(page.y - last) < 1 ? still + 1 : 0
+            last = page.y
+            return still >= 40
+        }
+    }
+
+    /// Where a line stands in the scroll view.
+    private static func place(of index: Int, in page: Page) -> CGFloat? {
+        page.texts.first { $0.string.hasPrefix("Segment \(index) ") && !$0.isHiddenOrHasHiddenAncestor }
+            .map { $0.convert($0.bounds, to: page.scroll).minY }
+    }
+
+    /// The strip keeps its room once the meeting has chapters, so a title that comes on Play moves no line: with
+    /// following off nothing under the reader moves, and with following on the reader goes on following.
+    @Test(arguments: [false, true]) func theTitleComingMovesNoLine(_ following: Bool) async throws {
+        let empty = MeetingChapterStrip(hasChapters: true, current: nil)
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, chapters: empty)
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        try #require(try await page.settles { page.shows(50) })
+        try #require(try await Self.holdsStill(page))
+        if !following { page.reader.userScrolled() }
+        let before = try #require(Self.place(of: 50, in: page))
+        let y = page.y
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter))
+        page.host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        page.host.layoutSubtreeIfNeeded()
+        if following {
+            try await page.play(for: 0.8)
+            #expect(page.reader.isFollowing)
+        } else {
+            #expect(abs(page.y - y) < 1)
+            #expect(abs((Self.place(of: 50, in: page) ?? .infinity) - before) < 1)
+        }
+    }
+
+    /// Chapters that arrive while the meeting plays (a summary written while it plays) give the strip its room; the
+    /// page goes on following.
+    @Test func chaptersArrivingWhilePlayingKeepFollowing() async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript)
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        try #require(try await page.settles { page.shows(50) })
+        try #require(try await Self.holdsStill(page))
+        #expect(page.reader.isFollowing)
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter))
+        try await page.play(for: 1.2)
+        #expect(page.reader.isFollowing)
+        #expect(try await page.settles { page.shows(50) || page.shows(51) })
+    }
+
+    /// The title is a heading on the Transcript tab only, and the strip is drawn only with chapters.
+    @Test func theTitleShowsOnlyOnTheTranscriptTab() throws {
+        let strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter)
+        func titles(_ tab: MeetingTab, _ strip: MeetingChapterStrip?) throws -> Int {
+            let page = try Page(Self.call(3), summary: MeetingSummaryViewState(), tab: tab, chapters: strip)
+            defer { page.window.close() }
+            return Self.assisted(page.host) { elements in
+                elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
+            }
+        }
+        #expect(try titles(.transcript, strip) >= 1)
+        #expect(try titles(.summary, strip) == 0)
+        #expect(try titles(.transcript, MeetingChapterStrip(hasChapters: false, current: Self.chapter)) == 0)
+        #expect(try titles(.transcript, nil) == 0)
     }
 
     // MARK: Who moves the page

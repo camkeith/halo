@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// What the meeting page does. The App routes each closure to the meeting coordinator and the store.
@@ -70,6 +71,52 @@ public enum MeetingTab: String, Sendable, CaseIterable {
 /// a `LazyVStack` inside the page's own scroll view, the live edge while recording, and the final pass's status and
 /// hallmark. `ground` runs under the toolbar; the content stays inside the safe area with 24 pt or more at the sides.
 /// The toolbar's menu holds Rename Call Audio…, Redo Final Transcript and Delete Meeting….
+/// What the title strip above a meeting's transcript shows (add-meeting-replay D8).
+public struct MeetingChapterStrip: Equatable, Sendable {
+    /// The meeting has chapters on its timeline: the strip keeps its room.
+    public var hasChapters: Bool
+    /// The chapter that plays or is paused part way; nil before Play and after the end, and then the strip is empty.
+    public var current: MeetingChapter?
+
+    public init(hasChapters: Bool, current: MeetingChapter?) {
+        self.hasChapters = hasChapters
+        self.current = current
+    }
+}
+
+/// One line on opaque `ground` under the toolbar, aligned with the reading column, as the Timeline's pinned day header
+/// is. A model's title is New York, the first words said are SF Pro. It crossfades over `quick`, at once under Reduce
+/// Motion; VoiceOver reads it as a heading and does not announce each change.
+struct MeetingChapterTitleStrip: View {
+    static let height: CGFloat = 34
+    let chapter: MeetingChapter?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if let chapter {
+                Text(chapter.title)
+                    .haloTextStyle(
+                        chapter.source == .firstWords
+                            ? HaloTokens.Typography.readingHuman : HaloTokens.Typography.readingMachine
+                    )
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+                    .id(chapter.id)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, HaloTokens.Spacing.xl3)
+        .frame(maxWidth: HaloTokens.Layout.readingMeasure + 2 * HaloTokens.Spacing.xl3, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
+        .background(HaloTokens.Color.ground.color)
+        .animation(reduceMotion ? nil : .easeInOut(duration: HaloTokens.Motion.quick), value: chapter?.id)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 public struct MeetingView: View {
     private typealias S = MeetingViewState
 
@@ -80,6 +127,8 @@ public struct MeetingView: View {
     private let summary: MeetingSummaryViewState?
     /// Lets the transcript follow playback; nil for a live meeting.
     private let replay: MeetingReplayReader?
+    /// The current chapter's title above the transcript (add-meeting-replay D8); nil without a player.
+    private let chapters: MeetingChapterStrip?
     @State private var tab: MeetingTab
     /// The citation the person followed from the Summary tab.
     @State private var followed: MeetingSummaryAnchor?
@@ -97,10 +146,11 @@ public struct MeetingView: View {
     public init(
         state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil,
         citedSegmentID: String? = nil, summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil,
-        replay: MeetingReplayReader? = nil
+        replay: MeetingReplayReader? = nil, chapters: MeetingChapterStrip? = nil
     ) {
         self.summary = summary
         self.replay = replay
+        self.chapters = chapters
         _tab = State(initialValue: tab ?? (citedSegmentID == nil ? .summary : .transcript))
         self.state = state
         self.actions = actions
@@ -189,6 +239,13 @@ public struct MeetingView: View {
             $0.size.height
         } action: {
             height = $0
+        }
+        // The strip keeps its room whenever the meeting has chapters, so the page does not move when a title comes on
+        // Play (the reader would take that for the person). Only on the Transcript tab.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let chapters, chapters.hasChapters, !showsSummary {
+                MeetingChapterTitleStrip(chapter: chapters.current)
+            }
         }
         .scrollPosition($position)
         .defaultFocus($transcriptFocused, true)
