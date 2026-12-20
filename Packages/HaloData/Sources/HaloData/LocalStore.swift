@@ -2251,7 +2251,7 @@ public actor LocalStore {
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
-        try await pool?.writeWithoutTransaction { [removedText] db in try removedText.watch(db) }
+        if pool != nil { try await writeWithoutStep { [removedText] db in try removedText.watch(db) } }
         try await write { db in
             try NoteTitles.fillMissingKeys(db)
         }
@@ -2858,6 +2858,14 @@ public actor LocalStore {
             try AskSteps.close(db, mark)
             return value
         }
+    }
+
+    /// A write outside `write`'s transaction: `write`'s hook cannot mark its change sets as an Ask step's, so it throws
+    /// `invalidChat` while a step is open (lint guard 22 keeps every such write here).
+    func writeWithoutStep<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
+        guard let pool else { throw StoreError.notOpen }
+        if let step = Self.stepWrite, !step.isClosed { throw StoreError.invalidChat }
+        return try await pool.writeWithoutTransaction(updates)
     }
 
     /// Tests only: true while a write transaction of this store is open.

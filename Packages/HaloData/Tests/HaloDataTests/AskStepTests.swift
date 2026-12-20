@@ -183,7 +183,7 @@ import Testing
                 try await store.beginStep(step, at: askEpoch)
                 _ = try await LocalStore.recordingStep(step) {
                     try await store.commitNote(
-                        id: note, title: "Plan", body: "One\n\(step.tool)", author: .owner, at: askEpoch)
+                        id: note, title: "Plan", body: "One\n\(step.tool)", author: step.author, at: askEpoch)
                 }
                 try await store.endStep(id: step.id)
             }
@@ -193,6 +193,112 @@ import Testing
             #expect(agentSet.author == "agent" && agentSet.pin != nil)
             #expect(ownerSet.author == "owner" && ownerSet.pin == nil)
             #expect(try await store.steps(replyID: reply).map(\.ordinal) == [1, 2])
+        }
+    }
+
+    /// Halo's step cannot record a note set as the owner's: the text would keep first-party labels (audit note 3).
+    @Test func anAgentStepRefusesANoteWriteMadeAsTheOwner() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "add_to_note")
+            try await store.beginStep(step, at: askEpoch)
+            let before = try await changeSets(store).count
+            await #expect(throws: StoreError.invalidJournal) {
+                try await LocalStore.recordingStep(step) {
+                    try await store.commitNote(
+                        id: note, title: "Plan", body: "One\nTwo", author: .owner, at: askEpoch + 1)
+                }
+            }
+            #expect(try await store.noteBody(id: note) == "One")
+            #expect(try await changeSets(store).count == before)
+            #expect(try await store.endStep(id: step.id) == nil)
+        }
+    }
+
+    /// The step's item is the note its own write changed, never one the owner edited while it ran (doubt 3).
+    @Test func theStepsItemIsNeverAnOwnerEditDuringIt() async throws {
+        try await withAskStore { store, _ in
+            let owners = try await store.createNote(title: "Mine", body: "One", at: askEpoch)
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "create_note")
+            try await store.beginStep(step, at: askEpoch)
+            try await store.commitNote(id: owners, title: "Mine", body: "One\nTwo", author: .owner, at: askEpoch + 1)
+            let created = try await LocalStore.recordingStep(step) {
+                let id = try await store.createNote(title: "Halo", body: "Milk", author: .agent, at: askEpoch + 2)
+                // The owner edits again from another task (no step) before the step's second write.
+                _ = try await Task.detached {
+                    try await store.commitNote(
+                        id: owners, title: "Mine", body: "One\nTwo\nThree", author: .owner, at: askEpoch + 3)
+                }.value
+                try await add(store, "Eggs", to: id, at: askEpoch + 4)
+                return id
+            }
+            #expect(try await store.endStep(id: step.id) == .applied)
+            let saved = try #require(try await store.steps(replyID: reply).first)
+            #expect(saved.itemKind == "note" && saved.itemID == created)
+            let sets = try await changeSets(store)
+            let mine = sets.filter { $0.turn == step.id }
+            #expect(mine.count == 2 && mine.allSatisfy { Set($0.objects) == [created] })
+            #expect(sets.filter { $0.objects.contains(owners) }.allSatisfy { $0.author == "owner" && $0.turn == nil })
+        }
+    }
+
+    /// A write that declines its own step while it writes a change set fails whole (mutant M6). The decline stands in
+    /// for an erasure trigger that fires inside the write (code audit note 2: a step that trashes a meeting it cited).
+    @Test func aStepDeclinedInsideAWriteWithAChangeFailsTheWrite() async throws {
+        try await withAskStore { store, _ in
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "create_note")
+            // A card keeps its call while it runs, so an erasure trigger declines it.
+            try await store.saveStep(step, state: .proposed, arguments: #"{"title":"Halo"}"#, at: askEpoch)
+            try await store.beginStep(step, at: askEpoch)
+            let before = try await changeSets(store).count
+            await #expect(throws: StoreError.conflict) {
+                try await LocalStore.recordingStep(step) {
+                    try await store.write { db in
+                        _ = try Folders.create(
+                            db, name: "Halo", parentID: nil, createdAt: StoreTime.string(from: askEpoch))
+                        try db.execute(
+                            sql: "UPDATE ask_reply SET meeting_inputs_erased = 1 WHERE id = ?", arguments: [reply])
+                    }
+                }
+            }
+            #expect(try await changeSets(store).count == before)
+            #expect(try await store.folders().isEmpty)
+            #expect(try await store.steps(replyID: reply).first?.state == .running)
+        }
+    }
+
+    /// A write outside `write`'s transaction cannot be marked, so it refuses while a step is open, and works again
+    /// once the step has closed.
+    @Test func aWriteThatCannotBeMarkedRefusesWhileAStepIsOpen() async throws {
+        try await withAskStore { store, _ in
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "create_note")
+            try await store.beginStep(step, at: askEpoch)
+            try await LocalStore.recordingStep(step) {
+                await #expect(throws: StoreError.invalidChat) { try await store.durableWrite { _ in 1 } }
+                await #expect(throws: StoreError.invalidChat) { try await store.writeWithoutStep { _ in 1 } }
+                await #expect(throws: StoreError.invalidChat) { _ = try await store.vaultExportGeneration() }
+            }
+            #expect(try await store.durableWrite { _ in 1 } == 1)
+            #expect(try await store.writeWithoutStep { _ in 1 } == 1)
+        }
+    }
+
+    /// A step id that another reply's step holds is a conflict, not an SQLite constraint error.
+    @Test func aStepIdTakenByAnotherReplyIsAConflict() async throws {
+        try await withAskStore { store, _ in
+            let first = try await runningReply(store, "First").reply
+            let second = try await runningReply(store, "Second").reply
+            let step = AskStepWrite(replyID: first, tool: "create_note")
+            try await store.beginStep(step, at: askEpoch)
+            let copy = AskStepWrite(id: step.id, replyID: second, tool: "create_note")
+            await #expect(throws: StoreError.conflict) { try await store.beginStep(copy, at: askEpoch) }
+            await #expect(throws: StoreError.conflict) {
+                try await store.saveStep(copy, state: .read, at: askEpoch)
+            }
         }
     }
 

@@ -283,6 +283,11 @@ enum AskSteps {
         itemCount: Int, arguments: String?, serverID: String?, createdAt: String
     ) throws {
         guard itemCount >= 0 else { throw StoreError.invalidChat }
+        // An id that another reply's step holds is a conflict, not a constraint failure.
+        guard
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM ask_step WHERE id = ?)", arguments: [step.id])
+                == false
+        else { throw StoreError.conflict }
         try db.execute(
             sql: """
                 INSERT INTO ask_step (\(columns))
@@ -315,16 +320,30 @@ enum AskSteps {
     }
 
     /// The second half: marks the change sets the write added as the step's, and applies the step. A write that added
-    /// none leaves the step as it was. A step that a trigger of the write declined makes the whole write fail.
+    /// none leaves the step as it was. A step that a trigger of the write declined makes the whole write fail, and so
+    /// does a note set that the write of Halo's step recorded as the owner's: its text would keep first-party labels.
+    /// The step's item comes only from sets of its own turn.
     static func close(_ db: Database, _ mark: Mark) throws {
         let sets = try Row.fetchAll(
-            db, sql: "SELECT id, created_at FROM change_set WHERE seq > ? ORDER BY seq", arguments: [mark.before])
+            db, sql: "SELECT id, created_at, author FROM change_set WHERE seq > ? ORDER BY seq",
+            arguments: [mark.before])
         guard !sets.isEmpty else {
             try db.execute(
                 sql: "UPDATE ask_step SET state = ? WHERE id = ? AND state = 'running'",
                 arguments: [mark.prior, mark.step.id])
             guard db.changesCount == 1 else { throw StoreError.conflict }
             return
+        }
+        if mark.step.author == .agent,
+            try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (
+                      SELECT 1 FROM change_set JOIN change_field ON change_field.change_set_id = change_set.id
+                      WHERE change_set.seq > ? AND change_set.author = 'owner' AND change_field.object_kind = 'note')
+                    """, arguments: [mark.before]) == true
+        {
+            throw StoreError.invalidJournal
         }
         for set in sets {
             let created: String = set["created_at"]
@@ -340,13 +359,15 @@ enum AskSteps {
                 UPDATE ask_step SET state = 'applied', arguments = NULL,
                   item_kind = COALESCE(item_kind, (
                     SELECT object_kind FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
-                    WHERE change_set.seq > ?1 ORDER BY object_kind = 'note' DESC, change_set.seq LIMIT 1)),
+                    WHERE change_set.seq > ?1 AND change_set.turn_id = ?3
+                    ORDER BY object_kind = 'note' DESC, change_set.seq LIMIT 1)),
                   item_id = COALESCE(item_id, (
                     SELECT object_id FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
-                    WHERE change_set.seq > ?1 ORDER BY object_kind = 'note' DESC, change_set.seq LIMIT 1))
+                    WHERE change_set.seq > ?1 AND change_set.turn_id = ?3
+                    ORDER BY object_kind = 'note' DESC, change_set.seq LIMIT 1))
                 WHERE id = ?2 AND state = 'running'
                 """,
-            arguments: [mark.before, mark.step.id])
+            arguments: [mark.before, mark.step.id, mark.turnID])
         guard db.changesCount == 1 else { throw StoreError.conflict }
     }
 

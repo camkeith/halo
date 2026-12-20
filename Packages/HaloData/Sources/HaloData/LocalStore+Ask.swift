@@ -383,8 +383,7 @@ extension LocalStore {
                     arguments: [stamp, state == .done ? modelID : nil, chat])
             }
             guard let approvingSearchOnlyCommit else { return try await self.write(writeReply) }
-            guard let pool = self.pool else { throw StoreError.notOpen }
-            try await pool.writeWithoutTransaction { db in
+            try await self.writeWithoutStep { db in
                 try db.beginTransaction()
                 do {
                     try writeReply(db)

@@ -268,11 +268,16 @@ report keychainNames "$(
 
 # 22. The step of a tool call is set in one place (add-agent-tools D7, lint guard stepWriteConfinement): the task-local
 #     `stepWrite` is named only where it is declared and set (AskStep.swift) and where the write hook reads it
-#     (LocalStore.swift), so no other write can mark itself as Halo's.
+#     (LocalStore.swift), so no other write can mark itself as Halo's. A write outside `write`'s transaction cannot be
+#     marked, so the store's `writeWithoutTransaction` is called only by `writeWithoutStep` (LocalStore.swift), which
+#     refuses while a step is open; the shipping snapshot's own queue is not the library's pool.
 report stepWriteConfinement "$(
     grep -rnw --include='*.swift' --exclude-dir=.build 'stepWrite' App Services Packages AppTests Tools 2>/dev/null \
         | grep -v '^Packages/HaloData/Sources/HaloData/AskStep\.swift:' \
         | grep -v '^Packages/HaloData/Sources/HaloData/LocalStore\.swift:'
+    grep -rn --include='*.swift' --exclude-dir=.build 'writeWithoutTransaction' Packages/HaloData/Sources 2>/dev/null \
+        | grep -v '^Packages/HaloData/Sources/HaloData/LocalStore\.swift:.*pool\.writeWithoutTransaction(updates)' \
+        | grep -v '^Packages/HaloData/Sources/HaloData/ShippingDatabaseSnapshot\.swift:.*queue\.writeWithoutTransaction'
 )"
 
 exit $failed

@@ -29,9 +29,8 @@ extension LocalStore {
     /// Capture before the first page. Compare again between batches to discard stale work early.
     public func vaultExportGeneration() async throws -> VaultExportGeneration {
         try await exclusive {
-            guard let pool else { throw StoreError.notOpen }
             let session = vaultExportSession
-            return try await pool.writeWithoutTransaction { db in
+            return try await writeWithoutStep { db in
                 try VaultExportGeneration(db, session: session)
             }
         }
