@@ -1600,7 +1600,9 @@ import Testing
     }
 
     /// The store counts no change of a reply that is still written, because no prompt can hold it. A branch holds its
-    /// own finished copy (speed-up-answers D6).
+    /// own finished copy (speed-up-answers D6). The runner stops every draft it finds when it starts, since no reply
+    /// of its own is running then, so the draft is made after that recovery. A later start finds it cut off and stops
+    /// it, and from then on it is a finished reply that a prompt may hold.
     @Test func aReplyStillBeingWrittenIsInNoPrompt() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -1610,6 +1612,9 @@ import Testing
                 turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: date,
                 lookIn: .init(shipped: [.dictations]))
         }
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        #expect(try await runner.start() == 0)
         let (chatID, first) = try await savedQuestion(in: store, text: "What did we promise?")
         let second = question("And when?")
         try await store.appendTurn(conversationID: chatID, parentVersionID: first, version: second, attachments: [])
@@ -1621,12 +1626,22 @@ import Testing
         try await store.appendTurn(
             conversationID: branch, parentVersionID: copied.id, version: third, attachments: [])
 
-        for (chat, version, holdsIt) in [(chatID, second.id, false), (branch, third.id, true)] {
-            let service = Service()
-            let runner = AskRunner(store: store, service: service, tier: .essentials)
+        for (chat, version) in [(chatID, second.id), (branch, third.id)] {
             try await runner.enqueue(chatID: chat, versionID: version, model: model)
             await runner.waitForReply(in: chat)
-            let request = try #require(await service.requests.first)
+        }
+        #expect(try await store.conversation(id: chatID)?.version(id: first)?.reply?.state == .writing)
+
+        let restarted = AskRunner(store: store, service: service, tier: .essentials)
+        #expect(try await restarted.start() == 1)
+        let fourth = question("And where?")
+        try await store.appendTurn(conversationID: chatID, parentVersionID: second.id, version: fourth, attachments: [])
+        try await restarted.enqueue(chatID: chatID, versionID: fourth.id, model: model)
+        await restarted.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        try #require(requests.count == 3)
+        for (request, holdsIt) in zip(requests, [false, true, true]) {
             #expect(request.messages.contains { $0.content.contains("What did we promise?") })
             #expect(request.messages.contains { $0.content.contains("Half an answer") } == holdsIt)
         }
