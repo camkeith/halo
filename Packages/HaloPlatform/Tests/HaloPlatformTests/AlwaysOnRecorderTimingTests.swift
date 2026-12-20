@@ -37,8 +37,9 @@ import Testing
         .settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil)
     }
 
-    /// One second's drift in samples at `ppm`, plus one for rounding.
-    static func tolerance(_ ppm: Double) -> Int { Int((abs(ppm) / 1_000_000 * Double(rate)).rounded(.up)) + 1 }
+    /// Each second maps at the input's real rate between its own anchor and the next second's, so drift leaves only
+    /// rounding: one sample.
+    static func tolerance(_: Double) -> Int { 1 }
 
     static func sample(_ second: Double) -> Int { Int((second * Double(rate)).rounded()) }
 
@@ -148,6 +149,46 @@ import Testing
         #expect(await rig.sink.shape.contains { if case .dictation = $0 { true } else { false } })
     }
 
+    // MARK: The gate around dictations and breaks
+
+    /// Thirty seconds of dictation in a quiet room leave the gate's floor at the room, so the room's own noise does
+    /// not open it afterwards and the detector is never asked.
+    @Test func aLongDictationDoesNotOpenTheGateOnTheRoom() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(100)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 10)
+        let id = UUID()
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(10)))
+        await feeder.play(to: 40)
+        rig.clock.set(second: 40)
+        await rig.recorder.dictation(Self.cancelled(id))
+        await feeder.play(to: 100)
+        #expect(await rig.detector.opened.isEmpty)
+        #expect(await rig.sink.ops.isEmpty)
+    }
+
+    /// A break in the input in the middle of speech ends the conversation, and the new run, which starts in speech,
+    /// opens the next one: the gate keeps its floor across the break.
+    @Test func speechAfterABreakStartsTheNextConversation() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(30)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 20)
+        await rig.recorder.ingest(
+            TimedChunk(
+                samples: rig.tape.samples((20 * Self.rate)..<(20 * Self.rate + 1_600)), hostTime: T.host(21),
+                discontinuity: true))
+        feeder.position = 20 * Self.rate + 1_600
+        feeder.host = { T.host(1 + Double($0) / Double(AlwaysOnRecorderTimingTests.rate)) }
+        await feeder.play(to: 80)
+        #expect(await rig.sink.conversations == [T.host(8), T.host(21)])
+    }
+
     // MARK: Late Off
 
     /// Off reaches the recorder 0.5 s after the click, in the middle of speech: nothing heard after the click was
@@ -206,8 +247,7 @@ import Testing
     // MARK: Drift
 
     /// The input's clock runs off host time; each chunk carries its true host time. A dictation in the middle of
-    /// speech is zero where it was spoken, to within one second's drift (a second maps at the nominal rate from its
-    /// own anchor: 1.6 samples at 100 ppm).
+    /// speech is zero where it was spoken, to within a sample.
     @Test(arguments: [(50.0, 7_200), (1_000.0, 100), (-1_000.0, 100)])
     func aDictationAfterDriftIsZeroWhereItWasSpoken(ppm: Double, quietSeconds: Int) async throws {
         var rig = T.Rig()
@@ -245,7 +285,7 @@ import Testing
         #expect(Self.loud(piece.samples[(10 * Self.rate + 1)..<(11 * Self.rate)]) > 0)
     }
 
-    /// Off after drift lands where the click was, to within one second's drift.
+    /// Off after drift lands where the click was, to within a sample.
     @Test(arguments: [(50.0, 7_200), (1_000.0, 100), (-1_000.0, 100)])
     func offAfterDriftCutsAtTheClick(ppm: Double, quietSeconds: Int) async throws {
         var rig = T.Rig()
@@ -276,7 +316,7 @@ import Testing
     // MARK: Jumps
 
     /// A chunk that starts 0.5 s after the last one ended, with no discontinuity flag, is a new run: the conversation
-    /// ends there, and later speech starts another, placed by the new host times.
+    /// ends there, and the speech that goes on after it starts another at the jump, placed by the new host times.
     @Test func aJumpInHostTimeEndsTheConversation() async throws {
         var rig = T.Rig()
         rig.tape.quiet(10)
@@ -289,7 +329,7 @@ import Testing
         await feeder.play(to: 15)
         feeder.host = { T.host(Double($0) / Double(AlwaysOnRecorderTimingTests.rate) + 0.5) }
         await feeder.play(to: 80)
-        #expect(await rig.sink.conversations == [T.host(8), T.host(33.5)])
+        #expect(await rig.sink.conversations == [T.host(8), T.host(15.5)])
         // The first ends at the jump: 8 to 13 were released before it, 14 was not.
         #expect(await rig.sink.counts.first == (13 - 8 + 1) * Self.rate)
     }
