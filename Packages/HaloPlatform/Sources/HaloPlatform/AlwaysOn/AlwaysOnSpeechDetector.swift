@@ -15,6 +15,9 @@ extension SpeechServiceClient: AlwaysOnSpeech {}
 /// here, so no text of a conversation crosses into the recorder before the store transcribes it. A session the
 /// service lost (an interruption, a relaunch) throws on the next append, which the recorder reports as
 /// `speechUnavailable`; the service itself has no idle timeout for a session.
+///
+/// Do not wire it into the app before task 4.1: until then the service serves an `alwaysOn` session as a dictation
+/// session, which keeps the samples and schedules a transcription. Task 4.3 checks that nothing in App/ uses it.
 public struct AlwaysOnSpeechDetector: AlwaysOnDetector {
     private let speech: any AlwaysOnSpeech
     private let language: @Sendable () -> DictationLanguage

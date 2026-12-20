@@ -181,6 +181,7 @@ import Testing
             case piece(Int)
             case audio(Int)
             case dictation(Int, Int)
+            case zeroed(conversation: Int, Int, Int, dictation: Bool)
             case endPiece
             case endConversation
         }
@@ -234,17 +235,22 @@ import Testing
             ops.append(.dictation(start, end))
         }
 
+        /// Zeroes the written samples `start..<end` of conversation `number`, wherever its pieces hold them.
+        func zero(conversation number: Int, from start: Int, to end: Int, dictation: Bool) async throws {
+            ops.append(.zeroed(conversation: number, start, end, dictation: dictation))
+            for index in pieces.indices where pieces[index].conversation == number {
+                let lower = max(start - pieces[index].offset, 0)
+                let upper = min(end - pieces[index].offset, pieces[index].samples.count)
+                guard lower < upper else { continue }
+                for sample in lower..<upper { pieces[index].samples[sample] = 0 }
+            }
+        }
+
         func endPiece() async throws { ops.append(.endPiece) }
         func endConversation() async throws { ops.append(.endConversation) }
 
         /// The ops without the audio appends.
         var shape: [Op] { ops.filter { if case .audio = $0 { false } else { true } } }
-    }
-
-    final class Clock: Sendable {
-        let value = Mutex(AlwaysOnRecorderTests.base)
-        func set(second: Double) { value.withLock { $0 = AlwaysOnRecorderTests.host(second) } }
-        func now() -> UInt64 { value.withLock { $0 } }
     }
 
     final class Activity: Sendable {
@@ -253,23 +259,24 @@ import Testing
 
     static func host(_ second: Double) -> UInt64 { base + UInt64((second * 1e9).rounded()) }
 
+    static func cancelled(_ id: UUID) -> DictationSignal {
+        .settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil)
+    }
+
     struct Rig {
         let recorder: AlwaysOnRecorder
         let source = FakeSource()
         let detector = FakeDetector()
         let sink = FakeSink()
-        let clock = Clock()
         let activity = Activity()
         var tape = Tape()
 
         /// `detector` replaces the fake detector, for a test of another one.
         init(detector other: (any AlwaysOnDetector)? = nil) {
-            let clock = clock
             let activity = activity
             recorder = AlwaysOnRecorder(
                 .init(
                     source: source, detector: other ?? detector, sink: sink, timebase: MachTimebase(numer: 1, denom: 1),
-                    now: { clock.now() },
                     beginActivity: {
                         activity.counts.withLock { $0.begun += 1 }
                         return { activity.counts.withLock { $0.ended += 1 } }
@@ -554,10 +561,8 @@ import Testing
         try await rig.recorder.start()
         await rig.play(0..<14)
         let id = UUID()
-        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: Self.host(14.5)))
-        rig.clock.set(second: 16.25)
-        await rig.recorder.dictation(
-            .settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: Self.host(14.5)), at: Self.host(14.5))
+        await rig.recorder.dictation(Self.cancelled(id), at: Self.host(16.25))
         await rig.play(14..<60)
         var expected = rig.expected(seconds: 8...21)
         let zeroStart = Int(6.5 * Double(Self.rate))
@@ -584,10 +589,8 @@ import Testing
         // Second 12 is in memory, its flags not all back yet.
         await rig.play(0..<13)
         let id = UUID()
-        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: Self.host(12.5)))
-        rig.clock.set(second: 14)
-        await rig.recorder.dictation(
-            .settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: Self.host(12.5)), at: Self.host(12.5))
+        await rig.recorder.dictation(Self.cancelled(id), at: Self.host(14))
         await rig.play(13..<60)
         var expected = rig.expected(seconds: 8...21)
         let zeroStart = Int(4.5 * Double(Self.rate))
@@ -612,17 +615,13 @@ import Testing
         await rig.play(0..<12)
         let first = UUID()
         let second = UUID()
-        await rig.recorder.dictation(.keyDown(sessionID: first, uptimeNanoseconds: Self.host(12)))
-        await rig.recorder.dictation(.keyDown(sessionID: second, uptimeNanoseconds: Self.host(12.5)))
-        rig.clock.set(second: 13)
+        await rig.recorder.dictation(.keyDown(sessionID: first, uptimeNanoseconds: Self.host(12)), at: Self.host(12))
         await rig.recorder.dictation(
-            .settled(sessionID: first, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+            .keyDown(sessionID: second, uptimeNanoseconds: Self.host(12.5)), at: Self.host(12.5))
+        await rig.recorder.dictation(Self.cancelled(first), at: Self.host(13))
         // An unknown id changes nothing.
-        await rig.recorder.dictation(
-            .settled(sessionID: UUID(), outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
-        rig.clock.set(second: 14)
-        await rig.recorder.dictation(
-            .settled(sessionID: second, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        await rig.recorder.dictation(Self.cancelled(UUID()), at: Self.host(13))
+        await rig.recorder.dictation(Self.cancelled(second), at: Self.host(14))
         await rig.play(12..<60)
         let samples = await rig.sink.pieces.first?.samples ?? []
         let start = (12 - 8) * Self.rate
@@ -637,11 +636,9 @@ import Testing
         rig.tape.quiet(40)
         try await rig.recorder.start()
         await rig.play(0..<12)
-        rig.clock.set(second: 12)
-        await rig.recorder.ownSound(playing: true)
-        await rig.recorder.ownSound(playing: true)
-        rig.clock.set(second: 13)
-        await rig.recorder.ownSound(playing: false)
+        await rig.recorder.ownSound(playing: true, at: Self.host(12))
+        await rig.recorder.ownSound(playing: true, at: Self.host(12.5))
+        await rig.recorder.ownSound(playing: false, at: Self.host(13))
         await rig.play(12..<60)
         let samples = await rig.sink.pieces.first?.samples ?? []
         let start = (12 - 8) * Self.rate
@@ -662,7 +659,7 @@ import Testing
         // Half of second 14 has come: 12 waits for 13's flags, and 13 is still held back.
         await rig.recorder.ingest(
             TimedChunk(samples: rig.tape.samples((14 * Self.rate)..<(14 * Self.rate + 8_000)), hostTime: Self.host(14)))
-        await rig.recorder.stop(at: Self.host(13.25))
+        await rig.recorder.stop(at: Self.host(13.25), signalsDelivered: true)
         let samples = await rig.sink.pieces.first?.samples ?? []
         #expect(samples.count == (13 - 8 + 1) * Self.rate)
         let cut = (13 - 8) * Self.rate + 4_000
@@ -763,6 +760,8 @@ import Testing
         #expect(await rig.eventsSoFar() == [.speechUnavailable])
     }
 
+    /// While the detector is held nothing here waits on it: the events are read straight from the recorder and the
+    /// detector is released before any barrier, so a wrong reply limit fails instead of hanging the run.
     @Test(.timeLimit(.minutes(1))) func aReplyThatDoesNotComeForThirtySecondsEndsIt() async throws {
         var rig = Rig()
         rig.tape.quiet(10)
@@ -775,12 +774,13 @@ import Testing
         #expect(await rig.recorder.waitingSeconds == 0)
         #expect(await rig.recorder.reported.isEmpty)
         await rig.play(45..<46, settle: false)
-        #expect(
-            await rig.eventsSoFar() == [.pieceEnded(seconds: 6), .conversationEnded(seconds: 6), .speechUnavailable])
+        let reported = await rig.recorder.reported
+        await rig.detector.release()
+        #expect(reported == [.pieceEnded(seconds: 6), .conversationEnded(seconds: 6), .speechUnavailable])
+        await rig.recorder.settled()
         #expect(await rig.sink.shape == [.conversation(Self.host(8)), .piece(0), .endPiece, .endConversation])
         #expect(await rig.sink.pieces.first?.samples == rig.expected(seconds: 8...13))
         #expect(rig.source.stops == 1)
-        await rig.detector.release()
     }
 
     @Test func extraFlagsDoNotCrashOrInventSeconds() async throws {
@@ -820,9 +820,12 @@ import Testing
         rig.tape.quiet(35)
         try await rig.recorder.start()
         if chunk == 1 {
-            // One sample at a time is slow: only the seconds around the word go that way.
+            // One sample at a time is slow: only the seconds around the word go that way, with the detector held so
+            // no reply races the samples.
             await rig.play(0..<9)
+            await rig.detector.hold()
             await rig.play(9..<12, chunk: 1, settle: false)
+            await rig.detector.release()
             await rig.recorder.settled()
             await rig.play(12..<46)
         } else {
