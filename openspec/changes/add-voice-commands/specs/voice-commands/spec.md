@@ -100,7 +100,7 @@ Before a result can be accepted Halo SHALL list, for newly written text, each nu
 
 #### Scenario: An invented number
 - **WHEN** a table contains an amount that is not in the note
-- **THEN** the panel lists that amount under "Not in your note"
+- **THEN** the panel names that amount and asks the user to check it, because Halo added it and the note does not hold it
 
 #### Scenario: Ordinary Markdown
 - **WHEN** a result has a numbered list, a heading "Action Items" and a table header "Due Date"
@@ -131,7 +131,7 @@ Halo SHALL apply a result as one edit that one Undo reverses, and SHALL keep the
 
 #### Scenario: The text changed
 - **WHEN** the selected text differs from what the command read
-- **THEN** Halo changes nothing and offers Copy
+- **THEN** Halo changes nothing, no longer offers Replace or Insert, and Return copies the result
 
 ### Requirement: Commands on selected text in other apps
 In an app that Halo may control, a command SHALL read the selected text once and, after Accept, replace it only when the same field still holds the same selection. Halo MUST NOT read password fields, terminals or a browser's own address and search fields. The Mac App Store edition SHALL offer commands in notes only.
