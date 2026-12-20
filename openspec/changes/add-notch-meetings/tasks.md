@@ -55,6 +55,7 @@ Rules for every slice:
 - [ ] 2.7 **A person:** start, pause, resume, open and stop a meeting using only the notch. Do it again with VoiceOver on and with Show Halo Controls, the arrow keys and Return. On a Mac that never recorded a meeting, Record Meeting opens the consent window first. Verify: results in the pull request.
   - Status: on the owner's list after release.
 - [x] 2.8 Docs as in 1.13. Release note: "Paste as Spoken is now Option-click on Paste in the notch." Verify: `make docs-check`.
+- [x] 2.9 Every Record or Stop control is one-way (audit round 1): the status menu's meeting items act only in the state their titles name, the offer item carries the offered pid, the app menu's item acts by its validated title, the library's Record, Stop Recording and palette rows carry `stop`, and Option-Command-R decides at the key press from `MeetingActivity.isOpen`; `MeetingCoordinator.toggle()` is removed. Verify: `StatusItemTests.meetingItemsActOnlyInTheStateTheyName`, `LibraryWindowStateTests.recordAndStopRowsCarryTheirIntent`, `LibraryMeetingTests.recordNowStartsAMeeting`, `NotchMeetingTests.aPauseLeavesTheRingWhereItIs` and `returnActsAgainOnceThreeHundredMillisecondsHavePassed`.
 
 ## 3. Offer, summary ready and the parity test (slice 3, M)
 

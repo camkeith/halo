@@ -58,17 +58,6 @@ The status menu SHALL show a disabled header "Recording <h:mm:ss>" or "Paused <h
 - **WHEN** a meeting is paused
 - **THEN** the menu has Resume Meeting and no Mark Moment
 
-### Requirement: Record Meeting commands
-The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting, the notch dial's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start a meeting when none records and stop the recording one otherwise.
-
-#### Scenario: Dead control fixed
-- **WHEN** the owner chooses Record Meeting in the status menu while no meeting records
-- **THEN** a meeting starts (or the first-use window opens)
-
-#### Scenario: Shortcut reaches the coordinator
-- **WHEN** the owner presses Option-Cmd-R while dictation is idle and no meeting records
-- **THEN** `DictationController.onRecordMeeting` runs and a meeting starts (or the first-use window opens)
-
 ### Requirement: Meetings Settings pane
 Settings SHALL show a Meetings pane with Record meeting and Mark moment (shortcut recorders), Show live captions while recording (default off), Ask to record when a call starts (default on), Stop after 15 minutes without speech (default on), Remind me to tell people I'm recording (default on), a Meeting audio row (state with Turn On or Open System Settings), a Calendar row (state with Allow or Open System Settings), and Set Up Meetings….
 
@@ -89,3 +78,29 @@ The live `FloatingBarPanel`, which is never key, SHALL draw the bar's material w
 #### Scenario: The live bar stays legible over any window
 - **WHEN** the meeting bar records in the production `FloatingBarPanel`, in light or dark, over a light or a dark window
 - **THEN** its "Recording" label and its timer measure at least 4.5:1 against the bar
+
+### Requirement: Record Meeting commands
+The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting, the notch dial's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start a meeting when none records and stop the recording one otherwise. Each SHALL act only in the state it showed when chosen: a control that showed Stop SHALL never start a meeting, one that showed Record SHALL never stop one, Pause Meeting SHALL never resume and Resume Meeting SHALL never pause, and a "Record <App> call" item SHALL record only that call while it is still offered. Option-Cmd-R SHALL decide at the key press from whether a meeting shows as recording or paused.
+
+#### Scenario: Dead control fixed
+- **WHEN** the owner chooses Record Meeting in the status menu while no meeting records
+- **THEN** a meeting starts (or the first-use window opens)
+
+#### Scenario: Shortcut reaches the coordinator
+- **WHEN** the owner presses Option-Cmd-R while dictation is idle and no meeting records
+- **THEN** `DictationController.onRecordMeeting` runs and a meeting starts (or the first-use window opens)
+
+#### Scenario: A stale Stop starts nothing
+- **WHEN** the status menu, the app menu, the palette or the library toolbar showed Stop Recording Meeting and the meeting stopped before the owner chose it
+- **THEN** no meeting starts
+
+#### Scenario: A stale Pause resumes nothing
+- **WHEN** the status menu showed Pause Meeting and the meeting was paused before the owner chose it
+- **THEN** the meeting stays paused
+
+### Requirement: Meetings section empty state
+With the seam on the branch, an empty Meetings section SHALL show DESIGN.md's empty state, "Your next call lands here. Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records.", with Record Now (Option-Cmd-R) wired to the coordinator's start through `LibraryWindowModel.Host.recordMeeting`.
+
+#### Scenario: Record from the empty state
+- **WHEN** the owner clicks Record Now in an empty Meetings section
+- **THEN** the host's `recordMeeting` runs with `stop` false and the coordinator starts a meeting (or opens the first-use window)
