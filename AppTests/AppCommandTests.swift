@@ -125,6 +125,7 @@ import Testing
         var copied: [String] = []
         var said: [String] = []
         var guides = 0
+        var clipboardSettings = 0
         var hides = 0
         var presents = 0
         var front: FrontmostApp? = AppCommandTests.mail
@@ -222,6 +223,7 @@ import Testing
                         center.postToast(toast)
                     },
                     retireToast: { center.retireToast(key: $0) }, openTypingGuide: { box.rig?.guides += 1 },
+                    openClipboardSettings: { box.rig?.clipboardSettings += 1 },
                     hide: { _ in box.rig?.hides += 1 }, originals: originals))
             box.rig = self
             center.toast = sink
@@ -949,6 +951,43 @@ extension AppCommandTests {
         #expect(rig.toast?.detail == CommandController.undoPolicyDetail)
         #expect(rig.toast?.detail?.contains("Paste from Other Apps") == true)
         #expect(rig.toast?.action?.verb == "Copy Original")
+        // Open Settings sits beside Copy Original and opens Paste from Other Apps.
+        let shown = try #require(rig.sink.shown)
+        let feature = try #require(rig.center.featureToast(for: shown.notice))
+        #expect(feature.secondary?.title == "Open Settings")
+        rig.center.actOnFeature(
+            shown.notice, secondary: true, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(rig.clipboardSettings == 1)
+    }
+
+    /// Every command toast shows its title and detail in full at the toast's width and line limit, with a long app
+    /// name (round 3: the policy toast's instruction was cut off). VoiceOver reads the full text either way
+    /// (`NotificationToastLayoutTests`).
+    @Test(arguments: ["Mail", "Microsoft PowerPoint"]) func everyCommandToastShowsInFull(app: String) {
+        let yes: @MainActor () -> Bool = { true }
+        let toasts: [NoticeCenter.FeatureToast] = [
+            CommandController.replacedToast(app, undo: yes, copy: yes),
+            CommandController.replacedToast(app, undo: nil, copy: yes),
+            CommandController.replacedToast(app, undo: nil, verified: true, copy: yes),
+            CommandController.replacedToast(app, undo: yes, clipboardNotRestored: true, copy: yes),
+            CommandController.replacedToast(app, undo: nil, clipboardNotRestored: true, copy: yes),
+            CommandController.replacedToast(app, undo: nil, verified: true, clipboardNotRestored: true, copy: yes),
+            CommandController.undoneToast(app),
+            CommandController.copiedToast(app, copy: yes),
+            CommandController.undoFailedToast(app, copy: yes),
+            CommandController.undoFailedToast(app, clipboardNotRestored: true, copy: yes),
+            CommandController.undoFailedToast(app, policy: true, copy: yes, openSettings: yes),
+            CommandController.notAllowedToast(app, open: yes),
+        ]
+        for toast in toasts {
+            #expect(NotificationToast.Layout.fits(message: toast.title, detail: toast.detail), "\(toast.title)")
+        }
+        for notice in [
+            CommandController.elsewhereNotice, CommandController.emptyNotice, CommandController.terminalNotice,
+            CommandController.addressBarNotice, CommandController.unreadableNotice, CommandController.passwordNotice,
+        ] {
+            #expect(NotificationToast.Layout.fits(message: notice, detail: nil), "\(notice)")
+        }
     }
 
     /// Another app's bounds are untrusted: a NaN origin passes the live client's rect filter (it checks only null,

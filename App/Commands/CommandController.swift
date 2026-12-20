@@ -26,6 +26,8 @@ import SwiftUI
         var retireToast: @MainActor (_ key: String) -> Void = { _ in }
         /// The guide to the permission typing needs, which a command in another app needs too.
         var openTypingGuide: @MainActor () -> Void = {}
+        /// System Settings at Paste from Other Apps, for the failed Undo the clipboard setting stopped (round 3).
+        var openClipboardSettings: @MainActor () -> Void = {}
         var hide: @MainActor (CommandPanel) -> Void = { $0.orderOut(nil) }
         /// The originals behind this controller's toasts.
         var originals = CommandOriginal.Count()
@@ -50,9 +52,9 @@ import SwiftUI
     /// pasteboard refused it. Said, so the change is never silent (round 2).
     static let clipboardNotRestoredDetail = "Your clipboard couldn't be put back."
     /// Undo pastes only when it can put the clipboard back, and the macOS setting does not let Halo read it (round 2,
-    /// note 6). Diagnostics names the same setting.
+    /// note 6). Diagnostics names the same setting. Short enough to show in full in the toast (round 3).
     static let undoPolicyDetail =
-        "macOS doesn't let Halo read your clipboard, so it can't paste your original. To allow it, choose Allow for Halo in Privacy & Security, Paste from Other Apps."
+        "macOS blocked Halo from your clipboard. Allow Paste from Other Apps for Halo in Privacy & Security, or copy your original."
     static let undoFailedDetail = "Press \u{2318}Z there, or copy your original text."
     static let unverifiedDetail = "Halo couldn't check it. Press \u{2318}Z there to undo."
     /// The field took the result, but it gives no position: Halo matched the words it read, not where they were.
@@ -396,15 +398,20 @@ import SwiftUI
     }
 
     /// "Couldn't undo in Mail" with Copy Original. `policy`: the clipboard setting stopped the paste, so the detail
-    /// says which setting; `clipboardNotRestored` adds that the clipboard was not put back.
+    /// says which setting and `openSettings` adds Open Settings beside Copy Original; `clipboardNotRestored` adds that
+    /// the clipboard was not put back.
     static func undoFailedToast(
         _ app: String, policy: Bool = false, clipboardNotRestored: Bool = false,
-        copy: @escaping @MainActor () -> Bool
+        copy: @escaping @MainActor () -> Bool, openSettings: (@MainActor () -> Bool)? = nil
     ) -> NoticeCenter.FeatureToast {
         .init(
             key: replacedKey, title: undoFailedTitle(app),
             detail: detail(policy ? undoPolicyDetail : undoFailedDetail, clipboardNotRestored), role: .warning,
-            primary: copyOriginalAction(copy))
+            primary: copyOriginalAction(copy),
+            secondary: policy
+                ? openSettings.map {
+                    .init("Open Settings", hint: "Opens Paste from Other Apps in Privacy & Security.", perform: $0)
+                } : nil)
     }
 
     static func notAllowedToast(_ app: String, open: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
@@ -459,7 +466,11 @@ import SwiftUI
             dependencies.postToast(
                 Self.undoFailedToast(
                     original.appName, policy: restore == .skippedPolicy && !lost, clipboardNotRestored: lost,
-                    copy: copyOriginal(original)))
+                    copy: copyOriginal(original),
+                    openSettings: { [open = dependencies.openClipboardSettings] in
+                        open()
+                        return true
+                    }))
         }
     }
 

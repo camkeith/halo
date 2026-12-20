@@ -79,6 +79,18 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
         ]
     }
 
+    /// Paste from Other Apps, whose Allow lets Halo read the clipboard from macOS 27 (add-voice-commands round 3). The
+    /// anchor is unverified until the owner's run (task 2.7); `openPasteFromOtherApps()` falls back to `root`.
+    public static let pasteFromOtherApps = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard")!
+
+    /// Opens Paste from Other Apps, or the Privacy & Security root when no handler takes its URL.
+    @MainActor public static func openPasteFromOtherApps() {
+        if !NSWorkspace.shared.open(pasteFromOtherApps) {
+            NSWorkspace.shared.open(root)
+        }
+    }
+
     /// Opens the pane, or the Privacy & Security root when no handler takes the pane's URL.
     @MainActor public func open() {
         if !NSWorkspace.shared.open(url) {
