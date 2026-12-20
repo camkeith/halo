@@ -326,6 +326,11 @@ import Testing
         ] {
             #expect(check(.write, "Hi", reply) == .rejected(.unsafePayload), "\(reply)")
         }
+        // The turn and call marks of other model families (round 1 run NB5).
+        for mark in ["<start_of_turn>model", "<end_of_turn>", "<eos>", "<function=send>", "[TOOL_CALLS]", "</s><bos>"] {
+            #expect(check(.write, "Hi", "<rewrite>Hi Jon \(mark)</rewrite>") == .rejected(.unsafePayload), "\(mark)")
+        }
+        #expect(text(.write, "Hi", "Hi Jon, the function = sum of costs.") == "Hi Jon, the function = sum of costs.")
         // The note's own tag, which the prompt escaped, comes back as written.
         #expect(
             check(.change, "wrap it in <rewrite> tags", "<rewrite>Wrap it in &lt;rewrite> tags.</rewrite>")

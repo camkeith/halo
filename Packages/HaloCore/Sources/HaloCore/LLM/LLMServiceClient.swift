@@ -213,6 +213,9 @@ public actor LLMServiceClient {
         _ send: (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Value {
         let reply: LLMReply<Value>
+        // A generation whose caller stopped before it reached this actor sends nothing: its cancel may have found no
+        // connection to go out on.
+        if generationID != nil, Task.isCancelled { throw LLMServiceError.cancelled }
         let active = activeTransport()
         do {
             if authenticated, answeredTransportID != active.id {
@@ -226,7 +229,9 @@ public actor LLMServiceClient {
                     service.ping { @Sendable _ in finish(.success(true)) }
                 }
                 answeredTransportID = active.id
-                if let generationID, waitingGenerations[generationID] == true { throw LLMServiceError.cancelled }
+                if let generationID, waitingGenerations[generationID] == true || Task.isCancelled {
+                    throw LLMServiceError.cancelled
+                }
             }
             reply = try await XPCConnection.call(
                 on: active.connection, authenticated: authenticated, as: (any HaloLLMServiceXPC).self

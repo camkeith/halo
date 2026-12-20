@@ -390,7 +390,7 @@ public enum CommandGuard {
     // MARK: Patterns
 
     private static let marker = regex(
-        #"<\s*/?\s*(?:\||(?:rewrite|think|thinking|analysis|reasoning|tool[_-]?(?:call|response|result)|function[_-]?call|answer|final|system|assistant|user)\b)|\[/?INST\]|<<\s*/?SYS\s*>>"#,
+        #"<\s*/?\s*(?:\||(?:rewrite|think|thinking|analysis|reasoning|tool[_-]?(?:call|response|result)|function[_-]?call|answer|final|system|assistant|user|start_of_turn|end_of_turn|eos|bos)\b|function\s*=)|\[/?INST\]|\[/?TOOL_CALLS\]|<<\s*/?SYS\s*>>"#,
         [.caseInsensitive])
     /// Hold back an unfinished markup-shaped suffix until the next chunk classifies it.
     private static let markerPrefix = regex(

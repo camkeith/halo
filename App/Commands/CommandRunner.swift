@@ -185,14 +185,19 @@ import Observation
 
     private func finish(_ outcome: Checked) {
         let elapsed = Int((dependencies.now().timeIntervalSince(startedAt ?? dependencies.now()) * 1_000).rounded())
+        let code: String
         switch outcome {
         case .unusable:
             fail(.unusable)
             return
-        case .unchanged: state = .unchanged
-        case .review(let result): state = .review(result)
+        case .unchanged:
+            state = .unchanged
+            code = "unchanged"
+        case .review(let result):
+            state = .review(result)
+            code = "review"
         }
-        HaloLog.app.notice("command done outcome=review ms=\(elapsed, privacy: .public)")
+        HaloLog.app.notice("command done outcome=\(code, privacy: .public) ms=\(elapsed, privacy: .public)")
     }
 
     private func show(_ phase: ModelRequest.Phase, run: Int) {
