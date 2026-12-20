@@ -4,6 +4,7 @@ import CoreAudio
 import Foundation
 import HaloCore
 import IOKit.ps
+import Synchronization
 
 /// The Mac's side of Always-on's automatic pauses (add-always-on D4): the lock, display, sleep and session, the lid
 /// with the built-in microphone, secure typing, a Bluetooth input, a missing microphone, low space and low battery
@@ -33,7 +34,7 @@ import IOKit.ps
         case displayAsleep(Bool)
         /// The Mac goes to sleep (true) or wakes (false).
         case asleep(Bool)
-        /// This login session became active (true) or another user's did (false).
+        /// This login session became active (true) or went to the background (false), as after a user switch.
         case sessionActive(Bool)
         case lid(ClamshellState)
         /// The device list or the default input changed.
@@ -60,6 +61,20 @@ import IOKit.ps
         public static let mains = Power(onBattery: false, percent: nil, thermalCritical: false)
     }
 
+    /// The login session as read now; nil where it cannot be read.
+    public struct Session: Sendable, Equatable {
+        public var locked: Bool?
+        /// The session owns the screen and keyboard (`kCGSessionOnConsoleKey`).
+        public var onConsole: Bool?
+
+        public init(locked: Bool?, onConsole: Bool?) {
+            self.locked = locked
+            self.onConsole = onConsole
+        }
+
+        public static let unknown = Session(locked: nil, onConsole: nil)
+    }
+
     public struct Sources: Sendable {
         /// The notifications, mapped to events; called once per `start()`, and the stream ends at `stop()`.
         public var events: @MainActor @Sendable () -> AsyncStream<Event>
@@ -72,6 +87,8 @@ import IOKit.ps
         /// Free bytes for the library's volume, nil when unknown.
         public var freeSpace: @MainActor @Sendable () -> Int64?
         public var power: @MainActor @Sendable () -> Power
+        /// The lock and console state, read at `start()` and at each wake.
+        public var session: @MainActor @Sendable () -> Session
         /// Waits one poll period (1 s live); tests pass one that never returns and call `poll()`.
         public var tick: @Sendable () async throws -> Void
 
@@ -83,6 +100,7 @@ import IOKit.ps
             secureInput: @escaping @MainActor @Sendable () -> Bool,
             freeSpace: @escaping @MainActor @Sendable () -> Int64?,
             power: @escaping @MainActor @Sendable () -> Power,
+            session: @escaping @MainActor @Sendable () -> Session = { .unknown },
             tick: @escaping @Sendable () async throws -> Void
         ) {
             self.events = events
@@ -92,6 +110,7 @@ import IOKit.ps
             self.secureInput = secureInput
             self.freeSpace = freeSpace
             self.power = power
+            self.session = session
             self.tick = tick
         }
     }
@@ -131,8 +150,8 @@ import IOKit.ps
         continuation.finish()
     }
 
-    /// Always-on is on: reads every source now and starts watching. The lock, display, sleep and session start as
-    /// unlocked, awake and active, since a person just turned it on or Halo just opened.
+    /// Always-on is on: reads every source now and starts watching. The lock and the session are read now (a launch
+    /// can land in a locked or background session); the display and sleep start awake, since Halo is running.
     public func start() {
         guard !isStarted else { return }
         isStarted = true
@@ -143,6 +162,7 @@ import IOKit.ps
         input = sources.resolvedInput()
         refreshInput()
         readSlow()
+        readSession()
         let events = sources.events()
         eventTask = Task { [weak self] in
             for await event in events {
@@ -178,7 +198,11 @@ import IOKit.ps
         case .displayAsleep(let asleep): set(.displayAsleep, asleep)
         case .asleep(let asleep):
             set(.asleep, asleep)
-            if !asleep { retryMicrophone() }
+            if !asleep {
+                // A wake into the lock screen pauses before the lock notification, if any, arrives.
+                readSession()
+                retryMicrophone()
+            }
         case .sessionActive(let active): set(.sessionInactive, !active)
         case .lid(let state):
             lid = state
@@ -220,6 +244,12 @@ import IOKit.ps
         }
     }
 
+    private func readSession() {
+        let session = sources.session()
+        if let locked = session.locked { set(.locked, locked) }
+        if let onConsole = session.onConsole { set(.sessionInactive, !onConsole) }
+    }
+
     /// A device change, a wake or an activation: one new try, without the input running.
     private func retryMicrophone() {
         microphoneLost = false
@@ -251,13 +281,14 @@ extension AlwaysOnEnvironment.Sources {
             events: { AlwaysOnEnvironment.liveEvents() }, resolvedInput: resolvedInput,
             microphoneAllowed: microphoneAllowed, lid: { ClamshellState.read() },
             secureInput: { IsSecureEventInputEnabled() }, freeSpace: freeSpace,
-            power: { AlwaysOnEnvironment.livePower() }, tick: { try await Task.sleep(for: .seconds(1)) })
+            power: { AlwaysOnEnvironment.livePower() }, session: { AlwaysOnEnvironment.liveSession() },
+            tick: { try await Task.sleep(for: .seconds(1)) })
     }
 }
 
 extension AlwaysOnEnvironment {
     /// The workspace, session, lid and device notifications as events. Observers are removed when the stream ends.
-    static func liveEvents() -> AsyncStream<Event> {
+    nonisolated static func liveEvents() -> AsyncStream<Event> {
         let (stream, continuation) = AsyncStream.makeStream(of: Event.self)
         let workspace = NSWorkspace.shared.notificationCenter
         var entries: [(NotificationCenter, Notification.Name, Event)] = [
@@ -292,28 +323,38 @@ extension AlwaysOnEnvironment {
         return stream
     }
 
-    /// Holds the notification tokens and the device listener until the stream ends.
-    private final class Observers: @unchecked Sendable {
-        private static let selectors = [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices]
-        private let tokens: [(NotificationCenter, any NSObjectProtocol)]
-        private let listener: AudioObjectPropertyListenerBlock
+    /// Holds the notification tokens and the device listener until the stream ends. They are not `Sendable`, so they
+    /// live in a `Mutex` and are taken out once by `remove()`.
+    private final class Observers: Sendable {
+        private struct Held {
+            var tokens: [(NotificationCenter, any NSObjectProtocol)]
+            var listener: AudioObjectPropertyListenerBlock
+        }
 
-        init(tokens: [(NotificationCenter, any NSObjectProtocol)], listener: @escaping AudioObjectPropertyListenerBlock)
-        {
-            self.tokens = tokens
-            self.listener = listener
+        private static let selectors = [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices]
+        private let held: Mutex<Held?>
+
+        init(
+            tokens: sending [(NotificationCenter, any NSObjectProtocol)],
+            listener: sending @escaping AudioObjectPropertyListenerBlock
+        ) {
             for selector in Self.selectors {
                 var address = Self.address(selector)
                 AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
             }
+            held = Mutex(Held(tokens: tokens, listener: listener))
         }
 
         func remove() {
-            for (center, token) in tokens { center.removeObserver(token) }
-            for selector in Self.selectors {
-                var address = Self.address(selector)
-                AudioObjectRemovePropertyListenerBlock(
-                    AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+            held.withLock { held in
+                guard let current = held else { return }
+                held = nil
+                for (center, token) in current.tokens { center.removeObserver(token) }
+                for selector in Self.selectors {
+                    var address = Self.address(selector)
+                    AudioObjectRemovePropertyListenerBlock(
+                        AudioObjectID(kAudioObjectSystemObject), &address, .main, current.listener)
+                }
             }
         }
 
@@ -321,6 +362,19 @@ extension AlwaysOnEnvironment {
             AudioObjectPropertyAddress(
                 mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         }
+    }
+
+    /// The current session from `CGSessionCopyCurrentDictionary`. The lock key is not documented, so the store
+    /// edition leaves it unread, as it does the lock notifications.
+    static func liveSession() -> Session {
+        guard let info = CGSessionCopyCurrentDictionary() as? [String: Any] else { return .unknown }
+        let onConsole = info[kCGSessionOnConsoleKey as String] as? Bool
+        #if HALO_APP_STORE
+            let locked: Bool? = nil
+        #else
+            let locked = info["CGSSessionScreenIsLocked"] as? Bool ?? false
+        #endif
+        return Session(locked: locked, onConsole: onConsole)
     }
 
     /// The internal battery from IOKit and the process's thermal state.

@@ -217,10 +217,11 @@ public final class CaptureHub: Sendable {
     private let input: any CaptureInput
     private let timing: CaptureTiming
     private let devices: CaptureDevices
-    /// Lets the Mac sleep while the input runs (true), or puts back what it was (false). Called only on the drain
-    /// thread, in order.
+    /// Lets the Mac sleep while the input runs (true), or puts back what it was (false). Called on the drain thread,
+    /// in order, and once more by `deinit` (false) when the hub goes while it had allowed sleep; the drain is
+    /// stopping then and makes no further call.
     private let sleepingAllowed: @Sendable (Bool) -> Void
-    /// The last value given to `sleepingAllowed`; drain thread only.
+    /// The last value given to `sleepingAllowed`; written on the drain thread only.
     private let sleepAllowedApplied = Atomic<Bool>(false)
     private let signal: CaptureDrainSignal
     private let timebase: mach_timebase_info_data_t

@@ -19,6 +19,8 @@ import Testing
         var secure = false
         var free: Int64? = 100_000_000_000
         var power = AlwaysOnEnvironment.Power.mains
+        var session = AlwaysOnEnvironment.Session(locked: false, onConsole: true)
+        var sessionReads = 0
         var secureReads = 0
         var resolves = 0
         var events: AsyncStream<AlwaysOnEnvironment.Event>.Continuation?
@@ -42,6 +44,10 @@ import Testing
                     return world.secure
                 },
                 freeSpace: { world.free }, power: { world.power },
+                session: {
+                    world.sessionReads += 1
+                    return world.session
+                },
                 tick: { try await Task.sleep(for: .seconds(3_600)) }))
     }
 
@@ -72,6 +78,42 @@ import Testing
             environment.handle(end)
             #expect(environment.reasons.isEmpty)
         }
+    }
+
+    /// N6: a launch into a locked or background session starts paused, and reads nothing it cannot read.
+    @Test func startReadsTheLockAndTheSession() {
+        let world = World()
+        world.session = .init(locked: true, onConsole: false)
+        let environment = Self.make(world)
+        environment.start()
+        #expect(environment.reasons == [.locked, .sessionInactive])
+        environment.handle(.locked(false))
+        environment.handle(.sessionActive(true))
+        #expect(environment.reasons.isEmpty)
+        let unknown = World()
+        unknown.session = .unknown
+        let other = Self.make(unknown)
+        other.start()
+        #expect(other.reasons.isEmpty)
+        #expect(unknown.sessionReads == 1)
+    }
+
+    /// N6: a wake into the lock screen pauses at once, before any lock notification.
+    @Test func aWakeIntoTheLockScreenStaysPaused() {
+        let world = World()
+        let environment = Self.make(world)
+        environment.start()
+        environment.handle(.asleep(true))
+        world.session = .init(locked: true, onConsole: true)
+        environment.handle(.asleep(false))
+        #expect(environment.reasons == [.locked])
+        world.session = .init(locked: false, onConsole: true)
+        environment.handle(.locked(false))
+        #expect(environment.reasons.isEmpty)
+        // Only a wake reads the session again, not the display.
+        let reads = world.sessionReads
+        environment.handle(.displayAsleep(false))
+        #expect(world.sessionReads == reads)
     }
 
     @Test func theLidPausesOnlyWithTheBuiltInMicrophone() {
