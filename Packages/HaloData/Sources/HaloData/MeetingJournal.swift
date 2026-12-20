@@ -45,6 +45,7 @@ enum MeetingJournal {
     /// Deletes the meeting's recordings and the meeting through the registered meeting handlers, and journals the
     /// audio paths to unlink after the caller's commit and truncate. The delete fires `meeting_journal_ad`.
     static func purge(_ db: Database, meetingID: String, handlers: [any DerivedDataHandler]) throws {
+        try MemorySources.willRemove(db, .meetings([meetingID]))
         try GraphLifecycle.removeMeeting(db, id: meetingID)
         try db.execute(sql: "INSERT OR IGNORE INTO meeting_purge_pending VALUES ('')")
         let tracks = try Row.fetchAll(

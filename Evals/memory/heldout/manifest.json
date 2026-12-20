@@ -1,0 +1,8 @@
+{
+  "author": "Five Claude Sonnet agents wrote it and one Claude Opus agent read and corrected all of it, from BRIEF.md",
+  "date": "2026-12-19",
+  "sha256": {
+    "preferences.json": "5fa0d258db4e270a36a581fe44fdec8346e9b65e029afdfb841ca31d0c5014b8",
+    "questions.jsonl": "01e4b6bb5a0d218be31334ae49bc63f7f77c9597720ca1237b326106f0de94ff"
+  }
+}

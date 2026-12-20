@@ -177,12 +177,21 @@ extension MeetingReplayReaderTests {
         #expect(try await Self.settle(host) { (Self.row(host, 0)?.frame.height ?? 0) > 60 })
     }
 
-    @Test func theWordsMenuOnThePageHasRedact() {
+    /// Remember… with memory on, first, for the whole line.
+    @Test(arguments: [false, true]) func theWordsMenuOnThePageHasRedact(_ remembers: Bool) {
         let segments = Self.lines(1)
+        var remembered: [String] = []
+        var actions = MeetingViewActions()
+        if remembers { actions.remember = { id, _ in remembered.append(id) } }
         let (window, host) = Self.host(
-            MeetingView(state: Self.state(segments), actions: MeetingViewActions(), replay: Self.reader(segments)))
+            MeetingView(state: Self.state(segments), actions: actions, replay: Self.reader(segments)))
         defer { window.close() }
-        #expect(Self.row(host, 0)?.extraItems().map(\.title) == [MeetingViewState.redact])
+        let items = Self.row(host, 0)?.extraItems() ?? []
+        #expect(items.map(\.title) == (remembers ? ["Remember…"] : []) + [MeetingViewState.redact])
+        if remembers, let first = items.first, let action = first.action {
+            NSApp.sendAction(action, to: first.target, from: first)
+            #expect(remembered == [segments[0].id])
+        }
     }
 
     /// The button is there exactly while the page stands away from a call that plays.

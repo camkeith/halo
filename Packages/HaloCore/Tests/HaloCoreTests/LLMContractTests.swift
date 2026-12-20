@@ -56,7 +56,7 @@ import Testing
         let errors: [LLMServiceError] = [
             .unsupportedRole, .unsupportedArchitecture("gemma9"), .malformedSpec, .quickCheckFailed("leak"),
             .integrity("config.json"), .notEnoughMemory(neededBytes: 2, freeBytes: 1), .loadFailed("code"),
-            .cancelled, .needsConversion,
+            .cancelled, .needsConversion, .toolsUnsupported,
         ]
         for error in errors {
             try Self.roundTrip(error)
@@ -88,6 +88,33 @@ import Testing
         let fixture =
             #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","maxTokens":1024,"messages":[{"content":"Be brief.","role":"system"},{"content":"Hi","role":"user"}],"role":"agent","temperature":0.5}"#
         #expect(String(decoding: try encoder.encode(request), as: UTF8.self) == fixture)
+    }
+
+    /// A run with tools (add-agent-tools D2): the offered tools, the earlier calls and their results all cross XPC.
+    @Test func aRequestAndAResultWithToolsRoundTrip() throws {
+        let tool = LLMTool(
+            name: "search_library", description: "Searches.",
+            parameters: #"{"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}"#)
+        let call = LLMToolCall(name: "search_library", arguments: #"{"words":"harbor"}"#)
+        var request = LLMRequest(
+            role: .agent,
+            messages: [
+                LLMMessage(role: .user, content: "Find it"), LLMMessage(role: .assistant, content: "", calls: [call]),
+                LLMMessage(role: .tool, content: "[4] Harbor plan"),
+            ], maxTokens: 2_048)
+        request.tools = [tool]
+        try Self.roundTrip(request)
+        #expect(try LLMRequest(jsonData: request.jsonData()).tools?.first?.parameters == tool.parameters)
+
+        let result = LLMResult(
+            text: "Let me look.", finish: .stop, stats: Self.stats,
+            calls: [call], malformedCalls: 1)
+        try Self.roundTrip(result)
+    }
+
+    @Test func aResultHasNoCallsByDefault() {
+        let result = LLMResult(text: "OK", finish: .stop, stats: Self.stats)
+        #expect(result.calls.isEmpty && result.malformedCalls == 0)
     }
 
     @Test func repliesCarryAValueOrAServiceError() throws {

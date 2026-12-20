@@ -80,22 +80,22 @@ import Testing
         #expect(result.text.hasPrefix(text.joined()))
     }
 
-    @Test func askStreamDoesNotLogGenerationTokenCounts() async throws {
+    /// Every request holds the owner's words: a question, a text to rewrite or a meeting (add-agent-tools 1.6a).
+    @Test(arguments: [ModelRole.agent, .rewrite, .notes], [true, false])
+    func noRoleLogsGenerationTokenCounts(role: ModelRole, streaming: Bool) async throws {
         #expect(try await client.activate(ActivateRequest(spec: spec4B, loadNow: true)) != .selected)
 
-        var request = LLMRequest(role: .agent, messages: userMessage("Synthetic private Ask words"), maxTokens: 4)
-        request.expectedModelID = spec4B.id
-        let result = try await client.generateStreaming(request) { _ in }
+        let request = LLMRequest(role: role, messages: userMessage("Synthetic private words"), maxTokens: 4)
+        let result =
+            streaming
+            ? try await client.generateStreaming(request) { _ in } : try await client.generate(request)
         #expect(result.stats.generatedTokens > 0)
-        _ = try await client.generate(
-            LLMRequest(role: .rewrite, messages: userMessage("Ordinary control"), maxTokens: 4))
 
+        #expect(harness.generationDiagnostics.all.isEmpty)
+        // Control: the recorder does see the counts of a request that is not private, as the gate runner's are.
+        _ = try await harness.manager.generate(LLMRequest(role: role, messages: userMessage("x"), maxTokens: 4))
         let lines = harness.generationDiagnostics.all
-        #expect(lines.contains { $0.contains("role=rewrite") && $0.contains("generatedTokens=") })
-        #expect(lines.contains { $0.hasPrefix("llmStep role=rewrite") })
-        #expect(lines.contains("llmFirstToken role=rewrite"))
-        #expect(!lines.contains { $0.contains("role=agent") })
-        #expect(!lines.contains { $0.contains("Synthetic private Ask words") || $0.contains("OK") })
+        #expect(lines.contains { $0.contains("generatedTokens=") } && lines.contains { $0.hasPrefix("llmStep") })
     }
 
     @Test func aBoundAskStreamSelectsItsModelWithoutChangingTheMainSlot() async throws {

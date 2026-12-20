@@ -131,7 +131,9 @@ enum MeetingSummaryJournal {
 
         init(_ db: Database, _ row: Row) throws {
             id = row["id"]
-            texts = [row["text"], row["machine_text"]]
+            let (text, written): (String, String) = (row["text"], row["machine_text"])
+            // After a Forget the line has only its own words (`MemoryEarlierText.remove`).
+            texts = [text, written == MemoryEraser.forgotten ? text : written]
             spans = try Row.fetchAll(
                 db,
                 sql: """

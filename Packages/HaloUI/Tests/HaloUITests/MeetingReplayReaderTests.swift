@@ -406,9 +406,12 @@ import Testing
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
     }
 
+    /// Other suites share the main thread and can hold it for seconds, so a wait also gets its turns, not only its time.
     static func settle(_ view: NSView, until done: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + waitLimit(.seconds(10))
-        while ContinuousClock.now < deadline {
+        var turns = 0
+        while ContinuousClock.now < deadline || turns < 200 {
+            turns += 1
             view.layoutSubtreeIfNeeded()
             if done() { return true }
             try await Task.sleep(for: .milliseconds(10))
@@ -445,17 +448,19 @@ import Testing
         }
     }
 
-    /// With the gutters beside the words, and with them above.
-    @Test(arguments: [760.0, 420])
-    func thePageLooksTheSameWhenItsAudioIsReady(_ width: CGFloat) throws {
+    /// With the gutters beside the words, and with them above; with memory's Remember… and without.
+    @Test(arguments: [760.0, 420], [false, true])
+    func thePageLooksTheSameWhenItsAudioIsReady(_ width: CGFloat, _ remembers: Bool) throws {
         let segments = Self.segments([
             "Good morning.",
             "The export is ready, and the only open question is whether support has the new help page by Thursday.",
             "Then I'm comfortable.", "Agreed.",
         ])
+        var actions = MeetingViewActions()
+        if remembers { actions.remember = { _, _ in } }
         func image(_ replay: MeetingReplayReader?) throws -> NSBitmapImageRep {
             let (window, host) = Self.host(
-                MeetingView(state: Self.state(segments), actions: MeetingViewActions(), replay: replay), width: width)
+                MeetingView(state: Self.state(segments), actions: actions, replay: replay), width: width)
             defer { window.close() }
             #expect(Self.all(ReadingTextView.self, in: host).isEmpty == (replay == nil))
             let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))

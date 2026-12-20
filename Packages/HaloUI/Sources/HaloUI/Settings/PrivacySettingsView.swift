@@ -407,11 +407,13 @@ public struct PrivacySettingsView: View {
     private let askWebAvailable: Bool
     private let scrollToMeetings: Bool
     private let recoverySection: AnyView?
+    private let memories: DeletionExtra?
     @State private var confirm: Confirm?
 
     public init(
         state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil,
-        askWebAvailable: Bool = false, scrollToMeetings: Bool = false, recoverySection: AnyView? = nil
+        askWebAvailable: Bool = false, scrollToMeetings: Bool = false, recoverySection: AnyView? = nil,
+        memories: DeletionExtra? = nil
     ) {
         self.state = state
         self.actions = actions
@@ -419,6 +421,7 @@ public struct PrivacySettingsView: View {
         self.askWebAvailable = askWebAvailable
         self.scrollToMeetings = scrollToMeetings
         self.recoverySection = recoverySection
+        self.memories = memories
     }
 
     private var offlineDetail: String {
@@ -523,7 +526,8 @@ public struct PrivacySettingsView: View {
                     }
                     confirm = nil
                 },
-                alternative: trashAlternative(for: asked))
+                alternative: trashAlternative(for: asked),
+                extra: asked == .deleteAll ? memories : nil)
         }
         .sheet(isPresented: shortening) {
             if let question = state.history.confirmation {

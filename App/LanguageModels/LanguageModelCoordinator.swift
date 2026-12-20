@@ -362,7 +362,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     /// What the test of meeting summaries on unseen meetings said of each model (add-meeting-notes D35). Only a model
     /// that passed writes summaries; one that is not listed has not been judged.
     static let summaryVerdicts: [ModelSpec.ID: Bool] = [
-        ModelRegistry.qwen4_35BA3B.id: true, ModelRegistry.qwen35_9B.id: true, ModelRegistry.qwen35_4B.id: false,
+        ModelRegistry.qwen4_35BA3B.id: true, ModelRegistry.qwen35_9B.id: true,
+        ModelRegistry.qwen4_35BA3B3bit.id: false, ModelRegistry.qwen35_4B.id: false,
     ]
 
     /// The model summaries use: the main model once it is ready, if it may write them (add-meeting-notes).
@@ -753,7 +754,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         case .unsupportedArchitecture(let type): "Halo's engine doesn't run \(type) models"
         case .loadFailed: "it didn't load"
         case .integrity: "its file check failed"
-        case .unsupportedRole, .malformedSpec, .notEnoughMemory, .cancelled: nil
+        case .unsupportedRole, .malformedSpec, .notEnoughMemory, .cancelled, .toolsUnsupported: nil
         }
     }
 

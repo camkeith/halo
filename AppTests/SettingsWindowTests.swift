@@ -95,10 +95,14 @@ import Testing
         #expect(settings.keepChats == .forever)
         settings.idleTimeout = .never
         settings.keepChats = .ninetyDays
+        #expect(settings.usesMemory)
+        settings.usesMemory = false
         let reread = AskSettings(defaults: defaults)
         #expect(reread.idleTimeout == .never)
         #expect(reread.keepChats == .ninetyDays)
+        #expect(!reread.usesMemory && !reread.memory.isUsed)
         reread.reset()
+        #expect(reread.memory.isUsed && AskSettings(defaults: defaults).usesMemory)
         #expect(AskSettings(defaults: defaults).keepChats == .forever)
         #expect(AskSettings(defaults: defaults).idleTimeout == .fifteenMinutes)
     }

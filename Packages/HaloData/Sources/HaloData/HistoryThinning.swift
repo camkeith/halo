@@ -41,6 +41,7 @@ enum HistoryThinning {
             dropped += 1
         }
         try expireMissing(db)
+        try MemorySources.dropPlaces(db)
         let report = try report(db, at: instant, capBytes: capBytes)
         let pinnedVersions = try count(
             db,

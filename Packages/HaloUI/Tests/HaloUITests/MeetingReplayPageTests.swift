@@ -181,11 +181,13 @@ extension MeetingReplayReaderTests {
         defer { page.window.close() }
         page.seek(to: 200.5, 1)
         try #require(try await page.settles { page.shows(50) })
-        // Past the reader's own scroll and the layouts after it, also on a busy Mac: the page holds still for a while.
+        // Past the reader's own scroll and the layouts after it, also on a busy Mac: with the audio held, the page holds
+        // still for a while.
+        try await page.play(for: 0.6)
         var still = 0
         var last = page.y
         try #require(
-            try await page.settles {
+            try await Self.settle(page.host) {
                 still = abs(page.y - last) < 1 ? still + 1 : 0
                 last = page.y
                 return still >= 40

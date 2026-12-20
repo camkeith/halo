@@ -52,12 +52,25 @@ public struct PersonalizedText: Sendable, Equatable {
     public var replacements: [LoggedReplacement]
     /// Cleanup swallowed a trigger, so the rule output was expanded instead.
     public var snippetFallback: Bool
+    /// The parts of `text` a snippet took from the clipboard, in UTF-16 units: nobody said them (add-agent-memory D4).
+    public var clipboard: [Range<Int>]
 
-    public init(text: String, rawText: String, replacements: [LoggedReplacement], snippetFallback: Bool = false) {
+    public init(
+        text: String, rawText: String, replacements: [LoggedReplacement], snippetFallback: Bool = false,
+        clipboard: [Range<Int>] = []
+    ) {
         self.text = text
         self.rawText = rawText
         self.replacements = replacements
         self.snippetFallback = snippetFallback
+        self.clipboard = clipboard
+    }
+
+    /// Where the parts of `text` came from, for Halo's own field.
+    func origins(dictationID: String) -> [AskInputSpan] {
+        clipboard.reduce([AskInputSpan(0..<text.utf16.count, .dictated, dictationID: dictationID)]) { spans, range in
+            spans.replacing(range, count: range.count, with: [AskInputSpan(0..<range.count, .outside)])
+        }
     }
 
     public var ctcHits: Int { replacements.count { $0.kind == .ctc } }
@@ -127,7 +140,7 @@ public enum DictationPersonalization {
             clipboard: SnippetExpander.usesClipboard(matches, snippets: snippets) ? clipboard() : nil,
             locale: variables.locale, timeZone: variables.timeZone)
         let raw =
-            matches.isEmpty ? (snapped, []) : SnippetExpander.expand(snapped, snippets: snippets, variables: filled)
+            matches.isEmpty ? (snapped, [], []) : SnippetExpander.expand(snapped, snippets: snippets, variables: filled)
 
         var final = raw
         var cleaned = snapped
@@ -143,7 +156,7 @@ public enum DictationPersonalization {
                     fallback = true
                 }
             } else {
-                final = (step.text, [])
+                final = (step.text, [], [])
             }
         }
 
@@ -167,7 +180,8 @@ public enum DictationPersonalization {
         }
         for replacement in unanchored { log.place(replacement, anchor: nil) }
         return PersonalizedText(
-            text: final.0, rawText: raw.0, replacements: log.sorted(), snippetFallback: fallback)
+            text: final.0, rawText: raw.0, replacements: log.sorted(), snippetFallback: fallback,
+            clipboard: final.2)
     }
 
     /// Where each change of a pass ended up: which literal match of its text in the pass's output it is, rebuilt from
