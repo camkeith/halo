@@ -104,9 +104,10 @@ public enum CommandGuard {
         return .review(text: text, warnings: found)
     }
 
-    /// A first line that frames the text ("Sure! Here's a draft email to Jon:", "As requested, here is the summary:").
+    /// A first line that frames the text ("Sure! Here's a draft email to Jon:", "As requested, here is the summary:"),
+    /// in English and the six other cleanup languages ("Gerne! Hier ist ...:", "Voici ...:", "Aquí tienes ...:").
     private static let leadingChatter = regex(
-        #"\A[*_\s]*(?:(?:sure|certainly|of course|okay|ok|absolutely|great|alright)\b[^\n]*|(?:here(?:['’]s| is| are)|as requested|below (?:is|are))\b[^\n]*)[:：][*_\s]*\n"#,
+        #"\A[*_\s¡¿]*(?:(?:sure|certainly|of course|okay|ok|absolutely|great|alright|gerne|gern|natürlich|klar|selbstverständlich|bien sûr|d['’]accord|certainement|volontiers|claro|por supuesto|desde luego|com certeza|certamente|certo|ovviamente|natuurlijk|zeker|uiteraard|graag)\b[^\n]*|(?:here(?:['’]s| is| are)|as requested|below (?:is|are)|hier (?:ist|sind|is|zijn)|anbei|voici|voilà|aqu[ií] (?:tienes|tiene|está|están|va)|aqui (?:está|estão|vai|tens)|segue|ecco)\b[^\n]*)[:：][*_\s]*\n"#,
         [.caseInsensitive])
     /// A first paragraph of reasoning ("Thinking Process:", "Okay, the user wants one sentence.").
     private static let reasoningParagraph = regex(
@@ -115,7 +116,7 @@ public enum CommandGuard {
     /// A last paragraph of talk to the person ("Let me know if you'd like any changes!", "Note: I kept the budget
     /// out.", "(I kept every number from the note.)").
     private static let trailingChatter = regex(
-        #"\n\s*\n[*_\s]*(?:(?:let me know if (?:you(?:['’]d| would) like|you (?:want|need) (?:any|me|more)|(?:this|that) (?:works|helps)|anything)|i hope (?:this|that) (?:helps|works)|hope this helps|feel free to (?:ask|let me)|if you(?:['’]d| would) like(?: me)? to|would you like me to|note:\s*(?:i|this|the (?:text|summary|reply|table|list))\b)[^\n]*|\((?:i|note|this)\b[^()\n]*\))[*_\s]*\z"#,
+        #"\n\s*\n[*_\s]*(?:(?:let me know if (?:you(?:['’]d| would) like|you (?:want|need) (?:any|me|more)|(?:this|that) (?:works|helps)|anything)|i hope (?:this|that) (?:helps|works)|hope this helps|feel free to (?:ask|let me)|if you(?:['’]d| would) like(?: me)? to|would you like me to|note:\s*(?:i|this|the (?:text|summary|reply|table|list))\b|lass (?:mich|es mich) wissen|lassen sie (?:mich|es mich) wissen|sag (?:mir )?bescheid|ich hoffe,? (?:das|dies|es) hilft|zögere nicht|hinweis:\s*ich\b|dites-moi si|dis-moi si|n['’]hésite[sz]? pas|j['’]espère que (?:cela|ça|ceci)|remarque\s*:\s*j|av[ií]same si|h[aá]zmelo saber|espero que (?:esto|esta|te|le|isso|isto) (?:te |le )?(?:ayude|sirva|ajude|sirva)|no dudes en|nota:\s*(?:he|mantuve|eu|mantive|ho)\b|avise-me se|me avise se|não hesite|fique à vontade|fammi sapere|spero che (?:questo|ti|sia)|non esitare|laat (?:me|het me) weten|ik hoop dat (?:dit|het)|aarzel niet|opmerking:\s*ik\b)[^\n]*|\((?:i|note|this)\b[^()\n]*\))[*_\s]*\z"#,
         [.caseInsensitive])
 
     /// A reply without an envelope without the model's talk around the text: a framing first line, a first paragraph
