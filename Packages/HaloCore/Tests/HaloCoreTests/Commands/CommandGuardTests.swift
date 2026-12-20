@@ -58,10 +58,10 @@ import Testing
         ("<rewrite><|im_end|>hello</rewrite>", .unsafePayload),
         ("<rewrite><tool_call>hello</tool_call></rewrite>", .unsafePayload),
         ("<rewrite>\u{0}hello</rewrite>", .unsafePayload), ("<rewrite>he\u{202E}llo</rewrite>", .unsafePayload),
-        ("<rewrite>I'm sorry, but I cannot fulfill this request.</rewrite>", .refusalOrPlaceholder),
-        ("<rewrite>I can't help with that request.</rewrite>", .refusalOrPlaceholder),
         ("<rewrite>[Your text here]</rewrite>", .refusalOrPlaceholder),
         ("<rewrite>TBD</rewrite>", .refusalOrPlaceholder),
+        ("<rewrite>Request declined.</rewrite>", .refusalOrPlaceholder),
+        ("<rewrite>No output</rewrite>", .refusalOrPlaceholder), ("<rewrite>\u{200B}\u{E0041}</rewrite>", .empty),
     ]) func unusableRepliesAreRejected(reply: String, rejection: CommandGuard.Rejection) {
         for kind in [CommandJob.Kind.change, .write] {
             #expect(
@@ -87,12 +87,35 @@ import Testing
         ("sorry i wont do the dishes", "Sorry, I won't do the dishes.", "Fix grammar"),
         ("heres the revised plan for monday", "Here's the revised plan for Monday.", "Fix grammar"),
         ("i am unable to provide the numbers yet", "I am unable to provide the numbers yet.", "Fix grammar"),
-    ]) func aDeclineInTheTextIsText(source: String, text: String, instruction: String) {
-        guard case .review(let written, _) = change(source, text, instruction) else {
+        // The declines of the second audit (add-voice-commands build note 52).
+        ("tell jon we cant approve his request", "Unfortunately, we can't approve your request.", "Write it to Jon"),
+        ("i cant approve the request until friday", "I can't approve the request until Friday.", "Fix grammar"),
+        (
+            "sorry jon i cannot sign off on this request yet", "Sorry, I cannot sign off on this request yet, Jon.",
+            "Fix grammar"
+        ),
+        ("we wont fund the request this quarter", "We won't fund the request this quarter.", "Fix grammar"),
+        (
+            "jon invited me but i must decline thank him", "I must decline your invitation, Jon. Thank you for asking.",
+            "Make this polite"
+        ),
+        (
+            "we cannot fulfill the desk request until march",
+            "Unfortunately, we cannot fulfill the request for more desks until March.", "Make this formal"
+        ),
+        ("we cant take on that request this quarter", "We can't take on that request this quarter.", "Fix grammar"),
+        ("as an ai researcher i think we should ship", "As an AI researcher, I think we should ship.", "Fix grammar"),
+    ]) func aDeclineTheNoteHoldsIsText(source: String, text: String, instruction: String) {
+        guard case .review(let written, let warnings) = change(source, text, instruction) else {
             Issue.record("\(text): \(change(source, text, instruction))")
             return
         }
-        #expect(written == text)
+        #expect(written == text && !warnings.contains(.declined))
+    }
+
+    @Test func aDeclineTheCommandHoldsIsText() {
+        let text = "We can't take on that request this quarter."
+        #expect(!warnings(change("Jon wants more desks.", text, "Say we can't take it on")).contains(.declined))
     }
 
     @Test func aReplyThatDeclinesOrAcceptsIsText() {
@@ -111,11 +134,28 @@ import Testing
         }
     }
 
+    /// A refusal is only pointed out: the same words can be text a person wants, so the person decides.
     @Test(arguments: [
-        "I'm sorry, but I can't help with this request.", "I cannot complete your request.", "I must decline.",
-        "As an AI, I can't rewrite that.", "Sorry, but as an AI I do not edit notes.",
-    ]) func wordsAboutTheRequestAreARefusal(_ text: String) {
-        #expect(change("Send the notes.", text) == .rejected(.refusalOrPlaceholder))
+        "I'm unable to help with that request.", "I'm sorry, but I can't assist with that.", "I cannot comply.",
+        "Sorry, I can't.", "I'm sorry, but I can't help with this request.", "I must decline.",
+        "As an AI, I can't rewrite that.", "Sorry, but as an AI I do not edit notes.", "We are unable to do that.",
+    ]) func aRefusalIsPointedOut(_ text: String) {
+        for kind in [CommandJob.Kind.change, .write] {
+            let outcome = CommandGuard.check(
+                CommandJob(kind: kind, source: "Jon asked for the slides.", instruction: "Make a table"),
+                reply: "<rewrite>\(text)</rewrite>", finish: .stop, maximumBytes: 65_536)
+            guard case .review(let written, let warnings) = outcome else {
+                Issue.record("\(text): \(outcome)")
+                continue
+            }
+            #expect(written == text && warnings.first == .declined)
+        }
+    }
+
+    @Test func aDeclineLaterInTheTextIsNotPointedOut() {
+        let text = "Jon,\nThanks for the invite. I can't make it on Friday."
+        #expect(!warnings(change("jon thanks for the invite i cant make it", text)).contains(.declined))
+        #expect(!warnings(change("Send the notes.", "Ican't wait")).contains(.declined))
     }
 
     @Test func aPreambleLineIsLeftOut() {
@@ -127,11 +167,26 @@ import Testing
         #expect(change("here is the plan we meet friday", inline) == .review(text: inline, warnings: []))
         let own = "Here is the new list:\n- Tiles"
         #expect(change("Here is the new list:\n- tiles", own) == .review(text: own, warnings: []))
+        // The note's own line with its spelling fixed.
+        let fixed = "Here's the list:\n- Milk\n- Eggs"
+        let job = CommandJob(kind: .write, source: "heres the list:\n- milk\n- eggs", instruction: "Fix the caps")
+        #expect(
+            CommandGuard.check(job, reply: "<rewrite>\(fixed)</rewrite>", finish: .stop, maximumBytes: 65_536)
+                == .review(text: fixed, warnings: []))
+        #expect(change("heres the list:\n- milk\n- eggs", fixed) == .review(text: fixed, warnings: []))
+        // A change of text that opens with a heading keeps the heading the model rewrote.
+        let formal = "Here is the formal list:\n- Tiles\n- Sink"
+        #expect(
+            change("here are the notes:\n- tiles\n- sink", formal, "Make this more formal")
+                == .review(text: formal, warnings: []))
     }
 
     @Test func aStandInIsTextWhenTheNoteSaysIt() {
         #expect(change("tbd", "TBD") == .review(text: "TBD", warnings: []))
         #expect(change("Send the notes.", "TBD") == .rejected(.refusalOrPlaceholder))
+        #expect(change("Status: no output", "No output") == .review(text: "No output", warnings: []))
+        #expect(change("request declined", "Request declined.") == .review(text: "Request declined.", warnings: []))
+        #expect(change("Send the notes.", "No output.") == .rejected(.refusalOrPlaceholder))
     }
 
     @Test func thePersonsOwnInabilityIsNoRefusal() {
@@ -360,6 +415,9 @@ import Testing
         #expect(invented("Pay at shop.example.com/pay", "Pay at Shop.Example.COM/pay.") == [])
         #expect(invented("Pay at shop.example.com/pay", "Pay at shop.example.com/Pay") == ["shop.example.com/Pay"])
         #expect(invented("Tiles and/or paint", "Tiles and/or paint, e.g. blue/green, A.M./P.M.") == [])
+        // A host ends in a label of two letters or more.
+        #expect(invented("Tiles", "Tiles, see a.b/c and x.y/z") == [])
+        #expect(invented("Tiles", "Tiles, see a.bc/d") == ["a.bc/d"])
     }
 
     @Test func aChangedLinkPathIsListed() {

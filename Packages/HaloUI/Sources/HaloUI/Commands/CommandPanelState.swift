@@ -110,9 +110,14 @@ public struct CommandPanelState: Equatable {
         self.isEditing = isEditing
     }
 
-    /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied.
+    /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied;
+    /// a result that looks like the model declined puts Copy first, and Replace or Insert after it.
     public var buttons: [Button] {
-        refusal == .textChanged ? shownButtons.filter { $0 != .accept } : shownButtons
+        if refusal == .textChanged { return shownButtons.filter { $0 != .accept } }
+        if warnings.contains(.declined), Array(shownButtons.prefix(2)) == [.accept, .copy] {
+            return [.copy, .accept] + shownButtons.dropFirst(2)
+        }
+        return shownButtons
     }
 
     private var shownButtons: [Button] {
@@ -141,12 +146,19 @@ public struct CommandPanelState: Equatable {
     /// Return accepts a finished result and nothing else.
     public var canAccept: Bool { buttons.contains(.accept) && !isBusy }
 
-    /// Return copies a result that can no longer be accepted because its text changed.
-    public var returnCopies: Bool { refusal == .textChanged && buttons.first == .copy }
+    /// Return copies a result that can no longer be accepted because its text changed, or that looks declined.
+    public var returnCopies: Bool {
+        buttons.first == .copy && (refusal == .textChanged || warnings.contains(.declined))
+    }
 
     /// The button drawn filled: Return's, or the one way on.
     public func isPrimary(_ button: Button) -> Bool {
-        button == .accept || button == .openSettings || (button == .copy && returnCopies)
+        switch button {
+        case .accept: !returnCopies
+        case .openSettings: true
+        case .copy: returnCopies
+        case .retry, .discard, .stop: false
+        }
     }
 
     /// What VoiceOver says when this replaces `previous`.
@@ -180,6 +192,7 @@ public struct CommandPanelState: Equatable {
         case .notInSource(let values):
             "Check \(list(values, and: true)): Halo added them, and they aren't in your note."
         case .repeatsSource: "This repeats your note. To change text, select it first."
+        case .declined: "This looks like the model declined. Check it before you insert."
         case .languageChanged: "The language changed."
         case .longer: "This is much longer than your text."
         case .shorter: "This is much shorter than your text."

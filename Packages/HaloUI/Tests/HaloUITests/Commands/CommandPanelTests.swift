@@ -66,6 +66,26 @@ import Testing
         #expect(stopped.buttons == [.copy, .retry, .discard] && stopped.returnCopies)
     }
 
+    /// A result that looks like the model declined can still be inserted, but Return copies it (add-voice-commands
+    /// build note 52).
+    @Test func aDeclinedResultPutsCopyFirst() {
+        var declined = state(.result(text))
+        declined.warnings = [.declined, .longer]
+        #expect(declined.buttons == [.copy, .accept, .retry, .discard] && declined.canAccept)
+        #expect(declined.returnCopies && declined.isPrimary(.copy) && !declined.isPrimary(.accept))
+        #expect(
+            CommandPanelState.lines(declined.warnings).first
+                == "This looks like the model declined. Check it before you insert.")
+        var stopped = state(.stopped(text))
+        stopped.warnings = [.declined]
+        #expect(stopped.buttons.prefix(2) == [.copy, .accept] && stopped.returnCopies)
+        declined.refusal = .textChanged
+        #expect(declined.buttons == [.copy, .retry, .discard] && declined.returnCopies)
+        declined.warnings = [.longer]
+        declined.refusal = nil
+        #expect(declined.buttons.first == .accept && !declined.returnCopies && declined.isPrimary(.accept))
+    }
+
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
         let empty = CommandPanelState.Body.blocks([])
         let loading = state(.working(.loading, empty))

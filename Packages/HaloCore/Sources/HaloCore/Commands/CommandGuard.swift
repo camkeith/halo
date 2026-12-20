@@ -15,6 +15,9 @@ public enum CommandGuard {
         case notInSource([String])
         /// Most of the note came back instead of new text.
         case repeatsSource
+        /// The text opens like a model declining ("I can't help with that"), and the note and the command do not say
+        /// it. A person may well want such text, so it is only pointed out (add-voice-commands build note 52).
+        case declined
         case languageChanged, longer, shorter, instructionLeak, placeholder, greetingOrSignOff, spokenPunctuation
     }
 
@@ -39,7 +42,7 @@ public enum CommandGuard {
         let written = CommandPrompt.restore(InvisibleText.visible(String(decoding: payload, as: UTF8.self)))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !written.isEmpty else { return .rejected(.empty) }
-        let trimmed = withoutPreamble(written, source: job.source)
+        let trimmed = withoutPreamble(written, job: job)
         var text = trimmed
         if job.kind == .change {
             // A model drops the spaces and line ends around a selection, and replacing it would join two lines. The
@@ -55,7 +58,7 @@ public enum CommandGuard {
                 return .unchanged
             }
         }
-        guard matches(refusal, in: trimmed).isEmpty, !isPlaceholderOnly(trimmed), !isStandIn(trimmed, job.source) else {
+        guard !isPlaceholderOnly(trimmed), !isStandIn(trimmed, job.source) else {
             return .rejected(.refusalOrPlaceholder)
         }
         return .review(text: text, warnings: warnings(job, text: text))
@@ -69,6 +72,7 @@ public enum CommandGuard {
         job.instruction = InvisibleText.visible(job.instruction)
         let text = InvisibleText.visible(text)
         var warnings: [Warning] = []
+        if declines(text, job) { warnings.append(.declined) }
         switch job.kind {
         case .write:
             let invented = values(text, missingFrom: job.source + "\n" + job.instruction)
@@ -369,30 +373,50 @@ public enum CommandGuard {
     /// "[Your name]" or "{{date}}", but no task box, note link or Markdown link.
     private static let placeholder = regex(
         #"(?<!\[)\[(?![xX]\])[\p{L}][^\[\]\r\n]{0,80}\](?![\](\[])|\{\{[^{}\r\n]{1,80}\}\}"#)
-    /// A reply about the request instead of the text. "Sorry, I can't do that on Friday" is text a person may want, so
-    /// only words about the request itself count.
-    private static let refusal = regex(
-        #"^(?:(?:i['’]m sorry|sorry|unfortunately)[,.!]?\s*(?:but\s+)?)?(?:(?:i|we)\s+(?:cannot|can['’]t|won['’]t|will not|am unable to|am not able to)\b[^\n]*\b(?:this|that|your|the)\s+request\b|i\s+must\s+decline\b|as an ai\b)|^(?:request declined|no output)[.!]?$"#,
+    /// The opening of a decline: an apology, then the words that decline, in group 1. "Sorry, I can't do that on Friday"
+    /// is text a person may want as much as a model's refusal, so a match only warns.
+    private static let decline = regex(
+        #"\A\s*(?:(?:i['’]m sorry|i am sorry|sorry|unfortunately|i apologi[sz]e)[,.!]?\s*(?:but\s*)?)?((?:i|we)(?:['’]m|['’]re|\s+am|\s+are)?\s+(?:cannot|can['’]t|can\s+not|won['’]t|will\s+not|must\s+(?:decline|refuse)|unable\s+to|not\s+able\s+to)\b|as\s+an\s+ai\b)"#,
         [.caseInsensitive])
-    /// A stand-in instead of text, unless the source says it too.
-    private static let standIn = regex(#"^(?:n/a|tbd)[.!]?$"#, [.caseInsensitive])
+    /// A whole reply that stands in for text, rejected unless the source says it too.
+    private static let standIn = regex(#"^(?:n/a|tbd|no output|request declined)[.!]?$"#, [.caseInsensitive])
+
+    /// The text opens with a decline whose words are in neither the note nor the command.
+    private static func declines(_ text: String, _ job: CommandJob) -> Bool {
+        guard let match = decline.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let range = Range(match.range(at: 1), in: text)
+        else { return false }
+        let words = letters(String(text[range]))
+        return !letters(job.source).contains(words) && !letters(job.instruction).contains(words)
+    }
+
+    /// Lower-case letters and digits, one space between words, so "I can't" and "i cant" are the same.
+    private static func letters(_ text: String) -> String {
+        let kept = text.lowercased().unicodeScalars.filter { !"'’".unicodeScalars.contains($0) }
+        return " "
+            + String(String.UnicodeScalarView(kept)).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+            + " "
+    }
     /// "Sure, here is the rewritten text:" on a line of its own before the text.
     private static let preamble = regex(
         #"\A(?:(?:sure|certainly|of course|okay|ok)[,!.]?[ \t]*)?here(?:['’]s| is| are)[ \t]+(?:the|your|a)[ \t]+(?:[\p{L}-]+[ \t]+){0,2}(?:text|version|sentence|sentences|paragraph|note|table|list|reply|rewrite|translation)[ \t]*:[ \t]*\r?\n\s*"#,
         [.caseInsensitive])
 
     private static func isStandIn(_ text: String, _ source: String) -> Bool {
-        !matches(standIn, in: text).isEmpty && source.range(of: text, options: .caseInsensitive) == nil
+        !matches(standIn, in: text).isEmpty && !letters(source).contains(letters(text))
     }
 
-    /// The text without a preamble line, unless the source begins with the same line.
-    private static func withoutPreamble(_ text: String, source: String) -> String {
+    /// The text without a preamble line. Kept in a change of text that opens with a line ending in ":", which the
+    /// result may rewrite, and when the source opens with the same words.
+    private static func withoutPreamble(_ text: String, job: CommandJob) -> String {
         guard let match = preamble.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
             let range = Range(match.range, in: text), range.upperBound < text.endIndex
         else { return text }
+        let opening = job.source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstLine = opening.prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
+        if job.kind == .change, firstLine.hasSuffix(":") { return text }
         let line = text[..<range.upperBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        let opening = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !opening.lowercased().hasPrefix(line.lowercased()) else { return text }
+        guard !letters(opening).hasPrefix(letters(line)) else { return text }
         return String(text[range.upperBound...])
     }
     private static let greeting = regex(
