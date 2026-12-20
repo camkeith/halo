@@ -96,8 +96,9 @@ import Observation
     /// Ends the writing and keeps what is there.
     func stop() {
         guard case .running = state, let job else { return }
-        var shown = CommandBlocks.shown(CommandPrompt.restore(envelope.preview ?? ""))
-        if plainText { shown = CommandPlainText.make(shown, source: job.source) }
+        let written = CommandBlocks.shown(CommandPrompt.restore(envelope.preview ?? ""))
+        // A `let`, so the detached check below may take it.
+        let shown = plainText ? CommandPlainText.make(written, source: job.source) : written
         end()
         HaloLog.app.notice("command done outcome=stopped")
         guard !shown.isEmpty else {
