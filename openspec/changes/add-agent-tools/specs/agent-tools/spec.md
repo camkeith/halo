@@ -109,12 +109,20 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** nothing is undone, and the card says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: The owner moved Halo's line
-- **WHEN** the owner moved a line that Ask added, unchanged, to another place in the note, and presses Undo
+- **WHEN** the owner moved a line that Ask added, unchanged and with its labels (cut and paste in the editor), to another place in the note, and presses Undo
 - **THEN** that line is gone from where it is now, and the rest of the note stays
 
 #### Scenario: Halo's words are inside the owner's own line
-- **WHEN** the owner deleted the line Ask added and typed the same words in a line of their own
+- **WHEN** the owner deleted the line Ask added, saved, and later typed the same words in a line of their own
 - **THEN** Undo is done, and the owner's line stays
+
+#### Scenario: The owner retyped Halo's line in the same save
+- **WHEN** in one save the owner deleted the line Ask added and typed the same line elsewhere, or typed over Ask's whole line, and the save kept Ask's labels on the typed letters
+- **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: Other labelled text in the note
+- **WHEN** the owner deleted the line Ask added, and the note also holds a clipping or another answer's line that the owner edited
+- **THEN** Undo is done, and that other text stays
 
 #### Scenario: A forgotten change
 - **WHEN** the owner forgot a fact that a change of Ask holds
