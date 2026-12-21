@@ -256,7 +256,7 @@ extension BlockEdits {
             let units = Array(text.utf16)
             self.units = units
             lineEnding = units.lineEnding
-            let blocks = Self.joiningFences(BlockScanner.scanAll(units))
+            let blocks = Self.joiningRawHTML(units, Self.joiningFences(BlockScanner.scanAll(units)))
             self.blocks = blocks
             boundaries = Self.boundaries(units, blocks)
         }

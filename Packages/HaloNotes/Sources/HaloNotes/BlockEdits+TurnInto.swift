@@ -25,6 +25,8 @@ extension BlockEdits {
         case table
         /// A raw HTML block: Halo keeps HTML as text and places no marker by its lines.
         case html
+        /// A line of fenced code inside a quote or callout, fence lines included.
+        case quotedCode
     }
 
     /// The place that stops Turn Into on `selection`, or nil where it acts.
@@ -40,10 +42,14 @@ extension BlockEdits.Document {
         case .frontMatter: return .frontMatter
         case .body, .codeBlock: break
         }
-        let html = touchedLines(selection).contains { line in
+        let lines = touchedLines(selection)
+        let html = lines.contains { line in
             blockIndex(holding: line.start).map { blocks[$0].kind == .html } ?? false
         }
-        return html ? .html : nil
+        if html { return .html }
+        guard let first = lines.first, let last = lines.last else { return nil }
+        let quoted = quotedFenceLines(from: first.start, to: last.start)
+        return lines.contains { quoted.contains($0.start) } ? .quotedCode : nil
     }
 }
 

@@ -87,6 +87,81 @@ extension BlockEditsTests {
         #expect(BlockEdits.turnIntoRefusal(in: "Plans", selection: NSRange(location: 2, length: 0)) == nil)
     }
 
+    /// HTML blocks of CommonMark types 1 to 5 run to their end condition across blank lines (round 2 run audit
+    /// B1): Turn Into refuses on every line, and a block goes after the whole HTML block.
+    @Test func rawHTMLPastABlankLineIsOneBlock() {
+        let targets: [BlockEdits.Component] = [.bodyText(""), .heading(1), .bulletedList, .quote]
+        for note in [
+            "<pre>\na\n\nb\n</pre>\n\nAfter", "<!--\nhidden\n\nmore\n-->\n\nAfter",
+            "<script>\nx\n\ny\n</script>\n\nAfter", "<STYLE>\na\n\nb\n</style>\n\nAfter",
+            "<?php\na\n\nb\n?>\n\nAfter", "<!DOCTYPE\n\nhtml>\n\nAfter", "<![CDATA[\na\n\nb\n]]>\n\nAfter",
+        ] {
+            let after = (note as NSString).range(of: "After").location
+            for offset in 0..<(after - 2) {
+                let caret = NSRange(location: offset, length: 0)
+                #expect(BlockEdits.turnIntoRefusal(in: note, selection: caret) == .html, "\(note) at \(offset)")
+                for target in targets {
+                    #expect(BlockEdits.turnInto(target, in: note, selection: caret) == nil, "\(target) \(note)")
+                }
+            }
+            #expect(BlockEdits.turnIntoRefusal(in: note, selection: NSRange(location: after, length: 0)) == nil)
+            let end = (note as NSString).range(of: "\n\nAfter").location
+            #expect(BlockEdits.plusBlock(in: note, at: 0) == NSRange(location: 0, length: end), "\(note)")
+            let divider = BlockEdits.insert(.divider, in: note, selection: NSRange(location: 0, length: 0))
+            #expect(divider.change.text.hasPrefix((note as NSString).substring(to: end) + "\n\n---"), "\(note)")
+        }
+        // A comment closed on its first line, and type 6 HTML, still end at the blank line.
+        #expect(
+            BlockEdits.turnIntoRefusal(in: "<!-- x -->\n\nPara", selection: NSRange(location: 14, length: 0)) == nil)
+        #expect(
+            BlockEdits.turnIntoRefusal(in: "<div>\na\n\nb\n</div>", selection: NSRange(location: 9, length: 0)) == nil)
+        // Left open, it runs to the note's end.
+        #expect(BlockEdits.turnIntoRefusal(in: "<pre>\na\n\nb", selection: NSRange(location: 9, length: 0)) == .html)
+        // A tag name that only starts like one of them is type 7.
+        #expect(BlockEdits.turnIntoRefusal(in: "<prefix>\n\nb", selection: NSRange(location: 10, length: 0)) == nil)
+    }
+
+    /// A fence inside a quote or callout (round 2 B3 of both audits): Turn Into refuses on its lines, fence lines
+    /// included, and acts on the quote's other lines.
+    @Test func fencedCodeInAQuoteRefusesTurnInto() {
+        for (note, fenced) in [
+            ("> ```\n> a\n> b\n> ```\n", ["a", "b"]),
+            ("> [!note] T\n> ```\n> a\n> b\n> ```\n\nAfter", ["a", "b"]),
+            ("> ```\n> x\n> ```\n\nAfter", ["x"]),
+            ("> Intro\n>\n> ~~~~\n> x\n> ~~~~\n\nAfter", ["x"]),
+            ("> > ```\n> > x\n> > ```", ["x"]),
+        ] {
+            let string = note as NSString
+            var starts = fenced.map { string.range(of: "> \($0)").location }
+            var search = NSRange(location: 0, length: string.length)
+            while case let found = string.range(of: "```", options: [], range: search), found.location != NSNotFound {
+                starts.append(found.location)
+                search = NSRange(location: NSMaxRange(found), length: string.length - NSMaxRange(found))
+            }
+            for start in starts {
+                let caret = NSRange(location: start + 2, length: 0)
+                #expect(BlockEdits.turnIntoRefusal(in: note, selection: caret) == .quotedCode, "\(note) at \(start)")
+                #expect(BlockEdits.turnInto(.heading(1), in: note, selection: caret) == nil)
+                #expect(BlockEdits.turnInto(.bodyText(""), in: note, selection: caret) == nil)
+            }
+        }
+        let intro = "> Intro\n>\n> ```\n> x\n> ```\n\nAfter"
+        #expect(BlockEdits.turnIntoRefusal(in: intro, selection: NSRange(location: 3, length: 0)) == nil)
+        #expect(BlockEdits.turnIntoRefusal(in: intro, selection: NSRange(location: 3, length: 12)) == .quotedCode)
+        // A block from a quoted fence goes after the whole quote, the fence unchanged.
+        let edit = BlockEdits.insert(.divider, in: intro, selection: NSRange(location: 19, length: 0))
+        #expect(
+            edit.change.text.hasPrefix("> Intro\n>\n> ```\n> x\n> ```\n\n---"), "\(edit.change.text.debugDescription)")
+        #expect(BlockEdits.plusBlock(in: intro, at: 19) == NSRange(location: 0, length: 25))
+    }
+
+    /// Two fences with no blank line between them stay two blocks (mutant J2).
+    @Test func adjacentFencesAreNotJoined() {
+        let note = "```\na\n```\n```\nb\n```"
+        #expect(BlockEdits.plusBlock(in: note, at: 14) == NSRange(location: 10, length: 9))
+        turn(.bodyText(""), "```\na\n```\n```\n‸b\n```", "```\na\n```\nb")
+    }
+
     /// The rules the run audit's mutants T1 to T4 showed untested.
     @Test func turnIntoEdgeRules() {
         // T1: a quote with a lazy continuation line is already a quote, so Quote takes it off.

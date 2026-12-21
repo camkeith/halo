@@ -51,6 +51,7 @@ extension HaloTextView {
         case .table?: return "Move out of the table to change this block."
         case .frontMatter?: return "Move out of the properties to change this block."
         case .html?: return "Halo keeps HTML as you wrote it, so it doesn't change this block."
+        case .quotedCode?: return "Move out of the code in the quote to change this block."
         case nil: return nil
         }
     }
