@@ -132,8 +132,8 @@ public struct Generator: Sendable {
 
     /// Runs the prompt and decodes. Cancellation ends with finish `.cancelled` and the tokens so far; runner
     /// errors are thrown. With a `stream`, phase changes and text go out as events, and the last text is flushed
-    /// before this returns, cancelled or not. With a `prefix`, the prompt starts after the part it shares with the
-    /// last one; only fixed prefill steps can.
+    /// before this returns, cancelled or not. With a `prefix`, the prompt starts after the part an earlier one
+    /// already prefilled.
     func run(
         runner: any StepRunner, prompt: [Int], parameters: GenerationParameters, stream: GenerationStream? = nil,
         prefix: PromptPrefix? = nil, privateDiagnostics: Bool = false, isolation: isolated (any Actor)? = #isolation
@@ -163,17 +163,18 @@ public struct Generator: Sendable {
         // Prefill every token but the last; the first decode step feeds the last and yields the first new token.
         var position = 0
         let body = prompt.dropLast()
-        let lastFullStep = parameters.stepTokens.map { body.count / $0 * $0 } ?? 0
-        if let (count, checkpoint) = prefix?.match(prompt) {
-            try runner.restore(checkpoint)
-            position = count
-            output.reusedTokens = count
-            output.progress.prefilledTokens = count
+        let (entry, commonEnd) = prefix?.start(prompt, step: parameters.stepTokens) ?? (nil, 0)
+        if let entry {
+            try runner.restore(entry.checkpoint)
+            position = entry.tokens.count
+            output.reusedTokens = position
+            output.progress.prefilledTokens = position
         }
         if !body.isEmpty { send?(.phase(.prefill)) }
         while position < body.count {
             guard await boundary(&output, phase: .prefill, send: send) else { return output }
-            let count = min(parameters.stepTokens ?? sizer.nextTokens(), body.count - position)
+            let end = position < commonEnd ? commonEnd : body.count
+            let count = min(parameters.stepTokens ?? sizer.nextTokens(), end - position)
             let chunk = body[position..<(position + count)]
             let readStart = now()
             if try runner.prepare(chunk) {
@@ -189,8 +190,11 @@ public struct Generator: Sendable {
             output.progress.prefillSteps += 1
             output.progress.prefilledTokens += count
             position += count
-            if position == lastFullStep, let prefix, let checkpoint = try runner.checkpoint() {
-                prefix.keep(prompt[..<position], checkpoint)
+            if let prefix, position == commonEnd || position == body.count,
+                let checkpoint = try runner.checkpoint()
+            {
+                if position == commonEnd { prefix.keepCommon(prompt[..<position], checkpoint) }
+                if position == body.count { prefix.keepLast(prompt[..<position], checkpoint) }
             }
             let current = thermalState()
             sizer.record(tokens: count, milliseconds: seconds * 1_000, thermalRose: current.rawValue > thermal.rawValue)

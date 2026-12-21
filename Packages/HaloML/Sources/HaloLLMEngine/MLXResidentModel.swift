@@ -196,7 +196,8 @@ final class MLXStepRunner: StepRunner {
         }
     }
 
-    /// The copy shares its arrays with the cache, which writes new ones from here on; evaluating it only makes views.
+    /// The copy shares its arrays with the cache until the cache writes to them, which copies them; evaluating it only
+    /// makes views.
     func checkpoint() throws -> (any RunnerCheckpoint)? {
         try withError {
             let copy = cache.map { $0.copy() }

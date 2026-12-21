@@ -33,8 +33,9 @@ import Testing
             ])
     }
 
-    /// Only a prompt that starts with all the kept tokens continues from them, and always at a full step.
-    @Test func aPromptContinuesFromTheLastFullStepOfTheOneItExtends() async throws {
+    /// The next step of a turn continues from the whole last prompt; the next question from what the two before it had
+    /// in common.
+    @Test func aPromptContinuesFromWhatAnEarlierOneAlreadyPrefilled() async throws {
         let prefix = PromptPrefix()
         let parameters = GenerationParameters(maxTokens: 1, stopTokens: [], role: .agent, stepTokens: 512)
         func run(_ prompt: [Int]) async throws -> GenerationOutput {
@@ -42,20 +43,55 @@ import Testing
                 runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt,
                 parameters: parameters, prefix: prefix)
         }
-        let first = try await run(prompt(1_200))
-        #expect(first.reusedTokens == 0)
-        let second = try await run(prompt(1_300))
-        #expect(second.reusedTokens == 1_024)
-        #expect(second.prefillSteps == [275])
-        #expect(second.promptTokens == 1_300)
-        let third = try await run(prompt(1_600))
-        #expect(third.prefillSteps == [512, 63])
-        // Kept at 1,536 now. The last prompt token is never reused, and a shorter prompt starts over.
-        #expect(try await run(prompt(1_537)).prefillSteps == [])
-        #expect(try await run(prompt(1_536)).prefillSteps == [512, 512, 511])
-        var changed = prompt(1_300)
-        changed[700] += 1
-        #expect(try await run(changed).prefillSteps == [512, 512, 275])
+        /// A question after 1,000 tokens of system prompt and tools.
+        func question(_ first: Int, _ count: Int) -> [Int] { prompt(1_000) + Array(repeating: first, count: count) }
+
+        #expect(try await run(question(1, 100)).prefillSteps == [512, 512, 75])
+        let step = try await run(question(1, 800))
+        #expect(step.reusedTokens == 1_099)
+        #expect(step.prefillSteps == [512, 188])
+        #expect(step.promptTokens == 1_800)
+        // The last prompt token is never reused, so the same prompt only decodes.
+        #expect(try await run(question(1, 800)).prefillSteps == [])
+
+        // Another question: its prefill stops once at the common part, the last multiple of 32 before token 1,000.
+        #expect(try await run(question(2, 100)).prefillSteps == [512, 480, 107])
+        #expect(prefix.common?.tokens.count == 992)
+        let next = try await run(question(3, 100))
+        #expect(next.reusedTokens == 992)
+        #expect(next.prefillSteps == [107])
+        // Nothing in common: prefilled whole, and the common part stays for the question after it.
+        #expect(try await run(Array(repeating: 9, count: 100)).prefillSteps == [99])
+        #expect(try await run(question(4, 100)).reusedTokens == 992)
+    }
+
+    /// The first question after the first turn has only that turn's first prompt to share with.
+    @Test func theFirstPromptKeepsItsLastFullStep() {
+        final class Cache: RunnerCheckpoint {}
+        let prefix = PromptPrefix()
+        #expect(prefix.start(prompt(1_200), step: 512).commonEnd == 1_024)
+        prefix.keepCommon(prompt(1_024)[...], Cache())
+        prefix.keepLast(prompt(1_500)[...], Cache())
+        let next = prefix.start(prompt(1_050) + [1, 2, 3], step: 512)
+        #expect(next.entry?.tokens.count == 1_024)
+        #expect(next.commonEnd == 0)
+        #expect(prefix.start([1, 2, 3], step: 512).commonEnd == 0)
+    }
+
+    /// A long chat: each prompt repeats one more turn of it, so the common part moves along.
+    @Test func theCommonPartGrowsWithAChat() {
+        final class Cache: RunnerCheckpoint {}
+        let prefix = PromptPrefix()
+        prefix.keepLast(prompt(500)[...], Cache())
+        #expect(prefix.start(prompt(200) + [1, 2, 3], step: 512).commonEnd == 192)
+        #expect(prefix.last == nil)
+        prefix.keepCommon(prompt(192)[...], Cache())
+        prefix.keepLast((prompt(230) + [1, 2, 3])[...], Cache())
+        let small = prefix.start(prompt(230) + [4, 5], step: 512)
+        #expect(small.entry?.tokens.count == 192)
+        #expect(small.commonEnd == 0)
+        prefix.keepLast((prompt(400) + [1, 2, 3])[...], Cache())
+        #expect(prefix.start(prompt(400) + [4, 5], step: 512).commonEnd == 384)
     }
 
     @Test func maxTokensEndsWithLength() async throws {
@@ -309,9 +345,9 @@ import Testing
                         parameters: parameters, prefix: prefix)
                 }
                 _ = try await run(40, prefix)
-                for count in [45, 48, 70] {
+                for (count, reused) in [(45, 39), (45, 44), (70, 44)] {
                     let resumed = try await run(count, prefix)
-                    #expect(resumed.reusedTokens == 32)
+                    #expect(resumed.reusedTokens == reused)
                     #expect(try await run(count, nil).tokens == resumed.tokens)
                 }
             }

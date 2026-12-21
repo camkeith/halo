@@ -421,12 +421,12 @@ public actor ModelManager {
         var peak =
             kv * Int64(context) + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv)
         var prefix: PromptPrefix?
-        if interactive, prompt.count > step {
-            // The kept copy is a convenience: when it would not fit too, it goes before the request waits for memory.
+        if request.role == .agent {
+            // The kept copies are a convenience: when they would not fit too, they go before the request waits for memory.
             let free = env.memory.freeBytes() - outstandingReservations(excluding: request.id)
-            let withCopy = peak + kv * Int64(prompt.count) + PromptPrefix.fixedBytes
-            if Admission.admits(freeBytes: free, peakBytes: withCopy, memoryBytes: env.memory.memoryBytes) {
-                peak = withCopy
+            let withCopies = peak + 2 * (kv * Int64(prompt.count) + PromptPrefix.fixedBytes)
+            if Admission.admits(freeBytes: free, peakBytes: withCopies, memoryBytes: env.memory.memoryBytes) {
+                peak = withCopies
                 prefix = target.prefix
             } else {
                 clearPrefixes()

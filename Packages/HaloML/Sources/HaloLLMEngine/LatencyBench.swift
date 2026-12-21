@@ -21,6 +21,8 @@
         static let prompts = [(tokens: 300, reply: 32), (tokens: 2_000, reply: 256), (tokens: 8_000, reply: 32)]
         /// The Ask turn: find the meeting, read it, post to Slack, answer.
         static let askTask = "C05"
+        /// Two more questions with the same system prompt and tools, asked after the turn.
+        static let nextTasks = ["S03", "D01"]
 
         /// The smallest Mac of the tier that recommends the model, in GB.
         static let tierMemory: [String: UInt64] = [
@@ -33,7 +35,8 @@
             var model: String
             /// Counts from 1.
             var `repeat`: Int
-            /// `load`, `ttft300`, `ttft2000`, `ttft8000`, `ask1` to `ask4` (one model step each) or `askTurn`.
+            /// `load`, `ttft300`, `ttft2000`, `ttft8000`, `ask1` to `ask4` (one model step each), `askTurn`,
+            /// or `next1` and `next2` (the first step of another question).
             var scenario: String
             var promptTokens: Int
             var generatedTokens: Int
@@ -137,13 +140,14 @@
                 ActivateRequest(spec: spec, slot: .main, initiator: .owner, loadNow: true))
             guard case .ready = activation else { throw GateRunError.notLoaded(spec.id, "\(activation)") }
 
-            /// One streamed request, as Ask sends it.
+            /// One streamed request, as Ask sends it. `load` is not an Ask request, so it leaves no prompt for `ttft300`,
+            /// which has the same text, to continue from.
             @Sendable func request(
                 _ scenario: String, _ index: Int, _ messages: [[String: any Sendable]], tools: [Value]?, maxTokens: Int
             ) async throws -> (Line, LLMResult, [Int]) {
                 let start = ContinuousClock.now
                 let result = try await manager.generate(
-                    LLMRequest(role: .agent, messages: [], maxTokens: maxTokens),
+                    LLMRequest(role: scenario == "load" ? .rewrite : .agent, messages: [], maxTokens: maxTokens),
                     render: { try $0.render(messages, tools: tools) }, events: { _ in })
                 let wall = ContinuousClock.now - start
                 guard let (output, end) = observer.take(), result.finish != .cancelled else {
@@ -188,6 +192,17 @@
                         peakBytes: steps.map(\.peakBytes).max() ?? 0,
                         longestStepMs: steps.map(\.longestStepMs).max() ?? 0, digest: digest(await log.tokens),
                         passed: outcome.passed))
+                let tools = try fixtures.toolbox.names(for: task).compactMap { fixtures.toolbox.rendered[$0] }
+                for (number, id) in nextTasks.enumerated() {
+                    guard let next = fixtures.askDevice.tasks.first(where: { $0.id == id }) else {
+                        throw GateFixtureError.unreadable("ask-device.json")
+                    }
+                    let messages: [[String: any Sendable]] = [
+                        ["role": "system", "content": AskProbe.systemPrompt], ["role": "user", "content": next.prompt],
+                    ]
+                    try emit(
+                        try await request("next\(number + 1)", index, messages, tools: tools, maxTokens: 32).0)
+                }
             }
             await manager.unload()
         }

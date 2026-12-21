@@ -276,8 +276,8 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(h.cacheClears.all.count == before + 1)
     }
 
-    /// An Ask step that extends the last prompt prefills only what is new. The kept copy goes at a memory warning, when
-    /// memory is short and with its model.
+    /// An Ask step that extends the last prompt prefills only what is new. The kept copies go at a memory warning, when
+    /// memory is short and with their model.
     @Test func anAskStepContinuesFromTheLastPrompt() async throws {
         let h = try await Harness()
         _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
@@ -290,25 +290,27 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
                 if case .prefill(_, let tokens) = $1 { $0 + tokens } else { $0 }
             }
         }
-        let first = try await prefilled(1_200)
-        let whole = first + 100
-        #expect(first > 1_200)
-        #expect(try await prefilled(1_300) == whole - 1_024)
-        #expect(try await prefilled(1_300, role: .notes) == whole)
+        let whole = try await prefilled(1_200)
+        #expect(whole > 1_200)
+        // The same text again, and once more after another role: nothing is left to prefill.
+        #expect(try await prefilled(1_200) == 0)
+        #expect(try await prefilled(1_200, role: .notes) == whole)
+        #expect(try await prefilled(1_200, role: .rewrite) == whole)
+        #expect(try await prefilled(1_200) == 0)
 
         await h.manager.handlePressure(.warning)
-        #expect(try await prefilled(1_300) == whole)
-        #expect(try await prefilled(1_300) == whole - 1_024)
+        #expect(try await prefilled(1_200) == whole)
+        #expect(try await prefilled(1_200) == 0)
 
-        // Room for the request and the margin, but not for a copy too.
+        // Room for the request and the margin, but not for the copies too.
         h.memory.free.withLock { $0 = (1 << 30) + 250_000_000 }
-        #expect(try await prefilled(1_300) == whole)
-        #expect(try await prefilled(1_300) == whole)
+        #expect(try await prefilled(1_200) == whole)
+        #expect(try await prefilled(1_200) == whole)
         h.memory.free.withLock { $0 = 1 << 40 }
-        #expect(try await prefilled(1_300) == whole)
+        #expect(try await prefilled(1_200) == whole)
 
         _ = await h.manager.activate(ActivateRequest(spec: spec9B, loadNow: true))
-        #expect(try await prefilled(1_300) == whole)
+        #expect(try await prefilled(1_200) == whole)
     }
 
     /// Review finding: a check that unloaded the idle main model gives way to an interactive request, which loads
@@ -605,19 +607,23 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         _ = try await writing.value
     }
 
+    /// Rewrites, whose reservations are all the same size: an Ask request reserves less when its copies do not fit.
     @Test func reservationsNeverOvercommit() async throws {
+        let rewrite: @Sendable () -> LLMRequest = {
+            LLMRequest(role: .rewrite, messages: userMessage("hi"), maxTokens: 150)
+        }
         let h = try await Self.streaming()
         h.log.stepSeconds.withLock { $0 = 0.001 }
         let manager = h.manager
-        let first = Task { try await manager.generate(Self.ask(maxTokens: 150)) }
+        let first = Task { try await manager.generate(rewrite()) }
         await eventually { await manager.reservedBytes > 0 }
         let peak = await manager.reservedBytes
         // Room for one reservation and a half beside the 1 GiB margin.
         let free = (1 << 30) + peak + peak / 2
         h.memory.free.withLock { $0 = free }
         let others = [
-            Task { try await manager.generate(Self.ask(maxTokens: 150)) },
-            Task { try await manager.generate(Self.ask(maxTokens: 150)) },
+            Task { try await manager.generate(rewrite()) },
+            Task { try await manager.generate(rewrite()) },
         ]
         let highest = Mutex(Int64(0))
         let watch = Task {
