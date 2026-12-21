@@ -96,6 +96,12 @@ enum FloatingBarStateMap {
     private let pointer: () -> CGPoint
     /// The recorded pause chord ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
     private let pauseShortcut: @MainActor () -> String?
+    /// Seconds on a monotonic clock, for the hold after Pause and Resume swap.
+    private let now: @MainActor () -> TimeInterval
+    /// Whether the meeting the bar last drew was paused, and when that last changed: a click in the 300 ms after
+    /// Pause turned into Resume (or back) was aimed at the old button (add-notch-meetings D8).
+    private var drawnMeetingPaused: Bool?
+    private var meetingPauseSwappedAt: TimeInterval?
     /// The notices' owner: it hands the bar the notice posted for it and runs its action (D16).
     private let notices: NoticeCenter
     /// The presentation `NoticeCenter` shows on the bar, nil when none.
@@ -125,8 +131,10 @@ enum FloatingBarStateMap {
         dictation: DictationController, notices: NoticeCenter,
         displays: @escaping () -> [FloatingBarPanel.Display] = { FloatingBarPanel.Display.live() },
         pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation },
-        pauseShortcut: @escaping @MainActor () -> String? = { nil }
+        pauseShortcut: @escaping @MainActor () -> String? = { nil },
+        now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.now = now
         self.dictation = dictation
         self.notices = notices
         self.displays = displays
@@ -220,9 +228,11 @@ enum FloatingBarStateMap {
                 hourTask?.cancel()
                 hourTask = nil
                 model = FloatingBarReducer.meeting(model, meeting, reduceMotion: reduceMotion)
+                noteMeetingPauseSwap()
                 present(model)
                 return
             case .notice(let notice):
+                drawnMeetingPaused = nil
                 cancelWritingChecks()
                 model = FloatingBarReducer.step(
                     model,
@@ -232,12 +242,14 @@ enum FloatingBarStateMap {
                 present(model)
                 return
             case .hidden:
+                drawnMeetingPaused = nil
                 hideImmediately()
                 return
             case .dictation:
                 break
             }
         }
+        drawnMeetingPaused = nil
         if presentation == .screenUnavailable || presentation == .presenting || presentation == .yieldsToIsland {
             hideImmediately()
             return
@@ -421,9 +433,25 @@ enum FloatingBarStateMap {
     /// The level, Pause and the body follow a meeting or a dictation, whichever the bar shows.
     private var level: Double { showsMeeting ? meetings.level : dictation.level }
 
-    private func pauseTapped() {
+    /// Records when the meeting's Pause turned into Resume, or back, on the bar.
+    private func noteMeetingPauseSwap() {
+        guard case .meeting(let state) = model.kind else { return }
+        let paused = if case .paused = state { true } else { false }
+        if let drawn = drawnMeetingPaused, drawn != paused { meetingPauseSwappedAt = now() }
+        drawnMeetingPaused = paused
+    }
+
+    /// The bar's Pause button. For a meeting it is one-way and holds a stale click, as the notch dial does
+    /// (add-notch-meetings D8): the second click of a double-click, and any click in the 300 ms after the button
+    /// changed between Pause and Resume, do nothing, so a double-click on Pause never resumes.
+    func pauseTapped() {
         guard case .meeting(let state) = model.kind else { return dictation.togglePause() }
-        // The button the bar showed decides, so a second click on Pause does not resume (add-notch-meetings D8).
+        if let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
+            event.clickCount > 1
+        {
+            return
+        }
+        if let swappedAt = meetingPauseSwappedAt, now() < swappedAt + BodyClickGate.swapDelay { return }
         if case .paused = state { meetings.resume() } else { meetings.pause() }
     }
 }

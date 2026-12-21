@@ -1571,10 +1571,10 @@ struct MenuTrackingObserver {
                 dial.slots.contains(where: { $0?.action == action })
             else { return }
             if let swappedAt = clickGate.swappedAt, now < swappedAt + BodyClickGate.swapDelay { return }
-            _ = deps.perform(action)
+            let accepted = deps.perform(action)
             // Stop closes the dial, as Start dictation does: the rest dial would put Paste under the pointer while
-            // the meeting saves.
-            if action == .stopMeeting { hover.dismiss(at: now) }
+            // the meeting saves. A Stop with no live meeting to stop (just after a sleep stop) leaves it open.
+            if action == .stopMeeting, accepted { hover.dismiss(at: now) }
         case .showMore, .chooseMicrophone:
             // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
             trackingNotchMenu = true

@@ -114,8 +114,8 @@ enum FloatingBarMeetingChoice: Equatable {
         Task { await coordinator.perform(action) }
     }
 
-    /// The bar's Pause and Resume, one way each (add-notch-meetings D8): the control the bar showed decides, so a
-    /// double-click on Pause never resumes.
+    /// The bar's Pause and Resume, one way each (add-notch-meetings D8): each is a no-op in the wrong state. The
+    /// controller holds a double-click and a click just after the button changed (`FloatingBarController.pauseTapped`).
     func pause() {
         guard let coordinator else { return }
         Task { await coordinator.pause() }

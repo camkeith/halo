@@ -183,7 +183,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// undoes the first. `recordOfferedCall` records only while that process (or, without one, that app) is
         /// still the call offered.
         var startMeeting: () -> Void = {}
-        var stopMeeting: () -> Void = {}
+        /// False when no meeting is live to stop (the moment after a sleep stop, while the dial still shows Stop), so
+        /// the dial stays open rather than close without acting.
+        var stopMeeting: () -> Bool = { false }
         var pauseMeeting: () -> Void = {}
         var resumeMeeting: () -> Void = {}
         var recordOfferedCall: (_ pid: Int32?, _ appName: String) -> Void = { _, _ in }
@@ -379,6 +381,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         private var noticeFallback: StatusItemPlacement.Fallback?
         private var onboardingComplete = true
         private var content = Content()
+        /// The meeting items as the menu drew them when it opened: while the menu is open an update changes the
+        /// header's timer, never what a meeting item says or does, so an auto-stop cannot turn the Stop under the
+        /// pointer into Record (add-notch-meetings D8). Caught up when the menu closes.
+        private var meetingItems = Content()
+        /// The menu is open (`menuWillOpen` to `menuDidClose`).
+        var isOpen = false
         /// The two separators around the notch's tools, hidden with them.
         private let toolsSeparator = NSMenuItem.separator()
         private let haloSeparator = NSMenuItem.separator()
@@ -443,6 +451,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         func update(layout: Layout, onboardingComplete: Bool, content: Content, shortcuts: ShortcutLookup) {
             self.onboardingComplete = onboardingComplete
             self.content = content
+            if !isOpen { meetingItems = content }
             leadItem.title = layout.lead ?? ""
             leadItem.isHidden = layout.lead == nil
             recoveredItem.isHidden = content.recoveredID == nil
@@ -480,26 +489,27 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             }
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
-            updateMeeting(content, available: dictation, shortcuts: shortcuts)
+            updateMeeting(content, items: meetingItems, available: dictation, shortcuts: shortcuts)
             refreshTools()
         }
 
-        /// The meeting header in Martian Mono, the record item with its chord, Pause or Resume, Open and the offer.
-        private func updateMeeting(_ content: Content, available: Bool, shortcuts: ShortcutLookup) {
+        /// The meeting header in Martian Mono from `content`; the record item with its chord, Pause or Resume, Open and
+        /// the offer from `items`, as the open menu drew them.
+        private func updateMeeting(_ content: Content, items: Content, available: Bool, shortcuts: ShortcutLookup) {
             meetingHeaderItem.isHidden = content.meetingHeader == nil
             if let header = content.meetingHeader {
                 meetingHeaderItem.title = header
                 meetingHeaderItem.attributedTitle = Self.headerTitle(header)
             }
-            recordItem.isHidden = !available || !content.meetingsAvailable
-            recordItem.title = content.recordTitle
-            recordItem.setAccessibilityLabel(content.meetingOpen ? "Stop recording meeting" : "Record a meeting")
+            recordItem.isHidden = !available || !items.meetingsAvailable
+            recordItem.title = items.recordTitle
+            recordItem.setAccessibilityLabel(items.meetingOpen ? "Stop recording meeting" : "Record a meeting")
             DictationShortcuts.apply(shortcuts.menuKey(.recordMeeting), to: recordItem)
-            meetingPauseItem.title = content.meetingPauseTitle ?? ""
-            meetingPauseItem.isHidden = !available || content.meetingPauseTitle == nil
-            openMeetingItem.isHidden = !available || !content.meetingOpen
-            offerItem.title = content.offerTitle ?? ""
-            offerItem.isHidden = !available || content.offerTitle == nil
+            meetingPauseItem.title = items.meetingPauseTitle ?? ""
+            meetingPauseItem.isHidden = !available || items.meetingPauseTitle == nil
+            openMeetingItem.isHidden = !available || !items.meetingOpen
+            offerItem.title = items.offerTitle ?? ""
+            offerItem.isHidden = !available || items.offerTitle == nil
         }
 
         /// "Recording" in the menu font and the timer in Martian Mono, both in the disabled color.
@@ -643,19 +653,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // starts one, Pause Meeting never resumes, Open Meeting needs an open meeting, and Record Zoom call records
         // only that call.
         @objc private func recordMeeting() {
-            content.meetingOpen ? actions?.stopMeeting() : actions?.startMeeting()
+            if meetingItems.meetingOpen {
+                _ = actions?.stopMeeting()
+            } else {
+                actions?.startMeeting()
+            }
         }
         @objc private func pauseOrResumeMeeting() {
-            guard content.meetingOpen else { return }
-            content.meetingPaused ? actions?.resumeMeeting() : actions?.pauseMeeting()
+            guard meetingItems.meetingOpen else { return }
+            meetingItems.meetingPaused ? actions?.resumeMeeting() : actions?.pauseMeeting()
         }
         @objc private func openMeeting() {
-            guard content.meetingOpen else { return }
+            guard meetingItems.meetingOpen else { return }
             actions?.openMeeting()
         }
         @objc private func recordOffer() {
-            guard let appName = content.offerAppName else { return }
-            actions?.recordOfferedCall(content.offerPID, appName)
+            guard let appName = meetingItems.offerAppName else { return }
+            actions?.recordOfferedCall(meetingItems.offerPID, appName)
         }
         @objc private func toggleAIEdit(_ item: NSMenuItem) {
             guard actions != nil, let command = item.representedObject as? NotchTools.AIEditCommand else { return }
@@ -745,6 +759,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         self.menu.refreshTools(withSubmenus: true)
         self.menu.refreshQuickAskChord()
         self.menu.refreshAskRows()
+    }
+
+    /// The meeting items keep what they showed while the menu is open (add-notch-meetings D8).
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === self.menu.menu else { return }
+        self.menu.isOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === self.menu.menu else { return }
+        // AppKit sends the chosen item's action after this; it must act on what the item showed, so the items catch
+        // up only on the next turn.
+        Task { @MainActor [weak self] in
+            self?.menu.isOpen = false
+            self?.render()
+        }
     }
 
     /// The status item's window, for `StatusItemPlacement` (D7).

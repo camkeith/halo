@@ -77,7 +77,7 @@ import HaloUI
         // The meeting's controls each do one thing (add-notch-meetings D8, D9): Stop never starts a meeting, Pause
         // never resumes, and Record Zoom call records only that call. Only Open Meeting brings Halo forward.
         case .startMeeting: actions.startMeeting()
-        case .stopMeeting: actions.stopMeeting()
+        case .stopMeeting: return actions.stopMeeting()
         case .recordOffer(let pid, let appName): actions.recordOfferedCall(pid, appName)
         case .pauseMeeting: actions.pauseMeeting()
         case .resumeMeeting: actions.resumeMeeting()

@@ -2298,17 +2298,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             canTeach: { TeachHaloWiring.canTeach(FrontmostApp.current()) },
             openMeeting: { [weak self] in self?.openCurrentMeeting() },
             startMeeting: { [weak self] in self?.meetingCommand { await $0.start(source: .manual) } },
-            stopMeeting: { [weak self] in self?.meetingCommand { await $0.stop(reason: .owner) } },
+            stopMeeting: { [weak self] in
+                // Just after a sleep stop the dial can still show Stop with no live meeting: nothing to stop.
+                guard let self, let meetings, meetings.currentMeetingID != nil else { return false }
+                meetingCommand { await $0.stop(reason: .owner) }
+                return true
+            },
             pauseMeeting: { [weak self] in self?.meetingCommand { await $0.pause() } },
             resumeMeeting: { [weak self] in self?.meetingCommand { await $0.resume() } },
             recordOfferedCall: { [weak self] pid, appName in
-                self?.meetingCommand { meetings in
-                    // The call the dial or the menu showed, or nothing: a click for Zoom never records the Teams
-                    // call that replaced it.
-                    guard let offer = meetings.offer, offer.name == appName, pid.map({ $0 == offer.pid }) ?? true
-                    else { return }
-                    await meetings.perform(.record)
-                }
+                self?.meetingCommand { await $0.recordOffer(pid: pid, appName: appName) }
             })
         statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }

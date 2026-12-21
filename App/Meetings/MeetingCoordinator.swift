@@ -458,6 +458,14 @@ enum MeetingStartSource: Sendable, Equatable {
         }
     }
 
+    /// "Record Zoom call" on the dial or in the status menu (add-notch-meetings D9): records only while that app, and
+    /// that process when one is named, is still the call offered, so a click for Zoom never records the Teams call
+    /// that replaced it. The check and `perform(.record)`'s read of `offer` run with no suspension between them.
+    func recordOffer(pid: pid_t?, appName: String) async {
+        guard let offer, offer.name == appName, pid.map({ $0 == offer.pid }) ?? true else { return }
+        await perform(.record)
+    }
+
     /// Launch recovery's toast (D6): "Recovered 1 meeting." with Open, which opens `newestID`.
     func showRecovered(count: Int, newestID: String) {
         recoveredMeetingID = newestID
