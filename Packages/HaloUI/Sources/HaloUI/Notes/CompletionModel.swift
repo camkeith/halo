@@ -9,11 +9,14 @@ public struct NoteCandidate: Sendable, Equatable {
     /// The folder path shown under the title, if the note is in a folder.
     public var folderPath: String?
     public var aliases: [String]
+    /// The note's own `halo:` link, for a title a wikilink cannot hold (add-notes-live-editing D5).
+    public var url: String?
 
-    public init(title: String, folderPath: String? = nil, aliases: [String] = []) {
+    public init(title: String, folderPath: String? = nil, aliases: [String] = [], url: String? = nil) {
         self.title = title
         self.folderPath = folderPath
         self.aliases = aliases
+        self.url = url
     }
 }
 
@@ -58,6 +61,19 @@ public struct CompletionSource {
     /// The daily note title for any day, for Date… (add-notes-live-editing D2); the App passes its format.
     public var dailyNoteTitle: @MainActor (Date) -> String = { date in
         MomentFormat.format("YYYY-MM-DD", date: date, calendar: .current, locale: Locale(identifier: "en_US_POSIX"))
+    }
+    /// The day a daily note title names, or nil for any other title, so the link editor offers the date picker for
+    /// a daily note link (add-notes-live-editing D5); the App passes its format.
+    public var dailyNoteDate: @MainActor (String) -> Date? = { title in
+        // The default format, YYYY-MM-DD.
+        let parts = title.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+            let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+        else { return nil }
+        let calendar = Calendar.current
+        let components = DateComponents(year: year, month: month, day: day)
+        guard components.isValidDate(in: calendar) else { return nil }
+        return calendar.date(from: components)
     }
 
     public init(

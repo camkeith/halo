@@ -148,6 +148,8 @@ import Testing
         #expect(!view.completionPanel.isVisible)
     }
 
+    /// ⌘K with a selection opens the link editor with the selection as its Text; Done links it around the words,
+    /// which keep their provenance (add-notes-live-editing D5).
     @Test func commandKWithASelection() throws {
         let harness = editor("see selection", calls: Calls())
         let view = harness.textView
@@ -156,11 +158,12 @@ import Testing
         let item = NSMenuItem(title: "Link\u{2026}", action: #selector(HaloTextView.formatLink(_:)), keyEquivalent: "k")
         #expect(view.validateUserInterfaceItem(item))
         view.formatLink(nil)
-        #expect(view.string == "see [[|selection]]")
-        #expect(view.selectedRange() == NSRange(location: 6, length: 0))
-        #expect(view.completion?.context?.trigger == .link(query: ""))
-        type("Tar", into: view)
-        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        let controller = try #require(view.componentChoosers.linkController)
+        #expect(controller.model.text == "selection")
+        controller.model.target = "Tar"
+        #expect(controller.model.matches.map(\.title) == ["Target"])
+        controller.model.choose(try #require(controller.model.matches.first))
+        controller.done()
         #expect(view.string == "see [[Target|selection]]")
         #expect(view.selectedRange() == NSRange(location: 24, length: 0))
         // The display text keeps its provenance.

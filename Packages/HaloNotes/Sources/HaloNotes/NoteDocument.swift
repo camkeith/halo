@@ -104,7 +104,9 @@ public struct Link: Sendable, Equatable {
     /// The URL scheme of the target (`https`, `mailto`, `halo`), lowercased, if any.
     public var scheme: String? { Link.scheme(of: target) }
 
-    static func scheme(of target: String) -> String? {
+    /// The URL scheme `target` starts with, lowercased, or nil when it names a note (the link editor reads a typed
+    /// target this way, add-notes-live-editing D5).
+    public static func scheme(of target: String) -> String? {
         guard let colon = target.firstIndex(of: ":") else { return nil }
         let candidate = target[..<colon]
         guard let first = candidate.first, first.isASCII, first.isLetter, candidate.count >= 2,

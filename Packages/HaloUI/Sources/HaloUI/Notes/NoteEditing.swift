@@ -128,19 +128,12 @@ extension HaloTextView {
     @objc public func formatHeading3(_ sender: Any?) { setHeading(3) }
     @objc public func formatChecklist(_ sender: Any?) { toggleChecklist() }
 
-    /// Link… (⌘K) with a selection: `[[|selection]]` with the caret after `[[` and the link
-    /// popover open, so the chosen note becomes `[[Target|selection]]`. With no selection the
+    /// Link… (⌘K) with a selection: the link editor with the selection as its Text (add-notes-live-editing D5); Done
+    /// writes the link around it as one Undo, so the selected words keep their provenance. With no selection the
     /// text view does not answer, so ⌘K reaches the library palette.
     @objc public func formatLink(_ sender: Any?) {
-        let selection = selectedRange()
-        guard selection.length > 0 else { return }
-        let edits = [
-            (NSRange(location: NSMaxRange(selection), length: 0), "]]"),
-            (NSRange(location: selection.location, length: 0), "[[|"),
-        ]
-        guard replace(edits, selecting: NSRange(location: selection.location + 2, length: 0), actionName: "Link")
-        else { return }
-        updateCompletion(openNew: true)
+        guard selectedRange().length > 0 else { return }
+        insertComponent(.link)
     }
 
     static let formatActions: Set<Selector> = [

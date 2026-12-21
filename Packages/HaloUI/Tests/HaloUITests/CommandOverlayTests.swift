@@ -321,8 +321,8 @@ import Testing
         #expect(window.overlay == nil)
     }
 
-    /// ⌘K with a selection in a note opens the link popover over the selection; with none, the text view lets ⌘K
-    /// reach the menu's Command Palette.
+    /// ⌘K with a selection in a note opens the link editor over the selection (add-notes-live-editing D5); with
+    /// none, the text view lets ⌘K reach the menu's Command Palette.
     @MainActor @Test func commandKWithASelectionHandsOffToTheLinkPopover() throws {
         let harness = EditorHarness(text: "See the plan")
         let view = harness.textView
@@ -337,10 +337,9 @@ import Testing
         #expect(view.string == "See the plan")
         view.setSelectedRange(NSRange(location: 8, length: 4))
         #expect(view.performKeyEquivalent(with: event))
-        #expect(view.string == "See the [[|plan]]")
-        #expect(view.selectedRange() == NSRange(location: 10, length: 0))
-        #expect(view.completion?.isActive == true)
-        view.completion?.close()
+        #expect(view.string == "See the plan")
+        #expect(view.componentChoosers.linkController?.model.text == "plan")
+        view.componentChoosers.cancel()
         harness.window.close()
     }
 

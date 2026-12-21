@@ -484,7 +484,8 @@ public final class HaloTextView: NSTextView {
         case #selector(makeTextLarger(_:)): return readingStyle?.canGrow ?? false
         case #selector(makeTextSmaller(_:)): return readingStyle?.canShrink ?? false
         case #selector(makeTextStandardSize(_:)): return !(readingStyle?.isDefault ?? true)
-        case #selector(formatLink(_:)): return isEditable && selectedRange().length > 0
+        case #selector(formatLink(_:)): return isEditable && selectedRange().length > 0 && canInsert(.link)
+        case #selector(editLink(_:)): return isEditable && readingRenderer == nil && editableLink() != nil
         case let action? where Self.formatActions.contains(action): return isEditable
         default: return super.validateUserInterfaceItem(item)
         }
@@ -535,8 +536,9 @@ public final class HaloTextView: NSTextView {
         return index > start && screen.x < caret.minX ? index - 1 : index
     }
 
-    /// ⌘⏎ with the caret inside a link follows it. ⌘K with a selection in an editable note is Link…, ahead of the
-    /// menu's Command Palette, which keeps ⌘K everywhere else (design D11, D18).
+    /// ⌘⏎ with the caret inside a link follows it. ⌘K with a selection in an editable note is Link…, and with the
+    /// caret in a link Edit Link…, ahead of the menu's Command Palette, which keeps ⌘K everywhere else (design D11,
+    /// D18; add-notes-live-editing D5).
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let commandOnly = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
         if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76, commandOnly,
@@ -547,10 +549,17 @@ public final class HaloTextView: NSTextView {
             return true
         }
         if event.type == .keyDown, commandOnly, event.charactersIgnoringModifiers?.lowercased() == "k",
-            window?.firstResponder === self, readingRenderer == nil, isEditable, selectedRange().length > 0
+            window?.firstResponder === self, readingRenderer == nil, isEditable
         {
-            formatLink(nil)
-            return true
+            // ⌘K edits the link at the caret, or links the selection; anywhere else it stays the palette (D5).
+            if selectedRange().length > 0 {
+                formatLink(nil)
+                return true
+            }
+            if editableLink() != nil {
+                editLink(nil)
+                return true
+            }
         }
         // Calendar owns ⌘I, ⌘+ and ⌘− in the menu while it ships. When those items are disabled (a note is
         // focused, or Day and Week are not showing), the editor still answers them (add-notes-editor D5, D11).

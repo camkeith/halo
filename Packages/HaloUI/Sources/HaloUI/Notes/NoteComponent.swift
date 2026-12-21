@@ -402,8 +402,8 @@ extension HaloTextView {
             range = caret
         }
         if BlockEdits.region(in: text, selection: range) == .table { inline = BlockEdits.escapingPipes(inline) }
-        let caret = NSRange(location: range.location + (inline as NSString).length, length: 0)
-        return replace([(range, inline)], selecting: caret, actionName: actionName)
+        // A link around selected words inserts only its brackets, so the words keep their provenance.
+        return rewrite(range, as: inline, actionName: actionName)
     }
 
     /// A bare caret on the last line of `block`, for the caret rule from the "+" (design D2).
@@ -415,3 +415,6 @@ extension HaloTextView {
         completion?.now() ?? Date()
     }
 }
+
+/// HaloNotes' `Link`, named where SwiftUI's `Link` is also in scope.
+public typealias NoteLink = Link

@@ -332,15 +332,17 @@ enum ChooserKey {
 /// one (`HaloTextView.reload` calls `cancel()`).
 @MainActor final class ComponentChoosers: NSObject, NSPopoverDelegate {
     private(set) var controller: ComponentChooserController?
+    private(set) var linkController: LinkEditorController?
     private var popover: NSPopover?
     private var dateAnchor: NSView?
     private var dateAnswer: (@MainActor (Date?) -> Void)?
     private weak var textView: HaloTextView?
 
-    var isOpen: Bool { controller != nil || dateAnswer != nil }
+    var isOpen: Bool { controller != nil || linkController != nil || dateAnswer != nil }
 
+    /// Opens `chooser` at `anchor`; `text` is the selected text Link… and Note Link… start from.
     func present(
-        _ chooser: NoteComponent.Chooser, in textView: HaloTextView, anchor: NSRange,
+        _ chooser: NoteComponent.Chooser, in textView: HaloTextView, anchor: NSRange, text: String = "",
         done: @escaping @MainActor (ComponentChoice?) -> Void
     ) {
         cancel()
@@ -354,14 +356,7 @@ enum ChooserKey {
                 done(choice)
             }
             self.controller = controller
-            let popover = NSPopover()
-            popover.behavior = .transient
-            popover.animates = false
-            popover.contentViewController = controller
-            popover.delegate = self
-            self.popover = popover
-            popover.show(relativeTo: rect, of: textView, preferredEdge: .maxY)
-            controller.view.window?.makeFirstResponder(controller.keyView)
+            show(controller, keyView: controller.keyView, at: rect, in: textView)
         case .date:
             presentDate(in: textView, at: rect) { [weak textView] date in
                 guard let textView, let date else {
@@ -371,14 +366,49 @@ enum ChooserKey {
                 let title = textView.completionSource?.dailyNoteTitle(date) ?? CompletionSource().dailyNoteTitle(date)
                 done(.text("[[\(title)]]"))
             }
-        case .link, .noteLink, .file:
+        case .link, .noteLink:
+            let model = LinkEditorModel(
+                text: text, notesOnly: chooser == .noteLink, source: textView.completionSource ?? CompletionSource())
+            presentLinkEditor(model, in: textView, anchor: anchor) { result in
+                if case .write(let markdown)? = result { done(.text(markdown)) } else { done(nil) }
+            }
+        case .file:
             done(nil)
         }
+    }
+
+    /// Opens the link editor at `anchor`; `done` answers once, nil when it closed without a change.
+    func presentLinkEditor(
+        _ model: LinkEditorModel, in textView: HaloTextView, anchor: NSRange,
+        done: @escaping @MainActor (LinkEditorResult?) -> Void
+    ) {
+        cancel()
+        self.textView = textView
+        let controller = LinkEditorController(model: model) { [weak self, weak textView] result in
+            self?.close()
+            if let textView { textView.window?.makeFirstResponder(textView) }
+            done(result)
+        }
+        controller.follow = { [weak textView] link in textView?.followLink?(link) }
+        linkController = controller
+        show(controller, keyView: controller.keyView, at: Self.rect(for: anchor, in: textView), in: textView)
+    }
+
+    private func show(_ controller: NSViewController, keyView: NSView, at rect: NSRect, in textView: HaloTextView) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.contentViewController = controller
+        popover.delegate = self
+        self.popover = popover
+        popover.show(relativeTo: rect, of: textView, preferredEdge: .maxY)
+        if controller is ComponentChooserController { controller.view.window?.makeFirstResponder(keyView) }
     }
 
     /// Closes the open chooser without a choice.
     func cancel() {
         controller?.finish(nil)
+        linkController?.finish(nil)
         answerDate(nil)
     }
 
@@ -386,12 +416,14 @@ enum ChooserKey {
         let popover = self.popover
         self.popover = nil
         controller = nil
+        linkController = nil
         popover?.delegate = nil
         popover?.close()
     }
 
     func popoverDidClose(_ notification: Notification) {
         controller?.finish(nil)
+        linkController?.finish(nil)
     }
 
     // MARK: Date…
@@ -464,6 +496,8 @@ extension HaloTextView {
     func presentDefaultChooser(
         _ chooser: NoteComponent.Chooser, anchor: NSRange, done: @escaping @MainActor (ComponentChoice?) -> Void
     ) {
-        componentChoosers.present(chooser, in: self, anchor: anchor, done: done)
+        let selection = selectedRange()
+        let text = anchor == selection && selection.length > 0 ? (string as NSString).substring(with: selection) : ""
+        componentChoosers.present(chooser, in: self, anchor: anchor, text: text, done: done)
     }
 }
