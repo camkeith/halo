@@ -34,13 +34,17 @@ extension HaloTextView {
     /// Whether Format's block items and Turn Into act here: an editable note in Source, outside front matter,
     /// tables and raw HTML (design D3).
     var canTurnInto: Bool {
-        guard isEditable, readingRenderer == nil else { return false }
+        guard isEditable, readingRenderer == nil, !hasMarkedText() else { return false }
         return BlockEdits.turnIntoRefusal(in: string, selection: selectedRange()) == nil
     }
 
     /// Turns the selected blocks into `component`'s kind. Callout asks its type (on a callout, a new type) and Code
     /// Block its language first, except on a fenced code block, which Code Block makes body text again.
     func turnInto(_ component: NoteComponent) {
+        if hasMarkedText() {
+            beep()
+            return
+        }
         guard canTurnInto else { return }
         let inFence = component == .codeBlock && BlockEdits.touchesFencedCode(in: string, selection: selectedRange())
         guard let chooser = component.chooser, !inFence else {

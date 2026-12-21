@@ -8,7 +8,8 @@ extension HaloTextView {
     // MARK: Edits
 
     /// Replaces each range with its string as one undoable edit, then selects `selection`
-    /// (in the new text). Ranges must not overlap. The new text is first-party.
+    /// (in the new text). Ranges must not overlap. The new text is first-party. Refuses while an input method
+    /// is composing, so its marked range never lands on other characters (add-notes-live-editing D4).
     @discardableResult
     public func replace(
         _ edits: [(range: NSRange, text: String)], selecting selection: NSRange, actionName: String?
@@ -23,13 +24,17 @@ extension HaloTextView {
         _ edits: [(range: NSRange, text: String, runs: [EditorTaintRun])], selecting selection: NSRange,
         actionName: String?
     ) -> Bool {
-        guard isEditable, !edits.isEmpty, let storage = textStorage else { return false }
+        guard isEditable, !edits.isEmpty, !hasMarkedText(), let storage = textStorage else { return false }
         let sorted = edits.sorted { $0.range.location < $1.range.location }
         guard
             shouldChangeText(
                 inRanges: sorted.map { NSValue(range: $0.range) }, replacementStrings: sorted.map(\.text))
         else { return false }
         breakUndoCoalescing()
+        // The storage reports one edited range for the whole group; a followed place reads each replacement, in
+        // the order applied, so a range that never touched it cannot remove it (`EmbedPlacement`).
+        editSteps = sorted.reversed().map { ($0.range, ($0.text as NSString).length - $0.range.length) }
+        defer { editSteps = nil }
         storage.beginEditing()
         for edit in sorted.reversed() {
             let text = NSMutableAttributedString(string: edit.text, attributes: typingAttributes)

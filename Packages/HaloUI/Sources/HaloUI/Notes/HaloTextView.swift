@@ -109,6 +109,10 @@ public final class HaloTextView: NSTextView {
     private var pendingDictation: [String] = []
     private var pendingKeys: [NSEvent] = []
     private var busyWaiters: [CheckedContinuation<Void, Never>] = []
+    private var composingWaiters: [CheckedContinuation<Void, Never>] = []
+    /// While `replace` applies several replacements as one storage edit: each one's range in the text at its turn and
+    /// its change in length, in the order applied.
+    var editSteps: [(range: NSRange, delta: Int)]?
     /// The latest paste waits for earlier pastes, so closing can drain them in order.
     public var pendingAttachmentPaste: Task<Void, Never>?
     private var editableBeforeBusy = true
@@ -228,7 +232,8 @@ public final class HaloTextView: NSTextView {
     public func insert(_ text: String, runs: [EditorTaintRun], actionName: String? = nil) -> Bool {
         willInteract?()
         let range = rangeForUserTextChange
-        guard isEditable, let storage = textStorage, range.location != NSNotFound,
+        // While an input method composes, the range for a change is its marked text: nothing is inserted then.
+        guard isEditable, !hasMarkedText(), let storage = textStorage, range.location != NSNotFound,
             range.location <= storage.length, range.length <= storage.length - range.location,
             shouldChangeText(in: range, replacementString: text)
         else { return false }
@@ -285,6 +290,36 @@ public final class HaloTextView: NSTextView {
 
     public func waitUntilNotBusy() async {
         while isBusy { await withCheckedContinuation { busyWaiters.append($0) } }
+    }
+
+    /// Waits until the view is neither busy nor composing with an input method, so a late write (a stored file's
+    /// embed, a chosen template) lands on committed text (add-notes-live-editing D4).
+    public func waitUntilWritable() async {
+        while isBusy || hasMarkedText() {
+            if isBusy {
+                await waitUntilNotBusy()
+            } else {
+                await withCheckedContinuation { composingWaiters.append($0) }
+            }
+        }
+    }
+
+    /// Resumes `waitUntilWritable` callers once the input method committed or cancelled its text.
+    private func resumeComposingWaiters() {
+        guard !hasMarkedText(), !composingWaiters.isEmpty else { return }
+        let resumes = composingWaiters
+        composingWaiters.removeAll()
+        for resume in resumes { resume.resume() }
+    }
+
+    public override func unmarkText() {
+        super.unmarkText()
+        resumeComposingWaiters()
+    }
+
+    public override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        resumeComposingWaiters()
     }
 
     /// Keys typed while busy, not applied yet.
@@ -660,6 +695,7 @@ public final class HaloTextView: NSTextView {
         hideBlockPlusForTyping()
         super.insertText(string, replacementRange: replacementRange)
         updateCompletion(openNew: true)
+        resumeComposingWaiters()
     }
 
     public override func deleteBackward(_ sender: Any?) {

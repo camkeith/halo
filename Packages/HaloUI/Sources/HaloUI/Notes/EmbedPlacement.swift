@@ -4,7 +4,8 @@ import HaloNotes
 /// Where a file chosen from Image or PDF… goes (add-notes-live-editing D2 "Image or PDF… from a menu"). The file is
 /// stored after an `await`, so the place is followed through every edit from the moment the file panel opens, a
 /// Halo write through `reload(_:runs:)` and a dictation included, and the embed is written where the place is then.
-/// Only an edit whose changed range runs past the point removes it.
+/// Only an edit whose changed range runs past the point removes it: an edit of several ranges (Return renumbering a
+/// list) is followed range by range. A paste's place is followed the same way (`followedPoint(at:)`).
 @MainActor public final class EmbedPlacement {
     public let placement: ComponentPlacement
     /// The offset the embed goes from: the caret (the selection's end), the end of the "+"'s block's last line, or
@@ -18,14 +19,16 @@ import HaloNotes
     private let keepsInsertionAtPoint: Bool
     private var observer: (any NSObjectProtocol)?
     private weak var storage: NSTextStorage?
+    private weak var view: HaloTextView?
 
-    init(placement: ComponentPlacement, point: Int, selection: NSRange, storage: NSTextStorage?) {
+    init(placement: ComponentPlacement, point: Int, selection: NSRange, view: HaloTextView) {
         self.placement = placement
         self.point = point
         self.choiceSelection = selection
         if case .replacing(let range) = placement { query = range }
         if case .after = placement { keepsInsertionAtPoint = true } else { keepsInsertionAtPoint = false }
-        self.storage = storage
+        self.view = view
+        self.storage = view.textStorage
         guard let storage else { return }
         observer = NotificationCenter.default.addObserver(
             // Before processing, while `editedRange` is still only the replaced characters: fixing attributes
@@ -34,6 +37,10 @@ import HaloNotes
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let storage = self.storage, storage.editedMask.contains(.editedCharacters) else {
+                    return
+                }
+                if let steps = self.view?.editSteps {
+                    for step in steps { self.track(step.range, delta: step.delta) }
                     return
                 }
                 let edited = storage.editedRange
@@ -96,7 +103,13 @@ extension HaloTextView {
         case .replacing(let query):
             point = query.location
         }
-        return EmbedPlacement(placement: placement, point: point, selection: selection, storage: textStorage)
+        return EmbedPlacement(placement: placement, point: point, selection: selection, view: self)
+    }
+
+    /// `offset` followed through every edit as a chosen file's place is: a pasted file's place, written inline there
+    /// once the file is stored, and removed by an edit that runs past it.
+    public func followedPoint(at offset: Int) -> EmbedPlacement {
+        EmbedPlacement(placement: .atCaret, point: offset, selection: selectedRange(), view: self)
     }
 
     /// Writes a stored file's `![[name]]` where `placement` now is, as one Undo "Insert Image or PDF" (design D2):

@@ -175,12 +175,13 @@ import UniformTypeIdentifiers
         return add(.file(url, contentType: type), noteID: id, into: view, place: .chosen(placement))
     }
 
-    /// Where a stored file goes: inline at a paste's place, or as a block at a chosen file's place.
+    /// Where a stored file goes: inline at a paste's place, or as a block at a chosen file's place. Both follow
+    /// every edit with `EmbedPlacement`'s tracking (add-notes-live-editing D2).
     @MainActor private enum Place {
-        case pasted(PasteAnchor)
+        case pasted(EmbedPlacement)
         case chosen(EmbedPlacement)
 
-        var anchor: AnyObject {
+        var anchor: EmbedPlacement {
             switch self {
             case .pasted(let anchor): anchor
             case .chosen(let placement): placement
@@ -195,17 +196,13 @@ import UniformTypeIdentifiers
             }
         }
 
-        func stop() {
-            switch self {
-            case .pasted(let anchor): anchor.stop()
-            case .chosen(let placement): placement.stop()
-            }
-        }
+        func stop() { anchor.stop() }
     }
 
     private func add(_ input: Input, noteID id: String, into view: HaloTextView) -> Bool {
-        guard let anchor = PasteAnchor(view) else { return false }
-        return add(input, noteID: id, into: view, place: .pasted(anchor))
+        let offset = view.selectedRange().location
+        guard view.textStorage != nil, offset <= view.string.utf16.count else { return false }
+        return add(input, noteID: id, into: view, place: .pasted(view.followedPoint(at: offset)))
     }
 
     private func add(_ input: Input, noteID id: String, into view: HaloTextView, place: Place) -> Bool {
@@ -237,7 +234,7 @@ import UniformTypeIdentifiers
                 let name = try await store.addAttachment(
                     noteID: id, name: item.name, contentType: item.contentType, data: item.data, taint: .thirdParty,
                     at: instant)
-                await view.waitUntilNotBusy()
+                await view.waitUntilWritable()
                 if self.noteID(view) != id || !self.write(name, of: item, at: place, in: view) {
                     self.show(place.refusal, in: view)
                     try await store.discardUnreferencedAttachment(noteID: id, name: name)
@@ -308,7 +305,7 @@ import UniformTypeIdentifiers
     private func write(_ name: String, of item: Item, at place: Place, in view: HaloTextView) -> Bool {
         switch place {
         case .pasted(let anchor):
-            insertEmbed(name, at: anchor.location, in: view)
+            insertEmbed(name, at: anchor.point, in: view)
         case .chosen(let placement):
             view.writeEmbed(name: name, isPDF: item.contentType == "application/pdf", at: placement)
         }
@@ -343,40 +340,6 @@ import UniformTypeIdentifiers
         caption = nil
         if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }
         captionObserver = nil
-    }
-}
-
-/// Follows edits in the original storage, including coordinator reloads, without changing its selection.
-@MainActor private final class PasteAnchor {
-    private(set) var location: Int?
-    private var observer: (any NSObjectProtocol)?
-    private weak var storage: NSTextStorage?
-
-    init?(_ view: HaloTextView) {
-        let offset = view.selectedRange().location
-        guard let storage = view.textStorage, offset <= storage.length else { return nil }
-        location = offset
-        self.storage = storage
-        observer = NotificationCenter.default.addObserver(
-            forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let storage = self?.storage, storage.editedMask.contains(.editedCharacters)
-                else { return }
-                self?.track(storage.editedRange, delta: storage.changeInLength)
-            }
-        }
-    }
-
-    private func track(_ range: NSRange, delta: Int) {
-        guard let location, range.location <= location else { return }
-        let oldEnd = NSMaxRange(range) - delta
-        self.location = oldEnd <= location ? location + delta : nil
-    }
-
-    func stop() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
     }
 }
 

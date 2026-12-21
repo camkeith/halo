@@ -314,7 +314,7 @@ extension HaloTextView {
     /// Whether a component may be inserted now from a caret surface (design D2): an editable note in source
     /// mode, with the caret's lines in a region that takes it.
     public func canInsert(_ component: NoteComponent, placement: ComponentPlacement = .atCaret) -> Bool {
-        guard isEditable, readingRenderer == nil else { return false }
+        guard isEditable, readingRenderer == nil, !hasMarkedText() else { return false }
         guard case .atCaret = placement else { return true }
         return component.isAvailable(in: BlockEdits.region(in: string, selection: selectedRange()))
     }
@@ -322,6 +322,11 @@ extension HaloTextView {
     /// Inserts `component` (design D2): a component with a chooser opens it first and writes only when it commits,
     /// so a `/query` stays as typed until then and Escape leaves the text, the caret and Undo as they were.
     public func insertComponent(_ component: NoteComponent, placement: ComponentPlacement = .atCaret) {
+        if hasMarkedText() {
+            // While an input method composes, nothing is inserted: the person commits the text first (D4).
+            beep()
+            return
+        }
         guard canInsert(component, placement: placement) else { return }
         willInteract?()
         guard let chooser = component.chooser else {

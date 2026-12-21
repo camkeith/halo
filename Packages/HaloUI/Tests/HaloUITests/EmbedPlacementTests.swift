@@ -397,6 +397,51 @@ import Testing
         #expect(view.string.hasPrefix("Q3 Plans \n\n![[chart.png]]"))
     }
 
+    /// A paste's place (`followedPoint(at:)`) follows typing in its own paragraph, before and after it: the storage's
+    /// processed range is widened to the paragraph, and the place reads the typed character only.
+    @Test func aPastedPlaceFollowsTypingInItsParagraph() {
+        let (harness, _) = editor("Plans for Q3\nNext line here")
+        defer { harness.window.close() }
+        let view = harness.textView
+        let place = view.followedPoint(at: 9)
+        view.setSelectedRange(NSRange(location: 2, length: 0))
+        type("x", into: view)
+        #expect(place.point == 10)
+        view.setSelectedRange(NSRange(location: 12, length: 0))
+        type("y", into: view)
+        #expect(place.point == 10)
+        // Typing exactly at the place moves it past the typed text; a deletion across it removes it.
+        view.setSelectedRange(NSRange(location: 10, length: 0))
+        type("z", into: view)
+        #expect(place.point == 11)
+        view.setSelectedRange(NSRange(location: 9, length: 4))
+        view.delete(nil)
+        #expect(place.point == nil)
+        place.stop()
+    }
+
+    /// Each replacement of one grouped edit is followed: two on either side of the place move it by the one before.
+    @Test func aGroupedEditIsFollowedRangeByRange() {
+        let (harness, _) = editor("Alpha\n\nPlans\n\nOmega")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 12, length: 0))
+        let placement = view.embedPlacement(for: .atCaret)
+        _ = view.replace(
+            [
+                (range: NSRange(location: 0, length: 0), text: "A "),
+                (range: NSRange(location: 19, length: 0), text: " Z"),
+            ],
+            selecting: NSRange(location: 14, length: 0), actionName: nil)
+        #expect(placement.point == 14)
+        // One replacement across the place still removes it.
+        _ = view.replace(
+            [(range: NSRange(location: 0, length: 1), text: ""), (range: NSRange(location: 12, length: 4), text: "x")],
+            selecting: NSRange(location: 0, length: 0), actionName: nil)
+        #expect(placement.point == nil)
+        #expect(view.editSteps == nil)
+    }
+
     /// A deletion that pulls `/image` under a table's last row: the embed after the table, `/image` as typed.
     @Test func aQueryPulledIntoATable() {
         let (harness, _) = editor("| a | b |\n| - | - |\n| 1 | 2 |\n\n/image")
