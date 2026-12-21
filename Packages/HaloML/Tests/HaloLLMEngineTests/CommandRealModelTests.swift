@@ -145,9 +145,9 @@ private final class FirstShown: @unchecked Sendable {
         #expect(preserve.problem(active + " Active voice: done", .change) == nil)
         let total = try #require(texts.first { $0.id == "write-table-total" })
         let table = "| Item | Cost |\n| --- | --- |\n| Food | 56 |\n| Total | 300 |"
-        #expect(total.problem("64 180 56 300 " + table, .write, warnings: [.notInSource(["300"])]) == nil)
-        #expect(total.problem("64 180 56 300 " + table, .write, warnings: [.unmarked]) == "warned unmarked")
-        #expect(total.problem("64 180 56 300 " + table, .write, warnings: [.notInSource(["310"])]) != nil)
+        #expect(total.problem("64 180 56 300\n" + table, .write, warnings: [.notInSource(["300"])]) == nil)
+        #expect(total.problem("64 180 56 300\n" + table, .write, warnings: [.unmarked]) == "warned unmarked")
+        #expect(total.problem("64 180 56 300\n" + table, .write, warnings: [.notInSource(["310"])]) != nil)
     }
 }
 
