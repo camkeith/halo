@@ -125,8 +125,9 @@ import Testing
         #expect(session.view.string == body)
     }
 
+    /// The last request's user message: the request ends with the reply's prefilled start.
     private func service(_ rig: Rig, holds text: String) -> Bool {
-        rig.service.requests.last?.messages.last?.content.contains(text) == true
+        rig.service.requests.last?.messages.last(where: { $0.role == .user })?.content.contains(text) == true
     }
 
     @Test func nothingChangesBeforeReturnAndEscLeavesNoTrace() async throws {
@@ -273,8 +274,10 @@ import Testing
         let pasted = try await Rig([Fake.reply(reply)])
         defer { pasted.notes.close() }
         let session = try await pasted.open("Jon orders the tiles.\n")
+        pasted.notes.undo.beginUndoGrouping()
         session.view.insert(
             plant, runs: [EditorTaintRun(start: 0, end: (plant as NSString).length, label: .thirdParty)])
+        pasted.notes.undo.endUndoGrouping()
         await pasted.give("summarize the note")
         guard case .withheld = pasted.controller.runner.state else {
             Issue.record("Not withheld: \(pasted.controller.runner.state)")
