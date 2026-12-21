@@ -8,7 +8,7 @@ A memory SHALL be one sentence of at most 280 characters with a kind (fact or pr
 - **THEN** Halo saves the words after "remember that" unchanged, says "Saved to Memory as a fact" with Undo and Open, and calls no model
 
 #### Scenario: A call repeats a told fact
-- **WHEN** the owner chooses Remember on a call line with the words of a fact the owner told
+- **WHEN** the owner chooses Remember Line… on a call line with the words of a fact the owner told
 - **THEN** Halo says "Already in Memory", adds no source, and lists the call under "Also said in"
 
 #### Scenario: A sentence about a workplace

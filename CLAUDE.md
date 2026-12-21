@@ -67,11 +67,11 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Exists:** the model picks of 2026-12-18 (`openspec/changes/update-model-picks`)
 - **Exists:** calendar links, learned spellings that follow their dictations, the insert picker and one-note export (`openspec/changes/add-small-requests`)
 - **Exists:** macOS 27.3 and Xcode 27.3 support (`openspec/changes/support-macos-27-3`)
-- **Partly exists:** a meeting's transcript follows its playback, word by word; chapters are not built (`openspec/changes/add-meeting-replay`)
 - **Partly exists:** meeting speakers: with the 22 MB speaker model downloaded, the final pass tells the people on a call, or in the room, apart, and the Speakers sheet names them with Undo, and quotes in summaries and Action Items show those names; corrections, names in the summary writer and Ask, and voice recognition are not built (`openspec/changes/add-meeting-speakers`)
 - **Partly exists:** agent memory, built and hidden while `MemoryOffer.models` is empty; the measurements and the owner's VoiceOver check are open (`openspec/changes/add-agent-memory`)
 - **Partly exists:** tools for Ask: the contract, the call reader and the limits of a run; Ask offers no tool yet (`openspec/changes/add-agent-tools`)
 - **Partly exists:** faster Ask answers: the model loads while a question is typed (not while a meeting records), and `make llm-latency` measures the service; prompt reuse and the store's removed-text count are built, and stay off until the app sends the count (task 2.6a) (`openspec/changes/speed-up-answers`)
+- **Partly exists:** a meeting's transcript follows its playback, word by word; chapters are not built (`openspec/changes/add-meeting-replay`)
 - **Partly exists:** always-on's state, cutter, consent text, the standing capture role, the recorder with its late zeroing (`AlwaysOnRewrites`) and the pause sources; store, capture and speech only, the store and the speech session are not built, and nothing can start it (`openspec/changes/add-always-on`)
 - **Everything else is planned**, in the order listed in the synthesis, section 10.
 

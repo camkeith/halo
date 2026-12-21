@@ -60,6 +60,7 @@ struct MeetingRowText: NSViewRepresentable {
         }
         view.extraItems = menuItems
         view.togglePlay = { [weak reader] in reader?.toggle() }
+        view.scrolledByKey = { [weak reader] in reader?.keyScrolls() }
         coordinator.reader = reader
         reader.register(view, lineID: row.id)
     }

@@ -150,24 +150,22 @@ public struct MeetingView: View {
     }
 
     public var body: some View {
-        ScrollViewReader { proxy in
-            page
-                .task(id: citedRowID) {
-                    guard let citedRowID, citedRowID != shownCitation else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    shownCitation = citedRowID
-                    replay?.holdTarget()
-                    proxy.scrollTo(citedRowID, anchor: .center)
+        page
+            .task(id: citedRowID) {
+                guard let citedRowID, citedRowID != shownCitation else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                shownCitation = citedRowID
+                replay?.holdTarget()
+                position.scrollTo(id: citedRowID, anchor: .center)
+            }
+            .background {
+                if let replay {
+                    FollowPlayback(
+                        replay: replay, showsTranscript: !showsSummary, position: $position,
+                        takeFocus: { transcriptFocused = true })
                 }
-                .background {
-                    if let replay {
-                        FollowPlayback(
-                            replay: replay, showsTranscript: !showsSummary, proxy: proxy,
-                            takeFocus: { transcriptFocused = true })
-                    }
-                }
-        }
+            }
     }
 
     private var page: some View {
@@ -363,18 +361,14 @@ public struct MeetingView: View {
             set: { if !$0, case .speakers = dialog { dialog = nil } })
     }
 
-    /// The replay text view's own menu: Remember… (when Memory is on), then Redact.
+    /// The menu over a line's words: Remember Line… (when Memory is on), then Redact….
     private func rowMenuItems(_ row: MeetingRow) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         if let remember = actions.remember {
-            items.append(MenuAction.item("Remember…") { remember(row.id, row.text) })
+            items.append(MenuAction.item(S.rememberLine) { remember(row.id, row.text) })
         }
         items.append(MenuAction.item(S.redact, isEnabled: state.redactEnabled) { dialog = .redact(segmentID: row.id) })
         return items
-    }
-
-    private func remember(_ row: MeetingRow) -> (() -> Void)? {
-        actions.remember.map { remember in { remember(row.id, row.text) } }
     }
 
     private func openSpeakers(_ row: MeetingRow) -> (@MainActor () -> Void)? {
@@ -413,20 +407,22 @@ public struct MeetingView: View {
                 ForEach(state.items) { item in
                     switch item {
                     case .row(let row):
+                        // One list for the button beside the line, the menu over its words and the row's own menu.
+                        // Remember takes the whole line, so not "Remember…" as over a dictation's selected words.
+                        let remember = actions.remember.map { remember in { remember(row.id, row.text) } }
+                        let redact = { dialog = .redact(segmentID: row.id) }
                         MeetingRowView(
                             row: row, collapsed: collapsed, cited: citedSegments.contains(row.id),
                             replay: replay?.isAvailable == true ? replay : nil,
                             openSpeakers: openSpeakers(row),
                             menuItems: { rowMenuItems(row) },
-                            remember: remember(row)
+                            remember: remember, redact: state.redactEnabled ? redact : nil
                         )
                         .id(item.id)
                         .contextMenu {
-                            if let remember = actions.remember {
-                                Button("Remember…") { remember(row.id, row.text) }
-                            }
-                            Button(S.redact, role: .destructive) { dialog = .redact(segmentID: row.id) }
-                                .disabled(!state.redactEnabled)
+                            MeetingRowView.LineActionButtons(
+                                actions: MeetingRowView.lineActions(
+                                    remember: remember, redact: state.redactEnabled ? redact : nil))
                         }
                         .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
@@ -596,7 +592,7 @@ private struct MeetingNotes: View {
 
 /// One row: a 64 pt timestamp gutter, a 96 pt speaker gutter shown only when the speaker changes, then the text. Below
 /// 560 pt the gutters collapse to an inline "Speaker 12:04" line above each turn.
-private struct MeetingRowView: View {
+struct MeetingRowView: View {
     let row: MeetingRow
     let collapsed: Bool
     /// The words behind a citation: gold-wash, and the time in ink so it stays readable on it.
@@ -606,7 +602,10 @@ private struct MeetingRowView: View {
     /// A click on a separated speaker's name opens the Speakers sheet at that speaker.
     let openSpeakers: (@MainActor () -> Void)?
     let menuItems: @MainActor () -> [NSMenuItem]
+    /// Remember Line…, while Memory is offered.
     let remember: (() -> Void)?
+    /// Redact…, once the meeting is done.
+    let redact: (() -> Void)?
     @State private var isHovered = false
     @FocusState private var isButtonFocused: Bool
 
@@ -652,11 +651,42 @@ private struct MeetingRowView: View {
         .accessibilityActions {
             if let play { Button(MeetingViewState.playFromHere, action: play) }
             if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
-            if let remember { Button("Remember…", action: remember) }
+            ForEach(lineActions.filter { $0.run != nil }, id: \.title) { action in
+                Button(action.title) { action.run?() }
+            }
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
     }
+
+    /// One of a line's own actions, for the button beside it, the row's menu and VoiceOver.
+    struct LineAction {
+        let title: String
+        let isDestructive: Bool
+        /// Nil while it cannot be chosen: the menus show it dimmed, and VoiceOver does not offer it.
+        let run: (() -> Void)?
+    }
+
+    /// Remember Line… while Memory is offered, then Redact…, dimmed until the meeting is done.
+    static func lineActions(remember: (() -> Void)?, redact: (() -> Void)?) -> [LineAction] {
+        (remember.map { [LineAction(title: MeetingViewState.rememberLine, isDestructive: false, run: $0)] } ?? [])
+            + [LineAction(title: MeetingViewState.redact, isDestructive: true, run: redact)]
+    }
+
+    /// A menu's items for a line's actions.
+    struct LineActionButtons: View {
+        let actions: [LineAction]
+
+        var body: some View {
+            ForEach(actions, id: \.title) { action in
+                Button(action.title, role: action.isDestructive ? .destructive : nil) { action.run?() }
+                    .disabled(action.run == nil)
+            }
+        }
+    }
+
+    private var lineActions: [LineAction] { Self.lineActions(remember: remember, redact: redact) }
+    private var hasActions: Bool { lineActions.contains { $0.run != nil } }
 
     /// Plays the meeting from this line; nil when its audio is gone.
     private var play: (() -> Void)? {
@@ -699,14 +729,22 @@ private struct MeetingRowView: View {
         words
             .frame(maxWidth: .infinity, alignment: .leading)
             // Selectable text shows the system's own menu, so the context menu alone would hide this over the words.
-            .padding(.trailing, remember == nil ? 0 : HaloTokens.Spacing.xl)
+            .padding(.trailing, hasActions ? HaloTokens.Spacing.xl : 0)
             .overlay(alignment: .topTrailing) {
-                if let remember {
-                    Button("Remember…", systemImage: "bookmark", action: remember)
-                        .labelStyle(.iconOnly).buttonStyle(.plain)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .help("Remember…").focused($isButtonFocused)
-                        .opacity(isHovered || isButtonFocused ? 1 : 0)
+                // A Tab stop, and the way to the line's menu without a secondary click or VoiceOver.
+                if hasActions {
+                    Menu {
+                        LineActionButtons(actions: lineActions)
+                    } label: {
+                        // The glyph is a few points high; the whole square takes the click.
+                        Image(systemName: "ellipsis").frame(width: 16, height: 16).contentShape(Rectangle())
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    // VoiceOver reads the line as one element and offers these as its own actions.
+                    .accessibilityHidden(true)
+                    .help(MeetingViewState.lineActions).focused($isButtonFocused)
+                    .opacity(isHovered || isButtonFocused ? 1 : 0)
                 }
             }
     }
@@ -781,7 +819,7 @@ private struct TimeButtonBody: View {
 private struct FollowPlayback: View {
     let replay: MeetingReplayReader
     let showsTranscript: Bool
-    let proxy: ScrollViewProxy
+    @Binding var position: ScrollPosition
     let takeFocus: () -> Void
 
     var body: some View {
@@ -791,8 +829,8 @@ private struct FollowPlayback: View {
             .onChange(of: replay.target) { _, target in
                 guard let target, showsTranscript, replay.isFollowing, !replay.scroll(to: target) else { return }
                 // Not animated: SwiftUI goes back to where its animation went when anything else moves the page.
-                proxy.scrollTo(
-                    "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
+                position.scrollTo(
+                    id: "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
             }
             .onChange(of: replay.focusRequests) { takeFocus() }
     }
@@ -820,6 +858,7 @@ private struct PageKeys: View {
                 guard press.modifiers.isDisjoint(with: [.command, .option, .control]),
                     let scroll = anchor.enclosingScrollView
                 else { return .ignored }
+                replay?.keyScrolls()
                 move(scroll, press.key)
                 return .handled
             }
