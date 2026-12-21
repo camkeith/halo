@@ -267,7 +267,8 @@ public actor AlwaysOnRecorder {
     private var earlySettles: [(id: UUID, at: UInt64)] = []
     /// An own sound's stop that came before its start: its instant and its padded end (D6.10).
     private var earlyOwnSoundStop: (instant: UInt64, end: UInt64)?
-    /// The latest own-sound start given, so a stop from before it, on a stale path, is dropped (D6.10).
+    /// The latest start of the open own-sound mute: the start that opened it, raised by starts merged into it, so a
+    /// stop from before it, on a stale path, is dropped while that mute is open (D6.10).
     private var latestOwnSoundStart: UInt64?
 
     public init(_ dependencies: Dependencies) {
@@ -420,8 +421,11 @@ public actor AlwaysOnRecorder {
         if playing {
             let early = earlyOwnSoundStop
             earlyOwnSoundStop = nil
-            latestOwnSoundStart = max(latestOwnSoundStart ?? hostTime, hostTime)
-            guard !mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) else { return true }
+            if mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) {
+                latestOwnSoundStart = max(latestOwnSoundStart ?? hostTime, hostTime)
+                return true
+            }
+            latestOwnSoundStart = hostTime
             // Only a stop at or after this start is this sound's; one from before it ended an earlier sound.
             if let early, early.instant >= hostTime {
                 mutes.append(Mute(kind: .ownSound, start: hostTime, end: early.end))
@@ -431,11 +435,13 @@ public actor AlwaysOnRecorder {
             mutes.append(Mute(kind: .ownSound, start: hostTime))
             zeroLate(from: hostTime, to: nil, kind: .ownSound, key: nil)
         } else {
-            // A stop from before the latest start came on a stale path after it, so it ends nothing (D6.10).
-            if let latestOwnSoundStart, hostTime < latestOwnSoundStart { return true }
+            let open = mutes.contains(where: { $0.kind == .ownSound && $0.end == nil })
+            // A stop from before the open mute's latest start came on a stale path after it, so it ends nothing; with
+            // no mute open it is kept as an early stop, which pairs only with a start at or before it (D6.10).
+            if open, let latestOwnSoundStart, hostTime < latestOwnSoundStart { return true }
             let padding = max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
             let end = hostTime &+ clock.ticks(seconds: padding)
-            if mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) {
+            if open {
                 close(.ownSound, at: end)
             } else {
                 earlyOwnSoundStop = (hostTime, end)
