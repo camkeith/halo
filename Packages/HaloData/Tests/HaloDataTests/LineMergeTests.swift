@@ -54,7 +54,7 @@ import Testing
 
     /// Only units carried from the change's own words count; labelled text it never wrote does not.
     @Test func onlyTheChangesOwnWordsLeaveLabelledText() throws {
-        func leaves(_ current: String, _ runs: [TaintRun], carried: [Int?]? = nil) throws -> Bool {
+        func leaves(_ current: String, _ runs: [TaintRun], carried: [LineMerge.Carry]? = nil) throws -> Bool {
             try LineMerge.leavesLabelledText(
                 beforeBody: "One\nTwo", beforeRuns: [], afterBody: "One\nTwo\nBuy milk",
                 afterRuns: [TaintRun(start: 8, end: 16, label: .mixed)], currentBody: current, currentRuns: runs,
@@ -76,6 +76,6 @@ import Testing
         #expect(
             try !leaves(
                 other, [TaintRun(start: 8, end: 16, label: .mixed)],
-                carried: Array(repeating: nil, count: other.utf16.count)))
+                carried: Array(repeating: .other, count: other.utf16.count)))
     }
 }

@@ -771,7 +771,8 @@ enum ChangeJournal {
     }
 
     /// A body field of the set whose text the merge could not take out, while units the set wrote still stand with
-    /// Halo's labels in new lines. A created note's body counts from an empty one.
+    /// Halo's labels in new lines. A created note's body counts from an empty one. A line equal in text and labels to
+    /// one another standing Ask set added on the note is that set's (`standingLines`).
     private static func leavesHalosText(_ db: Database, setID: String, skipping: Set<String>) throws -> Bool {
         for row in try Row.fetchAll(
             db,
@@ -798,8 +799,9 @@ enum ChangeJournal {
                 currentBody: currentBody,
                 currentRuns: try TaintRuns.load(db, versionID: current),
                 carried: try carried(
-                    db, setID: setID, noteID: row["note_id"], from: row["after_id"], afterBody: afterBody,
-                    to: current, currentBody: currentBody))
+                    db, noteID: row["note_id"], from: row["after_id"], afterBody: afterBody, to: current,
+                    currentBody: currentBody),
+                standing: try standingLines(db, setID: setID, noteID: row["note_id"]))
             {
                 return true
             }
@@ -807,39 +809,69 @@ enum ChangeJournal {
         return false
     }
 
-    /// For each unit of the note's current text, the unit of `afterBody` that its label was carried from, following
-    /// the note's journaled body changes after the set one save at a time with the matcher that stores labels
-    /// (`TaintRuns.matchedOldIndex`), so text that only looks like the set's (another step's line sharing letters)
-    /// is not taken for it. A version the journal no longer leads to (history thinned, a save outside the journal)
-    /// is matched once, directly, to the current text.
-    private static func carried(
-        _ db: Database, setID: String, noteID: String, from afterID: String, afterBody: String, to currentID: String,
-        currentBody: String
-    ) throws -> [Int?] {
-        let later = try Row.fetchAll(
+    /// The lines that other Ask sets still standing on the note added, as `LineMerge.lineKeys`: Ask's sets of other
+    /// turns whose Undo is still available.
+    private static func standingLines(_ db: Database, setID: String, noteID: String) throws -> Set<String> {
+        var keys = Set<String>()
+        for row in try Row.fetchAll(
             db,
             sql: """
                 SELECT change_field.before_version_id AS before_id, change_field.after_version_id AS after_id
                 FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
-                WHERE change_set.seq > (SELECT seq FROM change_set WHERE id = ?)
-                  AND change_field.object_kind = 'note' AND change_field.object_id = ?
+                WHERE change_field.object_kind = 'note' AND change_field.object_id = ?
+                  AND change_field.field_name = 'body' AND change_field.after_version_id IS NOT NULL
+                  AND change_set.author = 'agent' AND change_set.undo_state = 'available'
+                  AND change_set.turn_id IS NOT (SELECT turn_id FROM change_set WHERE id = ?)
+                """, arguments: [noteID, setID])
+        {
+            let before: String? = row["before_id"]
+            guard let afterBody = try? SectionManifest.body(db, versionID: row["after_id"]),
+                let beforeBody = try? before.map({ try SectionManifest.body(db, versionID: $0) }) ?? ""
+            else { continue }
+            keys.formUnion(
+                try LineMerge.addedLineKeys(
+                    beforeBody: beforeBody, afterBody: afterBody,
+                    afterRuns: try TaintRuns.load(db, versionID: row["after_id"])))
+        }
+        return keys
+    }
+
+    /// For each unit of the note's current text, where it came from (`LineMerge.Carry`): following the note's
+    /// journaled body changes from `afterID` one save at a time with the matcher that stores labels
+    /// (`TaintRuns.matchedOldIndex`), a unit with no match in a save is `pasted` when the owner wrote that save (the
+    /// owner cannot type a label, so a labelled one was pasted or moved, possibly from Halo's line) and `other` when
+    /// another author did (another step, an undo). A version the journal no longer leads to (history thinned, a save
+    /// outside the journal) is matched once, directly, to the current text, its new units counted as `pasted`.
+    /// The matcher pairs letters, not lines: a save that deletes a line can pair its first letters with a
+    /// neighbouring line that shares them (a list marker), and those then count as carried (design D7).
+    private static func carried(
+        _ db: Database, noteID: String, from afterID: String, afterBody: String, to currentID: String,
+        currentBody: String
+    ) throws -> [LineMerge.Carry] {
+        let later = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT change_field.before_version_id AS before_id, change_field.after_version_id AS after_id,
+                       change_set.author AS author
+                FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
+                WHERE change_field.object_kind = 'note' AND change_field.object_id = ?
                   AND change_field.field_name = 'body' AND change_field.after_version_id IS NOT NULL
                 ORDER BY change_set.seq
-                """, arguments: [setID, noteID])
+                """, arguments: [noteID])
         var version = afterID
         var units = Array(afterBody.utf16)
-        var map: [Int?] = units.indices.map { $0 }
+        var map: [LineMerge.Carry] = units.indices.map { .from($0) }
+        func step(to next: [UInt16], newUnits: LineMerge.Carry) throws {
+            map = try TaintRuns.matchedOldIndex(previous: units, next: next).map { $0.map { map[$0] } ?? newUnits }
+            units = next
+        }
         for row in later where version != currentID && row["before_id"] as String? == version {
             let next: String = row["after_id"]
             guard let body = try? SectionManifest.body(db, versionID: next) else { break }
-            let nextUnits = Array(body.utf16)
-            map = try TaintRuns.matchedOldIndex(previous: units, next: nextUnits).map { $0.flatMap { map[$0] } }
-            (version, units) = (next, nextUnits)
+            try step(to: Array(body.utf16), newUnits: row["author"] as String == "owner" ? .pasted : .other)
+            version = next
         }
-        if version != currentID {
-            let currentUnits = Array(currentBody.utf16)
-            map = try TaintRuns.matchedOldIndex(previous: units, next: currentUnits).map { $0.flatMap { map[$0] } }
-        }
+        if version != currentID { try step(to: Array(currentBody.utf16), newUnits: .pasted) }
         return map
     }
 
@@ -1139,13 +1171,27 @@ enum ChangeJournal {
             }
             try requireVersion(db, versionID: beforeID, noteID: noteID)
             try requireVersion(db, versionID: afterID, noteID: noteID)
+            let afterBody = try SectionManifest.body(db, versionID: afterID)
+            let afterRuns = try TaintRuns.load(db, versionID: afterID)
+            // Which copy of a moved line is Halo's: only for a change that wrote labelled text.
+            var carry: [LineMerge.Carry]?
+            if !afterRuns.isEmpty, let versionID {
+                carry = try carried(
+                    db, noteID: noteID, from: afterID, afterBody: afterBody, to: versionID, currentBody: body)
+                if !nextBody.utf8.elementsEqual(body.utf8), let known = carry {
+                    // An earlier field of this Undo changed the text: its restored units are not Halo's.
+                    carry = try TaintRuns.matchedOldIndex(previous: Array(body.utf16), next: Array(nextBody.utf16))
+                        .map { $0.map { known[$0] } ?? .other }
+                }
+            }
             let reverted = try LineMerge.revert(
                 beforeBody: try SectionManifest.body(db, versionID: beforeID),
                 beforeRuns: try TaintRuns.load(db, versionID: beforeID),
-                afterBody: try SectionManifest.body(db, versionID: afterID),
-                afterRuns: try TaintRuns.load(db, versionID: afterID),
+                afterBody: afterBody,
+                afterRuns: afterRuns,
                 currentBody: nextBody,
-                currentRuns: runs
+                currentRuns: runs,
+                carried: carry
             )
             nextBody = reverted.body
             runs = reverted.runs

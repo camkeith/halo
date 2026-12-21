@@ -55,6 +55,14 @@ import Testing
 
     /// A move as the editor's cut and paste does it: labels travel with the line.
     private func editorMove(_ store: LocalStore, _ note: String, line: Int, to target: Int) async throws {
+        try await editorLines(store, note) { $0.insert($0.remove(at: line), at: target) }
+    }
+
+    /// The note's lines with their labels, rearranged or edited by `transform` and saved as the editor does.
+    private func editorLines(
+        _ store: LocalStore, _ note: String, at time: Date = askEpoch + 60,
+        _ transform: (inout [(text: String, labels: [TaintLabel])]) -> Void
+    ) async throws {
         let body = try #require(try await store.noteBody(id: note))
         let labels = try TaintRuns.labels(for: body, runs: try await store.noteTaintRuns(id: note))
         var lines: [(text: String, labels: [TaintLabel])] = []
@@ -64,7 +72,7 @@ import Testing
             lines.append((String(text), Array(labels[start..<start + count])))
             start += count + 1
         }
-        lines.insert(lines.remove(at: line), at: target)
+        transform(&lines)
         var units: [UInt16] = []
         var next: [TaintLabel] = []
         for (index, line) in lines.enumerated() {
@@ -75,11 +83,14 @@ import Testing
             units += Array(line.text.utf16)
             next += line.labels
         }
-        let base = NoteBase(versionID: try await store.noteVersionID(id: note), title: "Plan")
+        let base = NoteBase(
+            versionID: try await store.noteVersionID(id: note), title: try await store.noteRecord(id: note)?.title)
         _ = try await store.saveNote(
             id: note, base: base, body: String(decoding: units, as: UTF16.self), runs: TaintRuns.runs(from: next),
-            at: askEpoch + 60)
+            at: time)
     }
+
+    private func typed(_ text: String) -> [TaintLabel] { Array(repeating: .firstParty, count: text.utf16.count) }
 
     // MARK: A moved line keeps the step's labels; a typed one does not (B1)
 
@@ -219,6 +230,194 @@ import Testing
                 id: note, title: "Plan", body: "Call Jon\nOne\nTwo", author: .owner, at: askEpoch + 60)
             let outcome = try await undo(store, step, note)
             #expect(outcome.states == [.available] && outcome.body == "Call Jon\nOne\nTwo", "\(outcome)")
+        }
+    }
+
+    // MARK: A moved line the matcher does not follow still holds the Undo (round 4)
+
+    /// The owner drags Halo's line to the top, then fixes one of their own lines in a later save. Over short lines
+    /// the matcher follows the move, so the line comes out. Over longer lines it does not, but the moved units carry
+    /// the step's label and came in by the owner's save, so Undo stays open and says why: never Undone while the
+    /// line stands.
+    @Test(arguments: [
+        ("One\nTwo", "One!\nTwo"), ("Call the plumber about the sink\nPack the car", nil),
+    ])
+    func aMovedLineThenAnOwnerEdit(_ base: String, _ undone: String?) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: base, at: askEpoch)
+            let step = try await addition("Buy milk", to: note, store)
+            try await editorMove(store, note, line: 2, to: 0)
+            let body = try #require(try await store.noteBody(id: note))
+            let first = String(base.split(separator: "\n")[0])
+            try await editorEdit(store, note, [(try range(body, first), first + "!")], at: askEpoch + 90)
+            let edited = try #require(try await store.noteBody(id: note))
+            let outcome = try await undo(store, step, note)
+            if let undone {
+                #expect(outcome.states == [.undone] && outcome.body == undone, "\(outcome)")
+            } else {
+                #expect(outcome.states == [.available] && outcome.body == edited, "\(outcome)")
+            }
+        }
+    }
+
+    /// Halo's line moved above long owner lines and one of its words changed, in one save or two.
+    @Test(arguments: [true, false])
+    func aMovedAndEditedLineHoldsTheUndo(oneSave: Bool) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(
+                title: "Plan", body: "A long line the owner wrote about the trip\nAnother long owner line here",
+                at: askEpoch)
+            let step = try await addition("Buy milk", to: note, store)
+            if oneSave {
+                try await editorLines(store, note) { lines in
+                    var moved = lines.remove(at: 2)
+                    moved.text = "Buy oat milk"
+                    moved.labels = Array(moved.labels[0..<4]) + self.typed("oat ") + Array(moved.labels[4..<8])
+                    lines.insert(moved, at: 0)
+                }
+            } else {
+                try await editorMove(store, note, line: 2, to: 0)
+                let body = try #require(try await store.noteBody(id: note))
+                try await editorEdit(store, note, [(try range(body, "milk"), "oat milk")], at: askEpoch + 90)
+            }
+            let edited = try #require(try await store.noteBody(id: note))
+            let outcome = try await undo(store, step, note)
+            #expect(outcome.states == [.available] && outcome.body == edited, "\(outcome)")
+        }
+    }
+
+    /// Halo's line moved while the owner deleted a line of their own in the same save.
+    @Test func aMovedLineHoldsTheUndoWhenAnOwnerLineWasDeleted() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo\nThree", at: askEpoch)
+            let step = try await addition("Buy milk", to: note, store)
+            try await editorLines(store, note) { lines in
+                lines.insert(lines.remove(at: 3), at: 0)
+                lines.remove(at: 2)
+            }
+            let outcome = try await undo(store, step, note)
+            #expect(outcome.states == [.available] && outcome.body == "Buy milk\nOne\nThree", "\(outcome)")
+        }
+    }
+
+    /// Thinned history between Halo's write and a later save that moved and edited its line: the versions the
+    /// journal no longer leads to are matched once, and the moved units still hold the Undo.
+    @Test func aMovedLineHoldsTheUndoAfterHistoryIsThinned() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(
+                title: "Plan", body: "A long line the owner wrote about the trip\nAnother long owner line here",
+                at: askEpoch)
+            let step = try await addition("Buy milk", to: note, store)
+            for index in 0..<3 {
+                try await editorEdit(store, note, [(0..<0, "Owner \(index)\n")], at: askEpoch + 40 + Double(index))
+            }
+            try await editorLines(store, note, at: askEpoch + 70) { lines in
+                var moved = lines.remove(at: lines.count - 1)
+                moved.text = "Buy oat milk"
+                moved.labels = Array(moved.labels[0..<4]) + self.typed("oat ") + Array(moved.labels[4..<8])
+                lines.insert(moved, at: 0)
+            }
+            let edited = try #require(try await store.noteBody(id: note))
+            _ = try await store.thinHistory(at: askEpoch + 3 * 86_400)
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 3 * 86_400 + 60)
+            #expect(results.map(\.state) == [.available])
+            #expect(try await store.noteBody(id: note) == edited)
+        }
+    }
+
+    /// Two steps wrote the same words and the owner moved the older step's line: the older card takes out its own
+    /// copy (the saves carry it from the older step's words), and the newer card then takes out the other.
+    @Test func twoStepsWithTheSameWordsEachTakeOutTheirOwnCopy() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let older = try await addition("Buy milk", to: note, store)
+            let newer = try await addition("Buy milk", to: note, store)
+            try await editorMove(store, note, line: 2, to: 0)
+            let first = try await undo(store, older, note)
+            #expect(first.states == [.undone] && first.body == "One\nTwo\nBuy milk", "\(first)")
+            let results = try await store.undoStep(id: newer.id, at: askEpoch + 400)
+            #expect(results.map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: note) == "One\nTwo")
+        }
+    }
+
+    // MARK: Only a line with the step's text and labels comes out (round 4)
+
+    /// The owner deletes Halo's line (saved) and later types the same words at the same place (saved): their line
+    /// has no label, so it stays and Undo is done.
+    @Test(arguments: [true, false])
+    func aLineRetypedAtTheSamePlaceStays(inTheEditor: Bool) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let step = try await addition("Call Jon", to: note, store)
+            if inTheEditor {
+                var body = try #require(try await store.noteBody(id: note))
+                try await editorEdit(store, note, [(try range(body, "\nCall Jon"), "")], at: askEpoch + 60)
+                body = try #require(try await store.noteBody(id: note))
+                try await editorEdit(
+                    store, note, [(body.utf16.count..<body.utf16.count, "\nCall Jon")], at: askEpoch + 120)
+            } else {
+                try await store.commitNote(id: note, title: "Plan", body: "One\nTwo", author: .owner, at: askEpoch + 60)
+                try await store.commitNote(
+                    id: note, title: "Plan", body: "One\nTwo\nCall Jon", author: .owner, at: askEpoch + 120)
+            }
+            let outcome = try await undo(store, step, note)
+            #expect(outcome.states == [.undone] && outcome.body == "One\nTwo\nCall Jon", "\(outcome)")
+        }
+    }
+
+    // MARK: Another standing step's line does not hold an older Undo (round 4)
+
+    /// Two steps add list lines that share their first characters, and the owner deletes the older one. The
+    /// matcher pairs the shared marker with the newer line, but that line is the newer step's.
+    @Test(arguments: [("- [ ] Buy milk", "- [ ] Call Jon"), ("- Buy milk", "- Call Jon"), ("ZQXmilk", "ZQXeggs")])
+    func aNewerStepsListLineDoesNotHoldAnOlderUndo(_ older: String, _ newer: String) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let step = try await addition(older, to: note, store)
+            _ = try await addition(newer, to: note, store)
+            let body = try #require(try await store.noteBody(id: note))
+            try await editorEdit(store, note, [(try range(body, "\n" + older), "")])
+            let outcome = try await undo(store, step, note)
+            #expect(outcome.states == [.undone] && outcome.body == "One\nTwo\n" + newer, "\(outcome)")
+        }
+    }
+
+    // MARK: Known limits (design D7)
+
+    /// The owner types a list line under Halo's and later deletes Halo's: the deletion save's matcher pairs Halo's
+    /// "- B" with the owner's "- Bread", so Halo's label stays on the owner's letters and Undo stays open. Nothing is
+    /// taken out.
+    @Test func aSharedListMarkerOnAnOwnerLineKeepsTheUndoOpen() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(
+                title: "List", body: "Clip\n- Eggs", runs: [TaintRun(start: 0, end: 4, label: .thirdParty)],
+                at: askEpoch)
+            let step = try await addition("- Buy milk", to: note, store)
+            var body = try #require(try await store.noteBody(id: note))
+            try await editorEdit(store, note, [(body.utf16.count..<body.utf16.count, "\n- Bread")], at: askEpoch + 60)
+            body = try #require(try await store.noteBody(id: note))
+            try await editorEdit(store, note, [(try range(body, "\n- Buy milk"), "")], at: askEpoch + 120)
+            let outcome = try await undo(store, step, note)
+            #expect(outcome.states == [.available] && outcome.body == "Clip\n- Eggs\n- Bread", "\(outcome)")
+        }
+    }
+
+    /// Two steps wrote the very same line and the owner deleted the older copy: the text cannot tell the copies
+    /// apart, so the older card takes out the copy left and the newer card then has nothing to take out. Both say
+    /// Undone, no line of Halo's stays and no owner text goes.
+    @Test func twoCopiesOfOneLineWithOneDeletedLeaveNoHaloLine() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One\nTwo", at: askEpoch)
+            let older = try await addition("Buy milk", to: note, store)
+            let newer = try await addition("Buy milk", to: note, store)
+            let body = try #require(try await store.noteBody(id: note))
+            try await editorEdit(store, note, [(try range(body, "\nBuy milk"), "")])
+            let first = try await undo(store, older, note)
+            #expect(first.states == [.undone] && first.body == "One\nTwo", "\(first)")
+            let results = try await store.undoStep(id: newer.id, at: askEpoch + 400)
+            #expect(results.map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: note) == "One\nTwo")
         }
     }
 }

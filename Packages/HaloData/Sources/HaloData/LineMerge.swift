@@ -12,25 +12,99 @@ enum LineMerge {
         var kept: Bool
     }
 
+    /// Where a unit of the current text came from, following the saves after a change (`ChangeJournal.carried`):
+    /// a unit of the change's after text, a unit an owner's save brought in with no match before it (a paste or a
+    /// move the matcher did not follow; the owner cannot type a label, so a labelled one may be the change's), or a
+    /// unit another author's save brought in (another step's line, an undo's restored text).
+    enum Carry: Equatable, Sendable {
+        case from(Int)
+        case pasted
+        case other
+    }
+
     /// Reverts the change from `beforeBody` to `afterBody` against `currentBody`.
-    /// When `currentBody` is still `afterBody`, the text is `beforeBody`. `afterRuns` are the labels the change wrote;
-    /// only a line that still carries them can be taken out as one the owner moved.
+    /// When `currentBody` is still `afterBody`, the text is `beforeBody`. `afterRuns` are the labels the change wrote:
+    /// a line comes out only while it has the text and the labels the change wrote, so a line the owner typed again
+    /// stays. `carried` (from `ChangeJournal.carried`) picks which copy of a moved line is the change's.
     static func revert(
         beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun] = [],
-        currentBody: String, currentRuns: [TaintRun]
+        currentBody: String, currentRuns: [TaintRun], carried: [Carry]? = nil
     ) throws -> Result {
         let exact = try revert(
-            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
-            currentRuns: currentRuns, loose: false)
+            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, afterRuns: afterRuns,
+            currentBody: currentBody, currentRuns: currentRuns, carried: carried, loose: false)
         guard exact.kept else { return exact }
         let loose = try revert(
-            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
-            currentRuns: currentRuns, loose: true)
+            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, afterRuns: afterRuns,
+            currentBody: currentBody, currentRuns: currentRuns, carried: carried, loose: true)
         guard loose.kept else { return loose }
         return try movedAdditions(
             beforeBody: beforeBody, afterBody: afterBody, afterRuns: afterRuns, currentBody: currentBody,
-            currentRuns: currentRuns)
+            currentRuns: currentRuns, carried: carried)
             ?? exact
+    }
+
+    /// The units of `afterBody` the change added (no match in `beforeBody`) and of those the ones it wrote (not
+    /// first-party, not white space).
+    private struct Written {
+        var added: [Bool]
+        var wrote: [Bool]
+
+        init(beforeBody: String, afterBody: String, afterLabels: [TaintLabel]) throws {
+            let afterUnits = Array(afterBody.utf16)
+            let fromBefore = try TaintRuns.matchedOldIndex(previous: Array(beforeBody.utf16), next: afterUnits)
+            let space = Set(" \t\n\r".utf16)
+            let added = fromBefore.map { $0 == nil }
+            self.added = added
+            wrote = afterUnits.indices.map { index in
+                added[index] && afterLabels[index] != .firstParty && !space.contains(afterUnits[index])
+            }
+        }
+
+        /// How many units of a current line were carried from the words the change wrote; nil when a labelled unit
+        /// of it came from text the change did not add (a line the note had, a clipping) or from another author's
+        /// save (another step's line with the same words): that line is not the change's.
+        func ownUnits(_ range: Range<Int>, carried: [Carry]?, labels: [TaintLabel]) -> Int? {
+            guard let carried else { return 0 }
+            var count = 0
+            for unit in range {
+                switch carried[unit] {
+                case .from(let origin):
+                    if added[origin] {
+                        if wrote[origin] { count += 1 }
+                    } else if labels[unit] != .firstParty {
+                        return nil
+                    }
+                case .pasted: break
+                case .other: if labels[unit] != .firstParty { return nil }
+                }
+            }
+            return count
+        }
+    }
+
+    /// A carry map has one entry per current unit, each origin a unit of the after text.
+    private static func check(_ carried: [Carry]?, afterBody: String, currentBody: String) throws {
+        guard let carried else { return }
+        let afterCount = afterBody.utf16.count
+        guard carried.count == currentBody.utf16.count,
+            carried.allSatisfy({
+                if case .from(let origin) = $0 { return (0..<afterCount).contains(origin) } else { return true }
+            })
+        else { throw StoreError.invalidJournal }
+    }
+
+    /// Whether a current unit may be one the change wrote: carried from a written unit, or brought in by an owner's
+    /// save with a label the change wrote.
+    private static func isChanges(
+        _ carry: Carry, label: TaintLabel, written: Written, labelsWritten: Set<TaintLabel>
+    ) -> Bool {
+        guard label != .firstParty else { return false }
+        switch carry {
+        case .from(let index): return written.wrote[index]
+        case .pasted: return labelsWritten.contains(label)
+        case .other: return false
+        }
     }
 
     /// A change that only added lines, whose every added line is still in the note unchanged, with the labels the
@@ -38,8 +112,13 @@ enum LineMerge {
     /// those lines come out wherever they are now, and every other line stays as it is. Nil when the change also
     /// removed or replaced lines, wrote a first-party line, or an added line is no longer in the note with its text
     /// and labels. A line the owner typed is first-party and never matches, nor does a pasted copy with another label.
+    /// With `carried`, a copy that came from another author's save (another step's line with the same words) is not
+    /// this change's, and of the others the one with most units carried from the change's words, then the last, is;
+    /// when every line taken out was followed to the change's words, a line the note had before and has since lost
+    /// (another step's line that was undone) does not stop it.
     private static func movedAdditions(
-        beforeBody: String, afterBody: String, afterRuns: [TaintRun], currentBody: String, currentRuns: [TaintRun]
+        beforeBody: String, afterBody: String, afterRuns: [TaintRun], currentBody: String, currentRuns: [TaintRun],
+        carried: [Carry]?
     ) throws -> Result? {
         let before = try lines(of: beforeBody)
         let after = try lines(of: afterBody)
@@ -47,17 +126,14 @@ enum LineMerge {
         let edits = try myers(before.map { key($0.text, true) }, after.map { key($0.text, true) })
         let afterLabels = try TaintRuns.labels(for: afterBody, runs: afterRuns)
         let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
-        /// A line's text and labels without its line break.
-        func written(_ line: TextLine, _ labels: [TaintLabel]) -> (text: String, labels: ArraySlice<TaintLabel>) {
-            let text = key(line.text, true)
-            return (text, labels[line.utf16Start..<(line.utf16Start + text.utf16.count)])
-        }
+        let written = try Written(beforeBody: beforeBody, afterBody: afterBody, afterLabels: afterLabels)
+        try check(carried, afterBody: afterBody, currentBody: currentBody)
         var added: [(text: String, labels: ArraySlice<TaintLabel>)] = []
         for edit in edits {
             switch edit {
             case .delete: return nil
             case .insert(let line):
-                let line = written(after[line], afterLabels)
+                let line = labelled(after[line], afterLabels)
                 guard !line.text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
                 guard line.labels.allSatisfy({ $0 != .firstParty }) else { return nil }
                 added.append(line)
@@ -66,20 +142,31 @@ enum LineMerge {
         }
         guard !added.isEmpty else { return nil }
         var removed = Set<Int>()
+        var followed = carried != nil
         for line in added {
-            // The last copy: a line the note had before keeps an earlier place.
-            let pick = current.indices.last { index in
-                let candidate = written(current[index], currentLabels)
-                return !removed.contains(index) && candidate.text.utf8.elementsEqual(line.text.utf8)
-                    && candidate.labels.elementsEqual(line.labels)
+            let candidates = current.indices.compactMap { index -> (index: Int, own: Int)? in
+                let candidate = labelled(current[index], currentLabels)
+                guard !removed.contains(index), candidate.text.utf8.elementsEqual(line.text.utf8),
+                    candidate.labels.elementsEqual(line.labels),
+                    let own = written.ownUnits(
+                        current[index].utf16Start..<current[index].utf16End, carried: carried, labels: currentLabels)
+                else { return nil }
+                return (index, own)
             }
-            guard let pick else { return nil }
-            removed.insert(pick)
+            // Most units from the change's words, then the last copy: a line the note had before keeps its place.
+            guard let pick = candidates.max(by: { ($0.own, $0.index) < ($1.own, $1.index) }) else { return nil }
+            removed.insert(pick.index)
+            followed = followed && pick.own > 0
         }
-        // The rest must still hold every line the note had before, as many times.
+        // Unless the saves since followed every line taken out to the change's words, the rest must still hold every
+        // line the note had before, as many times (a line the note had and has since lost is then no reason to keep
+        // the change's line).
         var remaining = current.indices.filter { !removed.contains($0) }.map { key(current[$0].text, true) }
         for line in before {
-            guard let index = remaining.firstIndex(of: key(line.text, true)) else { return nil }
+            guard let index = remaining.firstIndex(of: key(line.text, true)) else {
+                if followed { continue }
+                return nil
+            }
             remaining.remove(at: index)
         }
         var body = ""
@@ -101,16 +188,28 @@ enum LineMerge {
     }
 
     private static func revert(
-        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, currentBody: String, currentRuns: [TaintRun],
-        loose: Bool
+        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun], currentBody: String,
+        currentRuns: [TaintRun], carried: [Carry]?, loose: Bool
     ) throws -> Result {
         let before = try lines(of: beforeBody)
         let after = try lines(of: afterBody)
         let current = try lines(of: currentBody)
         let edits = try myers(before.map { key($0.text, loose) }, after.map { key($0.text, loose) })
-        let applied = apply(edits, before: before, after: after, current: current, loose: loose)
         let beforeLabels = try TaintRuns.labels(for: beforeBody, runs: beforeRuns)
+        let afterLabels = try TaintRuns.labels(for: afterBody, runs: afterRuns)
         let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
+        try check(carried, afterBody: afterBody, currentBody: currentBody)
+        let written = try Written(beforeBody: beforeBody, afterBody: afterBody, afterLabels: afterLabels)
+        // An added line is found again only with the text (its line break aside when `loose`) and the labels the change
+        // wrote, and not as a copy another author's save brought in.
+        let applied = apply(edits, before: before, after: after, current: current, loose: loose) { line, index in
+            let wrote = labelled(after[line], afterLabels)
+            let now = labelled(current[index], currentLabels)
+            return key(after[line].text, loose).utf8.elementsEqual(key(current[index].text, loose).utf8)
+                && wrote.labels.elementsEqual(now.labels)
+                && written.ownUnits(
+                    current[index].utf16Start..<current[index].utf16End, carried: carried, labels: currentLabels) != nil
+        }
         var merged = try merge(
             applied.pieces, before: before, beforeLabels: beforeLabels, current: current,
             currentLabels: currentLabels)
@@ -123,49 +222,84 @@ enum LineMerge {
             merged.body.removeLast()
             merged.runs = TaintRuns.runs(from: labels)
         }
-        if currentBody.utf8.elementsEqual(afterBody.utf8) && !merged.body.utf8.elementsEqual(beforeBody.utf8) {
+        if currentBody.utf8.elementsEqual(afterBody.utf8), currentLabels == afterLabels, carried == nil,
+            !merged.body.utf8.elementsEqual(beforeBody.utf8)
+        {
             throw StoreError.invalidJournal
         }
         return Result(body: merged.body, runs: merged.runs, kept: applied.kept)
     }
 
+    /// A line's text and labels without its line break.
+    private static func labelled(_ line: TextLine, _ labels: [TaintLabel]) -> (
+        text: String, labels: ArraySlice<TaintLabel>
+    ) {
+        let text = key(line.text, true)
+        return (text, labels[line.utf16Start..<(line.utf16Start + text.utf16.count)])
+    }
+
+    /// The text and labels of a line as one key, for comparing lines of different versions.
+    static func lineKeys(_ body: String, runs: [TaintRun]) throws -> [String] {
+        let labels = try TaintRuns.labels(for: body, runs: runs)
+        return try lines(of: body).map { line in
+            let line = labelled(line, labels)
+            return line.text + "\u{0}" + line.labels.map(\.rawValue).joined(separator: ",")
+        }
+    }
+
+    /// The lines a change added (its insertions, matched without line breaks) as `lineKeys`.
+    static func addedLineKeys(beforeBody: String, afterBody: String, afterRuns: [TaintRun]) throws -> [String] {
+        let before = try lines(of: beforeBody).map { key($0.text, true) }
+        let after = try lines(of: afterBody)
+        let keys = try lineKeys(afterBody, runs: afterRuns)
+        return try myers(before, after.map { key($0.text, true) }).compactMap { edit in
+            if case .insert(let line) = edit { return keys[line] }
+            return nil
+        }
+    }
+
     /// Whether undoing the change leaves text that this change wrote: the revert keeps a hunk, and a line of
-    /// `currentBody` that `beforeBody` lacked still holds a unit that is labelled `mixed` or `third-party` and that was
-    /// carried from a unit the change added (one of `afterBody` with no match in `beforeBody`, with the change's label,
-    /// not white space). `carried` maps each current unit to the after unit its label came from (the store follows
-    /// the saves in between); without it the character matcher of stored labels (`TaintRuns.matchedOldIndex`) maps
-    /// `afterBody` to `currentBody` directly. Labelled text the change never wrote (a clipping, another step's line)
-    /// does not count. A word the owner changed inside Halo's line leaves the rest of it Halo's. Undo must not then
-    /// be called done.
+    /// `currentBody` that `beforeBody` lacked still holds a `mixed` or `third-party` unit that may be the change's
+    /// (`isChanges`): carried from a unit the change added (one of `afterBody` with no match in `beforeBody`, with the
+    /// change's label, not white space), or brought in by an owner's save with a label the change wrote (a moved line
+    /// the matcher did not follow). `carried` comes from `ChangeJournal.carried`, which follows the saves in between;
+    /// without it the character matcher of stored labels (`TaintRuns.matchedOldIndex`) maps `afterBody` to
+    /// `currentBody` directly. A line equal in text and labels to one another standing change added (`standing`), with
+    /// units from another author's save, is that change's and does not count. A word the owner changed inside Halo's line leaves the rest of it Halo's.
+    /// Undo must not then be called done.
     ///
-    /// Labels follow the store, not the keyboard: when the owner types over Halo's text in one save without claimed
-    /// runs, or the editor sends runs that leave the typed units unclaimed, the matcher can carry Halo's label onto
-    /// letters they typed (design D7).
+    /// Labels follow the store, not the keyboard (design D7): the matcher of a save can carry Halo's label onto letters
+    /// the owner typed in that save, or onto the first letters of a neighbouring line that shares them (a list
+    /// marker), and those then count. That errs toward keeping Undo open; it never takes text out.
     static func leavesLabelledText(
         beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun], currentBody: String,
-        currentRuns: [TaintRun], carried: [Int?]? = nil
+        currentRuns: [TaintRun], carried: [Carry]? = nil, standing: Set<String> = []
     ) throws -> Bool {
         let result = try revert(
             beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, afterRuns: afterRuns,
-            currentBody: currentBody, currentRuns: currentRuns)
+            currentBody: currentBody, currentRuns: currentRuns, carried: carried)
         guard result.kept else { return false }
-        let afterUnits = Array(afterBody.utf16)
-        let currentUnits = Array(currentBody.utf16)
-        let fromBefore = try TaintRuns.matchedOldIndex(previous: Array(beforeBody.utf16), next: afterUnits)
         let afterLabels = try TaintRuns.labels(for: afterBody, runs: afterRuns)
-        let space = Set(" \t\n\r".utf16)
-        let wrote = afterUnits.indices.map { index in
-            fromBefore[index] == nil && afterLabels[index] != .firstParty && !space.contains(afterUnits[index])
-        }
-        let fromAfter = try carried ?? TaintRuns.matchedOldIndex(previous: afterUnits, next: currentUnits)
-        guard fromAfter.count == currentUnits.count, fromAfter.allSatisfy({ $0.map(wrote.indices.contains) ?? true })
-        else { throw StoreError.invalidJournal }
+        let written = try Written(beforeBody: beforeBody, afterBody: afterBody, afterLabels: afterLabels)
+        let labelsWritten = Set(afterLabels.indices.filter { written.wrote[$0] }.map { afterLabels[$0] })
+        let currentUnits = Array(currentBody.utf16)
+        let fromAfter =
+            try carried
+            ?? TaintRuns.matchedOldIndex(previous: Array(afterBody.utf16), next: currentUnits).map {
+                $0.map(Carry.from) ?? .pasted
+            }
+        try check(fromAfter, afterBody: afterBody, currentBody: currentBody)
         let labels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
         let old = Set(try lines(of: beforeBody).map { key($0.text, true) })
-        return try lines(of: currentBody).contains { line in
-            !old.contains(key(line.text, true))
-                && (line.utf16Start..<line.utf16End).contains { index in
-                    labels[index] != .firstParty && fromAfter[index].map { wrote[$0] } == true
+        let keys = try lineKeys(currentBody, runs: currentRuns)
+        return try lines(of: currentBody).enumerated().contains { index, line in
+            let units = line.utf16Start..<line.utf16End
+            // Another standing step's line: its text and labels, and part of it from that step's save.
+            let anothers =
+                standing.contains(keys[index]) && (carried == nil || units.contains { fromAfter[$0] == .other })
+            return !old.contains(key(line.text, true)) && !anothers
+                && units.contains { unit in
+                    isChanges(fromAfter[unit], label: labels[unit], written: written, labelsWritten: labelsWritten)
                 }
         }
     }
@@ -226,7 +360,8 @@ enum LineMerge {
     }
 
     private static func apply(
-        _ edits: [Edit], before: [TextLine], after: [TextLine], current: [TextLine], loose: Bool
+        _ edits: [Edit], before: [TextLine], after: [TextLine], current: [TextLine], loose: Bool,
+        same: (_ afterLine: Int, _ currentLine: Int) -> Bool
     ) -> (
         pieces: [Piece], kept: Bool
     ) {
@@ -245,9 +380,7 @@ enum LineMerge {
                     for line in hunk.before {
                         pieces.append(.before(line))
                     }
-                } else if let found = find(
-                    hunk.after.map { key(after[$0].text, loose) }, in: current, from: cursor, loose: loose)
-                {
+                } else if let found = find(hunk.after, in: current, from: cursor, same: same) {
                     for line in cursor..<found {
                         pieces.append(.current(line))
                     }
@@ -284,21 +417,17 @@ enum LineMerge {
         cursor = found + 1
     }
 
-    private static func find(_ sequence: [String], in lines: [TextLine], from cursor: Int, loose: Bool) -> Int? {
+    /// The first place from `cursor` where the hunk's added lines stand in a row, each the same by `same`.
+    private static func find(
+        _ sequence: [Int], in lines: [TextLine], from cursor: Int, same: (Int, Int) -> Bool
+    ) -> Int? {
         let width = sequence.count
         guard width > 0 else { return nil }
         let last = lines.count - width
         guard last >= cursor else { return nil }
         var start = cursor
         while start <= last {
-            var matches = true
-            for offset in 0..<width {
-                if !key(lines[start + offset].text, loose).utf8.elementsEqual(sequence[offset].utf8) {
-                    matches = false
-                    break
-                }
-            }
-            if matches { return start }
+            if sequence.indices.allSatisfy({ same(sequence[$0], start + $0) }) { return start }
             start += 1
         }
         return nil
