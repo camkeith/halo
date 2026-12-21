@@ -354,6 +354,24 @@ import Testing
         #expect(try await rig.store.attachmentData(name: "chart.png") == nil)
     }
 
+    /// A dictation inserted into a table row stays in that row: its line break becomes a space and its `|` is stored
+    /// as `\|`, so the rows below stay a table (slice 1 audits).
+    @Test func dictationInATableRowStaysInTheRow() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        let words = try await rig.store.insertDictation(
+            rawText: "one\ntwo | three", cleanedText: nil, bundleID: nil, createdAt: at)
+        let body = "| A | B |\n| --- | --- |\n| x | y |\n| z | w |"
+        let host = try await rig.open(try await rig.store.createNote(title: "Into", body: body, at: at))
+        let view = host.editor.sourceView
+        view.setSelectedRange(NSRange(location: 27, length: 0))
+        host.showInsert()
+        #expect(host.insertPicker?.blockRegion == .table)
+        await host.insert(InsertItem(kind: .dictation, itemID: words, title: "one", detail: ""))
+        #expect(view.string == "| A | B |\n| --- | --- |\n| xone two \\| three | y |\n| z | w |")
+    }
+
     /// A Recent row in a table row stores `\|`, so the row keeps its cells; in front matter the rows are off.
     @Test func libraryRowsWhereTheCaretIs() async throws {
         let rig = try await NoteViewRig()

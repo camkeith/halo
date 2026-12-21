@@ -137,6 +137,22 @@ public enum BlockEdits {
             }
     }
 
+    /// `text` as words in one table cell (design D2, D9): each line break (CRLF, LF, CR, U+2028, U+2029) becomes one
+    /// space, so the row stays one line, and each `|` is written as `\|`, so the row keeps its cells.
+    public static func tableCellText(_ text: String) -> String {
+        var joined = ""
+        var previousWasCR = false
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\n" where previousWasCR: break
+            case "\n", "\r", "\u{2028}", "\u{2029}": joined.append(" ")
+            default: joined.unicodeScalars.append(scalar)
+            }
+            previousWasCR = scalar == "\r"
+        }
+        return escapingPipes(joined)
+    }
+
     /// `text` with each `|` written as `\|`, for an inline item in a table row (design D2, D9).
     public static func escapingPipes(_ text: String) -> String {
         var result = ""

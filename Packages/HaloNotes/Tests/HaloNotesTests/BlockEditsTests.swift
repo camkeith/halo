@@ -357,4 +357,18 @@ import Testing
         #expect(BlockEdits.escapingPipes("a\\|b") == "a\\|b")
         #expect(BlockEdits.escapingPipes("a\\\\|b") == "a\\\\\\|b")
     }
+
+    /// Words for one table cell: every kind of line break is one space and pipes are escaped, so the row stays one
+    /// row with its cells (slice 1 product and run audits).
+    @Test func tableCellTextStaysInTheRow() {
+        #expect(BlockEdits.tableCellText("one\ntwo") == "one two")
+        #expect(BlockEdits.tableCellText("one\r\ntwo\rthree\u{2028}four\u{2029}five") == "one two three four five")
+        #expect(BlockEdits.tableCellText("a|b\n\nc") == "a\\|b  c")
+        #expect(BlockEdits.tableCellText("plain") == "plain")
+        let row = "| A | B |\n| --- | --- |\n| x | y |"
+        let inserted = (row as NSString).replacingCharacters(
+            in: NSRange(location: 27, length: 0), with: BlockEdits.tableCellText(" one\ntwo | three"))
+        #expect(inserted == "| A | B |\n| --- | --- |\n| x one two \\| three | y |")
+        #expect(shape(inserted) == shape(row))
+    }
 }

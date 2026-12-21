@@ -191,10 +191,11 @@ extension NoteEditorHost {
         _ text: String, linkAt start: Int = 0, length: Int? = nil, in view: HaloTextView, label: EditorTaint
     ) {
         view.window?.makeFirstResponder(view)
-        // Dictated words in a table's lines keep the row's cells too.
+        // Dictated words in a table's lines stay in the row and keep its cells: a line break becomes a space and each
+        // `|` is stored as `\|` (`BlockEdits.tableCellText`).
         if BlockEdits.region(in: view.string, selection: view.selectedRange()) == .table {
-            let escaped = BlockEdits.escapingPipes(text)
-            if escaped != text { return place(escaped, in: view, label: label) }
+            let cell = BlockEdits.tableCellText(text)
+            if cell != text { return place(cell, in: view, label: label) }
         }
         view.insert(
             text, runs: [EditorTaintRun(start: start, end: start + (length ?? text.utf16.count), label: label)],
