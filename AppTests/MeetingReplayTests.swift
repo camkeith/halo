@@ -172,8 +172,7 @@ import Testing
         reader.toggle()
         #expect(!reader.isPlaying && view.appliedBound == 17)
         reader.toggle()
-        try #require(await eventually { !call.output.finish.isEmpty })
-        for finish in call.output.finish { for track in MeetingTrack.allCases { finish(track) } }
+        try await Self.playOut(call)
         #expect(await eventually { !reader.isPlaying })
         #expect(view.appliedBound == -1)
     }
@@ -467,6 +466,21 @@ import Testing
         return owner
     }
 
+    /// Plays the rest of the audio out: every chunk the queue schedules finishes on both tracks, also the ones it
+    /// schedules while earlier ones finish, until the playback ends. The queue reads a chunk a second and schedules
+    /// each after its read, so a slower Mac may have scheduled only the first when it starts.
+    private static func playOut(_ call: Recorded) async throws {
+        var finished = 0
+        while call.playback.isPlaying {
+            try #require(await eventually { call.output.finish.count > finished || !call.playback.isPlaying })
+            let scheduled = call.output.finish
+            guard scheduled.count > finished else { continue }
+            let new = scheduled[finished...]
+            finished = scheduled.count
+            for finish in new { for track in MeetingTrack.allCases { finish(track) } }
+        }
+    }
+
     @MainActor private final class Changes { var count = 0 }
 
     /// Counts each change of what `read` reads.
@@ -565,8 +579,7 @@ import Testing
         await Self.settle()
         #expect(playback.currentChapter?.title == "Shipping" && playback.playbackPosition == 1.9)
         playback.play()
-        try #require(await eventually { !call.output.finish.isEmpty })
-        for finish in call.output.finish { for track in MeetingTrack.allCases { finish(track) } }
+        try await Self.playOut(call)
         #expect(await eventually { playback.currentChapter == nil })
     }
 
@@ -689,8 +702,7 @@ import Testing
         let playback = call.playback
         playback.setChapters(Self.chapters, marks: [], owner: owner)
         playback.play()
-        try #require(await eventually { !call.output.finish.isEmpty })
-        for finish in call.output.finish { for track in MeetingTrack.allCases { finish(track) } }
+        try await Self.playOut(call)
         #expect(await eventually { !playback.isPlaying && playback.currentChapter == nil })
         let first = try #require(playback.shownChapters.first)
         playback.playChapter(first)
