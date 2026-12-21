@@ -229,6 +229,9 @@ public struct InputEnvironment: Sendable, Equatable {
     /// How the last session ended or a Paste Last write was rejected. Remains readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
     @ObservationIgnored public private(set) var lastOutcomeSessionID: UUID?
+    /// Whether the session of `lastOutcome` gave its words to Halo's own view (`TextInserter.insertInProcess`). They
+    /// never touch the clipboard, so a paste notice is not for them (add-notes-live-editing D4).
+    @ObservationIgnored public private(set) var lastOutcomeInProcess = false
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
     /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts.
@@ -335,6 +338,8 @@ public struct InputEnvironment: Sendable, Equatable {
         var stoppedAt: Duration?
         var landedAt: Duration?
         var pauses = 0
+        /// Its words went to Halo's own view in process, for `lastOutcomeInProcess`.
+        var inProcess = false
         /// Esc ended it while it was finishing: the transcript is kept for Paste Last only.
         var cancelled = false
         /// Its target was a password field: nothing is kept, and a late Esc does not relabel it
@@ -1412,6 +1417,7 @@ public struct InputEnvironment: Sendable, Equatable {
                                 // note that has the focus now (D7's focus-change rule, M27).
                                 outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
                             } else if inProcess, let inserted = inserter.insertInProcess(text) {
+                                session.inProcess = true
                                 session.snapshot?.cancel()
                                 session.appName = frontmost()?.name
                                 insertionTiming.pasteDispatchHostTime = mach_absolute_time()
@@ -1858,6 +1864,7 @@ public struct InputEnvironment: Sendable, Equatable {
         onBackgroundWorkSignal?(signal)
         publish(signal)
         recordOutcome(outcome, session: session.id)
+        lastOutcomeInProcess = session.inProcess
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))
         case .failed(let failure): show(.failed(failure))
@@ -1871,6 +1878,7 @@ public struct InputEnvironment: Sendable, Equatable {
         lastOutcome = outcome
         lastOutcomeDate = Date()
         lastOutcomeSessionID = session
+        lastOutcomeInProcess = false
         if case .failed(.notInserted(.pasteboardRejected, _)) = outcome {
             pasteboardRejectionID = UUID()
         }

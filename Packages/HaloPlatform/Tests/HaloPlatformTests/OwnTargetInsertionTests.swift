@@ -126,6 +126,35 @@ struct OwnTargetInsertionTests {
         #expect(rig.world.snapshot.value.value == "Hi ")
     }
 
+    /// Words a busy or composing note queues settle unverified in process, which the store edition's
+    /// paste notice skips: no clipboard was written. A session that pastes elsewhere is not in process.
+    @Test func queuedWordsSayTheyWentInProcess() async {
+        let rig = DictationRig()
+        rig.controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(!rig.controller.lastOutcomeInProcess)
+
+        let own = FakeOwnTarget()
+        own.landing = .pending
+        rig.inserter.ownTarget = { own }
+        rig.fnDown()
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        #expect(await eventually { own.inserted == ["hello there"] })
+        #expect(await eventually { rig.controller.lastOutcome == .inserted(.unverified) })
+        #expect(rig.controller.lastOutcomeInProcess)
+        let changeCount = rig.world.snapshot.changeCount
+        rig.controller.pasteLast()
+        #expect(await eventually { own.inserted.count == 2 })
+        #expect(rig.world.snapshot.changeCount == changeCount)
+    }
+
     @Test func pasteLastIntoAFocusedNoteGoesInProcess() async {
         let rig = DictationRig()
         rig.controller.startListening()

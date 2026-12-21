@@ -283,7 +283,7 @@ struct IslandFullScreenState {
                         self.checkFailureAudio(session: session, context: context)
                     case .failed(.copiedInstead(.noTextField, _)):
                         self.checkSavedTranscript(session: session, outcome: outcome, context: context)
-                    case .inserted(.unverified) where self.sources.isAppStore:
+                    case .inserted(.unverified) where self.sources.isAppStore && !self.wentInProcess(session):
                         self.checkSavedPaste(session: session, outcome: outcome, context: context)
                     default:
                         self.sources.notices.dictationEnded(outcome, sessionID: session, context: context)
@@ -350,6 +350,12 @@ struct IslandFullScreenState {
             push()
             sources.notices.dictationEnded(outcome, sessionID: session, context: context)
         }
+    }
+
+    /// Whether `session`'s words went to Halo's own view, queued until it can take them: no clipboard was written, so
+    /// no paste notice is due (add-notes-live-editing D4).
+    private func wentInProcess(_ session: UUID) -> Bool {
+        sources.controller.lastOutcomeSessionID == session && sources.controller.lastOutcomeInProcess
     }
 
     /// The store edition's unconfirmed paste: the first few say where the words are, and later ones stay quiet. A failed

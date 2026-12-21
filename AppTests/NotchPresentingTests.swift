@@ -563,6 +563,41 @@ import Testing
         }
     }
 
+    /// A note's text view that queues every dictation, as one does while busy or composing.
+    @MainActor private final class QueuingNote: OwnTextTarget {
+        private(set) var inserted: [String] = []
+        func insert(_ text: String) -> OwnTextLanding {
+            inserted.append(text)
+            return .pending
+        }
+    }
+
+    /// Words a note queues while it is busy or composing never use the clipboard, so the store edition's paste notice
+    /// does not show for them (add-notes-live-editing D4, round 3 B2).
+    @Test func queuedNoteWordsBringNoPasteNotice() async throws {
+        let note = QueuingNote()
+        let fixture = BarFixture(storePaste: true, ownTarget: note)
+        let toasts = ToastLog()
+        fixture.notices.toast = toasts
+        let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(), saveResult: { _ in .saved }, settings: settings, isAppStore: true,
+            read: { .normalWindow })
+        defer { link.host.setScreenSuppressed(true) }
+        link.start()
+
+        fixture.dictation.startFromMenu()
+        fixture.dictation.stop()
+
+        try #require(await eventually { note.inserted.count == 1 })
+        try #require(await eventually { fixture.dictation.lastOutcome == .inserted(.unverified) })
+        #expect(fixture.dictation.lastOutcomeInProcess)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(toasts.titles.isEmpty)
+        #expect(settings.pasteNoticesShown == 0)
+        #expect(fixture.copiedWords == nil)
+    }
+
     @Test(arguments: [NoticeQueue.Surface.notch, .floatingBar])
     func failedDictationNoticesDoNotExposeTheWords(surface: NoticeQueue.Surface) async throws {
         let privateWords = "Synthetic cobalt orchard phrase"
@@ -1116,7 +1151,7 @@ import Testing
             history: DictationHistorySink = .none, speech: DictationTranscriber? = nil,
             effects: NoticeCenter.Effects = .init(), noTextField: Bool = false, failCopy: Bool = false,
             captureAnnouncements: PresentationAnnouncement? = nil, appNotAllowed: Bool = false,
-            focus: (any AccessibilityClient)? = nil, storePaste: Bool = false
+            focus: (any AccessibilityClient)? = nil, storePaste: Bool = false, ownTarget: (any OwnTextTarget)? = nil
         ) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
@@ -1144,6 +1179,7 @@ import Testing
                 poster: storePaste ? KeyPoster(flags: { [] }, post: { _, _ in }) : KeyPoster(), clock: clock,
                 scope: scope, trusted: { _ in storePaste }, pasteKey: { storePaste ? 9 : nil },
                 inputMode: { storePaste }, pasteGate: pasteGate)
+            if let ownTarget { inserter.ownTarget = { ownTarget } }
             dictation = DictationController(
                 .init(
                     source: OnboardingModelTests.FakeKeySource(),
