@@ -42,6 +42,21 @@ import Testing
         #expect(runs.last?.label == .thirdParty)
     }
 
+    /// The line break Ask puts before its text takes the step's label too, so no unit of the addition is left to
+    /// the store's default label (agent round 5).
+    @Test func theLineBreakBeforeAsksTextTakesItsLabel() async throws {
+        let rig = try await NotesRig()
+        defer { rig.files.remove() }
+        let note = try await rig.store.createNote(title: "Plan", body: "Mine", at: rig.instant)
+        let reply = try await runningReply(rig)
+        var run = AgentRun(passages: [.init(kind: "note", id: note)])
+        let outcome = await writer(rig).write(
+            .addToNote, try arguments(.addToNote, ["item": "1", "text": "Buy milk"]), replyID: reply, run: &run)
+        _ = try outcome.result.get()
+        #expect(try await rig.store.noteBody(id: note) == "Mine\nBuy milk")
+        #expect(try await rig.store.noteTaintRuns(id: note) == [TaintRun(start: 4, end: 13, label: .mixed)])
+    }
+
     @Test func refusalsNameWhatToDoAndWriteNothing() async throws {
         let rig = try await NotesRig()
         defer { rig.files.remove() }

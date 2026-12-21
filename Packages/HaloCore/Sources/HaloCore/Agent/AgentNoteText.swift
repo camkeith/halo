@@ -2,10 +2,15 @@ import Foundation
 
 /// Where `add_to_note` puts its text (add-agent-tools D5): at the end of the note, or at the end of one section.
 public enum AgentNoteText {
-    /// The note after the addition, and the UTF-16 range of the added text in it, for its taint run.
+    /// The note after the addition, the UTF-16 range of the added text in it, and the range of everything inserted,
+    /// which takes the step's taint run so no unit of the addition is left to the store's default label: the added
+    /// text with one line break. The text goes on a line of its own, so of the two line breaks around it one is the
+    /// note's and one is new; `inserted` counts the one the store's matcher (common prefix first) finds new: the one
+    /// after the text when the note goes on with a line feed after it, else the one before.
     public struct Addition: Equatable, Sendable {
         public var body: String
         public var added: Range<Int>
+        public var inserted: Range<Int>
     }
 
     /// An ATX heading (`#` to `######`) outside fenced code. Setext headings are not sections here.
@@ -28,7 +33,9 @@ public enum AgentNoteText {
             let start = body.utf16.count
             let separator = body.isEmpty || body.hasSuffix("\n") ? "" : "\n"
             let added = start + separator.utf16.count
-            return Addition(body: body + separator + text, added: added..<(added + text.utf16.count))
+            return Addition(
+                body: body + separator + text, added: added..<(added + text.utf16.count),
+                inserted: start..<(added + text.utf16.count))
         }
         let all = headings(in: body)
         let wanted = fold(heading)
@@ -48,7 +55,10 @@ public enum AgentNoteText {
         let before = String(decoding: utf16[..<at], as: UTF16.self)
         let after = String(decoding: utf16[at...], as: UTF16.self)
         let added = at + 1
-        return Addition(body: before + "\n" + text + after, added: added..<(added + text.utf16.count))
+        let addedEnd = added + text.utf16.count
+        return Addition(
+            body: before + "\n" + text + after, added: added..<addedEnd,
+            inserted: at < utf16.count && utf16[at] == 0x0A ? added..<(addedEnd + 1) : at..<addedEnd)
     }
 
     public static func headings(in body: String) -> [Heading] {

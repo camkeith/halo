@@ -391,13 +391,18 @@ import Synchronization
                             throw StoreError.invalidJournal
                         }
                         let addition = try AgentNoteText.adding(text, to: note.body, under: heading)
-                        // The owner's labels stay on their words, which move by what was inserted before them.
-                        let length = addition.body.utf16.count - note.body.utf16.count
+                        // The owner's labels stay on their words, which move by what was inserted before them. The
+                        // step's label covers the new line break too (`AgentNoteText.Addition.inserted`), so no unit
+                        // of the addition takes the store's default label.
                         let runs =
                             Self.shifted(
-                                try await store.noteTaintRuns(id: id), at: addition.added.upperBound - length,
-                                by: length)
-                            + [TaintRun(start: addition.added.lowerBound, end: addition.added.upperBound, label: label)]
+                                try await store.noteTaintRuns(id: id), at: addition.inserted.lowerBound,
+                                by: addition.inserted.count)
+                            + [
+                                TaintRun(
+                                    start: addition.inserted.lowerBound, end: addition.inserted.upperBound,
+                                    label: label)
+                            ]
                         return try await store.commitNotes(
                             [
                                 NoteEdit(
@@ -423,7 +428,7 @@ import Synchronization
         let key = days.dateKey(day)
         let base = days.title(day, format: settings.effectiveDailyTitleFormat)
         let addition = try AgentNoteText.adding(text, to: "", under: heading)
-        let runs = [TaintRun(start: addition.added.lowerBound, end: addition.added.upperBound, label: label)]
+        let runs = [TaintRun(start: addition.inserted.lowerBound, end: addition.inserted.upperBound, label: label)]
         var number = 1
         while true {
             let title = number == 1 ? base : "\(base) \(number)"

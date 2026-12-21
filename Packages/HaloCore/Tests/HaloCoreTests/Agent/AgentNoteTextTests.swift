@@ -32,6 +32,24 @@ import Testing
         #expect(empty.body == "## Later\nSoon\n\n## Now\nx")
     }
 
+    /// Everything the addition inserted, with one line break, so the step's label covers it all: the break after
+    /// the text when a line feed follows it (the store's matcher pairs the one before with the note's), else the one
+    /// before.
+    @Test func insertedCoversTheNewLineBreak() throws {
+        for (body, heading, inserted) in [
+            ("", nil, "Soon"), ("Plan", nil, "\nSoon"), ("Plan\n", nil, "Soon"),
+            ("# A\nx\n# B\ny", "A", "Soon\n"), ("# A\nx", "A", "\nSoon"), ("# A\nx\n\n# B", "A", "Soon\n"),
+            ("## 🚢 Boat\r\nCameron 👋\r\n## Dock", "🚢 boat", "\nSoon"),
+        ] as [(String, String?, String)] {
+            let result = try AgentNoteText.adding("Soon", to: body, under: heading)
+            let utf16 = Array(result.body.utf16)
+            #expect(String(decoding: utf16[result.inserted], as: UTF16.self) == inserted, "\(body.debugDescription)")
+            #expect(result.inserted.lowerBound <= result.added.lowerBound)
+            #expect(result.inserted.upperBound >= result.added.upperBound)
+            #expect(result.inserted.count == result.body.utf16.count - body.utf16.count)
+        }
+    }
+
     @Test func anUnknownHeadingListsTheHeadings() {
         #expect(throws: AgentCallError("the note has no heading Budget. Its headings are: Move, Packing")) {
             try AgentNoteText.adding("x", to: "# Move\n## Packing ##\n", under: "Budget")
