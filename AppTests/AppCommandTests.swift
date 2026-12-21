@@ -1012,6 +1012,57 @@ extension AppCommandTests {
         #expect(!rig.queue.isBusy, "\(how)")
     }
 
+    /// A Replace past its chord, retired by a new command that opens no panel, whose own app then quits before the
+    /// write returns: no toast, so the original is not kept for an app that is gone (round 5).
+    @Test func aRetiredReplaceWhoseAppQuitPostsNothing() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.holdAfterChord = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        rig.capture = .elsewhere
+        rig.front = nil
+        let id = UUID()
+        rig.controller.began(id)
+        rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
+        rig.controller.appQuit(Self.mail.pid)
+        rig.holdAfterChord = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        #expect(rig.toast?.title != "Replaced in Mail")
+        #expect(rig.originals.current == 0)
+    }
+
+    /// While Halo's quit waits for the queue, a Replace or an Undo whose turn comes is refused before it reads the
+    /// field again: nothing is written (round 5).
+    @Test func aQuitWaitRefusesAReplaceAtItsTurn() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.queue.refusesInsertions = true
+        await rig.accept()
+        rig.queue.refusesInsertions = false
+        #expect(rig.inserts.isEmpty)
+        #expect(rig.ax.value == Self.message)
+        #expect(rig.controller.isPresented && rig.controller.refusal == .notPasted)
+    }
+
+    @Test func aQuitWaitRefusesAnUndoAtItsTurn() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        let replaced = rig.ax.value
+        let inserts = rig.inserts.count
+        rig.queue.refusesInsertions = true
+        try await rig.pressToast()
+        rig.queue.refusesInsertions = false
+        #expect(rig.inserts.count == inserts)
+        #expect(rig.ax.value == replaced)
+        #expect(rig.toast?.title == "Couldn't undo in Mail")
+    }
+
     /// The same after lock, sleep or quit, or the app quitting: no toast, and no original outlives the drop.
     @Test(arguments: ["drop", "quit"]) func aReplaceDroppedAfterItsChordPostsNothing(how: String) async throws {
         let rig = try Rig([Self.reply()])

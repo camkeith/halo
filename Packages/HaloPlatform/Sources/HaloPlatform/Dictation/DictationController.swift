@@ -1397,7 +1397,8 @@ public struct InputEnvironment: Sendable, Equatable {
                             await waitForTurn()
                         }
                     }
-                    let reread = asked || waited
+                    // Refused during Halo's quit (the insert below ends `.cancelled`): no second read or cleanup (round 5).
+                    let reread = (asked || waited) && !inserter.queue.refusesInsertions
                     if reread, let field = inProcessTarget?() {
                         // The focus moved into Halo's own field during the request (add-ask D13).
                         if now != nil, !session.cancelled {

@@ -305,7 +305,7 @@ struct InsertionQuitTests {
         #expect(world.snapshot.clip == .promise(Self.text))
     }
 
-    // MARK: Refused while quitting (round 4, note 5)
+    // MARK: Refused while quitting (round 4, note 4)
 
     /// While Halo's quit waits for the queue, an insertion that has not begun writes nothing.
     @Test func aQuitWaitRefusesANewInsertion() async {

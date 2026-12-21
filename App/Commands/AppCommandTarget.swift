@@ -115,6 +115,8 @@ import Synchronization
         await access.queue.enter(.replace)
         defer { access.queue.leave() }
         guard isWanted() else { return .dropped }
+        // Halo is quitting: refused before the field is read again, as the inserter would refuse it (round 5).
+        guard !access.queue.refusesInsertions else { return .notPasted }
         guard let fresh = await access.recheck(proof, access.frontmost()) else {
             return isWanted() ? .selectionChanged : .dropped
         }

@@ -101,6 +101,9 @@ import SwiftUI
     /// Counts lock, sleep, quit and the target app quitting: a Replace that lands after one of them posts no toast, so
     /// no original outlives the drop.
     @ObservationIgnored private var drops = 0
+    /// Quits per app pid: a Replace that lands after its own app quit posts nothing, even when its panel is gone
+    /// (round 5).
+    @ObservationIgnored private var appQuits: [pid_t: Int] = [:]
     /// The app of the live Undo toast, so its quitting retires it. A pid only: no text.
     @ObservationIgnored private var replacedPID: pid_t?
     /// Changes on `drop()`, so an Undo that was running posts nothing after it.
@@ -286,6 +289,8 @@ import SwiftUI
             let wanted = AppCommandTarget.Wanted()
             acceptWanted = wanted
             let drops = drops
+            let pid = app.proof.target.app.pid
+            let quits = appQuits[pid, default: 0]
             accepting = Task {
                 let outcome = await app.apply(
                     text, access: dependencies.apps, wanted: wanted,
@@ -298,7 +303,7 @@ import SwiftUI
                 // A Replace retired after its chord (a new command, or the panel running again) still wrote: its toast keeps Undo and
                 // Copy Original. Only a drop (lock, sleep, quit, the app quitting) posts nothing (round 3, note 5).
                 let current = self.presentation == presentation
-                guard current || self.drops == drops else { return }
+                guard current || (self.drops == drops && self.appQuits[pid, default: 0] == quits) else { return }
                 if current { isApplying = false }
                 HaloLog.app.notice(
                     "command apply outcome=\(Self.code(outcome), privacy: .public) restore=\(app.restore.rawValue, privacy: .public)"
@@ -449,7 +454,8 @@ import SwiftUI
                 // A job on the insertion queue: after a dictation or Paste Last being written and its restore, and
                 // the field is read once the turn comes (round 2).
                 await apps.queue.enter(.undo)
-                if self?.generation == generation,
+                // Halo is quitting: refused before the field is read again (round 5).
+                if self?.generation == generation, !apps.queue.refusesInsertions,
                     let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
                     self?.generation == generation
                 {
@@ -563,6 +569,7 @@ import SwiftUI
 
     /// The app a command works on quit: its panel closes, and its Undo toast goes with the original.
     func appQuit(_ pid: pid_t) {
+        appQuits[pid, default: 0] += 1
         if target?.app?.proof.target.app.pid == pid {
             drops += 1
             close()

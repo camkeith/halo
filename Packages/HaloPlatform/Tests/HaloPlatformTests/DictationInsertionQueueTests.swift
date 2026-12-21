@@ -56,6 +56,24 @@ struct DictationInsertionQueueTests {
         #expect(await eventually { !queue.isBusy })
     }
 
+    /// Halo's quit waits for the queue: the dictation whose turn comes then is refused before it reads its target
+    /// again or is cleaned again, and writes nothing (round 5).
+    @Test func aDictationRefusedDuringAQuitReadsNothingAgain() async {
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        let reads = rig.ax.targetReads
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { !queue.isBusy })
+        queue.refusesInsertions = false
+        for _ in 0..<50 { await Task.yield() }
+        #expect(rig.ax.targetReads == reads, "read the target again while refused")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.events.isEmpty)
+    }
+
     /// The queue goes straight to the dictation that waited: nothing can take it between the command letting go and
     /// the dictation's turn (mutant D5).
     @Test func theQueueGoesToTheWaitingDictationFirst() async {
