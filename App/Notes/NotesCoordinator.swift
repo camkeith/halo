@@ -726,8 +726,10 @@ import Synchronization
                     guard await self.closeIfOpen(created.id),
                         let record = try await self.store.noteRecord(id: created.id)
                     else { throw StoreError.invalidJournal }
-                    if record.versionID == created.version {
-                        try await self.store.deleteNoteNow(id: created.id)
+                    // One with a memory goes to Trash, where the memory and the answers that used it stay for now.
+                    if record.versionID == created.version,
+                        try await self.store.deleteUnrememberedNote(id: created.id)
+                    {
                         self.notesChanged()
                         return .deleted
                     }

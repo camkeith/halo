@@ -46,6 +46,7 @@ public enum AskMessageAction: String {
     case retrySend = "Retry Send"
     case restoreDraft = "Restore Draft"
     case remove = "Remove"
+    case remember = "Remember…"
 }
 
 struct AskVersions: View {
@@ -155,6 +156,7 @@ public struct AskMessageRow: View {
     let canSend: Bool
     let canAddFiles: Bool
     let canEdit: Bool
+    let canRemember: Bool
     let appearance: AskAppearance
     let cards: AskCardActions
     let toggleLookIn: (String) -> LookInMenuInput?
@@ -169,7 +171,8 @@ public struct AskMessageRow: View {
 
     public init(
         message: AskMessageInput, editing: Binding<String>? = nil, canSend: Bool,
-        canAddFiles: Bool = true, canEdit: Bool = true, appearance: AskAppearance, cards: AskCardActions,
+        canAddFiles: Bool = true, canEdit: Bool = true, canRemember: Bool = false, appearance: AskAppearance,
+        cards: AskCardActions,
         toggleLookIn: @escaping (String) -> LookInMenuInput?, copy: (() -> Bool)? = nil,
         perform: @escaping (AskMessageAction) -> Void
     ) {
@@ -178,6 +181,7 @@ public struct AskMessageRow: View {
         self.canSend = canSend
         self.canAddFiles = canAddFiles
         self.canEdit = canEdit
+        self.canRemember = canRemember
         self.appearance = appearance
         self.cards = cards
         self.toggleLookIn = toggleLookIn
@@ -278,7 +282,11 @@ public struct AskMessageRow: View {
                             items: actionItems,
                             revealed: hover || focus || copyFeedback.deadline != nil, appearance: appearance
                         ) { name in
-                            if name == "Copy" { copy() } else { perform(.edit) }
+                            if name == "Copy" {
+                                copy()
+                            } else if let action = AskMessageAction(rawValue: name) {
+                                perform(action)
+                            }
                         }
                         AskVersions(ordinal: message.ordinal, count: message.count, appearance: appearance) {
                             perform($0 < 0 ? .previous : .next)
@@ -310,6 +318,8 @@ public struct AskMessageRow: View {
             items.append(.init(name: "Copy", symbol: copyFeedback.deadline == nil ? "doc.on.doc" : "checkmark"))
         }
         if canEdit { items.append(.init(name: "Edit", symbol: "pencil")) }
+        // Selectable text shows the system's own menu, so the context menu alone would hide this over the words.
+        if canRemember { items.append(.init(name: AskMessageAction.remember.rawValue, symbol: "bookmark")) }
         return items
     }
 
@@ -317,6 +327,7 @@ public struct AskMessageRow: View {
         if editing == nil && !message.queued {
             if copyText != nil { Button("Copy") { copy() } }
             if canEdit { Button("Edit") { perform(.edit) } }
+            if canRemember { Button(AskMessageAction.remember.rawValue) { perform(.remember) } }
             if message.ordinal > 1 { Button("Previous version") { perform(.previous) } }
             if message.ordinal < message.count { Button("Next version") { perform(.next) } }
         }

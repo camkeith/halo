@@ -191,6 +191,8 @@ public actor LocalStore {
     let beforeAskAttachmentDirectorySync: @Sendable (Int32) throws -> Void
     /// Tests only: inject a failure after a single-chat purge commits, before truncating the WAL.
     let beforeAskDeleteCheckpoint: @Sendable () throws -> Void
+    /// Tests only: runs after each step of a Forget, and can fail it there.
+    var afterForgetStep: (@Sendable (ForgetStep) throws -> Void)?
     // The files and the live blob rows are the durable inputs for this sweep; open also reconstructs it.
     var askDeleteCleanupPending = false
     private let requiresRelocationWriterLease: Bool
@@ -636,6 +638,23 @@ public actor LocalStore {
             await onErase?()
             try await self.requireFullTruncate()
             try await self.sweepAttachmentFiles()
+        }
+    }
+
+    /// The same, unless the owner remembered something from the note. Returns whether it purged. Nothing can be
+    /// remembered between the check and the purge.
+    public func deleteUnrememberedNote(id: String) async throws -> Bool {
+        try await exclusiveWithGraphWithdrawal {
+            let isRemembered = try await self.read { db in
+                try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM memory_source WHERE kind = 'note' AND source_id = ?)",
+                    arguments: [id]) ?? false
+            }
+            if isRemembered { return false }
+            try await self.purgeNoteNow(id: id)
+            try await self.requireFullTruncate()
+            try await self.sweepAttachmentFiles()
+            return true
         }
     }
 
@@ -1630,9 +1649,10 @@ public actor LocalStore {
 
     /// Deletes the dictations and their recording rows (the wrapped keys) inside the caller's transaction and returns
     /// the audio files to unlink after the full truncate. The replacement log cascades; the delete trigger tombstones
-    /// their change sets. What a dictation taught goes with it only when it was in Trash (`LearnedSources`).
-    static func deleteDictationRows(_ db: Database, ids: [String]) throws -> [String] {
-        try LearnedSources.willDelete(db, dictationIDs: ids, erasing: false, at: StoreTime.string(from: Date()))
+    /// their change sets. What a dictation taught goes with it only when it was in Trash or is `erasing`
+    /// (`LearnedSources`).
+    static func deleteDictationRows(_ db: Database, ids: [String], erasing: Bool = false) throws -> [String] {
+        try LearnedSources.willDelete(db, dictationIDs: ids, erasing: erasing, at: StoreTime.string(from: Date()))
         var paths: [String] = []
         var start = 0
         while start < ids.count {
@@ -2134,11 +2154,15 @@ public actor LocalStore {
     /// Runs a file cleanup that follows a committed erase. The rows and the wrapped keys are gone, so a file that
     /// cannot be removed is unreadable: it is logged, the next open or retention tries again, and it never keeps the
     /// owner out of the library.
-    private func deferringCleanup(_ step: String, _ body: () async throws -> Void) async {
+    /// Returns whether it ran to its end.
+    @discardableResult
+    func deferringCleanup(_ step: String, _ body: () async throws -> Void) async -> Bool {
         do {
             try await body()
+            return true
         } catch {
             HaloLog.store.error("cleanup deferred step=\(step, privacy: .public)")
+            return false
         }
     }
 
@@ -2204,8 +2228,10 @@ public actor LocalStore {
             try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM meeting_purge_pending)") == true
         }
         if pendingPurge {
-            try await requireFullTruncate()
-            await deferringCleanup("meetings") { try await finishMeetingPurgesAfterTruncate() }
+            await deferringCleanup("log") {
+                try await requireFullTruncate()
+                try await finishMeetingPurgesAfterTruncate()
+            }
         }
         if let keys {
             var secret = try RecoverySecret.random()
@@ -2395,6 +2421,7 @@ public actor LocalStore {
         let meetingSummaries = try migrationSQL(name: "v39-meeting-summaries")
         let semanticIndex = try migrationSQL(name: "v41-semantic-index")
         let learnedSources = try migrationSQL(name: "v43-learned-sources")
+        let agentMemory = try migrationSQL(name: "v44-agent-memory")
         let graphNamedViews = try migrationSQL(name: "v34-graph-named-views")
         let aliasHistory = try migrationSQL(name: "v29-graph-alias")
         let graphMeetingWork = try migrationSQL(name: "v27-graph-meeting-work")
@@ -2665,11 +2692,14 @@ public actor LocalStore {
             migrator.registerMigration("v43-learned-sources") { db in
                 try db.execute(sql: learnedSources)
             }
+            migrator.registerMigration("v44-agent-memory") { db in
+                try db.execute(sql: agentMemory)
+            }
         }
         return migrator
     }
 
-    private static func migrationSQL(name: String) throws -> String {
+    static func migrationSQL(name: String) throws -> String {
         guard
             let url = Bundle.module.url(forResource: name, withExtension: "sql", subdirectory: "Migrations")
                 ?? Bundle.module.url(forResource: name, withExtension: "sql")
