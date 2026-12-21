@@ -1123,6 +1123,27 @@ extension AppCommandTests {
         #expect(!rig.controller.isPresented && rig.service.requests.count == requests)
     }
 
+    /// Quits are counted only while a Replace is being written, and forgotten when it lands, so the count does not grow
+    /// with every app that quits (round 7).
+    @Test func appQuitsAreKeptOnlyWhileAReplaceIsWritten() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        rig.controller.appQuit(4_321)
+        #expect(rig.controller.appQuits.isEmpty)
+        await rig.give("make this friendlier")
+        rig.holdAfterChord = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1)
+        rig.controller.appQuit(4_321)
+        #expect(rig.controller.appQuits == [4_321: 1])
+        rig.holdAfterChord = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        #expect(rig.controller.appQuits.isEmpty)
+        #expect(rig.toast?.title == "Replaced in Mail")
+    }
+
     /// While Halo's quit waits for the queue, a Replace or an Undo whose turn comes is refused before it reads the
     /// field again: nothing is written (round 5).
     @Test func aQuitWaitRefusesAReplaceAtItsTurn() async throws {

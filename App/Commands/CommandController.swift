@@ -101,9 +101,12 @@ import SwiftUI
     /// Counts lock, sleep, quit and the target app quitting: a Replace that lands after one of them posts no toast, so
     /// no original outlives the drop.
     @ObservationIgnored private var drops = 0
-    /// Quits per app pid: a Replace that lands after its own app quit posts nothing, even when its panel is gone
-    /// (round 5).
-    @ObservationIgnored private var appQuits: [pid_t: Int] = [:]
+    /// Quits per app pid while a Replace is being written: one that lands after its own app quit posts nothing, even
+    /// when its panel is gone (round 5). Emptied when no Replace is being written, so it does not grow with every app
+    /// that quits (round 7).
+    @ObservationIgnored private(set) var appQuits: [pid_t: Int] = [:]
+    /// Replaces being written now, a retired one past its chord included.
+    @ObservationIgnored private var replacesWriting = 0
     /// The app of the live Undo toast, so its quitting retires it. A pid only: no text.
     @ObservationIgnored private var replacedPID: pid_t?
     /// Changes on `drop()`, so an Undo that was running posts nothing after it.
@@ -291,6 +294,7 @@ import SwiftUI
             let drops = drops
             let pid = app.proof.target.app.pid
             let quits = appQuits[pid, default: 0]
+            replacesWriting += 1
             accepting = Task {
                 let outcome = await app.apply(
                     text, access: dependencies.apps, wanted: wanted,
@@ -300,10 +304,13 @@ import SwiftUI
                     isWanted: { self.presentation == presentation })
                 // The write is over: a refused panel shown again is not a pending Replace for `heard()` (round 4).
                 if self.acceptWanted === wanted { self.acceptWanted = nil }
+                let quit = self.appQuits[pid, default: 0] != quits
+                self.replacesWriting -= 1
+                if self.replacesWriting == 0 { self.appQuits = [:] }
                 // A Replace retired after its chord (a new command, or the panel running again) still wrote: its toast keeps Undo and
                 // Copy Original. Only a drop (lock, sleep, quit, the app quitting) posts nothing (round 3, note 5).
                 let current = self.presentation == presentation
-                guard current || (self.drops == drops && self.appQuits[pid, default: 0] == quits) else { return }
+                guard current || (self.drops == drops && !quit) else { return }
                 if current { isApplying = false }
                 HaloLog.app.notice(
                     "command apply outcome=\(Self.code(outcome), privacy: .public) restore=\(app.restore.rawValue, privacy: .public)"
@@ -569,7 +576,7 @@ import SwiftUI
 
     /// The app a command works on quit: its panel closes, and its Undo toast goes with the original.
     func appQuit(_ pid: pid_t) {
-        appQuits[pid, default: 0] += 1
+        if replacesWriting > 0 { appQuits[pid, default: 0] += 1 }
         if target?.app?.proof.target.app.pid == pid {
             drops += 1
             close()
