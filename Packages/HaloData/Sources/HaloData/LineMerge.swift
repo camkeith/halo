@@ -44,10 +44,8 @@ enum LineMerge {
             ?? exact
     }
 
-    /// The units of `afterBody` the change added (no match in `beforeBody`) and of those the ones it wrote (not
-    /// first-party, not white space).
+    /// The units of `afterBody` the change wrote: added (no match in `beforeBody`), not first-party, not white space.
     private struct Written {
-        var added: [Bool]
         var wrote: [Bool]
 
         init(beforeBody: String, afterBody: String, afterLabels: [TaintLabel]) throws {
@@ -55,26 +53,20 @@ enum LineMerge {
             let fromBefore = try TaintRuns.matchedOldIndex(previous: Array(beforeBody.utf16), next: afterUnits)
             let space = Set(" \t\n\r".utf16)
             let added = fromBefore.map { $0 == nil }
-            self.added = added
             wrote = afterUnits.indices.map { index in
                 added[index] && afterLabels[index] != .firstParty && !space.contains(afterUnits[index])
             }
         }
 
-        /// How many units of a current line were carried from the words the change wrote; nil when a labelled unit
-        /// of it came from text the change did not add (a line the note had, a clipping) or from another author's
-        /// save (another step's line with the same words): that line is not the change's.
-        func ownUnits(_ range: Range<Int>, carried: [Carry]?, labels: [TaintLabel]) -> Int? {
+        /// How many units of a current line's text were carried from the words the change wrote; nil when a
+        /// labelled unit of it came from another author's save (another step's line with the same words): that line
+        /// is not the change's.
+        func ownUnits(_ line: TextLine, carried: [Carry]?, labels: [TaintLabel]) -> Int? {
             guard let carried else { return 0 }
             var count = 0
-            for unit in range {
+            for unit in line.utf16Start..<(line.utf16Start + key(line.text, true).utf16.count) {
                 switch carried[unit] {
-                case .from(let origin):
-                    if added[origin] {
-                        if wrote[origin] { count += 1 }
-                    } else if labels[unit] != .firstParty {
-                        return nil
-                    }
+                case .from(let origin): if wrote[origin] { count += 1 }
                 case .pasted: break
                 case .other: if labels[unit] != .firstParty { return nil }
                 }
@@ -148,8 +140,7 @@ enum LineMerge {
                 let candidate = labelled(current[index], currentLabels)
                 guard !removed.contains(index), candidate.text.utf8.elementsEqual(line.text.utf8),
                     candidate.labels.elementsEqual(line.labels),
-                    let own = written.ownUnits(
-                        current[index].utf16Start..<current[index].utf16End, carried: carried, labels: currentLabels)
+                    let own = written.ownUnits(current[index], carried: carried, labels: currentLabels)
                 else { return nil }
                 return (index, own)
             }
@@ -207,8 +198,7 @@ enum LineMerge {
             let now = labelled(current[index], currentLabels)
             return key(after[line].text, loose).utf8.elementsEqual(key(current[index].text, loose).utf8)
                 && wrote.labels.elementsEqual(now.labels)
-                && written.ownUnits(
-                    current[index].utf16Start..<current[index].utf16End, carried: carried, labels: currentLabels) != nil
+                && written.ownUnits(current[index], carried: carried, labels: currentLabels) != nil
         }
         var merged = try merge(
             applied.pieces, before: before, beforeLabels: beforeLabels, current: current,
