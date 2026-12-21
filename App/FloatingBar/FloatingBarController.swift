@@ -446,13 +446,26 @@ enum FloatingBarStateMap {
     /// changed between Pause and Resume, do nothing, so a double-click on Pause never resumes.
     func pauseTapped() {
         guard case .meeting(let state) = model.kind else { return dictation.togglePause() }
-        if let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
-            event.clickCount > 1
-        {
-            return
-        }
+        if RepeatClick.isRepeat(NSApp.currentEvent, in: panel) { return }
         if let swappedAt = meetingPauseSwappedAt, now() < swappedAt + BodyClickGate.swapDelay { return }
         if case .paused = state { meetings.resume() } else { meetings.pause() }
+    }
+}
+
+/// The second (or later) click of a multi-click on a meeting control: the bar's Pause and the library's Record and Stop
+/// hold it (add-notch-meetings D8). `NSApp.currentEvent` stays the last event Halo handled, so only a mouse event from
+/// the last 100 ms counts, and only one in `window` when the caller names it: a VoiceOver press, which has no event of
+/// its own, is never mistaken for the tail of an earlier double-click.
+enum RepeatClick {
+    static let freshness: TimeInterval = 0.1
+
+    static func isRepeat(
+        _ event: NSEvent?, in window: NSWindow? = nil, now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
+        guard let event, event.type == .leftMouseUp || event.type == .leftMouseDown else { return false }
+        guard now - event.timestamp < freshness else { return false }
+        if let window, let eventWindow = event.window, eventWindow !== window { return false }
+        return event.clickCount > 1
     }
 }
 

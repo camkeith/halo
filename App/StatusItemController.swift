@@ -258,11 +258,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             title: "Keyboard Shortcuts…", action: #selector(showShortcuts), keyEquivalent: "")
         /// Disabled text in Martian Mono: no action.
         let meetingHeaderItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        let offerItem = NSMenuItem(title: "", action: #selector(recordOffer), keyEquivalent: "")
-        let recordItem = NSMenuItem(title: "Record Meeting", action: #selector(recordMeeting), keyEquivalent: "")
-        let meetingPauseItem = NSMenuItem(title: "", action: #selector(pauseOrResumeMeeting), keyEquivalent: "")
+        let offerItem = NSMenuItem(title: "", action: #selector(recordOffer(_:)), keyEquivalent: "")
+        let recordItem = NSMenuItem(title: "Record Meeting", action: #selector(recordMeeting(_:)), keyEquivalent: "")
+        let meetingPauseItem = NSMenuItem(title: "", action: #selector(pauseOrResumeMeeting(_:)), keyEquivalent: "")
         let openMeetingItem = NSMenuItem(
-            title: DialCatalog.menuTitle(.openMeeting) ?? "Open Meeting", action: #selector(openMeeting),
+            title: DialCatalog.menuTitle(.openMeeting) ?? "Open Meeting", action: #selector(openMeeting(_:)),
             keyEquivalent: "")
 
         var actions: Actions?
@@ -387,6 +387,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         private var meetingItems = Content()
         /// The menu is open (`menuWillOpen` to `menuDidClose`).
         var isOpen = false
+
+        /// What a meeting item named when it was drawn, kept on the item (`representedObject`): the item acts on it,
+        /// never on the live state, so More's copies of these rows (`NotchTools.appendStatusMenu`) act as their titles
+        /// say too (add-notch-meetings D8, D9).
+        enum MeetingIntent: Equatable {
+            case record, stop, pause, resume, open
+            case offer(pid: Int32?, appName: String)
+        }
         /// The two separators around the notch's tools, hidden with them.
         private let toolsSeparator = NSMenuItem.separator()
         private let haloSeparator = NSMenuItem.separator()
@@ -503,13 +511,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             }
             recordItem.isHidden = !available || !items.meetingsAvailable
             recordItem.title = items.recordTitle
+            recordItem.representedObject = items.meetingOpen ? MeetingIntent.stop : MeetingIntent.record
             recordItem.setAccessibilityLabel(items.meetingOpen ? "Stop recording meeting" : "Record a meeting")
             DictationShortcuts.apply(shortcuts.menuKey(.recordMeeting), to: recordItem)
             meetingPauseItem.title = items.meetingPauseTitle ?? ""
             meetingPauseItem.isHidden = !available || items.meetingPauseTitle == nil
+            meetingPauseItem.representedObject =
+                items.meetingOpen ? (items.meetingPaused ? MeetingIntent.resume : MeetingIntent.pause) : nil
             openMeetingItem.isHidden = !available || !items.meetingOpen
+            openMeetingItem.representedObject = items.meetingOpen ? MeetingIntent.open : nil
             offerItem.title = items.offerTitle ?? ""
             offerItem.isHidden = !available || items.offerTitle == nil
+            offerItem.representedObject = items.offerAppName.map {
+                MeetingIntent.offer(pid: items.offerPID, appName: $0)
+            }
         }
 
         /// "Recording" in the menu font and the timer in Martian Mono, both in the disabled color.
@@ -649,27 +664,30 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
         @objc private func copyLastAsSpoken() { _ = actions?.copyLastAsSpoken() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
-        // The meeting items act only in the state they name (add-notch-meetings D8): Stop Recording Meeting never
-        // starts one, Pause Meeting never resumes, Open Meeting needs an open meeting, and Record Zoom call records
-        // only that call.
-        @objc private func recordMeeting() {
-            if meetingItems.meetingOpen {
-                _ = actions?.stopMeeting()
-            } else {
-                actions?.startMeeting()
+        // The meeting items act on the intent drawn on the clicked item, a copy in More included (add-notch-meetings
+        // D8): Stop Recording Meeting never starts one, Pause Meeting never resumes, Open Meeting needs an open
+        // meeting, and Record Zoom call records only that call.
+        @objc private func recordMeeting(_ item: NSMenuItem) {
+            switch item.representedObject as? MeetingIntent {
+            case .stop?: _ = actions?.stopMeeting()
+            case .record?: actions?.startMeeting()
+            default: break
             }
         }
-        @objc private func pauseOrResumeMeeting() {
-            guard meetingItems.meetingOpen else { return }
-            meetingItems.meetingPaused ? actions?.resumeMeeting() : actions?.pauseMeeting()
+        @objc private func pauseOrResumeMeeting(_ item: NSMenuItem) {
+            switch item.representedObject as? MeetingIntent {
+            case .pause?: actions?.pauseMeeting()
+            case .resume?: actions?.resumeMeeting()
+            default: break
+            }
         }
-        @objc private func openMeeting() {
-            guard meetingItems.meetingOpen else { return }
+        @objc private func openMeeting(_ item: NSMenuItem) {
+            guard item.representedObject as? MeetingIntent == .open else { return }
             actions?.openMeeting()
         }
-        @objc private func recordOffer() {
-            guard let appName = meetingItems.offerAppName else { return }
-            actions?.recordOfferedCall(meetingItems.offerPID, appName)
+        @objc private func recordOffer(_ item: NSMenuItem) {
+            guard case .offer(let pid, let appName)? = item.representedObject as? MeetingIntent else { return }
+            actions?.recordOfferedCall(pid, appName)
         }
         @objc private func toggleAIEdit(_ item: NSMenuItem) {
             guard actions != nil, let command = item.representedObject as? NotchTools.AIEditCommand else { return }

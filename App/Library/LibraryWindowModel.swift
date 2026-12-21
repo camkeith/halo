@@ -131,6 +131,11 @@ final class LibraryWindowModel {
     @ObservationIgnored private var loadedDictationIDs: Set<String>?
     /// The wall clock the window's `state.clock` follows (D13); tests inject one.
     @ObservationIgnored private let currentDate: @MainActor () -> Date
+    /// Seconds on a monotonic clock, for the hold after Record and Stop Recording swap.
+    @ObservationIgnored private let uptime: @MainActor () -> TimeInterval
+    /// When the toolbar's Record turned into Stop Recording, or back: a press in the 300 ms after it was aimed at the
+    /// old control (add-notch-meetings D8).
+    @ObservationIgnored private var meetingOpenChangedAt: TimeInterval?
     @ObservationIgnored private let notificationCenter: NotificationCenter
     @ObservationIgnored private let workspaceNotificationCenter: NotificationCenter
     @ObservationIgnored private let minuteClock: any Clock<Duration>
@@ -149,8 +154,10 @@ final class LibraryWindowModel {
         calendar: Calendar = .current, copyClock: any Clock<Duration> = ContinuousClock(),
         currentDate: @escaping @MainActor () -> Date = { Date() }, notificationCenter: NotificationCenter = .default,
         workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
-        minuteClock: any Clock<Duration> = ContinuousClock()
+        minuteClock: any Clock<Duration> = ContinuousClock(),
+        uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.uptime = uptime
         self.copyClock = copyClock
         self.store = store
         self.currentDate = currentDate
@@ -458,7 +465,17 @@ final class LibraryWindowModel {
 
     // MARK: State changes
 
+    /// Record Now and the toolbar's Record or Stop Recording, as the control showed it (add-notch-meetings D8). The
+    /// second click of a double-click, and a press in the 300 ms after the control changed, do nothing, so a
+    /// double-click on Stop never starts a new meeting and one on Record never stops the meeting it started.
+    func recordMeetingPressed(event: NSEvent? = NSApp.currentEvent) {
+        if RepeatClick.isRepeat(event) { return }
+        if let changedAt = meetingOpenChangedAt, uptime() < changedAt + BodyClickGate.swapDelay { return }
+        host.recordMeeting(state.meetingOpen)
+    }
+
     private func stateChanged(from old: LibraryWindowState) {
+        if old.meetingOpen != state.meetingOpen { meetingOpenChangedAt = uptime() }
         if old.modes != state.modes {
             for (section, mode) in state.modes where old.modes[section] != mode {
                 memory.set(mode, for: section)
@@ -1091,10 +1108,7 @@ final class LibraryWindowModel {
             },
             openModelSettings: { [weak self] in self?.host.openSettings("Models") },
             openDictationSettings: { [weak self] in self?.host.openSettings("Dictation") },
-            recordMeeting: { [weak self] in
-                guard let self else { return }
-                host.recordMeeting(state.meetingOpen)
-            },
+            recordMeeting: { [weak self] in self?.recordMeetingPressed() },
             teachWords: { [weak self] in self?.host.teachWords() },
             dismissTeachWords: { [weak self] in self?.host.dismissTeachWords() },
             command: { [weak self] command in
