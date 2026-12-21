@@ -168,9 +168,13 @@ struct QuitAfterInsertionsTests {
     var asked: Bool { answer != nil }
     var onReply: () -> Void = {}
 
-    /// Holds `queue` while the quit starts, as a dictation being written does; `refusedJob` lets it go.
-    init(queue: InsertionQueue, next: @escaping @MainActor (QuitAnswer) -> NSApplication.TerminateReply) {
-        #expect(queue.tryEnter(.dictation))
+    /// Holds `queue` while the quit starts, as a dictation being written does; `refusedJob` lets it go. With
+    /// `holding` false the queue is already held by the job under test.
+    init(
+        queue: InsertionQueue, holding: Bool = true,
+        next: @escaping @MainActor (QuitAnswer) -> NSApplication.TerminateReply
+    ) {
+        if holding { #expect(queue.tryEnter(.dictation)) } else { #expect(queue.isBusy) }
         let reply = QuitAfterInsertions.reply(
             queue: queue,
             next: { [weak self] answer in

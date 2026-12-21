@@ -151,6 +151,8 @@ import Testing
         let originals: CommandOriginal.Count
         /// The inserter's queue, shared with dictation: a test takes it as a dictation or Paste Last being written.
         let queue = InsertionQueue()
+        /// Runs once inside the next field read for Replace or Undo, as a quit that begins during that read.
+        var onRead: (() -> Void)?
 
         init(_ steps: [FakeModelService.Step], value: String = message, selected: String = selected) throws {
             let service = FakeModelService(steps)
@@ -187,6 +189,10 @@ import Testing
                 insert: { text, _, borrow, proceed in
                     guard let rig = box.rig else { return .init(outcome: .cancelled) }
                     #expect(queue.isBusy, "a command writes only on its turn")
+                    // The inserter refuses a write while Halo's quit waits, before anything is written.
+                    if queue.refusesInsertions {
+                        return .init(outcome: .failed(.notInserted(.quitting, appName: "Mail")))
+                    }
                     rig.inserts.append(text)
                     rig.borrowed.append(borrow)
                     if rig.holdInserts { await withCheckedContinuation { rig.held.append($0) } }
@@ -205,6 +211,16 @@ import Testing
                 typingAllowed: { _ in box.rig?.allowed ?? false }, queue: queue,
                 frontmost: { box.rig?.front }, ownWindow: OwnWindowText(pid: 1) { nil })
             apps.sleep = { _ in await Task.yield() }
+            let recheck = apps.recheck
+            apps.recheck = { proof, app in
+                box.rig?.read()
+                return await recheck(proof, app)
+            }
+            let reselect = apps.reselect
+            apps.reselect = { inserted, location, proof, app in
+                box.rig?.read()
+                return await reselect(inserted, location, proof, app)
+            }
             controller = CommandController(
                 runner: runner,
                 dependencies: .init(
@@ -233,6 +249,12 @@ import Testing
         }
 
         private final class Box { weak var rig: Rig? }
+
+        private func read() {
+            let hook = onRead
+            onRead = nil
+            hook?()
+        }
 
         func close() {
             center.retireToast(key: CommandController.replacedKey)
@@ -1212,6 +1234,71 @@ extension AppCommandTests {
         quit.answer?(!quits)
         for _ in 0..<100 { await Task.yield() }
         if quits {
+            #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "posted although the quit goes on")
+            rig.controller.drop()
+            rig.queue.quitCancelled()  // only to end the task; Halo ends at the drop
+            await rig.controller.settle()
+            #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
+        } else {
+            await rig.controller.settle()
+            #expect(rig.toast?.title == "Couldn't undo in Mail")
+        }
+        #expect(rig.inserts.count == inserts)
+        #expect(rig.ax.value == replaced)
+    }
+
+    /// A quit that begins during the Replace's field read: the inserter refuses the write, and the Replace lets the
+    /// queue go, then waits for the quit's answer as one refused at its turn does. A quit that goes on shows nothing;
+    /// a cancelled one shows the panel (notes audit 2).
+    @Test(arguments: [false, true]) func aQuitDuringTheReplaceReadWaitsForItsAnswer(quits: Bool) async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        let presents = rig.presents
+        var quit: QuitProbe?
+        rig.onRead = { quit = QuitProbe(queue: rig.queue, holding: false) { _ in .terminateLater } }
+        rig.controller.accept()
+        #expect(await eventually { quit?.asked == true && rig.queue.waitingForQuit == 1 })
+        #expect(!rig.queue.isBusy, "the refused Replace still holds the queue")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(rig.presents == presents && rig.controller.refusal == nil, "shown before the quit's answer")
+        quit?.answer?(quits)
+        if quits {
+            for _ in 0..<100 { await Task.yield() }
+            #expect(rig.presents == presents && rig.controller.refusal == nil, "shown although the quit goes on")
+            rig.controller.drop()
+            rig.queue.quitCancelled()  // only to end the task; Halo ends at the drop
+            await rig.controller.settle()
+            #expect(rig.presents == presents && !rig.controller.isPresented)
+        } else {
+            await rig.controller.settle()
+            #expect(rig.controller.isPresented && rig.controller.refusal == .notPasted)
+            #expect(rig.presents == presents + 1)
+        }
+        #expect(rig.inserts.isEmpty)
+        #expect(rig.ax.value == Self.message)
+    }
+
+    /// The same for Undo: a quit that begins during its field read refuses the write, and "Couldn't undo" waits for
+    /// the quit's answer (notes audit 2).
+    @Test(arguments: [false, true]) func aQuitDuringTheUndoReadWaitsForItsAnswer(quits: Bool) async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        let replaced = rig.ax.value
+        let inserts = rig.inserts.count
+        var quit: QuitProbe?
+        rig.onRead = { quit = QuitProbe(queue: rig.queue, holding: false) { _ in .terminateLater } }
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(await eventually { quit?.asked == true && rig.queue.waitingForQuit == 1 })
+        #expect(!rig.queue.isBusy, "the refused Undo still holds the queue")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "posted before the quit's answer")
+        quit?.answer?(quits)
+        if quits {
+            for _ in 0..<100 { await Task.yield() }
             #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "posted although the quit goes on")
             rig.controller.drop()
             rig.queue.quitCancelled()  // only to end the task; Halo ends at the drop

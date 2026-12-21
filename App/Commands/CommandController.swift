@@ -461,8 +461,9 @@ import SwiftUI
                 // A job on the insertion queue: after a dictation or Paste Last being written and its restore, and
                 // the field is read once the turn comes (round 2).
                 await apps.queue.enter(.undo)
-                // Halo is quitting: refused before the field is read again (round 5).
-                let refused = apps.queue.refusesInsertions
+                // Halo is quitting: refused before the field is read again (round 5), or by the inserter when the
+                // quit began during that read (notes audit 2).
+                var refused = apps.queue.refusesInsertions
                 if self?.generation == generation, !refused,
                     let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
                     self?.generation == generation
@@ -470,6 +471,7 @@ import SwiftUI
                     // The clipboard is only borrowed: the original never stays on it (audit B3).
                     written = await apps.insert(original.text, fresh, true) { wanted.isSet }
                 }
+                if case .failed(.notInserted(.quitting, _))? = written?.outcome { refused = true }
                 apps.queue.leave()
                 // Its toast waits for the quit's answer and shows only if the quit is cancelled (notes audit 1).
                 if refused { await apps.queue.waitForQuitCancel() }

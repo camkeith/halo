@@ -113,15 +113,24 @@ import Synchronization
         // One writer at a time: a dictation or Paste Last being written, its restore included, goes first. The field
         // is read again once the turn comes, so the check and the write see the same clipboard and field.
         await access.queue.enter(.replace)
-        // Halo is quitting: refused before the field is read again, as the inserter would refuse it (round 5). The
-        // queue is let go at once so the quit's wait ends, and the panel comes back only if the quit is cancelled: a
-        // quit that goes on ends Halo with this still waiting, so nothing shows on the way out (notes audit 1).
-        if isWanted(), access.queue.refusesInsertions {
-            access.queue.leave()
+        let outcome = await write(text, access: access, wanted: wanted, isWanted: isWanted)
+        access.queue.leave()
+        // Halo is quitting: refused at the turn, before the field is read again (round 5), or by the inserter when the
+        // quit began during that read (notes audit 2). The queue is let go first so the quit's wait ends, and the panel
+        // comes back only if the quit is cancelled: a quit that goes on ends Halo with this still waiting, so nothing
+        // shows on the way out (notes audit 1).
+        guard let outcome else {
             await access.queue.waitForQuitCancel()
             return isWanted() ? .notPasted : .dropped
         }
-        defer { access.queue.leave() }
+        return outcome
+    }
+
+    /// The Replace's turn on the queue, which the caller holds: nil when Halo's quit refused it.
+    private func write(
+        _ text: String, access: Access, wanted: Wanted, isWanted: @MainActor () -> Bool
+    ) async -> Outcome? {
+        if isWanted(), access.queue.refusesInsertions { return nil }
         guard isWanted() else { return .dropped }
         guard let fresh = await access.recheck(proof, access.frontmost()) else {
             return isWanted() ? .selectionChanged : .dropped
@@ -135,6 +144,7 @@ import Synchronization
             return .replaced(undoAt: proof.range?.lowerBound, verified: true, clipboardNotRestored: lost)
         case .inserted(.unverified): return .replaced(undoAt: nil, verified: false, clipboardNotRestored: lost)
         case .failed(.copiedInstead): return .copiedInstead
+        case .failed(.notInserted(.quitting, _)): return nil
         default: return .notPasted
         }
     }
