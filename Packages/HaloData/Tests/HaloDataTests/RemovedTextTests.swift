@@ -663,10 +663,11 @@ import Testing
     @Test func theStoreNeverReplacesARow() throws {
         let replaces =
             #"(?i)\bOR\s+REPLACE\b|\bREPLACE\s+INTO\b|\bON\s+CONFLICT\s+REPLACE\b|"#
-            + #"(onConflict|insert|update|conflictResolution):\s*\.replace\b"#
+            + #"(onConflict|insert|update|conflictResolution):\s*\.replace\b|ConflictResolution\s*\.\s*replace\b"#
         for sample in [
             "INSERT OR REPLACE INTO t", "replace into t", "id TEXT PRIMARY KEY ON CONFLICT REPLACE",
             "UNIQUE (a, b) on conflict replace", "onConflict: .replace", "PersistenceConflictPolicy(insert: .replace)",
+            "Database.ConflictResolution.replace",
         ] {
             #expect(sample.range(of: replaces, options: .regularExpression) != nil, "\(sample)")
         }
