@@ -136,7 +136,7 @@ public enum CalibrationAligner {
             }
         }
         if isWord(said, term) { return itself(said, word) }
-        // The word with something else next to it ("Priya pria") says nothing clear.
+        // The word with something else next to it ("Cameron camron") says nothing clear.
         for start in said.indices {
             for end in start..<said.count where isWord(Array(said[start...end]), term) { return .unclear }
         }

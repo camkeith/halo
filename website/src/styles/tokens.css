@@ -6,6 +6,7 @@
   --bar-tint-hover: #eaeeec;
   --border: #777d7a;
   --control-pressed: #d6dbd8;
+  --dial-hover: #b7bdba;
   --diffAdded: #e3e8e5;
   --diffRemoved: #d2d7d4;
   --error: #b02448;
@@ -41,6 +42,7 @@
     --bar-tint-hover: #282d2a;
     --border: #6d7370;
     --control-pressed: #262b28;
+    --dial-hover: #454b48;
     --diffAdded: #232825;
     --diffRemoved: #2f3431;
     --error: #ee7181;
@@ -78,6 +80,7 @@
     --bar-tint-hover: #282d2a;
     --border: #6d7370;
     --control-pressed: #262b28;
+    --dial-hover: #454b48;
     --diffAdded: #232825;
     --diffRemoved: #2f3431;
     --error: #ee7181;

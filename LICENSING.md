@@ -46,6 +46,8 @@ Components from other projects keep their own licenses. Models are downloaded on
 | Component | Version | Ships in | License | License text |
 |---|---|---|---|---|
 | FluidAudio | 0.18.5 (`84f3724a`) | HaloSpeech.xpc | Apache-2.0 | `LICENSE` in [FluidInference/FluidAudio](https://github.com/FluidInference/FluidAudio) |
+| fastcluster (inside FluidAudio's `FastClusterWrapper`, used by its diarizer) | as in FluidAudio 0.18.5 | HaloSpeech.xpc | BSD-2-Clause | `ThirdPartyLicenses/fastcluster-LICENSE.md` in [FluidInference/FluidAudio](https://github.com/FluidInference/FluidAudio) |
+| VBx clustering (ported in FluidAudio's diarizer, built with its `Diarizer` trait) | as in FluidAudio 0.18.5 | HaloSpeech.xpc | Apache-2.0 | `ThirdPartyLicenses/vbx-LICENSE.md` in [FluidInference/FluidAudio](https://github.com/FluidInference/FluidAudio) |
 | mlx-swift | 0.33.1 (`4838dd67`) | HaloLLM.xpc | MIT | `LICENSE` in [ml-explore/mlx-swift](https://github.com/ml-explore/mlx-swift) |
 | Swift Numerics | 1.1.1 (`0c0290ff`) | HaloLLM.xpc (through mlx-swift) | Apache-2.0 | `LICENSE.txt` in [apple/swift-numerics](https://github.com/apple/swift-numerics) |
 | mlx-swift-lm | main at 2026-12-18 (`3e079583`) | HaloLLM.xpc | MIT | `LICENSE` in [ml-explore/mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm) |
@@ -68,6 +70,7 @@ Components from other projects keep their own licenses. Models are downloaded on
 | Parakeet TDT 0.6B v2 (Core ML) | `FluidInference/parakeet-tdt-0.6b-v2-coreml@ee09c569` | downloaded (optional) | CC-BY-4.0 | the model card on Hugging Face |
 | S1-mini Q4_K_M | `superwhisper/s1-mini-GGUF@34add00a` | downloaded | Apache-2.0 with an additional naming term ("S1-mini" by "Superwhisper") | `LICENSE` and `NOTICE`, downloaded with the weights |
 | Parakeet CTC 110M (Core ML) | `FluidInference/parakeet-ctc-110m-coreml@accdafd8` | downloaded (optional) | CC-BY-4.0 | the model card on Hugging Face |
+| Speaker separation (Core ML): pyannote community-1 segmentation, WeSpeaker embedding and BUT Speech@FIT PLDA, converted to Core ML and modified by FluidInference | `FluidInference/speaker-diarization-coreml@df2625ac` | downloaded (optional) | CC-BY-4.0 | the [model card](https://huggingface.co/FluidInference/speaker-diarization-coreml) and its `NOTICE.md` on Hugging Face |
 | Qwen3-Embedding 0.6B | `mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ@6c3ae708` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Qwen3.5-4B | `mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ec` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Qwen3.5-9B | `mlx-community/Qwen3.5-9B-4bit@8b2b98c0` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |

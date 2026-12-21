@@ -391,7 +391,7 @@ def coverage_fixture(color_overrides=None):
         "graphite_pressed_3": ("graphite-pressed", "ground surface"),
         "text_on_island_hull_4.5": ("ink ink-2 ink-3 gold-ink warning error info", "island-hull"),
         "nontext_on_island_hull_3": ("mark-light mark-shadow border graphite", "island-hull"),
-        "dial_hover_ink_on_sidebar_selection_4.5": ("ink", "sidebar-selection"),
+        "dial_hover_ink_on_sidebar_selection_4.5": ("ink", "sidebar-selection dial-hover"),
     }
     for name, (fg, bg) in declarations.items():
         groups[name] = {"fg": fg.split(), "bg": bg.split()}

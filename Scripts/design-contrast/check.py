@@ -715,7 +715,7 @@ def required_coverage():
         ("nontext", ("graphite-pressed",), ("ground", "surface"), "ordinary", 3),
         ("text", tuple(name for name in GENERAL_TEXT if name != "success"), ("island-hull",), "fixed-dark", 4.5),
         ("nontext", ("mark-light", "mark-shadow", "border", "graphite"), ("island-hull",), "fixed-dark", 3),
-        ("text", ("ink",), ("sidebar-selection",), "fixed-dark", 4.5),
+        ("text", ("ink",), ("sidebar-selection", "dial-hover"), "fixed-dark", 4.5),
         *(("text", names, (fill,), "ordinary", 4.5) for fill, names in RESTRICTED_TEXT.items()),
     )
     return (CoverageKey(role, fg, bg, policy, floor)
@@ -728,7 +728,8 @@ def required_coverage():
 COLOR_CLASSIFICATIONS = {
     **dict.fromkeys((*GENERAL_TEXT, "on-graphite"), "text"),
     **dict.fromkeys(
-        (*GENERAL_FILLS, *RESTRICTED_TEXT, *GRAPHITE_FILLS, "strata-band-a", "highlight", "diffAdded", "diffRemoved"),
+        (*GENERAL_FILLS, *RESTRICTED_TEXT, *GRAPHITE_FILLS, "strata-band-a", "highlight", "diffAdded", "diffRemoved",
+         "dial-hover"),
         "text-fill",
     ),
     **dict.fromkeys(("border", "mark-light", "mark-shadow", "on-error", "island-hull"), "nontext"),
@@ -850,6 +851,12 @@ COMPONENT_USES = {
         "backgroundColor": ("text-fill", "surface"),
         "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
     },
+    # A sheet over a page (the Speakers sheet): raised fill, a decorative hairline, and the Increase Contrast edge
+    # measured against the sheet and the page around it.
+    "sheet": {
+        "backgroundColor": ("text-fill", "surface"), "borderColor": ("decorative", "rule"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "ground"),
+    },
     "island-ask-ring": {"color": ("nontext", "ink-2", "island-hull"), "countColor": ("text", "ink-2", "island-hull")},
     # The notch membrane's Increase Contrast lower edge (add-notch-membrane M11), measured in the darkHC slot.
     "island-membrane-edge": {"color": ("nontext", "border", "island-hull")},
@@ -892,6 +899,7 @@ FILL_TEXT = {
     "preview-card": ("ink", "ink-2", "ink-3"),
     "preview-card-hover": ("ink", "ink-2", "ink-3"),
     "cite-card": ("ink", "ink-3", "gold-ink"),
+    "sheet": ("ink", "ink-2", "ink-3", "warning"),
     "graph-time-strip": ("ink", "ink-2", "ink-3"),
 }
 COVERAGE_ALIASES = {"strata-band-a": "ground"}
@@ -1025,7 +1033,7 @@ RIBBON_ENDPOINTS = (
     ("ghost light", "mark-light", "ghostOpacity", 3),
     ("ghost shadow", "mark-shadow", "ghostOpacity", 1.75),
 )
-NEUTRALS = (*GENERAL_FILLS, "rule", "border", "ink", "ink-2", "ink-3", "sidebar-selection",
+NEUTRALS = (*GENERAL_FILLS, "rule", "border", "ink", "ink-2", "ink-3", "sidebar-selection", "dial-hover",
             "control-pressed", *GRAPHITE_FILLS, "on-graphite", "bar-tint", "bar-tint-hover", "strata-band-b", "island-hull")
 # Strata band A uses ground (D3's coverage alias), with no second JSON swatch.
 

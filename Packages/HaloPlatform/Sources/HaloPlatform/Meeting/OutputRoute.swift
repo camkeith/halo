@@ -41,6 +41,45 @@ public enum OutputRoute: String, Sendable, Codable, Equatable {
             transport: transport, hasInput: hasInputStream(device), dataSource: hasSource ? dataSource : nil)
     }
 
+    /// The default output's latency in seconds: the device latency, its safety offset, its IO buffer and its first
+    /// output stream's latency, over its nominal rate; 0 when there is no default output or a read fails, at most
+    /// 1 s. Always-on pads the end of Halo's own sound by it (add-always-on D6.9).
+    @Sendable public static func outputLatencySeconds() -> Double {
+        guard let device = defaultOutputID() else { return 0 }
+        let output = kAudioObjectPropertyScopeOutput
+        var rate: Float64 = 0
+        guard
+            read(
+                kAudioDevicePropertyNominalSampleRate, of: device, scope: kAudioObjectPropertyScopeGlobal, into: &rate),
+            rate > 0
+        else { return 0 }
+        var frames: UInt32 = 0
+        for selector in [
+            kAudioDevicePropertyLatency, kAudioDevicePropertySafetyOffset, kAudioDevicePropertyBufferFrameSize,
+        ] {
+            var value: UInt32 = 0
+            if read(selector, of: device, scope: output, into: &value) { frames &+= value }
+        }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams, mScope: output, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr,
+            size >= UInt32(MemoryLayout<AudioStreamID>.size)
+        {
+            var streams = [AudioStreamID](repeating: 0, count: Int(size) / MemoryLayout<AudioStreamID>.size)
+            if AudioObjectGetPropertyData(device, &address, 0, nil, &size, &streams) == noErr,
+                let stream = streams.first
+            {
+                var latency: UInt32 = 0
+                if read(kAudioStreamPropertyLatency, of: stream, scope: kAudioObjectPropertyScopeGlobal, into: &latency)
+                {
+                    frames &+= latency
+                }
+            }
+        }
+        return min(Double(frames) / rate, 1)
+    }
+
     static func defaultOutputID() -> AudioObjectID? {
         var device = AudioObjectID(kAudioObjectUnknown)
         guard
