@@ -127,14 +127,19 @@ public final class OutputRouteObserver: Sendable {
 
     private let queue = DispatchQueue(label: "halo.output-route")
     private let onChange: @Sendable (OutputRoute) -> Void
+    private let readLatency: @Sendable () -> Double
     private let state: Mutex<Listening>
     private let systemBlock: Mutex<Listener?> = Mutex(nil)
     private let deviceBlock: Mutex<Listener?> = Mutex(nil)
 
-    public init(onChange: @escaping @Sendable (OutputRoute) -> Void) {
+    /// `latency` reads the output's latency at init and at each route change; tests pass their own.
+    public init(
+        onChange: @escaping @Sendable (OutputRoute) -> Void,
+        latency: @escaping @Sendable () -> Double = OutputRoute.outputLatencySeconds
+    ) {
         self.onChange = onChange
-        state = Mutex(
-            Listening(device: nil, route: OutputRoute.current(), latency: OutputRoute.outputLatencySeconds()))
+        readLatency = latency
+        state = Mutex(Listening(device: nil, route: OutputRoute.current(), latency: latency()))
         let system: Listener = { [weak self] _, _ in self?.refresh() }
         var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal)
         if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, system)
@@ -156,14 +161,15 @@ public final class OutputRouteObserver: Sendable {
     /// The route last seen.
     public var route: OutputRoute { state.withLock { $0.route } }
 
-    /// `OutputRoute.outputLatencySeconds()` as read at the last route change, in seconds.
+    /// The `latency` reader's answer at the last route change, in seconds.
     public var outputLatency: Double { state.withLock { $0.latency } }
 
-    private func refresh() {
+    /// Reads the route and the latency again; the listeners call it, and tests call it as a route change.
+    func refresh() {
         let device = OutputRoute.defaultOutputID()
         if device != state.withLock({ $0.device }) { listen(to: device) }
         let route = OutputRoute.current()
-        let latency = OutputRoute.outputLatencySeconds()
+        let latency = readLatency()
         let changed = state.withLock { state -> Bool in
             defer {
                 state.route = route
