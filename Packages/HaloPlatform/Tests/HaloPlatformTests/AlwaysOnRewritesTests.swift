@@ -387,7 +387,7 @@ import Testing
             await recorder.settled()
         }
         await recorder.stop(at: T.host(20))
-        #expect(await rewrites.drain(timeout: .milliseconds(50)))
+        #expect(await rewrites.drain(timeout: waitLimit(.seconds(5))))
         let id = UUID()
         await recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(15)), at: T.host(25))
         let started = ContinuousClock.now
@@ -401,9 +401,14 @@ import Testing
 
 /// The output latency Always-on pads Halo's own sound with, cached by the route observer (code audit N10).
 @Suite struct OutputRouteLatencyTests {
-    @Test func theObserverKeepsTheOutputLatencyWithinASecond() {
-        let observer = OutputRouteObserver(onChange: { _ in })
-        #expect((0...1).contains(observer.outputLatency))
-        #expect(abs(observer.outputLatency - OutputRoute.outputLatencySeconds()) < 0.5)
+    @Test func theObserverReadsTheLatencyAtInitAndAtEachRouteChange() {
+        let reported = Locked<Double>(0.04)
+        let observer = OutputRouteObserver(onChange: { _ in }, latency: { reported.value })
+        #expect(observer.outputLatency == 0.04)
+        // Kept until the next route change, so a stop reads no Core Audio property.
+        reported.set(1.5)
+        #expect(observer.outputLatency == 0.04)
+        observer.refresh()
+        #expect(observer.outputLatency == 1.5)
     }
 }

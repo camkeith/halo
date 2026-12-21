@@ -312,6 +312,65 @@ import Testing
         #expect(!shape.contains { if case .lateDictation = $0 { true } else { false } }, "\(shape)")
     }
 
+    /// A stale stop of a sound still open, landing after the next sound's start, ends nothing (D6.10): the mute runs
+    /// from the first start to the last stop.
+    @Test func aStaleOwnSoundStopAfterAStartInsideTheOpenMuteEndsNothing() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(20)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 12)
+        await rig.recorder.ownSound(playing: true, at: T.host(12))
+        await feeder.play(to: 15)
+        await rig.recorder.ownSound(playing: true, at: T.host(15))
+        await rig.recorder.ownSound(playing: false, at: T.host(12.5))
+        await feeder.play(to: 16)
+        await rig.recorder.ownSound(playing: false, at: T.host(16))
+        await feeder.play(to: 70)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(12)..<Self.sample(16.1)) == 0)
+        let kept = await Self.loudWritten(rig, tape: Self.sample(16.2)..<Self.sample(18))
+        #expect(kept == Self.loud(rig.tape.samples(Self.sample(16.2)..<Self.sample(18))), "kept \(kept)")
+    }
+
+    /// A stray stop from just before the next start, padded past it, does not pair with that start as its early
+    /// stop (D6.10): the sound is muted until its own stop.
+    @Test func aStrayOwnSoundStopPaddedPastTheNextStartDoesNotEndIt() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(20)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 15)
+        await rig.recorder.ownSound(playing: false, at: T.host(14.95))
+        await rig.recorder.ownSound(playing: true, at: T.host(15))
+        await feeder.play(to: 16)
+        await rig.recorder.ownSound(playing: false, at: T.host(16))
+        await feeder.play(to: 70)
+        let leaked = await Self.loudWritten(rig, tape: Self.sample(15)..<Self.sample(16.1))
+        #expect(leaked == 0, "\(leaked) samples of Halo's own sound written")
+    }
+
+    /// A sound whose stop has its start's instant, and arrives first, still pairs with it: the mute ends at the
+    /// padded stop and later speech is kept.
+    @Test func anOwnSoundStopAtItsStartsInstantArrivingFirstEndsTheMute() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(20)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 15)
+        await rig.recorder.ownSound(playing: false, at: T.host(15))
+        await rig.recorder.ownSound(playing: true, at: T.host(15))
+        await feeder.play(to: 70)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(15)..<Self.sample(15.1)) == 0)
+        let kept = await Self.loudWritten(rig, tape: Self.sample(15.2)..<Self.sample(29))
+        #expect(kept == Self.loud(rig.tape.samples(Self.sample(15.2)..<Self.sample(29))), "kept \(kept)")
+    }
+
     /// The written seconds kept for late signals stay within the five-minute window during a long talk.
     @Test func writtenSecondsAreKeptForFiveMinutesOnly() async throws {
         var rig = T.Rig()
