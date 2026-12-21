@@ -32,11 +32,13 @@ import Testing
         #expect(scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
     }
 
-    /// Noncharacters draw a LastResort box, so they are kept like unassigned characters.
-    @Test func noncharactersStay() {
+    /// Noncharacters are for a program's own use, never for text, so they go (the notes chore; they were kept
+    /// like unassigned characters until then).
+    @Test func noncharactersGo() {
         for value: UInt32 in [0xFFFF, 0xFDD0, 0x1FFFE] {
             let name = Self.u(value)
-            #expect(scalars(MeetingSpeakerNames.storedName(name)) == scalars(name))
+            #expect(MeetingSpeakerNames.typedName(name) == .invisible)
+            #expect(MeetingSpeakerNames.storedName("Jon" + name) == "Jon")
         }
     }
 

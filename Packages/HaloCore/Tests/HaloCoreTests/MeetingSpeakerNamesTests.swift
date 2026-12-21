@@ -250,13 +250,47 @@ import Testing
                 "\(typed.unicodeScalars.map(\.value))")
         }
         // Any space separator between the words of a label still reads as the label.
-        for text in ["Speaker\u{3000}2", "in\u{3000}\u{3000}the room", "In\u{00A0}the\u{2003}room", "Speaker\u{1680}2"]
-        {
+        for text in ["Speaker\u{3000}2", "in\u{3000}\u{3000}the room", "In\u{00A0}the\u{2003}room"] {
             guard case .label = MeetingSpeakerNames.typedName(text) else {
                 Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
                 continue
             }
         }
+    }
+
+    /// The notes chore: a run of gaps keeps its first typed space separator, so a tab before U+3000 gives way to it;
+    /// a direction mark or isolate does not split a run, and a run at either end goes inside an isolate too.
+    @Test func aRunKeepsItsFirstTypedSpaceAcrossMarks() {
+        for (typed, stored) in [
+            ("Jon\t\u{3000}Rivera", "Jon\u{3000}Rivera"), ("Jon \u{3000}Rivera", "Jon Rivera"),
+            ("Jon\u{2800}\u{00A0}Rivera", "Jon\u{00A0}Rivera"), ("Jon\t\nRivera", "Jon Rivera"),
+            ("\u{05D0} \u{200F} Jon", "\u{05D0} \u{200F}Jon"),
+            ("\u{2068} \u{05D3}\u{05D5}\u{05D3} \u{2069}", "\u{2068}\u{05D3}\u{05D5}\u{05D3}\u{2069}"),
+            ("\u{05D0}\u{200F} ", "\u{05D0}\u{200F}"), ("\u{200F} \u{05D0}", "\u{200F}\u{05D0}"),
+            ("\u{05D0}\u{2067}\t\u{3000}B\u{2069}", "\u{05D0}\u{2067}\u{3000}B\u{2069}"),
+        ] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),
+                "\(typed.unicodeScalars.map(\.value))")
+        }
+    }
+
+    /// The notes chore (N7): the base of a joiner or selector is the last character before it other than a mark, so
+    /// one after a space and a mark has nothing to join.
+    @Test func aModifierAfterASpaceAndAMarkGoes() {
+        #expect(scalars(MeetingSpeakerNames.storedName("Jon \u{200F}\u{FE0F}Rivera")) == scalars("Jon Rivera"))
+        #expect(
+            scalars(MeetingSpeakerNames.storedName("\u{05D0} \u{200F}\u{200D}\u{05D1}"))
+                == scalars("\u{05D0} \u{200F}\u{05D1}"))
+    }
+
+    /// The notes chore: the Ogham space mark draws a stroke, so it is a character of the name, not a space.
+    @Test func theOghamSpaceMarkIsACharacter() {
+        for name in ["Speaker\u{1680}2", "\u{1680}Me", "Jon\u{1680}"] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+        #expect(MeetingSpeakerNames.typedName("\u{1680}") == .none)
     }
 
     /// Round 6: a name with no right-to-left letter keeps no direction mark or isolate, so no mark can reorder it into
