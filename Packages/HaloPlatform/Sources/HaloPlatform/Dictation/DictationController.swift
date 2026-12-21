@@ -226,12 +226,15 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// The one observable dictation state (D10).
     public private(set) var state = DictationState.idle
-    /// How the last session ended or a Paste Last write was rejected. Remains readable after `state` returns to idle.
+    /// How the last session ended or a Paste Last write was rejected (by the clipboard, or by a quit that was then
+    /// cancelled). Remains readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
     @ObservationIgnored public private(set) var lastOutcomeSessionID: UUID?
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
-    /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts.
+    /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts, and the latest Paste
+    /// Last refused during a quit that was then cancelled (no session settles either, so the App posts their notice
+    /// from this).
     public private(set) var pasteboardRejectionID: UUID?
     /// The most recent transcript (D9); in memory only.
     public private(set) var lastTranscript: LastTranscript?
@@ -760,15 +763,26 @@ public struct InputEnvironment: Sendable, Equatable {
             // One job on the insertion queue: after a voice command's write and its restore, never during them
             // (add-voice-commands round 2). The target is read once its turn comes.
             await inserter.queue.enter(.pasteLast)
-            defer { inserter.queue.leave() }
-            guard permit.open.withLock({ $0 }) else { return }
+            guard permit.open.withLock({ $0 }) else {
+                inserter.queue.leave()
+                return
+            }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility,
                 ownWindow: inserter.ownWindow)
             let result = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
-            guard case .failed(let failure) = result.outcome, case .notInserted(.pasteboardRejected, _) = failure
-            else { return }
-            showRejection(failure)
+            inserter.queue.leave()
+            guard case .failed(let failure) = result.outcome else { return }
+            switch failure {
+            case .notInserted(.pasteboardRejected, _): showRejection(failure)
+            case .notInserted(.quitting, _):
+                // Refused during Halo's quit: it says so only if the quit is cancelled, as a dictation does, after it
+                // left the queue (notes audit 1).
+                await inserter.queue.waitForQuitCancel()
+                guard permit.open.withLock({ $0 }) else { return }
+                showRejection(failure)
+            default: return
+            }
         }
     }
 
@@ -798,8 +812,9 @@ public struct InputEnvironment: Sendable, Equatable {
         return true
     }
 
-    /// Shows a rejected clipboard write from Paste Last or Copy Last. No session owns this outcome; an identical
-    /// retry is still a fresh attempt with a new rejection ID.
+    /// Shows a rejected clipboard write from Paste Last or Copy Last, or a Paste Last refused during a quit that was
+    /// then cancelled. No session owns this outcome; an identical retry is still a fresh attempt with a new rejection
+    /// ID.
     private func showRejection(_ failure: DictationFailure) {
         recordOutcome(.failed(failure), session: nil)
         show(.failed(failure))
@@ -1530,10 +1545,9 @@ public struct InputEnvironment: Sendable, Equatable {
             }
         }
         if queued { inserter.queue.leave() }
-        // Refused during Halo's quit: the words wait for Paste Last, and the dictation settles once the refusal is
-        // lifted, just before the quit questions. A quit that goes on ends Halo first, so its notice shows only when
-        // Halo keeps running (round 7).
-        if case .failed(.notInserted(.quitting, _)) = outcome { await inserter.queue.waitUntilOpen() }
+        // Refused during Halo's quit: the words wait for Paste Last, and the dictation settles only if the quit is
+        // cancelled. A quit that goes on ends Halo with it still waiting, so its notice never shows (notes audit 1).
+        if case .failed(.notInserted(.quitting, _)) = outcome { await inserter.queue.waitForQuitCancel() }
         if insertion == nil { session.snapshot?.cancel() }
         // A late Esc must not relabel an insertion that already landed. A cancel that never wrote,
         // including one that arrived inside the AX or paste call, still flags the kept transcript.
@@ -1993,8 +2007,10 @@ public struct InputEnvironment: Sendable, Equatable {
         lastOutcome = outcome
         lastOutcomeDate = Date()
         lastOutcomeSessionID = session
-        if case .failed(.notInserted(.pasteboardRejected, _)) = outcome {
-            pasteboardRejectionID = UUID()
+        switch outcome {
+        case .failed(.notInserted(.pasteboardRejected, _)): pasteboardRejectionID = UUID()
+        case .failed(.notInserted(.quitting, _)) where session == nil: pasteboardRejectionID = UUID()
+        default: break
         }
     }
 

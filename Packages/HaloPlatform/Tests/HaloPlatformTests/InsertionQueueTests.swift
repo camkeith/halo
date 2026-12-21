@@ -91,29 +91,31 @@ import Testing
         queue.leave()
     }
 
-    /// `waitUntilOpen()` returns at once while nothing refuses, and when the refusal is lifted otherwise, each waiter
-    /// once (round 7).
-    @Test func theOpenWaitEndsWhenTheRefusalIsLifted() async {
+    /// A refused job waits for the quit's answer, not for the queue to open: lifting the refusal before the quit
+    /// questions resumes nothing, and a cancelled quit resumes every waiter once (notes audit 1).
+    @Test func aRefusedJobWaitsForTheQuitToBeCancelled() async {
         let queue = InsertionQueue()
-        await queue.waitUntilOpen()
         queue.refusesInsertions = true
-        var opened = 0
+        var settled = 0
         let first = Task { @MainActor in
-            await queue.waitUntilOpen()
-            opened += 1
+            await queue.waitForQuitCancel()
+            settled += 1
         }
         let second = Task { @MainActor in
-            await queue.waitUntilOpen()
-            opened += 1
+            await queue.waitForQuitCancel()
+            settled += 1
         }
-        for _ in 0..<20 { await Task.yield() }
-        #expect(opened == 0)
-        queue.refusesInsertions = true
-        for _ in 0..<20 { await Task.yield() }
-        #expect(opened == 0, "setting the refusal again opens nothing")
+        for _ in 0..<100 where queue.waitingForQuit < 2 { await Task.yield() }
+        #expect(queue.waitingForQuit == 2)
         queue.refusesInsertions = false
+        for _ in 0..<20 { await Task.yield() }
+        #expect(settled == 0, "settled when the queue opened for the quit questions")
+        queue.quitCancelled()
         await first.value
         await second.value
-        #expect(opened == 2)
+        #expect(settled == 2)
+        #expect(queue.waitingForQuit == 0)
+        queue.quitCancelled()
+        #expect(settled == 2)
     }
 }

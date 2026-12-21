@@ -1899,21 +1899,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // An insertion's clipboard restore runs before the quit questions (add-voice-commands round 3).
         QuitAfterInsertions.reply(
             queue: dictation?.inserter.queue,
-            next: { [weak self] in self?.terminateAfterInsertions(sender) ?? .terminateNow },
+            next: { [weak self] answer in
+                QuitAfterInsertions.questions(ask: self?.askQuit, notes: self?.noteTermination, answer: answer)
+            },
             reply: { sender.reply(toApplicationShouldTerminate: $0) })
-    }
-
-    private func terminateAfterInsertions(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let notes = noteTermination
-        if let askQuit {
-            let reply = askQuit.request { quit in
-                guard quit, let notes else { return sender.reply(toApplicationShouldTerminate: quit) }
-                _ = notes.request { sender.reply(toApplicationShouldTerminate: $0) }
-            }
-            if reply != .terminateNow { return reply }
-        }
-        guard let notes else { return .terminateNow }
-        return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
     }
 
     #if DEBUG && HALO_APP_STORE

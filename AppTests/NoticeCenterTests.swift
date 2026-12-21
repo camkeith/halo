@@ -1038,6 +1038,20 @@ import Testing
         #expect(rig.status.noticeLine == nil)
     }
 
+    /// A Paste Last refused during a quit that was then cancelled posts through the same path (no session settled):
+    /// "Not inserted. Halo was quitting." with Paste (notes audit 1).
+    @Test func aPasteLastRefusedAtACancelledQuitPostsTheQuittingNotice() throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects)
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.notices.pasteLastRejected(.notInserted(.quitting, appName: "Notes"), sessionID: nil)
+        let shown = try #require(toast.shown)
+        #expect(shown.notice.row == .quitting)
+        #expect(shown.notice.title == "Not inserted.")
+        #expect(shown.notice.detail == "Halo was quitting.")
+    }
+
     @Test func everyOutcomeMapsToItsRow() {
         typealias Context = NoticeMapping.Context
         let cases: [(DictationOutcome, Context, HaloNotice.Row?, String?, String?)] = [

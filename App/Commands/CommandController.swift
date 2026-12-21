@@ -471,8 +471,8 @@ import SwiftUI
                     written = await apps.insert(original.text, fresh, true) { wanted.isSet }
                 }
                 apps.queue.leave()
-                // Its toast waits until the refusal is lifted: a quit that goes on ends Halo first (round 7).
-                if refused { await apps.queue.waitUntilOpen() }
+                // Its toast waits for the quit's answer and shows only if the quit is cancelled (notes audit 1).
+                if refused { await apps.queue.waitForQuitCancel() }
             }
             guard let self, self.generation == generation else { return }
             let restore = written?.restore ?? .none

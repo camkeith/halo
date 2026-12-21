@@ -73,7 +73,8 @@ struct DictationInsertionQueueTests {
         queue.leave()
         #expect(await eventually { !queue.isBusy })
         queue.refusesInsertions = false
-        for _ in 0..<50 { await Task.yield() }
+        queue.quitCancelled()
+        #expect(await eventually { controller.lastOutcome != nil })
         #expect(rig.cleanup.calls == calls, "cleaned again while refused")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
@@ -99,7 +100,8 @@ struct DictationInsertionQueueTests {
 
     /// A refused dictation is not moved into Halo's own composer either, though in-process writes are not refused:
     /// the focus moved there during the wait, and the dictation writes nothing. Its words wait for Paste Last, and it
-    /// settles, with its notice, only once the quit lifts the refusal (round 7, audit).
+    /// settles, with its notice, only if the quit is cancelled: not when the queue opens again for the quit questions
+    /// (round 7, audit; notes audit 1).
     @Test func aRefusedDictationIsNotMovedIntoTheComposer() async {
         composer.focused = false
         controller.inProcessTarget = composer.provider
@@ -111,9 +113,11 @@ struct DictationInsertionQueueTests {
         queue.refusesInsertions = true
         queue.leave()
         #expect(await eventually { !queue.isBusy })
-        for _ in 0..<50 { await Task.yield() }
-        #expect(controller.lastOutcome == nil, "settled while Halo was quitting")
         queue.refusesInsertions = false
+        for _ in 0..<50 { await Task.yield() }
+        #expect(controller.lastOutcome == nil, "settled before the quit's answer")
+        #expect(queue.waitingForQuit == 1)
+        queue.quitCancelled()
         #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
         #expect(composer.words.isEmpty, "written into the composer during the quit: \(composer.words)")
         #expect(controller.lastTranscript?.text == "hello there")
@@ -150,6 +154,7 @@ struct DictationInsertionQueueTests {
         queue.leave()
         #expect(await eventually { !queue.isBusy })
         queue.refusesInsertions = false
+        queue.quitCancelled()
         #expect(await eventually { controller.lastOutcome != nil })
         #expect(rig.cleanup.calls == calls, "cleaned again for the composer while refused")
         #expect(composer.words.isEmpty)
@@ -219,10 +224,61 @@ struct DictationInsertionQueueTests {
         rig.ax.release()
         #expect(await eventually { !queue.isBusy })
         queue.refusesInsertions = false
+        queue.quitCancelled()
         #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
         #expect(rig.cleanup.calls == calls, "cleaned again while refused")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
+    }
+
+    /// A refused dictation keeps the dictations and Paste Last behind it waiting until the quit is cancelled; then
+    /// they run, Paste Last writing the kept words (notes audit 1).
+    @Test func aRefusedDictationHoldsLaterInsertionsUntilTheQuitIsCancelled() async {
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { queue.waitingForQuit == 1 })
+        queue.refusesInsertions = false
+        controller.pasteLast()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(controller.lastOutcome == nil)
+        queue.quitCancelled()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
+        #expect(await eventually { controller.pendingPasteCount == 0 && !queue.isBusy })
+    }
+
+    /// Paste Last refused during the quit writes nothing and, like a dictation, says so only if the quit is
+    /// cancelled (notes audit 1).
+    @Test func aPasteLastRefusedDuringTheQuitSaysSoOnlyIfTheQuitIsCancelled() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { !queue.isBusy })
+        let outcome = controller.lastOutcome
+        let rejection = controller.pasteboardRejectionID
+        holdTheQueue()
+        controller.pasteLast()
+        #expect(await eventually { queue.queued == 1 })
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { queue.waitingForQuit == 1 && !queue.isBusy })
+        queue.refusesInsertions = false
+        for _ in 0..<50 { await Task.yield() }
+        #expect(controller.lastOutcome == outcome, "said so before the quit's answer")
+        #expect(controller.pasteboardRejectionID == rejection)
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+        queue.quitCancelled()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
+        // No session settles, so the App posts the notice from the rejection ID, as for a rejected clipboard.
+        #expect(controller.pasteboardRejectionID != rejection)
+        #expect(controller.lastOutcomeSessionID == nil)
+        #expect(await eventually { controller.pendingPasteCount == 0 })
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
     }
 
     /// The queue goes straight to the dictation that waited: nothing can take it between the command letting go and

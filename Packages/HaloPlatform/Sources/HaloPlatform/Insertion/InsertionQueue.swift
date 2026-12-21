@@ -31,17 +31,12 @@ import HaloCore
     public private(set) var waits = 0
     /// Set while Halo's quit waits for the queue (round 4): an insertion that has not begun when its turn comes writes
     /// nothing (`TextInserter` answers `notInserted(.quitting)`), so a dictation started during the wait leaves no
-    /// restore pending. Lifting it resumes every `waitUntilOpen()`.
-    public var refusesInsertions = false {
-        didSet {
-            guard !refusesInsertions else { return }
-            let open = openWaiters
-            openWaiters = []
-            for waiter in open { waiter.resume() }
-        }
-    }
-    /// Callers of `waitUntilOpen()`, resumed when the refusal is lifted.
-    private var openWaiters: [CheckedContinuation<Void, Never>] = []
+    /// restore pending. The refused job waits in `waitForQuitCancel()`.
+    public var refusesInsertions = false
+    /// Jobs refused during Halo's quit, waiting for its answer.
+    private var refusedWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Jobs refused during Halo's quit that wait for its answer now (tests).
+    public var waitingForQuit: Int { refusedWaiters.count }
 
     /// `now` and `log` are for tests; by default the time is the continuous clock and the line goes to `HaloLog.app`.
     public init(now: (@MainActor () -> Duration)? = nil, log: (@MainActor (String) -> Void)? = nil) {
@@ -100,12 +95,19 @@ import HaloCore
         return free
     }
 
-    /// Returns once the queue no longer refuses insertions, at once when it does not. Halo's quit lifts the refusal
-    /// just before it asks its quit questions and then either ends Halo or goes on, so a job refused during the wait
-    /// says so only when Halo keeps running (round 7).
-    public func waitUntilOpen() async {
-        guard refusesInsertions else { return }
-        await withCheckedContinuation { openWaiters.append($0) }
+    /// A job refused during Halo's quit waits here, after it left the queue, for the quit's answer: it returns when
+    /// `quitCancelled()` runs. A quit that goes on ends Halo with the job still waiting, so its notice, panel or toast
+    /// never shows, not even while Halo saves notes or asks its quit questions (notes audit 1, B1).
+    public func waitForQuitCancel() async {
+        await withCheckedContinuation { refusedWaiters.append($0) }
+    }
+
+    /// Halo's quit was cancelled: every job refused during it settles now. Halo calls it from the one place every
+    /// quit answer passes through (the App's `QuitAfterInsertions`).
+    public func quitCancelled() {
+        let refused = refusedWaiters
+        refusedWaiters = []
+        for waiter in refused { waiter.resume() }
     }
 
     /// Codes only: the milliseconds and the kind of job, never a target, an app or text.

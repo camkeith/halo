@@ -114,12 +114,11 @@ import Synchronization
         // is read again once the turn comes, so the check and the write see the same clipboard and field.
         await access.queue.enter(.replace)
         // Halo is quitting: refused before the field is read again, as the inserter would refuse it (round 5). The
-        // queue is let go at once so the quit's wait ends, and the panel comes back only once the refusal is lifted,
-        // just before the quit questions: a quit that goes on ends Halo first, so nothing flashes on the way out
-        // (round 7).
+        // queue is let go at once so the quit's wait ends, and the panel comes back only if the quit is cancelled: a
+        // quit that goes on ends Halo with this still waiting, so nothing shows on the way out (notes audit 1).
         if isWanted(), access.queue.refusesInsertions {
             access.queue.leave()
-            await access.queue.waitUntilOpen()
+            await access.queue.waitForQuitCancel()
             return isWanted() ? .notPasted : .dropped
         }
         defer { access.queue.leave() }

@@ -1145,19 +1145,23 @@ extension AppCommandTests {
     }
 
     /// While Halo's quit waits for the queue, a Replace or an Undo whose turn comes is refused before it reads the
-    /// field again: nothing is written (round 5). It lets the queue go at once, and its panel or toast comes back
-    /// only once the refusal is lifted, so a quit that goes on shows nothing (round 7).
+    /// field again: nothing is written (round 5). It lets the queue go at once, and its panel or toast waits for the
+    /// quit's answer, not for the queue to open for the quit questions: here they answer later, as unsaved notes or
+    /// Ask do, and cancel, so the panel comes back (round 7, notes audit 1).
     @Test func aQuitWaitRefusesAReplaceAtItsTurn() async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
         let presents = rig.presents
-        rig.queue.refusesInsertions = true
+        let quit = QuitProbe(queue: rig.queue) { _ in .terminateLater }
         rig.controller.accept()
-        for _ in 0..<100 { await Task.yield() }
+        for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
+        rig.queue.leave()
+        #expect(await eventually { quit.asked && rig.queue.waitingForQuit == 1 })
         #expect(!rig.queue.isBusy, "the refused Replace still holds the queue")
-        #expect(rig.presents == presents && rig.controller.refusal == nil, "shown again while Halo was quitting")
-        rig.queue.refusesInsertions = false
+        for _ in 0..<50 { await Task.yield() }
+        #expect(rig.presents == presents && rig.controller.refusal == nil, "shown before the quit's answer")
+        quit.answer?(false)
         await rig.controller.settle()
         #expect(rig.inserts.isEmpty)
         #expect(rig.ax.value == Self.message)
@@ -1165,40 +1169,60 @@ extension AppCommandTests {
         #expect(rig.presents == presents + 1)
     }
 
-    /// The quit goes on: the refused Replace is dropped and its panel never comes back.
+    /// The quit goes on after a later answer: nothing comes back while the quit questions run or after they answer,
+    /// and `applicationWillTerminate`'s drop ends the Replace (the real order: refused, queue opened for the
+    /// questions, a later yes, then the drop).
     @Test func aRefusedReplaceDroppedByTheQuitShowsNothing() async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
         let presents = rig.presents
-        rig.queue.refusesInsertions = true
+        let quit = QuitProbe(queue: rig.queue) { _ in .terminateLater }
         rig.controller.accept()
+        for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
+        rig.queue.leave()
+        #expect(await eventually { quit.asked && rig.queue.waitingForQuit == 1 })
+        #expect(!rig.queue.refusesInsertions)
+        quit.answer?(true)
         for _ in 0..<100 { await Task.yield() }
+        #expect(rig.presents == presents && rig.controller.refusal == nil, "shown although the quit goes on")
         rig.controller.drop()
-        rig.queue.refusesInsertions = false
+        rig.queue.quitCancelled()  // only to end the task; Halo ends at the drop
         await rig.controller.settle()
         #expect(rig.inserts.isEmpty)
         #expect(rig.presents == presents && !rig.controller.isPresented)
     }
 
-    @Test func aQuitWaitRefusesAnUndoAtItsTurn() async throws {
+    /// The same for Undo: no "Couldn't undo" while the quit questions run or after a later yes; a later cancel posts
+    /// it.
+    @Test(arguments: [false, true]) func aQuitWaitRefusesAnUndoAtItsTurn(quits: Bool) async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
         await rig.accept()
         let replaced = rig.ax.value
         let inserts = rig.inserts.count
-        rig.queue.refusesInsertions = true
+        let quit = QuitProbe(queue: rig.queue) { _ in .terminateLater }
         let shown = try #require(rig.sink.shown)
         rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
-        for _ in 0..<100 { await Task.yield() }
+        for _ in 0..<50 where rig.queue.queued == 0 { await Task.yield() }
+        rig.queue.leave()
+        #expect(await eventually { quit.asked && rig.queue.waitingForQuit == 1 })
         #expect(!rig.queue.isBusy, "the refused Undo still holds the queue")
-        #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "posted while Halo was quitting")
-        rig.queue.refusesInsertions = false
-        await rig.controller.settle()
+        quit.answer?(!quits)
+        for _ in 0..<100 { await Task.yield() }
+        if quits {
+            #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "posted although the quit goes on")
+            rig.controller.drop()
+            rig.queue.quitCancelled()  // only to end the task; Halo ends at the drop
+            await rig.controller.settle()
+            #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
+        } else {
+            await rig.controller.settle()
+            #expect(rig.toast?.title == "Couldn't undo in Mail")
+        }
         #expect(rig.inserts.count == inserts)
         #expect(rig.ax.value == replaced)
-        #expect(rig.toast?.title == "Couldn't undo in Mail")
     }
 
     /// The same after lock, sleep or quit, or the app quitting: no toast, and no original outlives the drop.
