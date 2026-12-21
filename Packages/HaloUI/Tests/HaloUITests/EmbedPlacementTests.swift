@@ -476,13 +476,30 @@ import Testing
         let placement = view.embedPlacement(for: .after(block: NSRange(location: 0, length: 5)))
         view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
         #expect(!view.writeBlock("## A", runs: [], at: placement, actionName: "Insert Template", announcement: ""))
-        view.insertText("仮", replacementRange: view.markedRange())
-        #expect(placement.point == 6)
+        // The committed text is longer than the marked text, so the place moves with the commit.
+        view.insertText("仮名", replacementRange: view.markedRange())
+        #expect(placement.point == 7)
         #expect(view.writeBlock("## A", runs: [], at: placement, actionName: "Insert Template", announcement: ""))
-        #expect(view.string.hasPrefix("仮Plans\n\n## A"))
+        #expect(view.string.hasPrefix("仮名Plans\n\n## A"))
         // Only line breaks: nothing is written.
         let again = view.embedPlacement(for: .atCaret)
         #expect(!view.writeBlock("\n\n", runs: [], at: again, actionName: "Insert Template", announcement: ""))
+    }
+
+    /// Text typed exactly at the `/query`'s start moves it whole (mutants E4 and E5): it is still replaced, and the
+    /// typed text is kept.
+    @Test func typingAtTheQueryStartMovesIt() {
+        let (harness, _) = editor("Plans /image")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 12, length: 0))
+        let placement = view.embedPlacement(for: .replacing(query: NSRange(location: 6, length: 6)))
+        view.setSelectedRange(NSRange(location: 6, length: 0))
+        type("Q3 ", into: view)
+        #expect(placement.query == NSRange(location: 9, length: 6))
+        #expect(view.writeEmbed(name: "chart.png", isPDF: false, at: placement))
+        #expect(!view.string.contains("/image"))
+        #expect(view.string.hasPrefix("Plans Q3 \n\n![[chart.png]]"), "\(view.string.debugDescription)")
     }
 
     /// A deletion that pulls `/image` under a table's last row: the embed after the table, `/image` as typed.

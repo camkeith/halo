@@ -146,8 +146,11 @@ import Testing
         view.setSelectedRange(NSRange(location: 5, length: 0))
         view.insertComponent(.table)
         let controller = try #require(view.componentChoosers.controller)
+        var said: [String] = []
+        view.announce = { said.append($0) }
         view.reload("Plans for Jon", runs: [])
         #expect(view.componentChoosers.controller == nil)
+        #expect(said == [HaloTextView.chooserClosedByEdit])
         try press(Self.returnKey, in: controller)
         #expect(view.string == "Plans for Jon")
     }

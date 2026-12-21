@@ -330,4 +330,17 @@ import Testing
             }
         }
     }
+
+    /// Where no "+" lists the item (Insert › Template…, Format › Link…), the tooltip is the first sentence only
+    /// (mutant O3).
+    @Test func helpWithoutThePlus() {
+        for (region, place) in [
+            (BlockEdits.Region.table, "table"), (.codeBlock, "code block"), (.frontMatter, "properties"),
+        ] {
+            let help = NoteComponent.unavailableHelp(in: region, plusListsIt: false)
+            #expect(help?.tooltip == "Move out of the \(place) to add this.")
+            #expect(help?.accessibility == help?.tooltip)
+        }
+        #expect(NoteComponent.unavailableHelp(in: .body, plusListsIt: false) == nil)
+    }
 }

@@ -338,7 +338,8 @@ import Testing
             done(nil)
         }
         view.setSelectedRange(NSRange(location: 4, length: 4))
-        _ = view.performKeyEquivalent(with: event)
+        // Not taken by the editor, so the menu's palette item gets it.
+        #expect(!view.performKeyEquivalent(with: event))
         #expect(asked == 0)
         view.setSelectedRange(NSRange(location: 16, length: 5))
         #expect(view.performKeyEquivalent(with: event))

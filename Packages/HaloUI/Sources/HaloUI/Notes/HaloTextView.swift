@@ -343,8 +343,11 @@ public final class HaloTextView: NSTextView {
         let origin = enclosingScrollView?.contentView.bounds.origin
         var selection = selectedRanges.map(\.rangeValue)
         if let (range, replacement) = TextChange.difference(from: storage.string, to: text) {
-            // A Halo write closes an open chooser without a choice (add-notes-live-editing D2).
-            componentChoosers.cancel()
+            // A Halo write closes an open chooser without a choice and says so (add-notes-live-editing D2).
+            if componentChoosers.isOpen {
+                componentChoosers.cancel()
+                announce(Self.chooserClosedByEdit)
+            }
             let length = (replacement as NSString).length
             let delta = length - range.length
             storage.replaceCharacters(

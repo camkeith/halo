@@ -378,6 +378,8 @@ import Testing
         view.insertComponent(.divider)
         view.formatQuote(nil)
         #expect(!view.writeComponent(.divider, choice: nil, placement: .atCaret))
+        // The picker's and dictation's write path refuses too, rather than replace text under the marked range.
+        #expect(!view.insert("Jon", runs: [], actionName: "Insert"))
         #expect(beeps == 2)
         #expect(view.string == "Plansか")
         view.insertText("仮", replacementRange: NSRange(location: NSNotFound, length: 0))
