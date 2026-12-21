@@ -6,18 +6,44 @@ extension BlockEdits {
     /// The selection's lines turned into `component`'s kind (Format and the context menu's Turn Into, design D3):
     /// only line markers, fences, the blank lines isolation needs and one level of indent of an item's nested
     /// lines change. Turning lines that are all already that kind into it again makes them body text, as Format's
-    /// heading and checklist items toggle. Nil in front matter and tables, and for a component that is not a
-    /// block kind.
+    /// heading and checklist items toggle. Nil where `turnIntoRefusal` names a place, and for a component that is
+    /// not a block kind.
     public static func turnInto(_ component: Component, in text: String, selection: NSRange) -> Edit? {
         switch component {
         case .bodyText, .heading, .bulletedList, .numberedList, .checklist, .quote, .callout, .codeBlock: break
         case .table, .divider, .embed: return nil
         }
         let document = Document(text)
-        guard document.region(of: selection) == .body || document.region(of: selection) == .codeBlock else {
-            return nil
-        }
+        guard document.turnIntoRefusal(selection) == nil else { return nil }
         return document.turnInto(component, selection: selection)
+    }
+
+    /// Where Format's block items and Turn Into do not act (design D3).
+    public enum TurnIntoRefusal: Sendable, Equatable {
+        /// The note's properties (front matter).
+        case frontMatter
+        case table
+        /// A raw HTML block: Halo keeps HTML as text and places no marker by its lines.
+        case html
+    }
+
+    /// The place that stops Turn Into on `selection`, or nil where it acts.
+    public static func turnIntoRefusal(in text: String, selection: NSRange) -> TurnIntoRefusal? {
+        Document(text).turnIntoRefusal(selection)
+    }
+}
+
+extension BlockEdits.Document {
+    func turnIntoRefusal(_ selection: NSRange) -> BlockEdits.TurnIntoRefusal? {
+        switch region(of: selection) {
+        case .table: return .table
+        case .frontMatter: return .frontMatter
+        case .body, .codeBlock: break
+        }
+        let html = touchedLines(selection).contains { line in
+            blockIndex(holding: line.start).map { blocks[$0].kind == .html } ?? false
+        }
+        return html ? .html : nil
     }
 }
 

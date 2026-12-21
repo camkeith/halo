@@ -237,6 +237,45 @@ import Testing
         #expect(view.string == "---\ntitle: x\n---\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\ncode\n")
     }
 
+    /// A fence with a blank line in it is one block: Format › Code Block on any of its lines makes the whole fence
+    /// body text, without asking for a language, and loses no code line (slice 1 run audit).
+    @Test func codeBlockOnAFenceWithABlankLine() {
+        let text = "```swift\nlet a = 1\n\nlet b = 2\n```\n\nAfter"
+        for offset in [9, 19, 20] {
+            let harness = EditorHarness(text: text)
+            let view = harness.textView
+            var asked = false
+            view.presentChooser = { _, _, done in
+                asked = true
+                done(nil)
+            }
+            view.setSelectedRange(NSRange(location: offset, length: 0))
+            view.formatCodeBlock(nil)
+            #expect(!asked, "\(offset)")
+            #expect(view.string == "let a = 1\n\nlet b = 2\n\nAfter", "\(offset)")
+            harness.endEvent()
+            view.undoManager?.undo()
+            #expect(view.string == text, "\(offset)")
+        }
+    }
+
+    /// Format's block items and Turn Into are off in a raw HTML block and change nothing there.
+    @Test func blockItemsAreOffInRawHTML() {
+        let text = "<div>\nhtml block\n</div>\n\nAfter"
+        let harness = EditorHarness(text: text)
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 8, length: 0))
+        for (_, action) in HaloTextView.turnIntoItems {
+            #expect(!view.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: "")))
+        }
+        view.formatHeading1(nil)
+        view.formatQuote(nil)
+        #expect(view.string == text)
+        view.setSelectedRange(NSRange(location: 26, length: 0))
+        let heading = NSMenuItem(title: "", action: #selector(HaloTextView.formatHeading1(_:)), keyEquivalent: "")
+        #expect(view.validateUserInterfaceItem(heading))
+    }
+
     @Test func disabledInTheReadingView() {
         let harness = EditorHarness(text: "word")
         let view = harness.textView

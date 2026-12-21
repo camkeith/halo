@@ -30,6 +30,63 @@ extension BlockEditsTests {
         turn(.bodyText(""), "«> Plans\n>\n> Next»", "Plans\n\nNext", blocks: ["p Plans", "p Next"])
     }
 
+    /// A fenced code block that holds a blank line is one block: Format › Code Block and Turn Into act on the whole
+    /// fence and lose no code line (slice 1 run audit).
+    @Test func aFenceWithABlankLineIsOneBlock() {
+        turn(
+            .codeBlock(language: "swift"), "```swift\nlet a = 1\n\n‸let b = 2\n```\n\nAfter",
+            "let a = 1\n\nlet b = 2\n\nAfter")
+        turn(.heading(1), "```swift\nlet a = 1‸\n\nlet b = 2\n```\n\nAfter", "# let a = 1\n\n# let b = 2\n\nAfter")
+        turn(.bodyText(""), "«```swift\nlet a = 1\n\nlet b = 2\n```»\n\nAfter", "let a = 1\n\nlet b = 2\n\nAfter")
+        turn(.bodyText(""), "~~~\none\n\n\n‸two\n~~~\n", "one\n\n\ntwo\n")
+        turn(.quote, "```swift\nlet a = 1\n‸\nlet b = 2\n```\n\nAfter", "> let a = 1\n>\n> let b = 2\n\nAfter")
+        // Code Block over two paragraphs, then Code Block again: the paragraphs come back.
+        let wrapped = BlockEdits.turnInto(
+            .codeBlock(language: "swift"), in: "Plans\n\nNext", selection: NSRange(location: 0, length: 11))
+        #expect(wrapped?.change.text == "```swift\nPlans\n\nNext\n```")
+        if let wrapped {
+            let back = BlockEdits.turnInto(
+                .codeBlock(language: "swift"), in: wrapped.change.text, selection: wrapped.selection)
+            #expect(back?.change.text == "Plans\n\nNext")
+        }
+        let note = "```swift\nlet a = 1\n\nlet b = 2\n```\n\nAfter"
+        for offset in [9, 19, 20, 30] {
+            let caret = NSRange(location: offset, length: 0)
+            #expect(BlockEdits.region(in: note, selection: caret) == .codeBlock, "\(offset)")
+            #expect(BlockEdits.touchesFencedCode(in: note, selection: caret), "\(offset)")
+            #expect(BlockEdits.plusBlock(in: note, at: offset) == NSRange(location: 0, length: 33), "\(offset)")
+        }
+        #expect(!BlockEdits.touchesFencedCode(in: note, selection: NSRange(location: 36, length: 0)))
+        #expect(BlockEdits.plusBlock(in: "Plans\n\nNext", at: 6) == NSRange(location: 6, length: 0))
+        #expect(BlockEdits.region(in: "```\na\n\n", selection: NSRange(location: 7, length: 0)) == .codeBlock)
+    }
+
+    /// Turn Into refuses a raw HTML block, as it refuses a table and the properties: Halo places no marker by an
+    /// HTML block's lines (slice 1 run audit).
+    @Test func turnIntoRefusesRawHTML() {
+        let html = "<div>\nhtml block\n</div>\n\nAfter"
+        let targets: [BlockEdits.Component] = [
+            .bodyText(""), .heading(1), .bulletedList, .quote, .callout(type: "tip"), .codeBlock(language: "swift"),
+        ]
+        for offset in [0, 6, 17] {
+            let caret = NSRange(location: offset, length: 0)
+            #expect(BlockEdits.turnIntoRefusal(in: html, selection: caret) == .html, "\(offset)")
+            for target in targets {
+                #expect(BlockEdits.turnInto(target, in: html, selection: caret) == nil, "\(target) at \(offset)")
+            }
+        }
+        #expect(BlockEdits.turnIntoRefusal(in: html, selection: NSRange(location: 20, length: 9)) == .html)
+        #expect(BlockEdits.turnIntoRefusal(in: html, selection: NSRange(location: 25, length: 0)) == nil)
+        turn(.heading(1), "<div>\nhtml block\n</div>\n\nAft‸er", "<div>\nhtml block\n</div>\n\n# After")
+        #expect(
+            BlockEdits.turnIntoRefusal(in: "| A |\n| --- |\n| x |", selection: NSRange(location: 15, length: 0))
+                == .table)
+        #expect(
+            BlockEdits.turnIntoRefusal(in: "---\ntitle: a\n---\n\nBody", selection: NSRange(location: 5, length: 0))
+                == .frontMatter)
+        #expect(BlockEdits.turnIntoRefusal(in: "Plans", selection: NSRange(location: 2, length: 0)) == nil)
+    }
+
     @Test func middleItemToBodyText() {
         turn(
             .bodyText(""), "- [ ] a\n- [ ] b‸\n- [ ] c", "- [ ] a\n\nb\n\n- [ ] c",

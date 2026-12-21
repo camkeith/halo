@@ -111,6 +111,17 @@ public enum BlockEdits {
         Document(text).region(of: selection)
     }
 
+    /// Whether `selection` touches a fenced code block, its blank lines included: Format › Code Block there makes
+    /// the code body text again rather than ask for a language (design D3).
+    public static func touchesFencedCode(in text: String, selection: NSRange) -> Bool {
+        let document = Document(text)
+        return document.touchedLines(selection).contains { line in
+            guard let index = document.blockIndex(holding: line.start) else { return false }
+            if case .codeBlock(fenced: true) = document.blocks[index].kind { return true }
+            return false
+        }
+    }
+
     /// The block the "+" stands beside for the line at `offset` (design D2): the scanned block that holds the
     /// line, a paragraph's lines between two boundaries of the caret rule, or the line itself when it is blank.
     public static func plusBlock(in text: String, at offset: Int) -> NSRange {
@@ -229,9 +240,29 @@ extension BlockEdits {
             let units = Array(text.utf16)
             self.units = units
             lineEnding = units.lineEnding
-            let blocks = BlockScanner.scanAll(units)
+            let blocks = Self.joiningFences(BlockScanner.scanAll(units))
             self.blocks = blocks
             boundaries = Self.boundaries(units, blocks)
+        }
+
+        /// The scan reads a fenced code block with a blank line in it as one block per run of lines; every edit here
+        /// treats the whole fence, blank lines included, as one block.
+        static func joiningFences(_ scanned: [BlockScanner.ScannedBlock]) -> [BlockScanner.ScannedBlock] {
+            var result: [BlockScanner.ScannedBlock] = []
+            result.reserveCapacity(scanned.count)
+            for block in scanned {
+                if case .codeBlock(fenced: true) = block.kind, block.entryState.fence != nil,
+                    let previous = result.last,
+                    case .codeBlock(fenced: true) = previous.kind
+                {
+                    result[result.count - 1].range = NSRange(previous.range.location, block.range.end)
+                    result[result.count - 1].next = block.next
+                    result[result.count - 1].endState = block.endState
+                } else {
+                    result.append(block)
+                }
+            }
+            return result
         }
 
         // MARK: Boundaries
@@ -486,9 +517,10 @@ extension BlockEdits {
 
         func plusBlock(atLine start: Int) -> NSRange {
             let current = line(at: start)
-            if isBlank(current) { return NSRange(current.start, current.end) }
+            // A blank line inside a block (a fence, the properties) belongs to it; any other blank line is its own row.
             guard let index = blockIndex(holding: start) else { return NSRange(current.start, current.end) }
             let block = blocks[index]
+            if isBlank(current), block.kind != .paragraph { return block.range }
             guard block.kind == .paragraph else { return block.range }
             let placement = placementRange(holding: start)
             let begin = max(placement.start, block.range.location)
