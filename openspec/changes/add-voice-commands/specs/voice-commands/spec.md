@@ -161,11 +161,12 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **WHEN** Undo puts the original back by pasting
 - **THEN** Halo pastes only when it can put the earlier clipboard back, and puts it back afterwards whether or not the paste could be seen
 - **AND** Undo never leaves the original on the clipboard; only Copy Original puts it there
+- **AND** when Halo quits, or the Mac logs out or restarts, before the clipboard is put back, Halo puts it back as it quits; only a force quit or a crash in that second can leave the original there
 
 #### Scenario: The clipboard could not be put back
 - **WHEN** the clipboard privacy setting changes, or the pasteboard refuses the copy, before Halo puts the clipboard back after Replace or Undo
-- **THEN** the toast says "Your clipboard couldn't be put back."
-- **AND** after Undo, Halo clears the original from the clipboard while the clipboard still holds Halo's write
+- **THEN** the toast says "Your clipboard couldn't be put back.", unless another command, a lock, sleep or quit closed the command meanwhile
+- **AND** after Undo, Halo clears the original from the clipboard while the clipboard still holds Halo's write, whether or not the command was closed
 
 #### Scenario: App not allowed
 - **WHEN** Halo may not control the frontmost app
@@ -183,11 +184,12 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **WHEN** the toast that offers Undo or Copy Original closes (other than by choosing Undo), another command is given, the app quits, or the Mac locks or sleeps
 - **THEN** Halo keeps the original text nowhere, and an Undo that has not yet sent its paste or typing stops without writing
 - **AND** an Undo whose paste was already sent keeps its full wait before Halo puts the clipboard back
+- **AND** a Replace whose paste or typing was already sent when another command was given still offers Undo and Copy Original for what it wrote; after a lock, sleep, quit or the app quitting it offers nothing
 
 #### Scenario: One writer at a time
 - **WHEN** a dictation, Paste Last Transcript, Replace or Undo is being written into another app, its clipboard restore included, and another of them is ready to write
 - **THEN** the second waits for its turn, in the order they arrived, and reads its target again only then
-- **AND** a dictation that waited is cleaned for the app now in front, and a password field there refuses its words
+- **AND** a push-to-talk dictation that waited goes to, and is cleaned for, the field now in focus, and a password field there refuses its words; a hands-free dictation whose focus moved is held for Paste Last
 
 #### Scenario: Undo and the clipboard setting
 - **WHEN** Undo would paste and the macOS setting does not let Halo read the clipboard
