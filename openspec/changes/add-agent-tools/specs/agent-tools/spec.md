@@ -112,8 +112,16 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **WHEN** the owner moved a line that Ask added, unchanged and with its labels (cut and paste in the editor), to another place in the note, and presses Undo
 - **THEN** that line is gone from where it is now, and the rest of the note stays
 
+#### Scenario: The owner moved and changed Halo's line
+- **WHEN** the owner moved a line that Ask added and changed a word of it, in one save or two, and presses Undo
+- **THEN** nothing is undone, the note keeps its text, and the card says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: Two answers wrote the same line
+- **WHEN** two Ask answers each added the same line to a note, the owner moved the older answer's line, and the owner presses Undo on the older card and then on the newer card
+- **THEN** each Undo takes out its own answer's line, and both cards say "Undone"
+
 #### Scenario: Halo's words are inside the owner's own line
-- **WHEN** the owner deleted the line Ask added, saved, and later typed the same words in a line of their own
+- **WHEN** the owner deleted the line Ask added, saved, and later typed the same words in a line of their own, at the same place or elsewhere
 - **THEN** Undo is done, and the owner's line stays
 
 #### Scenario: The owner retyped Halo's line in the same save
@@ -121,8 +129,12 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: Other labelled text in the note
-- **WHEN** the owner deleted the line Ask added, and the note also holds a clipping or another answer's line that the owner edited
+- **WHEN** the owner deleted the line Ask added, and the note also holds a clipping, another answer's line that the owner edited, or another answer's unchanged line that starts with the same characters (a list marker)
 - **THEN** Undo is done, and that other text stays
+
+#### Scenario: An owner's line starts like Halo's deleted line
+- **WHEN** the owner deleted the line Ask added beside a line of their own that starts with the same characters (a list marker), and the save left Ask's labels on those characters
+- **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: A forgotten change
 - **WHEN** the owner forgot a fact that a change of Ask holds
