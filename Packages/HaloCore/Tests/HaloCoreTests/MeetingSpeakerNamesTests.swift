@@ -259,8 +259,8 @@ import Testing
         }
     }
 
-    /// Round 6: without a right-to-left letter every run draws left to right, so a name keeps no direction mark or
-    /// isolate, and what is stored is what draws. A mark can then never make a name draw as a label.
+    /// Round 6: a name with no right-to-left letter keeps no direction mark or isolate, so no mark can reorder it into
+    /// a label.
     @Test func aNameWithoutARightToLeftLetterKeepsNoMarks() {
         for (typed, stored) in [
             ("\u{200F}2 Speaker", "2 Speaker"), ("\u{2067}2 Speaker\u{2069}", "2 Speaker"),
@@ -268,7 +268,7 @@ import Testing
             ("\u{200F}e\u{200F}M", "eM"), ("Jon\u{200E} Rivera", "Jon Rivera"),
             ("\u{2066}a\u{2067}b\u{2069}c\u{2069}", "abc"),
             ("\u{2068}\u{1F1EF}\u{1F1F5}\u{2069}", "\u{1F1EF}\u{1F1F5}"),
-            ("\u{200F}\u{0662} Speaker", "\u{0662} Speaker"),
+            ("\u{200F}\u{0662} Jon", "\u{0662} Jon"),
         ] {
             #expect(
                 scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),

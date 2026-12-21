@@ -72,8 +72,8 @@ public enum MeetingSpeakerNames {
     /// transcript's labels, and keeps it one visible line. Every scalar stays as typed (no normalization) except:
     /// - format, control and other default-ignorable characters go, apart from joiners and selectors after a
     ///   character that is not a space, and, in a name with a right-to-left letter, the direction marks (LRM, RLM,
-    ///   ALM) and isolates closed by a PDI; a name with no right-to-left letter keeps no mark or isolate, so what it
-    ///   stores is what it draws;
+    ///   ALM) and isolates closed by a PDI; a name with no right-to-left letter keeps no mark or isolate, so no mark
+    ///   can reorder it (its other right-to-left characters draw ink and make a lookalike at most);
     /// - tag characters go outside a well-formed emoji tag flag (U+1F3F4, one to seven tag letters or digits, U+E007F);
     /// - a joiner or selector with nothing before it (at the start or after a space) goes, and at the end a joiner,
     ///   the Mongolian vowel separator, or a text or emoji selector after a character that is not an emoji goes
@@ -85,7 +85,9 @@ public enum MeetingSpeakerNames {
     /// White_Space is no name; text that draws nothing is refused. The name is a label when, without the direction
     /// marks, isolates, joiners, selectors and tags, in compatibility form, without case and with its spaces as single
     /// spaces, it is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the
-    /// space). Accents and other scripts are never folded, so "Mẹ" and "Με" stay names.
+    /// space). A right-to-left number draws on the far side of the word, so a name holding one is also a label when,
+    /// without its spaces and numbers, it is "speaker" ("߂ Speaker" draws "Speaker ߂"). Accents and other scripts are
+    /// never folded, so "Mẹ" and "Με" stay names.
     public static func typedName(_ text: String) -> TypedName {
         let typed = Array(text.unicodeScalars)
         if typed.allSatisfy(\.properties.isWhitespace) { return .none }
@@ -139,8 +141,9 @@ public enum MeetingSpeakerNames {
         // An isolate left open would carry its direction into the rest of the line.
         kept = kept.enumerated().filter { !isIsolate($0.element.value) || closedIsolates.contains($0.offset) }.map(
             \.element)
-        // Without a right-to-left letter every run draws left to right, so a mark can only reorder the name into
-        // something it does not say ("‏e‏M" draws "Me"): the marks go, and what is stored is what draws.
+        // A name with no right-to-left letter keeps no mark, so no mark can reorder it ("‏e‏M" would draw "Me"). Other
+        // right-to-left characters still reorder it, but each draws ink, so the name reads as a lookalike at most;
+        // only a right-to-left number can make it draw as a label, and the check below refuses that.
         if !kept.contains(where: isRightToLeftLetter) { kept.removeAll { isDirection($0.value) } }
         var words = spaced(kept)
         while let last = words.last, endsNothing(last, after: words.dropLast().last) { words.removeLast() }
@@ -148,22 +151,41 @@ public enum MeetingSpeakerNames {
         guard words.contains(where: drawsGlyph) else { return .invisible }
         let plain = String(
             String.UnicodeScalarView(
-                words.filter { !isModifier($0.value) && !isTag($0.value) && !isDirection($0.value) }
-                    .map { isSpace($0) ? " " : $0 }))
+                words.filter { !isModifier($0.value) && !isTag($0.value) }.map { isSpace($0) ? " " : $0 }))
         let folded = plain.precomposedStringWithCompatibilityMapping.folding(options: .caseInsensitive, locale: nil)
             .split(separator: " ").joined(separator: " ")
-        return isLabel(folded) ? .label(name) : .name(name)
+        if isLabel(folded) { return .label(name) }
+        // A right-to-left number draws on the far side of the word ("߂ Speaker" draws "Speaker ߂"), so with one the
+        // word "speaker" and numbers alone is the label wherever the numbers sit.
+        if words.contains(where: isRightToLeftNumber), folded.filter({ $0 != " " && !$0.isNumber }) == "speaker" {
+            return .label(name)
+        }
+        return .name(name)
     }
 
     /// A strong right-to-left letter: Hebrew, Arabic, Syriac, Thaana, N'Ko and the other scripts in U+0590 to U+08FF,
     /// their presentation forms, and the right-to-left blocks of the supplementary planes.
     private static func isRightToLeftLetter(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFE, 0x10800...0x10FFF, 0x1E800...0x1EFFF:
-            switch scalar.properties.generalCategory {
-            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
-            default: return false
-            }
+        guard isRightToLeftBlock(scalar.value) else { return false }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
+        default: return false
+        }
+    }
+
+    /// A number from the same blocks: N'Ko, Adlam and Mende Kikakui digits, Arabic-Indic digits, and historic numbers
+    /// such as the Phoenician and Kharoshthi ones.
+    private static func isRightToLeftNumber(_ scalar: Unicode.Scalar) -> Bool {
+        guard isRightToLeftBlock(scalar.value) else { return false }
+        switch scalar.properties.generalCategory {
+        case .decimalNumber, .letterNumber, .otherNumber: return true
+        default: return false
+        }
+    }
+
+    private static func isRightToLeftBlock(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFE, 0x10800...0x10FFF, 0x1E800...0x1EFFF: return true
         default: return false
         }
     }
@@ -220,7 +242,8 @@ public enum MeetingSpeakerNames {
         return indexes
     }
 
-    /// The direction marks (LRM, RLM, ALM) and the isolates (LRI, RLI, FSI, PDI): kept, but never part of a label.
+    /// The direction marks (LRM, RLM, ALM) and the isolates (LRI, RLI, FSI, PDI): kept only in a name with a
+    /// right-to-left letter, which can never be a label.
     private static func isDirection(_ value: UInt32) -> Bool {
         value == 0x200E || value == 0x200F || value == 0x061C || isIsolate(value)
     }
