@@ -3,7 +3,6 @@ import HaloCore
 import HaloData
 import HaloNotes
 import HaloUI
-import UniformTypeIdentifiers
 
 /// What the note's plus button offers, read from the library (add-small-requests D3): related items and recent ones
 /// before anything is typed, then full-text results. Nothing typed or shown here is logged.
@@ -127,7 +126,8 @@ extension NoteEditorHost {
                 store: store, noteID: noteID, title: storedTitle, calendar: clock.calendar, now: clock.now
             ).sections(query: query, kinds: kinds)
         }
-        // Blocks lists only what can go at the caret (add-notes-live-editing D2 "Where a block can go").
+        // Blocks, the library rows and Choose Image or PDF… follow where the caret is (add-notes-live-editing D2
+        // "Where a block can go").
         let view = editor.sourceView
         insertPicker?.blockRegion = BlockEdits.region(in: view.string, selection: view.selectedRange())
     }
@@ -168,9 +168,13 @@ extension NoteEditorHost {
 
     /// Inserts a link so that it reads as one where it lands. A `!` or `\` before the caret, or a `(` after it, would
     /// make it an embed, plain text or part of another link, so a space goes between them. Where nothing is a link, as
-    /// in code, it goes in as it is.
+    /// in code, it goes in as it is. In a table's lines each `|` is stored as `\|`, so the row keeps its cells
+    /// (add-notes-live-editing D2).
     private func placeLink(_ link: String, in view: HaloTextView, label: EditorTaint) {
         let selection = view.selectedRange()
+        if BlockEdits.region(in: view.string, selection: selection) == .table {
+            return place(BlockEdits.escapingPipes(link), in: view, label: label)
+        }
         let length = link.utf16.count
         for (before, after) in [("", ""), (" ", ""), ("", " "), (" ", " ")] {
             let text = before + link + after
@@ -187,23 +191,31 @@ extension NoteEditorHost {
         _ text: String, linkAt start: Int = 0, length: Int? = nil, in view: HaloTextView, label: EditorTaint
     ) {
         view.window?.makeFirstResponder(view)
+        // Dictated words in a table's lines keep the row's cells too.
+        if BlockEdits.region(in: view.string, selection: view.selectedRange()) == .table {
+            let escaped = BlockEdits.escapingPipes(text)
+            if escaped != text { return place(escaped, in: view, label: label) }
+        }
         view.insert(
             text, runs: [EditorTaintRun(start: start, end: start + (length ?? text.utf16.count), label: label)],
             actionName: InsertPicker.title)
     }
 
-    /// Choose Image or PDF…: the same encrypted attachment a paste makes.
-    func chooseAttachment() {
+    /// Image or PDF… from any surface, and the picker's Choose Image or PDF… (`.atCaret`): the same encrypted
+    /// attachment a paste makes, written as a block where `placement` puts it once the file is stored
+    /// (add-notes-live-editing D2). The place is followed from the moment the panel opens; a cancel changes nothing.
+    func chooseAttachment(placement: ComponentPlacement = .atCaret) {
         insertPicker = nil
-        guard let window = editor.window else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = LocalStore.attachmentContentTypes.compactMap { UTType(mimeType: $0) }
-        panel.message = "Halo keeps an encrypted copy in this note. The file you choose stays where it is."
-        panel.prompt = InsertPicker.title
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url, let self else { return }
-            window.makeFirstResponder(editor.sourceView)
-            context.paste.attachments.add(url, into: editor.sourceView)
+        let view = editor.sourceView
+        guard let window = editor.window, view.canInsert(.imageOrPDF, placement: placement) else { return }
+        let anchor = view.embedPlacement(for: placement)
+        context.chooseFile(window) { [weak self] url in
+            guard let self, let url else {
+                anchor.stop()
+                return
+            }
+            window.makeFirstResponder(view)
+            context.paste.attachments.add(url, into: view, placement: anchor)
         }
     }
 }

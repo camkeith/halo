@@ -48,6 +48,8 @@ import UniformTypeIdentifiers
     static let sizeRefusal = "That file is over 100 MB, so Halo didn't add it."
     static let readRefusal = "Halo couldn't read this file. It wasn't added."
     static let insertRefusal = "Halo couldn't add the attachment to the note. Paste it again."
+    /// An edit removed the place a file chosen from a menu was going (add-notes-live-editing D2).
+    static let placementRefusal = "The note changed where the file was going, so Halo didn't add it. Choose it again."
 
     /// The refusal caption showing, if any.
     var caption: String?
@@ -57,7 +59,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private let noteID: @MainActor (HaloTextView) -> String?
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var captionObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private var lastPasteByView: [ObjectIdentifier: PasteAnchor] = [:]
+    @ObservationIgnored private var lastPasteByView: [ObjectIdentifier: AnyObject] = [:]
     /// The adds started by pastes, for tests.
     @ObservationIgnored private(set) var pending: Task<Void, Never>?
 
@@ -157,8 +159,57 @@ import UniformTypeIdentifiers
         return add(.file(url, contentType: type), noteID: id, into: view)
     }
 
+    /// Image or PDF… from a menu, "/", the "+" or the picker (add-notes-live-editing D2): the file is stored as a
+    /// paste's is, then written as a block where `placement` is by then, or refused with `placementRefusal` when an
+    /// edit removed that place.
+    @discardableResult func add(_ url: URL, into view: HaloTextView, placement: EmbedPlacement) -> Bool {
+        guard let id = noteID(view) else {
+            placement.stop()
+            return false
+        }
+        guard let type = Self.contentType(forExtension: url.pathExtension) else {
+            placement.stop()
+            show(.type, in: view)
+            return true
+        }
+        return add(.file(url, contentType: type), noteID: id, into: view, place: .chosen(placement))
+    }
+
+    /// Where a stored file goes: inline at a paste's place, or as a block at a chosen file's place.
+    @MainActor private enum Place {
+        case pasted(PasteAnchor)
+        case chosen(EmbedPlacement)
+
+        var anchor: AnyObject {
+            switch self {
+            case .pasted(let anchor): anchor
+            case .chosen(let placement): placement
+            }
+        }
+
+        /// The caption when the embed could not be written.
+        var refusal: Refusal {
+            switch self {
+            case .pasted: .insertion
+            case .chosen: .placement
+            }
+        }
+
+        func stop() {
+            switch self {
+            case .pasted(let anchor): anchor.stop()
+            case .chosen(let placement): placement.stop()
+            }
+        }
+    }
+
     private func add(_ input: Input, noteID id: String, into view: HaloTextView) -> Bool {
         guard let anchor = PasteAnchor(view) else { return false }
+        return add(input, noteID: id, into: view, place: .pasted(anchor))
+    }
+
+    private func add(_ input: Input, noteID id: String, into view: HaloTextView, place: Place) -> Bool {
+        let anchor = place.anchor
         let viewID = ObjectIdentifier(view)
         lastPasteByView[viewID] = anchor
         let store = self.store
@@ -166,7 +217,7 @@ import UniformTypeIdentifiers
         let previous = pending
         let task = Task {
             defer {
-                anchor.stop()
+                place.stop()
                 if self.lastPasteByView[viewID] === anchor {
                     self.lastPasteByView[viewID] = nil
                     view.pendingAttachmentPaste = nil
@@ -174,21 +225,21 @@ import UniformTypeIdentifiers
             }
             await previous?.value
             guard self.noteID(view) == id else {
-                self.show(.insertion, in: view)
+                self.show(place.refusal, in: view)
                 return
             }
             do {
                 let item = try await input.read()
                 guard self.noteID(view) == id else {
-                    self.show(.insertion, in: view)
+                    self.show(place.refusal, in: view)
                     return
                 }
                 let name = try await store.addAttachment(
                     noteID: id, name: item.name, contentType: item.contentType, data: item.data, taint: .thirdParty,
                     at: instant)
                 await view.waitUntilNotBusy()
-                if self.noteID(view) != id || !self.insertEmbed(name, at: anchor.location, in: view) {
-                    self.show(.insertion, in: view)
+                if self.noteID(view) != id || !self.write(name, of: item, at: place, in: view) {
+                    self.show(place.refusal, in: view)
                     try await store.discardUnreferencedAttachment(noteID: id, name: name)
                 }
             } catch let refusal as Refusal {
@@ -213,6 +264,7 @@ import UniformTypeIdentifiers
         case size
         case unreadable
         case insertion
+        case placement
     }
 
     /// Capture the file URL or image data while the pasteboard still represents this paste.
@@ -253,6 +305,15 @@ import UniformTypeIdentifiers
         return type
     }
 
+    private func write(_ name: String, of item: Item, at place: Place, in view: HaloTextView) -> Bool {
+        switch place {
+        case .pasted(let anchor):
+            insertEmbed(name, at: anchor.location, in: view)
+        case .chosen(let placement):
+            view.writeEmbed(name: name, isPDF: item.contentType == "application/pdf", at: placement)
+        }
+    }
+
     private func insertEmbed(_ name: String, at location: Int?, in view: HaloTextView) -> Bool {
         let embed = "![[\(name)]]"
         let length = view.string.utf16.count
@@ -267,6 +328,7 @@ import UniformTypeIdentifiers
         case .type: caption = Self.typeRefusal
         case .unreadable: caption = Self.readRefusal
         case .insertion: caption = Self.insertRefusal
+        case .placement: caption = Self.placementRefusal
         }
         if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }
         captionObserver = NotificationCenter.default.addObserver(

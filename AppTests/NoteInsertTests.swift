@@ -229,4 +229,154 @@ import Testing
         host.showInsert()
         #expect(host.insertPicker == nil)
     }
+
+    // MARK: Image or PDF… (add-notes-live-editing D2)
+
+    private static let png = Data(
+        base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE7kAAAAASUVORK5CYII=")!
+
+    /// `chart.png` in a new temporary folder.
+    private static func chartFile() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "chart.png")
+        try png.write(to: url)
+        return url
+    }
+
+    /// A file panel that answers when the test says, so edits can happen while it is open.
+    @MainActor private final class Panel {
+        var done: (@MainActor (URL?) -> Void)?
+        var opened = 0
+    }
+
+    private func heldPanel(_ rig: NoteViewRig) -> Panel {
+        let panel = Panel()
+        rig.context.chooseFile = { _, done in
+            panel.opened += 1
+            panel.done = done
+        }
+        return panel
+    }
+
+    @Test func imageFromTheInsertMenuAtTheEndOfAParagraph() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let url = try Self.chartFile()
+        rig.context.chooseFile = { _, done in done(url) }
+        let id = try await rig.store.createNote(title: "A", body: "Done", at: rig.notes.instant)
+        let host = try await rig.open(id)
+        let view = host.editor.sourceView
+        rig.controller.window.makeFirstResponder(view)
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        let item = try #require(NoteMenuTests.insertItem(.imageOrPDF))
+        #expect(view.validateUserInterfaceItem(item))
+        #expect(NoteMenuTests.send(item, in: rig.controller.window))
+        await rig.context.paste.attachments.pending?.value
+        #expect(view.string == "Done\n\n![[chart.png]]\n\n")
+        #expect(view.taintRuns == [EditorTaintRun(start: 6, end: 20, label: .thirdParty)])
+        #expect(rig.undo.undoActionName == "Insert Image or PDF")
+        #expect(try await rig.store.attachmentData(name: "chart.png")?.data == Self.png)
+        rig.undo.undo()
+        #expect(view.string == "Done")
+        #expect(view.taintRuns.isEmpty)
+    }
+
+    /// The "+" beside a block that is not the caret's, with typing elsewhere while the file is stored.
+    @Test func imageFromThePlusWhileTypingElsewhere() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let url = try Self.chartFile()
+        let panel = heldPanel(rig)
+        let id = try await rig.store.createNote(title: "A", body: "Plans\n\nNext", at: rig.notes.instant)
+        let host = try await rig.open(id)
+        let view = host.editor.sourceView
+        rig.controller.window.makeFirstResponder(view)
+        view.setSelectedRange(NSRange(location: 11, length: 0))
+        view.insertComponent(.imageOrPDF, placement: .after(block: BlockEdits.plusBlock(in: view.string, at: 0)))
+        #expect(panel.opened == 1)
+        for character in " Call Jon" { view.insertText(String(character), replacementRange: view.selectedRange()) }
+        panel.done?(url)
+        await rig.context.paste.attachments.pending?.value
+        #expect(view.string == "Plans\n\n![[chart.png]]\n\n\n\nNext Call Jon")
+        #expect(view.selectedRange().location == (view.string as NSString).length)
+    }
+
+    /// The spec's "Image from a slash command", and a cancelled panel that changes nothing.
+    @Test(arguments: [true, false])
+    func imageFromSlash(chooses: Bool) async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let url = try Self.chartFile()
+        rig.context.chooseFile = { _, done in done(chooses ? url : nil) }
+        let id = try await rig.store.createNote(title: "A", body: "Plans\n\n", at: rig.notes.instant)
+        let host = try await rig.open(id)
+        let view = host.editor.sourceView
+        rig.controller.window.makeFirstResponder(view)
+        view.setSelectedRange(NSRange(location: 7, length: 0))
+        for character in "/image" { view.insertText(String(character), replacementRange: view.selectedRange()) }
+        let typed = view.string
+        let before = rig.undo.undoActionName
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await rig.context.paste.attachments.pending?.value
+        if chooses {
+            #expect(!view.string.contains("/image"))
+            #expect(view.string.hasPrefix("Plans\n\n![[chart.png]]"))
+            #expect(rig.undo.undoActionName == "Insert Image or PDF")
+            rig.undo.undo()
+            #expect(view.string == typed)
+        } else {
+            #expect(view.string == typed)
+            #expect(view.selectedRange() == NSRange(location: 13, length: 0))
+            #expect(rig.undo.undoActionName == before)
+        }
+    }
+
+    /// The spec's "Halo write over the place": the note as the write left it, no Undo, the file discarded and the
+    /// caption asking to choose it again.
+    @Test func haloWriteOverThePlace() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let url = try Self.chartFile()
+        let panel = heldPanel(rig)
+        let id = try await rig.store.createNote(title: "A", body: "Intro\n\nPlans\n\nNext", at: rig.notes.instant)
+        let host = try await rig.open(id)
+        let view = host.editor.sourceView
+        view.insertComponent(.imageOrPDF, placement: .after(block: BlockEdits.plusBlock(in: view.string, at: 7)))
+        view.reload("Intro\n\nNext", runs: [])
+        panel.done?(url)
+        let attachments = rig.context.paste.attachments
+        await attachments.pending?.value
+        #expect(view.string == "Intro\n\nNext")
+        #expect(rig.undo.undoActionName != "Insert Image or PDF")
+        #expect(attachments.caption == NoteAttachments.placementRefusal)
+        #expect(try await rig.store.attachmentData(name: "chart.png") == nil)
+    }
+
+    /// A Recent row in a table row stores `\|`, so the row keeps its cells; in front matter the rows are off.
+    @Test func libraryRowsWhereTheCaretIs() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        let target = try await rig.store.createNote(title: "A|B", body: "", at: at)
+        let body = "| a | b |\n| - | - |\n| 1 | 2 |"
+        let host = try await rig.open(try await rig.store.createNote(title: "Into", body: body, at: at))
+        let view = host.editor.sourceView
+        view.setSelectedRange(NSRange(location: 22, length: 0))
+        host.showInsert()
+        #expect(host.insertPicker?.blockRegion == .table)
+        await host.insert(InsertItem(kind: .note, itemID: target, title: "A|B", detail: ""))
+        let row = try #require(view.string.components(separatedBy: "\n").last)
+        #expect(row.contains("A\\|B"))
+        #expect(row.replacingOccurrences(of: "\\|", with: "").filter { $0 == "|" }.count == 3)
+
+        let other = try await rig.open(
+            try await rig.store.createNote(title: "Props", body: "---\ntitle: x\n---\n\nNext", at: at))
+        other.editor.sourceView.setSelectedRange(NSRange(location: 6, length: 0))
+        other.showInsert()
+        let picker = try #require(other.insertPicker)
+        #expect(!picker.isEnabled(InsertItem(kind: .note, itemID: target, title: "A|B", detail: "")))
+        #expect(!picker.canChooseFile)
+    }
 }

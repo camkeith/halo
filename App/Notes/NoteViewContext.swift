@@ -4,6 +4,7 @@ import HaloData
 import HaloNotes
 import HaloUI
 import PDFKit
+import UniformTypeIdentifiers
 
 /// Dictation into the open note from its toolbar (add-notes-editor D18): the App's controller, or a test's fake.
 /// `toggle` starts a locked dictation, or ends the one that is listening.
@@ -37,6 +38,10 @@ struct NoteDictation {
     var notes: @MainActor () -> [NoteCandidate] = { [] }
     /// The library's tag paths, for tag completion.
     var tags: @MainActor () -> [String] = { [] }
+    /// The file panel for Image or PDF… over `window`: the chosen file, or nil when cancelled. Tests pass a
+    /// temporary file or a cancel.
+    var chooseFile: @MainActor (_ window: NSWindow, _ done: @escaping @MainActor (URL?) -> Void) -> Void =
+        NoteViewContext.openPanel
 
     /// The anchor a followed link asked for, consumed when the target note's view loads (D5).
     private var anchors: [String: Link.Anchor] = [:]
@@ -157,8 +162,19 @@ struct NoteDictation {
 
     // MARK: Completion (D11)
 
+    /// The images and PDFs Halo keeps, in a sheet over `window` (add-small-requests D3).
+    static func openPanel(_ window: NSWindow, _ done: @escaping @MainActor (URL?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = LocalStore.attachmentContentTypes.compactMap { UTType(mimeType: $0) }
+        panel.message = "Halo keeps an encrypted copy in this note. The file you choose stays where it is."
+        panel.prompt = InsertPicker.title
+        panel.beginSheetModal(for: window) { response in
+            done(response == .OK ? panel.url : nil)
+        }
+    }
+
     func completionSource() -> CompletionSource {
-        CompletionSource(
+        var source = CompletionSource(
             notes: { [weak self] in self?.notes() ?? [] },
             headings: { [weak self] title in
                 self?.document(title)?.document.headings.compactMap(\.headingText) ?? []
@@ -173,6 +189,17 @@ struct NoteDictation {
                 }
                 return TitleMatcher(candidates).rank(query).compactMap { Int($0.id).map { notes[$0] } }
             })
+        // Date… and the link editor name daily notes in the owner's format (add-notes-live-editing D2, D5).
+        let fallback = source
+        source.dailyNoteTitle = { [weak coordinator = self.coordinator] date in
+            guard let coordinator else { return fallback.dailyNoteTitle(date) }
+            return coordinator.days.title(date, format: coordinator.settings.effectiveDailyTitleFormat)
+        }
+        source.dailyNoteDate = { [weak coordinator = self.coordinator] title in
+            guard let coordinator else { return fallback.dailyNoteDate(title) }
+            return coordinator.days.date(fromTitle: title, format: coordinator.settings.effectiveDailyTitleFormat)
+        }
+        return source
     }
 
     /// A note's parse by title, or nil while it loads (the next keystroke shows it).

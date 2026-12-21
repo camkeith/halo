@@ -46,10 +46,11 @@ enum MainMenu {
         NSApp.helpMenu = helpMenu
 
         let mainMenu = LibraryMainMenu(title: "")
-        // The Format menu holds only note commands, so it exists only when Notes ship.
+        // The Insert and Format menus hold only note commands, so they exist only when Notes ship.
         let notes = registry.showsNoteActions
         let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
-        let formatMenu = notes ? [Self.formatMenu(italicKey: !registry.visibleSections.contains(.calendar))] : []
+        let formatMenu =
+            notes ? [Self.insertMenu(), Self.formatMenu(italicKey: !registry.visibleSections.contains(.calendar))] : []
         let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
         var menus: [NSMenu] = [appMenu(checksForUpdates: checksForUpdates)]
         menus += fileMenu
@@ -143,8 +144,6 @@ enum MainMenu {
         if notes {
             items += [
                 .separator(),
-                item("Insert\u{2026}", #selector(MainWindowController.insertInNote(_:))),
-                item("Insert Template\u{2026}", #selector(MainWindowController.insertNoteTemplate(_:))),
                 item(MainWindowController.markAsOwnTitle, #selector(MainWindowController.markAsOwnWriting(_:))),
             ]
         }
@@ -182,30 +181,62 @@ enum MainMenu {
         return holder
     }
 
-    /// Format: Markdown around the selection or the word at the caret, as one Undo, only in an editable note
-    /// (add-notes-editor D11). Link… is ⌘K in the editor, where the palette otherwise takes ⌘K (D11, task 15.3).
+    /// Insert: the note component catalog at the caret, then the library picker and templates, moved here from Edit
+    /// with their actions unchanged (add-notes-live-editing D2). The note's text view validates each catalog item
+    /// and says why one is off where the caret is.
+    static func insertMenu() -> NSMenu {
+        var items = NoteComponent.menuItems(placement: .atCaret, target: nil, bindsChords: true)
+        items += [
+            .separator(),
+            item(Self.insertFromLibraryTitle, #selector(MainWindowController.insertInNote(_:))),
+            item(Self.insertTemplateTitle, #selector(MainWindowController.insertNoteTemplate(_:))),
+        ]
+        return menu("Insert", items)
+    }
+
+    static let insertFromLibraryTitle = "Note, Meeting or Dictation\u{2026}"
+    static let insertTemplateTitle = "Template\u{2026}"
+
+    /// Format: Markdown around the selection or the word at the caret, and the block kinds of the selected lines,
+    /// as one Undo, only in an editable note (add-notes-editor D11, add-notes-live-editing D3). Link… and Edit
+    /// Link… are ⌘K in the editor, where the palette otherwise takes ⌘K (D11, task 15.3).
     static func formatMenu(italicKey: Bool) -> NSMenu {
         let italic =
             italicKey
             ? chordItem("Italic", #selector(HaloTextView.formatItalic(_:)), NoteShortcuts.italic)
             : item("Italic", #selector(HaloTextView.formatItalic(_:)))
-        return menu(
-            "Format",
-            [
-                chordItem("Bold", #selector(HaloTextView.formatBold(_:)), NoteShortcuts.bold),
-                italic,
-                chordItem(
-                    "Strikethrough", #selector(HaloTextView.formatStrikethrough(_:)), NoteShortcuts.strikethrough),
-                chordItem("Highlight", #selector(HaloTextView.formatHighlight(_:)), NoteShortcuts.highlight),
-                item("Inline Code", #selector(HaloTextView.formatInlineCode(_:))),
-                .separator(),
-                item("Heading 1", #selector(HaloTextView.formatHeading1(_:))),
-                item("Heading 2", #selector(HaloTextView.formatHeading2(_:))),
-                item("Heading 3", #selector(HaloTextView.formatHeading3(_:))),
-                item("Checklist", #selector(HaloTextView.formatChecklist(_:))),
-                .separator(),
-                item("Link\u{2026}", #selector(HaloTextView.formatLink(_:))),
-            ])
+        let kinds: [(NoteComponent, Selector)] = [
+            (.bodyText, #selector(HaloTextView.formatBodyText(_:))),
+            (.heading1, #selector(HaloTextView.formatHeading1(_:))),
+            (.heading2, #selector(HaloTextView.formatHeading2(_:))),
+            (.heading3, #selector(HaloTextView.formatHeading3(_:))),
+            (.bulletedList, #selector(HaloTextView.formatBulletedList(_:))),
+            (.numberedList, #selector(HaloTextView.formatNumberedList(_:))),
+            (.checklist, #selector(HaloTextView.formatChecklist(_:))),
+            (.quote, #selector(HaloTextView.formatQuote(_:))),
+            (.callout, #selector(HaloTextView.formatCallout(_:))),
+            (.codeBlock, #selector(HaloTextView.formatCodeBlock(_:))),
+        ]
+        var items = [
+            chordItem("Bold", #selector(HaloTextView.formatBold(_:)), NoteShortcuts.bold),
+            italic,
+            chordItem("Strikethrough", #selector(HaloTextView.formatStrikethrough(_:)), NoteShortcuts.strikethrough),
+            chordItem("Highlight", #selector(HaloTextView.formatHighlight(_:)), NoteShortcuts.highlight),
+            item("Inline Code", #selector(HaloTextView.formatInlineCode(_:))),
+            .separator(),
+        ]
+        items += kinds.map { component, action in
+            component.chord.map { chordItem(component.menuTitle, action, $0) } ?? item(component.menuTitle, action)
+        }
+        items += [
+            .separator(),
+            item("Indent", #selector(HaloTextView.formatIndent(_:))),
+            item("Outdent", #selector(HaloTextView.formatOutdent(_:))),
+            .separator(),
+            item("Link\u{2026}", #selector(HaloTextView.formatLink(_:))),
+            item("Edit Link\u{2026}", #selector(HaloTextView.editLink(_:))),
+        ]
+        return menu("Format", items)
     }
 
     /// Open Quickly and New Folder only with Notes. Move to Trash covers notes, chats and dictations.

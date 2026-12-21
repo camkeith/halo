@@ -246,6 +246,13 @@ import Observation
         view.sourceStyler?.resolver = { [weak self] link in self?.resolves(link) ?? true }
         view.followLink = { [weak self] link in _ = self?.follow(link) }
         view.onCreateNote = { [weak self] title in _ = self?.coordinator.createFromLink(title) }
+        // Image or PDF… from "/", the Insert and context menus, the "+" and the picker's Blocks row
+        // (add-notes-live-editing D2); "/"'s Insert Template… opens the template sheet as Insert › Template… does.
+        view.onChooseAttachment = { [weak self] placement in self?.chooseAttachment(placement: placement) }
+        view.onSlashCommand = { [weak view] command in
+            guard case .insertTemplate = command else { return }
+            NSApp.sendAction(#selector(MainWindowController.insertNoteTemplate(_:)), to: nil, from: view)
+        }
         view.willInteract = { [weak self] in self?.claim() }
         editor.renderer.actions = readingActions()
         for textView in [editor.sourceView, editor.readingView] {

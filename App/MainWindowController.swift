@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloNotes
 import HaloUI
 import Observation
 import SwiftUI
@@ -604,11 +605,24 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         switch menuItem.action {
         case #selector(AppDelegate.correctDictation(_:)):
             return correctableDictation != nil
-        case #selector(saveNoteVersion(_:)), #selector(insertNoteTemplate(_:)):
+        case #selector(saveNoteVersion(_:)):
             guard let note = activeNote, note.diff == nil, note.asOf == nil else { return false }
-            return menuItem.action != #selector(insertNoteTemplate(_:)) || note.mode == .source
+            return true
+        case #selector(insertNoteTemplate(_:)):
+            guard let note = activeNote, note.diff == nil, note.asOf == nil, note.mode == .source else { return false }
+            // A template expands to blocks, so it is off where a block cannot go, and says why in one sentence: the
+            // "+" has no Template… item (add-notes-live-editing D2).
+            let view = note.editor.sourceView
+            let region = BlockEdits.region(in: view.string, selection: view.selectedRange())
+            let why = NoteComponent.unavailableHelp(in: region, plusListsIt: false)
+            menuItem.toolTip = why?.tooltip
+            menuItem.setAccessibilityHelp(why?.accessibility)
+            return why == nil
         case #selector(insertInNote(_:)):
-            return activeNote?.canInsert == true
+            // Like every Insert item, off in Reading (add-notes-live-editing D2); the toolbar's plus switches to
+            // Source instead.
+            guard let note = activeNote else { return false }
+            return note.canInsert && note.mode == .source
         case #selector(exportNote(_:)):
             return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):

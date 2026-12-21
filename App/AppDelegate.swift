@@ -851,7 +851,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let folders = Dictionary(
                 libraryModel.state.snapshot.folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             return libraryModel.state.snapshot.notes.map {
-                NoteCandidate(title: $0.title, folderPath: $0.folderID.flatMap { folders[$0] })
+                NoteCandidate(
+                    title: $0.title, folderPath: $0.folderID.flatMap { folders[$0] }, url: LocalStore.noteLink($0.id))
             }
         }
         context.tags = { [weak self] in self?.libraryModel.state.snapshot.tags.map(\.path) ?? [] }
