@@ -102,7 +102,7 @@ public enum PropertyType: String, Sendable, Hashable, CaseIterable {
     /// Exactly one `[[link]]`.
     static func isLink(_ value: String) -> Bool {
         let units = Array(value.utf16)
-        guard let link = HaloInline.wikilink(units, at: 0, limit: units.count), link.kind == .link else {
+        guard let link = HaloInline.wikilink(units, at: 0, limit: units.count, inTableRow: false), link.kind == .link else {
             return false
         }
         return link.range.length == units.count
@@ -240,7 +240,7 @@ public enum FrontMatterReader {
             return nil
         }
         if unit == Unit.openBracket {
-            if let link = HaloInline.wikilink(text, at: start, limit: end),
+            if let link = HaloInline.wikilink(text, at: start, limit: end, inTableRow: false),
                 link.range.end == text.trimmedEnd(start, end)
             {
                 return Parsed(value: .scalar(text.string(link.range)), ranges: [link.range])

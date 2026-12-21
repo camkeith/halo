@@ -118,4 +118,11 @@ import Testing
     @Test func emojiAndCombiningMarksAroundTheLinkSurvive() {
         _ = rename("e\u{301} [[Q1 planning]] 👍🏽\n", "e\u{301} [[Q1 plan]] 👍🏽\n")
     }
+
+    /// A rename keeps a table row's `\|` separator (task 1.14).
+    @Test func renameKeepsTheEscapedPipeInATableRow() {
+        let before = "| Name | Link |\n| --- | --- |\n| Plan | [[Roadmap\\|the plan]] |\n"
+        let after = LinkRewriter.renaming(from: "Roadmap", to: "Q3 Roadmap", in: before).text
+        #expect(after == "| Name | Link |\n| --- | --- |\n| Plan | [[Q3 Roadmap\\|the plan]] |\n")
+    }
 }

@@ -293,7 +293,7 @@ extension HaloTextView {
             })
         else { return nil }
         if token.kind == .wikilink || token.kind == .embed {
-            return BlockScanner.wikilink(at: token.range.location, in: text)
+            return BlockScanner.wikilink(at: token.range.location, in: text, inTableRow: block.kind == .tableRow)
         }
         guard var link = HaloMarkdown.parse(text.substring(with: token.range)).links.first else { return nil }
         link.range.location += token.range.location

@@ -124,7 +124,7 @@ private struct Parser {
                 aliases.append(contentsOf: items.map(\.0).filter { !$0.isEmpty })
             default:
                 for (_, range) in items {
-                    guard let link = HaloInline.wikilink(units, at: range.location, limit: range.end),
+                    guard let link = HaloInline.wikilink(units, at: range.location, limit: range.end, inTableRow: false),
                         link.kind == .link, link.range == range
                     else { continue }
                     var propertyLink = link
@@ -422,13 +422,19 @@ private struct Parser {
             let blockExclusions =
                 (Array(sortedExclusions[exclusionIndex...].prefix { $0.location < region.end })
                 + footnoteCode).sorted { $0.location < $1.location }
+            // Table cells read `\|` as a wikilink's display separator (add-notes-live-editing D2).
+            let inTableRow = block.kind == .table
             for exclusion in blockExclusions {
                 if cursor < exclusion.location {
-                    HaloInline.scan(units, from: cursor, to: min(exclusion.location, region.end), into: &tokens)
+                    HaloInline.scan(
+                        units, from: cursor, to: min(exclusion.location, region.end), inTableRow: inTableRow,
+                        into: &tokens)
                 }
                 cursor = max(cursor, exclusion.end)
             }
-            if cursor < region.end { HaloInline.scan(units, from: cursor, to: region.end, into: &tokens) }
+            if cursor < region.end {
+                HaloInline.scan(units, from: cursor, to: region.end, inTableRow: inTableRow, into: &tokens)
+            }
         }
         for token in tokens {
             switch token.kind {

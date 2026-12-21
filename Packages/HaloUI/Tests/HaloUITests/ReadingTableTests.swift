@@ -62,6 +62,16 @@ import Testing
         #expect(opened == ["Cameron"])
     }
 
+    /// `[[Roadmap\|the plan]]` in a row is a link to "Roadmap" showing "the plan" (task 1.14).
+    @Test func aCellWithAnEscapedPipeWikilink() throws {
+        let text = "| Name | Link |\n| --- | --- |\n| Plan | [[Roadmap\\|the plan]] |"
+        let table = try table(ReadingRenderer.plan(ReadingSource(text: text)))
+        let cell = table.rows[0][1]
+        #expect(cell.text == "the plan")
+        #expect(
+            cell.runs.contains { if case .link(.note(let link)) = $0.role { link.target == "Roadmap" } else { false } })
+    }
+
     @Test func hostViewStaysOnTextKit2() async throws {
         let plan = ReadingRenderer.plan(ReadingSource(text: "Before.\n\n" + Self.text + "\n\nAfter."))
         let harness = EditorHarness()

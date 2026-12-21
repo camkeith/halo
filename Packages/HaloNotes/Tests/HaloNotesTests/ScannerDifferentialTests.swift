@@ -140,4 +140,23 @@ import Testing
         default: return false
         }
     }
+
+    /// The scanner and the parser read a `\|` wikilink in a table row as the same link (task 1.14).
+    @Test func escapedPipeInATableRowAgrees() throws {
+        let text = "| Name | Link |\n| --- | --- |\n| Plan | [[Roadmap\\|the plan]] |\n\nAfter [[Roadmap\\|x]]"
+        let string = text as NSString
+        let parsed = HaloMarkdown.parse(text).links
+        var scanned: [Link] = []
+        for block in BlockScanner.scanAll(string) {
+            for token in BlockScanner.tokens(of: block, in: string) where token.kind == .wikilink {
+                let link = try #require(
+                    BlockScanner.wikilink(at: token.range.location, in: string, inTableRow: block.kind == .tableRow))
+                scanned.append(link)
+            }
+        }
+        #expect(parsed.map(\.range) == scanned.map(\.range))
+        #expect(parsed.map(\.target) == scanned.map(\.target))
+        #expect(scanned.map(\.target) == ["Roadmap", "Roadmap\\"])
+        #expect(scanned.first?.display == "the plan")
+    }
 }

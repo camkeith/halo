@@ -108,8 +108,9 @@ public enum BlockScanner {
 
     /// The wikilink or embed starting at `offset` (where a `.wikilink` or `.embed`
     /// token starts), with its target, anchor and display; nil when there is none.
-    public static func wikilink(at offset: Int, in text: NSString) -> Link? {
-        HaloInline.wikilink(NSStringUnits(text), at: offset, limit: text.length)
+    /// `inTableRow` says the offset is in a table row, where `\|` separates the display text.
+    public static func wikilink(at offset: Int, in text: NSString, inTableRow: Bool) -> Link? {
+        HaloInline.wikilink(NSStringUnits(text), at: offset, limit: text.length, inTableRow: inTableRow)
     }
 
     // MARK: Scanning
@@ -635,7 +636,7 @@ public enum BlockScanner {
             break
         }
         if inlineStart < inlineEnd {
-            inline(text, from: inlineStart, to: inlineEnd, into: &tokens)
+            inline(text, from: inlineStart, to: inlineEnd, inTableRow: block.kind == .tableRow, into: &tokens)
         }
         if canCarryBlockID(block.kind), let id = HaloInline.blockID(text, from: inlineStart, to: inlineEnd),
             !tokens.contains(where: { NSIntersectionRange($0.range, id).length > 0 && $0.kind != .marker })
@@ -654,7 +655,9 @@ public enum BlockScanner {
 
     /// Tokenizes `[start, end)`: code spans first, then links, autolinks, inline
     /// HTML and the Halo syntax outside them, then emphasis outside all of those.
-    static func inline<T: UTF16Text>(_ text: T, from start: Int, to end: Int, into tokens: inout [InlineToken]) {
+    static func inline<T: UTF16Text>(
+        _ text: T, from start: Int, to end: Int, inTableRow: Bool, into tokens: inout [InlineToken]
+    ) {
         let codeSpans = HaloInline.codeSpans(text, from: start, to: end)
         var opaque: [NSRange] = codeSpans
         for span in codeSpans { tokens.append(InlineToken(kind: .codeSpan, range: span)) }
@@ -685,7 +688,7 @@ public enum BlockScanner {
                         consumed = (nil, range)
                     }
                 } else if unit == Unit.openBracket || unit == Unit.bang {
-                    if HaloInline.wikilink(text, at: index, limit: segment.end) == nil,
+                    if HaloInline.wikilink(text, at: index, limit: segment.end, inTableRow: inTableRow) == nil,
                         !(unit == Unit.openBracket && index + 1 < segment.end && text[index + 1] == Unit.caret),
                         let range = markdownLink(text, at: index, limit: segment.end)
                     {
@@ -693,7 +696,7 @@ public enum BlockScanner {
                     }
                 }
                 if let (kind, range) = consumed {
-                    HaloInline.scan(text, from: plainStart, to: index, into: &haloTokens)
+                    HaloInline.scan(text, from: plainStart, to: index, inTableRow: inTableRow, into: &haloTokens)
                     if let kind { tokens.append(InlineToken(kind: kind, range: range)) }
                     opaque.append(range)
                     index = range.end
@@ -702,7 +705,8 @@ public enum BlockScanner {
                     index += 1
                 }
             }
-            HaloInline.scan(text, from: plainStart, to: min(index, segment.end), into: &haloTokens)
+            HaloInline.scan(
+                text, from: plainStart, to: min(index, segment.end), inTableRow: inTableRow, into: &haloTokens)
         }
         for token in haloTokens {
             let kind: InlineToken.Kind

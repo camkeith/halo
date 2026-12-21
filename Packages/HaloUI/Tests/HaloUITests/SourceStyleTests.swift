@@ -134,4 +134,15 @@ import Testing
             }
         }
     }
+
+    /// Source draws `[[Roadmap\|the plan]]` in a table row as a link to "Roadmap" (task 1.14).
+    @Test func escapedPipeLinkInATableRowIsALink() throws {
+        var asked: [Link] = []
+        let view = try styled("| Name | Link |\n| --- | --- |\n| Plan | [[Roadmap\\|the plan]] |") { link in
+            asked.append(link)
+            return true
+        }
+        #expect(asked.map(\.target) == ["Roadmap"])
+        #expect(attribute(.underlineStyle, "the plan", view) as? Int == NSUnderlineStyle.single.rawValue)
+    }
 }

@@ -295,7 +295,7 @@ public typealias SourceLinkResolver = @MainActor (Link) -> Bool
         let tokens = BlockScanner.tokens(of: block, in: text)
         let links = tokens.compactMap { token -> Link? in
             guard token.kind == .wikilink || token.kind == .embed else { return nil }
-            return BlockScanner.wikilink(at: token.range.location, in: text)
+            return BlockScanner.wikilink(at: token.range.location, in: text, inTableRow: block.kind == .tableRow)
         }
         let span = Span(start: entry.start, end: block.next, block: block, tokens: tokens, links: links)
         return (span, block.next < text.length ? Entry(start: block.next, state: block.endState) : nil)

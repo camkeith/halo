@@ -238,4 +238,22 @@ import Testing
         let heading = try #require(HaloMarkdown.parse("# \"Quoted\" -- it's...").headings.first)
         #expect(heading.headingText == "\"Quoted\" -- it's...")
     }
+
+    /// `\|` separates a wikilink's display text in a table row (add-notes-live-editing D2, task 1.14); outside a
+    /// table the same text keeps its meaning.
+    @Test func escapedPipeInATableRow() throws {
+        let row = "| Plan | [[Roadmap\\|the plan]] |"
+        let table = "| Name | Link |\n| --- | --- |\n" + row
+        let link = try #require(HaloMarkdown.parse(table).links.first)
+        #expect(link.target == "Roadmap")
+        #expect(link.targetKey == "roadmap")
+        #expect(link.display == "the plan")
+        #expect((table as NSString).substring(with: link.range) == "[[Roadmap\\|the plan]]")
+        #expect((table as NSString).substring(with: link.targetRange) == "Roadmap")
+        let outside = try #require(HaloMarkdown.parse("See [[Roadmap\\|the plan]].").links.first)
+        #expect(outside.target == "Roadmap\\")
+        #expect(outside.display == "the plan")
+        let plain = try #require(HaloMarkdown.parse(table.replacingOccurrences(of: "\\|", with: "|")).links.first)
+        #expect(plain.target == "Roadmap")
+    }
 }

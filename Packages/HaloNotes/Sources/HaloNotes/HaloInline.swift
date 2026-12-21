@@ -23,7 +23,10 @@ enum HaloInline {
         var text: String?
     }
 
-    static func scan<T: UTF16Text>(_ text: T, from start: Int, to end: Int, into tokens: inout [Token]) {
+    /// `inTableRow` says the range is in a table row, where `\|` separates a wikilink's display text.
+    static func scan<T: UTF16Text>(
+        _ text: T, from start: Int, to end: Int, inTableRow: Bool, into tokens: inout [Token]
+    ) {
         var index = start
         while index < end {
             let unit = text[index]
@@ -33,7 +36,7 @@ enum HaloInline {
                 index += 2
                 continue
             case Unit.bang, Unit.openBracket:
-                if let link = wikilink(text, at: index, limit: end) {
+                if let link = wikilink(text, at: index, limit: end, inTableRow: inTableRow) {
                     token = Token(kind: link.kind == .embed ? .embed : .wikilink, range: link.range, link: link)
                 } else if unit == Unit.openBracket, let (label, range) = footnoteReference(text, at: index, limit: end)
                 {
@@ -63,8 +66,10 @@ enum HaloInline {
 
     // MARK: Wikilinks
 
-    /// `[[target#anchor|display]]` or `![[...]]` at `offset`.
-    static func wikilink<T: UTF16Text>(_ text: T, at offset: Int, limit: Int) -> Link? {
+    /// `[[target#anchor|display]]` or `![[...]]` at `offset`. In a table row, where a bare `|` splits cells,
+    /// `\|` is the display separator (`[[Note\|text]]`, Obsidian's form, add-notes-live-editing D2); every caller
+    /// says whether the range is in a table row.
+    static func wikilink<T: UTF16Text>(_ text: T, at offset: Int, limit: Int, inTableRow: Bool) -> Link? {
         let isEmbed = text[offset] == Unit.bang
         let open = isEmbed ? offset + 1 : offset
         guard open + 1 < limit, text[open] == Unit.openBracket, text[open + 1] == Unit.openBracket else { return nil }
@@ -84,21 +89,24 @@ enum HaloInline {
         let end = close + 2
         guard !extendsPrevious(text, at: end) else { return nil }
         var pipe: Int?
+        var separatorStart: Int?
         var hash: Int?
         for index in innerStart..<close {
             let unit = text[index]
             if unit == Unit.pipe {
                 pipe = index
+                let escaped = inTableRow && index > innerStart && text[index - 1] == Unit.backslash
+                separatorStart = escaped ? index - 1 : index
                 break
             }
             if unit == Unit.hash, hash == nil { hash = index }
         }
-        let targetEnd = hash ?? pipe ?? close
+        let targetEnd = hash ?? separatorStart ?? close
         let (targetStart, trimmedTargetEnd) = trim(text, innerStart, targetEnd)
         let target = text.string(NSRange(targetStart, trimmedTargetEnd))
         var anchor: Link.Anchor?
         if let hash {
-            let (anchorStart, anchorEnd) = trim(text, hash + 1, pipe ?? close)
+            let (anchorStart, anchorEnd) = trim(text, hash + 1, separatorStart ?? close)
             if anchorStart < anchorEnd {
                 if text[anchorStart] == Unit.caret {
                     let id = text.string(NSRange(anchorStart + 1, anchorEnd))

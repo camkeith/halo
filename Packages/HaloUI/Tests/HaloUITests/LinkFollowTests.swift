@@ -82,4 +82,20 @@ import Testing
         let command = try mouseDown(on: 8, in: harness, flags: .command)
         #expect(harness.textView.linkToFollow(for: command) == nil)
     }
+
+    /// ⌘↩ and ⌘-click on `[[Roadmap\|the plan]]` in a Source table row follow "Roadmap" (task 1.14).
+    @Test func escapedPipeLinkInATableRow() throws {
+        let text = "| Name | Link |\n| --- | --- |\n| Plan | [[Roadmap\\|the plan]] |"
+        let (harness, followed) = editor(text)
+        let view = harness.textView
+        let inside = (text as NSString).range(of: "the plan").location
+        #expect(view.link(at: inside)?.target == "Roadmap")
+        #expect(view.link(at: inside)?.display == "the plan")
+        let event = try mouseDown(on: inside, in: harness, flags: .command)
+        view.mouseDown(with: event)
+        #expect(followed().map(\.target) == ["Roadmap"])
+        #expect(view.link(at: (text as NSString).range(of: "Roadmap").location)?.target == "Roadmap")
+        let outside = EditorHarness(text: "See [[Roadmap\\|the plan]].").textView
+        #expect(outside.link(at: 7)?.target == "Roadmap\\")
+    }
 }
