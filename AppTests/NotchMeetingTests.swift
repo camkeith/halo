@@ -408,11 +408,14 @@
                     .pauseMeeting, .recordMeeting, .openMeeting, nil, .start, nil, nil, .more,
                 ])
             #expect(dial.meta.text == "Recording \u{00B7} stays on this Mac")
-            for index in [0, 1, 2] {
+            // Stop goes last: an accepted Stop closes the dial (D8), so a control of the closed dial does nothing.
+            for index in [0, 2, 1, 2] {
                 let slot = try #require(dial.slots[index])
                 rig.host.perform(slot.action)
             }
-            #expect(performed.actions == [.pauseMeeting, .stopMeeting, .openMeeting])
+            #expect(
+                performed.actions == [.pauseMeeting, .openMeeting, .stopMeeting],
+                "Open meeting after Stop closed the dial does nothing")
         }
 
         @Test func thePinnedMeetingDialPausesOnReturn() throws {
