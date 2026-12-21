@@ -102,12 +102,18 @@ public struct CompletionContext: Sendable, Equatable {
     public var suffix: String
     /// True when only whitespace precedes the trigger on its line.
     public var atLineStart: Bool
+    /// True when the trigger is in a table row, where "/" lists only the inline items (add-notes-live-editing D2).
+    public var inTableRow: Bool
 
-    public init(trigger: CompletionTrigger, range: NSRange, suffix: String = "", atLineStart: Bool = false) {
+    public init(
+        trigger: CompletionTrigger, range: NSRange, suffix: String = "", atLineStart: Bool = false,
+        inTableRow: Bool = false
+    ) {
         self.trigger = trigger
         self.range = range
         self.suffix = suffix
         self.atLineStart = atLineStart
+        self.inTableRow = inTableRow
     }
 }
 
@@ -143,6 +149,9 @@ public struct CompletionEdit: Sendable, Equatable {
     public var createsNote: String?
     /// A slash command the App performs instead of inserting text (Insert Template…).
     public var command: SlashCommand?
+    /// A component the text view writes in place of the range, after its chooser when it has one
+    /// (add-notes-live-editing D2); the range is left as typed until then.
+    public var component: NoteComponent?
 }
 
 /// The popover's state: the trigger, its rows and the selected row (design D11). Pure, so
@@ -219,8 +228,12 @@ public struct CompletionEdit: Sendable, Equatable {
         guard caret >= 0, caret <= text.length else { return nil }
         let lineStart = text.lineRange(for: NSRange(location: caret, length: 0)).location
         let before = text.substring(with: NSRange(location: lineStart, length: caret - lineStart))
-        guard let found = trigger(before: before, lineStart: lineStart, text: text, caret: caret) else { return nil }
-        guard !isInsideCode(text, offset: found.range.location, scanStart: scanStart) else { return nil }
+        guard var found = trigger(before: before, lineStart: lineStart, text: text, caret: caret) else { return nil }
+        let start = scanStart.flatMap { $0.start <= found.range.location ? $0 : nil } ?? (0, .initial)
+        let block = BlockScanner.scanBlock(
+            containing: found.range.location, in: text, from: start.start, state: start.state)
+        guard !isInsideCode(text, offset: found.range.location, block: block) else { return nil }
+        found.inTableRow = block?.kind == .tableRow
         return found
     }
 
@@ -294,10 +307,8 @@ public struct CompletionEdit: Sendable, Equatable {
         scalar.properties.isAlphabetic || scalar.properties.numericType != nil || "/-_".unicodeScalars.contains(scalar)
     }
 
-    private static func isInsideCode(_ text: NSString, offset: Int, scanStart: ScanStart?) -> Bool {
-        let start = scanStart.flatMap { $0.start <= offset ? $0 : nil } ?? (0, .initial)
-        guard let block = BlockScanner.scanBlock(containing: offset, in: text, from: start.start, state: start.state)
-        else { return false }
+    private static func isInsideCode(_ text: NSString, offset: Int, block: BlockScanner.ScannedBlock?) -> Bool {
+        guard let block else { return false }
         switch block.kind {
         case .codeBlock, .frontMatter: return true
         default: break
@@ -342,7 +353,9 @@ public struct CompletionEdit: Sendable, Equatable {
                 kinds.append((.tag(path: query), "#" + query, "New tag"))
             }
         case .slash(let query):
-            kinds = SlashCommand.matching(query).map { (.command($0), $0.title, nil) }
+            kinds = SlashCommand.matching(query, inTableRow: context.inTableRow).map {
+                (.command($0), $0.title, $0.help)
+            }
         }
         return kinds.prefix(Self.rowLimit).enumerated().map { index, item in
             CompletionItem(id: index, kind: item.0, title: item.1, detail: item.2)
@@ -432,7 +445,7 @@ public struct CompletionEdit: Sendable, Equatable {
             return CompletionEdit(range: range, text: text, caret: (text as NSString).length, keepsOpen: !complete)
         case .command(let command):
             guard complete else { return nil }
-            return command.edit(replacing: range, atLineStart: context.atLineStart, now: now())
+            return command.edit(replacing: range, now: now())
         }
     }
 }

@@ -333,4 +333,16 @@ public enum NoteShortcuts {
     public static let smaller = KeyChord("-", .command)
     public static let actualSize = KeyChord("0", .command)
     public static let inspector = KeyChord("i", [.option, .command])
+    // add-notes-live-editing D15.
+    public static let bodyText = KeyChord("0", [.control, .option, .command])
+    public static let heading1 = KeyChord("1", [.control, .option, .command])
+    public static let heading2 = KeyChord("2", [.control, .option, .command])
+    public static let heading3 = KeyChord("3", [.control, .option, .command])
+    public static let bulletedList = KeyChord("7", [.shift, .command])
+    public static let numberedList = KeyChord("9", [.shift, .command])
+    public static let checklist = KeyChord("l", [.shift, .command])
+    public static let quote = KeyChord("'", .command)
+    public static let codeBlock = KeyChord("c", [.option, .command])
+    public static let table = KeyChord("t", [.option, .command])
+    public static let link = KeyChord("k", .command)
 }

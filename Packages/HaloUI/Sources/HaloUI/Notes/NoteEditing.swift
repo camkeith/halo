@@ -99,6 +99,12 @@ extension HaloTextView {
 
     func applyCompletion(_ edit: CompletionEdit?) {
         guard let edit else { return }
+        if let component = edit.component {
+            // The `/query` stays as typed until the component is written (add-notes-live-editing D2).
+            closeCompletion()
+            insertComponent(component, placement: .replacing(query: edit.range))
+            return
+        }
         let caret = NSRange(location: edit.range.location + edit.caret, length: 0)
         replace([(edit.range, edit.text)], selecting: caret, actionName: nil)
         if let title = edit.createsNote { onCreateNote?(title) }

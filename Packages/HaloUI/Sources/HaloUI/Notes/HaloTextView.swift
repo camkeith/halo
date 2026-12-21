@@ -65,6 +65,14 @@ public final class HaloTextView: NSTextView {
     public var onCreateNote: (@MainActor (String) -> Void)?
     /// Slash commands the App performs (Insert Template…).
     public var onSlashCommand: (@MainActor (SlashCommand) -> Void)?
+    /// What VoiceOver hears after a block component is inserted (add-notes-live-editing D2); tests record it.
+    public var announce: @MainActor (String) -> Void = NoteComponent.postAnnouncement
+    /// Opens a component's chooser anchored at a range and calls back once with the choice, or nil when it was
+    /// closed without one (add-notes-live-editing D2).
+    public var presentChooser:
+        (@MainActor (NoteComponent.Chooser, NSRange, @escaping @MainActor (ComponentChoice?) -> Void) -> Void)?
+    /// Image or PDF…: the App opens the file panel and writes the embed where `placement` says (design D2).
+    public var onChooseAttachment: (@MainActor (ComponentPlacement) -> Void)?
     /// Follows a link in source mode on ⌘-click or ⌘⏎ (design D5).
     public var followLink: (@MainActor (Link) -> Void)?
     /// Called before the owner acts on the view (focus, a click, a key, a paste, an insertion,

@@ -40,13 +40,30 @@ struct CompletionListView: View {
 
     private func rowView(_ row: CompletionItem) -> some View {
         let selected = row.id == model.selectedIndex
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(row.title)
-                .font(HaloFonts.font(HaloTokens.Typography.body))
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .lineLimit(1)
-            if let detail = row.detail {
-                Text(detail)
+        // A "/" row carries its component's symbol and chord (add-notes-live-editing D2).
+        let command: SlashCommand? = if case .command(let command) = row.kind { command } else { nil }
+        return HStack(spacing: HaloTokens.Spacing.sm) {
+            if let command {
+                Image(systemName: command.symbol)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(row.title)
+                    .font(HaloFonts.font(HaloTokens.Typography.body))
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(1)
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(HaloFonts.font(HaloTokens.Typography.callout))
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .lineLimit(1)
+                }
+            }
+            if let chord = command?.chord {
+                Spacer(minLength: 0)
+                Text(chord.display)
                     .font(HaloFonts.font(HaloTokens.Typography.callout))
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .lineLimit(1)

@@ -25,6 +25,8 @@ import Testing
         }
     }
 
+    /// The spec's "Slash command": the checklist goes where `BlockEdits` puts a block from that empty line, with
+    /// the blank line that keeps "First line" a paragraph (add-notes-live-editing D2).
     @Test func slashCommandScenario() {
         let harness = editor("First line\n")
         let view = harness.textView
@@ -32,66 +34,99 @@ import Testing
         type("/check", into: view)
         #expect(view.completion?.rows.first?.title == "Checklist")
         view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        #expect(view.string == "First line\n- [ ] ")
-        #expect(view.selectedRange() == NSRange(location: 17, length: 0))
+        #expect(view.string == "First line\n\n- [ ] ")
+        #expect(view.selectedRange() == NSRange(location: 18, length: 0))
         #expect(view.completion?.isActive == false)
     }
 
+    /// Rows without a chooser keep today's Markdown; the rows with one hand the text view the component.
     @Test func everyCommandsMarkdown() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9, minute: 5)))
         let range = NSRange(location: 0, length: 3)
-        func text(_ command: SlashCommand, lineStart: Bool = true) -> String {
-            command.edit(replacing: range, atLineStart: lineStart, now: now).text
-        }
-        #expect(text(.heading1) == "# ")
-        #expect(text(.heading2) == "## ")
-        #expect(text(.heading3) == "### ")
-        #expect(text(.bulletedList) == "- ")
-        #expect(text(.numberedList) == "1. ")
-        #expect(text(.checklist) == "- [ ] ")
-        #expect(text(.quote) == "> ")
-        #expect(text(.callout) == "> [!note]\n> ")
-        #expect(text(.codeBlock) == "```\n\n```")
-        #expect(SlashCommand.codeBlock.edit(replacing: range, atLineStart: true, now: now).caret == 4)
-        #expect(text(.table) == "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |")
-        #expect(SlashCommand.table.edit(replacing: range, atLineStart: true, now: now).caret == 40)
-        #expect(text(.divider) == "---\n")
-        #expect(text(.divider, lineStart: false) == "\n\n---\n")
-        #expect(text(.linkToNote) == "[[")
-        #expect(text(.insertTemplate) == "")
-        #expect(
-            SlashCommand.insertTemplate.edit(replacing: range, atLineStart: true, now: now).command == .insertTemplate)
-        #expect(text(.todaysDate) == "2026-12-07")
+        #expect(SlashCommand.component(.todaysDate).edit(replacing: range, now: now).text == "2026-12-07")
         // The Mac's hour cycle (CLOCK TIMES), never a fixed `HH:mm`.
         #expect(
-            text(.currentTime)
+            SlashCommand.component(.currentTime).edit(replacing: range, now: now).text
                 == MomentFormat.clockTime(date: now, calendar: .current, locale: .autoupdatingCurrent))
-        #expect(text(.heading2, lineStart: false) == "\n## ")
+        let template = SlashCommand.insertTemplate.edit(replacing: range, now: now)
+        #expect(template.text == "" && template.command == .insertTemplate && template.component == nil)
+        for component in NoteComponent.allCases where component != .todaysDate && component != .currentTime {
+            let edit = SlashCommand.component(component).edit(replacing: range, now: now)
+            #expect(edit.component == component && edit.text == "" && edit.range == range)
+        }
+        // Written on an empty note: today's markers.
+        let markers: [(String, Int, String)] = [
+            ("/head", 0, "# "), ("/head", 1, "## "), ("/head", 2, "### "), ("/bulleted", 0, "- "),
+            ("/numbered", 0, "1. "), ("/checklist", 0, "- [ ] "), ("/quote", 0, "> \n\n"),
+        ]
+        for (query, down, markdown) in markers {
+            let harness = editor()
+            let view = harness.textView
+            type(query, into: view)
+            for _ in 0..<down { view.doCommand(by: #selector(NSResponder.moveDown(_:))) }
+            view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            #expect(view.string == markdown, "\(query)")
+        }
         #expect(
             SlashCommand.allCases.map(\.title) == [
-                "Heading 1", "Heading 2", "Heading 3", "Bulleted List", "Numbered List", "Checklist", "Quote",
-                "Callout",
-                "Code Block", "Table", "Divider", "Link to Note", "Insert Template\u{2026}", "Today's Date",
-                "Current Time",
+                "Body Text", "Heading 1", "Heading 2", "Heading 3", "Bulleted List", "Numbered List", "Checklist",
+                "Quote", "Callout", "Code Block", "Table", "Divider", "Link\u{2026}", "Note Link\u{2026}",
+                "Image or PDF\u{2026}", "Date\u{2026}", "Today's Date", "Current Time", "Insert Template\u{2026}",
             ])
     }
 
     @Test func filteringByTyping() {
-        #expect(SlashCommand.matching("head") == [.heading1, .heading2, .heading3])
-        #expect(SlashCommand.matching("list").prefix(2) == [.bulletedList, .numberedList])
+        #expect(
+            SlashCommand.matching("head") == [.component(.heading1), .component(.heading2), .component(.heading3)])
+        #expect(SlashCommand.matching("list").prefix(2) == [.component(.bulletedList), .component(.numberedList)])
         #expect(SlashCommand.matching("zzz").isEmpty)
         #expect(SlashCommand.matching("").count == SlashCommand.allCases.count)
+        // In a table row only the inline items, never Insert Template….
+        #expect(
+            SlashCommand.matching("", inTableRow: true) == [
+                .component(.link), .component(.noteLink), .component(.date), .component(.todaysDate),
+                .component(.currentTime),
+            ])
+        #expect(SlashCommand.matching("tab", inTableRow: true).isEmpty)
     }
 
-    @Test func linkToNoteOpensTheLinkList() {
+    /// `/divider` follows the blank-line rule (a blank line and the caret's empty line after it).
+    @Test func dividerUnderAParagraph() {
+        let harness = editor("Plans\n")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 6, length: 0))
+        type("/divider", into: view)
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(view.string == "Plans\n\n---\n\n")
+        #expect(view.selectedRange() == NSRange(location: 12, length: 0))
+    }
+
+    /// Note Link… opens the link editor with `/note` left as typed; `[[` still opens completion.
+    @Test func noteLinkOpensTheLinkEditor() {
         let harness = editor()
         let view = harness.textView
-        type("/link", into: view)
+        var opened: [(NoteComponent.Chooser, NSRange)] = []
+        view.presentChooser = { chooser, anchor, _ in opened.append((chooser, anchor)) }
+        type("/note", into: view)
         view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        #expect(view.string == "[[")
-        #expect(view.completion?.context?.trigger == .link(query: ""))
+        #expect(view.string == "/note")
+        #expect(opened.map(\.0) == [.noteLink])
+        #expect(opened.first?.1 == NSRange(location: 0, length: 5))
+        let typed = editor()
+        type("[[", into: typed.textView)
+        #expect(typed.textView.completion?.context?.trigger == .link(query: ""))
+    }
+
+    /// "/" in a table row lists no block component and no Insert Template….
+    @Test func slashInATableRow() {
+        let harness = editor("| a | b |\n| --- | --- |\n| 1 |  |")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 30, length: 0))
+        type("/", into: view)
+        let rows = view.completion?.rows.map(\.title) ?? []
+        #expect(rows == ["Link\u{2026}", "Note Link\u{2026}", "Date\u{2026}", "Today's Date", "Current Time"])
     }
 
     @Test func insertTemplateAsksTheApp() {
