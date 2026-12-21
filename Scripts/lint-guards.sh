@@ -212,12 +212,13 @@ report tapConfinement "$(
         | xargs -0 grep -HnE 'AudioHardwareCreate(ProcessTap|AggregateDevice)\(' | sed 's|^\./||'
 )"
 
-# 18. Meetings stay offline (add-meeting-capture D10, D21; add-meeting-speakers D3): no networking in the meeting
-#     sources, the speaker separator and its alignment included, and nothing in HaloML calls a FluidAudio loader that
-#     can download (the VAD and the diarizer load from a verified install only, the diarizer's models through their
-#     memberwise initializer, never `OfflineDiarizerModels.load` or `prepareModels`).
+# 18. Meetings stay offline (add-meeting-capture D10, D21; add-meeting-speakers D3): no networking in the meeting or
+#     always-on sources (add-always-on), the speaker separator and its alignment included, and nothing in HaloML calls
+#     a FluidAudio loader that can download (the VAD and the diarizer load from a verified install only, the
+#     diarizer's models through their memberwise initializer, never `OfflineDiarizerModels.load` or `prepareModels`).
 report meetingOffline "$(
-    find Packages/HaloPlatform/Sources/HaloPlatform/Meeting App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
+    find Packages/HaloPlatform/Sources/HaloPlatform/Meeting Packages/HaloPlatform/Sources/HaloPlatform/AlwaysOn \
+        App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
         \( -path 'Packages/HaloML/Sources/HaloSpeechEngine/*' ! -name 'Meeting*.swift' ! -name VoiceGate.swift \
         ! -name EchoRemoval.swift ! -name SpeakerSeparator.swift ! -name SpeakerAlignment.swift \) -prune \
         -o -name '*.swift' -type f -print0 2>/dev/null \

@@ -1,0 +1,90 @@
+## ADDED Requirements
+
+### Requirement: Only a person turns Always-on on
+Always-on SHALL be off until a person turns it on from the menu bar, the floating bar, the notch, its shortcut or Settings, and agrees once to its notice. The notice SHALL appear again only when its text changes. No other feature SHALL turn it on.
+
+#### Scenario: First use
+- **WHEN** a person presses the shortcut for the first time
+- **THEN** the notice opens and nothing is recorded until they choose Turn On Always-on
+
+#### Scenario: Later use
+- **WHEN** the person agreed before and the text is the same
+- **THEN** one action turns it on and the toast says "Always-on is on"
+
+### Requirement: Off and Pause stop recording at once
+Turning Always-on off or pausing it SHALL end capture within one audio cycle, and nothing heard after the action SHALL be stored.
+
+#### Scenario: Off while someone speaks
+- **WHEN** the person turns it off in the middle of a sentence
+- **THEN** the conversation ends at that moment and no later sound is in the library
+
+### Requirement: The choice survives a restart
+On, Off and Pause SHALL survive quitting, relaunching and restarting the Mac. After an exit that was not clean while On, Always-on SHALL start paused and record only after Resume.
+
+#### Scenario: Normal relaunch
+- **WHEN** Halo quits while Always-on is on and is opened again
+- **THEN** it records again without asking
+
+#### Scenario: After a crash
+- **WHEN** Halo was killed while Always-on recorded
+- **THEN** the next launch shows "Paused after Halo quit unexpectedly" with Resume
+
+#### Scenario: A crash during a pause
+- **WHEN** Halo was killed while a meeting had paused Always-on
+- **THEN** the next launch also waits for Resume
+
+### Requirement: Automatic pauses
+Always-on SHALL pause, show the reason, and resume by itself when the reason ends, for: a meeting recording, a call on speakers, a locked or sleeping Mac or display, a closed lid with the built-in microphone, an app with secure typing on (as password fields do), a Bluetooth microphone, no microphone, speech recognition that is not ready, low space, low battery and a closed library. A pause chosen by a person SHALL end only when that person resumes or its time ends.
+
+#### Scenario: Meeting
+- **WHEN** a meeting starts recording
+- **THEN** Always-on pauses with "Paused during your meeting" and records again when the meeting ends
+
+#### Scenario: Pause during a meeting
+- **WHEN** the person pauses it while a meeting records and the meeting ends
+- **THEN** it stays paused
+
+#### Scenario: The microphone comes back
+- **WHEN** the microphone was unplugged, Always-on paused, and a microphone is connected
+- **THEN** it records again by itself
+
+#### Scenario: Speech recognition is not ready
+- **WHEN** nothing on the Mac can transcribe the chosen language
+- **THEN** Always-on says so, stores no sound, and records once it is ready
+
+### Requirement: Record speech, not silence
+Always-on SHALL store sound only around detected speech, from 2 seconds before it, end a conversation after 5 minutes without speech or after at most 30 minutes, and delete a conversation in which no words were found.
+
+#### Scenario: Quiet room
+- **WHEN** nobody speaks for an hour
+- **THEN** nothing is stored
+
+#### Scenario: Silence after talk
+- **WHEN** speech stops and does not return within 30 seconds
+- **THEN** the audio ends 2 seconds after the last speech, and the silence was never written to disk
+
+#### Scenario: Long talk
+- **WHEN** people speak for 70 minutes without a stop
+- **THEN** the conversations together hold every second
+
+### Requirement: Dictation comes first
+Always-on SHALL NOT delay a dictation, and SHALL NOT keep what the owner dictates. A key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, for signals up to 5 minutes late.
+
+#### Scenario: Dictating
+- **WHEN** the owner dictates while Always-on records
+- **THEN** the words are in Dictations and that time is silent in the conversation
+
+#### Scenario: Late key-down signal
+- **WHEN** the key-down's signal reaches Always-on 3 seconds after the key went down, after some of the dictation was written
+- **THEN** the written part is sealed again as silence and the rest is written as silence
+
+#### Scenario: Late key-down after Pause
+- **WHEN** the owner pauses Always-on and a key-down's signal from before the pause arrives afterwards, within 5 minutes
+- **THEN** the part of the dictation that was written is sealed again as silence
+
+### Requirement: Transcripts on the Mac
+Halo SHALL write a conversation's transcript on the Mac after it ends, after any waiting meeting, and recover a conversation cut off by a crash.
+
+#### Scenario: Crash
+- **WHEN** Halo is killed during a conversation
+- **THEN** after the next launch its transcript holds the words up to about the last second
