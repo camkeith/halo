@@ -160,6 +160,14 @@ struct KeyMapperTests {
         #expect(machine.snapshot.finalizing == [1])
     }
 
+    /// The machine discards only a session a chord press started: `chordWidened` after a non-chord press does nothing.
+    @Test func widenedLeavesANonChordSession() {
+        var machine = DictationMachine()
+        _ = machine.handle(.keyDown(at: 0, chord: false), at: .milliseconds(0))
+        #expect(machine.handle(.chordWidened(at: 0), at: .milliseconds(100)).isEmpty)
+        #expect(machine.snapshot.active?.mode == .pushToTalk)
+    }
+
     /// ⌘ joining within the minimum hold of a push-to-talk chord discards it; with Fn as the key, ⌘ changes nothing.
     @Test func anEarlyWidenerDiscardsOnlyAChordSession() {
         let chord = run([

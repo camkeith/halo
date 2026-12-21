@@ -258,10 +258,9 @@ public struct DictationMachine: Sendable {
     /// A session this chord press started, push-to-talk or the hands-free one a double tap locked, is discarded
     /// when ⌘ or ⇧ joins within the minimum hold: the press was a menu chord. Later, as before, nothing changes.
     private mutating func chordWidened(at time: Duration) -> [MachineEffect] {
-        guard let press, press.chord, !press.swallowed, let active, active.session.startedByChord,
-            time - active.startedAt < configuration.minimumHold
+        // While the chord is held, a session it started is this press's: a new press ends any other first.
+        guard let active, active.session.startedByChord, time - active.startedAt < configuration.minimumHold
         else { return [] }
-        self.press?.swallowed = true
         return drop(.cancel(active.session.id), outcome: .discarded)
     }
 
