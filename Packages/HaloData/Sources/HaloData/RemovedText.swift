@@ -54,7 +54,8 @@ public final class RemovedText: Sendable {
         "transcript_segment": Columns(words: ["text"], hides: ["speaker_id"]),
         // A speaker's name, or the person, the owner or the speaker it is joined into, labels the meeting's lines.
         "meeting_speaker": Columns(words: ["name"], hides: ["name", "person_id", "is_owner", "merged_into"]),
-        // The person a speaker is linked to labels that speaker's lines.
+        // The meeting page labels a linked speaker's lines with this name, Ask not yet: it becomes a label, in `hides`
+        // as well, when Ask names speakers (add-meeting-speakers task 3.3a).
         "entity": Columns(words: ["display_name"]),
         "meeting_summary": Columns(words: [], hides: ["is_current"]),
         // A dismissed line is no longer shown.
