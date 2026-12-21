@@ -61,7 +61,7 @@ import Testing
         #expect(srgb(editor.backgroundColor) == HaloTokens.Color.ground.light)
         #expect(editor.sourceView.enclosingScrollView === editor)
         #expect(editor.sourceView.textContainer?.size.width == HaloTokens.Layout.readingMeasure)
-        #expect(editor.sourceView.textContainerInset.width == HaloTokens.Layout.contentInset)
+        #expect(editor.sourceView.textContainerInset.width == NoteEditorScrollView.textLeading)
         editor.showReading(ReadingRenderer.plan(ReadingSource(text: Self.text)))
         #expect(editor.readingView.enclosingScrollView === editor)
         #expect(editor.readingView.textContainer?.size.width == HaloTokens.Layout.readingMeasure)

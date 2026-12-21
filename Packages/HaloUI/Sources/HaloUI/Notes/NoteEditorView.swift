@@ -102,13 +102,19 @@ public final class NoteEditorScrollView: NSScrollView {
         fitMeasure()
     }
 
-    /// Text leading-aligned with the title at the content inset, no wider than the measure.
+    /// Where a note's text starts: the content inset plus the block "+"'s 24 pt gutter (add-notes-live-editing
+    /// D16). The title uses the same leading padding, so the text stays aligned with it in every view.
+    public static let textLeading = HaloTokens.Layout.contentInset + BlockInsertButton.gutter
+
+    /// Text leading-aligned with the title after the gutter, no wider than the measure (which gives up the gutter's
+    /// 24 pt at narrow widths).
     private func fitMeasure() {
         let inset = HaloTokens.Layout.contentInset
-        let width = max(1, min(HaloTokens.Layout.readingMeasure, contentView.bounds.width - 2 * inset))
+        let leading = Self.textLeading
+        let width = max(1, min(HaloTokens.Layout.readingMeasure, contentView.bounds.width - leading - inset))
         for view in [sourceView, readingView] {
-            if view.textContainerInset != NSSize(width: inset, height: inset) {
-                view.textContainerInset = NSSize(width: inset, height: inset)
+            if view.textContainerInset != NSSize(width: leading, height: inset) {
+                view.textContainerInset = NSSize(width: leading, height: inset)
             }
             if view.textContainer?.size.width != width {
                 view.textContainer?.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)

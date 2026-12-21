@@ -77,6 +77,18 @@ public final class HaloTextView: NSTextView {
     lazy var componentChoosers = ComponentChoosers()
     /// Replaces the system beep for a refused list key (tests count it).
     var beepHook: (@MainActor () -> Void)?
+    /// The block "+" in the gutter (add-notes-live-editing D2, D16).
+    lazy var blockPlus: BlockInsertButton = {
+        let button = BlockInsertButton()
+        button.target = self
+        button.action = #selector(showBlockPlusMenu(_:))
+        return button
+    }()
+    /// True from a keystroke until the pointer moves.
+    var blockPlusHiddenByTyping = false
+    /// The pointer in view coordinates while it is over the text view, else nil (the "+" follows the caret).
+    var blockPlusPointer: NSPoint?
+    private var blockPlusTracking: NSTrackingArea?
     /// Follows a link in source mode on ⌘-click or ⌘⏎ (design D5).
     public var followLink: (@MainActor (Link) -> Void)?
     /// Called before the owner acts on the view (focus, a click, a key, a paste, an insertion,
@@ -257,9 +269,11 @@ public final class HaloTextView: NSTextView {
             if isBusy {
                 editableBeforeBusy = isEditable
                 isEditable = false
+                placeBlockPlus(pointer: blockPlusPointer)
                 return
             }
             isEditable = editableBeforeBusy
+            placeBlockPlus(pointer: blockPlusPointer)
             let waiting = pendingKeys
             pendingKeys = []
             for event in waiting { keyDown(with: event) }
@@ -278,6 +292,7 @@ public final class HaloTextView: NSTextView {
 
     public override func keyDown(with event: NSEvent) {
         willInteract?()
+        hideBlockPlusForTyping()
         if isBusy {
             pendingKeys.append(event)
             return
@@ -333,6 +348,7 @@ public final class HaloTextView: NSTextView {
 
     public override var isEditable: Bool {
         didSet {
+            if isEditable != oldValue { placeBlockPlus(pointer: blockPlusPointer) }
             guard isEditable, !oldValue, !pendingDictation.isEmpty else { return }
             let waiting = pendingDictation
             pendingDictation = []
@@ -598,6 +614,31 @@ public final class HaloTextView: NSTextView {
     public override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         updateLinkCursor(commandHeld: event.modifierFlags.contains(.command))
+        blockPlusPointer = convert(event.locationInWindow, from: nil)
+        blockPlusPointerMoved(event)
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        guard event.trackingArea === blockPlusTracking || event.trackingArea == nil else { return }
+        blockPlusPointer = nil
+        placeBlockPlus(pointer: nil)
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let blockPlusTracking { removeTrackingArea(blockPlusTracking) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self)
+        addTrackingArea(area)
+        blockPlusTracking = area
+    }
+
+    public override func accessibilityChildren() -> [Any]? {
+        let others = (super.accessibilityChildren() ?? []).filter { !($0 is BlockInsertButton) }
+        guard blockPlus.superview === self, !blockPlus.isHidden else { return others }
+        return others + [blockPlus]
     }
 
     public override func flagsChanged(with event: NSEvent) {
@@ -608,6 +649,7 @@ public final class HaloTextView: NSTextView {
     // MARK: Completion keys (design D11)
 
     public override func insertText(_ string: Any, replacementRange: NSRange) {
+        hideBlockPlusForTyping()
         super.insertText(string, replacementRange: replacementRange)
         updateCompletion(openNew: true)
     }
@@ -628,6 +670,7 @@ public final class HaloTextView: NSTextView {
     ) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
         if !stillSelectingFlag, completion?.context != nil { updateCompletion(openNew: false) }
+        if !stillSelectingFlag, blockPlusPointer == nil { placeBlockPlus(pointer: nil) }
     }
 
     public override func becomeFirstResponder() -> Bool {
@@ -677,6 +720,7 @@ public final class HaloTextView: NSTextView {
             keystrokeInterval = nil
             HaloLog.signposter.endInterval("editorKeystroke", interval)
         }
+        placeBlockPlus(pointer: blockPlusPointer)
     }
 
     /// The character range of the text laid out in the viewport, or nil before layout.
@@ -705,6 +749,7 @@ public final class HaloTextView: NSTextView {
         super.setFrameSize(newSize)
         removeAllToolTips()
         addToolTip(bounds, owner: self, userData: nil)
+        if window != nil { placeBlockPlus(pointer: blockPlusPointer) }
     }
 }
 

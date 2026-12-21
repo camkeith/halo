@@ -113,8 +113,7 @@ import Testing
         #expect(rows.last?.kind == .command(.insertTemplate))
         // The Insert menu, the block "+" and the context menu's Insert submenu.
         #expect(ids(Self.insertMenuItems(), surface: .insertMenu) == catalog)
-        let plus = NoteComponent.menuItems(placement: .after(block: NSRange(location: 0, length: 0)), target: view)
-        #expect(ids(plus, surface: .blockPlus) == catalog)
+        #expect(ids(view.blockPlusMenu().items, surface: .blockPlus) == catalog)
         let context = try #require(view.componentMenuItems().first { $0.title == "Insert" }?.submenu)
         #expect(ids(context.items, surface: .contextMenu) == catalog)
         // Titles differ by surface, ids do not.

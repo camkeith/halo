@@ -190,7 +190,9 @@ struct NoteItemView: View {
                 .accessibilityElement(children: .contain)
             }
         }
-        .padding(.horizontal, HaloTokens.Layout.contentInset)
+        // The title starts where the note's text does, after the block "+"'s gutter (add-notes-live-editing D16).
+        .padding(.leading, NoteEditorScrollView.textLeading)
+        .padding(.trailing, HaloTokens.Layout.contentInset)
         .padding(.top, HaloTokens.Layout.contentInset)
         // Text scrolled under the pinned title stops short of it.
         .padding(.bottom, HaloTokens.Spacing.sm)

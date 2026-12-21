@@ -41,7 +41,7 @@ ORDINARY_TEXT = {
 ORDINARY_NONTEXT = {
     "nontext", "strata_nontext", "error_badge_glyph", "graphite_pressed",
     "graph_outline_nontext", "idle_glyph_nontext", "status_border_nontext", "on_graphite_glyph",
-    "rehearsal_streak",
+    "rehearsal_streak", "note_plus_nontext",
 }
 GROUP_POLICIES = {
     **{name: ("text", "ordinary") for name in ORDINARY_TEXT},
@@ -864,6 +864,9 @@ COMPONENT_USES = {
     "graph-time-strip-brush": {"backgroundColor": ("nontext", "graphite", "sunken")},
     "strata-band-a": {"backgroundColor": ("text-fill", "strata-band-a")},
     "strata-band-b": {"backgroundColor": ("text-fill", "strata-band-b")},
+    # The note's block + (add-notes-live-editing D16): ink-3 at rest on ground, ink-2 on its sunken hover fill.
+    "note-block-plus": {"color": ("nontext", "ink-3", "ground")},
+    "note-block-plus-hover": {"backgroundColor": ("nontext", "sunken"), "color": ("nontext", "ink-2", "sunken")},
     "progress-track": {"backgroundColor": ("nontext", "sunken")},
     "progress-fill": {"backgroundColor": ("nontext", "graphite", "sunken")},
 }
