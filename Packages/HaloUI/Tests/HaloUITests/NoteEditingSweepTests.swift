@@ -434,6 +434,34 @@ import Testing
         #expect(view.string == "Plans hello world!")
     }
 
+    /// A view being left keeps its composition as typed and lands the words that waited, in order; words a Halo write
+    /// holds are handed back for the view that takes over, never dropped (round 3 audits, D4).
+    @Test func leavingAViewLandsOrHandsBackTheWaitingWords() async {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(!view.insert(" one"))
+        #expect(!view.insert(" two"))
+        #expect(view.landPendingDictation().isEmpty)
+        #expect(!view.hasMarkedText())
+        #expect(view.string == "Plansか one two")
+        #expect(view.pendingDictationCount == 0)
+        await settle(view)
+        #expect(view.string == "Plansか one two")
+
+        view.isBusy = true
+        #expect(!view.insert(" three"))
+        #expect(view.landPendingDictation() == [" three"])
+        #expect(view.pendingDictationCount == 0)
+        view.isBusy = false
+        #expect(view.string == "Plansか one two")
+        // Nothing waiting: the text stays as it is.
+        #expect(view.landPendingDictation().isEmpty)
+        #expect(view.string == "Plansか one two")
+    }
+
     /// A Halo write that clears the marked text lets the waiting words and writes go on.
     @Test func reloadThatEndsACompositionFlushesDictation() async {
         let harness = editor("Plans")

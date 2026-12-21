@@ -269,6 +269,20 @@ public final class HaloTextView: NSTextView {
     /// Dictated text waiting for the view to be editable again or for a composition to end.
     public var pendingDictationCount: Int { pendingDictation.count }
 
+    /// The view is being left (its note closes, or another view takes the note over): an open composition is kept as
+    /// typed, as when the view loses focus, and the dictations that waited land at the caret (D4). Returns, and no
+    /// longer holds, the words that cannot land because a Halo write holds the view, for the view that takes over.
+    public func landPendingDictation() -> [String] {
+        if hasMarkedText() {
+            unmarkText()
+            inputContext?.discardMarkedText()
+        }
+        flushPendingDictation()
+        let stranded = pendingDictation
+        pendingDictation = []
+        return stranded
+    }
+
     /// Inserts the waiting dictations, in order, once the view takes text.
     private func flushPendingDictation() {
         guard isEditable, !hasMarkedText(), !pendingDictation.isEmpty else { return }

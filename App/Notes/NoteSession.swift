@@ -87,6 +87,8 @@ import HaloUI
     /// over, so an older view never saves its stale text (D7, D15). `keepingPosition` as in `load`.
     func moveDraft(to editor: HaloTextView, keepingPosition: Bool = false) {
         let left = view
+        // Dictation that waited in the view being left lands in its text first, so it moves with the draft (D4).
+        let stranded = left !== editor ? left.landPendingDictation() : []
         if keepingPosition {
             editor.reload(left.string, runs: left.taintRuns)
         } else {
@@ -103,6 +105,7 @@ import HaloUI
         // Keys typed in this view while another view held the session apply now, to the current text.
         editor.isBusy = false
         observeEdits()
+        for text in stranded { editor.insert(text) }
     }
 
     /// Earlier views of the note show the session's text (after a save, a reload or a move).
@@ -189,6 +192,13 @@ import HaloUI
     func close() async -> Bool {
         let editor = view
         await drainAttachmentPastes()
+        // Dictation still waiting for a composition lands before the save; words a Halo write still holds land when
+        // it ends (D4).
+        let stranded = view.landPendingDictation()
+        if !stranded.isEmpty {
+            for text in stranded { view.insert(text) }
+            await view.waitUntilNotBusy()
+        }
         let saved = await flush()
         guard view === editor else { return false }
         guard saved else {

@@ -100,6 +100,46 @@ import Testing
         #expect(inserter.insertInProcess("!")?.outcome == .inserted(.verified))
     }
 
+    /// Words waiting in a view that another view of the note takes over land in the draft that moves (round 3 audits).
+    @Test func aSecondViewOfTheNoteKeepsTheWordsThatWaited() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Draft", body: "Plans", at: rig.instant)
+        let session = try await rig.open(id)
+        let first = session.view
+        first.setSelectedRange(NSRange(location: 5, length: 0))
+        first.setMarkedText(
+            "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: first.selectedRange())
+        #expect(inserter(rig).insertInProcess(" hello")?.outcome == .inserted(.unverified))
+
+        let second = rig.editor()
+        let moved = try await rig.coordinator.open(noteID: id, in: second)
+
+        #expect(moved === session)
+        #expect(moved.view === second)
+        #expect(first.pendingDictationCount == 0)
+        #expect(second.string == "Plansか hello")
+        await moved.flush()
+        #expect(try await rig.body(id) == "Plansか hello")
+    }
+
+    /// Words waiting for a composition when the note closes are saved with it (round 3 audits).
+    @Test func closingTheNoteKeepsTheWordsThatWaited() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Draft", body: "Plans", at: rig.instant)
+        let session = try await rig.open(id)
+        session.view.setSelectedRange(NSRange(location: 5, length: 0))
+        session.view.setMarkedText(
+            "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: session.view.selectedRange())
+        #expect(inserter(rig).insertInProcess(" hello")?.outcome == .inserted(.unverified))
+
+        #expect(await rig.coordinator.close(session))
+
+        #expect(session.view.pendingDictationCount == 0)
+        #expect(try await rig.body(id) == "Plansか hello")
+    }
+
     @Test func noFocusedNoteKeepsTheNoFieldPath() async throws {
         let rig = try await NotesRig()
         defer { rig.close() }
