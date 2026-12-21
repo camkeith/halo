@@ -597,15 +597,19 @@ The editor SHALL bind Body Text ⌃⌥⌘0, Heading 1 to 3 ⌃⌥⌘1 to ⌃⌥�
 - **THEN** every new chord is present once, owned by `add-notes-live-editing`, and no chord appears twice
 
 ### Requirement: Shortcuts under VoiceOver
-While VoiceOver runs, the Keyboard Shortcuts sheet SHALL mark every menu chord it lists that holds both ⌃ and ⌥ as taken by VoiceOver and point to the menu, which SHALL still reach every such item. ⌃ and ⌥ held with ⌘ or ⇧ SHALL NOT start a dictation on the Control and Option dictation key.
+While VoiceOver runs, the Keyboard Shortcuts sheet SHALL mark every menu chord it lists that holds both ⌃ and ⌥ as taken by VoiceOver and point to the menu, which SHALL still reach every such item. On the Control and Option dictation key, ⌃ and ⌥ pressed while ⌘ or ⇧ is down SHALL NOT start a dictation; when ⌃ and ⌥ go down first, a session may start, and ⌘ or ⇧ joining within the minimum hold SHALL discard it, so nothing is inserted or journaled and no hands-free lock follows.
 
 #### Scenario: VoiceOver running
 - **WHEN** the Keyboard Shortcuts sheet opens while VoiceOver runs
 - **THEN** Body Text ⌃⌥⌘0 and Heading 1 to 3 ⌃⌥⌘1 to ⌃⌥⌘3 say VoiceOver uses them and to use the menu instead
 
 #### Scenario: Heading chord with Control and Option as the dictation key
-- **WHEN** the dictation key is Control and Option and the owner presses ⌃⌥⌘1 in a note
-- **THEN** the line becomes Heading 1 and no dictation starts
+- **WHEN** the dictation key is Control and Option and the owner presses ⌃⌥⌘1 in a note, ⌘ first or ⌃ and ⌥ first
+- **THEN** the line becomes Heading 1; with ⌘ first no dictation starts, and with ⌃ and ⌥ first the session that may start is discarded as ⌘ joins: nothing is inserted or journaled and no lock follows
+
+#### Scenario: Shift tap during a Control and Option dictation
+- **WHEN** the owner holds ⌃⌥ to dictate and taps ⇧ three seconds in
+- **THEN** the dictation goes on and its words are inserted at the release
 
 ### Requirement: Live Preview qualification
 Halo SHALL show Live Preview only after a TextKit 2 spike on the real editor and the integrated slice pass the typing gate, keep bytes and caret positions right with CRLF, emoji, combining marks, CJK and right-to-left text, keep IME composition working (including a real input method run on a signed build), stay on TextKit 2, keep the stored text unchanged by display, and let VoiceOver reach and press a control inside the text.
