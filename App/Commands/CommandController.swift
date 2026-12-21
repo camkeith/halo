@@ -96,6 +96,8 @@ import SwiftUI
     @ObservationIgnored private var undoing: Task<Void, Never>?
     /// Cleared when the Undo is retired, so its write stops before the chord (round 2).
     @ObservationIgnored private var undoWanted: AppCommandTarget.Wanted?
+    /// The original of an Undo waiting its turn, let go when the Undo is retired (spec "The original goes").
+    @ObservationIgnored private var undoOriginal: UndoOriginal?
     /// Cleared when the panel closes or runs again, so Replace's write stops before the chord (round 2).
     @ObservationIgnored private var acceptWanted: AppCommandTarget.Wanted?
     /// Counts lock, sleep, quit and the target app quitting: a Replace that lands after one of them posts no toast, so
@@ -455,16 +457,21 @@ import SwiftUI
         let apps = dependencies.apps
         let wanted = AppCommandTarget.Wanted()
         undoWanted = wanted
+        // The task holds the original only through this box while it waits its turn, so a new command, lock,
+        // sleep or quit that retires the Undo lets the original go at once, not when the queue frees.
+        let pending = UndoOriginal(original)
+        undoOriginal = pending
+        let location = original.location
         undoing = Task { [weak self] in
             var written: AppCommandTarget.Written?
-            if let location = original.location {
+            if let location {
                 // A job on the insertion queue: after a dictation or Paste Last being written and its restore, and
                 // the field is read once the turn comes (round 2).
                 await apps.queue.enter(.undo)
                 // Halo is quitting: refused before the field is read again (round 5), or by the inserter when the
                 // quit began during that read (notes audit 2).
                 var refused = apps.queue.refusesInsertions
-                if self?.generation == generation, !refused,
+                if let original = pending.original, self?.generation == generation, !refused,
                     let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
                     self?.generation == generation
                 {
@@ -476,7 +483,9 @@ import SwiftUI
                 // Its toast waits for the quit's answer and shows only if the quit is cancelled (notes audit 1).
                 if refused { await apps.queue.waitForQuitCancel() }
             }
-            guard let self, self.generation == generation else { return }
+            guard let self, self.generation == generation, let original = pending.original else { return }
+            pending.original = nil
+            if undoOriginal === pending { undoOriginal = nil }
             let restore = written?.restore ?? .none
             // The borrowed original was cleared from the clipboard and the earlier clipboard is gone: say so.
             let lost = written?.clipboardNotRestored == true
@@ -510,6 +519,8 @@ import SwiftUI
         generation += 1
         undoWanted?.clear()
         undoWanted = nil
+        undoOriginal?.original = nil
+        undoOriginal = nil
         dependencies.retireToast(Self.replacedKey)
         replacedPID = nil
     }
@@ -781,4 +792,12 @@ private struct CommandPanelContent: View {
                     resize: { [weak controller] in controller?.resize($0) }))
         }
     }
+}
+
+/// The original behind an Undo that waits its turn on the insertion queue. Retiring the Undo empties it, so the
+/// waiting task keeps no original (spec "The original goes").
+@MainActor private final class UndoOriginal {
+    var original: CommandOriginal?
+
+    init(_ original: CommandOriginal) { self.original = original }
 }
