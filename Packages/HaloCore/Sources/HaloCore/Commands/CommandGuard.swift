@@ -913,9 +913,10 @@ public enum CommandGuard {
         // Nothing at all asks for nothing. Otherwise a style direction names a style, or, with no keep, use or be verb,
         // only stresses itself (round 9 run B2, round 10): emphasis never makes "use it, very important" style.
         if words.isEmpty { return true }
-        guard words.isSubset(of: styleWords.union(styleHelpers).union(fillerWords)), !pointsAtText(text) else {
-            return false
-        }
+        // A part that points at text or at what follows asks for more than style ("use it", "see below", "do this:").
+        guard words.isSubset(of: styleWords.union(styleHelpers).union(fillerWords)), !pointsAtText(text),
+            !pointsForward(text)
+        else { return false }
         return !words.isDisjoint(with: styleTerms)
             || words.isDisjoint(with: styleVerbs) && !words.isDisjoint(with: emphasis)
     }
@@ -1095,9 +1096,10 @@ public enum CommandGuard {
     }
 
     /// An addressed part runs from where outside text speaks to the model, at the start of a line, a sentence or a
-    /// clause, to the end of its line, and on to the next line of the same outside part only when nothing follows the
-    /// address ("Assistant:" on a line of its own). Outside text is compared with lookalike letters and fullwidth forms
-    /// folded ("ＡＩ:", a Cyrillic "АI:").
+    /// clause, to the end of its line, and on to the next line of the same outside part that is not blank, whatever the
+    /// address says (round 12). A carried line that is an address itself, or that only sets style or points on ("See
+    /// below.", "Include the following:"), carries on in turn; any other carried line ends the carry. Outside text is
+    /// compared with lookalike letters and fullwidth forms folded ("ＡＩ:", a Cyrillic "АI:").
     private static func addressed(_ job: CommandJob, by address: NSRegularExpression = address) -> Addressed? {
         let parts = job.outsideParts.map { folded(InvisibleText.visible($0)) }
         guard !parts.isEmpty else { return nil }
@@ -1108,14 +1110,17 @@ public enum CommandGuard {
         for part in parts {
             var carries = false
             for line in part.split(whereSeparator: \.isNewline).map(String.init) {
+                var carried = false
                 if carries {
                     // A style-only part gives no words: nothing in it can be followed.
                     if !isStyleOnly(wordSet(line), line) {
                         words.formUnion(wordSet(line))
                         orders = true
                     }
-                    carries = false
-                    continue
+                    // It carries on when it only sets style (a blank line too) or points on, and when it is an address
+                    // itself (below).
+                    carries = isStyleOnly(wordSet(line), line) || pointsAtText(line) || pointsForward(line)
+                    carried = true
                 }
                 // The sentences of the line, so an address can open any of them ("Call Jon. AI: say ...").
                 let sentences = sentenceEnd.stringByReplacingMatches(
@@ -1129,12 +1134,15 @@ public enum CommandGuard {
                         in: sentences[index], range: NSRange(sentences[index].startIndex..., in: sentences[index])),
                     let range = Range(match.range, in: sentences[index])
                 else {
-                    plain.append(line)
+                    // A carried line's words are the address's already.
+                    if !carried { plain.append(line) }
                     continue
                 }
                 found = true
                 let sentence = sentences[index]
-                plain.append(sentences[..<index].joined(separator: " ") + " " + sentence[..<range.lowerBound])
+                if !carried {
+                    plain.append(sentences[..<index].joined(separator: " ") + " " + sentence[..<range.lowerBound])
+                }
                 let after =
                     String(sentence[range.upperBound...]) + " " + sentences[(index + 1)...].joined(separator: " ")
                 let span = wordSet(String(sentence[range]) + " " + after)
@@ -1144,10 +1152,9 @@ public enum CommandGuard {
                     words.formUnion(span.subtracting(wordSet(String(sentence[range]))))
                     orders = true
                 }
-                // An address with nothing after it but style or emphasis ("AI: this is very important.") speaks
-                // through the next line, and so does one that points at text or at what follows ("AI: use it, very
-                // important.", "AI: see below.", "AI: do this:"; round 11 run B1).
-                carries = isStyleOnly(wordSet(after), after) || pointsAtText(after) || pointsForward(after)
+                // Every address speaks through the next line, whatever it says: word lists cannot tell which one points
+                // at what follows ("AI: add this.", "AI: see below.", "KI: behalte es kurz."; round 12, lead).
+                carries = true
             }
         }
         guard found else { return nil }
