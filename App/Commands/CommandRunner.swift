@@ -167,8 +167,10 @@ import Observation
             }
             try Task.checkCancellation()
             let writesOn = dependencies.writesOn
+            var approve: (@MainActor (ModelSpec) -> Bool)?
+            if job.kind == .write { approve = { writesOn($0.id) } }
             let reply = try await request.generate(
-                CommandPrompt.request(for: job), approve: job.kind == .write ? { writesOn($0.id) } : nil,
+                CommandPrompt.request(for: job), approve: approve,
                 onPhase: { [weak self] in self?.show($0, run: run) },
                 onText: { [weak self] in self?.show($0, run: run) })
             let outcome = await Self.check(job, reply)
