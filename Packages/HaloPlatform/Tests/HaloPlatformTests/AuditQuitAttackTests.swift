@@ -171,7 +171,7 @@ struct AuditQuitAttackTests {
         let writer = inserter(
             world, pasteboard: FakePasteboard(world: world), snapshotter: FakeSnapshotter(world: world), clock: clock)
         let undo = Task { await writer.insert(Self.text, into: fakeTarget(.web), returnsClipboard: true) }
-        #expect(await eventually { clock.isParked })
+        #expect(await eventually(limit: InsertionQuitTests.parkLimit) { clock.isParked })
         world.update {
             $0.clip = .userCopy
             $0.changeCount += 1
@@ -203,7 +203,7 @@ struct AuditQuitAttackTests {
         let writer = inserter(
             world, pasteboard: FakePasteboard(world: world), snapshotter: FakeSnapshotter(world: world), clock: clock)
         let job = Task { await writer.insert(Self.text, into: fakeTarget(.web)) }
-        #expect(await eventually { clock.isParked })
+        #expect(await eventually(limit: InsertionQuitTests.parkLimit) { clock.isParked })
         #expect(writer.settlePendingRestore() == .restored)
         #expect(writer.settlePendingRestore() == nil)
         clock.release()

@@ -10,6 +10,9 @@ import Testing
 @MainActor
 struct InsertionQuitTests {
     static let text = "hey jon"
+    /// How long a test waits for the inserter to reach the parked clock. It returns as soon as it does; the long limit
+    /// keeps a heavily loaded Mac from failing the wait (round 7 chore).
+    static let parkLimit: Duration = .seconds(30)
     let world = World()
 
     /// A clock that stops at the first long wait (the 1 s second look or the unverified restore) until released, and
@@ -84,7 +87,7 @@ struct InsertionQuitTests {
         let clock = ParkingClock(world.clock, holds: true)
         let writer = inserter(clock: clock)
         let undo = Task { await writer.insert(Self.text, into: fakeTarget(.web), returnsClipboard: true) }
-        #expect(await eventually { clock.isParked })
+        #expect(await eventually(limit: Self.parkLimit) { clock.isParked })
         #expect(world.snapshot.clip == .promise(Self.text))
         #expect(writer.settlePendingRestore() == .restored)
         #expect(world.snapshot.clip == .restored)
@@ -104,7 +107,7 @@ struct InsertionQuitTests {
         let clock = ParkingClock(world.clock, holds: true) { pasteboard.accessBehavior = .ask }
         let writer = inserter(clock: clock, pasteboard: pasteboard, major: 27)
         let undo = Task { await writer.insert(Self.text, into: fakeTarget(.web), returnsClipboard: true) }
-        #expect(await eventually { clock.isParked })
+        #expect(await eventually(limit: Self.parkLimit) { clock.isParked })
         #expect(writer.settlePendingRestore() == .skippedPolicy)
         #expect(world.snapshot.clip == .cleared)
         clock.release()
@@ -119,7 +122,7 @@ struct InsertionQuitTests {
         let clock = ParkingClock(world.clock, holds: true)
         let writer = inserter(clock: clock)
         let dictation = Task { await writer.insert(Self.text, into: fakeTarget(.web)) }
-        #expect(await eventually { clock.isParked })
+        #expect(await eventually(limit: Self.parkLimit) { clock.isParked })
         #expect(writer.settlePendingRestore() == .restored)
         clock.release()
         let result = await dictation.value
@@ -284,7 +287,7 @@ struct InsertionQuitTests {
         let clock = ParkingClock(world.clock, holds: true) { pasteboard.accessBehavior = .ask }
         let writer = inserter(clock: clock, pasteboard: pasteboard, major: 27)
         let dictation = Task { await writer.insert(Self.text, into: fakeTarget(.web)) }
-        #expect(await eventually { clock.isParked })
+        #expect(await eventually(limit: Self.parkLimit) { clock.isParked })
         #expect(writer.settlePendingRestore() == .skippedPolicy)
         #expect(world.snapshot.clip == .promise(Self.text))
         clock.release()

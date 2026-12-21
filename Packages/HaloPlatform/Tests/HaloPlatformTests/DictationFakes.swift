@@ -502,9 +502,10 @@ final class SignalLog {
     }
 }
 
-/// Polls `condition` every 2 ms until it holds or 5 s pass; the clocks the controller and inserter use are fakes.
-@MainActor func eventually(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + waitLimit(.seconds(5))
+/// Polls `condition` every 2 ms until it holds or `limit` (5 s by default) passes; the clocks the controller and
+/// inserter use are fakes.
+@MainActor func eventually(limit: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + waitLimit(limit)
     while ContinuousClock.now < deadline {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(2))
