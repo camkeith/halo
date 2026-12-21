@@ -16,12 +16,13 @@ import Testing
         _ service: FakeModelService,
         model: @escaping @MainActor () -> MeetingSummaryModel = { .ready(ModelRegistry.qwen35_9B) },
         prepare: @escaping @MainActor () async throws -> Bool = { true },
-        writesAvailable: @escaping @MainActor () -> Bool = { true }
+        writesAvailable: @escaping @MainActor () -> Bool = { true },
+        writesOn: @escaping @MainActor (ModelSpec.ID) -> Bool = { _ in true }
     ) -> CommandRunner {
         CommandRunner(
             .init(
                 service: service, model: model, prepareModel: prepare, contextTokens: 16_000,
-                writesAvailable: writesAvailable, sleep: { _ in try Task.checkCancellation() }))
+                writesAvailable: writesAvailable, writesOn: writesOn, sleep: { _ in try Task.checkCancellation() }))
     }
 
     private func blocks(_ runner: CommandRunner) -> [CommandBlocks.Block] {
@@ -123,6 +124,21 @@ import Testing
     @Test func aWriteWaitsForALargerModelWhereWritesAreOff() async {
         let service = Fake([Fake.reply("<rewrite>We will meet on Friday to plan it.</rewrite>")])
         let runner = runner(service, writesAvailable: { false })
+        runner.run(table)
+        await runner.settle()
+        #expect(runner.state == .failed(.writeNeedsLargerModel) && service.requests.isEmpty)
+        runner.run(change)
+        await runner.settle()
+        #expect(service.requests.count == 1 && runner.acceptableText == "We will meet on Friday to plan it.")
+    }
+
+    /// The main model changed while the write waited: the gate is asked again of the model the request resolves, so a
+    /// write never runs on one that does not write, and a change still does (round 9 N4).
+    @Test func theGateIsAskedAgainOfTheResolvedModel() async {
+        let service = Fake([Fake.reply("<rewrite>We will meet on Friday to plan it.</rewrite>")])
+        let runner = runner(
+            service, model: { .ready(ModelRegistry.qwen35_4B) }, writesAvailable: { true },
+            writesOn: { CommandJob.writesAvailable(modelID: $0) })
         runner.run(table)
         await runner.settle()
         #expect(runner.state == .failed(.writeNeedsLargerModel) && service.requests.isEmpty)

@@ -15,6 +15,9 @@ import Observation
         var contextTokens: Int
         /// False when the main model does not write new text (`CommandJob.writesAvailable(modelID:)`).
         var writesAvailable: @MainActor () -> Bool = { true }
+        /// Whether the model a write runs on writes new text, asked again once the model is ready: the main model can
+        /// change while a write waits for it (round 9 N4).
+        var writesOn: @MainActor (ModelSpec.ID) -> Bool = { _ in true }
         var now: @MainActor () -> Date = { Date() }
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     }
@@ -163,8 +166,9 @@ import Observation
                 guard try await dependencies.prepareModel() else { throw ModelRequest.Failure.noModel }
             }
             try Task.checkCancellation()
+            let writesOn = dependencies.writesOn
             let reply = try await request.generate(
-                CommandPrompt.request(for: job),
+                CommandPrompt.request(for: job), approve: job.kind == .write ? { writesOn($0.id) } : nil,
                 onPhase: { [weak self] in self?.show($0, run: run) },
                 onText: { [weak self] in self?.show($0, run: run) })
             let outcome = await Self.check(job, reply)
@@ -250,6 +254,7 @@ import Observation
 
     private static func failure(_ error: any Error) -> Failure {
         switch error {
+        case ModelRequest.Failure.notApproved: .writeNeedsLargerModel
         case is ModelRequest.Failure: .noModel
         case is AskRunner.Model.StillChecking: .stillChecking
         case LLMServiceError.integrity, LLMServiceError.quickCheckFailed: .modelCheckFailed
