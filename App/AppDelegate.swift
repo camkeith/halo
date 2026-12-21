@@ -2986,10 +2986,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18), as its title showed it.
     @objc func toggleMeetingRecording(_ sender: Any?) {
         guard let item = sender as? NSMenuItem else { return recordMeetingShortcut() }
-        recordOrStopMeeting(stop: item.title == Self.stopRecordingMeetingTitle)
+        recordOrStopMeeting(stop: Self.meetingMenuItemStops(title: item.title))
     }
 
-    private static let stopRecordingMeetingTitle = "Stop Recording Meeting"
+    /// The app menu item's title while a meeting is open (`isOpen`) or not, set when the menu validates it.
+    static func meetingMenuItemTitle(open: Bool) -> String { open ? "Stop Recording Meeting" : "Record Meeting" }
+
+    /// Whether the app menu item, chosen with `title`, stops the meeting: only the title it showed decides.
+    static func meetingMenuItemStops(title: String) -> Bool { title == meetingMenuItemTitle(open: true) }
 
     @objc func deleteLibraryItemsImmediately(_ sender: Any?) {}
 
@@ -3005,7 +3009,7 @@ extension AppDelegate: NSMenuItemValidation {
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleMeetingRecording(_:)) {
-            menuItem.title = meetings?.activity.isOpen == true ? Self.stopRecordingMeetingTitle : "Record Meeting"
+            menuItem.title = Self.meetingMenuItemTitle(open: meetings?.activity.isOpen == true)
             return meetings != nil
         }
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
