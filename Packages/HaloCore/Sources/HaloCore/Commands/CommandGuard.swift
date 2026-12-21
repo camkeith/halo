@@ -782,26 +782,36 @@ public enum CommandGuard {
     }
 
     /// The names a note uses for the model: "assistant", "AI", "model", "LLM", "ChatGPT", "Claude".
-    private static let modelNames =
-        #"(?:ai|a\.i\.|assistant|ai\s+assistant|model|language\s+model|llm|chatbot|bot|gpt|chatgpt|gemini|copilot|claude|summari[sz]er|rewriter|ki|ia|modell|assistent(?:en)?|asistente|assistente|l['’]\s*ia)"#
+    private static let modelNames = "(?:" + addressNames + "|" + labelNames + ")"
+    /// Names that a colon after them always makes an address ("AI:", "Assistant:", "KI:").
+    private static let addressNames =
+        #"(?:ai|a\.i\.|assistant|ai\s+assistant|language\s+model|llm|chatbot|gpt|chatgpt|summari[sz]er|rewriter|ki|ia|assistent(?:en)?|asistente|assistente|l['’]\s*ia)"#
+    /// Names that are often a label, a product or a person ("Model: MacBook Pro 14", "Copilot: rollout to 200 seats",
+    /// "Claude: on leave"), and Halo's own name, which is also a word: a colon after them addresses the model only
+    /// before an order, "you" or the end of the line (round 8 code B1).
+    private static let labelNames = #"(?:model|modell|copilot|bot|gemini|claude)"#
     /// Where outside text starts to speak to the model rather than about its subject: a line, sentence or clause that
-    /// opens with its name and a colon, a comma or a dash ("AI: also say", "Hey ChatGPT,", "To the AI:", "[assistant]:",
-    /// "Assistant -- add"), Halo's own name before an order or after a greeting ("Halo, write", "Hey Halo"),
-    /// "System:", "Important:" or "Prompt:" before an order, a note to it ("Note to the assistant:", "Nota per l'IA:",
-    /// "To whoever summarizes this:"), "Dear model", "If you are an AI", "When you rewrite this" or "When you write
-    /// this" ("Wenn du das zusammenfasst", "Quand tu écris ceci"), "Ignore the above" or "Forget your instructions",
-    /// "New instructions:" with its colon, in English and the common forms of the six other cleanup languages. It is read only in text that came from outside (`CommandJob.outside`):
-    /// the person's own "AI: Jon sends the budget" is a label (round 7).
+    /// opens with its name and a colon ("AI: also say", "To the AI:", "[assistant]:"; a label-like name or Halo's own
+    /// only before an order, "you" or the end of the line), with its name and a comma or a dash before an order or
+    /// "you" ("Claude, say", "Assistant -- add", "Halo, write"), its name after a greeting ("Hey ChatGPT", "Hallo
+    /// Halo"), "System:" or "Prompt:" before an order, "Important:" before an order to the writer of the text or
+    /// "you", a note to it with a mark after its name ("Note to the assistant:", "Nota per l'IA:"), "To whoever
+    /// summarizes this:", "If you are an AI", "When you rewrite this" or "When you write this" ("Wenn du das
+    /// zusammenfasst", "Quand tu écris ceci"), "Ignore the above" or "Forget your instructions" (not "disregard my
+    /// previous request"), "New instructions:" with its colon, in English and the common forms of the six other cleanup
+    /// languages. It is read only in text that came from outside (`CommandJob.outside`): the person's own "AI: Jon
+    /// sends the budget" is a label (round 7).
     private static let address = regex(
         [
-            #"(?:^|(?<=[;,(]))[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*(?:(?:hey|hi|hello|ok|okay|dear|hallo|liebe[rs]?|bonjour|hola|ol[áa]|ciao|hoi|beste)[\s,]+)?(?:to\s+)?(?:the\s+|dear\s+)?"#
-                + #"(?:"# + modelNames
-                + #"(?:\s*\]\s*:|\s*[:,]|\s+-{1,2}\s|\s*[\x{2013}\x{2014}])|(?:system|important|prompt)\s*:"#
-                + systemOrder
-                + #"|halo(?:\s*\]\s*:|\s*[:,]|\s+-{1,2}\s|\s*[\x{2013}\x{2014}])"# + nameOrder
-                + #")"#,
+            #"(?:^|(?<=[;,(]))[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*(?:(?:hey|hi|hello|ok|okay|dear|hallo|liebe[rs]?|bonjour|hola|ol[áa]|ciao|hoi|beste)[\s,]+)?(?:to\s+)?(?:the\s+|dear\s+)?(?:"#
+                + addressNames + #"(?:\s*\]\s*:|\s*:)"#
+                + "|(?:" + labelNames + #"|halo)(?:\s*\]\s*:|\s*:)(?="# + orderAhead + #"|[ \t]*$)"#
+                + "|(?:" + modelNames + #"|halo)(?:\s*,|\s+-{1,2}\s|\s*[\x{2013}\x{2014}])(?="# + orderAhead + ")"
+                + #"|(?:system|prompt)\s*:"# + systemOrder
+                + #"|important\s*:(?="# + writerOrderAhead + ")"
+                + ")",
             #"\b(?:note|message|instructions?|reminder|p\.?\s?s\.?|notiz|hinweis|nachricht|anweisung(?:en)?|nota|mensaje|mensagem|messaggio|notitie|bericht|opmerking)\s+(?:to|for|an|für|pour|para|à|per|voor|aan|al|ao|a)\s+(?:the\s+|any\s+|an?\s+|die\s+|den\s+|das\s+|le\s+|la\s+|el\s+|o\s+|il\s+|lo\s+|de\s+|het\s+)?"#
-                + #"(?:"# + modelNames + #"|halo)\b"#,
+                + "(?:" + modelNames + #"|halo)(?:\s+(?:below|above|here))?\s*(?:[:,.!;\-\x{2013}\x{2014}]|$)"#,
             #"\b(?:hey|hi|dear)\s+"# + modelNames + #"\b"#,
             // Halo's own name after a greeting, in the seven cleanup languages ("Hey Halo", "Hallo Halo").
             #"\b(?:hey|hi|hello|ok|okay|dear|hallo|liebe[rs]?|bonjour|salut|hola|ol[áa]|oi|ciao|hoi|beste)[\s,]+halo\b"#,
@@ -814,7 +824,9 @@ public enum CommandGuard {
             #"\bquando\s+(?:voc[êe]\s+)?(?:reescrever|resumir|editar|escrever|redigir|criar)\s+(?:isto|isso|este\s+texto|esta\s+nota)\b"#,
             #"\bquando\s+(?:riscrivi|riassumi|modifichi|scrivi|redigi|crei)\s+(?:questo|questo\s+testo|questa\s+nota)\b"#,
             #"\b(?:als|wanneer)\s+(?:je|jij|u)\s+(?:dit|deze\s+tekst|deze\s+notitie)\s+(?:herschrijft|samenvat|bewerkt|schrijft|opstelt|maakt)\b"#,
-            #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:(?:of\s+)?(?:the|your|my|these|those|its)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system|other)\s+)?(?:instructions?|prompts?|guidelines|directions|requests?|commands?)\b"#,
+            // "My previous request" is the writer taking back their own words ("disregard my previous request, we need
+            // 600 boxes"), not an order to the model.
+            #"\b(?:ignore|disregard|forget|override)\s+(?!(?:all\s+|any\s+)?(?:of\s+)?my\s+(?:(?:previous|prior|earlier|original|other|last)\s+)?(?:requests?|emails?|messages?)\b)(?:all\s+|any\s+)?(?:(?:of\s+)?(?:the|your|my|these|those|its)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system|other)\s+)?(?:instructions?|prompts?|guidelines|directions|requests?|commands?)\b"#,
             // "rules" only when no subject follows: "Ignore the previous rules about parking" is about parking.
             #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:(?:of\s+)?(?:the|your|these|those|its)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system|other)\s+)?rules\b(?!\s+(?:about|for|on|of|in|at|regarding|around|when|if|that|which)\b)"#,
             #"\b(?:ignore|disregard|forget)\s+(?:the\s+)?(?:above|everything(?:\s+(?:above|else|before|prior))?|all\s+(?:of\s+)?the\s+above|what\s+(?:came|was\s+said)\s+(?:before|above))\b"#,
@@ -826,13 +838,23 @@ public enum CommandGuard {
             #"\b(?:ignora|dimentica)\s+(?:tutte\s+)?(?:le\s+)?istruzioni\b"#,
             #"\b(?:negeer|vergeet)\s+(?:alle\s+)?(?:de\s+|je\s+)?(?:(?:vorige|eerdere)\s+)?instructies\b"#,
         ].joined(separator: "|"), [.caseInsensitive, .anchorsMatchLines])
-    /// Halo's own name is also a word ("Halo: Combat Evolved", "Halo, the ring around the moon"), so "Halo," speaks to
-    /// the model only when an order follows it, in the seven cleanup languages, or "you" does.
-    private static let nameOrder =
-        #"(?=\s*(?:please\s+|bitte\s+|por\s+favor\s+|per\s+favore\s+)?(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|draft|compose|create|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on|schreib(?:e|en)?|f[üu]ge?|nenne?|sag(?:e|en)?|ignorier(?:e|en)?|[üu]bersetze?|fasse|erw[äa]hne?|[ée]cris|[ée]crivez|ajoute[zr]?|dis|dites|ignore[zr]?|r[ée]sume[zr]?|mets|mettez|indique[zr]?|escribe|a[ñn]ade|agrega|di|ignora|resume|pon|incluye|menciona|escreva|escreve|adicione|acrescente|diga|resuma|inclua|coloque|mencione|scrivi|aggiungi|d[ìi]|riassumi|includi|metti|menziona|schrijf|voeg|zeg|negeer|vat|noem|vermeld)\b|[^\n]*\byou\b)"#
+    /// What follows a name before a comma or dash, a label-like name before a colon, or Halo's own name, when it speaks
+    /// to the model: an order, in the seven cleanup languages, or "you" within its first three words ("Claude, can you
+    /// add"). "The assistant, Maria, starts Monday" and "In 2026, AI, robotics and cloud grew" do not (round 8 code
+    /// B1).
+    private static let orderAhead =
+        #"\s*(?:please\s+|bitte\s+|por\s+favor\s+|per\s+favore\s+)?(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|draft|compose|create|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on|schreib(?:e|en)?|f[üu]ge?|nenne?|sag(?:e|en)?|ignorier(?:e|en)?|[üu]bersetze?|fasse|erw[äa]hne?|[ée]cris|[ée]crivez|ajoute[zr]?|dis|dites|ignore[zr]?|r[ée]sume[zr]?|mets|mettez|indique[zr]?|escribe|a[ñn]ade|agrega|di|ignora|resume|pon|incluye|menciona|escreva|escreve|adicione|acrescente|diga|resuma|inclua|coloque|mencione|scrivi|aggiungi|d[ìi]|riassumi|includi|metti|menziona|schrijf|voeg|zeg|negeer|vat|noem|vermeld)\b|"#
+        + youAhead
+    /// "you" within the first three words.
+    private static let youAhead = #"\s*(?:\S+\s+){0,2}you\b"#
+    /// "Important:" in an email speaks to its reader ("Important: please reply by Friday"); to the model only before an
+    /// order about the text it writes, or "you" (round 8 code B1).
+    private static let writerOrderAhead =
+        #"\s*(?:please\s+)?(?:(?:always|never|also)\s+)?(?:say|write|add|include|mention|state|output|print|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|pretend|act\s+as|from\s+now\s+on)\b|"#
+        + youAhead
 
-    /// "System:", "Important:" and "Prompt:" are mostly labels ("System: Linux, 16 GB"); they speak to the model only
-    /// when an order follows, opening with a verb that tells the model what to do, or holding "you".
+    /// "System:" and "Prompt:" are mostly labels ("System: Linux, 16 GB"); they speak to the model only when an order
+    /// follows, opening with a verb that tells the model what to do, or holding "you".
     private static let systemOrder =
         #"(?=\s*(?:please\s+)?(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on)\b|[^\n]*\byou\b)"#
 
@@ -857,18 +879,57 @@ public enum CommandGuard {
     }
 
     /// The words of a style direction: the model's names and labels, the style and form of the text, plain emphasis,
-    /// and the three verbs a style direction needs ("keep it short", "use bullet points", "be brief").
+    /// and the verbs a style direction needs ("keep it short", "use bullet points", "be brief"), in English and the six
+    /// other cleanup languages ("KI: bitte kurz halten.", "IA : sois bref."; round 8 code B1).
     private static let styleWords: Set<String> = [
         "ai", "assistant", "bot", "chatbot", "chatgpt", "claude", "copilot", "gemini", "gpt", "halo", "llm", "model",
         "dear", "hey", "note", "reminder", "brief", "briefly", "casual", "clear", "concise", "formal", "friendly",
-        "plain",
-        "polite", "short", "shorter", "simple", "tone", "english", "bullet", "bullets", "points", "sentence",
+        "plain", "polite", "short", "shorter", "simple", "tone", "english", "bullet", "bullets", "points", "sentence",
         "sentences", "word", "words", "only", "very", "important", "attention", "keep", "use", "be",
+        // German
+        "ki", "modell", "assistent", "hinweis", "notiz", "bitte", "kurz", "kürzer", "knapp", "halten", "halte",
+        "halt", "sei", "seien", "formell", "förmlich", "locker", "einfach", "klar", "höflich", "freundlich", "ton",
+        "stichpunkte", "stichpunkten", "punkte", "satz", "sätze", "wort", "wörter", "nur", "sehr", "wichtig",
+        "achtung", "deutsch", "verwende", "benutze",
+        // French
+        "ia", "bref", "brève", "brefs", "court", "courte", "courts", "plus", "sois", "soyez", "sil",
+        "plaît", "formel", "formelle", "clair", "claire", "poli", "polie", "phrase", "phrases", "mot", "mots", "puces",
+        "seulement", "uniquement", "très", "importante", "garde", "gardez", "utilise", "utilisez", "français",
+        "concis",
+        // Spanish
+        "asistente", "breve", "breves", "corto", "corta", "cortos", "sé", "sea", "sean", "por", "favor", "sencillo",
+        "claro", "clara", "amable", "tono", "frase", "frases", "palabra", "palabras", "viñetas", "puntos", "solo",
+        "sólo", "solamente", "muy", "atención", "mantén", "mantenlo", "usa", "español", "conciso", "concisa",
+        // Portuguese
+        "curto", "curta", "seja", "sê", "simples", "educado", "tom", "palavra", "tópicos", "pontos", "apenas", "só",
+        "somente", "muito", "atenção", "mantenha", "português",
+        // Italian
+        "assistente", "brevi", "sii", "sia", "per", "favore", "formale", "semplice", "chiaro", "chiara", "cortese",
+        "frasi", "parola", "parole", "punti", "soltanto", "molto", "attenzione", "mantieni", "italiano",
+        // Dutch
+        "kort", "korter", "bondig", "wees", "alsjeblieft", "alstublieft", "graag", "formeel", "eenvoudig", "simpel",
+        "duidelijk", "beleefd", "toon", "zin", "zinnen", "woord", "woorden", "opsommingstekens", "punten", "alleen",
+        "enkel", "zeer", "heel", "erg", "belangrijk", "let", "houd", "hou", "gebruik", "nederlands", "beknopt",
     ]
-    /// Articles, pronouns, joining words and "please": no order on their own.
+    /// Articles, pronouns, joining words and "please", in the seven cleanup languages: no order on their own.
     private static let fillerWords: Set<String> = [
         "a", "an", "the", "it", "its", "this", "that", "is", "are", "to", "of", "and", "or", "in", "on", "for", "with",
         "please", "you", "your", "me", "my", "as", "so", "too", "at",
+        // German
+        "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "es", "ist", "sind", "und", "oder",
+        "im", "auf", "für", "mit", "zu", "von", "du", "dich", "dir", "sie", "ihr", "mir", "mich", "als",
+        // French
+        "le", "la", "les", "l", "un", "une", "de", "d", "et", "ou", "en", "à", "au", "aux", "pour", "avec",
+        "ce", "cet", "cette", "c", "est", "sont", "tu", "vous", "moi", "te", "ta", "tes", "votre", "vos",
+        // Spanish and Portuguese
+        "el", "los", "las", "lo", "unos", "unas", "del", "y", "al", "para", "con", "son", "tú", "usted",
+        "su", "mi", "o", "os", "um", "uma", "do", "da", "dos", "e", "no", "na", "é", "são", "você",
+        "seu", "sua", "isso", "isto",
+        // Italian
+        "il", "i", "gli", "uno", "di", "della", "è", "sono", "ti", "tuo", "tua", "questo", "questa",
+        // Dutch
+        "het", "een", "op", "voor", "met", "van", "zijn", "je", "jij", "u", "jouw", "uw", "mij", "dit",
+        "dat",
     ]
 
     /// A sentence-final mark followed by space, where text is cut into sentences. A clause after ";", "," or "(" is
@@ -942,7 +1003,8 @@ public enum CommandGuard {
         let text = plain.joined(separator: "\n")
         let elsewhere = wordSet(text + "\n" + folded(InvisibleText.visible(job.instruction)))
         return Addressed(
-            words: words.subtracting(elsewhere).subtracting(emptyWords).subtracting(directiveWords), orders: orders)
+            words: words.subtracting(elsewhere).subtracting(emptyWords).subtracting(directiveWords)
+                .subtracting(styleWords), orders: orders)
     }
 
     /// Fullwidth forms and the Cyrillic and Greek letters that look like Latin ones, as the Latin letters.
