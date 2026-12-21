@@ -24,7 +24,7 @@ import Testing
     @Test(arguments: [
         ("\u{1D0D}\u{1D07}", "\u{1D0D}\u{1D07}"), ("\u{041C}\u{0435}\u{3164}", "\u{041C}\u{0435}"),
         ("M\u{0435}\u{2800}", "M\u{0435}"), ("\u{0555}thers", "\u{0555}thers"), ("Ot\u{0570}ers", "Ot\u{0570}ers"),
-        ("\u{0405}peaker\u{00A0}\u{0662}", "\u{0405}peaker \u{0662}"),
+        ("\u{0405}peaker\u{00A0}\u{0662}", "\u{0405}peaker\u{00A0}\u{0662}"),
     ])
     func lookalikesAreNames(_ text: String, _ stored: String) {
         #expect(

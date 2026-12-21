@@ -232,6 +232,46 @@ import Testing
         #expect(MeetingSpeakerNames.typedName("\u{FFF0}\u{2065}\u{E0FFF}") == .invisible)
     }
 
+    /// Round 5: a typed space separator stays as typed; tabs and line breaks become a space; runs keep their first.
+    @Test func typedSpacesStay() {
+        for name in ["\u{5C71}\u{7530}\u{3000}\u{592A}\u{90CE}", "Jean\u{00A0}Pierre", "Jon\u{202F}Rivera"] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+        for (typed, stored) in [
+            ("\u{5C71}\u{7530}\u{3000}\u{3000}\u{592A}\u{90CE}", "\u{5C71}\u{7530}\u{3000}\u{592A}\u{90CE}"),
+            ("\u{5C71}\u{7530} \u{3000}\u{592A}\u{90CE}", "\u{5C71}\u{7530} \u{592A}\u{90CE}"),
+            ("Jon\t\nRivera", "Jon Rivera"), ("\u{3000}Jon\u{00A0}", "Jon"), ("Jon\u{2028}Rivera", "Jon Rivera"),
+        ] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),
+                "\(typed.unicodeScalars.map(\.value))")
+        }
+        // Any space separator between the words of a label still reads as the label.
+        for text in ["Speaker\u{3000}2", "in\u{3000}\u{3000}the room", "In\u{00A0}the\u{2003}room", "Speaker\u{1680}2"]
+        {
+            guard case .label = MeetingSpeakerNames.typedName(text) else {
+                Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
+                continue
+            }
+        }
+    }
+
+    /// Round 5: a direction mark or isolate that draws a label's words in the other order is a label too.
+    @Test func aMarkThatDrawsALabelIsRefused() {
+        for text in [
+            "\u{200F}2 Speaker", "\u{2067}2 Speaker\u{2069}", "\u{061C}2 speaker", "\u{2067}others\u{2069}",
+        ] {
+            guard case .label = MeetingSpeakerNames.typedName(text) else {
+                Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
+                continue
+            }
+        }
+        // Without a mark the words draw in the typed order, so they are a name.
+        #expect(MeetingSpeakerNames.storedName("2 Speaker") == "2 Speaker")
+        #expect(MeetingSpeakerNames.storedName("\u{200F}\u{05D3}\u{05D5}\u{05D3} 2") != nil)
+    }
+
     /// The Khitan filler draws a blank (C2), like the braille blank and the Hangul fillers.
     @Test func theKhitanFillerIsASpace() {
         #expect(scalars(MeetingSpeakerNames.storedName("Jon\u{16FE4}Rivera")) == scalars("Jon Rivera"))

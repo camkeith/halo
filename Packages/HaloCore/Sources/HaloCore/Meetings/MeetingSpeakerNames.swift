@@ -69,18 +69,22 @@ public enum MeetingSpeakerNames {
 
     /// The one name rule for the Speakers sheet and the store. Only the owner names their speakers, so a name that
     /// merely looks like a label deceives nobody; the rule only keeps a name from being taken for one of the
-    /// transcript's labels, and keeps it one visible line. The name keeps every scalar as typed (no normalization),
-    /// except these, which go: format, control and other default-ignorable characters, apart from the direction marks
-    /// (LRM, RLM, ALM) and isolates that are closed (an isolate without its PDI goes, and so does a PDI without one);
-    /// tag characters outside an emoji tag flag (U+1F3F4, then one to seven tag letters or digits, then the cancel
-    /// tag); a joiner or selector with nothing before it (at the start, or after a space); and a joiner, the vowel
-    /// separator or a text or emoji selector after a letter at the end. The Mongolian vowel separator and the free
-    /// variation selectors stay after a letter. The braille blank and the blank Hangul and Khitan fillers are spaces,
-    /// and spaces collapse to one. Unassigned and private-use characters stay and count as drawing (the Apple logo is
-    /// a name). Text of only White_Space is no name; text that draws nothing is refused. The name is a label when,
-    /// without the direction marks, isolates, joiners, selectors and tags, in compatibility form and without case, it
-    /// is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the space).
-    /// Accents and other scripts are never folded, so "Mẹ" and "Με" stay names.
+    /// transcript's labels, and keeps it one visible line. Every scalar stays as typed (no normalization) except:
+    /// - format, control and other default-ignorable characters go, apart from the direction marks (LRM, RLM, ALM),
+    ///   isolates closed by a PDI, and joiners and selectors after a character that is not a space;
+    /// - tag characters go outside a well-formed emoji tag flag (U+1F3F4, one to seven tag letters or digits, U+E007F);
+    /// - a joiner or selector with nothing before it (at the start or after a space) goes, and at the end a joiner,
+    ///   the Mongolian vowel separator, or a text or emoji selector after a character that is not an emoji goes
+    ///   (an emoji's selector, an ideographic variation selector and the free variation selectors stay);
+    /// - tabs, line breaks and the blanks (braille, Hangul and Khitan fillers) become U+0020, and each run of spaces
+    ///   keeps only its first, so a typed U+3000 or no-break space stays; spaces at either end go, but a space next to
+    ///   a kept direction mark stays.
+    /// Private-use and unassigned characters stay and count as drawing (the Apple logo is a name). Text of only
+    /// White_Space is no name; text that draws nothing is refused. The name is a label when, without the direction
+    /// marks, isolates, joiners, selectors and tags, in compatibility form, without case and with its spaces as single
+    /// spaces, it is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the
+    /// space), or, when it holds a direction mark or isolate, its words in the other order are. Accents and other
+    /// scripts are never folded, so "Mẹ" and "Με" stay names.
     public static func typedName(_ text: String) -> TypedName {
         let typed = Array(text.unicodeScalars)
         if typed.allSatisfy(\.properties.isWhitespace) { return .none }
@@ -90,11 +94,17 @@ public enum MeetingSpeakerNames {
         var closedIsolates: Set<Int> = []
         for (index, scalar) in typed.enumerated() {
             let value = scalar.value
+            // A typed space separator (U+3000 between a Japanese family and given name, a no-break space) stays as
+            // typed; tabs, line breaks and the blanks become a space.
+            if isSpace(scalar) {
+                kept.append(scalar)
+                continue
+            }
             if blanks.contains(value) || scalar.properties.isWhitespace {
                 kept.append(" ")
                 continue
             }
-            let base = kept.last(where: { !isDirection($0.value) }).flatMap { $0 == " " ? nil : $0 }
+            let base = kept.last(where: { !isDirection($0.value) }).flatMap { isSpace($0) ? nil : $0 }
             if isTag(value) {
                 if flagTags.contains(index) { kept.append(scalar) }
                 continue
@@ -134,15 +144,33 @@ public enum MeetingSpeakerNames {
         guard words.contains(where: drawsGlyph) else { return .invisible }
         let plain = String(
             String.UnicodeScalarView(
-                spaced(words.filter { !isModifier($0.value) && !isTag($0.value) && !isDirection($0.value) })))
+                spaced(
+                    words.filter { !isModifier($0.value) && !isTag($0.value) && !isDirection($0.value) }
+                        .map { isSpace($0) ? " " : $0 })))
         let folded = plain.precomposedStringWithCompatibilityMapping.folding(options: .caseInsensitive, locale: nil)
-        if ["me", "others", "in the room"].contains(folded) { return .label(name) }
-        if folded.hasPrefix("speaker") {
-            let rest = folded.dropFirst("speaker".count)
-            let number = rest.first == " " ? rest.dropFirst() : rest
-            if !number.isEmpty, number.allSatisfy(\.isNumber) { return .label(name) }
+            .split(separator: " ").joined(separator: " ")
+        if isLabel(folded) { return .label(name) }
+        // A direction mark or isolate can draw the words in the other order: "‏2 Speaker" draws "Speaker 2".
+        if words.contains(where: { isDirection($0.value) }),
+            isLabel(folded.split(separator: " ").reversed().joined(separator: " "))
+        {
+            return .label(name)
         }
         return .name(name)
+    }
+
+    /// "me", "others", "in the room", or "speaker" with a number, with or without the space.
+    private static func isLabel(_ folded: String) -> Bool {
+        if ["me", "others", "in the room"].contains(folded) { return true }
+        guard folded.hasPrefix("speaker") else { return false }
+        let rest = folded.dropFirst("speaker".count)
+        let number = rest.first == " " ? rest.dropFirst() : rest
+        return !number.isEmpty && number.allSatisfy(\.isNumber)
+    }
+
+    /// U+0020 or another space separator (Zs).
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == " " || scalar.properties.generalCategory == .spaceSeparator
     }
 
     /// The name stored for typed `text`: the name of `typedName`, nil otherwise.
@@ -190,9 +218,12 @@ public enum MeetingSpeakerNames {
 
     private static func isIsolate(_ value: UInt32) -> Bool { (0x2066...0x2069).contains(value) }
 
-    /// The words of `scalars` with one space between them, none at either end.
+    /// `scalars` with each run of spaces cut to its first space, and none at either end.
     private static func spaced(_ scalars: [Unicode.Scalar]) -> [Unicode.Scalar] {
-        Array(String(String.UnicodeScalarView(scalars)).split(separator: " ").joined(separator: " ").unicodeScalars)
+        var result: [Unicode.Scalar] = []
+        for scalar in scalars where !(isSpace(scalar) && (result.last.map(isSpace) ?? true)) { result.append(scalar) }
+        if let last = result.last, isSpace(last) { result.removeLast() }
+        return result
     }
 
     /// A last character that changes nothing: a joiner or the vowel separator, or an emoji presentation selector after
