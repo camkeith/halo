@@ -112,14 +112,30 @@ import Testing
     }
 
     /// Found in the saved measurements: what an unrelated prompt left behind must not stop the next turn from leaving
-    /// something for the question after it (D4).
+    /// something for the question after it (D4). The question's last whole step stands in for the shared part, because
+    /// the next step of its reply replaces the last state (audit run-1: the old guard passed the earlier version).
     @Test func aStaleSharedPartDoesNotBlockTheNextOne() {
         let reuse = Reuse()
         Self.read(Self.text(1_200, from: 50_000), reuse)
         #expect(reuse.common?.tokens.count == 1_024)
-        Self.read(Self.text(700), reuse)
-        Self.read(Self.text(900), reuse)
-        #expect(Self.read(Self.text(600) + [1, 2, 3], reuse).reused == 512)
+        let question = Self.text(1_100) + Array(repeating: 1, count: 15)
+        Self.read(question, reuse)
+        #expect(reuse.common?.tokens.count == 1_024)
+        #expect(reuse.common?.tokens.first == 1_000)
+        Self.read(question + Array(repeating: 1, count: 700), reuse)
+        #expect(reuse.last?.tokens.count == 1_536)
+        #expect(Self.read(Self.text(1_100) + Array(repeating: 2, count: 15), reuse).reused == 1_024)
+    }
+
+    /// A last state the new prompt does not repeat goes when the prompt starts, so its memory is free while it runs.
+    @Test func aLastStateThePromptDoesNotRepeatGoesAtTheStart() {
+        let reuse = Reuse()
+        Self.read(Self.text(1_200), reuse)
+        #expect(reuse.last != nil)
+        let run = reuse.start(Self.text(1_200, from: 9_000), model: 1, removals: 0, step: 512)
+        #expect(run.entry == nil)
+        #expect(reuse.last == nil)
+        #expect(reuse.common?.tokens.count == 1_024)
     }
 
     /// An edited passage, changed tools or another chat change the tokens, and nothing is used from the first changed
