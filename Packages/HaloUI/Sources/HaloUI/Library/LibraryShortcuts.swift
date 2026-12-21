@@ -21,6 +21,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     public static let returnKey = "\r"
     public static let escape = "\u{1B}"
     public static let space = " "
+    public static let tab = "\t"
 
     public let key: String
     public let modifiers: Modifiers
@@ -39,7 +40,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
         if modifiers.contains(.command) { text += "⌘" }
         let names: [String: String] = [
             Self.deleteKey: "⌫", Self.upArrow: "↑", Self.downArrow: "↓", Self.leftArrow: "←", Self.rightArrow: "→",
-            Self.returnKey: "↩", Self.escape: "⎋", Self.space: "Space",
+            Self.returnKey: "↩", Self.escape: "⎋", Self.space: "Space", Self.tab: "⇥",
         ]
         return text + (names[key] ?? key.uppercased())
     }
@@ -194,7 +195,10 @@ public enum LibraryShortcuts {
             ] {
                 add(KeyChord(arrow, [.control, .option]), "Move Event \(name)", calendarEditing, .reserved)
             }
-            add(KeyChord(KeyChord.deleteKey, []), "Delete Event", calendarEditing, .reserved, .view)
+            add(
+                KeyChord(KeyChord.deleteKey, []),
+                registry.showsNoteActions ? "Delete Event, or " + LiveEditingKeys.backspace : "Delete Event",
+                calendarEditing, .reserved, .view)
         }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)
@@ -219,7 +223,11 @@ public enum LibraryShortcuts {
         add(attachAskFiles, "Attach Files", askOwner, ask)
         add(stopAskReply, "Stop Reply", askOwner, ask)
         add(copyAnswer, "Copy Answer", askOwner, ask)
-        add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, .reserved)
+        // ⌘↩ follows a link in a note (add-notes-editor D5); the table lists each chord once (add-notes-live-editing
+        // D15).
+        add(
+            KeyChord(KeyChord.returnKey, .command),
+            registry.showsNoteActions ? "Send Now, or follow a link in a note" : "Send Now", askOwner, .reserved)
         add(KeyChord(KeyChord.downArrow, .command), "Jump to Latest", askOwner, ask, .view)
 
         // The note editor's menu items (add-notes-editor D11, D14, D16, D18). Edit › Find's items send the text
@@ -248,6 +256,26 @@ public enum LibraryShortcuts {
         }
         for digit in 1...4 {
             add(KeyChord(String(digit), [.control, .option]), "Inspector tab \(digit)", editor, notes, .view)
+        }
+        // Insert and Format without Markdown (add-notes-live-editing D15). The lists, Quote and Table follow Apple
+        // Notes; ⌃⌥⌘ holds VoiceOver's modifiers, so the sheet says to use the menu while VoiceOver runs.
+        let live = LiveEditingKeys.owner
+        add(NoteShortcuts.bodyText, "Body Text", live, notes)
+        add(NoteShortcuts.heading1, "Heading 1", live, notes)
+        add(NoteShortcuts.heading2, "Heading 2", live, notes)
+        add(NoteShortcuts.heading3, "Heading 3", live, notes)
+        add(NoteShortcuts.bulletedList, "Bulleted List", live, notes)
+        add(NoteShortcuts.numberedList, "Numbered List", live, notes)
+        add(NoteShortcuts.checklist, "Checklist", live, notes)
+        add(NoteShortcuts.quote, "Quote", live, notes)
+        add(NoteShortcuts.codeBlock, "Code Block", live, notes)
+        add(NoteShortcuts.table, "Table", live, notes)
+        if registry.showsNoteActions {
+            add(KeyChord(KeyChord.tab, []), "Indent a list item or next table cell", live, .bound, .view)
+            add(KeyChord(KeyChord.tab, .shift), "Outdent a list item or previous table cell", live, .bound, .view)
+            if !registry.visibleSections.contains(.calendar) {
+                add(KeyChord(KeyChord.deleteKey, []), LiveEditingKeys.backspace.capitalizedFirst, live, .bound, .view)
+            }
         }
 
         // The standard items the main menu already has.
@@ -297,10 +325,22 @@ public enum LibraryShortcuts {
         add(KeyChord(KeyChord.downArrow, []), "Next Row", owner, .bound, .view)
         add(KeyChord(KeyChord.leftArrow, []), "Previous Day", owner, .bound, .view)
         add(KeyChord(KeyChord.rightArrow, []), "Next Day", owner, .bound, .view)
-        add(KeyChord(KeyChord.returnKey, []), "Open", owner, .bound, .view)
-        add(KeyChord(KeyChord.escape, []), "Close the Palette", owner, .bound, .view)
-        add(KeyChord(KeyChord.space, []), "Quick Look", owner, .reserved, .view)
+        let inNotes = registry.showsNoteActions
+        add(
+            KeyChord(KeyChord.returnKey, []), inNotes ? "Open, or a new list item or table row in a note" : "Open",
+            owner, .bound, .view)
+        add(
+            KeyChord(KeyChord.escape, []), inNotes ? "Close the Palette, or leave a table cell" : "Close the Palette",
+            owner, .bound, .view)
+        add(
+            KeyChord(KeyChord.space, []), inNotes ? "Quick Look, or check a selected checkbox in a note" : "Quick Look",
+            owner, .reserved, .view)
         return rows
+    }
+
+    /// Whether a chord holds both Control and Option, VoiceOver's modifiers (add-notes-live-editing D15).
+    public static func isVoiceOverChord(_ chord: KeyChord) -> Bool {
+        chord.modifiers.contains(.control) && chord.modifiers.contains(.option)
     }
 
     /// The menu chords Halo binds or reserves, with their meanings, for the dictation recorder's refusal (D14).
@@ -312,6 +352,17 @@ public enum LibraryShortcuts {
         }
         return chords
     }
+}
+
+/// The editor keys add-notes-live-editing adds to the table (D15).
+enum LiveEditingKeys {
+    static let owner = "add-notes-live-editing"
+    static let backspace = "end a list item or heading at its start in a note"
+}
+
+extension String {
+    /// The string with its first character upper case.
+    fileprivate var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
 /// The note editor's chords (add-notes-editor D11, D14, D16, D18), for the menu and the shortcut table.

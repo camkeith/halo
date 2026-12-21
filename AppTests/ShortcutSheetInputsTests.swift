@@ -137,4 +137,19 @@ import Testing
         #expect(Self.row(sheet, "lock") == nil)
         #expect(sheet.menuSubtitle == "Tap Right Command\nto start and stop")
     }
+
+    /// While VoiceOver runs it takes every chord with both Control and Option, so those window rows say to use the
+    /// menu (add-notes-live-editing D15); otherwise no row carries the line.
+    @Test func voiceOverChordsSayToUseTheMenu() {
+        let settings = Self.settings()
+        let quiet = Self.sheet(settings)
+        #expect(!quiet.window.contains { $0.condition == ShortcutSheet.voiceOverChord })
+        let running = Self.sheet(settings, voiceOverRunning: true)
+        let marked = running.window.filter { $0.condition == ShortcutSheet.voiceOverChord }.map(\.label)
+        #expect(Set(marked) == ["Body Text", "Heading 1", "Heading 2", "Heading 3"])
+        let others = running.window.filter { $0.condition != ShortcutSheet.voiceOverChord }
+        #expect(others.contains { $0.label == "Bulleted List" })
+        #expect(
+            ShortcutSheet.voiceOverChord == "VoiceOver uses this chord. Use the menu instead.")
+    }
 }

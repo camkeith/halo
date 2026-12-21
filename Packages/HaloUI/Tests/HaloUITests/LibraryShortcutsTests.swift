@@ -172,7 +172,7 @@ import Testing
             (KeyChord("a", [.shift, .command]), "Attach Files"),
             (KeyChord(".", .command), "Stop Reply"),
             (KeyChord("c", [.shift, .command]), "Copy Answer"),
-            (KeyChord(KeyChord.returnKey, .command), "Send Now"),
+            (KeyChord(KeyChord.returnKey, .command), "Send Now, or follow a link in a note"),
             (KeyChord(KeyChord.downArrow, .command), "Jump to Latest"),
         ]
         for (chord, label) in expected {
@@ -229,9 +229,85 @@ import Testing
         let view = shipping.filter { $0.scope == .view }.map(\.chord.display)
         #expect(
             view == [
-                "T", "D", "W", "M", "Y", "⌫", "⌘↓", "⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⇧⌘↩", "↑", "↓", "←", "→", "↩", "⎋",
+                "T", "D", "W", "M", "Y", "⌫", "⌘↓", "⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⇥", "⇧⇥", "⇧⌘↩", "↑", "↓", "←", "→",
+                "↩", "⎋",
                 "Space",
             ])
         #expect(LibraryShortcuts.inAppChords(registry: .shipping)[KeyChord("t", [])] == nil)
+    }
+
+    // MARK: add-notes-live-editing D15
+
+    private static let liveChords: [(KeyChord, String, String)] = [
+        (NoteShortcuts.bodyText, "Body Text", "⌃⌥⌘0"), (NoteShortcuts.heading1, "Heading 1", "⌃⌥⌘1"),
+        (NoteShortcuts.heading2, "Heading 2", "⌃⌥⌘2"), (NoteShortcuts.heading3, "Heading 3", "⌃⌥⌘3"),
+        (NoteShortcuts.bulletedList, "Bulleted List", "⇧⌘7"), (NoteShortcuts.numberedList, "Numbered List", "⇧⌘9"),
+        (NoteShortcuts.checklist, "Checklist", "⇧⌘L"), (NoteShortcuts.quote, "Quote", "⌘'"),
+        (NoteShortcuts.codeBlock, "Code Block", "⌥⌘C"), (NoteShortcuts.table, "Table", "⌥⌘T"),
+    ]
+
+    /// The block chords are bound menu rows of add-notes-live-editing while Notes ship, and reserved without them.
+    @Test func liveEditingChordsAreBoundWithNotes() {
+        for (chord, meaning, display) in Self.liveChords {
+            #expect(chord.display == display)
+            for table in [shipping, fixture] {
+                let row = table.first { $0.chord == chord }
+                #expect(row?.meaning == meaning, "\(display)")
+                #expect(row?.owner == "add-notes-live-editing", "\(display)")
+                #expect(row?.status == .bound, "\(display)")
+                #expect(row?.scope == .menu, "\(display)")
+            }
+            #expect(dictationsOnly.first { $0.chord == chord }?.status == .reserved, "\(display)")
+        }
+    }
+
+    /// Keys inside the editor extend the meanings of existing rows; Tab and Shift-Tab are new rows, and ⌫ extends
+    /// Calendar's row when Calendar ships and is its own row otherwise.
+    @Test func editorKeysExtendTheirRows() {
+        func meaning(_ chord: KeyChord, in table: [ShortcutEntry]) -> String? {
+            table.first { $0.chord == chord }?.meaning
+        }
+        let returnKey = KeyChord(KeyChord.returnKey, [])
+        let space = KeyChord(KeyChord.space, [])
+        let escape = KeyChord(KeyChord.escape, [])
+        let tab = KeyChord(KeyChord.tab, [])
+        let shiftTab = KeyChord(KeyChord.tab, .shift)
+        let delete = KeyChord(KeyChord.deleteKey, [])
+        let send = KeyChord(KeyChord.returnKey, .command)
+        for table in [shipping, fixture] {
+            #expect(meaning(returnKey, in: table) == "Open, or a new list item or table row in a note")
+            #expect(meaning(space, in: table) == "Quick Look, or check a selected checkbox in a note")
+            #expect(meaning(escape, in: table) == "Close the Palette, or leave a table cell")
+            #expect(meaning(tab, in: table) == "Indent a list item or next table cell")
+            #expect(meaning(shiftTab, in: table) == "Outdent a list item or previous table cell")
+            #expect(meaning(send, in: table) == "Send Now, or follow a link in a note")
+            for chord in [tab, shiftTab] {
+                let row = table.first { $0.chord == chord }
+                #expect(row?.owner == "add-notes-live-editing" && row?.status == .bound && row?.scope == .view)
+            }
+        }
+        // Shipping has Calendar: ⌫ is its reserved row with the note meaning added.
+        let calendarDelete = shipping.first { $0.chord == delete }
+        #expect(calendarDelete?.meaning == "Delete Event, or end a list item or heading at its start in a note")
+        #expect(calendarDelete?.owner == "add-calendar-editing" && calendarDelete?.status == .reserved)
+        // The fixture has no Calendar: ⌫ is the editor's own bound row.
+        let noteDelete = fixture.first { $0.chord == delete }
+        #expect(noteDelete?.meaning == "End a list item or heading at its start in a note")
+        #expect(noteDelete?.owner == "add-notes-live-editing" && noteDelete?.status == .bound)
+        #expect(noteDelete?.scope == .view)
+        // Without Notes nothing changes.
+        #expect(meaning(returnKey, in: dictationsOnly) == "Open")
+        #expect(meaning(space, in: dictationsOnly) == "Quick Look")
+        #expect(meaning(escape, in: dictationsOnly) == "Close the Palette")
+        #expect(meaning(send, in: dictationsOnly) == "Send Now")
+        #expect(!dictationsOnly.contains { [tab, shiftTab, delete].contains($0.chord) })
+        #expect(tab.display == "⇥" && shiftTab.display == "⇧⇥")
+    }
+
+    @Test func voiceOverChordsHoldControlAndOption() {
+        #expect(LibraryShortcuts.isVoiceOverChord(NoteShortcuts.heading1))
+        #expect(LibraryShortcuts.isVoiceOverChord(KeyChord("1", [.control, .option])))
+        #expect(!LibraryShortcuts.isVoiceOverChord(KeyChord("1", [.control, .command])))
+        #expect(!LibraryShortcuts.isVoiceOverChord(KeyChord("1", [.option, .command])))
     }
 }

@@ -40,7 +40,7 @@ enum ShortcutSheetInputs {
             copy: lookup.menuKey(.copyLastTranscript).map(chord),
             others: others,
             windowRows: LibraryShortcuts.table(registry: registry),
-            reservedByVoiceOver: availableKey == nil)
+            reservedByVoiceOver: availableKey == nil, voiceOverRunning: voiceOverRunning)
     }
 
     /// A menu key equivalent as a `KeyChord`: the key string as is, the modifier flags mapped one to one.

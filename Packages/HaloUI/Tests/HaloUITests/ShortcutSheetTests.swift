@@ -113,4 +113,32 @@ import Testing
         #expect(sheet(key: .rightCommand, behavior: .tap).menuSubtitle == "Tap Right Command\nto start and stop")
         #expect(sheet(key: .controlOption).menuSubtitle == "Hold Control and Option\ndouble-tap to lock")
     }
+
+    /// While VoiceOver runs, a window row whose chord holds both Control and Option says to use the menu
+    /// (add-notes-live-editing D15); the other rows and a sheet without VoiceOver carry no such line.
+    @Test func voiceOverMarksControlOptionRows() {
+        func make(_ voiceOver: Bool, rows: [ShortcutEntry]) -> ShortcutSheet {
+            ShortcutSheet.make(
+                key: .fn, behavior: .hold, keySpace: true, toggle: nil, pause: pause, paste: paste, copy: copy,
+                windowRows: rows, voiceOverRunning: voiceOver)
+        }
+        let line = "VoiceOver uses this chord. Use the menu instead."
+        #expect(ShortcutSheet.voiceOverChord == line)
+        let running = make(true, rows: table)
+        let marked = running.window.filter { $0.condition == line }.map(\.label)
+        #expect(marked == ["Body Text", "Heading 1", "Heading 2", "Heading 3"])
+        #expect(running.window.first { $0.label == "Bulleted List" }?.condition == nil)
+        #expect(!make(false, rows: table).window.contains { $0.condition != nil })
+        // A ⌃⌥ chord without Command is marked too, and an alternate keeps its row's line.
+        let extra = [
+            ShortcutEntry(
+                chord: KeyChord("1", [.control, .option]), meaning: "Tab 1", owner: "x", status: .bound, scope: .menu),
+            ShortcutEntry(
+                chord: KeyChord("2", [.control, .option]), meaning: "Tab 1", owner: "x", status: .bound, scope: .menu),
+        ]
+        let alternates = make(true, rows: extra).window
+        #expect(alternates.count == 1)
+        #expect(alternates.first?.condition == line)
+        #expect(alternates.first?.caps.count == 2)
+    }
 }

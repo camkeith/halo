@@ -53,11 +53,14 @@ public struct ShortcutSheet: Sendable, Equatable {
     public static let dictationTitle = "Dictation"
     public static let windowTitle = "In Halo's windows"
     public static let changeTitle = "Change Shortcuts…"
+    /// A window row's caption while VoiceOver runs and takes its chord (add-notes-live-editing D15).
+    public static let voiceOverChord = "VoiceOver uses this chord. Use the menu instead."
 
     /// The sheet for the instructed `key`. `keySpace` is Fn + Space (it applies only while the key is Fn);
     /// `toggle`, `pause`, `paste` and `copy` are the recorded chords (nil when not recorded); `others` are the
     /// remaining actions with a recorded chord; `windowRows` is the shortcut table, of which the bound menu rows
-    /// become the window rows.
+    /// become the window rows. While VoiceOver runs, a window row whose chord holds both Control and Option says to
+    /// use the menu (add-notes-live-editing D15).
     public static func make(
         key: DictationSettingsViewState.Key,
         behavior: DictationSettingsViewState.KeyBehavior,
@@ -68,7 +71,8 @@ public struct ShortcutSheet: Sendable, Equatable {
         copy: KeyChord?,
         others: [Recorded] = [],
         windowRows: [ShortcutEntry],
-        reservedByVoiceOver: Bool = false
+        reservedByVoiceOver: Bool = false,
+        voiceOverRunning: Bool = false
     ) -> ShortcutSheet {
         func caps(_ chord: KeyChord?) -> [[KeyCap]] { chord.map { [KeyCap.caps(for: $0)] } ?? [] }
 
@@ -102,9 +106,14 @@ public struct ShortcutSheet: Sendable, Equatable {
             let id = "window.\(entry.meaning)"
             if let index = window.firstIndex(where: { $0.id == id }) {
                 let row = window[index]
-                window[index] = Row(id: id, label: row.label, caps: row.caps + caps(entry.chord))
+                window[index] = Row(
+                    id: id, label: row.label, condition: row.condition, caps: row.caps + caps(entry.chord))
             } else {
-                window.append(Row(id: id, label: entry.meaning, caps: caps(entry.chord)))
+                let taken = voiceOverRunning && LibraryShortcuts.isVoiceOverChord(entry.chord)
+                window.append(
+                    Row(
+                        id: id, label: entry.meaning, condition: taken ? Self.voiceOverChord : nil,
+                        caps: caps(entry.chord)))
             }
         }
 

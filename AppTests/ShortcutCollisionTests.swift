@@ -171,6 +171,41 @@ import Testing
             }.count == 1)
     }
 
+    /// Insert and Format's block chords (add-notes-live-editing D15) bind only with Notes, each once, in the menu
+    /// the table names, and none is a global hotkey.
+    @Test func liveEditingChordsBindOnlyWithNotes() {
+        let withoutNotes = Set(menuItems(registry: Self.withoutNotes).compactMap(ShortcutCollisions.chord))
+        let items = menuItems(registry: LibraryFixtures.registry)
+        let chords: [(KeyChord, String, String)] = [
+            (NoteShortcuts.bodyText, "Body Text", "Format"), (NoteShortcuts.heading1, "Heading 1", "Format"),
+            (NoteShortcuts.heading2, "Heading 2", "Format"), (NoteShortcuts.heading3, "Heading 3", "Format"),
+            (NoteShortcuts.bulletedList, "Bulleted List", "Format"),
+            (NoteShortcuts.numberedList, "Numbered List", "Format"), (NoteShortcuts.checklist, "Checklist", "Format"),
+            (NoteShortcuts.quote, "Quote", "Format"), (NoteShortcuts.codeBlock, "Code Block\u{2026}", "Format"),
+            (NoteShortcuts.table, "Table\u{2026}", "Insert"),
+        ]
+        let table = LibraryShortcuts.table(registry: LibraryFixtures.registry)
+        for (chord, title, menu) in chords {
+            let bound = items.filter { ShortcutCollisions.chord($0) == chord }
+            #expect(bound.map(\.title) == [title], "\(chord)")
+            #expect(bound.first?.menu?.title == menu, "\(chord)")
+            #expect(!withoutNotes.contains(chord), "\(chord) is bound without Notes")
+            let rows = table.filter { $0.chord == chord }
+            #expect(rows.count == 1 && rows.first?.owner == "add-notes-live-editing", "\(chord)")
+            #expect(rows.first?.status == .bound && rows.first?.scope == .menu, "\(chord)")
+        }
+        let keys = table.filter { $0.owner == "add-notes-live-editing" && $0.scope == .view }
+        #expect(keys.map(\.chord.display) == ["⇥", "⇧⇥", "⌫"])
+        #expect(
+            table.first { $0.chord == KeyChord(KeyChord.returnKey, .command) }?.meaning
+                == "Send Now, or follow a link in a note")
+        let shipping = LibraryShortcuts.table(registry: .shipping)
+        #expect(
+            shipping.filter { $0.chord == KeyChord(KeyChord.deleteKey, []) }.map(\.meaning) == [
+                "Delete Event, or end a list item or heading at its start in a note"
+            ])
+    }
+
     /// With a note's text view first responder, ⌘← and ⌘→ move the caret (no menu item claims them) and ⌘+ and ⌘−
     /// reach the text view's size actions (D5).
     @Test func textViewKeepsItsLineAndSizeKeys() {
