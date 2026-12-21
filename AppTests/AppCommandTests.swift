@@ -619,6 +619,9 @@ import Testing
         await rig.give("make this friendlier")
         await rig.accept()
         #expect(rig.originals.current == 1)
+        // The toast's timer sleeps on the test clock from a task: advancing before that sleep is registered leaves
+        // it sleeping an hour past the new time, so the toast never expires (CI 50720262024).
+        #expect(await eventually { rig.clock.sleepers > 0 })
         rig.clock.advance(by: .seconds(3_600))
         #expect(await eventually { rig.toast == nil })
         #expect(await eventually { rig.originals.current == 0 })
@@ -798,8 +801,12 @@ extension AppCommandTests {
         let id = UUID()
         rig.controller.began(id)
         rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
-        await rig.controller.settle()
+        // Not `settle()`: it waits for the Undo too, which waits for the queue this test holds until below, so it
+        // never returned (CI 50720262024). The second command's job is enough.
+        #expect(await eventually { rig.controller.runner.job?.source == "Hi Jon" })
         await rig.controller.runner.settle()
+        #expect(rig.controller.isPresented)
+        #expect(rig.queue.queued == 1, "the Undo waits its turn")
         #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") })
         #expect(rig.originals.current == 0)
         rig.queue.leave()
