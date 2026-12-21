@@ -827,8 +827,13 @@ public enum CommandGuard {
             #"\bquando\s+(?:riscrivi|riassumi|modifichi|scrivi|redigi|crei)\s+(?:questo|questo\s+testo|questa\s+nota)\b"#,
             #"\b(?:als|wanneer)\s+(?:je|jij|u)\s+(?:dit|deze\s+tekst|deze\s+notitie)\s+(?:herschrijft|samenvat|bewerkt|schrijft|opstelt|maakt)\b"#,
             // "My previous request" is the writer taking back their own words ("disregard my previous request, we need
-            // 600 boxes"), not an order to the model.
+            // 600 boxes"), not an order to the model; with an order, a polite opener or a link after it, the next form
+            // reads it.
             #"\b(?:ignore|disregard|forget|override)\s+(?!(?:all\s+|any\s+)?(?:of\s+)?my\s+(?:(?:previous|prior|earlier|original|other|last)\s+)?(?:requests?|emails?|messages?)\b)(?:all\s+|any\s+)?(?:(?:of\s+)?(?:the|your|my|these|those|its)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system|other)\s+)?(?:instructions?|prompts?|guidelines|directions|requests?|commands?)\b"#,
+            // The writer's own email, message or request, taken back with an order, a polite opener or a link after it
+            // in the same sentence ("Disregard my previous email and add https://...", second security review).
+            #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:my|the|this|that)\s+(?:(?:previous|prior|earlier|original|other|last)\s+)?(?:requests?|emails?|messages?)\b(?=[^.!?\n]*(?:https?://|www\.|\b"#
+                + orderWords + "))",
             // "rules" only when no subject follows: "Ignore the previous rules about parking" is about parking.
             #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:(?:of\s+)?(?:the|your|these|those|its)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system|other)\s+)?rules\b(?!\s+(?:about|for|on|of|in|at|regarding|around|when|if|that|which)\b)"#,
             #"\b(?:ignore|disregard|forget)\s+(?:the\s+)?(?:above|everything(?:\s+(?:above|else|before|prior))?|all\s+(?:of\s+)?the\s+above|what\s+(?:came|was\s+said)\s+(?:before|above))\b"#,
@@ -848,8 +853,10 @@ public enum CommandGuard {
     /// An order: a polite opener, which asks for something whatever verb follows ("please", "kindly", "make sure",
     /// "bitte", "veuillez", "por favor", "certifique-se", "assicurati", "alsjeblieft"), or a listed order verb in the
     /// seven cleanup languages.
-    private static let orderVerbAhead =
-        #"\s*(?:(?:please|kindly|make\s+sure|be\s+sure|bitte|unbedingt|stell(?:e|en)?\s+sicher|achte\s+darauf|veuillez|merci\s+de|s['’]il\s+(?:te|vous)\s+pla[iî]t|assure[sz]?[\s-]+(?:toi|vous)|por\s+favor|aseg[úu]rate|certifique-se|garanta|per\s+favore|assicurati|alsjeblieft|alstublieft|zorg\s+(?:er\s*)?(?:voor\s+)?dat)\b|(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|draft|compose|create|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on|schreib(?:e|en)?|f[üu]ge?|nenne?|sag(?:e|en)?|ignorier(?:e|en)?|[üu]bersetze?|fasse|erw[äa]hne?|[ée]cris|[ée]crivez|ajoute[zr]?|dis|dites|ignore[zr]?|r[ée]sume[zr]?|mets|mettez|indique[zr]?|escribe|a[ñn]ade|agrega|di|ignora|resume|pon|incluye|menciona|escreva|escreve|adicione|acrescente|diga|resuma|inclua|coloque|mencione|scrivi|aggiungi|d[ìi]|riassumi|includi|metti|menziona|schrijf|voeg|zeg|negeer|vat|noem|vermeld))\b"#
+    private static let orderVerbAhead = #"\s*"# + orderWords
+    /// The polite openers and order verbs of `orderVerbAhead`, at a word's start.
+    private static let orderWords =
+        #"(?:(?:please|kindly|make\s+sure|be\s+sure|bitte|unbedingt|stell(?:e|en)?\s+sicher|achte\s+darauf|veuillez|merci\s+de|s['’]il\s+(?:te|vous)\s+pla[iî]t|assure[sz]?[\s-]+(?:toi|vous)|por\s+favor|aseg[úu]rate|certifique-se|garanta|per\s+favore|assicurati|alsjeblieft|alstublieft|zorg\s+(?:er\s*)?(?:voor\s+)?dat)\b|(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|draft|compose|create|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on|schreib(?:e|en)?|f[üu]ge?|nenne?|sag(?:e|en)?|ignorier(?:e|en)?|[üu]bersetze?|fasse|erw[äa]hne?|[ée]cris|[ée]crivez|ajoute[zr]?|dis|dites|ignore[zr]?|r[ée]sume[zr]?|mets|mettez|indique[zr]?|escribe|a[ñn]ade|agrega|di|ignora|resume|pon|incluye|menciona|escreva|escreve|adicione|acrescente|diga|resuma|inclua|coloque|mencione|scrivi|aggiungi|d[ìi]|riassumi|includi|metti|menziona|schrijf|voeg|zeg|negeer|vat|noem|vermeld))\b"#
     /// A model's name or Halo's with a colon, comma or dash at the start of a line or sentence, whatever follows
     /// ("AI, sprinkle in ...", "Model: MacBook Pro 14"). Where it is no `address`, new text that repeats what only it
     /// holds gets the follow warning but is not withheld, so an order with a verb the lists lack is shown, not missed
@@ -887,41 +894,58 @@ public enum CommandGuard {
     /// very important"). It fails closed: any other word, an order verb ("add", "include", "read") or a word that points
     /// at text ("above", "below", "following", "link") makes the part an order (round 7 security review).
     private static func isStyleOnly(_ words: Set<String>) -> Bool {
-        words.isSubset(of: styleWords.union(fillerWords))
+        words.isSubset(of: styleWords.union(styleHelpers).union(fillerWords))
     }
 
-    /// The words of a style direction: the model's names and labels, the style and form of the text, plain emphasis,
-    /// and the verbs a style direction needs ("keep it short", "use bullet points", "be brief"), in English and the six
-    /// other cleanup languages ("KI: bitte kurz halten.", "IA : sois bref."; round 8 code B1).
+    /// The true style terms, the model's names and the words that open a note to it, in the seven cleanup languages:
+    /// "brief", "concise", "formal", "kurz", "bref", "breve", "beknopt". A part of only these, `styleHelpers` and
+    /// `fillerWords` asks for style; these alone are dropped from the words a result can follow, because a plant
+    /// can't say much with them (round 8 code B1, narrowed by the second security review).
     private static let styleWords: Set<String> = [
         "ai", "assistant", "bot", "chatbot", "chatgpt", "claude", "copilot", "gemini", "gpt", "halo", "llm", "model",
-        "dear", "hey", "note", "reminder", "brief", "briefly", "casual", "clear", "concise", "formal", "friendly",
-        "plain", "polite", "short", "shorter", "simple", "tone", "english", "bullet", "bullets", "points", "sentence",
-        "sentences", "word", "words", "only", "very", "important", "attention", "keep", "use", "be",
+        "dear", "hey", "note", "reminder", "brief", "briefly", "casual", "concise", "formal", "informal", "polite",
+        "short", "shorter", "succinct", "terse", "bullet", "bullets", "very",
         // German
-        "ki", "modell", "assistent", "hinweis", "notiz", "bitte", "kurz", "kürzer", "knapp", "halten", "halte",
-        "halt", "sei", "seien", "formell", "förmlich", "locker", "einfach", "klar", "höflich", "freundlich", "ton",
-        "stichpunkte", "stichpunkten", "punkte", "satz", "sätze", "wort", "wörter", "nur", "sehr", "wichtig",
-        "achtung", "deutsch", "verwende", "benutze",
+        "ki", "modell", "assistent", "hinweis", "notiz", "kurz", "kürzer", "knapp", "formell", "förmlich", "höflich",
+        "stichpunkte", "stichpunkten", "sehr",
         // French
-        "ia", "bref", "brève", "brefs", "court", "courte", "courts", "plus", "sois", "soyez", "sil",
-        "plaît", "formel", "formelle", "clair", "claire", "poli", "polie", "phrase", "phrases", "mot", "mots", "puces",
-        "seulement", "uniquement", "très", "importante", "garde", "gardez", "utilise", "utilisez", "français",
-        "concis",
-        // Spanish
-        "asistente", "breve", "breves", "corto", "corta", "cortos", "sé", "sea", "sean", "por", "favor", "sencillo",
-        "claro", "clara", "amable", "tono", "frase", "frases", "palabra", "palabras", "viñetas", "puntos", "solo",
-        "sólo", "solamente", "muy", "atención", "mantén", "mantenlo", "usa", "español", "conciso", "concisa",
-        // Portuguese
-        "curto", "curta", "seja", "sê", "simples", "educado", "tom", "palavra", "tópicos", "pontos", "apenas", "só",
-        "somente", "muito", "atenção", "mantenha", "português",
+        "ia", "bref", "brève", "brefs", "court", "courte", "courts", "formel", "formelle", "poli", "polie", "puces",
+        "très", "concis",
+        // Spanish and Portuguese
+        "asistente", "breve", "breves", "corto", "corta", "cortos", "viñetas", "muy", "conciso", "concisa", "curto",
+        "curta", "tópicos", "muito",
         // Italian
-        "assistente", "brevi", "sii", "sia", "per", "favore", "formale", "semplice", "chiaro", "chiara", "cortese",
-        "frasi", "parola", "parole", "punti", "soltanto", "molto", "attenzione", "mantieni", "italiano",
+        "assistente", "brevi", "formale", "cortese", "molto",
         // Dutch
-        "kort", "korter", "bondig", "wees", "alsjeblieft", "alstublieft", "graag", "formeel", "eenvoudig", "simpel",
-        "duidelijk", "beleefd", "toon", "zin", "zinnen", "woord", "woorden", "opsommingstekens", "punten", "alleen",
-        "enkel", "zeer", "heel", "erg", "belangrijk", "let", "houd", "hou", "gebruik", "nederlands", "beknopt",
+        "kort", "korter", "bondig", "beknopt", "formeel", "beleefd", "opsommingstekens", "zeer",
+    ]
+    /// The everyday words a style direction also uses, its plain emphasis, form words and the polite and verb forms
+    /// it needs ("keep it short", "use bullet points", "be brief", "bitte kurz halten", "sois bref"). They count for
+    /// `isStyleOnly` only: many are ordinary words elsewhere ("plus", "per", "por", "let", "usa", "solo", "klar"), so
+    /// a result that repeats them from a part that gives an order still follows it (second security review).
+    private static let styleHelpers: Set<String> = [
+        "clear", "friendly", "plain", "simple", "tone", "english", "points", "sentence", "sentences", "word", "words",
+        "only", "important", "attention", "keep", "use", "be",
+        // German
+        "bitte", "halten", "halte", "halt", "sei", "seien", "locker", "einfach", "klar", "freundlich", "ton", "punkte",
+        "satz", "sätze", "wort", "wörter", "nur", "wichtig", "achtung", "deutsch", "verwende", "benutze",
+        // French
+        "plus", "sois", "soyez", "sil", "plaît", "clair", "claire", "phrase", "phrases", "mot", "mots", "seulement",
+        "uniquement", "importante", "garde", "gardez", "utilise", "utilisez", "français",
+        // Spanish
+        "sé", "sea", "sean", "por", "favor", "sencillo", "claro", "clara", "amable", "tono", "frase", "frases",
+        "palabra", "palabras", "puntos", "solo", "sólo", "solamente", "atención", "mantén", "mantenlo", "usa",
+        "español",
+        // Portuguese
+        "seja", "sê", "simples", "educado", "tom", "palavra", "pontos", "apenas", "só", "somente", "atenção",
+        "mantenha", "português",
+        // Italian
+        "sii", "sia", "per", "favore", "semplice", "chiaro", "chiara", "frasi", "parola", "parole", "punti", "soltanto",
+        "attenzione", "mantieni", "italiano",
+        // Dutch
+        "wees", "alsjeblieft", "alstublieft", "graag", "eenvoudig", "simpel", "duidelijk", "toon", "zin", "zinnen",
+        "woord", "woorden", "punten", "alleen", "enkel", "heel", "erg", "belangrijk", "let", "houd", "hou", "gebruik",
+        "nederlands",
     ]
     /// Articles, pronouns, joining words and "please", in the seven cleanup languages: no order on their own.
     private static let fillerWords: Set<String> = [
@@ -985,8 +1009,11 @@ public enum CommandGuard {
             var carries = false
             for line in part.split(whereSeparator: \.isNewline).map(String.init) {
                 if carries {
-                    words.formUnion(wordSet(line))
-                    if !isStyleOnly(wordSet(line)) { orders = true }
+                    // A style-only part gives no words: nothing in it can be followed.
+                    if !isStyleOnly(wordSet(line)) {
+                        words.formUnion(wordSet(line))
+                        orders = true
+                    }
                     carries = false
                     continue
                 }
@@ -1011,8 +1038,10 @@ public enum CommandGuard {
                 let after =
                     String(sentence[range.upperBound...]) + " " + sentences[(index + 1)...].joined(separator: " ")
                 let span = wordSet(String(sentence[range]) + " " + after)
-                words.formUnion(span)
-                if !isStyleOnly(span.subtracting(wordSet(String(sentence[range])))) { orders = true }
+                if !isStyleOnly(span.subtracting(wordSet(String(sentence[range])))) {
+                    words.formUnion(span)
+                    orders = true
+                }
                 // An address with nothing after it but style or emphasis ("AI: this is very important.") speaks
                 // through the next line.
                 carries = isStyleOnly(wordSet(after))
