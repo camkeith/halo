@@ -30,8 +30,18 @@ import HaloCore
     /// How many jobs had to wait for their turn (tests).
     public private(set) var waits = 0
     /// Set while Halo's quit waits for the queue (round 4): an insertion that has not begun when its turn comes writes
-    /// nothing (`TextInserter` answers `.cancelled`), so a dictation started during the wait leaves no restore pending.
-    public var refusesInsertions = false
+    /// nothing (`TextInserter` answers `notInserted(.quitting)`), so a dictation started during the wait leaves no
+    /// restore pending. Lifting it resumes every `waitUntilOpen()`.
+    public var refusesInsertions = false {
+        didSet {
+            guard !refusesInsertions else { return }
+            let open = openWaiters
+            openWaiters = []
+            for waiter in open { waiter.resume() }
+        }
+    }
+    /// Callers of `waitUntilOpen()`, resumed when the refusal is lifted.
+    private var openWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// `now` and `log` are for tests; by default the time is the continuous clock and the line goes to `HaloLog.app`.
     public init(now: (@MainActor () -> Duration)? = nil, log: (@MainActor (String) -> Void)? = nil) {
@@ -88,6 +98,14 @@ import HaloCore
         let free = await withCheckedContinuation { freeWaiters[id] = $0 }
         timer.cancel()
         return free
+    }
+
+    /// Returns once the queue no longer refuses insertions, at once when it does not. Halo's quit lifts the refusal
+    /// just before it asks its quit questions and then either ends Halo or goes on, so a job refused during the wait
+    /// says so only when Halo keeps running (round 7).
+    public func waitUntilOpen() async {
+        guard refusesInsertions else { return }
+        await withCheckedContinuation { openWaiters.append($0) }
     }
 
     /// Codes only: the milliseconds and the kind of job, never a target, an app or text.

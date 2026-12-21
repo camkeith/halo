@@ -1065,6 +1065,7 @@ import Testing
             (.failed(.notInserted(.focusChanged, appName: "Notes")), Context(), .d6, "outcome", "Not inserted."),
             (.failed(.notInserted(.pausedTooLong, appName: nil)), Context(), .d7, "outcome", "Not inserted."),
             (.failed(.notInserted(.interrupted, appName: nil)), Context(), .d8, "outcome", "Not inserted."),
+            (.failed(.notInserted(.quitting, appName: "Notes")), Context(), .quitting, "outcome", "Not inserted."),
             (
                 .failed(.notInserted(.secureField, appName: nil)), Context(), .d9, "outcome",
                 "Not typed into a password field, and not kept."

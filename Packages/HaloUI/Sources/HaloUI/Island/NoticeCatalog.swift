@@ -248,6 +248,14 @@ public enum NoticeCatalog {
             "Couldn't write to the clipboard.", pasteIntoCurrentApp, home: .menuLine)
     }
 
+    /// `notInserted(.quitting)`: the dictation's turn came while Halo was quitting, and the quit did not go on. Shown
+    /// only once Halo keeps running (add-voice-commands round 7).
+    public static func quitting() -> HaloNotice {
+        make(
+            .quitting, key: "outcome", .p1, .info, nil, "Not inserted.", "Halo was quitting.", pasteIntoCurrentApp,
+            home: .menuLine)
+    }
+
     /// D4: `copiedInstead(.typingOff)`.
     public static func d4() -> HaloNotice {
         if HaloEdition.isAppStore {

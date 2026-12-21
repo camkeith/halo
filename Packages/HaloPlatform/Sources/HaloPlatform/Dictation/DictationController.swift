@@ -1398,10 +1398,10 @@ public struct InputEnvironment: Sendable, Equatable {
                         }
                     }
                     let reread = asked || waited
-                    // Refused during Halo's quit (the insert below ends `.cancelled`): the target is still read again,
-                    // so a password field refuses the words and history never gets them, but they are not cleaned
-                    // again or moved to another field, Halo's own composer included (rounds 5 to 7). The refusal is
-                    // read where it is used: the quit's cap can lift it during the target read below (round 7).
+                    // Refused during Halo's quit (the insert below ends `notInserted(.quitting)`): the target is still
+                    // read again, so a password field refuses the words and history never gets them, but they are not
+                    // cleaned again or moved to another field, Halo's own composer included (rounds 5 to 7). The
+                    // refusal is read where it is used: the quit's cap can lift it during the target read below.
                     if reread, let field = inProcessTarget?() {
                         // The focus moved into Halo's own field during the request (add-ask D13).
                         if now != nil, !session.cancelled, !inserter.queue.refusesInsertions {
@@ -1530,6 +1530,10 @@ public struct InputEnvironment: Sendable, Equatable {
             }
         }
         if queued { inserter.queue.leave() }
+        // Refused during Halo's quit: the words wait for Paste Last, and the dictation settles once the refusal is
+        // lifted, just before the quit questions. A quit that goes on ends Halo first, so its notice shows only when
+        // Halo keeps running (round 7).
+        if case .failed(.notInserted(.quitting, _)) = outcome { await inserter.queue.waitUntilOpen() }
         if insertion == nil { session.snapshot?.cancel() }
         // A late Esc must not relabel an insertion that already landed. A cancel that never wrote,
         // including one that arrived inside the AX or paste call, still flags the kept transcript.

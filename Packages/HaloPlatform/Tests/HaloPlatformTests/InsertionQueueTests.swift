@@ -90,4 +90,30 @@ import Testing
         #expect(queue.isBusy)
         queue.leave()
     }
+
+    /// `waitUntilOpen()` returns at once while nothing refuses, and when the refusal is lifted otherwise, each waiter
+    /// once (round 7).
+    @Test func theOpenWaitEndsWhenTheRefusalIsLifted() async {
+        let queue = InsertionQueue()
+        await queue.waitUntilOpen()
+        queue.refusesInsertions = true
+        var opened = 0
+        let first = Task { @MainActor in
+            await queue.waitUntilOpen()
+            opened += 1
+        }
+        let second = Task { @MainActor in
+            await queue.waitUntilOpen()
+            opened += 1
+        }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(opened == 0)
+        queue.refusesInsertions = true
+        for _ in 0..<20 { await Task.yield() }
+        #expect(opened == 0, "setting the refusal again opens nothing")
+        queue.refusesInsertions = false
+        await first.value
+        await second.value
+        #expect(opened == 2)
+    }
 }

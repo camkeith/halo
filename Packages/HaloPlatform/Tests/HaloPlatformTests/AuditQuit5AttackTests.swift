@@ -70,7 +70,7 @@ struct AuditQuit5AttackTests {
         writer.queue.refusesInsertions = true
         let early = PendingSnapshot()
         let result = await writer.insert(Self.text, into: fakeTarget(.web), snapshot: early)
-        #expect(result.outcome == .cancelled)
+        #expect(result.outcome == .failed(.notInserted(.quitting, appName: "Notes")))
         #expect(early.isCancelled)
     }
 
@@ -80,7 +80,7 @@ struct AuditQuit5AttackTests {
         let writer = inserter(world)
         writer.queue.refusesInsertions = true
         let result = await writer.insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
-        #expect(result.outcome == .cancelled)
+        #expect(result.outcome == .failed(.notInserted(.quitting, appName: "Notes")))
         #expect(!result.clipboardNotRestored)
         #expect(world.snapshot.clip == .user && world.snapshot.events.isEmpty)
         #expect(writer.settlePendingRestore() == nil)
@@ -98,7 +98,8 @@ struct AuditQuit5AttackTests {
         let dictation = Task { @MainActor in
             await queue.enter(.dictation)
             let result = await writer.insert(Self.text, into: fakeTarget(.web))
-            order.append("dictation \(result.outcome == .cancelled ? "refused" : "wrote")")
+            let refused = result.outcome == .failed(.notInserted(.quitting, appName: "Notes"))
+            order.append("dictation \(refused ? "refused" : "wrote")")
             queue.leave()
         }
         #expect(await eventually { queue.queued == 1 })

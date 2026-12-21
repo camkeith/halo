@@ -247,10 +247,12 @@ public final class TextInserter {
         // Halo is quitting (round 4): an insertion that has not begun writes nothing, so no new restore is left for
         // the exit. A focused text view of Halo's own takes the words in process above; every other route is refused
         // here, `.ownWindow` included, though it never leaves a restore pending (its copy-instead fallback keeps the
-        // words on the clipboard).
+        // words on the clipboard). The words wait for Paste Last (`notInserted(.quitting)`).
         if queue.refusesInsertions {
             snapshot?.cancel()
-            return InsertionResult(route: route, appClass: target.appClass, outcome: .cancelled)
+            return InsertionResult(
+                route: route, appClass: target.appClass,
+                outcome: .failed(.notInserted(.quitting, appName: target.app.name)))
         }
         var (result, restore) = await run(
             route, text: text, target: target, snapshot: snapshot, proceed: proceed, borrow: returnsClipboard)

@@ -307,12 +307,13 @@ struct InsertionQuitTests {
 
     // MARK: Refused while quitting (round 4, note 4)
 
-    /// While Halo's quit waits for the queue, an insertion that has not begun writes nothing.
+    /// While Halo's quit waits for the queue, an insertion that has not begun writes nothing; its words wait for Paste
+    /// Last (round 7).
     @Test func aQuitWaitRefusesANewInsertion() async {
         let writer = inserter(clock: world.clock)
         writer.queue.refusesInsertions = true
         let result = await writer.insert(Self.text, into: fakeTarget(.web))
-        #expect(result.outcome == .cancelled)
+        #expect(result.outcome == .failed(.notInserted(.quitting, appName: "Notes")))
         #expect(world.snapshot.clip == .user && world.snapshot.events.isEmpty)
         #expect(writer.settlePendingRestore() == nil)
         writer.queue.refusesInsertions = false

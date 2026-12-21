@@ -98,7 +98,8 @@ struct DictationInsertionQueueTests {
     }
 
     /// A refused dictation is not moved into Halo's own composer either, though in-process writes are not refused:
-    /// the focus moved there during the wait, and the dictation writes nothing and ends `.cancelled` (round 7, audit).
+    /// the focus moved there during the wait, and the dictation writes nothing. Its words wait for Paste Last, and it
+    /// settles, with its notice, only once the quit lifts the refusal (round 7, audit).
     @Test func aRefusedDictationIsNotMovedIntoTheComposer() async {
         composer.focused = false
         controller.inProcessTarget = composer.provider
@@ -109,10 +110,13 @@ struct DictationInsertionQueueTests {
         composer.focused = true
         queue.refusesInsertions = true
         queue.leave()
-        #expect(await eventually { controller.lastOutcome != nil })
+        #expect(await eventually { !queue.isBusy })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(controller.lastOutcome == nil, "settled while Halo was quitting")
         queue.refusesInsertions = false
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
         #expect(composer.words.isEmpty, "written into the composer during the quit: \(composer.words)")
-        #expect(controller.lastOutcome == .cancelled, "outcome \(String(describing: controller.lastOutcome))")
+        #expect(controller.lastTranscript?.text == "hello there")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
     }
@@ -144,9 +148,9 @@ struct DictationInsertionQueueTests {
         composer.focused = true
         queue.refusesInsertions = true
         queue.leave()
-        #expect(await eventually { controller.lastOutcome != nil })
+        #expect(await eventually { !queue.isBusy })
         queue.refusesInsertions = false
-        for _ in 0..<50 { await Task.yield() }
+        #expect(await eventually { controller.lastOutcome != nil })
         #expect(rig.cleanup.calls == calls, "cleaned again for the composer while refused")
         #expect(composer.words.isEmpty)
     }
@@ -213,10 +217,9 @@ struct DictationInsertionQueueTests {
         #expect(await eventually { rig.ax.targetReads > reads })
         queue.refusesInsertions = true
         rig.ax.release()
-        #expect(await eventually { controller.lastOutcome != nil })
+        #expect(await eventually { !queue.isBusy })
         queue.refusesInsertions = false
-        for _ in 0..<50 { await Task.yield() }
-        #expect(controller.lastOutcome == .cancelled, "outcome \(String(describing: controller.lastOutcome))")
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
         #expect(rig.cleanup.calls == calls, "cleaned again while refused")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
