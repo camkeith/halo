@@ -197,8 +197,26 @@ import Testing
         window.makeFirstResponder(host.editor.readingView)
         for item in Self.catalogItems {
             #expect(!host.editor.readingView.validateUserInterfaceItem(item), "\(item.title)")
+            #expect(item.toolTip == HaloTextView.switchToSourceToAdd, "\(item.title)")
         }
+        for item in moved {
+            #expect(!rig.controller.validateMenuItem(item), "\(item.title)")
+            #expect(item.toolTip == HaloTextView.switchToSourceToAdd, "\(item.title)")
+            #expect(item.accessibilityHelp() == HaloTextView.switchToSourceToAdd, "\(item.title)")
+        }
+        // Back in Source the reason is gone.
+        rig.controller.toggleReadingView(nil)
+        try await waitUntil { host.editor.documentView === host.editor.sourceView }
+        window.makeFirstResponder(host.editor.sourceView)
+        for item in moved {
+            #expect(rig.controller.validateMenuItem(item), "\(item.title)")
+            #expect(item.toolTip == nil, "\(item.title)")
+        }
+        // While an input method composes, both are off.
+        host.editor.sourceView.setMarkedText(
+            "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 5, length: 0))
         for item in moved { #expect(!rig.controller.validateMenuItem(item), "\(item.title)") }
+        host.editor.sourceView.unmarkText()
     }
 
     /// The two items moved from Edit keep working: the picker opens, and Template… is on in the body.

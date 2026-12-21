@@ -622,7 +622,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             let why = NoteComponent.unavailableHelp(in: region, plusListsIt: false)
             menuItem.toolTip = why?.tooltip
             menuItem.setAccessibilityHelp(why?.accessibility)
-            return why == nil
+            // Off while an input method composes, as every Insert item is (D4).
+            return why == nil && !view.hasMarkedText()
         case #selector(insertInNote(_:)):
             // Like every Insert item, off in Reading with the reason (add-notes-live-editing D2); the toolbar's plus
             // switches to Source instead.
@@ -630,7 +631,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             let reading = note.mode != .source
             menuItem.toolTip = reading ? HaloTextView.switchToSourceToAdd : nil
             menuItem.setAccessibilityHelp(reading ? HaloTextView.switchToSourceToAdd : nil)
-            return note.canInsert && !reading
+            return note.canInsert && !reading && !note.editor.sourceView.hasMarkedText()
         case #selector(exportNote(_:)):
             return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):
