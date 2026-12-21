@@ -387,20 +387,38 @@ import Testing
 
     // MARK: Editor saves keep the labels the editor sends
 
-    /// The owner types a list line under Halo's and later deletes Halo's in the editor: the save keeps the labels
-    /// the editor sends, so Halo's "- B" does not move onto the owner's "- Bread", and Undo is done.
-    @Test func aListLineDeletedBesideAnOwnersListLineIsUndone() async throws {
+    /// The owner types a list line under Halo's and later deletes Halo's. In the editor the save keeps the labels
+    /// the editor sends, so Halo's "- B" does not move onto the owner's "- Bread", and Undo is done. Through a save
+    /// outside the editor (`commitNote` without runs) the character matcher moves it there, so nothing is taken out
+    /// and the card keeps Undo with the body kept, which says "You changed these lines, so Halo left them" (a known
+    /// limit, design D7).
+    @Test(arguments: [true, false])
+    func aListLineDeletedBesideAnOwnersListLine(inTheEditor: Bool) async throws {
         try await withAskStore { store, _ in
             let note = try await store.createNote(
                 title: "List", body: "Clip\n- Eggs", runs: [TaintRun(start: 0, end: 4, label: .thirdParty)],
                 at: askEpoch)
             let step = try await addition("- Buy milk", to: note, store)
             var body = try #require(try await store.noteBody(id: note))
-            try await editorEdit(store, note, [(body.utf16.count..<body.utf16.count, "\n- Bread")], at: askEpoch + 60)
-            body = try #require(try await store.noteBody(id: note))
-            try await editorEdit(store, note, [(try range(body, "\n- Buy milk"), "")], at: askEpoch + 120)
-            let outcome = try await undo(store, step, note)
-            #expect(outcome.states == [.undone] && outcome.body == "Clip\n- Eggs\n- Bread", "\(outcome)")
+            if inTheEditor {
+                try await editorEdit(
+                    store, note, [(body.utf16.count..<body.utf16.count, "\n- Bread")], at: askEpoch + 60)
+                body = try #require(try await store.noteBody(id: note))
+                try await editorEdit(store, note, [(try range(body, "\n- Buy milk"), "")], at: askEpoch + 120)
+            } else {
+                try await store.commitNote(
+                    id: note, title: "List", body: body + "\n- Bread", author: .owner, at: askEpoch + 60)
+                try await store.commitNote(
+                    id: note, title: "List", body: "Clip\n- Eggs\n- Bread", author: .owner, at: askEpoch + 120)
+                #expect(try await store.noteTaintRuns(id: note).contains { $0.start == 12 && $0.label == .mixed })
+            }
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 300)
+            #expect(try await store.noteBody(id: note) == "Clip\n- Eggs\n- Bread")
+            if inTheEditor {
+                #expect(results.map(\.state) == [.undone], "\(results)")
+            } else {
+                #expect(results.map(\.state) == [.available] && results.allSatisfy { $0.keptFields == ["body"] })
+            }
         }
     }
 
