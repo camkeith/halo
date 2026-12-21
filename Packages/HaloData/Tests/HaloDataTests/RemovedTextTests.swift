@@ -188,6 +188,16 @@ import Testing
             try await f.raises("remove a summary line") {
                 _ = try await store.editMeetingSummaryLine(id: action.id, .remove, at: f.start)
             }
+            try await store.replaceSegments(
+                meetingID: id, track: .others, with: [.init(startMs: 700, endMs: 900, text: "Yes", speaker: 0)],
+                engine: "ultra", ms: 1)
+            let speaker = try #require(try await store.meetingSpeakers(id: id).first)
+            try await f.isQuiet("name a speaker") {
+                _ = try await store.nameMeetingSpeakers(meetingID: id, names: [speaker.id: "Jon"], at: f.start)
+            }
+            try await f.raises("rename a speaker") {
+                _ = try await store.nameMeetingSpeakers(meetingID: id, names: [speaker.id: "Cameron"], at: f.start)
+            }
             try await f.raises("another final pass") {
                 try await store.replaceSegments(
                     meetingID: id, track: .me, with: [.init(startMs: 100, endMs: 600, text: "We agreed on May")],
@@ -492,11 +502,12 @@ import Testing
         learned_source: object_kind object_id dictation_id forgotten_at
         meeting: id created_at started_at ended_at state in_person calendar_series_key occurrence_date \
           others_captured auto_stop_reason language duration_ms final_engine final_ms final_stopped_ms \
-          retrieval_revision
+          retrieval_revision compares_voices
         meeting_calendar_proof: meeting_id grant_id revision source_id calendar_id item_id original
         meeting_purge_pending: relative_path
         meeting_redaction_span: meeting_id start_ms end_ms
         meeting_span: id meeting_id track start_ms end_ms reason
+        meeting_speaker: id meeting_id track ordinal named_by
         meeting_summary: id meeting_id created_at template model_id model_ms transcript_key \
           redaction_generation dropped_lines
         meeting_summary_evidence: line_id ordinal block_id
@@ -537,7 +548,7 @@ import Testing
         tag: id created_at
         transcript_block: id meeting_id track start_ms end_ms byte_start byte_count
         transcript_block_part: block_id ordinal segment_id
-        transcript_segment: id meeting_id track pass start_ms end_ms taint gated
+        transcript_segment: id meeting_id track pass start_ms end_ms taint gated speaker_moved
         vault_recovery_confirmation: singleton envelope_digest proof
         vocabulary_tombstone: id created_at
         """
@@ -686,6 +697,11 @@ import Testing
         _ = try await f.summary(of: meeting, with: word)
         try await store.addSpan(meetingID: meeting, MeetingSpan(track: .me, startMs: 0, endMs: 50, reason: .rebuild))
         let other = try await f.meeting("\(word) secret")
+        try await store.replaceSegments(
+            meetingID: other, track: .others, with: [.init(startMs: 700, endMs: 900, text: "Yes", speaker: 0)],
+            engine: "ultra", ms: 1)
+        let speaker = try #require(try await store.meetingSpeakers(id: other).first)
+        try await store.nameMeetingSpeakers(meetingID: other, names: [speaker.id: "\(word) Jon"], at: start)
         let segment = try #require(try await store.meetingSegments(id: other).first)
         try await store.redactMeetingSegment(meetingID: other, segmentID: segment.id)
         try await look()
