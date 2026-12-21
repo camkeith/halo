@@ -465,7 +465,8 @@ struct MeetingItemColumn: View {
     var tab: MeetingTab? = nil
     /// Opens the Chapters list at once, for the snapshot fixtures.
     var showsChapters = false
-    /// Whether the page keeps the chapter strip's room; `MeetingView` takes it once, when the page opens.
+    /// Whether the page has the chapter strip's room; `MeetingView` takes it when the page opens with it, or when it
+    /// turns true while the page is open (the final pass finished), and keeps it.
     var chapterRoom = false
 
     var body: some View {
