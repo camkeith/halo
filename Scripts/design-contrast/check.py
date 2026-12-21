@@ -844,23 +844,21 @@ COMPONENT_USES = {
     },
     "preview-card": {
         "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
-        "panelBorderColor": ("decorative", "rule"),
         "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
     },
     "preview-card-hover": {
         "backgroundColor": ("text-fill", "sunken"), "panelBackgroundColor": ("text-fill", "surface"),
     },
-    # Ask's cards (add-agent-tools D14; preview and cite cards above take the same): `surface` on ground; on the Quick
-    # Ask panel, `sunken` with a decorative `rule` hairline (the fill step carries the shape; Increase Contrast's
-    # `border` edge carries it there), stepping back to `surface` on hover.
+    # Ask's cards (add-agent-tools D14; preview and cite cards take the same): `surface` on ground; on the Quick Ask
+    # panel, `sunken` with no edge at rest (the fill step carries the shape; Increase Contrast's `border` edge is the
+    # only edge, 2 pt with keyboard focus), stepping back to `surface` on hover.
     "ask-card": {
         "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
-        "panelBorderColor": ("decorative", "rule"),
         "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
     },
     "cite-card": {
         "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
-        "panelHoverBackgroundColor": ("text-fill", "surface"), "panelBorderColor": ("decorative", "rule"),
+        "panelHoverBackgroundColor": ("text-fill", "surface"),
         "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
         "numberColor": ("text", "gold-ink", "surface", "sunken"), "timeColor": ("text", "ink-3", "surface", "sunken"),
     },

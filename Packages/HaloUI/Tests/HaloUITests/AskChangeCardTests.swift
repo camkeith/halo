@@ -148,10 +148,10 @@ import Testing
         return element.perform(selector)?.takeUnretainedValue()
     }
 
-    /// On a `surface` panel (Quick Ask) the card is raised to `sunken` with a 1 pt `rule` hairline, so it keeps an edge;
-    /// in the main window it stays `surface` on `ground` with no edge. Checked in both appearances.
+    /// On a `surface` panel (Quick Ask) the card is raised to `sunken`, with no edge at rest (add-ask D41); in the main
+    /// window it stays `surface` on `ground`. Checked in both appearances.
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
-    func theCardIsRaisedWithAHairlineOnAPanel(_ name: NSAppearance.Name) throws {
+    func theCardIsRaisedByItsFillOnAPanel(_ name: NSAppearance.Name) throws {
         /// The card's fill 4 pt inside its leading edge, and its edge pixel, at mid height.
         func samples(panel: Bool) throws -> (fill: NSColor, edge: NSColor) {
             let view = AskChangeCardView(card: card(.done), appearance: .init(), perform: { _ in })
@@ -185,19 +185,16 @@ import Testing
         }
         let panel = try samples(panel: true)
         #expect(near(panel.fill, HaloTokens.Color.sunken), "\(name.rawValue)")
-        #expect(near(panel.edge, HaloTokens.Color.rule), "\(name.rawValue)")
+        #expect(near(panel.edge, HaloTokens.Color.sunken), "\(name.rawValue)")
         let main = try samples(panel: false)
         #expect(near(main.fill, HaloTokens.Color.surface), "\(name.rawValue)")
         #expect(near(main.edge, HaloTokens.Color.surface), "\(name.rawValue)")
         #expect(EnvironmentValues().askCardOnPanel == false)
     }
 
-    /// Increase Contrast draws `border-hc` on and off a panel; otherwise only a panel draws the `rule` hairline.
-    @Test func increaseContrastReplacesTheHairline() {
-        let contrast = AskAppearance(increaseContrast: true)
-        #expect(AskCardBackground.edge(onPanel: true, appearance: contrast) == AskAppearance.borderHC)
-        #expect(AskCardBackground.edge(onPanel: false, appearance: contrast) == AskAppearance.borderHC)
-        #expect(AskCardBackground.edge(onPanel: true, appearance: .init()) == HaloTokens.Color.rule)
-        #expect(AskCardBackground.edge(onPanel: false, appearance: .init()) == nil)
+    /// Only Increase Contrast draws an edge, `border-hc`, in every host.
+    @Test func onlyIncreaseContrastDrawsAnEdge() {
+        #expect(AskCardBackground.edge(appearance: AskAppearance(increaseContrast: true)) == AskAppearance.borderHC)
+        #expect(AskCardBackground.edge(appearance: .init()) == nil)
     }
 }

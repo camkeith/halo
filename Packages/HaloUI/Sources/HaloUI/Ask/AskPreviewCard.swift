@@ -153,6 +153,8 @@ public struct AskPreviewCard: View {
     @State private var hovering = false
     /// The anchored control's step on a panel, where it draws no wash (`AskWash.cardStep`).
     @State private var controlStep = 0.0
+    /// The anchored control's keyboard focus, for Increase Contrast's focused edge.
+    @State private var controlFocused = false
     @Environment(\.askCardOnPanel) private var onPanel
     @FocusState private var focused: Focus?
 
@@ -181,7 +183,8 @@ public struct AskPreviewCard: View {
                 cardFace.accessibilityHidden(true).overlay {
                     AskPressControl(
                         label: card.accessibilityLabel, activateFrom: { preview(card.id, $0) },
-                        hint: "Opens a preview", radius: HaloTokens.Radius.xl, cardStep: { controlStep = $0 }
+                        hint: "Opens a preview", radius: HaloTokens.Radius.xl, cardStep: { controlStep = $0 },
+                        cardFocus: { controlFocused = $0 }
                     )
                     .help(tooltip)
                 }
@@ -211,7 +214,7 @@ public struct AskPreviewCard: View {
             // `surface` on a panel. Increase Contrast's edge is drawn inside, so a clipping strip never cuts it.
             .askCardBackground(
                 appearance, step: max(focused == .body ? 1 : hovering ? AskWash.hover : 0, controlStep),
-                focused: focused == .body
+                focused: focused == .body || controlFocused
             )
             .contentShape(RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
     }

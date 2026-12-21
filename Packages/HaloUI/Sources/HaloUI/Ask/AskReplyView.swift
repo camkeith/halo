@@ -516,15 +516,16 @@ private struct AskSourceControl: View {
     let source: AskSourceInput
     var previewsOnHover = false
     var radius = HaloTokens.Radius.sm
-    /// Set when the control covers a source card (see `AskPressControl.cardStep`).
+    /// Set when the control covers a source card (see `AskPressControl.cardStep` and `cardFocus`).
     var cardStep: ((Double) -> Void)? = nil
+    var cardFocus: ((Bool) -> Void)? = nil
     let activate: (Int, NSView) -> Void
     @State private var focused = false
 
     var body: some View {
         NativeSourceControl(
             versionID: versionID, source: source, previewsOnHover: previewsOnHover, radius: radius,
-            cardStep: cardStep, focusChanged: { focused = $0 }, activate: activate
+            cardStep: cardStep, cardFocus: cardFocus, focusChanged: { focused = $0 }, activate: activate
         )
         .preference(key: AskRowFocusKey.self, value: focused)
     }
@@ -536,6 +537,7 @@ private struct NativeSourceControl: NSViewRepresentable {
     let previewsOnHover: Bool
     let radius: CGFloat
     let cardStep: ((Double) -> Void)?
+    let cardFocus: ((Bool) -> Void)?
     let focusChanged: (Bool) -> Void
     let activate: (Int, NSView) -> Void
 
@@ -557,6 +559,7 @@ private struct NativeSourceControl: NSViewRepresentable {
         control.previewsOnHover = previewsOnHover
         control.washRadius = radius
         control.cardStepChanged = cardStep
+        control.cardFocusChanged = cardFocus
         control.washesTowardPanel = cardStep != nil && context.environment.askCardOnPanel
         control.focusChanged = focusChanged
         control.toolTip = source.excerpt.isEmpty ? source.label : "\(source.label)\n\(source.excerpt)"
@@ -670,6 +673,7 @@ struct AskCiteCard: View {
     let activate: (Int, NSView) -> Void
     @Environment(\.askCardOnPanel) private var onPanel
     @State private var step = 0.0
+    @State private var focused = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -685,12 +689,12 @@ struct AskCiteCard: View {
             }
             Spacer(minLength: 0)
         }.padding(8).frame(maxWidth: 216).frame(height: 64)
-            .askCardBackground(appearance, step: step)
+            .askCardBackground(appearance, step: step, focused: focused)
             .accessibilityHidden(true)
             .overlay {
                 AskSourceControl(
                     versionID: versionID, source: source, radius: HaloTokens.Radius.xl,
-                    cardStep: { step = $0 }, activate: activate
+                    cardStep: { step = $0 }, cardFocus: { focused = $0 }, activate: activate
                 )
                 .askRowFocus()
             }
@@ -704,6 +708,7 @@ struct AskWebSourceCard: View {
     let appearance: AskAppearance
     let open: () -> Void
     @State private var step = 0.0
+    @State private var focused = false
 
     var body: some View {
         let label = HStack(spacing: 8) {
@@ -719,7 +724,7 @@ struct AskWebSourceCard: View {
         }
         .padding(8)
         .frame(minHeight: 40)
-        .askCardBackground(appearance, radius: 8, step: step)
+        .askCardBackground(appearance, radius: 8, step: step, focused: focused)
         if source.host == nil {
             label.accessibilityElement(children: .combine)
         } else {
@@ -727,7 +732,7 @@ struct AskWebSourceCard: View {
                 .overlay {
                     AskPressControl(
                         label: "Open \(source.title) in Browser", value: source.host ?? "",
-                        activate: open, washesHover: true, cardStep: { step = $0 }
+                        activate: open, washesHover: true, cardStep: { step = $0 }, cardFocus: { focused = $0 }
                     )
                     .askRowFocus()
                 }

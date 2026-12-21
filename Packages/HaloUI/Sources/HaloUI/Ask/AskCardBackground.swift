@@ -2,15 +2,15 @@ import SwiftUI
 
 extension EnvironmentValues {
     /// True under Ask's cards (change, memory, source, web source and preview cards) on a panel that is `surface`
-    /// itself (Quick Ask). There a card is raised one fill step to `sunken` and drawn with a 1 pt `rule` hairline; on
-    /// the main window's `ground` it stays `surface` with no edge. The composer's cards are hosted apart and never see it.
+    /// itself (Quick Ask). There a card is raised one fill step to `sunken`, with no edge at rest (add-ask D41); on
+    /// the main window's `ground` it stays `surface`. The composer's cards are hosted apart and never see it.
     @Entry public var askCardOnPanel = false
 }
 
 extension View {
-    /// The shape of an Ask card: its fill, its radius, the panel's hairline, and Increase Contrast's `border-hc` edge
-    /// in place of the hairline. `step` (0 to 1) blends toward the hover and focus fill: `sunken` on `ground`, back
-    /// to `surface` on a panel, so text on it keeps the resting fill's contrast or more.
+    /// The shape of an Ask card: its fill, its radius, and Increase Contrast's `border-hc` edge (2 pt while the card
+    /// has keyboard focus). Nothing draws an edge at rest otherwise. `step` (0 to 1) blends toward the hover and focus
+    /// fill: `sunken` on `ground`, back to `surface` on a panel, so text on it keeps the resting fill's contrast or more.
     func askCardBackground(
         _ appearance: AskAppearance, radius: CGFloat = HaloTokens.Radius.xl, step: Double = 0, focused: Bool = false
     ) -> some View {
@@ -33,7 +33,7 @@ struct AskCardBackground: ViewModifier {
                     .overlay(shape.fill(Self.well(onPanel: onPanel).color.opacity(step)))
             }
             .overlay {
-                if let edge = Self.edge(onPanel: onPanel, appearance: appearance) {
+                if let edge = Self.edge(appearance: appearance) {
                     shape.strokeBorder(edge.color, lineWidth: focused && appearance.increaseContrast ? 2 : 1)
                 }
             }
@@ -46,9 +46,8 @@ struct AskCardBackground: ViewModifier {
     /// symbol), so a well never matches its card.
     static func well(onPanel: Bool) -> ColorToken { onPanel ? HaloTokens.Color.surface : HaloTokens.Color.sunken }
 
-    /// Increase Contrast's `border-hc` everywhere, else the `rule` hairline on a panel, else none.
-    static func edge(onPanel: Bool, appearance: AskAppearance) -> ColorToken? {
-        if appearance.increaseContrast { return AskAppearance.borderHC }
-        return onPanel ? HaloTokens.Color.rule : nil
+    /// Increase Contrast's `border-hc` in every host, else none: the fill step carries a card on a panel.
+    static func edge(appearance: AskAppearance) -> ColorToken? {
+        appearance.increaseContrast ? AskAppearance.borderHC : nil
     }
 }

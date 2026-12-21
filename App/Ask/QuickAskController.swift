@@ -456,7 +456,7 @@ private struct QuickAskContent: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            // The panel is `surface`, so its change and memory cards are raised with a hairline.
+            // The panel is `surface`, so Ask's cards on it are raised one fill step to `sunken`.
             .environment(\.askCardOnPanel, true)
             .background(HaloTokens.Color.surface.color)
             .clipShape(RoundedRectangle(cornerRadius: Self.popoverRadius, style: .continuous))

@@ -20,8 +20,7 @@ enum AskWash {
 
     /// Over a card raised on a `surface` panel (`askCardOnPanel`) the control draws no wash: a wash lies over the
     /// label, and on `sunken` the `ink` wash takes ink-3 and gold-ink below 4.5:1. The card blends its own fill under
-    /// the label toward `surface` by this step instead (`askCardBackground`), which only raises the text's contrast;
-    /// the hairline keeps its edge.
+    /// the label toward `surface` by this step instead (`askCardBackground`), which only raises the text's contrast.
     static func cardStep(hovering: Bool, focused: Bool, pressed: Bool) -> Double {
         if pressed || focused { return 1 }
         return hovering ? hover : 0
@@ -40,6 +39,10 @@ enum AskWash {
     /// Receives the card's fill step while `washesTowardPanel`, only when it changes.
     var cardStepChanged: ((Double) -> Void)?
     private var reportedStep = 0.0
+    /// Receives keyboard focus of a control over a whole card, in any host, only when it changes, so the card draws
+    /// Increase Contrast's 2 pt focused edge (`askCardBackground(focused:)`).
+    var cardFocusChanged: ((Bool) -> Void)?
+    private var reportedFocus = false
 
     private let wash = CALayer()
     private var washArea: NSTrackingArea?
@@ -70,6 +73,10 @@ enum AskWash {
         if step != reportedStep {
             reportedStep = step
             cardStepChanged?(step)
+        }
+        if state.focused != reportedFocus {
+            reportedFocus = state.focused
+            cardFocusChanged?(state.focused)
         }
         let opacity =
             washesTowardPanel

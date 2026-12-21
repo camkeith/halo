@@ -4,9 +4,9 @@ import Testing
 
 @testable import HaloUI
 
-/// Ask's source, web and preview cards on a `surface` panel (Quick Ask): raised to `sunken` with a `rule` hairline, a
+/// Ask's source, web and preview cards on a `surface` panel (Quick Ask): raised to `sunken` with no edge at rest, a
 /// `surface` well inside, and hover or focus stepping the card's own fill back toward `surface` instead of an `ink`
-/// wash over its label. Checked in both appearances.
+/// wash over its label. Increase Contrast draws the only edge, 2 pt with keyboard focus. Checked in both appearances.
 @MainActor @Suite struct AskPanelCardTests {
     /// Renders `view` at 20 pt padding on `surface` and returns the color at x points in from the card's leading
     /// edge, at mid height.
@@ -35,40 +35,39 @@ import Testing
 
     private let sunken = HaloTokens.Color.sunken
     private let surface = HaloTokens.Color.surface
-    private let rule = HaloTokens.Color.rule
 
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
-    func aCiteCardIsRaisedWithAHairlineAndASurfaceWell(_ name: NSAppearance.Name) throws {
+    func aCiteCardIsRaisedWithASurfaceWell(_ name: NSAppearance.Name) throws {
         let card = AskCiteCard(
             versionID: "v1", source: AskSourceInput(id: 1, sourceID: "s1", title: "Plan", symbol: "doc", time: "9:41"),
             appearance: AskAppearance(), activate: { _, _ in }
         ).frame(width: 216)
         // The edge, the well (left of its symbol), and the card's own fill right of its text.
         let panel = try sample(card, panel: true, name, at: [0.25, 12, 210])
-        #expect(near(panel[0], rule, name) && near(panel[1], surface, name) && near(panel[2], sunken, name))
+        #expect(near(panel[0], sunken, name) && near(panel[1], surface, name) && near(panel[2], sunken, name))
         let main = try sample(card, panel: false, name, at: [0.25, 12, 210])
         #expect(near(main[0], surface, name) && near(main[1], sunken, name) && near(main[2], surface, name))
     }
 
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
-    func aWebSourceCardIsRaisedWithAHairline(_ name: NSAppearance.Name) throws {
+    func aWebSourceCardIsRaisedByItsFill(_ name: NSAppearance.Name) throws {
         let card = AskWebSourceCard(
             source: AskWebSourceInput(title: "Tides", provider: "Search", host: "example.org"), index: 0,
             appearance: AskAppearance(), open: {}
         ).frame(width: 240)
         let panel = try sample(card, panel: true, name, at: [0.25, 3])
-        #expect(near(panel[0], rule, name) && near(panel[1], sunken, name))
+        #expect(near(panel[0], sunken, name) && near(panel[1], sunken, name))
         let main = try sample(card, panel: false, name, at: [0.25, 3])
         #expect(near(main[0], surface, name) && near(main[1], surface, name))
     }
 
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
-    func aPreviewCardIsRaisedWithAHairlineAndASurfaceThumbnailWell(_ name: NSAppearance.Name) throws {
+    func aPreviewCardIsRaisedWithASurfaceThumbnailWell(_ name: NSAppearance.Name) throws {
         let card = AskPreviewCard(
             card: AskCardInput(id: "f", kind: .file, name: "Plan.pdf", typeName: "PDF", symbol: "doc"),
             removable: false, actions: AskCardActions())
         let panel = try sample(card, panel: true, name, at: [0.25, 4, 12])
-        #expect(near(panel[0], rule, name) && near(panel[1], sunken, name) && near(panel[2], surface, name))
+        #expect(near(panel[0], sunken, name) && near(panel[1], sunken, name) && near(panel[2], surface, name))
         let main = try sample(card, panel: false, name, at: [0.25, 4, 12])
         #expect(near(main[0], surface, name) && near(main[1], surface, name) && near(main[2], sunken, name))
     }
@@ -111,5 +110,65 @@ import Testing
         #expect(AskWash.cardStep(hovering: false, focused: true, pressed: false) == 1)
         #expect(AskWash.cardStep(hovering: true, focused: false, pressed: true) == 1)
         #expect(AskWash.cardStep(hovering: false, focused: false, pressed: false) == 0)
+    }
+
+    /// With Increase Contrast a cite or web card draws `border-hc` 1 pt at rest and 2 pt while its control has keyboard
+    /// focus, on a panel and in the main window.
+    @Test(arguments: [true, false])
+    func increaseContrastWidensTheEdgeOfAFocusedSourceCard(panel: Bool) async throws {
+        let contrast = AskAppearance(increaseContrast: true)
+        let cards: [AnyView] = [
+            AnyView(
+                AskCiteCard(
+                    versionID: "v1",
+                    source: AskSourceInput(id: 1, sourceID: "s1", title: "Plan", symbol: "doc", time: "9:41"),
+                    appearance: contrast, activate: { _, _ in }
+                ).frame(width: 216)),
+            AnyView(
+                AskWebSourceCard(
+                    source: AskWebSourceInput(title: "Tides", provider: "Search", host: "example.org"), index: 0,
+                    appearance: contrast, open: {}
+                ).frame(width: 240)),
+        ]
+        for card in cards {
+            let root = card.environment(\.askCardOnPanel, panel).padding(20)
+                .background(HaloTokens.Color.surface.color)
+            let host = NSHostingView(rootView: root)
+            host.appearance = NSAppearance(named: .aqua)
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            /// The pixel `x` points from the root's leading edge at mid height, as 8-bit sRGB.
+            func pixel(_ x: CGFloat) throws -> [Int] {
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+                let color = try #require(
+                    bitmap.colorAt(x: Int(x * scale), y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+                return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
+            }
+            // The edge's own pixel, and one 1.25 pt inside the card: past a 1 pt edge, inside a 2 pt one.
+            #expect(try pixel(21.25) != pixel(20.25), "panel=\(panel)")
+            let control = try #require(Self.washButton(in: host))
+            #expect(window.makeFirstResponder(control))
+            var edged = false
+            for _ in 0..<100 where !edged {
+                try await Task.sleep(for: .milliseconds(10))
+                edged = try pixel(21.25) == pixel(20.25)
+            }
+            #expect(edged, "panel=\(panel)")
+        }
+    }
+
+    private static func washButton(in view: NSView) -> AskWashButton? {
+        if let button = view as? AskWashButton { return button }
+        for child in view.subviews {
+            if let found = washButton(in: child) { return found }
+        }
+        return nil
     }
 }

@@ -208,6 +208,8 @@ struct AskPressControl: NSViewRepresentable {
     var radius: CGFloat? = HaloTokens.Radius.lg
     /// Set when the control covers a whole Ask card: on a panel it draws no wash and passes the card its fill step.
     var cardStep: ((Double) -> Void)? = nil
+    /// Set when the control covers a whole Ask card: its keyboard focus, for the card's focused edge.
+    var cardFocus: ((Bool) -> Void)? = nil
 
     func makeNSView(context: Context) -> Control {
         let control = Control(title: "", target: nil, action: #selector(Control.press))
@@ -226,6 +228,7 @@ struct AskPressControl: NSViewRepresentable {
         control.washesHover = washesHover
         control.washRadius = radius
         control.cardStepChanged = cardStep
+        control.cardFocusChanged = cardFocus
         control.washesTowardPanel = cardStep != nil && context.environment.askCardOnPanel
         control.activate = activate
         control.activateFrom = activateFrom
