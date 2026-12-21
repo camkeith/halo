@@ -127,6 +127,17 @@ import Testing
         #expect(Self.read(Self.text(1_100) + Array(repeating: 2, count: 15), reuse).reused == 1_024)
     }
 
+    /// A prompt read without whole steps (step 0) neither starts from a state nor keeps one, and leaves what is kept.
+    @Test func aPromptWithoutAStepSizeKeepsAndUsesNothing() {
+        let reuse = Reuse()
+        Self.read(Self.text(1_200), reuse)
+        let run = reuse.start(Self.text(1_200), model: 1, removals: 0, step: 0)
+        #expect(run.entry == nil)
+        #expect(run.commonEnd == 0 && run.lastEnd == 0)
+        for position in [0, 512, 1_024, 1_199] { #expect(!reuse.wantsState(of: run, at: position)) }
+        #expect(reuse.last?.tokens.count == 1_024)
+    }
+
     /// A last state the new prompt does not repeat goes when the prompt starts, so its memory is free while it runs.
     @Test func aLastStateThePromptDoesNotRepeatGoesAtTheStart() {
         let reuse = Reuse()
