@@ -37,6 +37,9 @@ import HaloCore
     private var refusedWaiters: [CheckedContinuation<Void, Never>] = []
     /// Jobs refused during Halo's quit that wait for its answer now (tests).
     public var waitingForQuit: Int { refusedWaiters.count }
+    /// Quits cancelled so far. A cancel is a click in Halo's alert, so Halo is in front afterwards: a dictation or
+    /// Paste Last for another app that waited through one never goes into Halo (notes audit 2).
+    public private(set) var quitsCancelled = 0
 
     /// `now` and `log` are for tests; by default the time is the continuous clock and the line goes to `HaloLog.app`.
     public init(now: (@MainActor () -> Duration)? = nil, log: (@MainActor (String) -> Void)? = nil) {
@@ -105,6 +108,7 @@ import HaloCore
     /// Halo's quit was cancelled: every job refused during it settles now. Halo calls it from the one place every
     /// quit answer passes through (the App's `QuitAfterInsertions`).
     public func quitCancelled() {
+        quitsCancelled += 1
         let refused = refusedWaiters
         refusedWaiters = []
         for waiter in refused { waiter.resume() }
