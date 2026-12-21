@@ -1,3 +1,4 @@
+import AppKit
 import HaloCore
 import SwiftUI
 
@@ -222,8 +223,9 @@ public struct MeetingSpeakersSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: .all)
         .overlay { edge }
-        // The sheet grows when Save adds a reason line, so the line is never clipped.
+        // The sheet opens at its own size and grows when Save adds reason lines, so none is clipped.
         .presentationSizing(.fitted)
+        .background(SheetWindowGrowth(reasons: problems))
         .onAppear {
             // A fixture's refused field reads as it does after Save: the reason shown, focused and announced.
             if problems.isEmpty { focused = focus ?? firstEditable } else { refuse(problems) }
@@ -379,6 +381,27 @@ public struct MeetingSpeakersSheet: View {
         if case .speakers(let rows) = state.content, let first = rows.first(where: { found[$0.id] != nil }) {
             focused = first.id
             AccessibilityNotification.Announcement(found[first.id] ?? "").post()
+        }
+    }
+}
+
+/// Grows the sheet's window when its content needs more height than the window has. A presented sheet keeps the size
+/// it opened at: when Save adds reason lines, SwiftUI raises only the window's minimum, and AppKit does not apply it,
+/// so the last reasons or the buttons were cut off (round 4, checked in Halo by AppTests'
+/// `MeetingSpeakersSheetPresentationTests`). It never shrinks the window; spare room is the sheet's own fill.
+private struct SheetWindowGrowth: NSViewRepresentable {
+    let reasons: [String: String]
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        // After this update, once the content has laid out with the new reasons.
+        Task { @MainActor [weak view] in
+            guard let window = view?.window, let content = window.contentView else { return }
+            let needed = content.fittingSize.height
+            let room = window.contentLayoutRect.size
+            guard needed > room.height + 0.5 else { return }
+            window.setContentSize(NSSize(width: room.width, height: needed))
         }
     }
 }

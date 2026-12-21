@@ -244,8 +244,8 @@ import Testing
     }
 }
 
-/// The sheet as a page presents it (round 4, U5 and U6). Under `swift test` no application runs, so AppKit never
-/// applies a sheet window's new size; `MeetingSpeakersSheetPresentationTests` in AppTests checks the growth in Halo.
+/// The sheet as a page presents it (round 4, U5 and U6). `swift test` runs no application, so AppTests'
+/// `MeetingSpeakersSheetPresentationTests` checks the same in Halo, with three reasons and the fill.
 @MainActor @Suite(.serialized) struct MeetingSpeakersSheetPresentedTests {
     private let state = MeetingSpeakersSheetState(
         content: .speakers([
@@ -303,8 +303,8 @@ import Testing
     }
 
     /// Fitted sizing (U5): after Save refuses a name, the sheet asks its window for its whole height, reason line
-    /// included, so AppKit grows the window instead of clipping the line.
-    @Test func aRefusedNameAsksTheSheetWindowForItsWholeHeight() async throws {
+    /// included, and grows the window to it instead of clipping the line.
+    @Test func aRefusedNameGrowsThePresentedSheet() async throws {
         let window = window(NSSize(width: 640, height: 560))
         defer { window.orderOut(nil) }
         window.contentView = NSHostingView(
@@ -334,6 +334,10 @@ import Testing
         #expect(
             sheet.contentMinSize.height >= content.fittingSize.height,
             "the window may clip the reason: \(sheet.contentMinSize) for \(content.fittingSize)")
+        // And the sheet grows its window to it (`SheetWindowGrowth`), which AppKit would not do for the minimum alone.
+        #expect(
+            sheet.contentLayoutRect.height >= content.fittingSize.height - 0.5,
+            "the reason is clipped: \(content.fittingSize) in \(sheet.contentLayoutRect)")
     }
 
     /// The fill and edge are the window's own (U6): while a sheet window is taller than the sheet, as it is for a
