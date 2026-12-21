@@ -950,7 +950,9 @@ extension AppCommandTests {
         rig.controller.accept()
         for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
         #expect(rig.held.count == 1)
+        // No app in front to read: the new command only posts its notice.
         rig.capture = .elsewhere
+        rig.front = nil
         let id = UUID()
         rig.controller.began(id)
         rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
@@ -961,6 +963,26 @@ extension AppCommandTests {
         #expect(!rig.controller.isPresented)
         #expect(!rig.posted.contains { $0.hasPrefix("Replaced") })
         #expect(!rig.queue.isBusy)
+    }
+
+    /// A Replace refused and shown again is no longer pending: a new command whose read finds nothing leaves the panel
+    /// and its Copy as they are (round 4, note 3).
+    @Test func aRefusedPanelShownAgainStaysOpenForANewCommand() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        rig.outcomes = [.failed(.notInserted(.pasteboardRejected, appName: "Mail"))]
+        await rig.give("make this friendlier")
+        await rig.accept()
+        #expect(rig.controller.isPresented && rig.controller.refusal == .notPasted)
+        // No app in front to read: the new command only posts its notice.
+        rig.capture = .elsewhere
+        rig.front = nil
+        let id = UUID()
+        rig.controller.began(id)
+        rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
+        await rig.controller.settle()
+        #expect(rig.controller.isPresented && rig.controller.refusal == .notPasted)
+        #expect(rig.controller.state.canAccept)
     }
 
     /// A Replace already past its chord when Retry or a new command retires it still wrote: its toast keeps Undo and

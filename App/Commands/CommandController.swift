@@ -293,6 +293,8 @@ import SwiftUI
                         if let self { dependencies.hide(panel) }
                     },
                     isWanted: { self.presentation == presentation })
+                // The write is over: a refused panel shown again is not a pending Replace for `heard()` (round 4).
+                if self.acceptWanted === wanted { self.acceptWanted = nil }
                 // A Replace retired after its chord (a new command, or the panel running again) still wrote: its toast keeps Undo and
                 // Copy Original. Only a drop (lock, sleep, quit, the app quitting) posts nothing (round 3, note 5).
                 let current = self.presentation == presentation
