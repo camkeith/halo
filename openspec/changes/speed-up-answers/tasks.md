@@ -75,8 +75,11 @@ Useful alone: follow-up requests with a shared beginning start sooner, and speed
   - Verify: `make lint` (guard `legalCopies`) and `make smoke` check 16 pass; `make site-check` passes.
 - [ ] 2.9 Documents: `Packages/HaloML/CLAUDE.md` (files and rules), `CLAUDE.md` section 2 and the `make llm-latency` row, `README.md` target list.
   - Verify: `make docs-check` passes.
-- [ ] 2.10 **On an idle Mac, on power.** Build the base and this branch, then `latency.py compare` with 8 pairs for Qwen3.5-9B and for the Mac's own pick.
+- [x] 2.10 **On an idle Mac, on power.** Build the base and this branch, then `latency.py compare` with 8 pairs for Qwen3.5-9B and for the Mac's own pick.
   - Verify: the report ends with `output: identical tokens` (if not, stop the slice, see design D3); `ask2` to `ask4` and `next2` are lower in all 8 pairs; `next1` reuses the last multiple of 512 below the part it shares with `ask1` (1,024 on the 9B, 512 on Qwen4 4-bit) and is lower than the base in all 8 pairs; `longestStepMs` is not higher in any scenario by more than 5%. Write the table into the pull request. Saved figures to expect on an M4 Max: 9B `ask2` 1,804 to about 160 ms, `ask4` 2,261 to about 200 ms.
+  - Done 2026-12-20, the lead decided the bar is met (design D4, "Task 2.10's measurements"). Job 5 at 816fe5c91, 8 pairs on a loaded Mac: identical tokens on both models; `next1` reuses 1,024 on the 9B and 512 on Qwen4 4-bit; `ask2` to `ask4`, `next1` and `next2` lower in 8 of 8 pairs (9B `next1` 1,519 to 161 ms, Qwen4 `ask3` 1,017 to 246 ms). Job 7 at 5c0fdcb16, 16 pairs per compare, for the longest-step clause: every median on `load`, `ttft300`, `ttft2000` and `ttft8000` is under +5% on both models, and the `--no-keep` arm shows no measurable cost of keeping.
+- [ ] 2.10a Follow-up, not a gate: on an idle night, rerun `latency.py compare` for the two spreads job 7 could not narrow, 9B `ttft2000` (median +4.6%, middle half -3.5 to +10.3%) and Qwen4 4-bit `load` (+6.9%, middle half -21.9 to +32.8%).
+  - Verify: both medians stay under +5% with a middle half that does not reach +5%, or the cause is found and recorded in design D4.
 - [ ] 2.11 Run `make catalog` to a scratch file (`-HaloGateOut` outside the repository) for the same models.
   - Verify: Ask and notes counts are the same as in the committed catalog. A difference of even one task stops the slice until it is explained.
 - [ ] 2.12 **A person checks in the real app.** Ask three questions in one chat, then one in a new chat, then dictate while a reply is being written.

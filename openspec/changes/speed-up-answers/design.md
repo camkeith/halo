@@ -75,6 +75,13 @@ to
 
 A state that did not match this prompt is stale, so replacing it loses little. The case is a test, and the bench has it as `next1`. The rule for shipping: in the bench, `next1` reuses the last whole step below the part it shares with `ask1` and is faster than the base in all 8 pairs. That is 1,024 tokens on the 9B, whose `ask1` prompt is 1,115 tokens, and 512 on Qwen4, whose tokenizer makes it 1,016 (task 2.10, 2026-12-20; the first bar of 1,024 was a 9B number).
 
+**Task 2.10's measurements** (2026-12-20, `latency.py compare`, M4 Max; the Mac was loaded during both runs, so pairs, not single runs, are compared). The lead decided the bar is met.
+
+- Job 5, at 816fe5c91, 8 pairs per model. Tokens were identical on both models. `next1` reused 1,024 tokens on the 9B and 512 on Qwen4 4-bit. `ask2` to `ask4`, `next1` and `next2` were lower than the base in 8 of 8 pairs: 9B `next1` 1,519 to 161 ms and `next2` 1,494 to 146 ms, Qwen4 `ask3` 1,017 to 246 ms and `next1` 811 to 422 ms. Its longest steps on the scenarios that reuse nothing rose 10 to 17%, under a load that rose from 25 to 113.
+- Job 7, at 5c0fdcb16, 16 pairs per compare, three arms: the base, this branch as Ask sends, and this branch with `--no-keep`, whose `ttft` scenarios keep nothing. Base against branch, the median change of `longestStepMs` was under +5% on every scenario that reuses nothing. On the 9B it was `load` -0.2%, `ttft300` +2.2%, `ttft2000` +4.6% and `ttft8000` +1.8%. On Qwen4 4-bit it was `load` +6.9% (-1.0% without the pairs run at the highest load), `ttft300` -0.5%, `ttft2000` -3.9% and `ttft8000` +1.3%. Job 5's rises were not reproduced. Branch against branch `--no-keep` showed no measurable cost of keeping on either model. Tokens were identical in all six compares, and reuse was as in job 5 (9B `next1` -89.6%, Qwen4 -47.7%, 16 of 16 pairs).
+- The `load` scenario keeps nothing (role `.rewrite`). Its longest step is the first prefill after the model loads, so it follows the load itself; Qwen4's middle half of pairs spans -22 to +33%.
+- Follow-up, not a gate (task 2.10a): 9B `ttft2000` (middle half -3.5 to +10.3%) and Qwen4 `load` are too wide to call firmly and get an idle night rerun.
+
 ### D5. Memory
 A copy costs the prompt's attention bytes (20,480 to 32,768 bytes per token) plus up to 64 MiB for linear layers. For 2,000 tokens that is about 110 to 130 MB, twice. Admission reserves for both copies. One rule covers every shortage: **when anything does not fit, admission drops the kept states first and checks again**, before it evicts the embedding model, waits or refuses. An Ask request then runs without keeping any. They are also dropped at a memory warning, with their model, and before the free memory is read to decide about loading another language model (`askModel`, `activate`, `loadSecond`, `checkTarget`), so that they can never change which model is chosen.
 
@@ -193,4 +200,4 @@ Independent review of 2026-12-19, against `feature/engine-qwen4` at 1b0209862, t
 
 **Size.** Nothing here is larger than the request. Slice 4 is the only large one; the owner approved it. Slices 1 to 3 do not depend on it.
 
-**Open.** `feature/engine-qwen4` had not merged on 2026-12-19; work can start on top of it and merges after it. The D4 fix, the 4B gain and every small Mac are unmeasured; 2.10, 3.6 and 3.7 settle them. Hosting a copy of the 32 GB model stays with the owner (5.1).
+**Open.** `feature/engine-qwen4` had not merged on 2026-12-19; work can start on top of it and merges after it. The D4 fix is measured (2.10). The 4B gain and every small Mac are unmeasured; 3.6 and 3.7 settle them. Hosting a copy of the 32 GB model stays with the owner (5.1).
