@@ -309,16 +309,20 @@ public final class AlwaysOnRewrites: Sendable {
 
     /// Adds an own-sound signal to the kept ones, a stop too, and has the running recorder derive its mutes again;
     /// one that registers later seeds from them. With none running, or one that finished, a start zeroes the stopped
-    /// recorders' written seconds from its instant (D6.10).
+    /// recorders' written seconds from its instant to the first kept stop at or after it, plus that stop's padded end
+    /// or the most a recorder pads (1.1 s), or to the end of what was written when no such stop is kept (D6.10).
     private func deliverOwnSound(playing: Bool, at hostTime: UInt64) async {
-        let running = state.withLock { state in
+        let (running, end) = state.withLock { state -> (AlwaysOnRecorder?, UInt64?) in
             Self.insert(OwnSoundSignal(instant: hostTime, playing: playing, end: nil), into: &state)
-            return state.running?.recorder
+            // A start's run ends at the first kept stop at or after it, padded by the most a recorder pads (1.1 s).
+            let stop = playing ? state.ownSounds.first { !$0.playing && $0.instant >= hostTime } : nil
+            let pad = clock.ticks(seconds: AlwaysOnRecorder.ownSoundPaddingLimit)
+            return (state.running?.recorder, stop.map { $0.end ?? $0.instant &+ pad })
         }
         // The running recorder's own late zero covers the stopped recorders' seconds too.
         if let running, await running.refreshOwnSounds() { return }
         guard playing else { return }
-        let result = late(from: hostTime, to: nil, cause: .ownSound, key: nil, caller: nil)
+        let result = late(from: hostTime, to: end, cause: .ownSound, key: nil, caller: nil)
         if result.late {
             HaloLog.app.notice(
                 "alwaysOn ownSound after stop written=\(result.written ? 1 : 0, privacy: .public) beyond=\(result.beyond ? 1 : 0, privacy: .public)"
