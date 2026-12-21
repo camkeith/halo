@@ -927,12 +927,14 @@ public enum CommandGuard {
         let words = letters(text).split(separator: " ").map(String.init)
         for (index, word) in words.enumerated() {
             var next = index + 1
-            if styleVerbs.contains(word) {
+            // A form that ends in its pointing word ("mantenlo", "úsalo") points by itself. It is checked first:
+            // `styleVerbs` holds these forms too, and that branch looks for a pointing word after them (security
+            // review of 3ce97b5b5).
+            if !pointingForms.contains(word) {
+                guard styleVerbs.contains(word) else { continue }
                 if let polite = politeWords.first(where: { words[next...].starts(with: $0) }) { next += polite.count }
                 guard next < words.count, pointingWords.contains(words[next]) else { continue }
                 next += 1
-            } else if !pointingForms.contains(word) {
-                continue
             }
             guard let named = words[next...].first(where: { !emphasis.contains($0) }), styleTerms.contains(named)
             else { return true }
