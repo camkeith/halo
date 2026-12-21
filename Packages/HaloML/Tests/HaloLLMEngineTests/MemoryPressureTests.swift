@@ -113,6 +113,12 @@ import Testing
         #expect(MemoryPolicy.cacheLimit(memoryBytes: 64 * gibibyte) == 1 << 30)
     }
 
+    @Test func commandBuffersAreShortOnlyOnSmallMacs() {
+        let gibibyte = HardwareModelTiers.gibibyte
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 16 * gibibyte) == 10)
+        #expect(MemoryPolicy.operationsPerBuffer(memoryBytes: 24 * gibibyte) == nil)
+    }
+
     @Test func theWiredLimitIsZero() {
         #expect(MemoryPolicy.wiredLimitBytes == 0)
         #expect(MemoryPolicy.clearCacheAbovePromptTokens == 8_000)

@@ -144,7 +144,9 @@ final class MLXResidentModel: ResidentModel {
 }
 
 /// One KV cache over a model (D8): prefill evaluates the cache after each step; decode samples the next token,
-/// greedy at temperature 0. Every MLX call runs inside `withError`.
+/// greedy at temperature 0. While the GPU runs a decode step, the CPU builds the graph of the step after it; that one
+/// reaches the GPU only in the next `decode`, after the caller's boundary checks, so a key press waits for one step at
+/// most. Every MLX call runs inside `withError`.
 final class MLXStepRunner: StepRunner {
     let model: any LanguageModel
     let temperature: Float
@@ -154,6 +156,8 @@ final class MLXStepRunner: StepRunner {
     let readsTables: Bool
     /// `prepare` built the next step; only its evaluation is left.
     private var isPrepared = false
+    /// The step after the last returned token, built but not submitted.
+    private var nextStep: MLXArray?
 
     init(model: any LanguageModel, temperature: Float) throws {
         self.model = model
@@ -184,16 +188,22 @@ final class MLXStepRunner: StepRunner {
         state = model(input, cache: cache.isEmpty ? nil : cache, state: state).state
     }
 
+    /// `token` must be the last returned token once one was returned: the step that feeds it may exist already.
     func decode(after token: Int) throws -> Int {
         try withError {
-            let input = LMInput.Text(tokens: MLXArray([Int32(token)])[.newAxis])
-            let output = model(input, cache: cache.isEmpty ? nil : cache, state: state)
-            state = output.state
-            let logits = output.logits[0..., -1, 0...]
-            let next =
-                temperature > 0
-                ? MLXRandom.categorical(logits * (1 / temperature)) : argMax(logits, axis: -1)
-            return next.item(Int.self)
+            let sampled = nextStep ?? step(feeding: MLXArray([Int32(token)]))
+            asyncEval(sampled)
+            // Working out table rows reads the token, so that graph cannot be built before the GPU is done.
+            nextStep = readsTables ? nil : step(feeding: sampled)
+            return sampled.item(Int.self)
         }
+    }
+
+    /// Builds the graph of one decode step: feeds one token and samples the next.
+    private func step(feeding token: MLXArray) -> MLXArray {
+        let output = model(LMInput.Text(tokens: token[.newAxis]), cache: cache.isEmpty ? nil : cache, state: state)
+        state = output.state
+        let logits = output.logits[0..., -1, 0...]
+        return temperature > 0 ? MLXRandom.categorical(logits * (1 / temperature)) : argMax(logits, axis: -1)
     }
 }

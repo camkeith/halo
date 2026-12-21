@@ -20,8 +20,18 @@ public enum MemoryPolicy {
         return 256 * mebibyte
     }
 
-    /// Sets the cache limit for this Mac. Called once at service start.
+    /// Operations per GPU command buffer below 24 GiB of memory; nil keeps MLX's own 40 or 50. A buffer's
+    /// intermediate arrays stay allocated until it finishes, so short ones lower the peak of a prefill step
+    /// (Qwen3.5-4B, 512 tokens: 3,663 to 3,352 MB against 40) at the same speed.
+    public static func operationsPerBuffer(memoryBytes: UInt64) -> Int? {
+        memoryBytes < 24 * HardwareModelTiers.gibibyte ? 10 : nil
+    }
+
+    /// Sets the limits for this Mac. Called once at service start, before MLX reads its environment.
     public static func apply(memoryBytes: UInt64) {
+        if let operations = operationsPerBuffer(memoryBytes: memoryBytes) {
+            setenv("MLX_MAX_OPS_PER_BUFFER", String(operations), 0)
+        }
         Memory.cacheLimit = cacheLimit(memoryBytes: memoryBytes)
     }
 }
