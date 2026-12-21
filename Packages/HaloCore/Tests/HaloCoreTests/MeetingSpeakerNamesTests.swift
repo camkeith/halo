@@ -226,9 +226,16 @@ import Testing
     }
 
     @Test func privateUseAndUnassignedDraw() {
-        for name in ["\u{F8FF}", "\u{F8FF} Jon", "\u{0378}", "Jon\u{1FAFF}", "\u{EFFFD}"] {
+        for name in ["\u{F8FF}", "\u{F8FF} Jon", "Jon\u{0378}", "Jon\u{1FAFF}", "x\u{EFFFD}"] {
             #expect(
                 scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
+        }
+        // Notes chore: alone, a private-use or unassigned character may draw nothing, so only the Apple logo is a name.
+        for text in [
+            "\u{F850}", "\u{F870}\u{F871}", "\u{0E00}", "\u{0378}", "\u{EFFFD}", "\u{E000} \u{FB0F}",
+            "\u{FFFC}\u{F850}",
+        ] {
+            #expect(MeetingSpeakerNames.typedName(text) == .invisible, "\(text.unicodeScalars.map(\.value))")
         }
         // Unassigned default-ignorable code points stay out: they are reserved to draw nothing.
         #expect(MeetingSpeakerNames.typedName("\u{FFF0}\u{2065}\u{E0FFF}") == .invisible)

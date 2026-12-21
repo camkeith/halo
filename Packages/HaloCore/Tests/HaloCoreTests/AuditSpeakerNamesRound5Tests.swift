@@ -23,8 +23,9 @@ import Testing
         "\u{1F3F4}\u{E0075}\u{E0073}\u{E0030}\u{E0036}\u{E007F}",
         "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}",
         "\u{05D0}\u{2068}\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\u{2069}",
-        // Private use and unassigned stay in a name ("Me" with the Apple logo is refused as "Me" since the notes chore)
-        "\u{F8FF}", "\u{E000}", "\u{F0000}", "Jon\u{F8FF}", "x\u{1FAFF}", "\u{0378}",
+        // Private use and unassigned stay in a name ("Me" with the Apple logo is refused as "Me", and alone only the
+        // Apple logo is a name, since the notes chore)
+        "\u{F8FF}", "Jon\u{E000}", "x\u{F0000}", "Jon\u{F8FF}", "x\u{1FAFF}", "x\u{0378}",
         // Emoji selectors that stay at the end
         "\u{2764}\u{FE0F}", "Jon \u{2764}\u{FE0F}", "Jon\u{FE00}", "1\u{FE0F}\u{20E3}",
     ])

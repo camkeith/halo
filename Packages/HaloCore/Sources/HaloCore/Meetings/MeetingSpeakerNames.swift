@@ -90,8 +90,8 @@ public enum MeetingSpeakerNames {
     ///   a kept direction mark or isolate does not split a run, a run at the very start or end goes, inside an isolate
     ///   too, and a run's space beside an isolate's edge sits outside it (before its initiator, after its PDI). The
     ///   Ogham space mark draws a stroke at the baseline, so it stays as a character of the name.
-    /// Private-use and unassigned characters stay and count as drawing (the Apple logo is a name). Text of only
-    /// White_Space is no name; text that draws nothing is refused. The name is a label when, without the direction
+    /// Private-use and unassigned characters stay, but only the Apple logo (U+F8FF) counts as drawing on its own, since
+    /// some draw nothing. Text of only White_Space is no name; text with no character sure to draw is refused. The name is a label when, without the direction
     /// marks, isolates, joiners, selectors and tags, and without the private-use and unassigned characters, the object
     /// replacement character and the null notehead (some draw nothing inside a name, so "Me\u{F850}" draws "Me"), in
     /// compatibility form, without case and with its spaces as single spaces, it is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the
@@ -157,7 +157,11 @@ public enum MeetingSpeakerNames {
         var words = spaced(kept)
         while let last = words.last, endsNothing(last, after: words.dropLast().last) { words.removeLast() }
         let name = String(String.UnicodeScalarView(words))
-        guard words.contains(where: drawsGlyph) else { return .invisible }
+        // A name needs a character sure to draw: a private-use or unassigned character may draw nothing ("\u{F850}"
+        // alone draws an empty gutter), except the Apple logo.
+        guard words.contains(where: { drawsGlyph($0) && (!mayDrawNothing($0) || $0.value == 0xF8FF) }) else {
+            return .invisible
+        }
         let plain = String(
             String.UnicodeScalarView(
                 words.filter { !isModifier($0.value) && !isTag($0.value) && !mayDrawNothing($0) }
