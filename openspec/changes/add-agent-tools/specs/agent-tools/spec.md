@@ -133,7 +133,11 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** Undo is done, and that other text stays
 
 #### Scenario: An owner's line starts like Halo's deleted line
-- **WHEN** the owner deleted the line Ask added beside a line of their own that starts with the same characters (a list marker), and the save left Ask's labels on those characters
+- **WHEN** the owner deleted the line Ask added in the editor, beside a line of their own that starts with the same characters (a list marker), and presses Undo
+- **THEN** Undo is done, and the owner's line stays
+
+#### Scenario: A save outside the editor left Halo's labels on the owner's characters
+- **WHEN** a save that is not the editor's deleted the line Ask added beside a line of the owner's that starts with the same characters, and left Ask's labels on those characters
 - **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: A forgotten change

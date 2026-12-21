@@ -84,6 +84,21 @@ An agent commit MUST fail, and MUST write nothing, if it labels an inserted or r
 - **WHEN** the owner commits an insertion and labels that insertion third-party
 - **THEN** the inserted characters are third-party and the previous characters keep their labels
 
+### Requirement: Editor saves keep the editor's labels
+An owner's save from the note editor MUST store the labels the editor sends for the text it shows. It MUST raise every character of a line the save left whole (lines compared whole, a line break aside) to at least that character's previous label. It MUST NOT fail because of a label. In place of the owner rules of "Commits cannot launder unchanged taint", inside a line the save changed the editor's labels MUST stand. Agent commits and every other owner commit MUST follow those rules.
+
+#### Scenario: Editor save beside a deleted pasted line
+- **WHEN** the owner deletes a pasted third-party list line beside a list line they typed that starts with the same characters, and the editor sends no labels
+- **THEN** the save succeeds and the owner's line is first-party
+
+#### Scenario: Editor save cannot clear a line it left whole
+- **WHEN** an editor save sends no label for a tainted line it did not change
+- **THEN** the save succeeds and that line keeps its label
+
+#### Scenario: Letters the owner retypes are the owner's
+- **WHEN** the owner retypes part of a line Halo wrote and the editor sends Halo's label only on the letters it kept
+- **THEN** the retyped letters are first-party and the kept letters keep Halo's label
+
 ### Requirement: Undo carries taint onto the merged text
 Undo MUST assign taint on the merged body from the text that remains. Characters that stay from the current body MUST keep the current version's labels. Characters restored from the earlier version MUST take that earlier version's labels.
 
