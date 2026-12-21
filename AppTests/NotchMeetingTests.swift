@@ -751,28 +751,139 @@
             let bar = Self.linkAndBar(now: { clock.now }).bar
             bar.attach(meetings: rig.coordinator)
             await rig.coordinator.start(source: .manual)
-            let id = try #require(rig.coordinator.currentMeetingID)
-            if fromPaused { await rig.coordinator.pause() }
-            func barPaused() -> Bool? {
-                guard case .meeting(let state) = bar.renderedModel.kind else { return nil }
-                if case .paused = state { return true }
-                return false
-            }
-            try #require(await eventually { barPaused() == fromPaused })
-            let flipped: MeetingActivity = fromPaused ? .recording(id) : .paused(id)
-            let original: MeetingActivity = fromPaused ? .paused(id) : .recording(id)
-            clock.now += 1  // well past the hold from the setup's own pause
+            // The meeting stops however the checks end, so its bar hides before the next test (a `defer` cannot
+            // await the stop).
+            var failure: (any Error)?
+            do {
+                let id = try #require(rig.coordinator.currentMeetingID)
+                if fromPaused { await rig.coordinator.pause() }
+                try #require(await eventually { Self.barPaused(bar) == fromPaused })
+                let flipped: MeetingActivity = fromPaused ? .recording(id) : .paused(id)
+                let original: MeetingActivity = fromPaused ? .paused(id) : .recording(id)
+                clock.now += 1  // well past the hold from the setup's own pause
 
+                bar.pauseTapped()
+                try #require(
+                    await eventually { rig.coordinator.activity == flipped && Self.barPaused(bar) == !fromPaused })
+                clock.now += 0.15
+                bar.pauseTapped()
+                for _ in 0..<10 { await Task.yield() }
+                #expect(rig.coordinator.activity == flipped, "the double-click's second click does nothing")
+
+                clock.now += 0.2
+                bar.pauseTapped()
+                #expect(await eventually { rig.coordinator.activity == original }, "a click after 300 ms acts")
+            } catch {
+                failure = error
+            }
+            await rig.coordinator.stop(reason: .owner)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
+            if let failure { throw failure }
+        }
+
+        /// Audit round 3: whether the floating bar draws its meeting paused.
+        private static func barPaused(_ bar: FloatingBarController) -> Bool? {
+            guard case .meeting(let state) = bar.renderedModel.kind else { return nil }
+            if case .paused = state { return true }
+            return false
+        }
+
+        /// Makes a left mouse-up with `clickCount` the app's current event, as AppKit does while it handles a click
+        /// and keeps afterwards. `age` seconds old.
+        private static func makeCurrentMouseUp(clickCount: Int, age: TimeInterval = 0) {
+            let event = NSEvent.mouseEvent(
+                with: .leftMouseUp, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime - age, windowNumber: 0, context: nil, eventNumber: 0,
+                clickCount: clickCount, pressure: 0)
+            guard let event else { return }
+            NSApp.postEvent(event, atStart: true)
+            _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+        }
+
+        /// Audit round 3: VoiceOver's press reaches the button with no event of its own, so `NSApp.currentEvent` is
+        /// still the last event Halo handled. After the person double-clicked anywhere in Halo (the bar's Pause
+        /// included), a VoiceOver press on Pause must still pause.
+        @Test func aVoiceOverPressAfterAnEarlierDoubleClickStillPauses() async throws {
+            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            let clock = Clock()
+            let bar = Self.linkAndBar(now: { clock.now }).bar
+            bar.attach(meetings: rig.coordinator)
+            await rig.coordinator.start(source: .manual)
+            let id = try #require(rig.coordinator.currentMeetingID)
+            try #require(await eventually { Self.barPaused(bar) == false })
+            clock.now += 1
+            Self.makeCurrentMouseUp(clickCount: 2, age: 30)
             bar.pauseTapped()
-            try #require(await eventually { rig.coordinator.activity == flipped && barPaused() == !fromPaused })
-            clock.now += 0.15
+            #expect(await eventually { rig.coordinator.activity == .paused(id) }, "a VoiceOver press pauses")
+            await rig.coordinator.stop(reason: .owner)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
+        }
+
+        /// Audit round 3: the bar's hold after Pause turns into Resume ends at exactly 300 ms, as the dial's does; a
+        /// triple click's third click is held as the second is; and a click that lands after the meeting paused
+        /// elsewhere but before the bar redrew stays a pause.
+        @Test func theBarsHoldEdgesAndATripleClick() async throws {
+            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            let clock = Clock()
+            let bar = Self.linkAndBar(now: { clock.now }).bar
+            bar.attach(meetings: rig.coordinator)
+            await rig.coordinator.start(source: .manual)
+            let id = try #require(rig.coordinator.currentMeetingID)
+            try #require(await eventually { Self.barPaused(bar) == false })
+            clock.now += 1
+
+            Self.makeCurrentMouseUp(clickCount: 1)
+            bar.pauseTapped()
+            try #require(await eventually { rig.coordinator.activity == .paused(id) && Self.barPaused(bar) == true })
+            let swapAt = clock.now
+            Self.makeCurrentMouseUp(clickCount: 3)
+            clock.now = swapAt + 1
             bar.pauseTapped()
             for _ in 0..<10 { await Task.yield() }
-            #expect(rig.coordinator.activity == flipped, "the double-click's second click does nothing")
+            #expect(rig.coordinator.activity == .paused(id), "a triple click's third click does nothing")
 
-            clock.now += 0.2
+            Self.makeCurrentMouseUp(clickCount: 1)
+            clock.now = swapAt + BodyClickGate.swapDelay - 0.001
             bar.pauseTapped()
-            #expect(await eventually { rig.coordinator.activity == original }, "a click after 300 ms acts")
+            for _ in 0..<10 { await Task.yield() }
+            #expect(rig.coordinator.activity == .paused(id), "299 ms after the swap the click is held")
+            clock.now = swapAt + BodyClickGate.swapDelay
+            bar.pauseTapped()
+            try #require(
+                await eventually { rig.coordinator.activity == .recording(id) && Self.barPaused(bar) == false })
+
+            // The meeting pauses from the menu; a click on the bar's Pause before it redraws only pauses again.
+            clock.now += 1
+            await rig.coordinator.pause()
+            bar.pauseTapped()
+            for _ in 0..<10 { await Task.yield() }
+            #expect(rig.coordinator.activity == .paused(id), "a flip during the click never resumes")
+            await rig.coordinator.stop(reason: .owner)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
+        }
+
+        /// Audit round 3: an offer from a relaunched app (same name, new pid) and a second process of the same app.
+        @Test func recordOfferWithAStalePidOrAnotherProcessOfTheSameApp() async throws {
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            rig.coordinator.callActivityChanged(MeetingRig.zoom())
+            #expect(rig.coordinator.offer?.pid == 900)
+            // A menu or dial drawn for an earlier Zoom process (pid 899) records nothing.
+            await rig.coordinator.recordOffer(pid: 899, appName: "Zoom")
+            // The same pid under another app's name (pid reuse) records nothing.
+            await rig.coordinator.recordOffer(pid: 900, appName: "zoom")
+            #expect(rig.coordinator.currentMeetingID == nil)
+            #expect(rig.mics.isEmpty)
+            // Twice for the offered call starts one meeting.
+            await rig.coordinator.recordOffer(pid: 900, appName: "Zoom")
+            await rig.coordinator.recordOffer(pid: 900, appName: "Zoom")
+            try #require(await eventually { rig.coordinator.currentMeetingID != nil })
+            let id = try #require(rig.coordinator.currentMeetingID)
+            #expect(try await rig.store.meetingIDs(in: [.recording]) == [id])
             await rig.coordinator.stop(reason: .owner)
             _ = await rig.until { rig.coordinator.postPass.isIdle }
         }
