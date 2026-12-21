@@ -6,7 +6,8 @@ import Testing
 /// Block components from "/" (design D2): decided on the note with the `/query` removed.
 extension BlockEditsTests {
     @Test func slashWithTextAfterIt() {
-        expectSlash(.divider, "Plans /divider‸ for Q3", "Plans  for Q3\n\n---\n\n‸", blocks: ["p Plans  for Q3", "rule"])
+        expectSlash(
+            .divider, "Plans /divider‸ for Q3", "Plans  for Q3\n\n---\n\n‸", blocks: ["p Plans  for Q3", "rule"])
         expectSlash(table, "Plans /table‸ for Q3\nNext", "Plans  for Q3\n\nT‸\n\nNext")
     }
 
@@ -41,7 +42,8 @@ extension BlockEditsTests {
         let note = "Intro\nSecond\n2. Call Jon"
         let typed = (note as NSString).replacingCharacters(in: NSRange(location: 6, length: 6), with: "/table")
         let edit = BlockEdits.insert(table, in: typed, replacingQuery: NSRange(location: 6, length: 6))
-        expectEdit(edit, from: typed, "Intro\n\nT‸\n\n2. Call Jon", blocks: ["p Intro", "table", "ol", "  li 2. Call Jon"])
+        expectEdit(
+            edit, from: typed, "Intro\n\nT‸\n\n2. Call Jon", blocks: ["p Intro", "table", "ol", "  li 2. Call Jon"])
     }
 
     @Test func slashAfterAHardBreak() {
@@ -66,7 +68,8 @@ extension BlockEditsTests {
 
     @Test func markerUnderAQuoteParagraphKeepsTheQuotePrefix() {
         let edit = slash(table, "> Plans\n> - /table")
-        expectEdit(edit, from: "> Plans\n> - /table", "> Plans\n>\n> - \n\nT‸\n\n", blocks: ["quote", "    li -", "table"])
+        expectEdit(
+            edit, from: "> Plans\n> - /table", "> Plans\n>\n> - \n\nT‸\n\n", blocks: ["quote", "    li -", "table"])
         let quote = HaloMarkdown.parse(edit.change.text).blocks
         #expect(quote.contains { $0.kind == .paragraph && $0.depth == 0 } == false)
         #expect(quote.contains { if case .listItem = $0.kind { true } else { false } })
@@ -127,9 +130,12 @@ extension BlockEditsTests {
         let source = text as NSString
         let slash = source.range(of: "/", options: .backwards)
         var end = slash.location
-        while end < source.length, !CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(source.character(at: end))!) {
+        while end < source.length,
+            !CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(source.character(at: end))!)
+        {
             end += 1
         }
-        return BlockEdits.insert(component, in: text, replacingQuery: NSRange(location: slash.location, length: end - slash.location))
+        return BlockEdits.insert(
+            component, in: text, replacingQuery: NSRange(location: slash.location, length: end - slash.location))
     }
 }

@@ -77,7 +77,8 @@ import Testing
         expectInsert(.divider, "Plans\n‸", "Plans\n\n---\n\n‸")
         expectInsert(table, "Plans\n\n‸", "Plans\n\nT‸\n\n")
         expectInsert(.quote, "Plans‸", "Plans\n\n> ‸\n\n")
-        expectInsert(.callout(type: "note"), "Plans‸", "Plans\n\n> [!note]\n> ‸\n\n", blocks: ["p Plans", "callout note"])
+        expectInsert(
+            .callout(type: "note"), "Plans‸", "Plans\n\n> [!note]\n> ‸\n\n", blocks: ["p Plans", "callout note"])
     }
 
     // MARK: Front matter
@@ -186,8 +187,10 @@ import Testing
         expectInsert(
             .checklist, "- a\n- b‸\n- c", "- a\n- b\n- [ ] ‸\n- c",
             blocks: ["ul", "  li - a", "  li - b", "  li - [ ]", "  li - c"])
-        expectInsert(.numberedList, "1. a‸\n2. b", "1. a\n2. ‸\n3. b", blocks: ["ol", "  li 1. a", "  li 2.", "  li 3. b"])
-        expectInsert(.numberedList, "1. a‸\n- b", "1. a\n2. ‸\n- b", blocks: ["ol", "  li 1. a", "  li 2.", "ul", "  li - b"])
+        expectInsert(
+            .numberedList, "1. a‸\n2. b", "1. a\n2. ‸\n3. b", blocks: ["ol", "  li 1. a", "  li 2.", "  li 3. b"])
+        expectInsert(
+            .numberedList, "1. a‸\n- b", "1. a\n2. ‸\n- b", blocks: ["ol", "  li 1. a", "  li 2.", "ul", "  li - b"])
         expectInsert(.numberedList, "1. a‸\n1. b", "1. a\n1. ‸\n1. b")
         expectInsert(.numberedList, "1. a\n1. b‸", "1. a\n1. b\n1. ‸")
         expectInsert(.numberedList, "9. a‸", "9. a\n10. ‸")
@@ -195,13 +198,15 @@ import Testing
         expectInsert(.numberedList, "1. a‸\n2. b\n7. c", "1. a\n2. ‸\n2. b\n7. c")
         expectInsert(.bulletedList, "* a‸", "* a\n* ‸")
         expectInsert(.bulletedList, "- a‸\n\nPara", "- a\n- ‸\n\nPara", blocks: ["ul", "  li - a", "  li -", "p Para"])
-        expectInsert(.checklist, "- a‸\n  - a1", "- a\n  - a1\n- [ ] ‸", blocks: ["ul", "  li - a", "    li - a1", "  li - [ ]"])
+        expectInsert(
+            .checklist, "- a‸\n  - a1", "- a\n  - a1\n- [ ] ‸", blocks: ["ul", "  li - a", "    li - a1", "  li - [ ]"])
         // Items written after spaces are one placement block (the wide clause), so the item goes after both.
         expectInsert(.bulletedList, "  - a‸\n  - b", "  - a\n  - b\n  - ‸")
     }
 
     @Test func otherListKindsGetABlankLine() {
-        expectInsert(.checklist, "* a\n* b‸", "* a\n* b\n\n- [ ] ‸", blocks: ["ul", "  li * a", "  li * b", "ul", "  li - [ ]"])
+        expectInsert(
+            .checklist, "* a\n* b‸", "* a\n* b\n\n- [ ] ‸", blocks: ["ul", "  li * a", "  li * b", "ul", "  li - [ ]"])
         expectInsert(.numberedList, "- a‸", "- a\n\n1. ‸", blocks: ["ul", "  li - a", "ol", "  li 1."])
     }
 
@@ -220,8 +225,11 @@ import Testing
         expectInsert(
             table, "1. One‸\n   > quote\n2. Two", "1. One\n   > quote\n\nT‸\n\n2. Two",
             blocks: ["ol", "  li 1. One", "table", "ol", "  li 2. Two"])
-        expectInsert(table, "- a‸\n  ***\n- b", "- a\n  ***\n\nT‸\n\n- b", blocks: ["ul", "  li - a", "table", "ul", "  li - b"])
-        expectInsert(table, "10. a‸\n    - a1", "10. a\n    - a1\n\nT‸\n\n", blocks: ["ol", "  li 10. a", "    li - a1", "table"])
+        expectInsert(
+            table, "- a‸\n  ***\n- b", "- a\n  ***\n\nT‸\n\n- b", blocks: ["ul", "  li - a", "table", "ul", "  li - b"])
+        expectInsert(
+            table, "10. a‸\n    - a1", "10. a\n    - a1\n\nT‸\n\n",
+            blocks: ["ol", "  li 10. a", "    li - a1", "table"])
         expectInsert(
             table, "- a\n  - a1‸\n    - a2\n- b", "- a\n  - a1\n    - a2\n\nT‸\n\n- b",
             blocks: ["ul", "  li - a", "    li - a1", "      li - a2", "table", "ul", "  li - b"])

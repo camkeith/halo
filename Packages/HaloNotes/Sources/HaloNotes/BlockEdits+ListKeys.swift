@@ -114,8 +114,11 @@ extension BlockEdits.Document {
             }
             let marker = nextMarker(after: item, on: current)
             let inserted = lineEnding + lead + marker.text
-            var pieces = [Piece(range: NSRange(location: caret, length: 0), text: inserted,
-                caret: (inserted as NSString).length)]
+            var pieces = [
+                Piece(
+                    range: NSRange(location: caret, length: 0), text: inserted,
+                    caret: (inserted as NSString).length)
+            ]
             pieces += marker.renumbering
             return finish(pieces)
         }
@@ -127,8 +130,11 @@ extension BlockEdits.Document {
             let prefix = String(repeating: "> ", count: max(1, quote.depth))
             let at = head ? max(caret, marked(current).contentStart) : caret
             let inserted = lineEnding + prefix
-            return finish([Piece(range: NSRange(location: at, length: 0), text: inserted,
-                caret: (inserted as NSString).length)])
+            return finish([
+                Piece(
+                    range: NSRange(location: at, length: 0), text: inserted,
+                    caret: (inserted as NSString).length)
+            ])
         }
         return nil
     }
@@ -256,7 +262,9 @@ extension BlockEdits.Document {
             while remove < delta, nested.start + remove < nested.end, units[nested.start + remove] == Unit.space {
                 remove += 1
             }
-            if remove > 0 { pieces.append(Piece(range: NSRange(location: nested.start, length: remove), text: "", caret: nil)) }
+            if remove > 0 {
+                pieces.append(Piece(range: NSRange(location: nested.start, length: remove), text: "", caret: nil))
+            }
         }
         if let number = item.number, let range = item.numberRange, let index = blockIndex(holding: current.start) {
             // The old list's later items close the gap; the item follows its parent in the parent's list.

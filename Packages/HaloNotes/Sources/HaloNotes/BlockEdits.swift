@@ -192,7 +192,8 @@ public enum BlockEdits {
                 let gap = source.substring(
                     with: NSRange(location: last.range.end, length: max(0, edit.range.location - last.range.end)))
                 last.replacement += gap + edit.replacement
-                last.range = NSRange(location: last.range.location, length: max(last.range.end, edit.range.end) - last.range.location)
+                last.range = NSRange(
+                    location: last.range.location, length: max(last.range.end, edit.range.end) - last.range.location)
                 merged[merged.count - 1] = last
             } else {
                 merged.append(edit)
@@ -314,7 +315,8 @@ extension BlockEdits {
         func caretLine(for selection: NSRange) -> Int {
             let end = min(selection.location + selection.length, units.count)
             let start = lineStart(containing: end)
-            if selection.length > 0, end == start, end > selection.location, let previous = previousLine(before: start) {
+            if selection.length > 0, end == start, end > selection.location, let previous = previousLine(before: start)
+            {
                 return previous.start
             }
             return start
@@ -672,8 +674,11 @@ extension BlockEdits.Document {
         let end = lastContentEnd(before: placement.end)
         if let list = sameKindList(component, placementStart: placement.start, end: end) {
             let (marker, caret) = markup(component, listMarker: list.marker)
-            var pieces = [Piece(range: NSRange(location: end, length: 0), text: lineEnding + list.indent + marker,
-                caret: (lineEnding as NSString).length + (list.indent as NSString).length + caret)]
+            var pieces = [
+                Piece(
+                    range: NSRange(location: end, length: 0), text: lineEnding + list.indent + marker,
+                    caret: (lineEnding as NSString).length + (list.indent as NSString).length + caret)
+            ]
             pieces += renumber(list.list, from: list.number)
             return pieces
         }
@@ -695,24 +700,36 @@ extension BlockEdits.Document {
                 let unitBreak = component.isUnit ? breaks(2) : ""
                 let body = component.isUnit ? "" : content
                 let text = lead + (component.isUnit ? content : "") + unitBreak + body
-                return [Piece(range: NSRange(location: units.count, length: 0), text: text,
-                    caret: (text as NSString).length)]
+                return [
+                    Piece(
+                        range: NSRange(location: units.count, length: 0), text: text,
+                        caret: (text as NSString).length)
+                ]
             }
             let trailing = component.needsLineAfterAtEnd ? breaks(2) : ""
-            return [Piece(range: NSRange(location: units.count, length: 0), text: lead + content + trailing,
-                caret: leadLength + caret)]
+            return [
+                Piece(
+                    range: NSRange(location: units.count, length: 0), text: lead + content + trailing,
+                    caret: leadLength + caret)
+            ]
         }
         let existing = gap(after: end).breaks
         let lead = breaks(2)
         if component.isUnit {
             let text = lead + content + breaks(2)
             let caretAt = (text as NSString).length
-            return [Piece(range: NSRange(location: end, length: 0), text: text + breaks(2 - existing),
-                caret: caretAt)]
+            return [
+                Piece(
+                    range: NSRange(location: end, length: 0), text: text + breaks(2 - existing),
+                    caret: caretAt)
+            ]
         }
         let text = lead + content
-        return [Piece(range: NSRange(location: end, length: 0), text: text + breaks(2 - existing),
-            caret: 2 * newline + caret)]
+        return [
+            Piece(
+                range: NSRange(location: end, length: 0), text: text + breaks(2 - existing),
+                caret: 2 * newline + caret)
+        ]
     }
 
     func isBody(_ component: Component) -> Bool {
@@ -724,10 +741,12 @@ extension BlockEdits.Document {
     /// fence's character repeated to its length (design D2).
     func openFenceClose() -> String? {
         guard let last = blocks.last, let fence = last.endState.fence else { return nil }
-        guard let opener = blocks.last(where: {
-            if case .codeBlock(fenced: true) = $0.kind { return $0.entryState.fence == nil }
-            return false
-        }) else { return nil }
+        guard
+            let opener = blocks.last(where: {
+                if case .codeBlock(fenced: true) = $0.kind { return $0.entryState.fence == nil }
+                return false
+            })
+        else { return nil }
         let first = line(at: opener.range.location)
         let (_, firstNonSpace) = units.indentation(first.start, first.end)
         let indent = units.string(NSRange(first.start, firstNonSpace))
@@ -762,7 +781,8 @@ extension BlockEdits.Document {
         if following.next == nil {
             if component.isUnit {
                 let text = lead + content + breaks(2 - following.breaks)
-                let caretAt = leadLength + (content as NSString).length
+                let caretAt =
+                    leadLength + (content as NSString).length
                     + 2 * (lineEnding as NSString).length
                 return [Piece(range: range, text: text, caret: caretAt)]
             }
@@ -771,8 +791,11 @@ extension BlockEdits.Document {
         }
         if component.isUnit {
             let text = lead + content + breaks(2)
-            return [Piece(range: range, text: text + breaks(2 - following.breaks),
-                caret: (text as NSString).length)]
+            return [
+                Piece(
+                    range: range, text: text + breaks(2 - following.breaks),
+                    caret: (text as NSString).length)
+            ]
         }
         return [Piece(range: range, text: lead + content + breaks(2 - following.breaks), caret: leadLength + caret)]
     }
@@ -891,7 +914,8 @@ extension BlockEdits.Document {
             return ListContext(indent: first.indent, marker: "- ", number: nil, list: list)
         case .numbered:
             guard let number = last.number, let delimiter = last.delimiter else { return nil }
-            let next = Self.nextNumber(in: list.before.compactMap(\.number) + list.after.compactMap(\.number), last: number)
+            let next = Self.nextNumber(
+                in: list.before.compactMap(\.number) + list.after.compactMap(\.number), last: number)
             let character = delimiter == Unit.closeParen ? ")" : "."
             return ListContext(indent: first.indent, marker: "\(next)\(character) ", number: next, list: list)
         }

@@ -227,7 +227,8 @@ extension BlockEdits.Document {
         }
         if case .codeBlock(let language) = target {
             pieces.append(
-                Piece(range: NSRange(location: firstLine.start, length: 0), text: "```" + language + newline, caret: nil))
+                Piece(
+                    range: NSRange(location: firstLine.start, length: 0), text: "```" + language + newline, caret: nil))
             pieces.append(Piece(range: NSRange(location: lastLine.end, length: 0), text: newline + "```", caret: nil))
         }
         // A code block keeps its lines byte for byte, wrapped or unwrapped into body text.
@@ -268,7 +269,8 @@ extension BlockEdits.Document {
                 pieces.append(minimal(NSRange(mark.line.start, mark.contentStart), prefix))
                 if isTitle {
                     pieces.append(
-                        Piece(range: NSRange(location: mark.line.end, length: 0),
+                        Piece(
+                            range: NSRange(location: mark.line.end, length: 0),
                             text: newline + (quoted ? ">" : ""), caret: nil))
                     previous = nil
                     continue
@@ -286,7 +288,8 @@ extension BlockEdits.Document {
         }
         // Isolation (design D3): a blank line above when the line above would absorb the result, and one below
         // when the line below would be absorbed by it or change it.
-        if let next = after.map({ line(at: $0) }), !isBlank(next), needsBlankBelow(next, last: lastLine, target: target) {
+        if let next = after.map({ line(at: $0) }), !isBlank(next), needsBlankBelow(next, last: lastLine, target: target)
+        {
             pieces.append(Piece(range: NSRange(location: lastLine.end, length: 0), text: newline, caret: nil))
         }
         // Numbered items left at the list's start: a removal renumbers the rest.
@@ -381,7 +384,8 @@ extension BlockEdits.Document {
             suffix += 1
         }
         let replaced = NSRange(location: range.location + prefix, length: old.count - prefix - suffix)
-        let inserted = String(utf16CodeUnits: Array(new[prefix..<(new.count - suffix)]), count: new.count - prefix - suffix)
+        let inserted = String(
+            utf16CodeUnits: Array(new[prefix..<(new.count - suffix)]), count: new.count - prefix - suffix)
         return Piece(range: replaced, text: inserted, caret: nil)
     }
 
@@ -396,7 +400,9 @@ extension BlockEdits.Document {
                 let (columns, firstNonSpace) = units.indentation(current.start, current.end)
                 guard columns > item.indentColumns else { break }
                 var remove = 0
-                while remove < width, current.start + remove < firstNonSpace, units[current.start + remove] == Unit.space {
+                while remove < width, current.start + remove < firstNonSpace,
+                    units[current.start + remove] == Unit.space
+                {
                     remove += 1
                 }
                 if remove > 0 {
@@ -509,7 +515,8 @@ extension BlockEdits.Document {
         var result: [Piece] = []
         for piece in sorted {
             if var last = result.last, piece.range.location <= last.range.end {
-                let gap = piece.range.location > last.range.end
+                let gap =
+                    piece.range.location > last.range.end
                     ? units.string(NSRange(last.range.end, piece.range.location)) : ""
                 last.text += gap + piece.text
                 last.range = NSRange(last.range.location, max(last.range.end, piece.range.end))

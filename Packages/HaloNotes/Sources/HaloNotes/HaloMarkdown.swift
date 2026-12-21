@@ -124,7 +124,8 @@ private struct Parser {
                 aliases.append(contentsOf: items.map(\.0).filter { !$0.isEmpty })
             default:
                 for (_, range) in items {
-                    guard let link = HaloInline.wikilink(units, at: range.location, limit: range.end, inTableRow: false),
+                    guard
+                        let link = HaloInline.wikilink(units, at: range.location, limit: range.end, inTableRow: false),
                         link.kind == .link, link.range == range
                     else { continue }
                     var propertyLink = link

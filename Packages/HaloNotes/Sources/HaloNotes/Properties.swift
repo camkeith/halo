@@ -102,7 +102,8 @@ public enum PropertyType: String, Sendable, Hashable, CaseIterable {
     /// Exactly one `[[link]]`.
     static func isLink(_ value: String) -> Bool {
         let units = Array(value.utf16)
-        guard let link = HaloInline.wikilink(units, at: 0, limit: units.count, inTableRow: false), link.kind == .link else {
+        guard let link = HaloInline.wikilink(units, at: 0, limit: units.count, inTableRow: false), link.kind == .link
+        else {
             return false
         }
         return link.range.length == units.count

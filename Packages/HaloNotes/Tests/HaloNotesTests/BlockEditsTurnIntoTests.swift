@@ -34,7 +34,9 @@ extension BlockEditsTests {
         turn(
             .bodyText(""), "- [ ] a\n- [ ] b‸\n- [ ] c", "- [ ] a\n\nb\n\n- [ ] c",
             blocks: ["ul", "  li - [ ] a", "p b", "ul", "  li - [ ] c"])
-        turn(.bodyText(""), "1. a\n2. b‸\n3. c", "1. a\n\nb\n\n3. c", blocks: ["ol", "  li 1. a", "p b", "ol", "  li 3. c"])
+        turn(
+            .bodyText(""), "1. a\n2. b‸\n3. c", "1. a\n\nb\n\n3. c",
+            blocks: ["ol", "  li 1. a", "p b", "ol", "  li 3. c"])
         turn(
             .bodyText(""), "- a\n- b‸\n  - b1\n    - b11\n- c", "- a\n\nb\n\n- b1\n  - b11\n- c",
             blocks: ["ul", "  li - a", "p b", "ul", "  li - b1", "    li - b11", "  li - c"])
@@ -66,7 +68,9 @@ extension BlockEditsTests {
     }
 
     @Test func headingJoinsAParagraphsLines() {
-        turn(.heading(2), "«Plans for\nJon\nand Cameron»", "## Plans for Jon and Cameron", blocks: ["h2 Plans for Jon and Cameron"])
+        turn(
+            .heading(2), "«Plans for\nJon\nand Cameron»", "## Plans for Jon and Cameron",
+            blocks: ["h2 Plans for Jon and Cameron"])
         turn(.heading(2), "«Plans for  \nJon»", "## Plans for Jon", blocks: ["h2 Plans for Jon"])
         turn(.heading(2), "«Plans for\\\nJon\\\\\nnow»", "## Plans for Jon\\\\ now")
         turn(.heading(1), "«Plans\n\nNext»", "# Plans\n\n# Next", blocks: ["h1 Plans", "h1 Next"])
@@ -75,12 +79,16 @@ extension BlockEditsTests {
 
     @Test func calloutsTurnIntoOtherKinds() {
         let callout = "> [!tip] Before you ship\n> Run the tests"
-        turn(.bodyText(""), "> [!tip]‸ Before you ship\n> Run the tests", "Before you ship\n\nRun the tests",
+        turn(
+            .bodyText(""), "> [!tip]‸ Before you ship\n> Run the tests", "Before you ship\n\nRun the tests",
             blocks: ["p Before you ship", "p Run the tests"])
-        turn(.quote, "> [!tip]‸ Before you ship\n> Run the tests", "> Before you ship\n>\n> Run the tests", blocks: ["quote"])
+        turn(
+            .quote, "> [!tip]‸ Before you ship\n> Run the tests", "> Before you ship\n>\n> Run the tests",
+            blocks: ["quote"])
         turn(.bulletedList, "> [!tip]‸ Before you ship\n> Run the tests", "- Before you ship\n\n- Run the tests")
         turn(.bulletedList, "«> [!tip]\n> a»", "- a", blocks: ["ul", "  li - a"])
-        turn(.callout(type: "warning"), "> [!tip]‸ Before you ship\n> Run the tests",
+        turn(
+            .callout(type: "warning"), "> [!tip]‸ Before you ship\n> Run the tests",
             "> [!warning] Before you ship\n> Run the tests", blocks: ["callout warning"])
         #expect(shape(callout) == ["callout tip"])
     }
@@ -109,9 +117,11 @@ extension BlockEditsTests {
 
     /// Marker changes touch only the characters that differ, so unchanged marker characters keep their runs.
     @Test func markerChangesAreMinimal() throws {
-        let checklist = try #require(BlockEdits.turnInto(.checklist, in: "- item", selection: NSRange(location: 3, length: 0)))
+        let checklist = try #require(
+            BlockEdits.turnInto(.checklist, in: "- item", selection: NSRange(location: 3, length: 0)))
         #expect(checklist.change.replacements.map(\.original) == [NSRange(location: 2, length: 0)])
-        let heading = try #require(BlockEdits.turnInto(.heading(3), in: "## Plans", selection: NSRange(location: 4, length: 0)))
+        let heading = try #require(
+            BlockEdits.turnInto(.heading(3), in: "## Plans", selection: NSRange(location: 4, length: 0)))
         #expect(heading.change.text == "### Plans")
         #expect(heading.change.replacements.allSatisfy { $0.original.length == 0 })
     }
@@ -124,8 +134,12 @@ extension BlockEditsTests {
     }
 
     @Test func turnIntoIsOffInFrontMatterAndTables() {
-        #expect(BlockEdits.turnInto(.heading(1), in: "---\ntitle: a\n---\nBody", selection: NSRange(location: 5, length: 0)) == nil)
-        #expect(BlockEdits.turnInto(.quote, in: "| a | b |\n| --- | --- |\n| 1 | 2 |", selection: NSRange(location: 2, length: 0)) == nil)
+        #expect(
+            BlockEdits.turnInto(.heading(1), in: "---\ntitle: a\n---\nBody", selection: NSRange(location: 5, length: 0))
+                == nil)
+        #expect(
+            BlockEdits.turnInto(
+                .quote, in: "| a | b |\n| --- | --- |\n| 1 | 2 |", selection: NSRange(location: 2, length: 0)) == nil)
         #expect(BlockEdits.turnInto(table, in: "Plans", selection: NSRange(location: 2, length: 0)) == nil)
     }
 }

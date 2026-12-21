@@ -46,7 +46,9 @@ extension BlockEditsTests {
         key(returnKey, "* a‸", "* a\n* ‸")
         key(returnKey, "1. a\n2. b\n3. c‸", "1. a\n2. b\n3. c\n4. ‸")
         key(returnKey, "1. a\n1. b\n1. c‸", "1. a\n1. b\n1. c\n1. ‸")
-        key(returnKey, "1. a‸\n2. b\n3. c", "1. a\n2. ‸\n3. b\n4. c", blocks: ["ol", "  li 1. a", "  li 2.", "  li 3. b", "  li 4. c"])
+        key(
+            returnKey, "1. a‸\n2. b\n3. c", "1. a\n2. ‸\n3. b\n4. c",
+            blocks: ["ol", "  li 1. a", "  li 2.", "  li 3. b", "  li 4. c"])
         key(returnKey, "9) a‸", "9) a\n10) ‸")
         key(returnKey, "  - a‸", "  - a\n  - ‸")
         key(returnKey, "- Plans‸ for Jon", "- Plans\n- ‸ for Jon")
@@ -116,7 +118,9 @@ extension BlockEditsTests {
         key({ edit(BlockEdits.outdent(in: $0, selection: $1)) }, "- a\n  - b‸", "- a\n- b‸")
         key({ edit(BlockEdits.outdent(in: $0, selection: $1)) }, "- a\n  - b‸\n    - b1", "- a\n- b‸\n  - b1")
         key({ edit(BlockEdits.outdent(in: $0, selection: $1)) }, "1. a\n   1. b‸\n2. c", "1. a\n2. b‸\n3. c")
-        key({ edit(BlockEdits.outdent(in: $0, selection: $1)) }, "1. a\n   1. x\n   2. y‸\n   3. z\n2. c", "1. a\n   1. x\n2. y‸\n   2. z\n3. c")
+        key(
+            { edit(BlockEdits.outdent(in: $0, selection: $1)) }, "1. a\n   1. x\n   2. y‸\n   3. z\n2. c",
+            "1. a\n   1. x\n2. y‸\n   2. z\n3. c")
         #expect(result({ BlockEdits.outdent(in: $0, selection: $1) }, "- a‸") == .refuse)
     }
 
@@ -135,8 +139,12 @@ extension BlockEditsTests {
     }
 
     @Test func backspaceAtAContentStart() {
-        key(backspaceAtStart, "- [ ] a\n- [ ] ‸b\n- [ ] c", "- [ ] a\n\n‸b\n\n- [ ] c", blocks: ["ul", "  li - [ ] a", "p b", "ul", "  li - [ ] c"])
-        key(backspaceAtStart, "1. a\n2. ‸b\n3. c", "1. a\n\n‸b\n\n3. c", blocks: ["ol", "  li 1. a", "p b", "ol", "  li 3. c"])
+        key(
+            backspaceAtStart, "- [ ] a\n- [ ] ‸b\n- [ ] c", "- [ ] a\n\n‸b\n\n- [ ] c",
+            blocks: ["ul", "  li - [ ] a", "p b", "ul", "  li - [ ] c"])
+        key(
+            backspaceAtStart, "1. a\n2. ‸b\n3. c", "1. a\n\n‸b\n\n3. c",
+            blocks: ["ol", "  li 1. a", "p b", "ol", "  li 3. c"])
         key(backspaceAtStart, "1. ‸a\n2. b\n3. c", "‸a\n\n1. b\n2. c", blocks: ["p a", "ol", "  li 1. b", "  li 2. c"])
         key(backspaceAtStart, "1. ‸a\n1. b\n1. c", "‸a\n\n1. b\n1. c")
         key(
@@ -155,7 +163,8 @@ extension BlockEditsTests {
     }
 
     @Test func returnOnEmptyMiddleItemThenBackspace() throws {
-        let first = try #require(BlockEdits.returnKey(in: "1. a\n2. \n3. c", selection: NSRange(location: 8, length: 0)))
+        let first = try #require(
+            BlockEdits.returnKey(in: "1. a\n2. \n3. c", selection: NSRange(location: 8, length: 0)))
         #expect(first.change.text == "1. a\n\n\n\n3. c")
         let second = try #require(BlockEdits.backspace(in: first.change.text, selection: first.selection))
         #expect(second.change.text == "1. a\n2. c")
