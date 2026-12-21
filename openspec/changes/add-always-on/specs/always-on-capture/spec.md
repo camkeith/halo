@@ -67,6 +67,17 @@ Always-on SHALL store sound only around detected speech, from 2 seconds before i
 - **WHEN** people speak for 70 minutes without a stop
 - **THEN** the conversations together hold every second
 
+### Requirement: Halo does not record itself
+While Halo plays its own sound, Always-on SHALL store silence, from each own-sound start to its stop plus the output latency and 100 ms, by the signals' instants in whatever order they arrive, and SHALL store the speech after the stop.
+
+#### Scenario: Own sound
+- **WHEN** Halo plays a recording on speakers while Always-on records
+- **THEN** that time is silent in the conversation and the speech after it is stored
+
+#### Scenario: Own-sound signals out of order
+- **WHEN** an earlier sound's start reaches Always-on after a newer sound's start and stop
+- **THEN** each sound's time is silent, and the speech after the newer sound's stop is stored
+
 ### Requirement: Dictation comes first
 Always-on SHALL NOT delay a dictation. It SHALL NOT keep what the owner dictates when the key-down's signal is at most 5 minutes late: a key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, except as "A late zero at quit or crash" allows, whether Always-on still records, stopped, or records again. A signal later than that SHALL be logged, codes only (`beyond=1`). The policy text SHALL NOT promise more than this (tasks 5.13, 6.2).
 
