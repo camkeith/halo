@@ -1238,7 +1238,7 @@ extension AppCommandTests {
         rig.queue.leave()
         #expect(await eventually { quit.asked && rig.queue.waitingForQuit == 1 })
         #expect(!rig.queue.isBusy, "the refused Undo still holds the queue")
-        quit.answer?(!quits)
+        quit.answer?(quits)
         for _ in 0..<100 { await Task.yield() }
         if quits {
             #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "posted although the quit goes on")
