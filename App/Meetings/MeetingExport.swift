@@ -32,7 +32,10 @@ enum MeetingExport {
             if !summary.actions.isEmpty {
                 blocks.append(.heading("Action items"))
                 blocks += summary.actions.map { action in
-                    let details = [action.owner, action.dueLabel().map { "due \($0)" }].compactMap { $0 }
+                    // The owner is a person's name, isolated like a speaker's so it keeps its own direction.
+                    let details = [
+                        action.owner.map(MeetingSpeakerNames.isolated), action.dueLabel().map { "due \($0)" },
+                    ].compactMap { $0 }
                     let suffix = details.isEmpty ? "" : " (\(details.joined(separator: ", ")))"
                     return .text(
                         action.line.text + suffix, anchors: action.line.anchors, bullet: true,

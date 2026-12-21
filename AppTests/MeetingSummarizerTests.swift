@@ -641,7 +641,7 @@ import Testing
         let content = try await written()
         let text = MeetingExport.markdown(state, summary: content)
         #expect(text.hasPrefix("# Planning\n"))
-        #expect(text.contains("- [ ] Send the budget to the team (Me) [0:06](#^t-"))
+        #expect(text.contains("- [ ] Send the budget to the team (\u{2068}Me\u{2069}) [0:06](#^t-"))
         #expect(text.contains(##"\[link\](http://x) and \<b>bold\</b> \# heading"##))
         // Every link has its block.
         let links = text.matches(of: /\(#(\^t-[a-z0-9-]+)\)/).map { String($0.1) }
