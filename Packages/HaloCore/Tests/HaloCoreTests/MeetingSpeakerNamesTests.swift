@@ -267,11 +267,49 @@ import Testing
             ("\u{05D0} \u{200F} Jon", "\u{05D0} \u{200F}Jon"),
             ("\u{2068} \u{05D3}\u{05D5}\u{05D3} \u{2069}", "\u{2068}\u{05D3}\u{05D5}\u{05D3}\u{2069}"),
             ("\u{05D0}\u{200F} ", "\u{05D0}\u{200F}"), ("\u{200F} \u{05D0}", "\u{200F}\u{05D0}"),
-            ("\u{05D0}\u{2067}\t\u{3000}B\u{2069}", "\u{05D0}\u{2067}\u{3000}B\u{2069}"),
+            ("\u{05D0}\u{2067}\t\u{3000}B\u{2069}", "\u{05D0}\u{3000}\u{2067}B\u{2069}"),
         ] {
             #expect(
                 scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),
                 "\(typed.unicodeScalars.map(\.value))")
+        }
+    }
+
+    /// Notes chore audit 1: a run's space beside an isolate's edge sits outside it, so the words around the isolate
+    /// keep their space ("Jon ⁨דוד⁩ Ana", not "Jon  דודAna").
+    @Test func aRunsSpaceSitsOutsideAnIsolate() {
+        let david = "\u{05D3}\u{05D5}\u{05D3}"
+        for (typed, stored) in [
+            ("Jon \u{2068} \(david) \u{2069} Ana", "Jon \u{2068}\(david)\u{2069} Ana"),
+            ("\u{2068}\(david) \u{2069} Ana", "\u{2068}\(david)\u{2069} Ana"),
+            ("Jon\u{2068} \(david)\u{2069}", "Jon \u{2068}\(david)\u{2069}"),
+            ("\(david)\u{2068}\u{2067} Jon\u{2069}\u{2069}", "\(david) \u{2068}\u{2067}Jon\u{2069}\u{2069}"),
+            ("\(david) \u{200F}\u{2069}\u{2068}x\u{2069}", "\(david) \u{200F}\u{2068}x\u{2069}"),
+            ("Jon \u{200F} \(david)", "Jon \u{200F}\(david)"),
+        ] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),
+                "\(typed.unicodeScalars.map(\.value))")
+        }
+    }
+
+    /// Notes chore audit 1 (B1): a private-use or unassigned character, the object replacement character or the null
+    /// notehead can draw nothing inside a name, so the label check reads the name without them ("Me\u{F850}" draws
+    /// "Me"); a name of only such characters, or with other letters, stays as typed.
+    @Test func charactersThatMayDrawNothingDoNotHideALabel() {
+        for text in [
+            "Speaker\u{F850}2", "Speaker \u{F870}2", "Speaker 2\u{FB0F}", "Speaker\u{FFFC}2", "Me\u{F850}",
+            "Me\u{0E00}",
+            "Others\u{0E00}", "Others\u{181A}", "In the\u{A48D} room", "\u{1D159}Me", "Me\u{F8FF}",
+        ] {
+            guard case .label = MeetingSpeakerNames.typedName(text) else {
+                Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
+                continue
+            }
+        }
+        for name in ["\u{F8FF}", "Jon\u{F850}", "\u{E000} Speaker", "Jon\u{0E00}Rivera"] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(name)) == scalars(name), "\(name.unicodeScalars.map(\.value))")
         }
     }
 

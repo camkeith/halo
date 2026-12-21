@@ -87,12 +87,14 @@ public enum MeetingSpeakerNames {
     /// - noncharacters go;
     /// - each run of spaces, tabs, line breaks and blanks (braille, Hangul and Khitan fillers) becomes one space: the
     ///   first space separator typed in it, so a typed U+3000 or no-break space stays, or U+0020 for a run with none;
-    ///   a kept direction mark or isolate does not split a run, and a run at the very start or end goes, inside an
-    ///   isolate too. The Ogham space mark draws a stroke, so it stays as a character of the name.
+    ///   a kept direction mark or isolate does not split a run, a run at the very start or end goes, inside an isolate
+    ///   too, and a run's space beside an isolate's edge sits outside it (before its initiator, after its PDI). The
+    ///   Ogham space mark draws a stroke at the baseline, so it stays as a character of the name.
     /// Private-use and unassigned characters stay and count as drawing (the Apple logo is a name). Text of only
     /// White_Space is no name; text that draws nothing is refused. The name is a label when, without the direction
-    /// marks, isolates, joiners, selectors and tags, in compatibility form, without case and with its spaces as single
-    /// spaces, it is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the
+    /// marks, isolates, joiners, selectors and tags, and without the private-use and unassigned characters, the object
+    /// replacement character and the null notehead (some draw nothing inside a name, so "Me\u{F850}" draws "Me"), in
+    /// compatibility form, without case and with its spaces as single spaces, it is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the
     /// space). A strong right-to-left number (N'Ko, Adlam, Mende Kikakui, historic numbers) draws on the far side of
     /// the word, so a name holding a number from the right-to-left blocks is also a label when, without its spaces and
     /// numbers, it is "speaker" ("߂ Speaker" draws "Speaker ߂"). The check counts every number in those blocks, so it
@@ -158,7 +160,8 @@ public enum MeetingSpeakerNames {
         guard words.contains(where: drawsGlyph) else { return .invisible }
         let plain = String(
             String.UnicodeScalarView(
-                words.filter { !isModifier($0.value) && !isTag($0.value) }.map { isSpace($0) ? " " : $0 }))
+                words.filter { !isModifier($0.value) && !isTag($0.value) && !mayDrawNothing($0) }
+                    .map { isSpace($0) ? " " : $0 }))
         let folded = plain.precomposedStringWithCompatibilityMapping.folding(options: .caseInsensitive, locale: nil)
         if isLabel(folded) { return .label(name) }
         // A strong right-to-left number draws on the far side of the word ("߂ Speaker" draws "Speaker ߂"), so with one
@@ -206,8 +209,8 @@ public enum MeetingSpeakerNames {
         return !number.isEmpty && number.allSatisfy(\.isNumber)
     }
 
-    /// U+0020 or another space separator (Zs) that draws a blank. The Ogham space mark draws a stroke, so it is a
-    /// character of the name ("Speaker\u{1680}2" reads "Speaker-2").
+    /// U+0020 or another space separator (Zs) that draws a blank. The Ogham space mark draws a stroke at the baseline,
+    /// so it is a character of the name ("Speaker\u{1680}2" reads "Speaker_2").
     private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
         scalar.value != 0x1680 && (scalar == " " || scalar.properties.generalCategory == .spaceSeparator)
     }
@@ -272,7 +275,9 @@ public enum MeetingSpeakerNames {
 
     /// `scalars` with each run of gaps as one space: the first space separator typed in the run (U+3000, a no-break
     /// space), or U+0020 for a run of tabs, line breaks and blanks. A direction mark or isolate does not split a run,
-    /// and a run at the very start or end goes, inside an isolate too.
+    /// a run at the very start or end goes, inside an isolate too, and a run's space beside an isolate's edge moves
+    /// outside it, before its initiator or after its PDI, so the words around the isolate keep their space and the
+    /// isolate draws none at its edge.
     private static func spaced(_ scalars: [Unicode.Scalar]) -> [Unicode.Scalar] {
         var result: [Unicode.Scalar] = []
         var run: (index: Int, typed: Bool)?
@@ -298,7 +303,42 @@ public enum MeetingSpeakerNames {
             result.append(scalar)
         }
         if let current = run { result.remove(at: current.index) }
+        var index = 0
+        while index < result.count {
+            defer { index += 1 }
+            guard isGap(result[index]) else { continue }
+            // Past the marks and PDIs after it, to after the last PDI; else before the first initiator before it.
+            var after = index + 1
+            var lastClose: Int?
+            while after < result.count, isDirection(result[after].value) {
+                if result[after].value == 0x2069 { lastClose = after }
+                after += 1
+            }
+            var before = index
+            var firstOpen: Int?
+            while before > 0, isDirection(result[before - 1].value) {
+                before -= 1
+                if (0x2066...0x2068).contains(result[before].value) { firstOpen = before }
+            }
+            if let lastClose {
+                result.insert(result.remove(at: index), at: lastClose)
+                index = lastClose
+            } else if let firstOpen {
+                result.insert(result.remove(at: index), at: firstOpen)
+            }
+        }
         return result
+    }
+
+    /// A private-use or unassigned character, the object replacement character or the null notehead: some draw
+    /// nothing inside a name (Apple's private-use U+F850 and U+F870 to U+F87F, unassigned U+0E00 and U+FB0F, U+FFFC),
+    /// so the label check reads the name without them; the name keeps them as typed.
+    private static func mayDrawNothing(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.value == 0xFFFC || scalar.value == 0x1D159 { return true }
+        switch scalar.properties.generalCategory {
+        case .privateUse, .unassigned: return true
+        default: return false
+        }
     }
 
     /// A last character that changes nothing: a joiner or the vowel separator, or an emoji presentation selector after
