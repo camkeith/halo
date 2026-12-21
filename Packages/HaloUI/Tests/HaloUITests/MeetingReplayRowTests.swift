@@ -40,9 +40,12 @@ extension MeetingReplayReaderTests {
     /// A page with one line at a place of its own, without SwiftUI.
     @MainActor private final class Column {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        private let page = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: 4_000))
+        private let page: FlippedView
 
-        init() { scroll.documentView = page }
+        init(height: CGFloat = 4_000) {
+            page = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: height))
+            scroll.documentView = page
+        }
 
         func add(_ words: String, _ y: CGFloat, height: CGFloat = 20) -> ReadingTextView {
             let view = ReadingTextView(usingTextLayoutManager: true)
@@ -244,29 +247,93 @@ extension MeetingReplayReaderTests {
         #expect(!reader.isFollowing)
     }
 
-    /// A jump that never reaches its line is given up after its tries: the next move is the person's.
-    @Test func aJumpThatNeverArrivesIsGivenUp() async throws {
+    /// A jump that never reaches its line is given up: the page walks toward it `walkLimit` times or to its end, then
+    /// tries its jumps again, and the next move is the person's. The 4,000 point page ends after 24 steps of 160; the
+    /// 10,000 point one has room for all 40 (`walkLimit`).
+    @Test(arguments: [(CGFloat(4_000), 24), (CGFloat(10_000), 40)])
+    func aJumpThatNeverArrivesIsGivenUp(_ height: CGFloat, _ steps: Int) async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
         let clock = Clock()
-        let (reader, _) = Self.playing([Self.line("a", 0, 1_000), Self.line("b", 2_000, 60_000)], clock: clock)
-        let column = Column()
+        let (reader, _) = Self.playing([Self.line("a", 0, 1_000), Self.line("b", 2_000, 600_000)], clock: clock)
+        let column = Column(height: height)
         reader.register(column.add("We ship", 20), lineID: "a")
         reader.advance(to: 0.5)
         await Self.nextTurn()
         #expect(reader.target == nil)
-        // "b" has no view on the page, which moves nowhere for it.
-        for _ in 0..<MeetingReplayReader.targetTries {
+        // "b" has no view on the page, which SwiftUI never builds: a jump, the walk, and the jump's other tries.
+        var (walks, misses) = (0, 0)
+        for _ in 0..<(steps + MeetingReplayReader.targetTries) {
             clock.now += 1
             reader.advance(to: 3)
             await Self.nextTurn()
-            #expect(!reader.scroll(to: try #require(reader.target)))
+            if reader.scroll(to: try #require(reader.target)) { walks += 1 } else { misses += 1 }
         }
-        #expect(reader.target?.serial == MeetingReplayReader.targetTries)
+        #expect(reader.target?.serial == steps + MeetingReplayReader.targetTries)
+        #expect(walks == steps)
+        #expect(MeetingReplayReader.walkLimit == 40)
+        #expect(misses == MeetingReplayReader.targetTries)
         clock.now += 1
-        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 100))
+        // The grace after the last walk ends on a still layout pass after 100 ms.
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(try await Self.settle(column.scroll) { true })
+        let y = column.scroll.contentView.bounds.minY
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 100))
         #expect(reader.isFollowing, "the last try can still arrive")
         reader.advance(to: 3)
-        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 200))
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 200))
         #expect(!reader.isFollowing)
+    }
+
+    /// SwiftUI's jump can leave a line it has not built where it guessed the rows above add up to, and does not move
+    /// when asked again. The page walks toward it by most of a page, past the jump's tries, until the line is built,
+    /// and the rows SwiftUI then places do not stop following.
+    @Test(arguments: [true, false]) func thePageWalksToALineSwiftUIHasNotBuilt(_ reduceMotion: Bool) async throws {
+        PlayerMotion.override = reduceMotion
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let lines = [Self.line("t", 0, 600_000)] + (1...5).map { Self.line("r\($0)", 700_000 + $0, 800_000) }
+        let (reader, _) = Self.playing(lines, clock: clock)
+        let column = Column()
+        for index in 1...5 {
+            reader.register(column.add("Row \(index)", 3_000 + CGFloat(index) * 30), lineID: "r\(index)")
+        }
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 3_000))
+        // Playing the rows in view, then a seek far back.
+        reader.advance(to: 700.5)
+        await Self.nextTurn()
+        #expect(reader.target == nil)
+        reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 1)
+        var walked: [CGFloat] = []
+        var serial = 0
+        for _ in 0..<(MeetingReplayReader.targetTries + 2) {
+            clock.now += 1
+            reader.advance(to: 1)
+            await Self.nextTurn()
+            let target = try #require(reader.target)
+            guard target.serial != serial else { break }
+            serial = target.serial
+            let before = column.scroll.contentView.bounds.minY
+            if reader.scroll(to: target) {
+                if !reduceMotion { try await Task.sleep(for: .milliseconds(400)) }
+                walked.append(column.scroll.contentView.bounds.minY - before)
+            }
+        }
+        // The first try is SwiftUI's jump; every other one walks up by 0.8 of the 200 point page.
+        #expect(walked == Array(repeating: -160, count: MeetingReplayReader.targetTries + 1))
+        #expect(reader.isFollowing)
+        // One more step: SwiftUI builds the line where the page is while it moves, the line is in view, which ends the
+        // jump, and SwiftUI then moves the page by 30 points as it places the rows above.
+        clock.now += 1
+        reader.advance(to: 1)
+        await Self.nextTurn()
+        #expect(reader.scroll(to: try #require(reader.target)))
+        let y = column.scroll.contentView.bounds.minY
+        reader.register(column.add("The line", y + 40), lineID: "t")
+        clock.now += 0.1
+        reader.advance(to: 1)
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y + 30))
+        #expect(reader.isFollowing)
     }
 
     /// Jump to Playing moves also when the line used up its scrolls, and a line that came into view has them back.

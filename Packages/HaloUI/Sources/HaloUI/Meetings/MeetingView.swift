@@ -133,24 +133,22 @@ public struct MeetingView: View {
     }
 
     public var body: some View {
-        ScrollViewReader { proxy in
-            page
-                .task(id: citedRowID) {
-                    guard let citedRowID, citedRowID != shownCitation else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    shownCitation = citedRowID
-                    replay?.holdTarget()
-                    proxy.scrollTo(citedRowID, anchor: .center)
+        page
+            .task(id: citedRowID) {
+                guard let citedRowID, citedRowID != shownCitation else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                shownCitation = citedRowID
+                replay?.holdTarget()
+                position.scrollTo(id: citedRowID, anchor: .center)
+            }
+            .background {
+                if let replay {
+                    FollowPlayback(
+                        replay: replay, showsTranscript: !showsSummary, position: $position,
+                        takeFocus: { transcriptFocused = true })
                 }
-                .background {
-                    if let replay {
-                        FollowPlayback(
-                            replay: replay, showsTranscript: !showsSummary, proxy: proxy,
-                            takeFocus: { transcriptFocused = true })
-                    }
-                }
-        }
+            }
     }
 
     private var page: some View {
@@ -694,7 +692,7 @@ private struct TimeButtonBody: View {
 private struct FollowPlayback: View {
     let replay: MeetingReplayReader
     let showsTranscript: Bool
-    let proxy: ScrollViewProxy
+    @Binding var position: ScrollPosition
     let takeFocus: () -> Void
 
     var body: some View {
@@ -704,8 +702,8 @@ private struct FollowPlayback: View {
             .onChange(of: replay.target) { _, target in
                 guard let target, showsTranscript, replay.isFollowing, !replay.scroll(to: target) else { return }
                 // Not animated: SwiftUI goes back to where its animation went when anything else moves the page.
-                proxy.scrollTo(
-                    "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
+                position.scrollTo(
+                    id: "row:" + target.lineID, anchor: target.isTall ? .topLeading : UnitPoint(x: 0, y: 0.33))
             }
             .onChange(of: replay.focusRequests) { takeFocus() }
     }
