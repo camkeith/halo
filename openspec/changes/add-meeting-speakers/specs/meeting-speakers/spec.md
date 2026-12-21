@@ -61,7 +61,11 @@ Halo SHALL let the owner name a speaker, link a person from People, mark a speak
 
 #### Scenario: A name that draws as a label
 - **WHEN** the owner types a name with no right-to-left letter whose direction marks or isolates would draw it as a label, such as RLM followed by "2 Speaker", or RLM "e" RLM "M"
-- **THEN** the marks are not saved, so the name is saved and drawn as typed ("2 Speaker", "eM"), and a label written between marks, such as RLM "Speaker 2" RLM, is refused like the label itself
+- **THEN** the marks are not saved, so no mark can reorder the name and it is saved and drawn as typed ("2 Speaker", "eM"), and a label written between marks, such as RLM "Speaker 2" RLM, is refused like the label itself
+
+#### Scenario: A right-to-left number before the word
+- **WHEN** the owner types "speaker" with a right-to-left number (an N'Ko, Adlam or Arabic-Indic digit, or a historic number such as a Phoenician one) anywhere in it, such as the N'Ko digit two followed by " Speaker", which draws as "Speaker" then the number
+- **THEN** it is refused like the label itself, with the reason under the field; Hebrew or Arabic punctuation and other right-to-left characters that draw ink are accepted as typed
 
 #### Scenario: Redo Final Transcript
 - **WHEN** the transcript is written again
