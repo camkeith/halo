@@ -1322,6 +1322,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // A paste still inside its restore window: put the clipboard back, or clear borrowed text, before AppKit hands
+        // out Halo's promise as it exits (add-voice-commands round 3).
+        dictation?.inserter.settlePendingRestore()
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
         libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
@@ -1832,6 +1835,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Waits for Ask's replies (add-ask D57), then for note writes (add-notes-editor D7), before Halo quits. Ask goes
     /// first, so it still sees the quit's Apple event and never stalls a logout on its alert.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // An insertion's clipboard restore runs before the quit questions (add-voice-commands round 3).
+        QuitAfterInsertions.reply(
+            queue: dictation?.inserter.queue,
+            next: { [weak self] in self?.terminateAfterInsertions(sender) ?? .terminateNow },
+            reply: { sender.reply(toApplicationShouldTerminate: $0) })
+    }
+
+    private func terminateAfterInsertions(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let notes = noteTermination
         if let askQuit {
             let reply = askQuit.request { quit in
