@@ -452,9 +452,8 @@ The Format menu and a Turn Into submenu of the context menu SHALL change the sel
 - **THEN** both fences are removed, every code line is kept byte for byte, and no fence is left open
 
 #### Scenario: Raw HTML stays as written
-- **WHEN** the caret is in a raw HTML block and the owner opens Format
+- **WHEN** the caret is in a raw HTML block, at the top level or inside a quote, callout or list, and the owner opens Format
 - **THEN** the block kind items and Turn Into are disabled, and their help reads "Halo keeps HTML as you wrote it, so it doesn't change this block."
-
 ### Requirement: Kind changes keep the words
 A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends. Body Text on a callout with a title SHALL keep the title as its first paragraph. Turn Into another kind on a callout SHALL first do the same, dropping a head line without a title, and then apply the chosen kind.
 
@@ -469,6 +468,14 @@ A heading made from a paragraph of several lines SHALL join its lines with space
 #### Scenario: Callout to quote
 - **WHEN** the caret is in the callout `> [!tip] Before you ship`, `> Run the tests` and the owner chooses Turn Into › Quote
 - **THEN** the text reads `> Before you ship`, `>` and `> Run the tests`, which parse as one quote holding two paragraphs
+
+### Requirement: Nested code and HTML stay as written
+Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would rewrite a line of raw HTML at any depth or a line of code inside a quote, callout or list, so a callout that holds either keeps every line.
+
+#### Scenario: Code in a callout stays as written
+- **GIVEN** the callout `> [!tip]` holding a fenced code block
+- **WHEN** the caret is on its head line and the owner opens Format
+- **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps code in a quote, callout or list as you wrote it, so it doesn't change this block.", and Heading 1 changes nothing
 
 ### Requirement: Block changes keep their parse
 Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, Return on an empty item or quote line) SHALL rewrite only line markers, fences, the blank lines that stop a neighbor from absorbing the edited lines or being changed by them, one level of indent of the nested lines of an item that leaves its list, and, where a requirement here says so, the line breaks it joins, so the result parses as the intended blocks.
@@ -605,7 +612,7 @@ While VoiceOver runs, the Keyboard Shortcuts sheet SHALL mark every menu chord i
 
 #### Scenario: Heading chord with Control and Option as the dictation key
 - **WHEN** the dictation key is Control and Option and the owner presses ⌃⌥⌘1 in a note, ⌘ first or ⌃ and ⌥ first
-- **THEN** the line becomes Heading 1; with ⌘ first no dictation starts, and with ⌃ and ⌥ first the session that may start is discarded as ⌘ joins: nothing is inserted or journaled and no lock follows
+- **THEN** the line becomes Heading 1; with ⌘ first no dictation starts, and with ⌃ and ⌥ first the session that may start is discarded as ⌘ joins within the minimum hold: nothing is inserted or journaled and no lock follows
 
 #### Scenario: Shift tap during a Control and Option dictation
 - **WHEN** the owner holds ⌃⌥ to dictate and taps ⇧ three seconds in
