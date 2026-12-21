@@ -121,18 +121,20 @@ extension BlockEdits.Document {
                 first = min(first, block.range.location)
                 last = max(last, lastLine)
             case .callout:
+                // Callout on lines of one callout changes its type, so its body never splits off.
+                let withinIt = touched.allSatisfy { blockIndex(holding: $0.start) == index }
+                if case .callout(let type) = requested, withinIt {
+                    calloutTypeChange = (calloutTypeRange(line(at: block.range.location)), type)
+                }
                 if current.start == block.range.location {
                     first = min(first, block.range.location)
                     last = max(last, lastLine)
-                    if case .callout(let type) = requested {
-                        calloutTypeChange = (calloutTypeRange(line(at: block.range.location)), type)
-                    }
                 }
             default:
                 break
             }
         }
-        if let change = calloutTypeChange, touched.count == 1 || first == last {
+        if let change = calloutTypeChange {
             return finish([Piece(range: change.range, text: change.type, caret: nil)], mapping: selection)
         }
         var changes: [Change] = []

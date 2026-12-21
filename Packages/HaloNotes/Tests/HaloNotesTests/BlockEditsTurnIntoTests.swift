@@ -90,6 +90,17 @@ extension BlockEditsTests {
         turn(
             .callout(type: "warning"), "> [!tip]‸ Before you ship\n> Run the tests",
             "> [!warning] Before you ship\n> Run the tests", blocks: ["callout warning"])
+        // From its body too: Callout on one callout's lines changes its type, so the body never splits off.
+        turn(
+            .callout(type: "note"), "> [!tip] Before you ship\n> Run‸ the tests",
+            "> [!note] Before you ship\n> Run the tests", blocks: ["callout note"])
+        turn(
+            .callout(type: "note"), "> [!tip] Before you ship\n> «Run\n> the» tests",
+            "> [!note] Before you ship\n> Run\n> the tests", blocks: ["callout note"])
+        // Lines beyond the callout make one new callout, its title a paragraph in it.
+        turn(
+            .callout(type: "note"), "«Plans\n\n> [!tip] Title\n> a»", "> [!note]\n> Plans\n>\n> Title\n>\n> a",
+            blocks: ["callout note"])
         #expect(shape(callout) == ["callout tip"])
     }
 
