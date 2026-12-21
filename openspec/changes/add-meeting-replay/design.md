@@ -1,0 +1,220 @@
+# Design
+
+Base read: `next-base` at 3b5e97e42. Nothing here was built or run. Line numbers are from that commit.
+
+## What exists
+
+| Part | State |
+|---|---|
+| Two-track playback, silence skipping, speed, volumes | Done. `App/Player/MeetingPlaybackController.swift`, `MeetingPlaybackQueue.swift`, `MeetingAudioOutput.swift` |
+| Docked player bar | Done. `App/Meetings/MeetingReplayBar.swift`, placed by `MeetingItemColumn` in `App/Library/LibraryOwnerViews.swift` |
+| Chapter bands, gaps, hover title, click to seek, marks, VoiceOver "Chapter 2 of 7" | Drawn by `WaveformView`. Meetings pass no `segments` and no `marks` |
+| Darkening words, current word fill, word click, Play from Here, Space | Done for Dictations in `ReadingTextView` (in `DictationDetailView.swift`) |
+| Word times for stored audio | Done for Dictations: `DictationRetry.wordTimes(audio:language:)` and `WordTimeline` |
+| Meeting hooks for all of this | Stubs at the end of `MeetingPlaybackController`: `spokenWords`, `readingHighlight` and both `wordStart` return nothing |
+| Summary topics with cited times | Done. `MeetingSummaryLine(kind: .topic)` with `heading` and `citations` |
+
+There is no unmerged replay branch. Part A, the bar and the chapter drawing are already in the base. Part B exists only as a specification, so there is nothing to port.
+
+## Decisions
+
+### D1. Meeting rows use `ReadingTextView` when there is audio
+
+SwiftUI `Text` cannot say which word was clicked and cannot draw a fill under one word. `ReadingTextView` does both and is tested. A finished meeting with playable audio draws each row's words in one `ReadingTextView` through a small `NSViewRepresentable`. Live meetings, meetings without audio and snapshots without a reader keep `Text`, so recording is untouched.
+
+The rows stay in the `LazyVStack`. One text view for the whole transcript was considered: it would give selection across lines, but it loses the gutters, the gap rows and the citation wash, and is a rewrite of the page.
+
+### D2. A reader object drives the visible rows directly
+
+The playhead moves 60 times a second. Publishing it through SwiftUI would rebuild every built row. `MeetingReplayReader` (HaloUI, `@MainActor @Observable`) keeps weak references to the row text views now on screen and calls `apply` on the ones that changed. SwiftUI observes four things: whether replay is available, whether it plays, whether the page follows, and the next scroll target. A frame can arrive inside a SwiftUI update (the row refreshes its position in `updateNSView`), so observed values change in the next main-actor turn. `TranscriptPlayerView.onFrame` already reports the position from the display link (every 250 ms under Reduce Motion); `TranscriptPlayerRow` passes it on.
+
+### D3. Word times are made while you listen, and never stored
+
+For the line being spoken and lines starting in the next 20 seconds of audio, Halo reads that stretch of the line's own track, runs the existing timing pass, and aligns the result to the stored words with `WordTimeline`.
+
+- **Why not store them in the final pass.** It needs a service contract change, a migration and a change to the segmenter that `speakers` also changes. Meetings already recorded would have none. Word times are useless without audio, and audio is kept 7 or 30 days by default.
+- **Why not time the whole meeting on open.** An hour of two tracks is minutes of work for someone who may play 30 seconds.
+- 20 seconds of audio is 6.7 seconds of warning at 3x.
+- Lines longer than 60 seconds are not timed and light as a whole. Parakeet's lines end with a sentence or a 1 second pause, so they are short. Apple's engine returns 30 second blocks without word times, and `MeetingSegmenter` ends a line only at `.`, `?` or `!`, so a Japanese or Chinese meeting today can be one line per side. Such a meeting gets playback and, from a summary, chapters, but no useful following. That is a fault of the transcript, not of replay, and is listed under Open.
+- A line whose words match the audio by less than half (`WordTimeline.isUsable`) lights as a whole. This happens when your microphone picked up the other side from the speakers.
+- A line whose track has expired (the call's audio goes first, after 7 days by default) also lights as a whole while the other track plays.
+- Times live in a dictionary in memory and go when the page closes, the transcript changes, or anything is redacted or deleted. Audio copies are zeroed after each pass.
+- The passes share the one queue that Retry uses, and the service already puts a dictation ahead of them. Playback stops when a dictation or a meeting starts. Pausing cancels the running pass and the waiting ones, also when nothing was playing.
+
+### D4. Ink
+
+| | Not played yet this time | Already spoken | Current word |
+|---|---|---|---|
+| At rest (never played, or finished) | Me ink, Others ink-2, as today | | |
+| Playing, or paused part way | ink-2 | ink | ink on `sunken` |
+
+Part B had a different rule for the other side: ink-2 when spoken and ink-3 when not. This change uses one rule for everyone. The owner asked for words that get darker, the speaker's name already tells the sides apart, and ink-3 is for timestamps, not body text. Cited lines keep their gold wash, where ink and ink-2 are both allowed. Nothing about playback is gold.
+
+### D5. Following
+
+The line being spoken scrolls to about a third from the top when it is out of view, over `snap` (instant under Reduce Motion), at most twice a second. A line taller than the page counts as in view when its top is. Any move of the page that Halo did not ask for (a wheel, a scroller, a key, VoiceOver, a selection dragged past the edge) stops it and shows "Jump to Playing" in the player's bottom row. A new layout is not a move by the person, and nothing scrolls while the mouse button is down. Any seek starts it again. When both sides talk at once, the line that started last is the one followed; both lines darken. When that line ends and the other side still speaks an earlier one, following returns to that one (As built, after the second audit). Nothing scrolls while the Summary tab shows.
+
+A SwiftUI `ScrollView` on macOS is an `NSScrollView`, so the reader listens for `willStartLiveScrollNotification` and `didLiveScrollNotification` from the scroll view that holds its rows, as Dictations does. Keys, VoiceOver and a dragged selection post neither, so it also looks at every change of the clip view's bounds (As built, after the first audit). The builder confirms this with a trackpad, a wheel mouse and a scroller drag (task 1.12).
+
+### D6. Chapters come from the summary's topics
+
+No new model pass, no new table. Each topic line gives one point: its heading and its earliest available citation. Points are sorted by time, and the rules below (pure code in `HaloCore`) make chapters:
+
+1. Neighboring points with the same heading are one chapter. A topic that comes back later is a new chapter with the same title.
+2. A point closer than `max(20 s, duration / 50)` (the shortest chapter) to the start of the current chapter is dropped.
+3. If the first point is within 60 s of the start, or within the shortest chapter if that is longer, the first chapter begins at 0. Otherwise a chapter titled "Start" comes first.
+4. Fewer than two chapters shows no bands and no Chapters button.
+
+A chapter starts at a cited moment, so clicking it plays words that prove its title. The first one is the exception: it begins at 0.
+
+**Checked against existing results.** I applied rules 1 and 2 to summary runs already on disk, for the synthetic meeting sets, with the two Qwen3.5 models and several versions of the summary prompt. Times were estimated from word counts at 150 words a minute, because the reports hold quotes and not times.
+
+| Synthetic meeting | Runs | Chapters | Runs with a stretch over a quarter of the meeting without a topic |
+|---|---|---|---|
+| 39 minutes | 12 | 6 to 15 | 2 (0.29 and 0.43 of the meeting) |
+| 75 minutes (two meetings joined) | 12 | 11 to 20 | 0 |
+| Under 5 minutes | 54 | mostly 0 to 3 | not counted |
+
+Titles were short and in order. The weak point is coverage, because topics leave out what the summary's decisions and tasks already say. In the worst run, one chapter covers 17 minutes and several subjects its title does not name. The bar is right about where a topic is discussed. It is not a full outline. No real meeting and no Qwen4 run was measured.
+
+The review counted again with its own script over all 30 reports of the two long sets on disk, using every topic point before rule 2: 2 of 30 had such a stretch (0.43 of a 39 minute meeting, 0.27 of a 75 minute one), and in one 75 minute run the first topic came after 15 minutes. The same picture, with one different run over the line.
+
+**When to reconsider.** Task 3.10 measures this again with the model that ships. If more than one run in five has a stretch over a quarter of the meeting with no topic in it, write a dedicated chapter pass as its own change. It was not chosen now because it costs another model run after every meeting and a table, for a result the owner has not yet judged.
+
+### D7. Marks
+
+Decisions, and action items the person added, become ink ticks at their first available citation. Suggested action items do not: they are not the person's yet.
+
+### D8. The current chapter's title
+
+The owner's rule puts it above the transcript. In the page's content it would scroll away, so it is a thin opaque `ground` strip under the toolbar, as the Timeline's pinned day header is. It shows only on the Transcript tab, only while playing or paused part way, and only with chapters. New York, because a model wrote it.
+
+### D9. Chapters without a summary
+
+Used when the summary gives fewer than two chapters (no model, failed, not written yet) and the meeting is at least 5 minutes long. A new chapter starts at a line when either is true:
+
+- at least 8 seconds of silence on both sides came before it and the current chapter has run at least 60 seconds;
+- the speaker changes and the current chapter has run at least `max(120 s, duration / 12)`.
+
+The title is the first six words of the chapter's first line with three or more words (or of its first line when none has), with an ellipsis when words were left out. Text without spaces gives its first 16 characters. These are people's words, so they are SF Pro. They are replaced when a summary arrives and cannot be renamed, because they are stored nowhere.
+
+### D10. Renaming a chapter renames the topic
+
+A chapter's title is the topic's heading. A separate chapter name would disagree with the Summary tab. Rename changes `heading` on every line of that topic through the change journal, as one Undo. The journal only needs `heading` in its list of fields, so there is no migration. Summarize Again writes new headings, as it does for edited lines today, and its Undo brings the renamed ones back. A renamed title stays in New York: the table does not record that a heading was reworded, and a migration only for a typeface is not worth it.
+
+### D11. No Settings row
+
+There is nothing to choose. Dictations follow without a setting.
+
+## Order with other work
+
+- `speakers` (planned) splits segments where the speaker changes, makes a speaker's name a button and adds a Spoken By menu to each line. Either order works. Its menu must reach the words through `ReadingTextView.extraItems`, because a text view shows its own menu and not SwiftUI's; `extraItems` takes items with a submenu. Rows here are keyed by segment id, and the chapter rules take a speaker key as a string, so named speakers need no change. Whoever merges second reruns the meeting snapshots.
+- `agent-memory` adds a Remember… item to each meeting row and a bookmark button. If it is already merged, pass Remember… through `ReadingTextView.extraItems` (task 1.4) beside Redact…, and keep the room it leaves for its bookmark button.
+- `meeting-calendar` corrects words in place and underlines them in `MeetingRowView.text`. Segment ids stay while the words change, so word times are dropped when the words change, not only the ids. Whoever merges second draws those underlines through `ReadingTextView`'s markers.
+- `import-filing` can show this player for imported recordings if it stores them as meetings. Nothing here needs it.
+- `engine-qwen4` changes which model writes the topics. Nothing here calls a model.
+
+## Risks
+
+- **3,000 rows.** Each built row is now an AppKit text view. `LibraryMeetingTests` caps a long page at under 200 built rows and 500 ms to the first rows. If the cap fails, keep `Text` for rows away from the playhead and give the text view to rows within one screen of it.
+- **Echo.** On speakers, your own lines may light as a whole more often than word by word. This is honest, and measured by the owner in task 2.9.
+- **Sparse topics.** See D6.
+- **Selection.** As today, text selection stays inside one line.
+
+## Open
+
+- **Japanese and Chinese meetings** can be one long line per side (D3). Ending a line also at `。`, `？` and `！` in `MeetingSegmenter` is a small fix for new transcripts, but it belongs to the meeting transcript and not here. `speakers` touches that code; the lead should put it there or in a fix of its own.
+- **Unproven until built:** that a SwiftUI `ScrollView` posts live scroll notifications for these rows, that 3,000 rows stay within the budget, how many of a person's own lines light by word on speakers, and that the chapter strip does not move the page when it appears. Tasks 1.6, 1.12, 2.9 and 3.6 answer them.
+- **Chapter quality** on real meetings and with the shipping model (tasks 3.9 and 3.10).
+
+## Build order (2026-12-19)
+
+`../BUILD-ORDER.md` joins the 15 plans. Where it changed this one:
+
+- **Place.** slices 1, 2: wave 1, branch `feature/replay-words`; slices 3, 4: wave 5, branch `feature/replay-chapters`; slice 5: wave 7, branch `feature/speaker-names`.
+- **Slices 1 and 2 land in wave 1.** `ReadingTextView` and `MeetingRowText` are then the one way a transcript line is drawn. `speakers` (Spoken By), `meeting-calendar` (underlines) and `notch-meetings` (marks) add menu items and markers to it.
+- **`MeetingSegmentInput.endMilliseconds` is built here** (1.1); `notch-meetings` uses it.
+- **Remember… of `agent-memory`** goes through `extraItems` (1.4). Whoever merges second moves it.
+- **Line ends in Japanese and Chinese** are `speakers` 1.5.
+
+## As built, slice 1 (2026-12-20)
+
+Where the code differs from the plan, and why:
+
+- **A frame looks only at the lines being spoken.** The plan went through every registered row on each frame. The reader keeps the lines in start order with the number that have started and the few that have not ended, so playing on looks at one or two lines. Going back, a seek and new lines look at every line once. 600 frames visit as many lines in a call of 30,000 lines as in one of 60 (`aFrameCostsTheSameInALongCall`), and take about 1 microsecond each on an M4 Max in a Debug build.
+- **`Target.isTall`.** A line taller than the page scrolls to its top. At a third of the page its top would be in view but most of the page would show the line before it.
+- **At most three scrolls for one line.** A line that stays out of view, for example the last one, is not asked for twice a second until the next line starts.
+- **`extraItems` is a closure** that makes new menu items each time the menu opens. An `NSMenuItem` fits one menu, and Redact… can be off. `MenuAction.item(_:isEnabled:run:)` makes one from a closure. Later changes add their items there.
+- **Lines that start after the audio that is left has ended are not given to the reader.** Their time stays plain text, because Play there would start the meeting from 0:00.
+- **The letters sit where SwiftUI puts them.** AppKit places a fixed line height's extra space above the letters, and SwiftUI below. The row uses a 17 pt line with 3 pt between lines, a height of whole 20 pt lines, and states its first baseline. The page with and without its audio is the same pixel for pixel at 760 and 420 pt (`thePageLooksTheSameWhenItsAudioIsReady`).
+- **Scrolling the summary does not stop following**, because nothing follows there.
+- **Following a citation** holds the reader's own scroll for half a second, so the page moves once.
+
+After the first audit (2026-12-20):
+
+- **Who moved the page.** The reader hears every bounds change of the rows' clip view. A move is the person's unless it lies between where the reader's own scroll was and where it goes, belongs to the reader's jump to an unbuilt line, which ends when that line is in view, or follows a citation within half a second, comes within 100 ms of a new width or height, or takes a page that got shorter up to its new end.
+- **The reader scrolls the clip view itself** to a line that has a view. After an animated `ScrollViewProxy.scrollTo`, SwiftUI took the page back to its target on the next move from outside, even a second later. A line without a view is reached with `scrollTo`, not animated.
+- **A line can have two views.** SwiftUI keeps the views of some lines that left, hidden, and can show either again without an update. The reader writes to both and measures the one that shows. After a window resize it had measured none, and following stood still or scrolled three times for nothing.
+- **The page's focus sits on a view behind its content**, not on the `ScrollView`. With the focus on the whole page, a page that is scrolled gave it to the title, and the page heard Space for the buttons on it. The view handles Space, and the arrow and page keys itself: offscreen, SwiftUI did not scroll for them.
+- **A focused line that leaves the page gives the focus back to it.** SwiftUI hides the row first and AppKit moves the focus to the title, so the view reports the loss when it resigns while hidden.
+- **A selection stays in one line**: a line drops its own when it loses the focus.
+- **A cited line is shown once.** Opening the Transcript tab again leaves the page where it was.
+- **Jump to Playing stands in the player's bottom row**, beside Volume, at a fixed row height, so it covers no line and the page does not move. Where the title does not fit it is the symbol alone.
+- **Increase Contrast** adds a 2 pt ink rule beside the lines already spoken. A line's time is `ink-2` on its fill.
+
+After the second audit (2026-12-20):
+
+- **A line breaks where `Text` broke it.** With AppKit's defaults 24 of 750 random rows put their last words on another line once the audio was ready, though every height was equal; the first comparison had only texts where both agree. A meeting's rows use the standard line break strategy and left alignment, and 0 of 750 differ. Dictations keep their own breaks.
+- **Back to a long line after a short reply.** The followed line is the last one that is still being spoken. If a later line has ended, the page asks only whether the long line's spoken row is in view (the whole line while it has no word times), and goes to that row when it is not. It comes back to the long line, and leaves it again for the next reply, only 3 s after its last scroll, so short replies do not take it back and forth. A seek or Jump to Playing does not wait.
+- **One wheel tick ends the page's own scroll.** The rule of the first audit covers it; it has a test now.
+- **A jump ends when its line is in view**, not after half a second: on a busy Mac it landed later, counted as the person, and stopped following. After three jumps without the line in view the page's moves are the person's again. A scroll to a citation has the same rule.
+- **The view with the page's focus is at least as tall as the window**, so a click under a short transcript also ends an edit of the title.
+- **A clicked citation holds following from the click**, not from its own scroll a moment later, or the page went to the line twice.
+
+After the app suites at 81b199fe9 (2026-12-20):
+
+- **The page does not miss a new transcript.** Two tests did, not the page. Every change in the store makes the page read again, and of two reads that overlap only the one that started last counts. The test's own read was overtaken and ended first, so the test looked too early. The last read always starts after the change, and it fills the page. The tests now wait for the page, and `anOvertakenReadLeavesThePageToTheNewerOne` holds both reads to show this order each time. The page model is unchanged.
+- **A click on the scroll bar is not a click beside the words.** A Mac without a trackpad shows a 17 pt scroll bar beside a long page, and the test's click at x 790 of 800 landed on it. `NSScroller` says it accepts the focus, so the test's click helper gave it the focus, and Space went to the scroll bar. The test now shows the scroll bar on every Mac and clicks at x 770. Whether a real click on the scroll bar takes Space from the page cannot be tried in a window off screen, because AppKit drops its mouse events; it is a check for a person in task 1.12. If it does, the fix is for the page's scroll bars to refuse the focus.
+- **The page scrolls to whole points.** A return to a long line goes to the row of its spoken word, at a fraction of a point. SwiftUI then moved the page by a point, and under Reduce Motion, where the scroll has no goal left, that move counted as the person's: following stopped by itself in 8 of 12 calls of the run audit. The reader now rounds where it scrolls to, and where it stops a scroll (`aReturnToALongLineIsNotThePersons`). With it 0 of 12 stop, with and without Reduce Motion.
+- **A cancel zeroes a clip before it returns**, also when the words had already come back: the clip is zeroed inside the cancellation handler's reach, so no cancel finds it still full. Before, a pass that was matching its words zeroed the clip up to 1.5 ms after `cancel()` returned. No test can stop a pass in that moment, so this one has none.
+- **A test of a VoiceOver move waited too little on a busy Mac.** The page reached its line after the test stopped waiting, and the move came while the page still settled. The test now waits for the line, then for the page to hold still; the reader is unchanged.
+- **Known: a followed line can stay out of view until the next one.** When SwiftUI's jump misses a line it has not built three times, the page gives up on that line and stays where it is, following, without Jump to Playing. The next line or a seek brings it back. The run audit saw this in 6 of 1,260 random checks, and it was the same before this change.
+- **Space on a focused SwiftUI button stays a check for a person (task 1.12).** The player's Volume, Back and Forward are SwiftUI buttons without an `NSButton`. They take the focus only when the Mac's own Keyboard navigation setting is on: setting the flag and the default inside the test changes nothing, and a test must not change the Mac's setting. Tests give the focus to a stand-in view instead: Space reaches it, and the page neither plays nor pauses. A Space handler around the whole page fails that test.
+
+Answered: a SwiftUI `ScrollView` posts the live scroll notifications for a wheel event, its `contentInsets` include the player below it, and VoiceOver reads a row as one element with Play from Here and does not see the text view in it. All three are tests. A trackpad and a scroller drag are for task 1.12.
+
+## As built, slice 2 (2026-12-20)
+
+- **Words ahead are asked for once for each second of audio**, not when a new line starts. Both find the same lines, and this needs no signal from the reader. It also finds a line that comes within 20 seconds while a long one is still being spoken. The search starts 60 seconds before the playhead, the longest line that is timed, so its cost does not grow with the meeting (`askingAheadInALongCallCostsTheSame`).
+- **A pass waits for the one before it to end, also a cancelled one**, so two clips are never in memory at once.
+- **Nothing shows while a clicked word's time is worked out**, also after 300 ms. A clip is at most a minute and goes first; the click acts when the time is there, or at the line's start when there is none. It waits at most a second, because the pass can stand behind a Retry of a long dictation; then it goes to the line's start, and another click, a seek or a pause ends the wait.
+- **Option and an arrow key on the contour** move by word in a timed line, and by line past its ends and everywhere else. The plan gave a line without times no step at all.
+- **While a dictation or a meeting captures**, a click on a word without a known time moves the playhead to its line, because no pass may start.
+- **The Play tooltip** says it plays from the word you clicked only after a click that moved to a word. After one that went to a line's start it stays "Play (Space)".
+- **A line whose words did not match is not tried again** until the page opens again or the transcript changes, as planned. A line the service gave no answer for, for example while its model loads, is tried again after 5 seconds when playback next asks for it.
+- **A seek while paused times the new place**, once the playhead has been let go.
+- **A first word heard before its line starts with the line.** The clip begins 200 ms earlier, and the line is not lit there.
+- **A cancelled pass zeroes its clip at once**, also while it waits behind a Retry. The empty buffer, at most 3.9 MB, is freed when its turn comes.
+
+## Review
+
+Independent review on 2026-12-19, against `next-base` at 3b5e97e42. Nothing was built or run. The named files, types and stubs hold: the four meeting stubs, `ReadingTextView`, `DictationRetry.wordTimes`, `WordTimeline`, the chapter bands meetings do not use yet, the `heading` column, and the `v39` triggers that clear journaled values are all there as described. The scope stays: chapters from topics, the no-model fallback and Rename are all in the owner's chapter rule of 2026-12-13.
+
+What changed, and why:
+
+1. **Hidden lines.** The store returns live and final segments, and the page hides the live ones of a track that has final ones. The reader would have followed lines nobody can see. One shared rule now picks the lines (1.1, 1.7, 2.2).
+2. **Dictation latency.** `pause()` returns at once when nothing plays, so a pass started by pointing at the bar or clicking a word would have kept running when a dictation began. The cancel goes before that guard, with a test that fails otherwise (2.3).
+3. **Space in text fields.** The page's Space handler sits above the title and every summary line. It now gives way to text being edited, with a test (1.6).
+4. **Tab.** Each line becoming an AppKit text view would have made each one a Tab stop on the way to the player. Lines and their times stay out of the Tab order; VoiceOver keeps Play from Here (1.4, 1.6).
+5. **Page keys.** The page has the focus when it opens, and keyboard scrolling posts no scroll notification, so Page Down would not have stopped following (1.6).
+6. **Scroll storms.** The target rule could fire on every frame while a scroll ran, and for ever on a line taller than the page. It is limited to twice a second and has a rule for tall lines (1.3).
+7. **Changes during a SwiftUI update.** The frame callback also runs inside `updateNSView`. Observed values are set in the next turn (1.3).
+8. **Row height.** A measured test replaces comparing two pictures, because the page swaps from `Text` to the text view when the audio is ready (1.5).
+9. **Chapter rules.** Rules 2 and 3 disagreed for long meetings: in a 75 minute one, a first topic at 80 s would have been dropped after "Start". Rule 3 now uses the longer of 60 s and the shortest chapter (D6, 3.1).
+10. **Chapters past the end.** With one side's audio expired the timeline can be shorter than the meeting. Chapters and ticks are cut to it (3.3).
+11. **A flash of fallback chapters** on every open, before the summary is read. The fallback waits for the first read (4.2).
+12. **Wrong claims.** Long lines do not come from one odd engine block; see D3 and Open. Slices 3 and 4 need more of slice 1 than task 1.2. The chapter count was repeated independently (D6).
+13. **Smaller corrections.** A timing pass that ends after a redaction or a closed page keeps nothing (2.2). The meeting's language falls back as the page already does, not to the dictation language (2.3). Only the contour prepares words ahead, because the Play button sends no such call (2.6). Pausing turns following back on, as in Dictations (1.3, 1.9). A title a person types is no longer cut to 48 characters without telling them (5.2).
+14. **Missing edits.** `MeetingPageModel.perform` needs the new rename action, the fixture needs a factory in the controller's own file, and the `speakers` and `meeting-calendar` plans, now written, meet this one in the meeting rows (Order with other work).
+
+Checked and left as it was: no migration, no Privacy Policy change (word times are in memory, made on the Mac, and the policy already says everything done with a meeting runs there), erasure of renamed headings through the existing triggers, gold kept off playback, and no API newer than macOS 26.

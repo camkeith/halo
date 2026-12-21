@@ -1,0 +1,109 @@
+# Meeting speakers
+
+## Purpose
+
+Show who said what in a meeting, on the Mac, and let the owner correct it.
+
+## ADDED Requirements
+
+### Requirement: Separate speakers in the final transcript
+When the speaker model is installed, for a meeting that started with Tell speakers apart on or for which the owner chose Tell Speakers Apart, Halo SHALL label the lines of the call track, or of the microphone track in an in-person meeting, by speaker when it writes the final transcript. It SHALL run on the CPU and Neural Engine only and without any network request.
+
+#### Scenario: Three people on a call
+- **WHEN** the final transcript of a call with three other people is written
+- **THEN** their lines read Speaker 1, Speaker 2 and Speaker 3 in the order they first spoke, and the owner's lines read Me
+
+#### Scenario: One other person
+- **WHEN** only one speaker is found
+- **THEN** the lines read "Others" until that speaker is named
+
+#### Scenario: A word nobody can place
+- **WHEN** a line has no speaker within 500 ms
+- **THEN** it reads "Others", or "In the room" in an in-person meeting, and no speaker is guessed
+
+#### Scenario: No model, a failure or a very long meeting
+- **WHEN** the model is missing, separation fails, or the track is longer than 4 hours
+- **THEN** the transcript is written as before, without speakers
+
+#### Scenario: An older meeting
+- **WHEN** the owner downloads the model and redoes the transcript of a meeting recorded before that
+- **THEN** no voices are compared until the owner presses Tell Speakers Apart for that meeting
+
+### Requirement: Dictation first
+Separation SHALL not start while a dictation or live meeting is open, and SHALL pause when one opens and go on after it. Cancelling the pass SHALL end it, also while it is paused.
+
+#### Scenario: Dictation during separation
+- **WHEN** the owner holds the dictation key while speakers are being separated
+- **THEN** separation pauses, the dictation finishes in its usual time, and separation goes on one second after it
+
+### Requirement: Name and correct speakers
+Halo SHALL let the owner name a speaker, link a person from People, mark a speaker as Me, join two speakers, and move a line or a whole turn to another or a new speaker. Each change SHALL have Undo and Redo.
+
+#### Scenario: Join two speakers
+- **WHEN** the owner sets Speaker 3 as the same person as Jon
+- **THEN** every line of Speaker 3 reads Jon, and Undo brings Speaker 3 back
+
+#### Scenario: Move one line
+- **WHEN** the owner moves a line from Speaker 2 to Jon
+- **THEN** only that line changes
+
+#### Scenario: Two people heard as one
+- **WHEN** the owner moves a turn of Speaker 1 to New Speaker
+- **THEN** that turn reads Speaker 2, can be named, and one Undo brings it back
+
+#### Scenario: A name that reads as a label
+- **WHEN** the owner types "Me", "Others", "In the room" or "Speaker 2" (in any case) as a speaker's name, or a name with nothing that shows, and chooses Save
+- **THEN** the Speakers sheet stays open, a line under that field says why, and nothing is saved; a name in any script or with any accent, such as "Mẹ" or "塚本" with the compatibility ideograph U+FA10, is saved with the characters typed, without normalization
+
+#### Scenario: What a saved name drops
+- **WHEN** the owner saves a name
+- **THEN** Halo keeps every other character as typed and removes only: format, control and other default-ignorable characters, except joiners and selectors that follow a character other than a space, and, in a name with a right-to-left letter, the direction marks (LRM, RLM, ALM) and isolates closed by a PDI (a name with no right-to-left letter keeps no direction mark or isolate); tag characters outside a well-formed emoji tag flag (U+1F3F4, one to seven tag letters or digits, then U+E007F); at the end of the name, a joiner, the Mongolian vowel separator, or a text or emoji selector after a character that is not an emoji (an emoji's selector, an ideographic variation selector and the free variation selectors stay); and a space at the very start or end and all but the first space of a run, where a tab, a line break, the braille blank and the blank Hangul and Khitan fillers count as an ordinary space and a typed space separator such as U+3000 is kept as typed (a kept direction mark between spaces splits their run); text of only White_Space clears the name, and a zero-width space alone is a name with nothing that shows
+
+#### Scenario: A name that draws as a label
+- **WHEN** the owner types a name with no right-to-left letter whose direction marks or isolates would draw it as a label, such as RLM followed by "2 Speaker", or RLM "e" RLM "M"
+- **THEN** the marks are not saved, so no mark can reorder the name and it is saved and drawn as typed ("2 Speaker", "eM"), and a label written between marks, such as RLM "Speaker 2" RLM, is refused like the label itself
+
+#### Scenario: A right-to-left number before the word
+- **WHEN** the owner types "speaker" with a right-to-left number (an N'Ko, Adlam or Arabic-Indic digit, or a historic number such as a Phoenician one) anywhere in it, such as the N'Ko digit two followed by " Speaker", which draws as "Speaker" then the number
+- **THEN** it is refused like the label itself, with the reason under the field; Hebrew or Arabic punctuation and other right-to-left characters that draw ink are accepted as typed
+
+#### Scenario: Redo Final Transcript
+- **WHEN** the transcript is written again
+- **THEN** names, links, joined speakers and moved lines stay with the speakers Halo finds again, and the name of a speaker it does not find again is removed
+
+#### Scenario: Redo asks first
+- **WHEN** the owner chooses Redo Final Transcript or Retry for a meeting in which a speaker has a name
+- **THEN** Halo first asks "Write the final transcript again?" and says that names stay with the speakers it finds again and a name it cannot match is removed; Cancel changes nothing
+
+#### Scenario: A person is forgotten
+- **WHEN** the owner forgets a person who is linked to a speaker
+- **THEN** the lines read "Speaker N", and neither the speaker nor the record of its changes holds the name. Summaries already written keep their words, as notes do
+
+### Requirement: Names in summaries, tasks and Ask
+Summaries, tasks, citations, export and Ask SHALL use a speaker's name once it is known. An unnamed speaker SHALL never own a task.
+
+#### Scenario: A named person takes a task
+- **WHEN** Jon says "I'll send the plan" and the speaker is named Jon
+- **THEN** the suggested task has the owner Jon and its citation starts with "Jon:"
+
+#### Scenario: Someone else in the room takes a task
+- **WHEN** Jon says "I'll send the plan" in an in-person meeting where speakers were told apart
+- **THEN** the suggested task belongs to Jon and never to Me
+
+#### Scenario: An unnamed speaker takes a task
+- **WHEN** Speaker 2 says "I'll send the plan"
+- **THEN** the suggested task has no owner
+
+### Requirement: People are told
+When separation is on, the reminder at the start of a recording, the first-use page and the copied message SHALL say that Halo tells speakers apart by their voices.
+
+#### Scenario: Start of a recording
+- **WHEN** a recording starts with separation on and reminders on
+- **THEN** the reminder says that Halo tells speakers apart by their voices
+
+### Requirement: Nothing about a voice is kept
+Halo SHALL drop the voice summaries it compares when the transcript is written. They SHALL not cross a process boundary, be stored or be logged.
+
+#### Scenario: After the pass
+- **WHEN** the final transcript has been written
+- **THEN** the library, the service's replies and the logs hold no voice summary

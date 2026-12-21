@@ -426,14 +426,14 @@
                     fields: fields(
                         "design-review", "Design review", start: at(7, 13, 30), location: "Studio 4", notes: true,
                         attendees: true, alarms: true),
-                    invitees: ["Alex Kim", "Priya Shah", "Sam Lee"],
+                    invitees: ["Cameron", "Jon"],
                     notes: "Walk through the calendar section and the popovers.", alarms: [.relative(-600)]),
                 Event(
                     fields: fields(
                         "customer-call", "Customer call", calendar: "team", start: at(7, 14, 24), minutes: 30,
                         location: "https://zoom.us/j/5550100")),
                 Event(
-                    fields: fields("dinner", "Dinner with Jordan", calendar: "home", start: at(7, 18, 30), minutes: 90)),
+                    fields: fields("dinner", "Dinner with Jon", calendar: "home", start: at(7, 18, 30), minutes: 90)),
                 Event(
                     fields: fields(
                         "holiday", "Pearl Harbor Remembrance Day", calendar: "holidays", start: at(7), allDay: true)),
@@ -441,10 +441,10 @@
                 Event(
                     fields: fields(
                         "planning", "Quarterly planning", calendar: "team", start: at(8, 14), attendees: true),
-                    organizer: "Sam Lee", invitees: ["Priya Shah", "Alex Kim"], reply: .pending),
+                    organizer: "Cameron", invitees: ["Jon", "Cameron"], reply: .pending),
                 Event(
                     fields: fields(
-                        "alex-sync", "Sync with Alex about the launch plan and the pricing page", start: at(8, 11))),
+                        "alex-sync", "Sync with Cameron about the launch plan and the pricing page", start: at(8, 11))),
                 // Wednesday: five overlapping events and a birthday.
                 Event(
                     fields: fields("mom-birthday", "Mom's birthday", calendar: "birthdays", start: at(9), allDay: true)),
@@ -461,8 +461,8 @@
                         "dentist", "Dentist appointment", calendar: "home", start: at(10, 8),
                         location: "Bright Smiles, 410 Elm St")),
                 Event(
-                    fields: fields("lunch", "Lunch with Priya", calendar: "team", start: at(10, 12), attendees: true),
-                    organizer: "Priya Shah", invitees: ["Priya Shah"], reply: .tentative),
+                    fields: fields("lunch", "Lunch with Jon", calendar: "team", start: at(10, 12), attendees: true),
+                    organizer: "Jon", invitees: ["Jon"], reply: .tentative),
                 // Friday: a canceled demo and a two-day offsite.
                 Event(
                     fields: fields(
@@ -500,16 +500,16 @@
             Event(
                 fields: fields(
                     "launch-retro", "Launch retro", start: at(10, 15), attendees: true, alarms: true),
-                invitees: ["Alex Kim", "Priya Shah", "Sam Lee", "Jordan Park"], alarms: [.relative(-900)]),
+                invitees: ["Cameron", "Jon"], alarms: [.relative(-900)]),
             Event(
                 fields: fields(
                     "board-prep", "Board prep", calendar: "team", start: at(8, 9), minutes: 60, attendees: true),
-                organizer: "Sam Lee", invitees: ["Sam Lee", "Priya Shah"], reply: .accepted),
+                organizer: "Cameron", invitees: ["Cameron", "Jon"], reply: .accepted),
             Event(
                 fields: fields(
                     "offsite-planning", "Offsite planning", calendar: "team", start: at(9, 11), minutes: 45,
                     attendees: true),
-                organizer: "Priya Shah", invitees: ["Priya Shah", "Alex Kim"], reply: .declined),
+                organizer: "Cameron", invitees: ["Jon", "Cameron"], reply: .declined),
         ]
 
         /// The rest of task 14.1's shapes: a detached occurrence of the weekly standup, a single-day all-day event,
@@ -535,7 +535,7 @@
             Event(
                 fields: fields(
                     "all-hands", "All hands", calendar: "team", start: at(11, 15), minutes: 60, attendees: true),
-                organizer: "Jordan Park", invitees: manyInvitees, reply: .accepted),
+                organizer: "Cameron", invitees: manyInvitees, reply: .accepted),
             Event(
                 fields: fields(
                     "workshop", "Calendar design workshop", start: at(10, 13), minutes: 3 * 60,
@@ -569,13 +569,13 @@
             """
 
         static let manyInvitees = [
-            "Alex Kim", "Priya Shah", "Sam Lee", "Jordan Park", "Riley Chen", "Morgan Diaz", "Casey Nguyen",
-            "Taylor Brooks", "Jamie Patel", "Avery Johnson", "Quinn Rivera", "Drew Martin",
+            "Cameron", "Jon", "Guest 1", "Guest 2", "Guest 3", "Guest 4", "Guest 5",
+            "Guest 6", "Guest 7", "Guest 8", "Guest 9", "Guest 10",
         ]
 
         /// Extra all-day events on Monday, so the all-day strip folds into "+N more" and opens with Show Less.
         static let allDayEvents: [Event] = [
-            Event(fields: fields("pto-alex", "Alex out of office", calendar: "team", start: at(7), allDay: true)),
+            Event(fields: fields("pto-alex", "Cameron out of office", calendar: "team", start: at(7), allDay: true)),
             Event(fields: fields("deadline", "Grant deadline", start: at(7), allDay: true)),
             Event(fields: fields("trip", "Trip to Tahoe", calendar: "family", start: at(7), allDay: true, days: 3)),
         ]
@@ -583,9 +583,9 @@
         /// Dictations on Monday: a cluster of three in the morning and two on their own.
         static var dictations: [CalendarHaloItem] {
             let words = [
-                (9, 2, "Remind me to send the deck to Priya before the review."),
+                (9, 2, "Remind me to send the deck to Jon before the review."),
                 (9, 5, "Add a note about the pricing page copy."),
-                (9, 11, "Draft a reply to Sam about Thursday."),
+                (9, 11, "Draft a reply to Jon about Thursday."),
                 (11, 40, "Notes for the hiring sync: two candidates for the design role."),
                 (13, 12, "Pick up the dry cleaning on the way home."),
             ]

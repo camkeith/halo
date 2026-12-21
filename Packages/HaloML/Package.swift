@@ -6,7 +6,8 @@
 // swift-transformers supplies only the Tokenizers product, built from a local verified folder; its Hub target
 // is linked through Tokenizers but never called (lint guard 6). swift-jinja is imported directly so chat
 // templates get ordered Jinja.Value dictionaries.
-// FluidAudio's traits stay off: the speech engine uses only ASR, which no trait gates.
+// FluidAudio takes only its Diarizer trait (offline speaker separation, add-meeting-speakers D1); its TTS and
+// NemoTextProcessing traits stay off.
 import PackageDescription
 
 let package = Package(
@@ -24,7 +25,7 @@ let package = Package(
             traits: []),
         .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.4.0"),
         .package(url: "https://github.com/huggingface/swift-jinja", exact: "3.3.0"),
-        .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5", traits: []),
+        .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5", traits: ["Diarizer"]),
         .package(path: "Vendor/LlamaCPU"),
     ],
     targets: [

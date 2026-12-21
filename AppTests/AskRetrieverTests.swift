@@ -171,6 +171,18 @@ import Testing
         #expect(result.sources.first?.meetingGeneration == 0)
         #expect(result.passages.first?.text.contains("Dev: We decided the pricing stays at ten dollars.") == true)
         #expect(result.passages.first?.text.contains("Me: What about pricing?") == true)
+        // Once the call audio has speakers, the renamed label could stand for just one of them: "Others", as the page.
+        try await store.replaceSegments(
+            meetingID: id, track: .others,
+            with: [
+                .init(startMs: 2_000, endMs: 5_000, text: "We decided the pricing stays at ten dollars.", speaker: 0)
+            ],
+            engine: "parakeetUltra", ms: 1)
+        let separated = try await AskRetriever(store: store).retrieve(
+            "what did we decide about pricing", scope: AskScope(shipped: AskSession.shippedKinds()), now: now,
+            calendar: calendar)
+        let text = try #require(separated.passages.first?.text)
+        #expect(text.contains("Others: We decided the pricing stays at ten dollars.") && !text.contains("Dev:"))
     }
 
     /// add-context-retrieval D6: words that mean the same find the passage, and an exact word still comes first.
