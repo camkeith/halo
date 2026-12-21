@@ -80,11 +80,15 @@ While Halo is hidden for 1 hour or until relaunch, the notch SHALL show the sett
 - **THEN** nothing shows at the notch or on the bar, and the status item shows the timer
 
 ### Requirement: The meeting dial
-While a meeting is open and no dictation captures, the dial SHALL offer Pause or Resume as its primary control, Stop recording, Open meeting, Start dictation, Quick Ask while Ask is available, and More. Each SHALL run the status menu item of the same name. The recent dictations shelf SHALL NOT open in this dial.
+While a meeting is open and no dictation captures, the dial SHALL offer Pause or Resume as its primary control, Stop recording, Open meeting, Start dictation, Quick Ask while Ask is available, and More. Each SHALL do what the status menu item of the same name does, once: a second click or a stale Return SHALL never undo it. The recent dictations shelf SHALL NOT open in this dial.
 
 #### Scenario: Stop from the notch
 - **WHEN** the user opens the dial during a meeting and clicks Stop recording
 - **THEN** the meeting stops and saves as it does from the status menu
+
+#### Scenario: Double-click on Pause
+- **WHEN** the user double-clicks Pause recording in the dial
+- **THEN** the recording pauses and stays paused
 
 #### Scenario: Return on a pinned dial
 - **WHEN** the user presses Show Halo Controls and then Return during a recording

@@ -80,7 +80,7 @@ The live `FloatingBarPanel`, which is never key, SHALL draw the bar's material w
 - **THEN** its "Recording" label and its timer measure at least 4.5:1 against the bar
 
 ### Requirement: Record Meeting commands
-The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting, the notch dial's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start a meeting when none records and stop the recording one otherwise. Each SHALL act only in the state it showed when chosen: a control that showed Stop SHALL never start a meeting, one that showed Record SHALL never stop one, Pause Meeting SHALL never resume and Resume Meeting SHALL never pause, and a "Record <App> call" item SHALL record only that call while it is still offered. Option-Cmd-R SHALL decide at the key press from whether a meeting shows as recording or paused.
+The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting, the notch dial's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start a meeting when none records and stop the recording one otherwise. Each SHALL act only in the state it showed when chosen: a control that showed Stop SHALL never start a meeting, one that showed Record SHALL never stop one, Pause Meeting SHALL never resume and Resume Meeting SHALL never pause, and a "Record <App> call" item SHALL record only that call while it is still offered. Option-Cmd-R SHALL decide at the key press from whether a meeting shows as recording or paused. While the status menu is open its meeting items SHALL keep the titles and actions they had when it opened. The floating bar's Pause and Resume SHALL ignore the second click of a double-click and any click in the 300 ms after the button changed between Pause and Resume.
 
 #### Scenario: Dead control fixed
 - **WHEN** the owner chooses Record Meeting in the status menu while no meeting records
@@ -93,6 +93,10 @@ The status item's Record Meeting item, the app menu's Record Meeting, the palett
 #### Scenario: A stale Stop starts nothing
 - **WHEN** the status menu, the app menu, the palette or the library toolbar showed Stop Recording Meeting and the meeting stopped before the owner chose it
 - **THEN** no meeting starts
+
+#### Scenario: Double-click on the bar's Pause
+- **WHEN** the owner double-clicks Pause on the floating bar during a meeting
+- **THEN** the meeting pauses and stays paused
 
 #### Scenario: A stale Pause resumes nothing
 - **WHEN** the status menu showed Pause Meeting and the meeting was paused before the owner chose it
