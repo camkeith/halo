@@ -19,7 +19,7 @@ import Testing
         let style = ReadingStyle(defaults: try #require(UserDefaults(suiteName: "ModeSwitchTests")))
         let editor = NoteEditorScrollView(readingStyle: style, actions: .inert)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 600), styleMask: [.titled, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .resizable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = editor
