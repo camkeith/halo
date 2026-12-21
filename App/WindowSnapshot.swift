@@ -1347,6 +1347,12 @@
             let underlying: any Error
         }
 
+        /// One appearance whose window or `afterShow` hook failed before its capture, so the failure names the entry.
+        struct HookFailure: Error {
+            let file: String
+            let underlying: any Error
+        }
+
         /// The waits before the second and third capture of one appearance. ScreenCaptureKit's screenshot fails now
         /// and then with `SCStreamErrorDomain` -3811 (`SCStreamErrorInternalError`) when the window server returns no
         /// image, most often while other apps are capturing or taking focus in the same session; a capture moments
@@ -1565,7 +1571,12 @@
                     try await NoteFixtures.prepare(window)
                     try await GraphFixtures.prepare(window)
                     try await MemoryFixtures.prepare(window)
-                    let closePopover = try await show(window, entry: entry, appearance: appearance)
+                    let closePopover: (@MainActor () -> Void)?
+                    do {
+                        closePopover = try await show(window, entry: entry, appearance: appearance)
+                    } catch {
+                        throw HookFailure(file: "\(entry.name)-\(label).png", underlying: error)
+                    }
                     defer { closePopover?() }
                     if !isGuide(window) {
                         var isKey = related(window).contains(where: \.isKeyWindow)
@@ -1725,6 +1736,8 @@
             if let failure = error as? CaptureFailure {
                 return "\(failure.file): \(describe(failure.underlying)) after \(failure.attempts) attempts"
             }
+            if let failure = error as? HookFailure { return "\(failure.file): \(describe(failure.underlying))" }
+            if let error = error as? CalendarSnapshotError { return "CalendarSnapshotError.\(error)" }
             let nsError = error as NSError
             return "\(type(of: error)) \(nsError.domain) \(nsError.code)"
         }
