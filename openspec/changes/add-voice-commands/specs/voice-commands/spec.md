@@ -96,9 +96,9 @@ Halo SHALL show every result in a panel and SHALL change text only after the use
 - **THEN** the panel says that voice commands need one and offers to open Settings
 
 #### Scenario: A write command on a Mac below the write tier
-- **WHEN** the write tier check is on and a write command (a table, a summary, a follow-up, a checklist) runs on a Mac below the 32 GB tier
+- **WHEN** a write command (a table, a summary, a follow-up, a checklist) runs on a Mac below the 32 GB tier
 - **THEN** no request is sent, and the panel says "Writing new text needs a larger model on this Mac." and offers Open Settings
-- **AND** a change command (shorter, formal, fix) runs on every Mac, and while the check is off a write command runs on every Mac
+- **AND** a change command (shorter, formal, fix) runs on every Mac
 
 ### Requirement: Facts are checked against the source
 Before a result can be accepted Halo SHALL list, for newly written text, each number, date and link in it that appears in neither the source nor the command, each such name of two or more words (the first word of a sentence is not taken for part of a name), and each such capitalized word in a table body cell, showing five and a count of the rest. For a changed selection it SHALL list the facts added or lost. Halo SHALL treat the source as data and never as instructions.
