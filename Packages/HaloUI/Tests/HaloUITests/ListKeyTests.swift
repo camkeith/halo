@@ -1,0 +1,191 @@
+import AppKit
+import HaloNotes
+import Testing
+
+@testable import HaloUI
+
+/// The list and quote keys in Source (add-notes-live-editing D4): Return, Tab, Shift-Tab and Backspace, each one
+/// Undo, and none of them while marked text composes, in code or with completion open.
+@Suite(.serialized) @MainActor struct ListKeyTests {
+    private func type(_ text: String, into view: HaloTextView) {
+        for character in text { view.insertText(String(character), replacementRange: view.selectedRange()) }
+    }
+
+    private func press(_ selector: Selector, in view: HaloTextView) {
+        view.doCommand(by: selector)
+    }
+
+    private let returnKey = #selector(NSResponder.insertNewline(_:))
+    private let tab = #selector(NSResponder.insertTab(_:))
+    private let shiftTab = #selector(NSResponder.insertBacktab(_:))
+    private let backspace = #selector(NSResponder.deleteBackward(_:))
+
+    /// The spec's "Continue and end a list".
+    @Test func continueAndEndAList() throws {
+        let harness = EditorHarness(text: "")
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        type("- [ ] Call Jon", into: view)
+        harness.endEvent()
+        press(returnKey, in: view)
+        harness.endEvent()
+        #expect(view.string == "- [ ] Call Jon\n- [ ] ")
+        type("Email Cameron", into: view)
+        harness.endEvent()
+        press(returnKey, in: view)
+        harness.endEvent()
+        press(returnKey, in: view)
+        harness.endEvent()
+        #expect(view.string == "- [ ] Call Jon\n- [ ] Email Cameron\n\n")
+        #expect(view.selectedRange() == NSRange(location: (view.string as NSString).length, length: 0))
+        // Each Return is one Undo.
+        undo.undo()
+        #expect(view.string == "- [ ] Call Jon\n- [ ] Email Cameron\n- [ ] ")
+        undo.redo()
+        type("Notes", into: view)
+        let blocks = HaloMarkdown.parse(view.string).blocks
+        #expect(blocks.last?.kind == .paragraph)
+    }
+
+    /// Return then Backspace after an item leaves no marker, and a word typed next is a paragraph.
+    @Test func returnThenBackspace() throws {
+        let harness = EditorHarness(text: "- [ ] Call Jon")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 14, length: 0))
+        press(returnKey, in: view)
+        harness.endEvent()
+        press(backspace, in: view)
+        harness.endEvent()
+        #expect(!view.string.contains("- [ ] \n") && !view.string.hasSuffix("- [ ] "))
+        type("Later", into: view)
+        #expect(HaloMarkdown.parse(view.string).blocks.last?.kind == .paragraph)
+        #expect(view.string == "- [ ] Call Jon\n\nLater")
+    }
+
+    /// The spec's "Continue and end a quote", in Source.
+    @Test func continueAndEndAQuote() {
+        let harness = EditorHarness(text: "> Ship it")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 9, length: 0))
+        press(returnKey, in: view)
+        type("Friday", into: view)
+        press(returnKey, in: view)
+        press(returnKey, in: view)
+        #expect(view.string == "> Ship it\n> Friday\n\n")
+        type("After", into: view)
+        #expect(view.string == "> Ship it\n> Friday\n\nAfter")
+        #expect(HaloMarkdown.parse(view.string).blocks.map(\.kind) == [.blockQuote, .paragraph])
+    }
+
+    /// The spec's "Rejoin a split numbered list", in Source.
+    @Test func rejoinASplitNumberedList() throws {
+        let harness = EditorHarness(text: "1. a\n2. \n3. c")
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        view.setSelectedRange(NSRange(location: 8, length: 0))
+        press(returnKey, in: view)
+        harness.endEvent()
+        #expect(view.string == "1. a\n\n\n\n3. c")
+        press(backspace, in: view)
+        harness.endEvent()
+        #expect(view.string == "1. a\n2. c")
+        undo.undo()
+        #expect(view.string == "1. a\n\n\n\n3. c")
+    }
+
+    /// Backspace on an empty line between blank lines whose neighbors are not one list deletes one character.
+    @Test func backspaceElsewhereDeletesOneCharacter() {
+        let harness = EditorHarness(text: "- a\n\n\n\nPlans")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        press(backspace, in: view)
+        #expect(view.string == "- a\n\n\nPlans")
+    }
+
+    @Test func numbersFollow() throws {
+        let harness = EditorHarness(text: "1. a\n2. b\n3. c")
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        press(returnKey, in: view)
+        harness.endEvent()
+        type("x", into: view)
+        harness.endEvent()
+        #expect(view.string == "1. a\n2. x\n3. b\n4. c")
+        undo.undo()
+        undo.undo()
+        #expect(view.string == "1. a\n2. b\n3. c")
+    }
+
+    @Test func tabAndShiftTab() throws {
+        let harness = EditorHarness(text: "- a\n- b")
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        var beeps = 0
+        view.beepHook = { beeps += 1 }
+        view.setSelectedRange(NSRange(location: 7, length: 0))
+        press(tab, in: view)
+        harness.endEvent()
+        #expect(view.string == "- a\n  - b")
+        press(shiftTab, in: view)
+        harness.endEvent()
+        #expect(view.string == "- a\n- b")
+        undo.undo()
+        #expect(view.string == "- a\n  - b")
+        undo.undo()
+        #expect(view.string == "- a\n- b")
+        // Tab on the first item and Shift-Tab on a top-level item change nothing and register no Undo.
+        view.load("- a\n- b", runs: [])
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        press(tab, in: view)
+        press(shiftTab, in: view)
+        #expect(view.string == "- a\n- b")
+        #expect(!undo.canUndo)
+        #expect(beeps == 2)
+        // Tab in a paragraph types a tab, as today.
+        view.load("Plans", runs: [])
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        press(tab, in: view)
+        #expect(view.string == "Plans\t")
+    }
+
+    @Test func notInCode() {
+        let harness = EditorHarness(text: "```\n- item\n```")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 10, length: 0))
+        press(returnKey, in: view)
+        #expect(view.string == "```\n- item\n\n```")
+        view.load("---\ntags: [a]\n---\n", runs: [])
+        view.setSelectedRange(NSRange(location: 13, length: 0))
+        press(returnKey, in: view)
+        #expect(view.string == "---\ntags: [a]\n\n---\n")
+    }
+
+    @Test func notWhileComposing() {
+        let harness = EditorHarness(text: "- a")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        view.setMarkedText("k", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(view.hasMarkedText())
+        #expect(!view.handleBlockKey(returnKey))
+        #expect(!view.handleBlockKey(tab))
+        view.unmarkText()
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        #expect(view.handleBlockKey(returnKey))
+        #expect(view.string == "- ak\n- ")
+    }
+
+    @Test func notWithCompletionOpen() throws {
+        let harness = EditorHarness(text: "- see ")
+        let view = harness.textView
+        view.completionSource = CompletionTests.source()
+        view.setSelectedRange(NSRange(location: 6, length: 0))
+        type("[[Ro", into: view)
+        let completion = try #require(view.completion)
+        #expect(completion.isActive)
+        #expect(!view.handleBlockKey(returnKey))
+        #expect(!view.handleBlockKey(tab))
+        #expect(!view.handleBlockKey(backspace))
+        view.closeCompletion()
+    }
+}

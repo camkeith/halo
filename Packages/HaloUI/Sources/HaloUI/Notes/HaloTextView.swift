@@ -75,6 +75,8 @@ public final class HaloTextView: NSTextView {
     public var onChooseAttachment: (@MainActor (ComponentPlacement) -> Void)?
     /// The choosers this view opens when `presentChooser` is nil.
     lazy var componentChoosers = ComponentChoosers()
+    /// Replaces the system beep for a refused list key (tests count it).
+    var beepHook: (@MainActor () -> Void)?
     /// Follows a link in source mode on ⌘-click or ⌘⏎ (design D5).
     public var followLink: (@MainActor (Link) -> Void)?
     /// Called before the owner acts on the view (focus, a click, a key, a paste, an insertion,
@@ -439,12 +441,18 @@ public final class HaloTextView: NSTextView {
     }
 
     /// The note's own context menu items (Mark as My Own Writing, Open As Of…, Move to Trash), after the text
-    /// items (add-notes-editor D8, D14, D18). Nil outside a note.
+    /// items (add-notes-editor D8, D14, D18). Nil outside a note. Insert and Turn Into come first
+    /// (add-notes-live-editing D2, D3).
     public var noteMenuItems: (@MainActor () -> [NSMenuItem])?
 
     public override func menu(for event: NSEvent) -> NSMenu? {
         guard let base = super.menu(for: event) else { return nil }
         let menu = textServicesPolicy.allowed ? base : Self.privateMenu(base)
+        let components = componentMenuItems()
+        if !components.isEmpty {
+            if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+            for item in components.reversed() { menu.insertItem(item, at: 0) }
+        }
         if let items = noteMenuItems?(), !items.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             for item in items { menu.addItem(item) }
@@ -486,6 +494,11 @@ public final class HaloTextView: NSTextView {
         case #selector(makeTextStandardSize(_:)): return !(readingStyle?.isDefault ?? true)
         case #selector(formatLink(_:)): return isEditable && selectedRange().length > 0 && canInsert(.link)
         case #selector(editLink(_:)): return isEditable && readingRenderer == nil && editableLink() != nil
+        case #selector(insertNoteComponent(_:)):
+            guard let request = (item as? NSMenuItem)?.representedObject as? NoteComponentRequest else { return false }
+            return canInsert(request.component, placement: request.placement)
+        case let action? where Self.turnIntoActions.contains(action): return canTurnInto
+        case #selector(formatIndent(_:)), #selector(formatOutdent(_:)): return isEditable && readingRenderer == nil
         case let action? where Self.formatActions.contains(action): return isEditable
         default: return super.validateUserInterfaceItem(item)
         }
@@ -606,6 +619,7 @@ public final class HaloTextView: NSTextView {
 
     public override func doCommand(by selector: Selector) {
         if handleCompletionCommand(selector) { return }
+        if handleBlockKey(selector) { return }
         super.doCommand(by: selector)
     }
 

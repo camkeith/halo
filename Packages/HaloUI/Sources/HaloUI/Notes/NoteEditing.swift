@@ -123,10 +123,10 @@ extension HaloTextView {
     @objc public func formatStrikethrough(_ sender: Any?) { toggleWrap("~~", actionName: "Strikethrough") }
     @objc public func formatHighlight(_ sender: Any?) { toggleWrap("==", actionName: "Highlight") }
     @objc public func formatInlineCode(_ sender: Any?) { toggleWrap("`", actionName: "Inline Code") }
-    @objc public func formatHeading1(_ sender: Any?) { setHeading(1) }
-    @objc public func formatHeading2(_ sender: Any?) { setHeading(2) }
-    @objc public func formatHeading3(_ sender: Any?) { setHeading(3) }
-    @objc public func formatChecklist(_ sender: Any?) { toggleChecklist() }
+    @objc public func formatHeading1(_ sender: Any?) { turnInto(.heading1) }
+    @objc public func formatHeading2(_ sender: Any?) { turnInto(.heading2) }
+    @objc public func formatHeading3(_ sender: Any?) { turnInto(.heading3) }
+    @objc public func formatChecklist(_ sender: Any?) { turnInto(.checklist) }
 
     /// Link… (⌘K) with a selection: the link editor with the selection as its Text (add-notes-live-editing D5); Done
     /// writes the link around it as one Undo, so the selected words keep their provenance. With no selection the
@@ -140,6 +140,9 @@ extension HaloTextView {
         #selector(formatBold(_:)), #selector(formatItalic(_:)), #selector(formatStrikethrough(_:)),
         #selector(formatHighlight(_:)), #selector(formatInlineCode(_:)), #selector(formatHeading1(_:)),
         #selector(formatHeading2(_:)), #selector(formatHeading3(_:)), #selector(formatChecklist(_:)),
+        #selector(formatBodyText(_:)), #selector(formatBulletedList(_:)), #selector(formatNumberedList(_:)),
+        #selector(formatQuote(_:)), #selector(formatCallout(_:)), #selector(formatCodeBlock(_:)),
+        #selector(formatIndent(_:)), #selector(formatOutdent(_:)),
     ]
 
     /// The selection, or the word at the caret, or an empty range at the caret.
@@ -222,59 +225,6 @@ extension HaloTextView {
             ? NSRange(location: target.location + length, length: target.length)
             : NSRange(location: target.location + length, length: 0)
         replace(edits, selecting: selected, actionName: actionName)
-    }
-
-    /// The caret's line, without its line ending.
-    func currentLine() -> NSRange {
-        let text = sourceText
-        var start = 0
-        var end = 0
-        var contentsEnd = 0
-        text.getLineStart(
-            &start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: selectedRange().location, length: 0))
-        return NSRange(location: start, length: contentsEnd - start)
-    }
-
-    /// Sets the line's `#` prefix; the same level again removes it.
-    func setHeading(_ level: Int) {
-        let line = currentLine()
-        let content = sourceText.substring(with: line)
-        let existing = content.prefixMatch(of: /^#{1,6}(?:[ \t]+|$)/).map { String($0.output) } ?? ""
-        let existingLevel = existing.filter { $0 == "#" }.count
-        let prefix = existingLevel == level ? "" : String(repeating: "#", count: level) + " "
-        let delta = (prefix as NSString).length - (existing as NSString).length
-        let selection = selectedRange()
-        let caret = max(line.location, selection.location + delta)
-        replace(
-            [(NSRange(location: line.location, length: (existing as NSString).length), prefix)],
-            selecting: NSRange(location: caret, length: selection.length), actionName: "Heading \(level)")
-    }
-
-    /// Adds `- [ ] ` after the indent (turning a bullet into a checkbox); a checklist line loses it.
-    func toggleChecklist() {
-        let line = currentLine()
-        let content = sourceText.substring(with: line)
-        let indent = (content.prefixMatch(of: /^[ \t]*/).map { String($0.output) } ?? "" as String) as NSString
-        let rest = String(content.dropFirst(indent.length))
-        let existing: String
-        let replacement: String
-        if let task = rest.prefixMatch(of: /^[-*+][ \t]+\[[ xX]\][ \t]?/) {
-            existing = String(task.output)
-            replacement = ""
-        } else if let bullet = rest.prefixMatch(of: /^[-*+][ \t]+/) {
-            existing = String(bullet.output)
-            replacement = "- [ ] "
-        } else {
-            existing = ""
-            replacement = "- [ ] "
-        }
-        let delta = (replacement as NSString).length - (existing as NSString).length
-        let selection = selectedRange()
-        let at = line.location + indent.length
-        replace(
-            [(NSRange(location: at, length: (existing as NSString).length), replacement)],
-            selecting: NSRange(location: max(at, selection.location + delta), length: selection.length),
-            actionName: "Checklist")
     }
 
     // MARK: Following links (design D5)

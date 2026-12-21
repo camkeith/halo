@@ -126,9 +126,115 @@ import Testing
         view.setSelectedRange(NSRange(location: 3, length: 0))
         view.formatChecklist(nil)
         harness.endEvent()
-        #expect(view.string == "Buy milk\n- [ ] item\n  - [ ] nested")
+        // The first item leaves the list as a removal, so a blank line separates the paragraph (design D3).
+        #expect(view.string == "Buy milk\n\n- [ ] item\n  - [ ] nested")
         undo.undo()
         #expect(view.string == "- [ ] Buy milk\n- [ ] item\n  - [ ] nested")
+    }
+
+    /// Format's block items (add-notes-live-editing D3): each rewrites only markers as one Undo named for it.
+    @Test(arguments: [
+        ("Plans", #selector(HaloTextView.formatBulletedList(_:)), "- Plans", "Bulleted List"),
+        ("Plans", #selector(HaloTextView.formatNumberedList(_:)), "1. Plans", "Numbered List"),
+        ("Plans", #selector(HaloTextView.formatQuote(_:)), "> Plans", "Quote"),
+        ("- Plans", #selector(HaloTextView.formatBodyText(_:)), "Plans", "Body Text"),
+        ("> Plans", #selector(HaloTextView.formatBodyText(_:)), "Plans", "Body Text"),
+        ("Plans", #selector(HaloTextView.formatHeading2(_:)), "## Plans", "Heading 2"),
+    ])
+    func blockItems(_ before: String, _ action: Selector, _ after: String, _ name: String) throws {
+        let harness = EditorHarness(text: before)
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        view.setSelectedRange(NSRange(location: (before as NSString).length, length: 0))
+        #expect(view.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: "")))
+        view.perform(action, with: nil)
+        harness.endEvent()
+        #expect(view.string == after)
+        #expect(undo.undoActionName == name)
+        undo.undo()
+        #expect(view.string == before)
+    }
+
+    /// Callout and Code Block ask their type or language first; cancelling changes nothing.
+    @Test func calloutAndCodeBlockAsk() throws {
+        let harness = EditorHarness(text: "Plans\n\nShip it")
+        let view = harness.textView
+        var asked: [NoteComponent.Chooser] = []
+        var pending: ((ComponentChoice?) -> Void)?
+        view.presentChooser = { chooser, _, done in
+            asked.append(chooser)
+            pending = done
+        }
+        view.setSelectedRange(NSRange(location: 0, length: 14))
+        view.formatCallout(nil)
+        pending?(nil)
+        #expect(view.string == "Plans\n\nShip it")
+        #expect(view.undoManager?.canUndo == false)
+        view.formatCallout(nil)
+        pending?(.callout(type: "tip"))
+        #expect(view.string == "> [!tip]\n> Plans\n>\n> Ship it")
+        #expect(view.undoManager?.undoActionName == "Callout")
+        // Callout in a callout's body asks again and changes its type; Body Text removes it.
+        view.setSelectedRange(NSRange(location: 20, length: 0))
+        view.formatCallout(nil)
+        pending?(.callout(type: "note"))
+        #expect(asked == [.calloutType, .calloutType, .calloutType])
+        #expect(view.string == "> [!note]\n> Plans\n>\n> Ship it")
+        view.setSelectedRange(NSRange(location: 0, length: (view.string as NSString).length))
+        view.formatBodyText(nil)
+        #expect(view.string == "Plans\n\nShip it")
+        view.load("let x = 1", runs: [])
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        view.formatCodeBlock(nil)
+        pending?(.codeBlock(language: "swift"))
+        #expect(view.string == "```swift\nlet x = 1\n```")
+        #expect(asked.last == .codeLanguage)
+        view.setSelectedRange(NSRange(location: 12, length: 0))
+        view.formatCodeBlock(nil)
+        #expect(view.string == "let x = 1")
+        #expect(asked.count == 4)
+    }
+
+    @Test func indentAndOutdent() throws {
+        let harness = EditorHarness(text: "- a\n- b")
+        let view = harness.textView
+        var beeps = 0
+        view.beepHook = { beeps += 1 }
+        view.setSelectedRange(NSRange(location: 7, length: 0))
+        view.formatIndent(nil)
+        harness.endEvent()
+        #expect(view.string == "- a\n  - b")
+        #expect(view.undoManager?.undoActionName == "Indent")
+        view.formatOutdent(nil)
+        harness.endEvent()
+        #expect(view.string == "- a\n- b")
+        #expect(view.undoManager?.undoActionName == "Outdent")
+        view.setSelectedRange(NSRange(location: 2, length: 0))
+        let undoable = view.undoManager?.canUndo
+        view.formatIndent(nil)
+        view.formatOutdent(nil)
+        #expect(view.string == "- a\n- b")
+        #expect(beeps == 2)
+        #expect(view.undoManager?.canUndo == undoable)
+    }
+
+    /// Block items are off in front matter and tables, on in a code block (Body Text removes its fences).
+    @Test func blockItemsWhereTheyAct() {
+        let text = "---\ntitle: x\n---\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```\ncode\n```\n"
+        let harness = EditorHarness(text: text)
+        let view = harness.textView
+        let quote = NSMenuItem(title: "", action: #selector(HaloTextView.formatQuote(_:)), keyEquivalent: "")
+        for (offset, enabled) in [(6, false), (24, false), (55, true)] {
+            view.setSelectedRange(NSRange(location: offset, length: 0))
+            #expect(view.validateUserInterfaceItem(quote) == enabled, "\(offset)")
+        }
+        view.setSelectedRange(NSRange(location: 24, length: 0))
+        view.formatHeading1(nil)
+        view.formatQuote(nil)
+        #expect(view.string == text)
+        view.setSelectedRange(NSRange(location: 55, length: 0))
+        view.formatBodyText(nil)
+        #expect(view.string == "---\ntitle: x\n---\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\ncode\n")
     }
 
     @Test func disabledInTheReadingView() {
