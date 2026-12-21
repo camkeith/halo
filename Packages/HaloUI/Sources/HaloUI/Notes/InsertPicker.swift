@@ -5,16 +5,20 @@ import Observation
 import SwiftUI
 
 /// Something the note's plus button can insert (add-small-requests D3): a note as `[[Title]]` or as a link to its id,
-/// a meeting as a link that opens it in Halo, a dictation as its words.
+/// a meeting as a link that opens it in Halo, a dictation as its words, or a component of the catalog from the Blocks
+/// section (add-notes-live-editing D2).
 public struct InsertItem: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable, CaseIterable {
         case note, meeting, dictation
+        /// A catalog component; `itemID` is its raw value. Never asked of the library.
+        case block
 
         public var symbol: String {
             switch self {
             case .note: "note.text"
             case .meeting: "video"
             case .dictation: "mic"
+            case .block: "square.grid.2x2"
             }
         }
 
@@ -23,6 +27,7 @@ public struct InsertItem: Identifiable, Equatable, Sendable {
             switch self {
             case .note, .meeting: "Inserts a link"
             case .dictation: "Inserts its words"
+            case .block: "Inserts it at the caret"
             }
         }
     }
@@ -35,7 +40,19 @@ public struct InsertItem: Identifiable, Equatable, Sendable {
 
     public var id: String { "\(kind.rawValue):\(itemID)" }
     /// What VoiceOver says for the row.
-    var spoken: String { "\(title), \(kind.rawValue), \(detail)" }
+    var spoken: String {
+        if let component { return component.plainTitle + ", block" }
+        return "\(title), \(kind.rawValue), \(detail)"
+    }
+    /// The catalog component of a Blocks row.
+    public var component: NoteComponent? { kind == .block ? NoteComponent(rawValue: itemID) : nil }
+    /// The row's symbol: the component's own for a Blocks row.
+    var symbol: String { component?.symbol ?? kind.symbol }
+
+    /// The Blocks row for `component`.
+    public static func block(_ component: NoteComponent) -> InsertItem {
+        InsertItem(kind: .block, itemID: component.rawValue, title: component.menuTitle, detail: component.help ?? "")
+    }
 
     public init(kind: Kind, itemID: String, title: String, detail: String) {
         self.kind = kind
@@ -93,9 +110,10 @@ public enum InsertFilter: String, CaseIterable, Sendable {
     case meetings = "Meetings"
     case dictations = "Dictations"
 
+    /// The library kinds this segment asks for; Blocks rows come from the catalog, not the library.
     public var kinds: Set<InsertItem.Kind> {
         switch self {
-        case .all: Set(InsertItem.Kind.allCases)
+        case .all: [.note, .meeting, .dictation]
         case .notes: [.note]
         case .meetings: [.meeting]
         case .dictations: [.dictation]
@@ -114,6 +132,11 @@ public enum InsertFilter: String, CaseIterable, Sendable {
 
     public var query = "" { didSet { if query != oldValue { searchChanged() } } }
     public var filter: InsertFilter = .all { didSet { if filter != oldValue { searchChanged() } } }
+    /// Where the caret is, for design D2 "Where a block can go": Blocks lists only what goes there.
+    public var blockRegion: BlockEdits.Region = .body
+    /// False in Reading: the Blocks rows show, disabled.
+    public var blocksEnabled = true
+    public static let blocksTitle = "Blocks"
     public private(set) var sections: [InsertSection] = []
     public private(set) var selectedID: String?
     public private(set) var hasLoaded = false
@@ -142,7 +165,7 @@ public enum InsertFilter: String, CaseIterable, Sendable {
         let read = self.read
         let found = await load(read.query, read.filter.kinds)
         guard !Task.isCancelled, read == self.read else { return }
-        sections = found.filter { !$0.items.isEmpty }
+        sections = ([blocks(for: read)] + found).filter { !$0.items.isEmpty }
         shown = read
         hasLoaded = true
         let insert = waiting
@@ -150,7 +173,23 @@ public enum InsertFilter: String, CaseIterable, Sendable {
         // A Return that meant a chosen row inserts no other one.
         let isGone = moved && selected == nil
         if !moved || isGone { selectedID = rows.first?.id }
-        if !isGone, let selected { insert?(selected) }
+        if !isGone, let selected, isEnabled(selected) { insert?(selected) }
+    }
+
+    /// The Blocks section (add-notes-live-editing D2): the catalog in the All segment only, filtered by the search
+    /// field as "/" filters it, without what cannot go at the caret.
+    func blocks(for read: Read) -> InsertSection {
+        guard read.filter == .all else { return InsertSection(title: Self.blocksTitle, items: []) }
+        let components = SlashCommand.matching(read.query).compactMap { command -> NoteComponent? in
+            guard case .component(let component) = command, component.isAvailable(in: blockRegion) else { return nil }
+            return component
+        }
+        return InsertSection(title: Self.blocksTitle, items: components.map(InsertItem.block))
+    }
+
+    /// Whether a row can be inserted now: a Blocks row only while blocks are enabled.
+    public func isEnabled(_ item: InsertItem) -> Bool {
+        item.kind != .block || blocksEnabled
     }
 
     private func searchChanged() {
@@ -164,7 +203,7 @@ public enum InsertFilter: String, CaseIterable, Sendable {
             waiting = insert
             return
         }
-        if let selected { insert(selected) }
+        if let selected, isEnabled(selected) { insert(selected) }
     }
 
     public func moveSelection(by delta: Int) {
@@ -273,6 +312,7 @@ public struct InsertPicker: View {
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(section.items) { item in
                                 InsertRow(item: item, selected: item.id == model.selectedID) { insert(item) }
+                                    .disabled(!model.isEnabled(item))
                                     .id(item.id)
                             }
                         }
@@ -303,7 +343,7 @@ private struct InsertRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                Image(systemName: item.kind.symbol)
+                Image(systemName: item.symbol)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .frame(width: 18)
                     .accessibilityHidden(true)

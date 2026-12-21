@@ -90,7 +90,7 @@ import Testing
         return items
     }
 
-    @Test func everySurfaceListsTheCatalog() throws {
+    @Test func everySurfaceListsTheCatalog() async throws {
         let catalog = NoteComponent.allCases.map(\.rawValue)
         // "/": the rows the popover shows for an empty query.
         let harness = editor()
@@ -116,6 +116,12 @@ import Testing
         #expect(ids(view.blockPlusMenu().items, surface: .blockPlus) == catalog)
         let context = try #require(view.componentMenuItems().first { $0.title == "Insert" }?.submenu)
         #expect(ids(context.items, surface: .contextMenu) == catalog)
+        // The plus picker's Blocks rows.
+        let picker = InsertPickerModel { _, _ in [] }
+        await picker.reload()
+        let blocks = try #require(picker.sections.first { $0.title == InsertPickerModel.blocksTitle })
+        #expect(blocks.items.map { $0.component?.rawValue ?? "unexpected \($0.title)" } == catalog)
+        #expect(NoteComponent.surfaceExtras(.plusPicker).isEmpty)
         // Titles differ by surface, ids do not.
         #expect(
             Self.insertMenuItems().first { $0.identifier == NoteComponent.table.itemIdentifier }?.title

@@ -40,7 +40,7 @@ import UniformTypeIdentifiers
     }
 
     private func search(_ text: String, kinds: Set<InsertItem.Kind>, limit: Int = 30) async throws -> [SearchHit] {
-        let scopes = Set(kinds.map(Self.scope))
+        let scopes = Set(kinds.compactMap(Self.scope))
         let query = SearchQuery.parse(text, visibleKinds: scopes)
         let found = try await store.searchLibrary(query, kinds: scopes, calendar: calendar, limit: limit)
         return found.groups.flatMap(\.hits).filter { $0.id != noteID }
@@ -95,11 +95,13 @@ import UniformTypeIdentifiers
                 + LibraryFormat.time(date, calendar: calendar))
     }
 
-    private static func scope(_ kind: InsertItem.Kind) -> SearchScope {
+    /// The library scope a kind searches; Blocks rows are the catalog's, never searched.
+    private static func scope(_ kind: InsertItem.Kind) -> SearchScope? {
         switch kind {
         case .note: .note
         case .meeting: .meeting
         case .dictation: .dictation
+        case .block: nil
         }
     }
 
@@ -125,6 +127,9 @@ extension NoteEditorHost {
                 store: store, noteID: noteID, title: storedTitle, calendar: clock.calendar, now: clock.now
             ).sections(query: query, kinds: kinds)
         }
+        // Blocks lists only what can go at the caret (add-notes-live-editing D2 "Where a block can go").
+        let view = editor.sourceView
+        insertPicker?.blockRegion = BlockEdits.region(in: view.string, selection: view.selectedRange())
     }
 
     /// Inserts the chosen row at the caret as one Undo. A meeting's title can come from an invitation, so it keeps the
@@ -153,6 +158,11 @@ extension NoteEditorHost {
             } catch {
                 HaloLog.notes.notice("notes insert failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
+        case .block:
+            // A Blocks row inserts through the catalog at the caret (add-notes-live-editing D2).
+            guard let component = item.component else { return }
+            view.window?.makeFirstResponder(view)
+            view.insertComponent(component, placement: .atCaret)
         }
     }
 
