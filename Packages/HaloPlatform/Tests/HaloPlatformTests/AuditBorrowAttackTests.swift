@@ -151,7 +151,7 @@ struct AuditBorrowAttackTests {
     /// Paste Last during Undo's borrow. Adapted: both are jobs on one queue, as `DictationController.pasteLast` and the
     /// App's Undo are, so Paste Last starts after Undo's restore and its snapshot holds the person's clipboard, never
     /// the original.
-    @Test func auditPasteLastDuringABorrowedUndoLeavesTheOriginalOnTheClipboard() async throws {
+    @Test func auditPasteLastAfterABorrowedUndoNeverKeepsTheOriginal() async throws {
         let undoWorld = World()
         undoWorld.update { $0.keyLanding = .ignores }
         let pasteWorld = World()
@@ -205,7 +205,7 @@ struct AuditBorrowAttackTests {
 
     /// The clipboard privacy setting changes between Undo's paste and its restore: the borrowed original is cleared
     /// from the clipboard, and the result says the clipboard was not put back.
-    @Test func auditAPolicyChangeMidUndoLeavesTheOriginalUntold() async throws {
+    @Test func auditAPolicyChangeMidUndoClearsTheOriginalAndSaysSo() async throws {
         let world = World()
         let pasteboard = FakePasteboard(world: world)
         pasteboard.accessBehavior = .alwaysAllow

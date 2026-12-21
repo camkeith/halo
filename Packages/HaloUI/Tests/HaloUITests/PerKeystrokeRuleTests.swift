@@ -17,7 +17,6 @@ import Testing
         return (harness, styler)
     }
 
-    /// Waits for the background pass, within the timing budget.
     /// Waits for the background pass through its idle signal. Its 2 s budget is a performance claim, checked with
     /// `HALO_PERF_TESTS=1` on an idle Mac; a parallel run under load checks only that the pass ends (round 2, note 7).
     private func settle(_ styler: SourceStyler) async throws {

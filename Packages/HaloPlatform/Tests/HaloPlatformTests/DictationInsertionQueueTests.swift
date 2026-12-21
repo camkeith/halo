@@ -66,7 +66,7 @@ struct DictationInsertionQueueTests {
         queue.leave()
         #expect(!queue.tryEnter(.dictation))
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
-        // A second job queued behind the dictation goes once the dictation is done, restore included.
+        // The dictation leaves once it is done, restore included.
         #expect(await eventually { !queue.isBusy })
     }
 
@@ -150,6 +150,24 @@ struct DictationInsertionQueueTests {
         queue.leave()
         #expect(await eventually { rig.world.snapshot.value.value == "Hi hello therehello there" })
         #expect(await eventually { controller.pendingPasteCount == 0 && !queue.isBusy })
+    }
+
+    /// The focus moves to a password field while Paste Last waits its turn: Paste Last reads its target only when its
+    /// turn comes, so it refuses there and writes nothing (mutant PL2).
+    @Test func pasteLastReadsItsTargetOnlyOnItsTurn() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { !queue.isBusy })
+        holdTheQueue()
+        controller.pasteLast()
+        #expect(await eventually { queue.queued == 1 })
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        let posted = rig.world.snapshot.events.count
+        queue.leave()
+        #expect(await eventually { controller.pendingPasteCount == 0 && !queue.isBusy })
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+        #expect(rig.world.snapshot.events.count == posted, "Paste Last posted keys into a password field")
     }
 
     /// A voice command's write queued behind Paste Last starts only after Paste Last's clipboard was put back.
