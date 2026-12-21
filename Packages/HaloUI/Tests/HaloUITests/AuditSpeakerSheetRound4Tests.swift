@@ -39,7 +39,8 @@ import Testing
         } else {
             print("AUDIT no field editor: took=\(took) key=\(window.isKeyWindow) app=\(NSApp != nil)")
             field.stringValue = text
-            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+            field.delegate?.controlTextDidChange?(
+                Notification(name: NSControl.textDidChangeNotification, object: field))
         }
         try await settle(0.2)
     }
