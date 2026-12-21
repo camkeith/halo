@@ -212,11 +212,23 @@ import Testing
             #expect(rig.controller.validateMenuItem(item), "\(item.title)")
             #expect(item.toolTip == nil, "\(item.title)")
         }
-        // While an input method composes, both are off.
+        // While an input method composes, both are off and say why, as the catalog items do.
         host.editor.sourceView.setMarkedText(
             "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 5, length: 0))
-        for item in moved { #expect(!rig.controller.validateMenuItem(item), "\(item.title)") }
+        for item in moved {
+            #expect(!rig.controller.validateMenuItem(item), "\(item.title)")
+            #expect(item.toolTip == HaloTextView.finishComposingFirst, "\(item.title)")
+            #expect(item.accessibilityHelp() == HaloTextView.finishComposingFirst, "\(item.title)")
+        }
+        for item in Self.catalogItems {
+            #expect(!host.editor.sourceView.validateUserInterfaceItem(item), "\(item.title)")
+            #expect(item.toolTip == HaloTextView.finishComposingFirst, "\(item.title)")
+        }
         host.editor.sourceView.unmarkText()
+        for item in moved {
+            #expect(rig.controller.validateMenuItem(item), "\(item.title)")
+            #expect(item.toolTip == nil, "\(item.title)")
+        }
     }
 
     /// The two items moved from Edit keep working: the picker opens, and Template… is on in the body.

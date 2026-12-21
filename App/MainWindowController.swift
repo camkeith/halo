@@ -618,20 +618,28 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             // A template expands to blocks, so it is off where a block cannot go, and says why in one sentence: the
             // "+" has no Template… item (add-notes-live-editing D2).
             let view = note.editor.sourceView
+            // Off while an input method composes, as every Insert item is, and says so (D4).
+            guard !view.hasMarkedText() else {
+                menuItem.toolTip = HaloTextView.finishComposingFirst
+                menuItem.setAccessibilityHelp(HaloTextView.finishComposingFirst)
+                return false
+            }
             let region = BlockEdits.region(in: view.string, selection: view.selectedRange())
             let why = NoteComponent.unavailableHelp(in: region, plusListsIt: false)
             menuItem.toolTip = why?.tooltip
             menuItem.setAccessibilityHelp(why?.accessibility)
-            // Off while an input method composes, as every Insert item is (D4).
-            return why == nil && !view.hasMarkedText()
+            return why == nil
         case #selector(insertInNote(_:)):
             // Like every Insert item, off in Reading with the reason (add-notes-live-editing D2); the toolbar's plus
             // switches to Source instead.
             guard let note = activeNote else { return false }
             let reading = note.mode != .source
-            menuItem.toolTip = reading ? HaloTextView.switchToSourceToAdd : nil
-            menuItem.setAccessibilityHelp(reading ? HaloTextView.switchToSourceToAdd : nil)
-            return note.canInsert && !reading && !note.editor.sourceView.hasMarkedText()
+            let composing = !reading && note.editor.sourceView.hasMarkedText()
+            let why =
+                reading ? HaloTextView.switchToSourceToAdd : composing ? HaloTextView.finishComposingFirst : nil
+            menuItem.toolTip = why
+            menuItem.setAccessibilityHelp(why)
+            return note.canInsert && !reading && !composing
         case #selector(exportNote(_:)):
             return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):

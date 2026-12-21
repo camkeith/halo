@@ -332,6 +332,94 @@ import Testing
         }
     }
 
+    private func item(_ action: Selector) -> NSMenuItem { NSMenuItem(title: "", action: action, keyEquivalent: "") }
+
+    private static let everyFormatAction = HaloTextView.formatActions.union([
+        #selector(HaloTextView.formatLink(_:)), #selector(HaloTextView.editLink(_:)),
+    ])
+
+    /// While an input method composes, every Insert and Format item is off and says why (design D4, round 2 run
+    /// audit B4); after the commit they act again and the reason is gone.
+    @Test func formatItemsAreOffWhileComposing() {
+        let harness = EditorHarness(text: "Plans [a](https://example.com)")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        var on: [String] = []
+        for action in Self.everyFormatAction {
+            let menuItem = item(action)
+            if view.validateUserInterfaceItem(menuItem) { on.append(NSStringFromSelector(action)) }
+            #expect(menuItem.toolTip == HaloTextView.finishComposingFirst, "\(action)")
+            #expect(menuItem.accessibilityHelp() == HaloTextView.finishComposingFirst, "\(action)")
+        }
+        for menuItem in NoteComponent.menuItems(placement: .atCaret, target: view)
+        where menuItem.representedObject is NoteComponentRequest {
+            if view.validateUserInterfaceItem(menuItem) { on.append("insert \(menuItem.title)") }
+            #expect(menuItem.toolTip == HaloTextView.finishComposingFirst, "\(menuItem.title)")
+        }
+        #expect(on.isEmpty, "on while composing: \(on.sorted())")
+        view.unmarkText()
+        for action in [#selector(HaloTextView.formatBold(_:)), #selector(HaloTextView.formatIndent(_:))] {
+            let menuItem = item(action)
+            #expect(view.validateUserInterfaceItem(menuItem), "\(action)")
+            #expect(menuItem.toolTip == nil, "\(action)")
+        }
+    }
+
+    /// Every disabled Insert and Format item says why, in Reading and in Source (round 2 product B2, run B4).
+    @Test func everyDisabledFormatItemSaysWhy() {
+        var silent: [String] = []
+        let reading = EditorHarness(text: "Plans **bold** [a](https://example.com)")
+        let view = reading.textView
+        view.isEditable = false
+        view.readingRenderer = ReadingRenderer(
+            readingStyle: ReadingStyle(defaults: UserDefaults(suiteName: "FormatCommandTests.reading") ?? .standard),
+            actions: .inert)
+        view.setSelectedRange(NSRange(location: 0, length: 5))
+        for action in Self.everyFormatAction {
+            let menuItem = item(action)
+            if !view.validateUserInterfaceItem(menuItem), (menuItem.toolTip ?? "").isEmpty {
+                silent.append("reading \(NSStringFromSelector(action))")
+            }
+        }
+        let source = EditorHarness(text: "Plans")
+        source.textView.setSelectedRange(NSRange(location: 2, length: 0))
+        for action in Self.everyFormatAction {
+            let menuItem = item(action)
+            if !source.textView.validateUserInterfaceItem(menuItem), (menuItem.toolTip ?? "").isEmpty {
+                silent.append("source \(NSStringFromSelector(action))")
+            }
+        }
+        #expect(silent.isEmpty, "disabled with no help: \(silent.sorted())")
+
+        // The exact reasons.
+        let link = item(#selector(HaloTextView.formatLink(_:)))
+        let edit = item(#selector(HaloTextView.editLink(_:)))
+        #expect(!source.textView.validateUserInterfaceItem(link))
+        #expect(link.toolTip == HaloTextView.selectWordsToLink)
+        #expect(link.accessibilityHelp() == "Select the words to link.")
+        #expect(!source.textView.validateUserInterfaceItem(edit))
+        #expect(edit.toolTip == "Put the caret in a link to edit it.")
+        let bold = item(#selector(HaloTextView.formatBold(_:)))
+        let indent = item(#selector(HaloTextView.formatIndent(_:)))
+        #expect(!view.validateUserInterfaceItem(bold))
+        #expect(bold.toolTip == HaloTextView.switchToSourceToChange)
+        #expect(!view.validateUserInterfaceItem(indent))
+        #expect(indent.accessibilityHelp() == HaloTextView.switchToSourceToChange)
+        #expect(!view.validateUserInterfaceItem(edit))
+        #expect(edit.toolTip == HaloTextView.switchToSourceToChange)
+        #expect(!view.validateUserInterfaceItem(link))
+        #expect(link.toolTip == HaloTextView.switchToSourceToAdd)
+        // Where they act, the reason is gone.
+        source.textView.setSelectedRange(NSRange(location: 0, length: 5))
+        #expect(source.textView.validateUserInterfaceItem(link))
+        #expect(link.toolTip == nil)
+        let linked = EditorHarness(text: "[a](https://example.com)")
+        linked.textView.setSelectedRange(NSRange(location: 1, length: 0))
+        #expect(linked.textView.validateUserInterfaceItem(edit))
+        #expect(edit.toolTip == nil)
+    }
+
     /// ⌘K with a selection where a link cannot go reaches the menu (the palette) rather than doing nothing.
     @Test func commandKFallsThroughWhereALinkCannotGo() throws {
         let harness = EditorHarness(text: "```\ncode\n```\n\nPlans")

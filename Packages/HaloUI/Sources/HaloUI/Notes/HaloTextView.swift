@@ -576,17 +576,19 @@ public final class HaloTextView: NSTextView {
         case #selector(makeTextSmaller(_:)): return readingStyle?.canShrink ?? false
         case #selector(makeTextStandardSize(_:)): return !(readingStyle?.isDefault ?? true)
         case #selector(formatLink(_:)):
-            if let menuItem = item as? NSMenuItem {
-                let why = readingRenderer != nil ? (Self.switchToSourceToAdd, Self.switchToSourceToAdd) : linkHelp
-                menuItem.toolTip = why?.0
-                menuItem.setAccessibilityHelp(why?.1)
-            }
+            let why = linkHelp
+            explain(item, why?.tooltip, accessibility: why?.accessibility)
             return isEditable && selectedRange().length > 0 && canInsert(.link)
-        case #selector(editLink(_:)): return isEditable && readingRenderer == nil && editableLink() != nil
+        case #selector(editLink(_:)):
+            explain(item, editLinkHelp)
+            return isEditable && readingRenderer == nil && !hasMarkedText() && editableLink() != nil
         case #selector(insertNoteComponent(_:)):
             guard let menuItem = item as? NSMenuItem, let request = menuItem.representedObject as? NoteComponentRequest
             else { return false }
-            if case .atCaret = request.placement, isEditable, readingRenderer == nil {
+            if readingRenderer == nil, isEditable, hasMarkedText() {
+                menuItem.toolTip = Self.finishComposingFirst
+                menuItem.setAccessibilityHelp(Self.finishComposingFirst)
+            } else if case .atCaret = request.placement, isEditable, readingRenderer == nil {
                 // An item off where the caret is says why (design D2 "Where a block can go").
                 let region = BlockEdits.region(in: string, selection: selectedRange())
                 let why = request.component.unavailableHelp(in: region, plusListsIt: true)
@@ -598,16 +600,23 @@ public final class HaloTextView: NSTextView {
             }
             return canInsert(request.component, placement: request.placement)
         case let action? where Self.turnIntoActions.contains(action):
-            if let menuItem = item as? NSMenuItem {
-                let why = turnIntoHelp
-                menuItem.toolTip = why
-                menuItem.setAccessibilityHelp(why)
-            }
+            explain(item, turnIntoHelp)
             return canTurnInto
-        case #selector(formatIndent(_:)), #selector(formatOutdent(_:)): return isEditable && readingRenderer == nil
-        case let action? where Self.formatActions.contains(action): return isEditable
+        case #selector(formatIndent(_:)), #selector(formatOutdent(_:)):
+            explain(item, formatHelp)
+            return isEditable && readingRenderer == nil && !hasMarkedText()
+        case let action? where Self.formatActions.contains(action):
+            explain(item, formatHelp)
+            return isEditable && !hasMarkedText()
         default: return super.validateUserInterfaceItem(item)
         }
+    }
+
+    /// Sets a menu item's help to why it is off (nil where it acts), for the pointer and for VoiceOver.
+    private func explain(_ item: any NSValidatedUserInterfaceItem, _ why: String?, accessibility: String? = nil) {
+        guard let menuItem = item as? NSMenuItem else { return }
+        menuItem.toolTip = why
+        menuItem.setAccessibilityHelp(accessibility ?? why)
     }
 
     @objc private func readingStyleDidChange(_ notification: Notification) {
