@@ -210,7 +210,7 @@ extension AppCommandTarget.Access {
 }
 
 /// The original text behind an Undo toast. Only the toast's own actions hold it, and an Undo waiting its turn through
-/// a box its retirement empties, so it goes when the toast closes, is replaced or is retired.
+/// a box its retirement empties, so it goes when the toast closes (other than by Undo), is replaced or is retired.
 nonisolated final class CommandOriginal: Sendable {
     /// How many of one controller's originals exist now, so a test can prove that none outlives its toast. Each
     /// controller counts its own, so one test's leak cannot fail another's.

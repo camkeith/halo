@@ -94,10 +94,10 @@ import SwiftUI
     @ObservationIgnored private var heardID: UUID?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var undoing: Task<Void, Never>?
-    /// Cleared when the Undo is retired, so its write stops before the chord (round 2).
-    @ObservationIgnored private var undoWanted: AppCommandTarget.Wanted?
-    /// The original of an Undo waiting its turn, let go when the Undo is retired (spec "The original goes").
-    @ObservationIgnored private var undoOriginal: UndoOriginal?
+    /// Every Undo not yet finished, each pressed on its own toast: retiring them clears each one's `wanted`, so its
+    /// write stops before the chord (round 2), and empties each one's box, so a waiting Undo keeps no original (spec
+    /// "The original goes"). Each removes itself when it finishes (undo box audit 1).
+    @ObservationIgnored private var pendingUndos: [PendingUndo] = []
     /// Cleared when the panel closes or runs again, so Replace's write stops before the chord (round 2).
     @ObservationIgnored private var acceptWanted: AppCommandTarget.Wanted?
     /// Counts lock, sleep, quit and the target app quitting: a Replace that lands after one of them posts no toast, so
@@ -456,13 +456,17 @@ import SwiftUI
         let generation = generation
         let apps = dependencies.apps
         let wanted = AppCommandTarget.Wanted()
-        undoWanted = wanted
         // The task holds the original only through this box while it waits its turn, so a new command, lock,
-        // sleep or quit that retires the Undo lets the original go at once, not when the queue frees.
-        let pending = UndoOriginal(original)
-        undoOriginal = pending
+        // sleep or quit that retires the Undo lets the original go at once, not when the queue frees. An earlier
+        // Undo still waiting keeps its own entry, so a retirement reaches both.
+        let pending = PendingUndo(original, wanted: wanted)
+        pendingUndos.append(pending)
         let location = original.location
         undoing = Task { [weak self] in
+            defer {
+                pending.original = nil
+                self?.pendingUndos.removeAll { $0 === pending }
+            }
             var written: AppCommandTarget.Written?
             if let location {
                 // A job on the insertion queue: after a dictation or Paste Last being written and its restore, and
@@ -484,8 +488,6 @@ import SwiftUI
                 if refused { await apps.queue.waitForQuitCancel() }
             }
             guard let self, self.generation == generation, let original = pending.original else { return }
-            pending.original = nil
-            if undoOriginal === pending { undoOriginal = nil }
             let restore = written?.restore ?? .none
             // The borrowed original was cleared from the clipboard and the earlier clipboard is gone: say so.
             let lost = written?.clipboardNotRestored == true
@@ -517,10 +519,11 @@ import SwiftUI
     /// the clipboard is never given back before the app takes the paste (round 2).
     private func retireReplaced() {
         generation += 1
-        undoWanted?.clear()
-        undoWanted = nil
-        undoOriginal?.original = nil
-        undoOriginal = nil
+        for pending in pendingUndos {
+            pending.wanted.clear()
+            pending.original = nil
+        }
+        pendingUndos = []
         dependencies.retireToast(Self.replacedKey)
         replacedPID = nil
     }
@@ -794,10 +797,15 @@ private struct CommandPanelContent: View {
     }
 }
 
-/// The original behind an Undo that waits its turn on the insertion queue. Retiring the Undo empties it, so the
-/// waiting task keeps no original (spec "The original goes").
-@MainActor private final class UndoOriginal {
+/// An Undo not yet finished: the original it waits to write back and its `wanted`. Retiring the Undo empties the box
+/// and clears `wanted`, so the waiting task keeps no original and a write not yet sent stops (spec "The original
+/// goes").
+@MainActor private final class PendingUndo {
     var original: CommandOriginal?
+    let wanted: AppCommandTarget.Wanted
 
-    init(_ original: CommandOriginal) { self.original = original }
+    init(_ original: CommandOriginal, wanted: AppCommandTarget.Wanted) {
+        self.original = original
+        self.wanted = wanted
+    }
 }
