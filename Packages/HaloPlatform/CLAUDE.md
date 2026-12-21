@@ -149,7 +149,7 @@ Always-on (`AlwaysOn/`, add-always-on) is store, capture and speech only, and no
 | `TapDisabledReason`, `KeyEvent`, `KeyEventSource` | `Hotkeys/KeyEvent.swift` |
 | `KeyEventTapError`, `TapRecreateReason`, `KeyEventTap` | `Hotkeys/KeyEventTap.swift` |
 | `KeyboardInventory`, `DictationKey.starting(globeActs:hasFnKeyboard:)` | `Hotkeys/KeyboardInventory.swift` |
-| `DictationKey`, `KeyMapping`, `KeyMapper` | `Hotkeys/KeyMapper.swift` |
+| `DictationKey`, `KeyMapping`, `KeyMapper` | `Hotkeys/KeyMapper.swift` (⌃⌥ held with ⌘ or ⇧, `KeyMapper.chordWideners`, is never the Control and Option chord: a held chord that ⌘ or ⇧ joins maps to `otherKey`, and the chord stays spent until ⌃ or ⌥ goes up) |
 | `SessionKey`, `SessionKeys`, `HotkeyRegistering`, `SessionKeyRegistrar` | `Hotkeys/SessionKeys.swift` |
 | `TapFilter` | `Hotkeys/TapFilter.swift` |
 | `ElementToken`, `FocusedElement`, `FocusRead`, `TextState`, `AccessibilityClient`, `LiveAccessibilityClient` | `Insertion/AccessibilityClient.swift` |
