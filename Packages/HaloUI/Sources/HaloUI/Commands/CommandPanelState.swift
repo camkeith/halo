@@ -45,7 +45,7 @@ public struct CommandPanelState: Equatable {
         case tooMuchText, commandTooLong
         case noModel, modelCheckFailed, stillChecking
         case noMemory
-        /// A write command on a Mac below the tier that writes well (`CommandJob.writesAvailable`).
+        /// A write command on a main model that does not write new text (`CommandJob.writesAvailable(modelID:)`).
         case writeNeedsLargerModel
 
         public var text: String {

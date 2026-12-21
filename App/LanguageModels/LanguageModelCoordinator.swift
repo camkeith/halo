@@ -387,6 +387,13 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         return pendingMainModelID == nil ? .missing : .preparing
     }
 
+    /// The model `commandModel` names or waits for: the main model once ready, else the one on its way; nil when none
+    /// is. Write commands run only on some models (`CommandJob.writesAvailable(modelID:)`).
+    var commandModelID: ModelSpec.ID? {
+        if case .ready(let spec) = commandModel { return spec.id }
+        return pendingMainModelID
+    }
+
     /// Runs the check a command waits for at once, as `askModel` does for a question. False when no model is on its way.
     func prepareCommandModel() async throws -> Bool {
         guard let id = pendingMainModelID else { return false }

@@ -762,13 +762,16 @@ private final class FakeLanguageModelService: LanguageModelService {
     @Test func commandsUseTheMainModelOnceItPassedItsCheck() async throws {
         let coordinator = makeCoordinator(memory: 16 * HardwareModelTiers.gibibyte)
         #expect(coordinator.commandModel == .missing)
+        #expect(coordinator.commandModelID == nil)
         #expect(try await coordinator.prepareCommandModel() == false)
         installs.readiness[Self.model4B] = .downloading(completedBytes: 1, totalBytes: 2)
         #expect(coordinator.commandModel == .preparing)
+        #expect(coordinator.commandModelID == Self.model4B)
         installs.install(Self.model4B)
         #expect(coordinator.commandModel == .preparing)
         #expect(try await coordinator.prepareCommandModel())
         #expect(coordinator.commandModel == .ready(ModelRegistry.qwen35_4B))
+        #expect(coordinator.commandModelID == Self.model4B)
         #expect(coordinator.summaryModel == .unsuitable(ModelRegistry.qwen35_4B))
     }
 

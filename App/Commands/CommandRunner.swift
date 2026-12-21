@@ -13,7 +13,7 @@ import Observation
         /// Runs the model's outstanding check, as a question in Ask does. False when there is no model to wait for.
         var prepareModel: @MainActor () async throws -> Bool = { true }
         var contextTokens: Int
-        /// False on a Mac where write commands wait for a larger model (`CommandJob.writesAvailable`).
+        /// False when the main model does not write new text (`CommandJob.writesAvailable(modelID:)`).
         var writesAvailable: @MainActor () -> Bool = { true }
         var now: @MainActor () -> Date = { Date() }
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }

@@ -73,20 +73,23 @@ public struct CommandJob: Sendable, Equatable {
         }
     }
 
-    /// Whether write commands wait for a Mac of 32 GB or more. On since the rerun at 6b0652500 (D16): Qwen3.5-4B, the
-    /// 16 GB default, passed the suite but wrote the held-out texts poorly (wrong sums, the note as its summary,
-    /// placeholders); Qwen3.5-9B and Qwen4 wrote them well enough for the panel's review. Change commands run on every
-    /// Mac.
-    public static let writesNeedLargeTier = true
+    /// Whether write commands wait for Qwen3.5-9B or a larger model. On since the rerun at 6b0652500 (D16), which
+    /// measured the models: Qwen3.5-4B passed the suite but wrote the held-out texts poorly (wrong sums, the note as its
+    /// summary, placeholders); Qwen3.5-9B and Qwen4 wrote them well enough for the panel's review. Change commands run
+    /// on every model.
+    public static let writesNeedLargeModel = true
 
-    /// Whether this Mac runs write commands: always while `tierCheck` is off, else from the 32 GB tier up. An
-    /// unreadable memory size counts as the smallest tier, as the model recommendation does.
-    public static func writesAvailable(memoryBytes: UInt64?, tierCheck: Bool = writesNeedLargeTier) -> Bool {
-        guard tierCheck else { return true }
-        switch HardwareModelTiers.recommend(memoryBytes: memoryBytes ?? 0).tier {
-        case .gigabytes32, .gigabytes48: return true
-        case .essentials, .gigabytes16, .gigabytes24: return false
-        }
+    /// The models that write new text: Qwen3.5-9B and the larger ones Halo offers. A model not listed (a smaller one,
+    /// or one added later) does not, until a D16 run says it does.
+    public static let writingModels: Set<ModelSpec.ID> = [
+        ModelRegistry.qwen35_9B.id, ModelRegistry.qwen36_35BA3B.id, ModelRegistry.qwen4_35BA3B3bit.id,
+        ModelRegistry.qwen4_35BA3B.id,
+    ]
+
+    /// Whether write commands run on the main model `modelID` (the one ready, or the one on its way): always while
+    /// `modelCheck` is off, else only on one of `writingModels`.
+    public static func writesAvailable(modelID: ModelSpec.ID, modelCheck: Bool = writesNeedLargeModel) -> Bool {
+        !modelCheck || writingModels.contains(modelID)
     }
 
     public static func refusal(for job: CommandJob, contextTokens: Int) -> CommandRefusal? {

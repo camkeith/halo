@@ -1097,7 +1097,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 service: service, model: { languageModels.commandModel },
                 prepareModel: { try await languageModels.prepareCommandModel() },
                 contextTokens: FitEstimator.agentContext,
-                writesAvailable: { CommandJob.writesAvailable(memoryBytes: HardwareMemory.bytes) }))
+                // With no main model the command's own "needs a model" panel speaks, not the larger-model one.
+                writesAvailable: {
+                    languageModels.commandModelID.map { CommandJob.writesAvailable(modelID: $0) } ?? true
+                }
+            ))
         let commands = CommandController(
             runner: runner,
             dependencies: .init(

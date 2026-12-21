@@ -875,23 +875,19 @@ import Testing
         }
     }
 
-    /// Write commands run only from the 32 GB tier up, while change commands run everywhere (D16 rerun at
-    /// 6b0652500); with the check off they would run on every Mac.
-    @Test func writesWaitForTheThirtyTwoGigabyteTierOnlyWhenTheCheckIsOn() {
-        let gib = HardwareModelTiers.gibibyte
-        #expect(CommandJob.writesNeedLargeTier)
-        for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib - 1] {
-            #expect(!CommandJob.writesAvailable(memoryBytes: bytes), "\(String(describing: bytes))")
-        }
-        for bytes: UInt64? in [32 * gib, 64 * gib] { #expect(CommandJob.writesAvailable(memoryBytes: bytes)) }
-        for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib, 64 * gib] {
-            #expect(CommandJob.writesAvailable(memoryBytes: bytes, tierCheck: false))
-        }
-        for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib - 1] {
-            #expect(!CommandJob.writesAvailable(memoryBytes: bytes, tierCheck: true), "\(String(describing: bytes))")
-        }
-        for bytes: UInt64? in [32 * gib, 36 * gib, 48 * gib, 128 * gib] {
-            #expect(CommandJob.writesAvailable(memoryBytes: bytes, tierCheck: true), "\(String(describing: bytes))")
+    /// Write commands run only on Qwen3.5-9B or a larger model, whatever the Mac's memory, while change commands run
+    /// on every model (D16 rerun at 6b0652500); with the check off they would run on every model.
+    @Test func writesWaitForTheNineBillionModelOnlyWhenTheCheckIsOn() {
+        #expect(CommandJob.writesNeedLargeModel)
+        #expect(
+            ModelRegistry.languageModels.filter { CommandJob.writesAvailable(modelID: $0.id) }.map(\.id) == [
+                ModelRegistry.qwen35_9B.id, ModelRegistry.qwen36_35BA3B.id, ModelRegistry.qwen4_35BA3B3bit.id,
+                ModelRegistry.qwen4_35BA3B.id,
+            ])
+        #expect(!CommandJob.writesAvailable(modelID: ModelRegistry.qwen35_4B.id))
+        #expect(!CommandJob.writesAvailable(modelID: "someone/Unknown-70B"))
+        for id in ModelRegistry.languageModels.map(\.id) + ["someone/Unknown-70B"] {
+            #expect(CommandJob.writesAvailable(modelID: id, modelCheck: false))
         }
     }
 
