@@ -194,13 +194,17 @@
         var authorization: CalendarAccessState { state.withLock { $0.authorization } }
         var eventList: [Event] { state.withLock { $0.events } }
 
+        /// The Mac's time zone as EventKit reads it; nil reads `TimeZone.current` at each read, as EventKit does.
+        let systemZone: TimeZone?
+
         init(
             authorization: CalendarAccessState = .fullAccess, failsFetch: Bool = false,
             calendars: [EventKitCalendarFields] = CalendarSnapshotData.calendars,
-            events: [Event] = CalendarSnapshotData.events, stallSeconds: TimeInterval = 0
+            events: [Event] = CalendarSnapshotData.events, stallSeconds: TimeInterval = 0, systemZone: TimeZone? = nil
         ) {
             self.failsFetch = failsFetch
             self.stallSeconds = stallSeconds
+            self.systemZone = systemZone
             calendarList = calendars
             state = Mutex((authorization, events))
         }
@@ -231,7 +235,7 @@
             // Runs on the store's own serial queue, never the main thread (the loading skeleton fixture).
             if stallSeconds > 0 { Thread.sleep(forTimeInterval: stallSeconds) }
             return
-                eventList
+                deliveredEvents
                 .filter { event in
                     (calendarIDs?.contains(event.fields.calendarID) ?? true)
                         && event.fields.start < interval.end && event.fields.end > interval.start
@@ -241,8 +245,18 @@
         }
 
         func event(withIdentifier itemID: String) -> (any CalendarEventRecord)? {
-            eventList.filter { $0.fields.itemID == itemID }.min { $0.fields.start < $1.fields.start }
+            deliveredEvents.filter { $0.fields.itemID == itemID }.min { $0.fields.start < $1.fields.start }
                 .map { CalendarFixtureRecord(event: $0) }
+        }
+
+        /// The events as EventKit hands them over on this Mac (`CalendarSnapshotData.delivered`).
+        private var deliveredEvents: [Event] {
+            let zone = systemZone ?? .current
+            return eventList.map { event in
+                var event = event
+                event.fields = CalendarSnapshotData.delivered(event.fields, in: zone)
+                return event
+            }
         }
 
         func refreshSourcesIfNecessary() {}
@@ -324,6 +338,26 @@
 
         static func at(_ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
             calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+        }
+
+        /// `fields` as EventKit delivers them on a Mac in `system`. EventKit gives an all-day or floating event's dates
+        /// at its wall clock in the Mac's time zone, and the store reads them in `TimeZone.current`; the fixture writes
+        /// every wall clock in Los Angeles. Without this move, a Mac in another zone (a CI runner in UTC) drew each
+        /// all-day event across two days and a floating one at another hour. Timed events are absolute and stay.
+        static func delivered(_ fields: EventKitEventFields, in system: TimeZone) -> EventKitEventFields {
+            guard fields.isAllDay || fields.timeZone == nil else { return fields }
+            var target = Calendar(identifier: .gregorian)
+            target.timeZone = system
+            let source: Calendar = Self.calendar
+            func move(_ date: Date) -> Date {
+                let wallClock = source.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+                return target.date(from: wallClock) ?? date
+            }
+            var fields = fields
+            fields.start = move(fields.start)
+            fields.end = move(fields.end)
+            fields.occurrenceDate = fields.occurrenceDate.map(move)
+            return fields
         }
 
         private static func color(_ red: Double, _ green: Double, _ blue: Double) -> CalendarColor {
@@ -681,9 +715,22 @@
                     let key = section.model.occurrences.keys.first(where: { $0.itemID == itemID })
                 else { throw CalendarSnapshotError.missingObject }
                 section.model.selection = .event(key)
-                section.getEventInfo()
+                try await openDetails(of: .event(key), in: section)
                 return { section.popovers.dismissEventImmediately() }
             }
+        }
+
+        /// Asks for the selection's details as ⌘I does until its popover is open, for up to 5 s, and throws when it
+        /// never opens. ⌘I does nothing until the selection's block, pill or tick is drawn and visible in the window
+        /// (its anchor), which can trail the first fetch on a busy Mac; a request that did nothing used to surface
+        /// only at the capture, as a missing child window after every retry.
+        private static func openDetails(of target: CalendarObjectKey, in section: CalendarSection) async throws {
+            for _ in 0..<50 {
+                if section.model.openPopover == target { return }
+                if section.model.openPopover == nil { section.getEventInfo() }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw CalendarSnapshotError.popoverNotOpened
         }
 
         /// Opens the fixture event `itemID`, then changes the fixture's calendar as another app would and refreshes,
@@ -707,7 +754,7 @@
             { window in
                 let section = try await loaded(window)
                 section.model.selection = .halo(.dictation, id)
-                section.getEventInfo()
+                try await openDetails(of: .halo(.dictation, id), in: section)
                 return { section.popovers.dismissEventImmediately() }
             }
         }
@@ -893,5 +940,9 @@
         }
     }
 
-    enum CalendarSnapshotError: Error { case missingObject }
+    enum CalendarSnapshotError: Error {
+        case missingObject
+        /// The details popover of the selected event or dictation did not open (`openDetails`).
+        case popoverNotOpened
+    }
 #endif
