@@ -265,11 +265,15 @@ public actor AlwaysOnRecorder {
     private var dictationKey: UUID?
     /// Settles that came before their key-down (D6.10), newest last.
     private var earlySettles: [(id: UUID, at: UInt64)] = []
-    /// An own sound's stop that came before its start: its instant and its padded end (D6.10).
-    private var earlyOwnSoundStop: (instant: UInt64, end: UInt64)?
-    /// The latest start of the open own-sound mute: the start that opened it, raised by starts merged into it, so a
-    /// stop from before it, on a stale path, is dropped while that mute is open (D6.10).
-    private var latestOwnSoundStart: UInt64?
+    /// Own-sound signals in instant order, a stop with its padded end, at most `ownSoundSignalLimit`: Halo's own
+    /// sound plays at an instant when the latest signal at or before it is a start, whatever order they arrived in
+    /// (D6.10).
+    private var ownSoundSignals: [(instant: UInt64, playing: Bool, end: UInt64)] = []
+    /// The own-sound mutes last derived from `ownSoundSignals`.
+    private var ownSoundRuns: [Mute] = []
+    /// Past it the earliest signal is forgotten. A mute is open only while the latest signal is a start, so
+    /// forgetting the earliest never leaves one open; a signal older than every kept one is then ignored (D6.10).
+    static let ownSoundSignalLimit = 32
 
     public init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -418,34 +422,32 @@ public actor AlwaysOnRecorder {
     /// Applies an own-sound signal unless the recorder finished; false when it did.
     func acceptOwnSound(playing: Bool, at hostTime: UInt64) -> Bool {
         guard phase != .finished else { return false }
-        if playing {
-            let early = earlyOwnSoundStop
-            earlyOwnSoundStop = nil
-            if mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) {
-                latestOwnSoundStart = max(latestOwnSoundStart ?? hostTime, hostTime)
-                return true
+        let padding = playing ? 0 : max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
+        // At one instant a start sorts before a stop, so a stop at its start's instant ends it.
+        let index =
+            ownSoundSignals.firstIndex { playing ? $0.instant >= hostTime : $0.instant > hostTime }
+            ?? ownSoundSignals.count
+        ownSoundSignals.insert((hostTime, playing, hostTime &+ clock.ticks(seconds: padding)), at: index)
+        if ownSoundSignals.count > Self.ownSoundSignalLimit { ownSoundSignals.removeFirst() }
+        // A run opens at a start with none open and ends at the next stop; a stop with none open ends nothing.
+        var runs: [Mute] = []
+        var open: UInt64?
+        for signal in ownSoundSignals {
+            if signal.playing {
+                if open == nil { open = signal.instant }
+            } else if let start = open {
+                runs.append(Mute(kind: .ownSound, start: start, end: max(signal.end, start)))
+                open = nil
             }
-            latestOwnSoundStart = hostTime
-            // Only a stop at or after this start is this sound's; one from before it ended an earlier sound.
-            if let early, early.instant >= hostTime {
-                mutes.append(Mute(kind: .ownSound, start: hostTime, end: early.end))
-                zeroLate(from: hostTime, to: early.end, kind: .ownSound, key: nil)
-                return true
-            }
-            mutes.append(Mute(kind: .ownSound, start: hostTime))
-            zeroLate(from: hostTime, to: nil, kind: .ownSound, key: nil)
-        } else {
-            let open = mutes.contains(where: { $0.kind == .ownSound && $0.end == nil })
-            // A stop from before the open mute's latest start came on a stale path after it, so it ends nothing; with
-            // no mute open it is kept as an early stop, which pairs only with a start at or before it (D6.10).
-            if open, let latestOwnSoundStart, hostTime < latestOwnSoundStart { return true }
-            let padding = max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
-            let end = hostTime &+ clock.ticks(seconds: padding)
-            if open {
-                close(.ownSound, at: end)
-            } else {
-                earlyOwnSoundStop = (hostTime, end)
-            }
+        }
+        if let open { runs.append(Mute(kind: .ownSound, start: open)) }
+        let previous = ownSoundRuns
+        ownSoundRuns = runs
+        mutes.removeAll { $0.kind == .ownSound }
+        mutes.append(contentsOf: runs)
+        // A new signal can end a run sooner, never later, so only a run with a new start zeroes written seconds.
+        for run in runs where !previous.contains(where: { $0.start == run.start }) {
+            zeroLate(from: run.start, to: run.end, kind: .ownSound, key: nil)
         }
         return true
     }
