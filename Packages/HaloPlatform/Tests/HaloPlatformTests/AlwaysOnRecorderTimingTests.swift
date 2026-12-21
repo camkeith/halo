@@ -539,6 +539,60 @@ import Testing
             shape.contains { if case .lateDictation(0, Self.sample(7), _) = $0 { true } else { false } }, "\(shape)")
     }
 
+    /// A second whose last chunk steps 50 ms back: its end is the end of the chunk before (mutant C3), so a late
+    /// key-down between the two ends still zeroes that chunk's tail. The zero runs on to the second's end, over the
+    /// stepped chunk too, toward silence.
+    @Test func aLateKeyDownBeforeTheEndOfASecondWhoseLastChunkSteppedBack() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(10)
+        rig.tape.speech(12)
+        rig.tape.quiet(40)
+        var feeder = Feeder(rig)
+        feeder.chunk = 320
+        try await rig.recorder.start()
+        await feeder.play(to: 13.98)
+        feeder.host = { T.host(Double($0) / Double(AlwaysOnRecorderTimingTests.rate) - 0.05) }
+        await feeder.play(to: 17)
+        let id = UUID()
+        await rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: T.host(13.965)), at: T.host(17))
+        await rig.recorder.dictation(Self.cancelled(id), at: T.host(17))
+        await feeder.play(to: 70)
+        let leaked = await Self.loudWritten(rig, tape: Self.sample(13.965)..<Self.sample(13.98))
+        #expect(leaked == 0, "\(leaked) samples after the key-down written")
+        let before = Self.sample(13)..<Self.sample(13.96)
+        #expect(await Self.loudWritten(rig, tape: before) == Self.loud(rig.tape.samples(before)))
+    }
+
+    /// Halo's own sound ended 20 ms before a run's first sample, and the run's second chunk steps 50 ms back, so its
+    /// first 20 ms come from before that end: they are muted, since a mute is kept for the jump limit past the
+    /// oldest second in memory (mutant C7, no margin, drops it before the second is released).
+    @Test func aMuteEndingInsideABackwardStepAtARunsStartIsApplied() async throws {
+        var rig = T.Rig()
+        rig.tape.quiet(2)
+        rig.tape.speech(12)
+        rig.tape.quiet(40)
+        try await rig.recorder.start()
+        await rig.recorder.ownSound(playing: true, at: T.host(9))
+        await rig.recorder.ownSound(playing: false, at: T.host(9.88))
+        var position = 0
+        while position < Self.sample(40) {
+            let count = position == 0 ? 160 : 1_600
+            let seconds = Double(position) / Double(Self.rate)
+            await rig.recorder.ingest(
+                TimedChunk(
+                    samples: rig.tape.samples(position..<(position + count)),
+                    hostTime: T.host(10 + seconds - (position == 0 ? 0 : 0.05))))
+            position += count
+            if position / Self.rate != (position - count) / Self.rate { await rig.recorder.settled() }
+        }
+        await rig.recorder.settled()
+        let first = try #require(await rig.sink.pieces.first)
+        #expect(first.offset == 0)
+        // A mute is one range in the second, so it also covers the first chunk, whose samples come after its end.
+        #expect(first.samples[0..<480].allSatisfy { $0 == 0 })
+        #expect(first.samples[480..<800].contains { $0 != 0 })
+    }
+
     /// A written second stretched by gaps under the jump limit (mutant A3): its end is its last chunk's end, so a
     /// late key-down in its tail still zeroes it.
     @Test func aLateKeyDownInTheTailOfAGappedSecondZeroesIt() async throws {
