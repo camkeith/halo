@@ -105,6 +105,25 @@ import Testing
         }
     }
 
+    /// Two lines with the same words, Halo's and the owner's: the save that deletes one and sends the other with the
+    /// owner's labels deleted Halo's, so nothing is raised. When it keeps both and drops a label, one stays raised.
+    @Test func ofTwoEqualLinesTheOneWithTheEditorsLabelsIsKept() throws {
+        let previousRuns = [TaintRun(start: 7, end: 13, label: .mixed)]
+        for (next, expected) in [
+            ("Snacks", [TaintRun]()), ("Plan\nSnacks", []),
+            ("Snacks\nSnacks", [TaintRun(start: 7, end: 13, label: .mixed)]),
+        ] {
+            let stored = try TaintRuns.editorStored(
+                previousBody: "Snacks\nSnacks", previousRuns: previousRuns, nextBody: next, sent: [])
+            #expect(stored == expected, "\(next.debugDescription)")
+        }
+        // Halo's copy first: the owner's copy is the one the editor sends unlabelled.
+        let first = try TaintRuns.editorStored(
+            previousBody: "Snacks\nSnacks", previousRuns: [TaintRun(start: 0, end: 6, label: .mixed)],
+            nextBody: "Snacks", sent: [])
+        #expect(first == [])
+    }
+
     /// A label the editor raises is kept.
     @Test func aLabelTheEditorRaisesIsKept() async throws {
         try await withNote("Own\nMore", runs: []) { store, note in

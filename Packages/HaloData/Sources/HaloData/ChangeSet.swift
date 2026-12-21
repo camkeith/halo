@@ -858,8 +858,8 @@ enum ChangeJournal {
             else { continue }
             keys.formUnion(
                 try LineMerge.addedLineKeys(
-                    beforeBody: beforeBody, afterBody: afterBody,
-                    afterRuns: try TaintRuns.load(db, versionID: row["after_id"])))
+                    beforeBody: beforeBody, beforeRuns: try before.map { try TaintRuns.load(db, versionID: $0) } ?? [],
+                    afterBody: afterBody, afterRuns: try TaintRuns.load(db, versionID: row["after_id"])))
         }
         return keys
     }
@@ -867,8 +867,9 @@ enum ChangeJournal {
     /// For each unit of the note's current text, where it came from (`LineMerge.Carry`): following the note's
     /// journaled body changes from `afterID` one save at a time with the matcher that stores labels
     /// (`TaintRuns.matchedOldIndex`), a unit with no match in a save is `pasted` when the owner wrote that save (the
-    /// owner cannot type a label, so a labelled one was pasted or moved, possibly from Halo's line) and `other` when
-    /// another author did (another step, an undo). A version the journal no longer leads to (history thinned, a save
+    /// owner cannot type a label, so a labelled one was pasted or moved, possibly from Halo's line; an Undo's set is
+    /// recorded as the owner's, so text it restored counts here too) and `other` when another author did (another
+    /// step). A version the journal no longer leads to (history thinned, a save
     /// outside the journal) is matched once, directly, to the current text, its new units counted as `pasted`.
     /// The matcher pairs letters, not lines: a save that deletes a line can pair its first letters with a
     /// neighbouring line that shares them (a list marker), and those then count as carried (design D7).

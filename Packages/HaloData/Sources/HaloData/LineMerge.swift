@@ -14,8 +14,9 @@ enum LineMerge {
 
     /// Where a unit of the current text came from, following the saves after a change (`ChangeJournal.carried`):
     /// a unit of the change's after text, a unit an owner's save brought in with no match before it (a paste or a
-    /// move the matcher did not follow; the owner cannot type a label, so a labelled one may be the change's), or a
-    /// unit another author's save brought in (another step's line, an undo's restored text).
+    /// move the matcher did not follow; the owner cannot type a label, so a labelled one may be the change's; an
+    /// Undo's set is the owner's too, so text an Undo restored counts here), or a unit another author's save brought
+    /// in (another step's line).
     enum Carry: Equatable, Sendable {
         case from(Int)
         case pasted
@@ -30,18 +31,45 @@ enum LineMerge {
         beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun] = [],
         currentBody: String, currentRuns: [TaintRun], carried: [Carry]? = nil
     ) throws -> Result {
+        let keptRuns = try withoutStrayLineEnds(
+            afterBody: afterBody, afterRuns: afterRuns, currentBody: currentBody, currentRuns: currentRuns)
         let exact = try revert(
             beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, afterRuns: afterRuns,
-            currentBody: currentBody, currentRuns: currentRuns, carried: carried, loose: false)
+            currentBody: currentBody, currentRuns: currentRuns, keptRuns: keptRuns, carried: carried, loose: false)
         guard exact.kept else { return exact }
         let loose = try revert(
             beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, afterRuns: afterRuns,
-            currentBody: currentBody, currentRuns: currentRuns, carried: carried, loose: true)
+            currentBody: currentBody, currentRuns: currentRuns, keptRuns: keptRuns, carried: carried, loose: true)
         guard loose.kept else { return loose }
         return try movedAdditions(
-            beforeBody: beforeBody, afterBody: afterBody, afterRuns: afterRuns, currentBody: currentBody,
-            currentRuns: currentRuns, carried: carried)
+            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, afterRuns: afterRuns,
+            currentBody: currentBody, currentRuns: keptRuns, carried: carried)
             ?? exact
+    }
+
+    /// The current labels with each line end that holds a label the change wrote, at the end of a line whose words
+    /// are all the owner's, made the owner's. The change wrote such a line end only to end its own text; when the
+    /// owner deleted Halo's line with the line end on the other side of it (a triple click, or the selection from the
+    /// line above, depending on which one the change's run covers), Halo's line end is the one that stays, between the
+    /// owner's lines, and the revert keeps it to keep them apart. It holds no words, so it does not stay labelled
+    /// after Undo. Lines are matched without their line ends, so this changes no match.
+    private static func withoutStrayLineEnds(
+        afterBody: String, afterRuns: [TaintRun], currentBody: String, currentRuns: [TaintRun]
+    ) throws -> [TaintRun] {
+        guard !afterRuns.isEmpty, !currentRuns.isEmpty else { return currentRuns }
+        let written = Set(try TaintRuns.labels(for: afterBody, runs: afterRuns).filter { $0 != .firstParty })
+        var labels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
+        var changed = false
+        for line in try lines(of: currentBody) {
+            let text = key(line.text, true).utf16.count
+            let end = line.utf16Start + text
+            guard end < line.utf16End, written.contains(labels[end]),
+                labels[line.utf16Start..<end].allSatisfy({ $0 == .firstParty })
+            else { continue }
+            for index in end..<line.utf16End { labels[index] = .firstParty }
+            changed = true
+        }
+        return changed ? TaintRuns.runs(from: labels) : currentRuns
     }
 
     /// The units of `afterBody` the change wrote: added (no match in `beforeBody`), not first-party, not white space.
@@ -109,14 +137,16 @@ enum LineMerge {
     /// when every line taken out was followed to the change's words, a line the note had before and has since lost
     /// (another step's line that was undone) does not stop it.
     private static func movedAdditions(
-        beforeBody: String, afterBody: String, afterRuns: [TaintRun], currentBody: String, currentRuns: [TaintRun],
-        carried: [Carry]?
+        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun], currentBody: String,
+        currentRuns: [TaintRun], carried: [Carry]?
     ) throws -> Result? {
         let before = try lines(of: beforeBody)
         let after = try lines(of: afterBody)
         let current = try lines(of: currentBody)
-        let edits = try myers(before.map { key($0.text, true) }, after.map { key($0.text, true) })
         let afterLabels = try TaintRuns.labels(for: afterBody, runs: afterRuns)
+        let edits = try changeEdits(
+            before: before, beforeLabels: try TaintRuns.labels(for: beforeBody, runs: beforeRuns), after: after,
+            afterLabels: afterLabels, loose: true)
         let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
         let written = try Written(beforeBody: beforeBody, afterBody: afterBody, afterLabels: afterLabels)
         try check(carried, afterBody: afterBody, currentBody: currentBody)
@@ -180,14 +210,15 @@ enum LineMerge {
 
     private static func revert(
         beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun], currentBody: String,
-        currentRuns: [TaintRun], carried: [Carry]?, loose: Bool
+        currentRuns: [TaintRun], keptRuns: [TaintRun], carried: [Carry]?, loose: Bool
     ) throws -> Result {
         let before = try lines(of: beforeBody)
         let after = try lines(of: afterBody)
         let current = try lines(of: currentBody)
-        let edits = try myers(before.map { key($0.text, loose) }, after.map { key($0.text, loose) })
         let beforeLabels = try TaintRuns.labels(for: beforeBody, runs: beforeRuns)
         let afterLabels = try TaintRuns.labels(for: afterBody, runs: afterRuns)
+        let edits = try changeEdits(
+            before: before, beforeLabels: beforeLabels, after: after, afterLabels: afterLabels, loose: loose)
         let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
         try check(carried, afterBody: afterBody, currentBody: currentBody)
         let written = try Written(beforeBody: beforeBody, afterBody: afterBody, afterLabels: afterLabels)
@@ -202,7 +233,7 @@ enum LineMerge {
         }
         var merged = try merge(
             applied.pieces, before: before, beforeLabels: beforeLabels, current: current,
-            currentLabels: currentLabels)
+            currentLabels: try TaintRuns.labels(for: currentBody, runs: keptRuns))
         // The kept last line had its line break only for the text taken out after it.
         if loose, case .current? = applied.pieces.last, merged.body.hasSuffix("\n"), !currentBody.hasSuffix("\n"),
             !beforeBody.hasSuffix("\n")
@@ -218,6 +249,22 @@ enum LineMerge {
             throw StoreError.invalidJournal
         }
         return Result(body: merged.body, runs: merged.runs, kept: applied.kept)
+    }
+
+    /// The change's own line edits from `before` to `after`. Lines match by text and by the labels of their text (a
+    /// line break aside), so when the change added a line with the same words as one the note had (Halo's copy
+    /// beside the owner's), the added line is the copy with the change's labels and the owner's line stays equal:
+    /// a revert then never takes out the owner's line. An `equal` edit carries the line's text alone.
+    private static func changeEdits(
+        before: [TextLine], beforeLabels: [TaintLabel], after: [TextLine], afterLabels: [TaintLabel], loose: Bool
+    ) throws -> [Edit] {
+        func keyed(_ line: TextLine, _ labels: [TaintLabel]) -> String {
+            key(line.text, loose) + "\u{0}" + labelled(line, labels).labels.map(\.rawValue).joined(separator: ",")
+        }
+        return try myers(before.map { keyed($0, beforeLabels) }, after.map { keyed($0, afterLabels) }).map { edit in
+            guard case .equal(let keyed) = edit, let cut = keyed.lastIndex(of: "\u{0}") else { return edit }
+            return .equal(String(keyed[..<cut]))
+        }
     }
 
     /// A line's text and labels without its line break.
@@ -237,12 +284,16 @@ enum LineMerge {
         }
     }
 
-    /// The lines a change added (its insertions, matched without line breaks) as `lineKeys`.
-    static func addedLineKeys(beforeBody: String, afterBody: String, afterRuns: [TaintRun]) throws -> [String] {
-        let before = try lines(of: beforeBody).map { key($0.text, true) }
+    /// The lines a change added (its insertions, matched without line breaks and with their labels) as `lineKeys`.
+    static func addedLineKeys(
+        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun]
+    ) throws -> [String] {
         let after = try lines(of: afterBody)
         let keys = try lineKeys(afterBody, runs: afterRuns)
-        return try myers(before, after.map { key($0.text, true) }).compactMap { edit in
+        return try changeEdits(
+            before: try lines(of: beforeBody), beforeLabels: try TaintRuns.labels(for: beforeBody, runs: beforeRuns),
+            after: after, afterLabels: try TaintRuns.labels(for: afterBody, runs: afterRuns), loose: true
+        ).compactMap { edit in
             if case .insert(let line) = edit { return keys[line] }
             return nil
         }

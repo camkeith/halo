@@ -13,11 +13,13 @@ import Testing
         var description: String { "\(states) \(body.debugDescription)" }
     }
 
-    private func addition(_ line: String, to note: String, _ store: LocalStore) async throws -> AskStepWrite {
+    private func addition(
+        _ line: String, to note: String, _ store: LocalStore, label: TaintLabel = .mixed
+    ) async throws -> AskStepWrite {
         let reply = try await runningReply(store, "Add \(line)").reply
         let step = AskStepWrite(replyID: reply, tool: "add_to_note")
         try await store.beginStep(step, itemKind: "note", itemID: note, at: askEpoch)
-        try await LocalStore.recordingStep(step) { _ = try await add(store, line, to: note) }
+        try await LocalStore.recordingStep(step) { _ = try await add(store, line, to: note, label: label) }
         _ = try await store.endStep(id: step.id)
         return step
     }
@@ -410,7 +412,10 @@ import Testing
                     id: note, title: "List", body: body + "\n- Bread", author: .owner, at: askEpoch + 60)
                 try await store.commitNote(
                     id: note, title: "List", body: "Clip\n- Eggs\n- Bread", author: .owner, at: askEpoch + 120)
-                #expect(try await store.noteTaintRuns(id: note).contains { $0.start == 12 && $0.label == .mixed })
+                #expect(
+                    try await store.noteTaintRuns(id: note).contains {
+                        $0.start <= 12 && $0.end > 12 && $0.label == .mixed
+                    })
             }
             let results = try await store.undoStep(id: step.id, at: askEpoch + 300)
             #expect(try await store.noteBody(id: note) == "Clip\n- Eggs\n- Bread")
@@ -423,6 +428,34 @@ import Testing
     }
 
     // MARK: Known limits (design D7)
+
+    /// A clipping pasted after the owner deleted Halo's line, in a later save: with another label than the step's it
+    /// is not the step's, and Undo is done with the clipping kept. With the step's label (a `third-party` step, whose
+    /// run read outside text, and a web clipping) it counts as text the owner brought in with a label the step wrote,
+    /// so Undo stays `available` with nothing taken out though none of Halo's words stand (design D7, the safe side).
+    /// Pasted over Halo's line in the same save, the matcher carries some of its letters from Halo's, so Undo stays
+    /// `available` for either label.
+    @Test(arguments: [TaintLabel.mixed, .thirdParty], [true, false])
+    func aClippingPastedAfterHalosLineWasDeleted(step label: TaintLabel, oneSave: Bool) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Trip", body: "Plan the trip\nPack the car", at: askEpoch)
+            let step = try await addition("Tide at 9am", to: note, store, label: label)
+            let clipping = "Ferry leaves at noon from the north pier"
+            let pasted = (clipping, Array(repeating: TaintLabel.thirdParty, count: clipping.utf16.count))
+            if oneSave {
+                try await editorLines(store, note) { lines in
+                    lines.remove(at: 2)
+                    lines.append(pasted)
+                }
+            } else {
+                try await editorLines(store, note) { $0.remove(at: 2) }
+                try await editorLines(store, note, at: askEpoch + 90) { $0.append(pasted) }
+            }
+            let outcome = try await undo(store, step, note)
+            #expect(outcome.body == "Plan the trip\nPack the car\n" + clipping, "\(outcome)")
+            #expect(outcome.states == [label == .mixed && !oneSave ? .undone : .available], "\(outcome)")
+        }
+    }
 
     /// Two steps wrote the very same line and the owner deleted the older copy: the text cannot tell the copies
     /// apart, so the older card takes out the copy left and the newer card then has nothing to take out. Both say

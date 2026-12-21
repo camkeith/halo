@@ -514,19 +514,22 @@ func readingReply(_ store: LocalStore, _ word: String, meetings: Bool = false, p
     return (chat, reply)
 }
 
-/// Adds a line at the end of a note as Halo would, through `commitNotes`.
+/// Adds a line at the end of a note as Halo would, through `commitNotes`: the step's label covers the line break
+/// before the line too (`AgentNoteText.Addition.inserted`).
 @discardableResult
-func add(_ store: LocalStore, _ line: String, to note: String, at time: Date = askEpoch + 30) async throws -> String {
+func add(
+    _ store: LocalStore, _ line: String, to note: String, label: TaintLabel = .mixed, at time: Date = askEpoch + 30
+) async throws -> String {
     let body = try requireValue(try await store.noteBody(id: note))
     let title = try await store.noteRecord(id: note)?.title
     let version = try await store.noteVersionID(id: note)
     let next = body + "\n" + line
-    let start = body.utf16.count + 1
+    let start = body.utf16.count
     return try await store.commitNotes(
         [
             NoteEdit(
                 id: note, expectedVersionID: version, title: title, body: next,
-                runs: [TaintRun(start: start, end: next.utf16.count, label: .mixed)])
+                runs: [TaintRun(start: start, end: next.utf16.count, label: label)])
         ], messageKey: "added-to-note", refs: .note(id: note), author: .agent, at: time)
 }
 

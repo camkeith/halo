@@ -119,17 +119,19 @@ enum TaintRuns {
         let previousLabels = try labelValues(count: previousUnits.count, runs: previousRuns)
         let oldLines = lineRanges(previousUnits)
         let newLines = lineRanges(nextUnits)
-        let difference = newLines.map { nextUnits[$0] }.difference(from: oldLines.map { previousUnits[$0] })
-        var removed = Set<Int>()
-        var inserted = Set<Int>()
-        for change in difference {
-            switch change {
-            case .remove(let offset, _, _): removed.insert(offset)
-            case .insert(let offset, _, _): inserted.insert(offset)
-            }
+        let oldText = oldLines.map { Array(previousUnits[$0]) }
+        let newText = newLines.map { Array(nextUnits[$0]) }
+        // Lines the save left whole with the labels they had pair first: of two lines with the same words (Halo's
+        // copy beside the owner's), the one the editor sends with the owner's labels is the owner's, and the other
+        // was deleted. Only the lines left then pair by their words alone, and those are raised.
+        let same = keptPairs(
+            old: zip(oldText, oldLines.map { Array(previousLabels[$0]) }).map(LabelledLine.init),
+            new: zip(newText, newLines.map { Array(labels[$0]) }).map(LabelledLine.init))
+        let restOld = oldLines.indices.filter { old in !same.contains { $0.old == old } }
+        let restNew = newLines.indices.filter { new in !same.contains { $0.new == new } }
+        let kept = keptPairs(old: restOld.map { oldText[$0] }, new: restNew.map { newText[$0] }).map {
+            (restOld[$0.old], restNew[$0.new])
         }
-        let kept = zip(
-            oldLines.indices.filter { !removed.contains($0) }, newLines.indices.filter { !inserted.contains($0) })
         for (old, new) in kept {
             for offset in 0..<newLines[new].count {
                 let index = newLines[new].lowerBound + offset
@@ -137,6 +139,26 @@ enum TaintRuns {
             }
         }
         return coalesce(labels)
+    }
+
+    private struct LabelledLine: Equatable {
+        var units: [UInt16]
+        var labels: [TaintLabel]
+    }
+
+    /// The pairs of equal elements a diff of `old` to `new` keeps, in order.
+    private static func keptPairs<Element: Equatable>(old: [Element], new: [Element]) -> [(old: Int, new: Int)] {
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        for change in new.difference(from: old) {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
+        return Array(
+            zip(old.indices.filter { !removed.contains($0) }, new.indices.filter { !inserted.contains($0) })
+        ).map { (old: $0.0, new: $0.1) }
     }
 
     /// Each line's units without its line end, so a last line that only gained one is the same line. A line ends at
