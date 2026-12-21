@@ -72,6 +72,7 @@ extension LocalStore {
                     let (currentSpan, currentRecordings) = try Self.redactionInputs(
                         db, meeting: meetingID, segment: segmentID)
                     guard currentSpan == span, currentRecordings == recordings else { throw StoreError.conflict }
+                    try MemorySources.willRemove(db, .redaction(meetingID: meetingID, segmentID: segmentID))
                     try Self.commitRedaction(db, meeting: meetingID, span: span, replacements: replacements)
                 }
             } catch {
@@ -226,6 +227,8 @@ extension LocalStore {
                 DELETE FROM transcript_segment WHERE meeting_id = ? AND start_ms < ? AND max(end_ms, start_ms + 1) > ?
                 """,
             arguments: arguments)
+        // A name typed for a speaker heard only in the redacted span goes too (add-meeting-speakers D8).
+        try removeUnheardSpeakers(db, meetingID: meeting)
         try db.execute(sql: "INSERT OR IGNORE INTO meeting_purge_pending VALUES ('')")
         for replacement in replacements {
             let prior = replacement.previous

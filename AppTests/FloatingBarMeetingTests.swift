@@ -230,7 +230,8 @@ import Testing
             .stopped(.calendarEnded, nobodySpoke: false), .stopped(.silence, nobodySpoke: false),
             .stopped(.silence, nobodySpoke: true), .stopped(.sleep, nobodySpoke: false),
             .stopped(.diskFull, nobodySpoke: false), .stopped(.saveFailed, nobodySpoke: false), .othersSilent,
-            .othersUnavailable, .consentReminder, .recovered(count: 2), .diskLow(freeBytes: 1_500_000_000),
+            .othersUnavailable, .consentReminder(tellsSpeakersApart: false),
+            .consentReminder(tellsSpeakersApart: true), .recovered(count: 2), .diskLow(freeBytes: 1_500_000_000),
             .diskTooLow, .microphoneUnavailable, .presentingHint(chord: nil),
         ]
         for notice in notices {

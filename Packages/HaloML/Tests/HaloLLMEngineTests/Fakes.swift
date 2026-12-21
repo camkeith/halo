@@ -3,6 +3,8 @@ import HaloCore
 import Synchronization
 import Testing
 
+import enum MLXLMCommon.ToolCallFormat
+
 @testable import HaloLLMEngine
 
 /// The fixture tokenizer (byte-level, one token per byte; `<|im_end|>` is 258), shared by the fakes.
@@ -154,10 +156,12 @@ final class FakeResidentModel: ResidentModel {
     let stopTokens: Set<Int> = [FixtureTokenizer.imEnd]
     let log: StepLog
     let reply: [Int]
+    let toolCallFormat: ToolCallFormat?
     let inMemory: ModelsInMemory
 
     init(
-        spec: ModelSpec, tokenizer: any ChatTemplateTokenizer, log: StepLog, reply: [Int], inMemory: ModelsInMemory
+        spec: ModelSpec, tokenizer: any ChatTemplateTokenizer, log: StepLog, reply: [Int],
+        toolCallFormat: ToolCallFormat?, inMemory: ModelsInMemory
     ) {
         self.inMemory = inMemory
         inMemory.change(by: 1)
@@ -165,6 +169,7 @@ final class FakeResidentModel: ResidentModel {
         self.tokenizer = tokenizer
         self.log = log
         self.reply = reply
+        self.toolCallFormat = toolCallFormat
         bytes = spec.files.reduce(0) { $0 + $1.size }
     }
 
@@ -180,6 +185,8 @@ final class FakeLoader: ModelLoading {
     let tokenizer: TokenizerBridge
     let log: StepLog
     let reply = Mutex(FixtureTokenizer.tokens("OK"))
+    /// The fixture's template teaches no calls, so tests that need them name the dialect here.
+    let toolCallFormat = Mutex<ToolCallFormat?>(nil)
     let failing = Mutex<Set<String>>([])
     let loads = Mutex<[String]>([])
     let inMemory = ModelsInMemory()
@@ -212,7 +219,8 @@ final class FakeLoader: ModelLoading {
         loads.withLock { $0.append(spec.id) }
         await willLoad.withLock { $0 }(spec.id)
         return FakeResidentModel(
-            spec: spec, tokenizer: tokenizer, log: log, reply: reply.withLock { $0 }, inMemory: inMemory)
+            spec: spec, tokenizer: tokenizer, log: log, reply: reply.withLock { $0 },
+            toolCallFormat: toolCallFormat.withLock { $0 }, inMemory: inMemory)
     }
 
     func loadEmbedder(

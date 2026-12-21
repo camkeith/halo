@@ -27,6 +27,8 @@ import Observation
         public var isReturn = false
         /// The same line can be asked for again.
         public var serial: Int
+        /// A step toward a line SwiftUI's jump left unbuilt, in place of another jump.
+        var isWalk = false
     }
 
     /// The meeting's audio is ready to play.
@@ -68,14 +70,20 @@ import Observation
     @ObservationIgnored private var spoken: [Int] = []
     /// The position moved by more than playing on, or the lines changed: the next frame looks at every line once.
     @ObservationIgnored private var isStale = true
-    /// The scroll view that holds the rows, its place and its width when last seen, and who hears it move.
+    /// The scroll view that holds the rows, its place and its size when last seen, and who hears it move.
     @ObservationIgnored private weak var scrollView: NSScrollView?
     @ObservationIgnored private var pageY: CGFloat = 0
     @ObservationIgnored private var pageSize = [CGFloat]()
     @ObservationIgnored private var pageObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var scrollObservers: [any NSObjectProtocol] = []
-    /// Set for a moment after the page got another width or height: what moves then is its content, not the person.
+    /// Set after the page or its content got another width or height: what moves then is its content, not the person. It lasts
+    /// 100 ms and then until a layout pass in which the page held still, so a stall that holds a layout back past the
+    /// 100 ms does not end it before that layout moves the page.
     @ObservationIgnored private var layout: Task<Void, Never>?
+    /// The page moved since the last layout pass began.
+    @ObservationIgnored private var movedInPass = false
+    /// A key that scrolls was pressed in this turn.
+    @ObservationIgnored private var keyMove = false
     /// Where the reader's own scroll is going.
     @ObservationIgnored private var goal: CGFloat?
     /// The page goes to a line that had no view yet, and has not arrived.
@@ -83,6 +91,10 @@ import Observation
     @ObservationIgnored private var heldAt = -Double.infinity
     @ObservationIgnored private var lastTargetAt = -Double.infinity
     @ObservationIgnored private var tries = (lineID: "", count: 0)
+    /// Steps toward a line that SwiftUI's jump left unbuilt.
+    @ObservationIgnored private var walks = 0
+    /// Where the last step went from and to, while the page has not scrolled for the line in another way since.
+    @ObservationIgnored private var walkedTo: ClosedRange<CGFloat>?
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private let now: () -> TimeInterval
     @ObservationIgnored private let mouseIsDown: () -> Bool
@@ -97,6 +109,8 @@ import Observation
     static let targetInterval = 0.5
     /// A line that stays out of view after this many scrolls is left alone until the next line.
     static let targetTries = 3
+    /// Steps toward one line after SwiftUI's jump, each a little less than the page; they use up none of its tries.
+    static let walkLimit = 40
     /// Before the page comes back to a long line after a short reply, and before it leaves that line again while it is
     /// still spoken.
     static let returnInterval = 3.0
@@ -214,6 +228,7 @@ import Observation
         isFollowing = true
         lastTargetAt = -.infinity
         tries.count = 0
+        walks = 0
         follow()
     }
 
@@ -222,6 +237,13 @@ import Observation
         guard isPlaying, isFollowing, showsTranscript else { return }
         isFollowing = false
         stopScroll()
+    }
+
+    /// The person pressed a key that scrolls the page. The move it makes is theirs, also while a jump or a layout is
+    /// under way; a key that cannot move the page leaves following as it is.
+    func keyScrolls() {
+        keyMove = true
+        Task { [weak self] in self?.keyMove = false }
     }
 
     /// The page scrolls itself to a citation that may also play: that is not the person, and following waits for it.
@@ -235,9 +257,24 @@ import Observation
     /// Scrolls to a line that has a view. False when it has none: the page then jumps there, which builds it.
     func scroll(to target: Target) -> Bool {
         guard let line = frame(of: target.lineID, spokenPart: target.isReturn), let scroll = scrollView else {
+            // SwiftUI puts a line it has not built where it guesses the rows above add up to, and asked again it does
+            // not move. After its jump the page walks toward the line until the line is built.
+            if target.isWalk, let scroll = scrollView, let origin = walk(toward: target.lineID, in: scroll) {
+                // At once, as SwiftUI's jump goes.
+                let clip = scroll.contentView
+                stopScroll()
+                walkedTo = min(clip.bounds.minY, origin.y)...max(clip.bounds.minY, origin.y)
+                clip.scroll(to: origin)
+                scroll.reflectScrolledClipView(clip)
+                // The rows it builds can move the page as SwiftUI places them, also once the line is in view.
+                holdForLayout()
+                return true
+            }
+            walkedTo = nil
             isJumping = true
             return false
         }
+        walkedTo = nil
         let shown = visible(in: scroll)
         let share = target.isTall ? 0 : 0.33
         let clip = scroll.contentView
@@ -248,7 +285,12 @@ import Observation
         // On a whole point, as SwiftUI lays the page out: from a fraction it moves the page by a point after the
         // scroll, and that move would count as the person's.
         bounds.origin.y.round()
-        let origin = clip.constrainBoundsRect(bounds).origin
+        move(scroll, to: clip.constrainBoundsRect(bounds).origin)
+        return true
+    }
+
+    private func move(_ scroll: NSScrollView, to origin: NSPoint) {
+        let clip = scroll.contentView
         goal = origin.y
         if PlayerMotion.reduceMotion {
             clip.scroll(to: origin)
@@ -265,7 +307,28 @@ import Observation
             }
         }
         scroll.reflectScrolledClipView(clip)
-        return true
+    }
+
+    /// Where a step toward a line without a view takes the page, from the lines whose rows it shows: up or down by a
+    /// little less than the page. Nil when no row is shown, the line lies between them, or the page is at its end.
+    private func walk(toward id: String, in scroll: NSScrollView) -> NSPoint? {
+        guard let target = indexes[id] else { return nil }
+        let shown = rows.compactMap { line, views -> Int? in
+            let isShown = views.contains {
+                guard let view = $0.view else { return false }
+                return !view.isHiddenOrHasHiddenAncestor && view.enclosingScrollView === scroll
+            }
+            return isShown ? indexes[line] : nil
+        }
+        guard let first = shown.min(), let last = shown.max() else { return nil }
+        guard target < first || target > last else { return nil }
+        let page = visible(in: scroll)
+        let step = 0.8 * (page.upperBound - page.lowerBound)
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.y = (bounds.origin.y + (target < first ? -step : step)).rounded()
+        let origin = clip.constrainBoundsRect(bounds).origin
+        return origin.y == clip.bounds.minY ? nil : origin
     }
 
     /// Leaves the page where a scroll that still runs has brought it.
@@ -374,6 +437,8 @@ import Observation
         let id = lines[index].id
         guard case .away(let isTall) = place(of: id, isReturn: isReturn) else {
             tries.count = 0
+            walks = 0
+            walkedTo = nil
             isJumping = false
             return
         }
@@ -381,15 +446,28 @@ import Observation
         let leavesLongLine = target?.isReturn == true && spoken.contains { lines[$0].id == tries.lineID }
         let isSwitch = !tries.lineID.isEmpty && tries.lineID != id && (isReturn || leavesLongLine)
         guard time - lastTargetAt >= (isSwitch ? Self.returnInterval : Self.targetInterval) else { return }
-        if tries.lineID != id { tries = (id, 0) }
-        guard tries.count < Self.targetTries else {
-            isJumping = false
-            return
+        if tries.lineID != id {
+            tries = (id, 0)
+            walks = 0
         }
-        tries.count += 1
+        var walks = isJumping && tries.count > 0 && self.walks < Self.walkLimit && frame(of: id) == nil
+        if walks, scrollView.flatMap({ walk(toward: id, in: $0) }) == nil {
+            walks = false
+            // A walk ends at the page's end, and does not start again for this line.
+            if self.walks > 0 { self.walks = Self.walkLimit }
+        }
+        if walks {
+            self.walks += 1
+        } else {
+            guard tries.count < Self.targetTries else {
+                isJumping = false
+                return
+            }
+            tries.count += 1
+        }
         lastTargetAt = time
         serial += 1
-        let next = Target(lineID: id, isTall: isTall, isReturn: isReturn, serial: serial)
+        let next = Target(lineID: id, isTall: isTall, isReturn: isReturn, serial: serial, isWalk: walks)
         Task { [weak self] in
             guard let self, isFollowing, isPlaying, showsTranscript else { return }
             target = next
@@ -461,9 +539,12 @@ import Observation
         observe(NSView.frameDidChangeNotification, scroll.documentView) { [weak self] in self?.pageResized() }
     }
 
-    /// The content's height is not in it: it changes with every scroll, as lines are built and measured.
+    /// The content's height is in it: SwiftUI moves the page to keep its lines in place when a line above gets more
+    /// words or fewer, and as lines are built and measured. A move that comes with it is a layout. The person's wheel,
+    /// scroller and keys are heard on their own, so a layout never hides them.
     private func size(of scroll: NSScrollView) -> [CGFloat] {
-        [scroll.contentView.frame.width, scroll.contentView.frame.height, scroll.documentView?.frame.width ?? 0]
+        let content = scroll.documentView?.frame.size ?? .zero
+        return [scroll.contentView.frame.width, scroll.contentView.frame.height, content.width, content.height]
     }
 
     /// Another size wraps the lines again, and the page moves with them over the next layouts.
@@ -472,10 +553,39 @@ import Observation
         let size = size(of: scroll)
         guard size != pageSize else { return }
         pageSize = size
+        holdForLayout()
+    }
+
+    /// Takes no move as the person's until a layout pass in which the page held still, after 100 ms.
+    private func holdForLayout() {
         layout?.cancel()
         layout = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
+            // At most 20 passes: something that moves the page on every pass, such as the reader's own scroll, still
+            // ends it.
+            for _ in 0..<Self.layoutPasses {
+                guard !Task.isCancelled, let reader = self else { return }
+                reader.movedInPass = false
+                await Self.layoutPass()
+                if !reader.movedInPass { break }
+            }
             if !Task.isCancelled { self?.layout = nil }
+        }
+    }
+
+    static let layoutPasses = 20
+
+    /// For tests: a size change or a step's grace still runs.
+    var isHoldingForLayout: Bool { layout != nil }
+
+    /// Returns after the main run loop's next layout and display, which run as it is about to wait.
+    private static func layoutPass() async {
+        await withCheckedContinuation { continuation in
+            // After every other observer of that moment, the layout and Core Animation's commit among them.
+            let observer = CFRunLoopObserverCreateWithHandler(
+                nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max
+            ) { _, _ in continuation.resume() }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         }
     }
 
@@ -486,10 +596,19 @@ import Observation
         let last = pageY
         guard abs(y - last) >= 1 else { return }
         pageY = y
+        movedInPass = true
         pageResized()
+        if keyMove {
+            keyMove = false
+            return userScrolled()
+        }
         guard layout == nil, now() - heldAt >= Self.targetInterval else { return }
-        // A jump ends when its line is in view, however late a busy Mac makes it.
-        if isJumping { return }
+        // A jump ends when its line is in view, however late a busy Mac makes it. After a step toward the line and
+        // its grace, though, a move away from where the step went is the person's (VoiceOver, a dragged selection).
+        if isJumping {
+            guard let walkedTo, !(walkedTo.lowerBound - 1...walkedTo.upperBound + 1).contains(y) else { return }
+            return userScrolled()
+        }
         if let goal, (min(last, goal) - 1...max(last, goal) + 1).contains(y) { return }
         // Content that got shorter takes the page up to its new end.
         let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height

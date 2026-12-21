@@ -243,6 +243,22 @@
             window(dictation, ask: askPane(choices: [], web: .none, confirmsDeleteAll: true))
         }
 
+        /// Use memory, as it looks once Memory is offered (add-agent-memory D7). `going` opens Delete All Chats with the
+        /// memories that would go too.
+        static func askMemoryWindow(going: Bool = false) -> NSWindow {
+            window(
+                dictation,
+                ask: askPane(
+                    choices: [], web: .none, confirmsDeleteAll: going, usesMemory: .constant(true),
+                    memories: going
+                        ? DeletionExtra(
+                            load: {
+                                .init(
+                                    text: "2 memories came only from your chats, and 3 answers used them.",
+                                    box: "Delete them too")
+                            }, keep: { true }) : nil))
+        }
+
         private final class FixtureCredentials: AskWebCredentialStore {
             let saved: Bool
             init(saved: Bool) { self.saved = saved }
@@ -255,7 +271,8 @@
         private static func askPane(
             choices: [AskSettingsView.ModelChoice], web: AskWebProviderSettings.Provider, shortcut: Bool = false,
             refused: Bool = false, keep: AskSettingsView.KeepChats = .forever,
-            question: AskSettingsView.RetentionQuestion? = nil, confirmsDeleteAll: Bool = false
+            question: AskSettingsView.RetentionQuestion? = nil, confirmsDeleteAll: Bool = false,
+            usesMemory: Binding<Bool>? = nil, memories: DeletionExtra? = nil
         ) -> AskSettingsView {
             let suite = "halo-fixture-ask-web-\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -279,7 +296,7 @@
                 keepChats: .constant(keep), retentionQuestion: question,
                 storage: AskSettingsHost.storageLine(312_000_000), shortcut: shortcutRows,
                 webSearchSection: AnyView(AskWebProviderSettingsSection(settings: provider)), getModel: {},
-                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll)
+                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll, usesMemory: usesMemory, memories: memories)
         }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(6, language: language, scrollTo: offset)
@@ -623,7 +640,7 @@
                     learned: .init(date: personalNow.addingTimeInterval(-86_400), path: .field), uses: 6),
                 dictionaryRow("5", "Calendly", source: .imported, uses: 5),
                 dictionaryRow(
-                    "6", "Mairéad", aliases: ["Marid"], source: .learned,
+                    "6", "Cameron", aliases: ["Camron"], source: .learned,
                     learned: .init(date: personalNow.addingTimeInterval(-3_600), path: .correction), uses: 3),
                 dictionaryRow("7", "Okonkwo", uses: 2),
                 dictionaryRow(
@@ -654,7 +671,7 @@
             var state = dictionaryState
             state.filter = .learned
             state.suggestions = [
-                .init(id: "s1", wrong: "Neal", right: "Neil", searchKeys: [TermFold.key("Neil")]),
+                .init(id: "s1", wrong: "Kameron", right: "Cameron", searchKeys: [TermFold.key("Cameron")]),
                 .init(id: "s2", wrong: "Eefa", right: "Aoife", count: 2),
             ]
             return state
@@ -663,7 +680,7 @@
         /// No entry yet, one suggestion from a first sighting: All points to Learned.
         static var dictionarySuggestionsOnlyState: DictionarySettingsViewState {
             DictionarySettingsViewState(
-                suggestions: [.init(id: "s1", wrong: "Neal", right: "Neil")], boosting: .ready, now: personalNow)
+                suggestions: [.init(id: "s1", wrong: "Kameron", right: "Cameron")], boosting: .ready, now: personalNow)
         }
 
         /// The search "jon": Jon Miller by name.
@@ -743,7 +760,7 @@
             return SnippetsSettingsViewState(rows: [
                 row("1", "calendar link", "https://calendly.com/halo-demo/30-minutes", uses: 42),
                 row("2", "my address", "1 Harbour Street\nApartment 4\nDublin D02 X285", uses: 17),
-                row("3", "sign off", "Thanks,\nAlex", uses: 9),
+                row("3", "sign off", "Thanks,\nJon", uses: 9),
                 row("4", "booked", "Booked for {date} at {time}.", uses: 3),
                 // Wider than the column: it ends at a word, with the whole text on hover.
                 row(

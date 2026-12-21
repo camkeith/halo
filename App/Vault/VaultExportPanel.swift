@@ -82,7 +82,7 @@ import HaloData
         } else {
             alert.messageText = "Export Everything"
             scope =
-                "Halo will write a plaintext JSONL bundle with notes, retained versions, attachments, dictionary entries, snippets, and the dictation text you see, including corrections. Canvas and Base files keep their exact bytes in inert files, and the bundle includes their original names. Audio, meetings, and Ask chats stay in Halo."
+                "Halo will write a plaintext JSONL bundle with notes, retained versions, attachments, dictionary entries, snippets, and the dictation text you see, including corrections. Canvas and Base files keep their exact bytes in inert files, and the bundle includes their original names. \(MemoryOffer.isEnabled ? "Audio, meetings, Ask chats, and memories" : "Audio, meetings, and Ask chats") stay in Halo."
             history = nil
         }
         alert.informativeText =

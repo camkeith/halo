@@ -86,6 +86,31 @@ struct LLMRealModelTests {
         }
     }
 
+    /// Reads only the installed chat templates (add-agent-tools D2).
+    @Test func installedTemplatesTeachTheDialectHaloReads() {
+        for spec in ModelRegistry.languageModels where Self.isInstalled(spec) {
+            let folder = ModelStoreLocation.installDirectory(for: spec, root: Self.root)
+            #expect(ToolCallFormat.prompted(in: folder) == .xmlFunction, "\(spec.id)")
+        }
+    }
+
+    /// Loads only the tokenizer. An earlier call goes back through the model's own template and reads as it was.
+    @Test func installedTemplatesWriteAnEarlierCall() async throws {
+        let calls = [LLMToolCall(name: "create_note", arguments: #"{"text":"Call Jon","title":"Pier"}"#)]
+        for spec in ModelRegistry.languageModels where Self.isInstalled(spec) {
+            let folder = ModelStoreLocation.installDirectory(for: spec, root: Self.root)
+            let tokenizer = try await TokenizerBridge.load(from: folder)
+            let messages: [[String: any Sendable]] = [
+                ["role": "user", "content": "Save it"],
+                ["role": "assistant", "content": "", "tool_calls": try calls.templateValue()],
+                ["role": "tool", "content": "Done"],
+            ]
+            let text = tokenizer.decode(tokenIds: try tokenizer.render(messages, tools: nil), skipSpecialTokens: false)
+            let written = ToolCallTests.call("create_note", [("text", "Call Jon"), ("title", "Pier")])
+            #expect(text.contains(written), "\(spec.id)")
+        }
+    }
+
     @Test func generateRoundTrip() async throws {
         #expect(await manager.activate(ActivateRequest(spec: ModelRegistry.qwen35_4B, loadNow: true)) != .selected)
         let result = try await manager.generate(ask("Name one planet in the solar system."))

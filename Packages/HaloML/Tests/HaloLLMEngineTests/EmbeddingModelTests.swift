@@ -31,7 +31,9 @@ struct EmbeddingModelTests {
         let reply = try await manager.embed(
             EmbeddingRequest(
                 spec: ModelRegistry.qwen3Embedding, texts: texts, purpose: purpose, dimensions: Self.dimensions))
-        return try #require(reply.vectors(count: texts.count))
+        // A failed expectation would print the texts, which may be held-out questions.
+        guard let vectors = reply.vectors(count: texts.count) else { throw CocoaError(.coderInvalidValue) }
+        return vectors
     }
 
     static func cosine(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } }

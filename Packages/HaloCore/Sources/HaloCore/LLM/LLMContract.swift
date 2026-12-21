@@ -15,18 +15,48 @@ extension ModelRole: Codable {
     }
 }
 
-/// One chat message.
+/// One chat message. A `tool` message holds the result of one tool call.
 public struct LLMMessage: Codable, Hashable, Sendable {
     public enum Role: String, Codable, Hashable, Sendable {
-        case system, user, assistant
+        case system, user, assistant, tool
     }
 
     public var role: Role
     public var content: String
+    /// The calls in an earlier reply of this run: its `LLMResult.calls` (add-agent-tools D2). The model's chat template
+    /// writes their marks, so no text that a model wrote is sent back with marks of its own.
+    public var calls: [LLMToolCall]?
 
-    public init(role: Role, content: String) {
+    public init(role: Role, content: String, calls: [LLMToolCall]? = nil) {
         self.role = role
         self.content = content
+        self.calls = calls
+    }
+}
+
+/// A tool the model may call (add-agent-tools D2).
+public struct LLMTool: Codable, Hashable, Sendable {
+    public var name: String
+    public var description: String
+    /// The arguments as JSON Schema text. The model reads its keys in the order written here.
+    public var parameters: String
+
+    public init(name: String, description: String, parameters: String) {
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+    }
+}
+
+/// One call the model wrote. The service has read it, but not checked its arguments against the tool.
+public struct LLMToolCall: Codable, Hashable, Sendable {
+    public var name: String
+    /// A JSON object with sorted keys, so equal calls have equal text.
+    public var arguments: String
+
+    public init(name: String, arguments: String) {
+        self.name = name
+        self.arguments = arguments
     }
 }
 
@@ -40,6 +70,9 @@ public struct LLMRequest: Codable, Hashable, Sendable {
     public var temperature: Double
     /// If supplied, do not render or generate against any other model.
     public var expectedModelID: ModelSpec.ID? = nil
+    /// The tools the model may call. Nil renders, reads and encodes the request as before tools existed. An empty list
+    /// offers none, as in the last round of a run, and still keeps a call that the model writes out of the text.
+    public var tools: [LLMTool]? = nil
 
     public init(id: UUID = UUID(), role: ModelRole, messages: [LLMMessage], maxTokens: Int, temperature: Double = 0) {
         self.id = id
@@ -89,14 +122,24 @@ public struct LLMStats: Codable, Hashable, Sendable {
 
 /// The reply to `generate`.
 public struct LLMResult: Codable, Hashable, Sendable {
+    /// With tools, the text outside the calls.
     public var text: String
     public var finish: LLMFinish
     public var stats: LLMStats
+    /// The calls the model wrote, in order. A call in a closed code span or fence is a quotation and stays in `text`.
+    public var calls: [LLMToolCall]
+    /// Calls that do not run and are not in `text`: cut off, malformed, after an unreadable one, or naming a tool that
+    /// was not offered.
+    public var malformedCalls: Int
 
-    public init(text: String, finish: LLMFinish, stats: LLMStats) {
+    public init(
+        text: String, finish: LLMFinish, stats: LLMStats, calls: [LLMToolCall] = [], malformedCalls: Int = 0
+    ) {
         self.text = text
         self.finish = finish
         self.stats = stats
+        self.calls = calls
+        self.malformedCalls = malformedCalls
     }
 
     /// The result of a call that ended before the service replied (D3).
@@ -245,6 +288,8 @@ public enum LLMServiceError: Error, Codable, Hashable, Sendable {
     case cancelled
     /// The model's sanitize step computes a tensor, so it needs an MLX conversion (D7 step 4).
     case needsConversion
+    /// The model's chat template teaches no tool calls the service can read (add-agent-tools D2).
+    case toolsUnsupported
 }
 
 /// The quick check's verdict (D13). `stages` maps a stage name (`B`, `B0`, `C`) to its milliseconds.

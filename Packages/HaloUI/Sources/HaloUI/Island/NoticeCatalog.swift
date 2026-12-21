@@ -55,7 +55,7 @@ public enum NoticeCatalog {
             case notesNotSaved = "Halo couldn't save your edits. Reopen the note to retry."
         }
 
-        public enum UndoFailure: Sendable { case erased, expired, failed }
+        public enum UndoFailure: Sendable { case erased, expired, inMemory, failed }
 
         public enum Revert: String, Sendable {
             case undo = "Undo"
@@ -95,6 +95,7 @@ public enum NoticeCatalog {
             let subject = partial ? "Part of this change" : "This change"
             switch reason {
             case .erased: detail = "\(subject) can't be \(operation.past) because a note in it was erased."
+            case .inMemory: detail = "\(subject) can't be \(operation.past) because another memory already says it."
             case .expired: detail = "\(subject) is too old to \(verb)."
             case .failed:
                 let inverse = operation == .undo ? "Redo" : "Undo"
