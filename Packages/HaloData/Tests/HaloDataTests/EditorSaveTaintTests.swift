@@ -74,9 +74,9 @@ import Testing
         }
     }
 
-    /// Every line end AppKit draws ends a line for the raise: a pasted line after a CR, CRLF, U+2028 or U+2029 that
-    /// the save left whole keeps its label while the owner edits the line before it.
-    @Test(arguments: ["\r", "\r\n", "\u{2028}", "\u{2029}"])
+    /// Every line end AppKit draws ends a line for the raise: a pasted line after a CR, CRLF, U+0085, U+2028 or
+    /// U+2029 that the save left whole keeps its label while the owner edits the line before it.
+    @Test(arguments: ["\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"])
     func everyLineEndKeepsAWholeLinesLabel(_ end: String) throws {
         let start = 3 + end.utf16.count
         let previousRuns = [TaintRun(start: start, end: start + 6, label: .thirdParty)]
@@ -84,6 +84,27 @@ import Testing
             previousBody: "Own" + end + "Pasted", previousRuns: previousRuns, nextBody: "Own!" + end + "Pasted",
             sent: [])
         #expect(stored == [TaintRun(start: start + 1, end: start + 7, label: .thirdParty)])
+    }
+
+    /// Blank lines never stand in for a labelled line the save left whole: the owner cleared a line and deleted
+    /// others around a pasted line, which keeps its label (run audit round 2, B1).
+    @Test(arguments: [
+        ("Intro\n\nPasted\n\nOutro", 7, "\n\nPasted", 2),
+        ("A\n\nPasted\n\nB\n\nC", 3, "\n\n\n\nPasted", 4),
+        ("# Day\n\nPasted\n\n- a\n\n- b", 7, "# Day\n\n\n\nPasted", 9),
+        // The blank line at the end moved to the top: the line diff alone pairs it in place of "Pasted".
+        ("Pasted\nY\nY\n", 0, "\nPasted\nY\nY", 1),
+        ("Y\nPasted\nY\n", 2, "\nY\nPasted\nY", 3),
+        // Repeated lines with text (a rule, a code fence) pair first with their own labels, so they cannot tie
+        // either.
+        ("X\n---\nPasted\n---\nY", 6, "---\n---\nPasted", 8),
+        ("```\nPasted\n```\nZ", 4, "```\n```\nPasted", 8),
+    ])
+    func blankLinesNeverStandInForAWholeLine(previous: String, at: Int, next: String, nextAt: Int) throws {
+        let stored = try TaintRuns.editorStored(
+            previousBody: previous, previousRuns: [TaintRun(start: at, end: at + 6, label: .thirdParty)],
+            nextBody: next, sent: [])
+        #expect(stored == [TaintRun(start: nextAt, end: nextAt + 6, label: .thirdParty)])
     }
 
     /// A save the raise leaves equal to the note (the owner typed the same letters over a pasted line, or the editor

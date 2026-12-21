@@ -117,8 +117,10 @@ enum TaintRuns {
             for index in run.start..<run.end { labels[index] = run.label }
         }
         let previousLabels = try labelValues(count: previousUnits.count, runs: previousRuns)
-        let oldLines = lineRanges(previousUnits)
-        let newLines = lineRanges(nextUnits)
+        // Only lines with units: an empty line has nothing to raise, and blank lines, all equal, could otherwise make
+        // a diff through them alone as long as one through a labelled line the save left whole.
+        let oldLines = lineRanges(previousUnits).filter { !$0.isEmpty }
+        let newLines = lineRanges(nextUnits).filter { !$0.isEmpty }
         let oldText = oldLines.map { Array(previousUnits[$0]) }
         let newText = newLines.map { Array(nextUnits[$0]) }
         // Lines the save left whole with the labels they had pair first: of two lines with the same words (Halo's
@@ -127,8 +129,10 @@ enum TaintRuns {
         let same = keptPairs(
             old: zip(oldText, oldLines.map { Array(previousLabels[$0]) }).map(LabelledLine.init),
             new: zip(newText, newLines.map { Array(labels[$0]) }).map(LabelledLine.init))
-        let restOld = oldLines.indices.filter { old in !same.contains { $0.old == old } }
-        let restNew = newLines.indices.filter { new in !same.contains { $0.new == new } }
+        let sameOld = Set(same.map(\.old))
+        let sameNew = Set(same.map(\.new))
+        let restOld = oldLines.indices.filter { !sameOld.contains($0) }
+        let restNew = newLines.indices.filter { !sameNew.contains($0) }
         let kept = keptPairs(old: restOld.map { oldText[$0] }, new: restNew.map { newText[$0] }).map {
             (restOld[$0.old], restNew[$0.new])
         }
@@ -162,14 +166,15 @@ enum TaintRuns {
     }
 
     /// Each line's units without its line end, so a last line that only gained one is the same line. A line ends at
-    /// a line feed, a carriage return (with the line feed after it, if any), U+2028 or U+2029.
+    /// a line feed, a carriage return (with the line feed after it, if any), U+0085, U+2028 or U+2029 (the line ends
+    /// `NSString` counts).
     private static func lineRanges(_ units: [UInt16]) -> [Range<Int>] {
         var ranges: [Range<Int>] = []
         var start = 0
         var index = 0
         while index < units.count {
             switch units[index] {
-            case 10, 0x2028, 0x2029:
+            case 10, 0x85, 0x2028, 0x2029:
                 ranges.append(start..<index)
                 start = index + 1
             case 13:

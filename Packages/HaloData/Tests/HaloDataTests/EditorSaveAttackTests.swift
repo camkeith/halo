@@ -365,14 +365,15 @@ import Testing
         }
     }
 
-    /// Lines as the floor sees them: ended by a line feed, a carriage return (with its line feed), U+2028 or U+2029.
+    /// Lines as the floor sees them: ended by a line feed, a carriage return (with its line feed), U+0085, U+2028 or
+    /// U+2029.
     private func lines(_ text: String) -> [(units: [UInt16], start: Int)] {
         let units = Array(text.utf16)
         var result: [(units: [UInt16], start: Int)] = []
         var start = 0
         var index = 0
         while index < units.count {
-            if [10, 13, 0x2028, 0x2029].contains(units[index]) {
+            if [10, 13, 0x85, 0x2028, 0x2029].contains(units[index]) {
                 result.append((Array(units[start..<index]), start))
                 if units[index] == 13, index + 1 < units.count, units[index + 1] == 10 { index += 1 }
                 start = index + 1
