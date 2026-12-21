@@ -168,6 +168,9 @@ public actor ModelManager {
     /// as numbers: never logged, never written to disk.
     private let reuse = PromptReuse<any RunnerCheckpoint>()
     private var reuseTimer: Task<Void, Never>?
+    /// Ask requests that began to read their prompt with `reuse`. Only these may have kept or used a state, so only
+    /// these start the five minutes again when they end; one cancelled before its turn does not (D6).
+    private var reuseReaders: Set<UUID> = []
     private var embeddingMsPerToken = StepSizer.targetMilliseconds / Double(StepSizer.maximumTokens)
     private var epochs = 0
     private var lastMainActivity: ContinuousClock.Instant
@@ -406,8 +409,7 @@ public actor ModelManager {
         case .agent, .rewrite, .notes: break
         }
         if let removals = request.removals, removals > reuse.removals { textRemoved(count: removals) }
-        let mayKeep = request.role == .agent && request.maxTokens > 0 && request.removals != nil
-        defer { if mayKeep { scheduleReuseExpiry() } }
+        defer { if reuseReaders.remove(request.id) != nil { scheduleReuseExpiry() } }
         do {
             return try await runJob(id: request.id) { [self] in
                 try await generateHoldingToken(
@@ -498,6 +500,7 @@ public actor ModelManager {
             }
             return GenerationStream(decode: { tokenizer.decode(tokenIds: $0, skipSpecialTokens: false) }, send: send)
         }
+        if removals != nil, maxTokens > 0 { reuseReaders.insert(request.id) }
         let output = try await generator(jobID: request.id, background: !interactive).run(
             runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
             stream: stream, reuse: removals.map { (reuse, model: target.epoch, removals: $0) },

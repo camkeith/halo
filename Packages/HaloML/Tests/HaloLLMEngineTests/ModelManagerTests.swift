@@ -437,6 +437,39 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         await eventually { h.cacheClears.all.count == clears + 1 }
     }
 
+    /// Audit code-r3: a question cancelled before its turn read nothing, so the time still counts from the last
+    /// reply. Otherwise pressing Stop on queued questions would keep a state without end.
+    @Test func aQuestionCancelledBeforeItsTurnLeavesTheFiveMinutes() async throws {
+        let clock = ManualClock()
+        let h = try await ready(clock: clock)
+        _ = try await prefilled(h, 1_200)
+        #expect(await !h.manager.keepsNothing)
+        await eventually { clock.sleeperCount == 1 }
+        clock.advance(by: .seconds(240))
+
+        let manager = h.manager
+        let (held, turn) = (Gate(), Gate())
+        let busy = Task {
+            try await manager.submit(.interactive) {
+                held.open()
+                await turn.wait()
+            }
+        }
+        await held.wait()
+        var request = Self.ask(String(repeating: "a", count: 1_200), maxTokens: 4)
+        request.removals = 0
+        let queued = Task { [request] in try await manager.generate(request) }
+        await eventually { await manager.waitingJobs == 1 }
+        await manager.cancel(requestID: request.id)
+        #expect(try await queued.value.finish == .cancelled)
+        turn.open()
+        try await busy.value
+
+        #expect(await !manager.keepsNothing)
+        clock.advance(by: .seconds(61))
+        await eventually { await manager.keepsNothing }
+    }
+
     /// Text that was removed is gone from what is kept, and a prompt that had read it leaves nothing.
     @Test func removedTextLeavesNothingBehind() async throws {
         let h = try await ready()
