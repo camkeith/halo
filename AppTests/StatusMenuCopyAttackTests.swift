@@ -195,5 +195,30 @@
             #expect(!status.menu.isOpen)
             #expect(status.menu.recordItem.title == "Record Meeting")
         }
+
+        /// A reopen before the close's catch-up ran shows the current meeting at once, and that late catch-up does
+        /// not unfreeze the reopened menu's items.
+        @Test func aReopenBeforeTheCatchUpShowsTheCurrentMeetingAndStaysFrozen() async {
+            let sent = Sent()
+            let status = StatusItemController(openWindow: {}, openOnboarding: {}, openDiagnostics: {}, menuWillShow: {})
+            status.attach(Self.actions(sent, live: false), shortcuts: .fixed())
+            status.update(dictation: Dictation(), meeting: Meeting(activity: .recording("m1")))
+            status.menuNeedsUpdate(status.menu.menu)
+            status.menuWillOpen(status.menu.menu)
+            status.update(dictation: Dictation(), meeting: Meeting(activity: .processing("m1")))
+            #expect(status.menu.recordItem.title == "Stop Recording Meeting")
+            status.menuDidClose(status.menu.menu)
+
+            status.menuNeedsUpdate(status.menu.menu)
+            #expect(status.menu.recordItem.title == "Record Meeting", "the reopened menu shows the stopped meeting")
+            status.menuWillOpen(status.menu.menu)
+            status.update(dictation: Dictation(), meeting: Meeting(activity: .recording("m2")))
+            for _ in 0..<50 { await Task.yield() }
+            #expect(status.menu.isOpen, "the first close's catch-up does not reach the reopened menu")
+            #expect(status.menu.recordItem.title == "Record Meeting")
+            Self.click(status.menu.recordItem)
+            #expect(sent.calls == ["start"], "the reopened menu's Record acts as it showed")
+            status.menuDidClose(status.menu.menu)
+        }
     }
 #endif

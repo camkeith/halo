@@ -724,6 +724,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var imageName: String?
     /// Hide While Presenting is on: the image carries the `eye.slash` badge (improve-notch-island D8).
     private var presenting = false
+    /// The status menu is tracking (`menuWillOpen` to `menuDidClose`); `menu.isOpen` keeps the meeting items frozen
+    /// until they catch up after the close.
+    private var menuTracking = false
 
     /// `menuWillShow` runs before the menu opens, so the caller can check health and call `update`.
     init(
@@ -773,6 +776,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === self.menu.menu else { return }
+        // A reopen (or a key equivalent) before the catch-up queued by the last close ran shows what is current.
+        if !menuTracking { catchUpMeetingItems() }
         menuWillShow()
         self.menu.refreshTools(withSubmenus: true)
         self.menu.refreshQuickAskChord()
@@ -782,17 +787,26 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// The meeting items keep what they showed while the menu is open (add-notch-meetings D8).
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === self.menu.menu else { return }
+        menuTracking = true
         self.menu.isOpen = true
     }
 
     func menuDidClose(_ menu: NSMenu) {
         guard menu === self.menu.menu else { return }
+        menuTracking = false
         // AppKit sends the chosen item's action after this; it must act on what the item showed, so the items catch
-        // up only on the next turn.
+        // up only on the next turn, and not at all when the menu has opened again by then.
         Task { @MainActor [weak self] in
-            self?.menu.isOpen = false
-            self?.render()
+            guard let self, !self.menuTracking else { return }
+            self.catchUpMeetingItems()
         }
+    }
+
+    /// Lets the meeting items show the current meeting again after the menu closed.
+    private func catchUpMeetingItems() {
+        guard menu.isOpen else { return }
+        menu.isOpen = false
+        render()
     }
 
     /// The status item's window, for `StatusItemPlacement` (D7).
