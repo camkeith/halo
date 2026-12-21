@@ -212,10 +212,12 @@ report tapConfinement "$(
         | xargs -0 grep -HnE 'AudioHardwareCreate(ProcessTap|AggregateDevice)\(' | sed 's|^\./||'
 )"
 
-# 18. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting sources, and nothing in
-#     HaloML calls a FluidAudio loader that can download (the VAD loads from a verified install only).
+# 18. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting or always-on sources
+#     (add-always-on), and nothing in HaloML calls a FluidAudio loader that can download (the VAD loads from a
+#     verified install only).
 report meetingOffline "$(
-    find Packages/HaloPlatform/Sources/HaloPlatform/Meeting App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
+    find Packages/HaloPlatform/Sources/HaloPlatform/Meeting Packages/HaloPlatform/Sources/HaloPlatform/AlwaysOn \
+        App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
         \( -path 'Packages/HaloML/Sources/HaloSpeechEngine/*' ! -name 'Meeting*.swift' ! -name VoiceGate.swift \
         ! -name EchoRemoval.swift \) -prune -o -name '*.swift' -type f -print0 2>/dev/null \
         | xargs -0 grep -HnE 'URLSession|import[[:space:]]+Network([.[:space:]]|$)|NWConnection|ModelHub'

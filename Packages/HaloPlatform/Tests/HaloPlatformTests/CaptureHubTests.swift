@@ -354,6 +354,8 @@ import Testing
         let marked = chunks.indices.filter { chunks[$0].discontinuity }
         #expect(marked.count == 1)
         let index = try #require(marked.first)
+        // A configuration change is a device change: the marked chunk says so, and only it.
+        #expect(chunks.indices.filter { chunks[$0].deviceChanged } == [index])
         // Everything before the mark came from the first build, the marked chunk starts the second build.
         #expect(index > 0)
         #expect(chunks[..<index].allSatisfy { $0.hostTime < resumed })
@@ -603,6 +605,179 @@ import Testing
         try meter.prepare()
         meter.select(deviceUID: "B")
         #expect(rig.input.builds == [1, 2])
+    }
+
+    // MARK: Always-on's standing reader (add-always-on 3.1, 3.2)
+
+    /// Only Always-on reads: a device change is applied at once and its reader gets the next chunk marked.
+    @Test func aStandingReaderNeverHoldsADeviceChange() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let dictation = rig.hub.client(role: .dictation)
+        let standing = rig.hub.client(role: .standing)
+        dictation.select(deviceUID: "A")
+        let base = mach_absolute_time() - 2 * Self.period
+        try standing.start()
+        let recording = TimedRecording(standing.beginTimedRecording())
+        await rig.step(40, hostTimes: HubRig.times(from: base))
+        #expect(rig.input.builds == [1])
+        dictation.select(deviceUID: "B")
+        #expect(rig.input.builds == [1, 2])
+        #expect(rig.hub.diagnostics.rebuilds == [.selection])
+        #expect(rig.hub.isRunningInput)
+        let resumed = base + 40 * Self.period + SyntheticInput.ticks(seconds: 0.1)
+        await rig.step(40, hostTimes: HubRig.times(from: resumed))
+        standing.stop()
+        let chunks = await recording.all()
+        let marked = chunks.indices.filter { chunks[$0].discontinuity }
+        #expect(marked.count == 1)
+        let index = try #require(marked.first)
+        #expect(chunks.indices.filter { chunks[$0].deviceChanged } == [index])
+        #expect(index > 0)
+        #expect(abs(milliseconds(from: resumed, to: chunks[index].hostTime)) <= Self.oneSample)
+    }
+
+    /// A `coreaudiod` restart rebuilds the same device: the next chunk is a discontinuity, not a device change, so
+    /// Always-on keeps its gate's floor.
+    @Test func aServiceRestartMarksADiscontinuityButNoDeviceChange() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let standing = rig.hub.client(role: .standing)
+        let base = mach_absolute_time() - 2 * Self.period
+        try standing.start()
+        let recording = TimedRecording(standing.beginTimedRecording())
+        await rig.step(40, hostTimes: HubRig.times(from: base))
+        rig.input.onConfigurationChange?(.serviceRestarted)
+        await rig.hub.settle()
+        #expect(rig.hub.diagnostics.rebuilds == [.serviceRestarted])
+        let resumed = base + 40 * Self.period + SyntheticInput.ticks(seconds: 0.1)
+        await rig.step(40, hostTimes: HubRig.times(from: resumed))
+        standing.stop()
+        let chunks = await recording.all()
+        #expect(chunks.filter(\.discontinuity).count == 1)
+        #expect(!chunks.contains { $0.deviceChanged })
+    }
+
+    @Test func aDictationReaderStillHoldsADeviceChangeBesideAStandingOne() async throws {
+        let rig = HubRig()
+        let dictation = rig.hub.client(role: .dictation)
+        let standing = rig.hub.client(role: .standing)
+        dictation.select(deviceUID: "A")
+        try standing.start()
+        _ = standing.beginTimedRecording()
+        try dictation.start()
+        _ = dictation.beginRecording()
+        dictation.select(deviceUID: "B")
+        await rig.step(3)
+        #expect(rig.input.builds == [1])
+        dictation.stop()
+        #expect(rig.input.builds == [1, 2])
+        standing.stop()
+    }
+
+    @Test func aStandingClientNeverSelects() throws {
+        let rig = HubRig()
+        let standing = rig.hub.client(role: .standing)
+        standing.select(deviceUID: "A")
+        try standing.prepare()
+        #expect(rig.input.builds == [nil])
+        standing.select(deviceUID: "B")
+        #expect(rig.input.builds == [nil])
+    }
+
+    @Test func deliveryOrderIsDictationStandardStanding() {
+        let roles: [CaptureRole?] = [.standing, .standard, nil, .dictation]
+        #expect(roles.sorted { CaptureHub.rank($0) < CaptureHub.rank($1) }.first == .dictation)
+        #expect(CaptureHub.rank(.dictation) < CaptureHub.rank(.standard))
+        #expect(CaptureHub.rank(.standard) < CaptureHub.rank(.standing))
+    }
+
+    /// Real readers in one pass: the dictation reader first, then a meter, then Always-on, whatever order the
+    /// clients were made in.
+    @Test func realReadersAreDeliveredDictationFirstAndStandingLast() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        rig.hub.recordDeliveryOrder()
+        let standing = rig.hub.client(role: .standing)
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        try standing.start()
+        _ = standing.beginTimedRecording()
+        try meter.start()
+        _ = meter.beginRecording()
+        try dictation.start()
+        _ = dictation.beginRecording()
+        await rig.step(10)
+        #expect(rig.hub.lastDeliveredRoles == [.dictation, .standard, .standing])
+        dictation.stop()
+        meter.stop()
+        standing.stop()
+    }
+
+    /// The sleep seam is only ever called on the drain thread, the last call too: a released hub's drain puts the
+    /// value back as it exits.
+    @Test func aReleasedHubGivesTheSleepValueBackOnTheDrainThread() async throws {
+        let calls = Locked<[String]>([])
+        let input = SyntheticInput(sampleRate: HubRig.rate)
+        var hub: CaptureHub? = CaptureHub(
+            input: input, timing: .test, devices: HubRig.devices,
+            sleepingAllowed: { calls.append("\($0) \(Thread.current.name ?? "")") })
+        var standing = hub?.client(role: .standing)
+        try standing?.start()
+        await hub?.settle()
+        #expect(calls.value == ["true halo.capture"])
+        let signal = try #require(hub?.drainSignal)
+        // The demand stays: the hub goes while it still lets the Mac sleep.
+        standing = nil
+        hub = nil
+        #expect(await eventually { signal.exited.load(ordering: .sequentiallyConsistent) })
+        #expect(calls.value == ["true halo.capture", "false halo.capture"])
+    }
+
+    /// The Mac may sleep only while Always-on is the only demand; any other demand puts the value back.
+    @Test func theMacMaySleepOnlyWhileStandingIsTheOnlyDemand() async throws {
+        let calls = Locked<[Bool]>([])
+        let input = SyntheticInput(sampleRate: HubRig.rate)
+        let hub = CaptureHub(
+            input: input, timing: .test, devices: HubRig.devices, sleepingAllowed: { calls.append($0) })
+        let standing = hub.client(role: .standing)
+        let meter = hub.client()
+        let dictation = hub.client(role: .dictation)
+        try meter.start()
+        await hub.settle()
+        meter.stop()
+        await hub.settle()
+        #expect(calls.value.isEmpty)
+        try standing.start()
+        await hub.settle()
+        #expect(calls.value == [true])
+        try dictation.start()
+        await hub.settle()
+        #expect(calls.value == [true, false])
+        dictation.pauseInput()
+        await hub.settle()
+        #expect(calls.value == [true, false, true])
+        try meter.start()
+        await hub.settle()
+        meter.stop()
+        await hub.settle()
+        #expect(calls.value == [true, false, true, false, true])
+        standing.stop()
+        await hub.settle()
+        #expect(calls.value == [true, false, true, false, true, false])
+        #expect(!hub.isRunningInput)
+    }
+
+    @Test func aLostDeviceGivesTheSleepValueBack() async throws {
+        let calls = Locked<[Bool]>([])
+        let input = SyntheticInput(sampleRate: HubRig.rate)
+        let hub = CaptureHub(
+            input: input, timing: .test, devices: HubRig.devices, sleepingAllowed: { calls.append($0) })
+        let standing = hub.client(role: .standing)
+        try standing.start()
+        await hub.settle()
+        #expect(calls.value == [true])
+        input.failBuilds(with: MicrophoneCaptureError.noInputDevice)
+        input.changeFormat(sampleRate: HubRig.rate)
+        await hub.settle()
+        #expect(calls.value == [true, false])
     }
 
     // MARK: Lifecycle (5.6)
