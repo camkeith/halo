@@ -148,6 +148,12 @@ import Testing
         #expect(state.changes(["a": "M\u{1EB9}", "b": ""]) == expected)
         #expect(Sheet.problem("In the Room") != nil)
         #expect(Sheet.problem("   ") == nil)
+        // A name refused for its right-to-left number is "Speaker" with numbers, not called a label: "٢ Speaker"
+        // draws as typed.
+        #expect(
+            Sheet.problem("\u{0662} Speaker")
+                == "\u{201C}\u{2068}\u{0662} Speaker\u{2069}\u{201D} mixes \u{201C}Speaker\u{201D} with numbers, which the "
+                + "transcript keeps for its own labels. Type another name.")
         #expect(Sheet(content: .tellApart, audioKept: true).problems(["a": "Me"]).isEmpty)
     }
 
@@ -247,6 +253,45 @@ import Testing
 
 /// The sheet as a page presents it (round 4, U5 and U6). `swift test` runs no application, so AppTests'
 /// `MeetingSpeakersSheetPresentationTests` checks the same in Halo, with three reasons and the fill.
+/// The notes chore: VoiceOver strings carry no isolates, the gutter and its help tag are isolated, and the sheet's
+/// window stops at the bottom of its screen.
+@Suite struct MeetingSpeakersNotesChoreTests {
+    @Test func voiceOverStringsCarryNoIsolates() {
+        let row = MeetingSpeakersSheetState.Row(
+            id: "a", placeholder: "Speaker 1", name: "\u{05D3}\u{05D5}\u{05D3} 2", timeSpoken: "1 minute",
+            longestLineID: nil)
+        #expect(row.playLabel == "Play \u{2068}\u{05D3}\u{05D5}\u{05D3} 2\u{2069}")
+        #expect(row.playAccessibilityLabel == "Play \u{05D3}\u{05D5}\u{05D3} 2")
+        let citation = MeetingSummaryAnchor(
+            id: "c", segmentIDs: ["s"], startMilliseconds: 0, quote: "\u{2068}Jon\u{2069}: ship it")
+        #expect(citation.help == "\u{2068}Jon\u{2069}: ship it")
+        #expect(!citation.accessibilityLabel.unicodeScalars.contains { (0x2066...0x2069).contains($0.value) })
+        #expect(citation.accessibilityLabel.hasSuffix("Jon: ship it"))
+    }
+
+    /// U13 and U14: the gutter draws the name isolated, and its help tag too, for a separated speaker.
+    @Test func theGutterAndItsHelpTagAreIsolated() {
+        var row = MeetingRow(
+            id: "r", speaker: .others, time: "0:01", speakerName: "\u{05D3}\u{05D5}\u{05D3} 2", speakerID: "s",
+            showsSpeaker: true, text: "Hi", textToken: HaloTokens.Color.ink2, speakerHint: nil)
+        #expect(row.gutterName == "\u{2068}\u{05D3}\u{05D5}\u{05D3} 2\u{2069}")
+        #expect(row.gutterHelp == "\u{2068}\u{05D3}\u{05D5}\u{05D3} 2\u{2069}")
+        row.speakerHint = "The call"
+        #expect(row.gutterHelp == "The call")
+        row.speakerHint = nil
+        row.speakerID = nil
+        #expect(row.gutterHelp == "")
+    }
+
+    /// The window grows to what the content needs, and no lower than the bottom of its screen.
+    @Test func theSheetStopsAtTheScreensBottom() {
+        #expect(SheetWindowGrowth.height(needed: 300, chrome: 0, top: 900, screenBottom: 40) == 300)
+        #expect(SheetWindowGrowth.height(needed: 1200, chrome: 0, top: 900, screenBottom: 40) == 860)
+        #expect(SheetWindowGrowth.height(needed: 1200, chrome: 28, top: 900, screenBottom: 40) == 832)
+        #expect(SheetWindowGrowth.height(needed: 1200, chrome: 0, top: 900, screenBottom: nil) == 1200)
+    }
+}
+
 @MainActor @Suite(.serialized) struct MeetingSpeakersSheetPresentedTests {
     private let state = MeetingSpeakersSheetState(
         content: .speakers([
@@ -316,6 +361,10 @@ import Testing
         let content = try #require(sheet.contentView)
         try await settle()
         let plain = content.fittingSize.height
+        // The notes chore: the sheet opens at its content's height, with no spare band under the buttons.
+        #expect(
+            abs(sheet.contentLayoutRect.height - plain) < 1,
+            "opened at \(sheet.contentLayoutRect) for \(content.fittingSize)")
         let field = try #require(firstField(in: content), "no name field")
         sheet.makeFirstResponder(field)
         try await settle(0.2)
@@ -332,13 +381,36 @@ import Testing
         try await settle(1)
         #expect(window.attachedSheet === sheet, "Save closed the sheet with a refused name")
         #expect(content.fittingSize.height > plain, "no reason line: \(plain) and \(content.fittingSize.height)")
-        #expect(
-            sheet.contentMinSize.height >= content.fittingSize.height,
-            "the window may clip the reason: \(sheet.contentMinSize) for \(content.fittingSize)")
-        // And the sheet grows its window to it (`SheetWindowGrowth`), which AppKit would not do for the minimum alone.
+        // The sheet grows its window to it (`SheetWindowGrowth`); its minimum alone would not, and since the notes chore
+        // the minimum is the scrolling rows', which a screen too short for them needs.
         #expect(
             sheet.contentLayoutRect.height >= content.fittingSize.height - 0.5,
             "the reason is clipped: \(content.fittingSize) in \(sheet.contentLayoutRect)")
+    }
+
+    /// The notes chore: in a window too short for them the rows scroll and the buttons stay in view; in one tall
+    /// enough nothing scrolls.
+    @Test func rowsScrollOnlyInAWindowTooShortForThem() async throws {
+        let many = MeetingSpeakersSheetState(
+            content: .speakers(
+                (1...8).map {
+                    .init(
+                        id: "\($0)", placeholder: "Speaker \($0)", name: "", timeSpoken: "1 minute",
+                        longestLineID: nil)
+                }), audioKept: true)
+        func scrolls(_ height: CGFloat) async throws -> Bool {
+            let window = window(NSSize(width: 440, height: height))
+            defer { window.orderOut(nil) }
+            let host = NSHostingView(rootView: MeetingSpeakersSheet(state: many) { _ in })
+            host.sizingOptions = []
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            try await settle()
+            func find(_ view: NSView) -> Bool { view is NSScrollView || view.subviews.contains(where: find) }
+            return find(host)
+        }
+        #expect(try await scrolls(240))
+        #expect(try await !scrolls(700))
     }
 
     /// The fill and edge are the window's own (U6): while a sheet window is taller than the sheet, as it is for a

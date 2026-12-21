@@ -687,12 +687,12 @@ private struct MeetingRowView: View {
     }
 
     private var speakerText: some View {
-        Text(MeetingSpeakerNames.isolated(row.speakerName))
+        Text(row.gutterName)
             .haloTextStyle(Self.speakerStyle)
             .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.labelToken.color)
             .lineLimit(1)
             // A long name is cut in its gutter; the tag shows it whole.
-            .help(row.speakerHint ?? (row.speakerID == nil ? "" : MeetingSpeakerNames.isolated(row.speakerName)))
+            .help(row.gutterHelp)
     }
 
     private var text: some View {
