@@ -129,8 +129,20 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: Other labelled text in the note
-- **WHEN** the owner deleted the line Ask added, and the note also holds a clipping, another answer's line that the owner edited, or another answer's unchanged line that starts with the same characters (a list marker)
+- **WHEN** the owner deleted the line Ask added, and the note also holds a clipping with another label than the step's or one it held before the step, another answer's line that the owner edited, or another answer's unchanged line that starts with the same characters (a list marker)
 - **THEN** Undo is done, and that other text stays
+
+#### Scenario: A clipping pasted later with the step's label
+- **WHEN** the owner deleted the line a `third-party` Ask step added and later pasted a web clipping
+- **THEN** nothing is taken out, the clipping stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner's line has the words of Ask's line
+- **WHEN** Ask added a line with the same words as a line of the owner's, one the note had or one the owner typed later, and the owner deleted Ask's line in the editor
+- **THEN** the save succeeds, Undo is done, and the owner's line stays
+
+#### Scenario: Ask's line deleted with the other line break
+- **WHEN** the owner deleted Ask's line with the line break that is not Ask's, above a line of their own
+- **THEN** the save succeeds, Ask's line break stays between the owner's lines with Ask's label, and after Undo it is the owner's
 
 #### Scenario: An owner's line starts like Halo's deleted line
 - **WHEN** the owner deleted the line Ask added in the editor, beside a line of their own that starts with the same characters (a list marker), and presses Undo
