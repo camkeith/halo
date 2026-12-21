@@ -113,6 +113,53 @@ import Testing
         #expect(view.string == "Typed pasted from an assistant")
     }
 
+    /// An assistive app setting the whole value: the units it left keep their labels, the units it put in are
+    /// third-party, and the edit is one Undo. With two changes, the units between them are inside the one smallest
+    /// edit and are put in too, so they can only rise.
+    @Test func accessibilityValueSetterKeepsTheLabelsItLeft() throws {
+        let (harness, _) = harness("Own\nBuy milk 2", runs: [EditorTaintRun(start: 4, end: 14, label: .thirdParty)])
+        let view = harness.textView
+        view.setAccessibilityValue("Own\nBuy milk 2!")
+        #expect(view.string == "Own\nBuy milk 2!")
+        #expect(view.taintRuns == [EditorTaintRun(start: 4, end: 15, label: .thirdParty)])
+        view.setAccessibilityValue("Own!\nBuy milk 2!")
+        #expect(
+            view.taintRuns == [
+                EditorTaintRun(start: 3, end: 4, label: .thirdParty),
+                EditorTaintRun(start: 5, end: 16, label: .thirdParty),
+            ])
+        view.setAccessibilityValue("Own!\nBuy milk 3!")
+        #expect(
+            view.taintRuns == [
+                EditorTaintRun(start: 3, end: 4, label: .thirdParty),
+                EditorTaintRun(start: 5, end: 16, label: .thirdParty),
+            ])
+        view.setAccessibilityValue("Mine!\nBuy milk 3?")
+        #expect(view.taintRuns == [EditorTaintRun(start: 0, end: 17, label: .thirdParty)])
+        let undo = try #require(view.undoManager)
+        undo.undo()
+        undo.undo()
+        undo.undo()
+        undo.undo()
+        #expect(view.string == "Own\nBuy milk 2")
+        #expect(view.taintRuns == [EditorTaintRun(start: 4, end: 14, label: .thirdParty)])
+    }
+
+    /// A value that only deletes, an unchanged value, a value that is not text, and a read-only view: labels stay.
+    @Test func accessibilityValueSetterOnlyChangesWhatDiffers() {
+        let (harness, _) = harness("Own\nBuy milk", runs: [EditorTaintRun(start: 4, end: 12, label: .thirdParty)])
+        let view = harness.textView
+        view.setAccessibilityValue("Own\nBuy milk")
+        view.setAccessibilityValue(42)
+        #expect(view.taintRuns == [EditorTaintRun(start: 4, end: 12, label: .thirdParty)])
+        view.setAccessibilityValue("Own\nBuy")
+        #expect(view.string == "Own\nBuy")
+        #expect(view.taintRuns == [EditorTaintRun(start: 4, end: 7, label: .thirdParty)])
+        view.isEditable = false
+        view.setAccessibilityValue("refused")
+        #expect(view.string == "Own\nBuy")
+    }
+
     @Test func dictationWaitsWhileReadOnly() {
         let (harness, _) = harness("One two")
         let view = harness.textView
