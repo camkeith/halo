@@ -38,7 +38,9 @@ public final class PromptReuse<State> {
     private(set) var common: Entry?
     /// Changes with every clear, so a prompt that was already being read puts nothing back.
     public private(set) var clears = 0
-    /// The highest count of removals seen.
+    /// The highest count of removals seen. It never goes down: a lower count uses and keeps nothing. So an app whose
+    /// count starts lower than this mark relies on the end of the previous connection having dropped what it left
+    /// (`ModelManager.dropKept`).
     public private(set) var removals = 0
 
     public init() {}
