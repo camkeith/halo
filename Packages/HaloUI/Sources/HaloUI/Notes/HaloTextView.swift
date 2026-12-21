@@ -344,7 +344,10 @@ public final class HaloTextView: NSTextView {
     /// An assistive app that sets the whole value changes only the units that differ (the one smallest edit, by
     /// common prefix and suffix, as one undoable edit): the units it left keep their labels, and the units it put
     /// in are labelled as an outside paste, `third-party`, since it may have taken them from anywhere. AppKit's own
-    /// setter would replace the whole text with typing attributes and make every unit first-party.
+    /// setter would replace the whole text with typing attributes and make every unit first-party. A real AX set
+    /// (`AXUIElementSetAttributeValue`) reaches this override and the selected-text one; AppKit's deprecated
+    /// `accessibilitySetValue(_:forAttribute:)` has its own implementation and bypasses both, but only code inside
+    /// this process can call it, so nothing here may.
     public override func setAccessibilityValue(_ accessibilityValue: Any?) {
         guard isEditable, let text = accessibilityValue as? String, let storage = textStorage,
             let (range, replacement) = TextChange.difference(from: storage.string, to: text)

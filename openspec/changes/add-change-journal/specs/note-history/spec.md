@@ -95,6 +95,10 @@ An owner's save from the note editor MUST store the labels the editor sends for 
 - **WHEN** an editor save sends no label for a tainted line it did not change
 - **THEN** the save succeeds and that line keeps its label
 
+#### Scenario: Blank lines do not stand in for a whole line
+- **WHEN** an editor save that sends no label for a tainted line it did not change also adds, removes or moves blank lines around it
+- **THEN** that line keeps its label
+
 #### Scenario: Letters the owner retypes are the owner's
 - **WHEN** the owner types different letters over part of a line Halo wrote and the editor sends Halo's label only on the letters it kept
 - **THEN** the typed letters are first-party and the kept letters keep Halo's label
