@@ -406,6 +406,12 @@ import Testing
         // The commit and the words are two Undo steps: Undo takes back only the words.
         view.undoManager?.undo()
         #expect(view.string == "Plans仮")
+        // A dictation that arrives before the queued words land goes after them.
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(!view.insert(" one"))
+        view.unmarkText()
+        #expect(view.insert(" two"))
+        #expect(view.string == "Plans仮か one two")
     }
 
     /// The same when the composition is cancelled: the words land where the marked text was.
@@ -436,13 +442,11 @@ import Testing
         view.setSelectedRange(NSRange(location: 5, length: 0))
         view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
         #expect(!view.insert(" hello"))
-        view.unmarkText()
-        view.isBusy = true
-        view.reload("Plans", runs: [])
-        #expect(view.pendingDictationCount == 1)
-        view.isBusy = false
+        // The write replaces the composed character; the composition is gone without a commit or a cancel.
+        view.reload("Plan", runs: [])
+        #expect(!view.hasMarkedText())
         await settle(view)
-        #expect(view.string.hasSuffix(" hello"), "\(view.string.debugDescription)")
+        #expect(view.string == "Plan hello", "\(view.string.debugDescription)")
         #expect(view.pendingDictationCount == 0)
     }
 
