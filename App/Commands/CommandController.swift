@@ -615,14 +615,13 @@ import SwiftUI
                 ) { [weak self] notification in
                     let closed = (notification.object as? NSWindow).map(ObjectIdentifier.init)
                     MainActor.assumeIsolated {
-                        guard let self, let window = self.target?.note?.window, closed == ObjectIdentifier(window)
+                        guard let self, let note = self.target?.note, let window = note.window,
+                            closed == ObjectIdentifier(window)
                         else { return }
-                        // Only this note's panel goes: an app's Undo toast and a Replace still being written are not
-                        // a drop (round 6).
-                        self.spoken = nil
-                        self.heardID = nil
-                        self.reading?.cancel()
-                        self.close()
+                        // Only this note's panel and a command begun on it go, as when the note closes: an app's
+                        // Undo toast, a Replace still being written and a command spoken in another app are not a
+                        // drop (rounds 6 and 7).
+                        self.noteClosed(note.noteID)
                     }
                 }
             ))

@@ -1034,6 +1034,95 @@ extension AppCommandTests {
         #expect(rig.originals.current == 0)
     }
 
+    /// A note window closing closes only its own panel: a Replace past its chord, retired by the note's command,
+    /// still posts its toast with Undo and the original, whether the window closes before its write returns or after
+    /// (round 7).
+    @Test(arguments: [false, true]) func aNoteWindowClosingKeepsAnAppsReplaceAndItsToast(afterLanding: Bool)
+        async throws
+    {
+        let rig = try Rig([Self.reply(), Fake.reply("<rewrite>One.</rewrite>")])
+        defer { rig.close() }
+        let notes = try await NotesRig()
+        defer { notes.close() }
+        let application = NotificationCenter()
+        rig.controller.observe(workspace: NotificationCenter(), application: application, distributed: nil)
+        await rig.give("make this friendlier")
+        rig.holdAfterChord = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1)
+        let note = try await notes.store.createNote(title: "Plan", body: "Note.", at: notes.instant)
+        let session = try await notes.open(note)
+        session.view.setSelectedRange(NSRange(location: 5, length: 0))
+        rig.capture = NoteCommandTarget.capture(notes.window.firstResponder, coordinator: notes.coordinator)
+        let id = UUID()
+        rig.controller.began(id)
+        rig.controller.heard(CommandUtterance(sessionID: id, words: "write something", language: .en))
+        await rig.controller.runner.settle()
+        #expect(rig.controller.target?.note != nil)
+        if !afterLanding { application.post(name: NSWindow.willCloseNotification, object: notes.window) }
+        rig.holdAfterChord = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        if afterLanding { application.post(name: NSWindow.willCloseNotification, object: notes.window) }
+        #expect(!rig.controller.isPresented && rig.controller.target == nil, "\(afterLanding)")
+        #expect(rig.toast?.title == "Replaced in Mail" && rig.toast?.action?.verb == "Undo", "\(afterLanding)")
+        #expect(rig.originals.current == 1, "\(afterLanding)")
+    }
+
+    /// Nor does it end a command being spoken in another app, before or after its words arrive (round 7).
+    @Test(arguments: [false, true]) func aNoteWindowClosingLeavesACommandSpokenInAnotherApp(heardFirst: Bool)
+        async throws
+    {
+        let rig = try Rig([Fake.reply("<rewrite>One.</rewrite>"), Self.reply()])
+        defer { rig.close() }
+        let notes = try await NotesRig()
+        defer { notes.close() }
+        let application = NotificationCenter()
+        rig.controller.observe(workspace: NotificationCenter(), application: application, distributed: nil)
+        let note = try await notes.store.createNote(title: "Plan", body: "Note.", at: notes.instant)
+        let session = try await notes.open(note)
+        session.view.setSelectedRange(NSRange(location: 5, length: 0))
+        rig.capture = NoteCommandTarget.capture(notes.window.firstResponder, coordinator: notes.coordinator)
+        await rig.give("write something")
+        #expect(rig.controller.target?.note != nil)
+        rig.capture = .elsewhere
+        let id = UUID()
+        let words = CommandUtterance(sessionID: id, words: "make this friendlier", language: .en)
+        rig.controller.began(id)
+        if heardFirst { rig.controller.heard(words) }
+        application.post(name: NSWindow.willCloseNotification, object: notes.window)
+        #expect(rig.controller.target?.note == nil, "\(heardFirst)")
+        if !heardFirst { rig.controller.heard(words) }
+        await rig.controller.settle()
+        await rig.controller.runner.settle()
+        #expect(rig.controller.isPresented && rig.controller.target?.app != nil, "\(heardFirst)")
+        #expect(rig.controller.runner.job?.source == Self.selected, "\(heardFirst)")
+    }
+
+    /// A command begun on the note whose window closes goes with it: its words open nothing.
+    @Test func aNoteWindowClosingEndsACommandBegunOnThatNote() async throws {
+        let rig = try Rig([Fake.reply("<rewrite>One.</rewrite>"), Fake.reply("<rewrite>Two.</rewrite>")])
+        defer { rig.close() }
+        let notes = try await NotesRig()
+        defer { notes.close() }
+        let application = NotificationCenter()
+        rig.controller.observe(workspace: NotificationCenter(), application: application, distributed: nil)
+        let note = try await notes.store.createNote(title: "Plan", body: "Note.", at: notes.instant)
+        let session = try await notes.open(note)
+        session.view.setSelectedRange(NSRange(location: 5, length: 0))
+        rig.capture = NoteCommandTarget.capture(notes.window.firstResponder, coordinator: notes.coordinator)
+        await rig.give("write something")
+        let requests = rig.service.requests.count
+        let id = UUID()
+        rig.controller.began(id)
+        application.post(name: NSWindow.willCloseNotification, object: notes.window)
+        rig.controller.heard(CommandUtterance(sessionID: id, words: "write more", language: .en))
+        await rig.controller.settle()
+        await rig.controller.runner.settle()
+        #expect(!rig.controller.isPresented && rig.service.requests.count == requests)
+    }
+
     /// While Halo's quit waits for the queue, a Replace or an Undo whose turn comes is refused before it reads the
     /// field again: nothing is written (round 5).
     @Test func aQuitWaitRefusesAReplaceAtItsTurn() async throws {
