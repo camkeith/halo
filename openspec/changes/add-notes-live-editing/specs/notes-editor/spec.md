@@ -186,17 +186,33 @@ With a selection, a block component from a caret surface SHALL go where a bare c
 - **THEN** the paragraph still reads "Plans for Q3", a blank line and the table follow it, and the caret is in the table
 
 ### Requirement: Block components from a caret inside a line
-A block component from a caret surface SHALL go at the first boundary after the line with a bare caret, wherever in it the caret sits: before a list item in column 0, before a line typed with Return that begins with a letter, before any other block not indented under a list item, or at the note's end. It SHALL take the caret's line when it is blank or only a marker and the next non-blank line is at a boundary. From "/" the same SHALL apply from the query's start, the `/query` removed.
+A block component from a caret surface SHALL go at the first boundary after the line with a bare caret, wherever in it the caret sits: before a list item in column 0, before a line typed with Return that begins with a letter, before any other block not indented under a list item, or at the note's end. It SHALL take the caret's line when it is blank or only a marker, no front matter or code fence is open at it, and the next non-blank line is at a boundary.
 
 #### Scenario: Table from the middle of a line
 - **GIVEN** the caret is between "Plans" and " for Q3" in the paragraph "Plans for Q3"
 - **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
 - **THEN** the paragraph still reads "Plans for Q3", a blank line and the table follow it, and the caret is in the table
 
+### Requirement: Lines typed with Return that stay together
+A line typed with Return that begins with a letter SHALL not be a boundary when it would read as a table's header row, when the line above it ends in `\`, when emphasis, a code span or a link runs across the line break, or when the paragraph carries a block ID.
+
+#### Scenario: Table from a line inside bold text
+- **GIVEN** the paragraph `**Q3`, `plans**`, joined by a soft break, with the caret in "Q3"
+- **WHEN** the owner chooses Insert › Table and picks 2 columns by 1 row
+- **THEN** a blank line and the table follow `plans**`, and "Q3 plans" is still bold
+
+### Requirement: Block components from a slash command
+A block component from "/" SHALL go where a caret at the query's start puts it, decided with the query in place: a query alone on its line, or after only a marker, makes that line count as blank or only a marker. When the line is not taken, the `/query` SHALL be removed, with its line break when it stood alone, so no line around it changes how it reads.
+
 #### Scenario: Slash command with text after it
 - **GIVEN** the note's last line reads `Plans /divider for Q3` with the caret after `/divider`
 - **WHEN** the owner presses Return
 - **THEN** the line reads `Plans  for Q3`, followed by a blank line, `---`, a blank line and an empty line with the caret, and one Undo restores the line as typed
+
+#### Scenario: Slash command alone above a numbered line
+- **GIVEN** the paragraph `Intro`, `/table`, `2. Call Jon`, joined by soft breaks, with the caret after `/table`
+- **WHEN** the owner presses Return and picks 2 columns by 1 row
+- **THEN** the text reads `Intro`, `2. Call Jon`, a blank line and the table, and `2. Call Jon` is still part of the paragraph, not a list
 
 ### Requirement: Block components keep the blocks around them
 Because a block component from a caret surface or the block "+" goes only at a boundary, no other line SHALL change its block kind, its list depth or the item it is nested under: a setext heading SHALL keep its underline, a list item its nested, indented and lazy lines, a quote or callout its body, and an emphasis, code span or link its text.
