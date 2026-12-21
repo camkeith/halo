@@ -255,6 +255,31 @@ import Testing
         #expect(await eventually { harness.speech.finished == 1 })
     }
 
+    /// ⌘ joining Control and Option within the minimum hold is a menu chord such as ⌃⌥⌘1, so the recording is
+    /// cancelled; after the minimum hold it keeps recording (add-notes-live-editing D15).
+    @Test func commandJoiningControlAndOptionCancelsWithinTheMinimumHold() async {
+        let harness = Harness()
+        harness.settings.key = .controlOption
+        flags(kVK_Control, .maskControl, harness)
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(50))
+        flags(kVK_Command, [.maskControl, .maskAlternate, .maskCommand], harness)
+        #expect(harness.session.phase == .ready)
+        flags(kVK_Command, [.maskControl, .maskAlternate], harness)
+        flags(kVK_Option, .maskControl, harness)
+        #expect(harness.session.phase == .ready)
+        #expect(harness.speech.finished == 0)
+
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        harness.clock.advance(by: .milliseconds(400))
+        flags(kVK_Command, [.maskControl, .maskAlternate, .maskCommand], harness)
+        #expect(harness.session.phase != .ready)
+        flags(kVK_Command, [.maskControl, .maskAlternate], harness)
+        flags(kVK_Option, .maskControl, harness)
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
     @Test func voiceOverChangesWithinOneSessionRespectTheCurrentFallbackSetting() async {
         let harness = Harness()
         harness.settings.key = .fn

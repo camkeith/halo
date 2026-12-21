@@ -429,7 +429,7 @@ struct TryItCleanup {
         switch input {
         case .keyDown: keyDown()
         case .keyUp: keyUp()
-        case .otherKey: otherKey()
+        case .otherKey, .chordWidened: otherKey()
         default: break
         }
         return false
