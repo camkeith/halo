@@ -236,7 +236,7 @@
                     }, open: C.openHiddenList),
                 elsewhere("calendar-popover-updated-elsewhere", "dinner") {
                     $0.update(itemID: "dinner") {
-                        $0.fields.title = "Dinner with Jordan and Sam"
+                        $0.fields.title = "Dinner with Jon and Cameron"
                         $0.fields.location = "Nopa, 560 Divisadero St"
                     }
                 },
@@ -332,7 +332,7 @@
                 popover(
                     "calendar-popover-day-overflow-live", monthOverflow,
                     open: C.openOverflow(holding: "dinner") { backend in
-                        backend.update(itemID: "dinner") { $0.fields.title = "Dinner with Jordan and Sam" }
+                        backend.update(itemID: "dinner") { $0.fields.title = "Dinner with Jon and Cameron" }
                         backend.remove(itemID: "pto-alex")
                     }),
                 popover(

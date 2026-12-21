@@ -446,7 +446,7 @@
 
         private func seed() async throws {
             let at = NoteFixtures.local
-            try await note("Priya Shah", NoteFixtureText.person, at: at(1, 10, 0))
+            try await note("Jon", NoteFixtureText.person, at: at(1, 10, 0))
             try await note("Northwind call", NoteFixtureText.northwind, at: at(3, 15, 30))
             let offsite = try await note("Offsite agenda", NoteFixtureText.offsite, at: at(2, 11, 0))
             _ = try await store.addAttachment(
@@ -524,11 +524,11 @@
             ---
             status: In progress
             due: mid January
-            owner: "[[Priya Shah]]"
+            owner: "[[Jon]]"
             tags: [planning, project/halo]
             reviewers:
-              lead: Ana
-              backup: Marcus
+              lead: Jon
+              backup: Cameron
             ---
 
             """
@@ -576,7 +576,7 @@
 
                 - Hire one more designer #hiring
                 - Move the offsite to [[Offsite agenda#Dates|the January dates]]
-                - [x] Share the draft with [[Priya Shah]]
+                - [x] Share the draft with [[Jon]]
                 - [ ] Book the venue walkthrough
 
                 ```swift
@@ -615,7 +615,7 @@
 
         static let weekly = """
             - Agreed the goals in [[Q1 planning]].
-            - Priya to send the budget table from [[Q1 planning#Budget]] to finance.
+            - Jon to send the budget table from [[Q1 planning#Budget]] to finance.
             """
 
         static let hiring = """
@@ -660,7 +660,7 @@
         static let todayDictations: [(String, Int, Int)] = [
             ("Call the venue about the Tuesday walkthrough.", 9, 14),
             ("Northwind wants the export in one click; fold that into Q1 planning.", 11, 52),
-            ("Priya's budget numbers go to finance by Thursday.", 14, 2),
+            ("Jon's budget numbers go to finance by Thursday.", 14, 2),
         ]
     }
 
