@@ -329,6 +329,33 @@ import Testing
         }
     }
 
+    /// Thinned history between Halo's write and the save that deleted its line, while a clipping the note held
+    /// before the step keeps a label in the note: the owner's lines matched across the thinned versions are
+    /// first-party, so none holds the Undo, and it is done with the owner's lines and the clipping kept (run audit
+    /// round 5, mutant L17).
+    @Test func aDeletedLineIsUndoneAfterHistoryIsThinned() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(
+                title: "Plan", body: "One\nClip", runs: [TaintRun(start: 4, end: 8, label: .thirdParty)],
+                at: askEpoch)
+            let step = try await addition("Buy milk at noon", to: note, store)
+            for index in 0..<4 {
+                try await editorEdit(
+                    store, note, [(0..<0, "Owner line \(index)\n")], at: askEpoch + 40 + Double(index * 5))
+            }
+            let body = try #require(try await store.noteBody(id: note))
+            try await editorEdit(store, note, [(try range(body, "\nBuy milk at noon"), "")], at: askEpoch + 70)
+            let edited = try #require(try await store.noteBody(id: note))
+            let before = try await askCount(store, "note_version")
+            _ = try await store.thinHistory(at: askEpoch + 3 * 86_400)
+            #expect(try await askCount(store, "note_version") < before, "nothing was thinned")
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 3 * 86_400 + 60)
+            #expect(results.map(\.state) == [.undone], "\(results)")
+            #expect(try await store.noteBody(id: note) == edited)
+            #expect(try await store.noteTaintRuns(id: note).contains { $0.label == .thirdParty })
+        }
+    }
+
     /// Two steps wrote the same words and the owner moved the older step's line: the older card takes out its own
     /// copy (the saves carry it from the older step's words), and the newer card then takes out the other.
     @Test func twoStepsWithTheSameWordsEachTakeOutTheirOwnCopy() async throws {
@@ -392,7 +419,8 @@ import Testing
     /// The owner types a list line under Halo's and later deletes Halo's. In the editor the save keeps the labels
     /// the editor sends, so Halo's "- B" does not move onto the owner's "- Bread", and Undo is done. Through a save
     /// outside the editor (`commitNote` without runs) the character matcher moves it there, so nothing is taken out
-    /// and the card keeps Undo with the body kept, which says "You changed these lines, so Halo left them" (a known
+    /// and every result is `available` with the body kept, which the card shows as "You changed these lines, so Halo
+    /// left them" (`AskSession.undoRewritten`, pinned in AppTests' `anUndoThatLeavesRewrittenLinesSaysSo`; a known
     /// limit, design D7).
     @Test(arguments: [true, false])
     func aListLineDeletedBesideAnOwnersListLine(inTheEditor: Bool) async throws {
