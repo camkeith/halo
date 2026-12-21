@@ -55,6 +55,10 @@ public struct CompletionSource {
     /// Ranks titles for a query when the library's `TitleMatcher` is present; nil ranks by
     /// prefix, then substring.
     public var rank: (@MainActor (_ query: String, [NoteCandidate]) -> [NoteCandidate])?
+    /// The daily note title for any day, for Date… (add-notes-live-editing D2); the App passes its format.
+    public var dailyNoteTitle: @MainActor (Date) -> String = { date in
+        MomentFormat.format("YYYY-MM-DD", date: date, calendar: .current, locale: Locale(identifier: "en_US_POSIX"))
+    }
 
     public init(
         notes: @escaping @MainActor () -> [NoteCandidate] = { [] },

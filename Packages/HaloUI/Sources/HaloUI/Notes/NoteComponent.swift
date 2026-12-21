@@ -340,8 +340,8 @@ extension HaloTextView {
             case .after(let block): NSRange(location: NSMaxRange(block), length: 0)
             case .replacing(let query): query
             }
-        guard let presentChooser else { return }
-        presentChooser(chooser, anchor) { [weak self] choice in
+        let present = presentChooser ?? { [weak self] in self?.presentDefaultChooser($0, anchor: $1, done: $2) }
+        present(chooser, anchor) { [weak self] choice in
             guard let self else { return }
             // A change to the note while the chooser was open cancels it.
             guard let choice, self.string == before else {

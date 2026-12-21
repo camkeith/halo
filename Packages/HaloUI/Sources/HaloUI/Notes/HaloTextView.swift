@@ -73,6 +73,8 @@ public final class HaloTextView: NSTextView {
         (@MainActor (NoteComponent.Chooser, NSRange, @escaping @MainActor (ComponentChoice?) -> Void) -> Void)?
     /// Image or PDF…: the App opens the file panel and writes the embed where `placement` says (design D2).
     public var onChooseAttachment: (@MainActor (ComponentPlacement) -> Void)?
+    /// The choosers this view opens when `presentChooser` is nil.
+    lazy var componentChoosers = ComponentChoosers()
     /// Follows a link in source mode on ⌘-click or ⌘⏎ (design D5).
     public var followLink: (@MainActor (Link) -> Void)?
     /// Called before the owner acts on the view (focus, a click, a key, a paste, an insertion,
@@ -289,6 +291,8 @@ public final class HaloTextView: NSTextView {
         let origin = enclosingScrollView?.contentView.bounds.origin
         var selection = selectedRanges.map(\.rangeValue)
         if let (range, replacement) = TextChange.difference(from: storage.string, to: text) {
+            // A Halo write closes an open chooser without a choice (add-notes-live-editing D2).
+            componentChoosers.cancel()
             let length = (replacement as NSString).length
             let delta = length - range.length
             storage.replaceCharacters(
