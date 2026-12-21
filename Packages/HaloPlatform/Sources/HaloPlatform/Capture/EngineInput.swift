@@ -1,6 +1,7 @@
 import AVFoundation
 import AudioToolbox
 import CoreAudio
+import HaloCore
 import Synchronization
 
 /// The live input (add-capture-hub D2): an `AVAudioEngine` input node, pinned to the device before its
@@ -159,5 +160,35 @@ final class EngineInput: CaptureInput {
         var alive: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
         return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &alive) == noErr && alive != 0
+    }
+}
+
+extension EngineInput {
+    /// The live sleep seam (add-always-on D6): audio input can keep a Mac awake, so while only Always-on demands
+    /// input the hub sets `kAudioHardwarePropertySleepingIsAllowed` to 1 for this process, and when another demand
+    /// joins or the input stops it puts back the value it found. The hub calls it on its drain thread only.
+    static func liveSleepingAllowed() -> @Sendable (Bool) -> Void {
+        let saved = Mutex<UInt32?>(nil)
+        return { allow in
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertySleepingIsAllowed, mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            let system = AudioObjectID(kAudioObjectSystemObject)
+            let size = UInt32(MemoryLayout<UInt32>.size)
+            if allow {
+                var current: UInt32 = 0
+                var read = size
+                guard AudioObjectGetPropertyData(system, &address, 0, nil, &read, &current) == noErr else { return }
+                saved.withLock { $0 = current }
+                var value: UInt32 = 1
+                let status = AudioObjectSetPropertyData(system, &address, 0, nil, size, &value)
+                if status != noErr {
+                    HaloLog.app.notice("capture sleepAllowed failed code=\(status, privacy: .public)")
+                }
+            } else {
+                guard var previous = saved.withLock({ $0.take() }) else { return }
+                _ = AudioObjectSetPropertyData(system, &address, 0, nil, size, &previous)
+            }
+        }
     }
 }
