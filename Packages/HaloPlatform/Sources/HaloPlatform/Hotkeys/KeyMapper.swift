@@ -60,6 +60,8 @@ public struct KeyMapper: Sendable {
 
     public private(set) var keyHeld = false
     public private(set) var chordHeld = false
+    /// Control and Option were part of a wider chord (⌘ or ⇧ with them) and have not both been released since.
+    private var chordSpent = false
 
     /// The dictation key or the chord is believed held.
     public var isHeld: Bool { keyHeld || chordHeld }
@@ -83,8 +85,18 @@ public struct KeyMapper: Sendable {
             } else if keyHeld && !key.isDown(in: flags) {
                 keyHeld = false
             }
-            chordHeld = chordAllowed && flags.contains(.maskControl) && flags.contains(.maskAlternate)
+            let wasChord = chordHeld
+            let controlOption = flags.contains(.maskControl) && flags.contains(.maskAlternate)
+            let widened = !flags.isDisjoint(with: Self.chordWideners)
+            // A menu chord spends Control and Option until one of them goes up, so letting go of ⌘ first does not
+            // start a session.
+            chordSpent = controlOption && (chordSpent || widened)
+            chordHeld = chordAllowed && controlOption && !chordSpent
             switch (wasHeld, isHeld) {
+            case (true, false) where wasChord && controlOption && widened:
+                // ⌘ or ⇧ joined a held chord: a menu chord such as ⌃⌥⌘1, so the session is discarded as for
+                // any other key, never ended as a tap (add-notes-live-editing D15).
+                return .input(.otherKey(at: machTime))
             case (false, true): return .input(.keyDown(at: machTime, chord: !keyHeld))
             case (true, false): return .input(.keyUp(at: machTime))
             default: return .none
@@ -111,6 +123,10 @@ public struct KeyMapper: Sendable {
         if chordHeld && !(flags.contains(.maskControl) && flags.contains(.maskAlternate)) { chordHeld = false }
         return isHeld ? [] : [.keyUp(at: machTime)]
     }
+
+    /// Modifiers that make Control and Option part of another chord (⌃⌥⌘1 is Heading 1 in a note): while
+    /// either is down the chord is not held (add-notes-live-editing D15).
+    public static let chordWideners: CGEventFlags = [.maskCommand, .maskShift]
 
     /// The chord counts when the fallback is on or Control and Option is the key itself, and
     /// never while VoiceOver runs.

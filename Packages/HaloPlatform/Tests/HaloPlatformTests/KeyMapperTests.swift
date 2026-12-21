@@ -71,6 +71,50 @@ struct KeyMapperTests {
         #expect(mapper.map(flags(Self.leftOption, [], 4)) == .none)
     }
 
+    /// ⌃⌥⌘0 to ⌃⌥⌘3 and any chord with ⇧ are menu chords, never the dictation chord, whichever modifier lands
+    /// first (add-notes-live-editing D15).
+    @Test(arguments: [CGEventFlags.maskCommand, .maskShift])
+    func chordWithCommandOrShiftIsNotTheChord(widener: CGEventFlags) {
+        let key = widener == .maskCommand ? CGKeyCode(kVK_Command) : CGKeyCode(kVK_Shift)
+        // The wider modifier first: the chord never goes down, and the digit is not a dictation key.
+        var first = KeyMapper(controlOption: true)
+        #expect(first.map(flags(key, widener, 1)) == .none)
+        #expect(first.map(flags(Self.control, widener.union(.maskControl), 2)) == .none)
+        #expect(first.map(flags(Self.leftOption, widener.union([.maskControl, .maskAlternate]), 3)) == .none)
+        #expect(!first.isHeld)
+        #expect(first.map(down(CGKeyCode(kVK_ANSI_1), 4)) == .none)
+        // Letting go of the wider modifier first leaves Control and Option spent.
+        #expect(first.map(flags(key, [.maskControl, .maskAlternate], 5)) == .none)
+        #expect(!first.isHeld)
+        // Control and Option first: the wider modifier discards the session as another key would, never as a
+        // key-up (a key-up within the minimum hold is a tap, which locks or toggles).
+        var last = KeyMapper(controlOption: true)
+        _ = last.map(flags(Self.control, .maskControl, 1))
+        #expect(
+            last.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 2)) == .input(.keyDown(at: 2, chord: true)))
+        #expect(last.map(flags(key, widener.union([.maskControl, .maskAlternate]), 3)) == .input(.otherKey(at: 3)))
+        #expect(!last.isHeld)
+        #expect(last.map(down(CGKeyCode(kVK_ANSI_1), 4)) == .none)
+        #expect(last.map(flags(key, [.maskControl, .maskAlternate], 5)) == .none)
+        #expect(last.map(flags(Self.leftOption, .maskControl, 6)) == .none)
+        // Once Option was released, Control and Option alone is the chord again.
+        #expect(
+            last.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 7)) == .input(.keyDown(at: 7, chord: true)))
+        // With Control and Option as the key itself.
+        var own = KeyMapper(key: .controlOption)
+        #expect(own.map(flags(key, widener, 1)) == .none)
+        #expect(own.map(flags(Self.leftOption, widener.union([.maskControl, .maskAlternate]), 2)) == .none)
+        #expect(!own.isHeld)
+    }
+
+    /// A ⌘ or ⇧ key-up while a dictation key other than the chord is held changes nothing.
+    @Test func wideningWithoutTheChordIsNotAKey() {
+        var mapper = KeyMapper(controlOption: true)
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 0))
+        #expect(mapper.map(flags(CGKeyCode(kVK_Command), [.maskSecondaryFn, .maskCommand], 1)) == .none)
+        #expect(mapper.keyHeld)
+    }
+
     @Test func chordOffByDefault() {
         var mapper = KeyMapper()
         #expect(mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 1)) == .none)

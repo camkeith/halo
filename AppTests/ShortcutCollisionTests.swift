@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import HaloPlatform
 import HaloUI
@@ -204,6 +205,36 @@ import Testing
             shipping.filter { $0.chord == KeyChord(KeyChord.deleteKey, []) }.map(\.meaning) == [
                 "Delete Event, or end a list item or heading at its start in a note"
             ])
+    }
+
+    /// Control and Option is a dictation chord (the fallback, or the key itself), so a menu chord that holds them also
+    /// holds ⌘ or ⇧, which `KeyMapper` reads as another chord (add-notes-live-editing D15). Only the view rows that
+    /// came before it hold Control and Option alone: there the next key discards the session.
+    @Test func controlOptionMenuChordsAreNotTheDictationChord() {
+        func flags(_ modifiers: KeyChord.Modifiers) -> CGEventFlags {
+            var flags: CGEventFlags = []
+            if modifiers.contains(.control) { flags.insert(.maskControl) }
+            if modifiers.contains(.option) { flags.insert(.maskAlternate) }
+            if modifiers.contains(.shift) { flags.insert(.maskShift) }
+            if modifiers.contains(.command) { flags.insert(.maskCommand) }
+            return flags
+        }
+        let table = LibraryShortcuts.table(registry: LibraryFixtures.registry)
+        let holding = table.filter { $0.chord.modifiers.isSuperset(of: [.control, .option]) }
+        #expect(holding.contains { $0.owner == "add-notes-live-editing" })
+        for row in holding where row.scope == .menu && row.status == .bound {
+            #expect(
+                !flags(row.chord.modifiers).isDisjoint(with: KeyMapper.chordWideners), "\(row.chord) \(row.meaning)")
+            // The modifiers already down when Option lands: no session starts.
+            var mapper = KeyMapper(controlOption: true)
+            let event = KeyEvent.flags(
+                keyCode: CGKeyCode(kVK_Option), flags: flags(row.chord.modifiers), machTime: 1)
+            #expect(mapper.map(event) == .none, "\(row.chord) \(row.meaning)")
+        }
+        let bare = holding.filter { flags($0.chord.modifiers).isDisjoint(with: KeyMapper.chordWideners) }
+        #expect(
+            bare.allSatisfy { $0.scope != .menu || $0.status == .reserved },
+            "\(bare.map(\.meaning))")
     }
 
     /// With a note's text view first responder, ⌘← and ⌘→ move the caret (no menu item claims them) and ⌘+ and ⌘−
