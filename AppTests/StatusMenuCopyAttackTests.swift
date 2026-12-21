@@ -213,6 +213,8 @@
             #expect(status.menu.recordItem.title == "Record Meeting", "the reopened menu shows the stopped meeting")
             status.menuWillOpen(status.menu.menu)
             status.update(dictation: Dictation(), meeting: Meeting(activity: .recording("m2")))
+            status.menuNeedsUpdate(status.menu.menu)
+            #expect(status.menu.recordItem.title == "Record Meeting", "an update while tracking keeps the items frozen")
             for _ in 0..<50 { await Task.yield() }
             #expect(status.menu.isOpen, "the first close's catch-up does not reach the reopened menu")
             #expect(status.menu.recordItem.title == "Record Meeting")
