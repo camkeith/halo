@@ -108,7 +108,7 @@ People, Graph, Inbox, Sources, meeting summaries and search by meaning are part 
 
 ### Dictation (planned)
 
-- Always-on capture: the separate, opt-in background recording source proposed for the local library. It is not a dictation mode. See [always-on capture and time views](research/15-always-on-timeline.md).
+- Always-on capture: the separate, opt-in background recording source proposed for the local library. It is not a dictation mode. Its pause rules and recorder exist in code, but nothing can turn it on yet. See [always-on capture and time views](research/15-always-on-timeline.md).
 - Per-app writing styles, and the `{cursor}` and `{selection}` snippet variables.
 - Voice commands in other apps, and voice questions that open in Ask. Voice commands work in notes today.
 

@@ -34,7 +34,23 @@ import Testing
     private func expand(_ text: String, _ snippets: [Snippet], variables: SnippetVariables? = nil) -> (
         String, [Replacement]
     ) {
-        SnippetExpander.expand(text, snippets: SnippetSet(snippets), variables: variables ?? self.variables)
+        let expanded = SnippetExpander.expand(
+            text, snippets: SnippetSet(snippets), variables: variables ?? self.variables)
+        return (expanded.text, expanded.log)
+    }
+
+    @Test func theClipboardsPlacesAreKnown() {
+        let snippets = SnippetSet([
+            Snippet(trigger: "paste it", expansion: "\u{1F44D} {clipboard}, {clipboard}."),
+            Snippet(trigger: "sign off", expansion: "Best, Cam"),
+        ])
+        let expanded = SnippetExpander.expand(
+            "sign off then paste it now", snippets: snippets, variables: variables)
+        #expect(expanded.text == "Best, Cam then \u{1F44D} copied text, copied text. now")
+        let units = expanded.text as NSString
+        #expect(expanded.clipboard.map { units.substring(with: NSRange($0)) } == ["copied text", "copied text"])
+        let empty = SnippetVariables(date: variables.date, clipboard: nil)
+        #expect(SnippetExpander.expand("paste it", snippets: snippets, variables: empty).clipboard.isEmpty)
     }
 
     @Test func wholeTextTriggerIsTheBareExpansion() {

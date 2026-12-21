@@ -746,7 +746,7 @@ public struct InputEnvironment: Sendable, Equatable {
                 defer { pendingPastes[id] = nil }
                 guard permit.open.withLock({ $0 }), let current = inProcessTarget?(), current.id == composer.id
                 else { return }
-                _ = current.insert(text)
+                _ = current.insert(text, [])
             }
             return
         }
@@ -1464,7 +1464,10 @@ public struct InputEnvironment: Sendable, Equatable {
                                 // Cleanup can suspend. Recheck the focused field synchronously before writing to it.
                                 let dispatchTime = mach_absolute_time()
                                 if !lockedInOtherApp, (session.composer?.id ?? composer.id) == composer.id,
-                                    let current = inProcessTarget?(), current.id == composer.id, current.insert(text)
+                                    let current = inProcessTarget?(), current.id == composer.id,
+                                    // The id as the library writes it.
+                                    current.insert(
+                                        text, personalized.origins(dictationID: session.id.uuidString.lowercased()))
                                 {
                                     session.appName = composer.app.name
                                     insertionTiming.pasteDispatchHostTime = dispatchTime

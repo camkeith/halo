@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
         settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
-        trashAll: { [weak self] in await self?.dictations?.trashAll() ?? .failed },
+        trashAll: { [weak self] in await self?.trashAllDictations() ?? .failed },
         undoTrash: { [weak self] id in await self?.dictations?.undoTrash(changeSetID: id) ?? false })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
@@ -490,6 +490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
         let runner = AskRunner(
             store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
+            memory: settings.memory,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
             replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
         askRunner = runner
@@ -515,8 +516,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             languageModels: languageModels,
             openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, memory: settings.memory)
         askSession?.notices = notices
+        if let askSession {
+            connectMemory(askSession, store: store)
+            if let memories { askSession.remember = { memories.remember($0) } }
+        }
         VoiceInventory.shared.prepare()
         if let quickAskRegistration {
             let state = QuickAskChordState(defaults: defaults)
@@ -673,49 +678,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func forgetVaultSource(_ sourceID: String) {
-        guard let store = localStore, let imports = vaultImports, let window = mainWindowController?.window,
-            window.attachedSheet == nil
+        guard let store = localStore, let imports = vaultImports, let controller = mainWindowController,
+            controller.window.attachedSheet == nil
         else { return }
-        Task {
+        Task { [weak self] in
             do {
-                var preview = try await store.vaultForgetPreview(sourceID: sourceID)
-                var message = "Forget this source?"
-                while let current = preview {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = message
-                    alert.informativeText =
-                        "Halo will permanently remove \(current.noteCount) imported notes, including later edits, "
-                        + "\(current.versionCount) retained versions, and \(current.opaqueAssetCount) Canvas or Base files. "
-                        + "Your original files stay where they are."
-                    alert.addButton(withTitle: "Cancel")
-                    alert.addButton(withTitle: "Forget Source").hasDestructiveAction = true
-                    guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
-                    switch try await store.forgetVaultSource(confirming: current) {
-                    case .changed(let updated):
-                        preview = updated
-                        message = "This source changed. Review before forgetting."
-                    case .missing:
-                        preview = nil
-                    case .forgotten(let ids, let cleanupPending):
-                        preview = nil
-                        let doomed = Set(ids)
-                        libraryModel.state.path.removeAll { route in
-                            guard case .item(.note, let id) = route else { return false }
-                            return doomed.contains(id)
-                        }
-                        await libraryModel.reload()
-                        if cleanupPending {
-                            await showVaultMessage(
-                                "Source removed",
-                                detail: "Halo will finish cleaning up its files when the library reopens.",
-                                in: window)
-                        }
-                    }
+                guard let preview = try await store.vaultForgetPreview(sourceID: sourceID) else {
+                    return await imports.refreshSources()
                 }
-                await imports.refreshSources()
+                controller.presentMemorySheet { close in
+                    AnyView(
+                        VaultForgetSheet(
+                            preview: preview, store: store,
+                            forgotten: { ids, cleanupPending in
+                                guard let self else { return }
+                                let doomed = Set(ids)
+                                self.libraryModel.state.path.removeAll { route in
+                                    guard case .item(.note, let id) = route else { return false }
+                                    return doomed.contains(id)
+                                }
+                                if cleanupPending {
+                                    self.notices?.postToast(
+                                        .init(
+                                            key: "vault.forget", title: "Source removed",
+                                            detail: "Halo will finish cleaning up its files when the library reopens."
+                                        ))
+                                }
+                                Task {
+                                    await self.libraryModel.reload()
+                                    await imports.refreshSources()
+                                }
+                            }, close: close))
+                }
             } catch {
-                await showVaultMessage("Couldn’t forget this source", detail: "Try again from Sources.", in: window)
+                await self?.showVaultMessage(
+                    "Couldn’t forget this source", detail: "Try again from Sources.", in: controller.window)
             }
         }
     }
@@ -963,6 +960,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The Memory section's model over the open library (add-agent-memory D7). Nil while Memory is not offered.
+    private(set) lazy var memories: MemoryModel? = {
+        guard let localStore, let askSettings, askSettings.memory.isOffered else { return nil }
+        return MemoryModel(
+            store: localStore, library: libraryModel,
+            host: .init(
+                use: { [weak self] in
+                    guard askSettings.usesMemory else { return .off }
+                    guard let model = self?.askSession?.modelID else { return .on }
+                    return askSettings.memory.isRead(by: model) ? .on : .modelNotPassed
+                },
+                turnOn: { askSettings.usesMemory = true },
+                post: { [weak self] in self?.notices?.postToast($0) },
+                retire: { [weak self] in self?.notices?.retireToast(key: $0) },
+                forget: { [weak self] question, chosen in
+                    guard let self, let dictations else { throw MemoryError.changed }
+                    return try await dictations.forgetMemory(
+                        question, chosen: chosen, in: localStore
+                    ) { report in self.libraryModel.memoryForgotten(in: report.chatIDs) }
+                },
+                present: { [weak self] in self?.mainWindowController?.presentMemorySheet($0) ?? false }))
+    }()
+
+    private func trashAllDictations() async -> DictationsTrashOutcome {
+        let outcome = await dictations?.trashAll() ?? .failed
+        if case .moved = outcome {
+            await libraryModel.sayMemoriesGoing(with: "these dictations") {
+                try await $0.memoryLoss(fromAll: .dictation)
+            }
+        }
+        return outcome
+    }
+
+    private func openMemory(_ id: String) {
+        libraryModel.state.select(.section(.memory))
+        libraryModel.state.lens.query = ""
+        libraryModel.state.overlay = nil
+        libraryModel.state.open(.memory(id))
+        showMainWindow()
+    }
+
+    /// Delete on something that Ask refused to remember drops the app's copies too (D4).
+    private func connectMemory(_ session: AskSession, store: LocalStore) {
+        if memories != nil {
+            session.openMemory = { [weak self] in self?.openMemory($0) }
+            session.useMemory = { [weak self] in self?.askSettings?.usesMemory = true }
+        }
+        session.eraseMessage = { [weak self] id in
+            guard let dictations = self?.dictations else { return false }
+            return await dictations.eraseRefusedMessage(id, in: store) != .failed
+        }
+        session.eraseDictation = { [weak self] id in
+            switch await self?.dictations?.erase(id: id) {
+            case .finished, .cleanupIncomplete: true
+            case .failed, nil: false
+            }
+        }
+    }
+
     /// Starts Ask over the open library: recovers replies a quit cut off, applies Keep chats, and builds Quick Ask
     /// with the status item's Ask Halo… row and the shortcut the owner acknowledged (add-ask D7, D12, D14).
     private func startAsk(_ store: LocalStore) async {
@@ -988,9 +1044,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             languageModels: languageModels,
             openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
             checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
+            openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud,
+            memory: askSettings?.memory ?? false)
         session.dictation = dictation?.controller
         session.notices = askSession?.notices
+        connectMemory(session, store: store)
         let settings = askSettings
         quickAsk = QuickAskController(
             session: session,
@@ -1331,7 +1389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
                 learnFromCorrections: { wiring.personalization.learn },
                 personalization: { [weak self] in self?.personalizationStore },
-                movedToTrash: { [weak self] result in self?.libraryModel.dictationsMovedToTrash(result) }),
+                movedToTrash: { [weak self] result, id in self?.libraryModel.dictationsMovedToTrash(result, id: id) }),
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
@@ -1642,7 +1700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeLibraryModel() -> LibraryWindowModel {
         var sections = LibrarySectionRegistry.shipping.shipped
         if localStore == nil { sections = LibraryOwnerViews.liveRegistry.shipped }
-        if !asksEnabled { sections.remove(.ask) }
+        if !asksEnabled { sections.subtract([.ask, .memory]) }
         if vaultImports == nil { sections.remove(.sources) }
         let registry = LibrarySectionRegistry(shipped: sections)
         let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
@@ -1662,6 +1720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showMainWindow()
                 mainWindowController?.askHalo(text)
             },
+            remember: { [weak self] in self?.memories?.remember($0) },
             chatRemoved: { [weak self] id in self?.quickAsk?.chatRemoved(id) },
             allChatsTrashed: { [weak self] count, undo in
                 self?.notices?.postToast(
@@ -1695,6 +1754,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             teachWords: { [weak self] in self?.showWordCalibration() },
             dismissTeachWords: { [weak self] in self?.retireCalibrationOffer() })
+        model.host.postToast = { [weak self] in self?.notices?.postToast($0) }
         return model
     }
 
@@ -1942,7 +2002,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hub = dictation.hub
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
-        let alwaysOn = AlwaysOnSettings(defaults: .standard)
         let history = historySettingsModel
         return makeSettingsWindow(
             SettingsWindowController.Sources(
@@ -2051,7 +2110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
-                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
+                            personalization: dictation.personalization, history: history,
                             player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
                             notes: notes, meetingPlayback: self?.meetingPlayback)
                         self?.settingsDidReset(history: history)
@@ -2126,14 +2185,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if history.state.confirmation != nil || history.state.needsLibrary { showSettings(tab: "Privacy") }
     }
 
-    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on,
+    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning,
     /// notes (add-notes-editor D21) and dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
-    /// D2).
+    /// D2). Always-on's choices stay as they are, since a reset could lengthen what it keeps (add-always-on D4).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
-        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, player: TranscriptPlayer?,
+        history: HistorySettingsModel, player: TranscriptPlayer?,
         shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil, meetingPlayback: MeetingPlaybackController? = nil
     ) async {
         player?.resetSpeeds()
@@ -2142,7 +2201,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts()
         cleanup.resetCleanup()
         personalization.reset()
-        alwaysOn.reset()
         notes?.reset()
         await history.reset()
     }
@@ -2697,6 +2755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return MainWindowController(
             model: libraryModel, dictations: dictations, calendar: calendar, ask: askSession,
+            memory: { [weak self] in self?.memories },
             notes: { [weak self] in self?.noteViews }, sources: sources, graphStore: localStore,
             graphAdmission: resourceCoordinator.map {
                 GraphCanvasAdmission(gate: notesGate, resources: $0, shouldPause: $0.shouldPause)

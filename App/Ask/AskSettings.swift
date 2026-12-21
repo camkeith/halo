@@ -9,6 +9,7 @@ import Observation
     static let defaultIdleTimeout: AskSettingsView.IdleTimeout = .fifteenMinutes
     static let idleTimeoutKey = "ask.idleTimeoutMinutes"
     static let keepChatsKey = "ask.keepChatsDays"
+    static let usesMemoryKey = "ask.usesMemory"
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -21,8 +22,21 @@ import Observation
         didSet { defaults.set(keepChats.rawValue, forKey: Self.keepChatsKey) }
     }
 
-    init(defaults: UserDefaults) {
+    @ObservationIgnored let memory: MemorySwitch
+
+    /// Use memory (add-agent-memory D7). On by default, once Memory is offered.
+    var usesMemory: Bool {
+        get { memory.isUsed }
+        set {
+            memory.isUsed = newValue
+            defaults.set(newValue, forKey: Self.usesMemoryKey)
+        }
+    }
+
+    init(defaults: UserDefaults, memory: MemorySwitch = MemorySwitch()) {
         self.defaults = defaults
+        self.memory = memory
+        memory.isUsed = defaults.object(forKey: Self.usesMemoryKey) as? Bool ?? true
         idleTimeout =
             (defaults.object(forKey: Self.idleTimeoutKey) as? Int)
             .flatMap(AskSettingsView.IdleTimeout.init(rawValue:)) ?? Self.defaultIdleTimeout
@@ -35,5 +49,6 @@ import Observation
     func reset() {
         idleTimeout = Self.defaultIdleTimeout
         keepChats = .forever
+        usesMemory = true
     }
 }

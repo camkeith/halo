@@ -1028,7 +1028,11 @@ struct AskSettingsHost: View {
             modelChoices: sources.modelChoices(), model: sources.model, idleTimeout: $settings.idleTimeout,
             keepChats: keepChats, retentionQuestion: question, storage: notice ?? storage, shortcut: shortcut,
             webSearchSection: webSearchSection, getModel: sources.getModel,
-            answerRetention: { answerRetention($0) }, deleteAll: { deleteAll(erase: $0) }
+            answerRetention: { answerRetention($0) }, deleteAll: { deleteAll(erase: $0) },
+            usesMemory: settings.memory.isOffered ? $settings.usesMemory : nil,
+            memories: .memories(from: "your chats", in: sources.store, isOffered: settings.memory.isOffered) {
+                try await $0.memoryLoss(fromAll: .ask)
+            }
         )
         .task { await refreshStorage() }
     }
@@ -1107,7 +1111,11 @@ struct PrivacyHost: View {
                 confirmMeetingChange: { Task { await meetings?.confirm() } },
                 cancelMeetingChange: { meetings?.cancel() },
                 deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }),
-            offline: offline, askWebAvailable: askWebAvailable, recoverySection: recoverySection)
+            offline: offline, askWebAvailable: askWebAvailable, recoverySection: recoverySection,
+            memories: .memories(
+                from: "your dictations", in: sources.ask?.store,
+                isOffered: sources.ask?.settings.memory.isOffered == true
+            ) { try await $0.memoryLoss(fromAll: .dictation) })
     }
 
     private var recoverySection: AnyView? {

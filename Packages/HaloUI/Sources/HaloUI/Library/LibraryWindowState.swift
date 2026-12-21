@@ -63,6 +63,7 @@ public enum LibraryRoute: Hashable, Sendable {
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
+    case memory(String)
 }
 
 /// What the App may supply a view for (D3): an item, or a section's collection root. HaloUI never imports another
@@ -75,6 +76,7 @@ public enum LibraryItemRef: Hashable, Sendable {
     case graphIdentity(String)
     case graphCitation(evidenceID: String, scope: GraphEvidenceScope, time: GraphTimeFilter)
     case askCitation(replyID: String, number: Int)
+    case memory(String)
 }
 
 /// A sidebar row: a section, one folder, or one tag path.
@@ -223,12 +225,27 @@ public struct LibraryUndoNotice: Equatable, Sendable {
     public static let duration: TimeInterval = 8
     public static let spoken = "Moved to Trash. Command-Z undoes it."
 
+    /// What else Trash takes later, with Show (add-agent-memory D6).
+    public struct Detail: Equatable, Sendable {
+        public let text: String
+        let show: @MainActor @Sendable () -> Void
+
+        public init(_ text: String, show: @escaping @MainActor @Sendable () -> Void) {
+            self.text = text
+            self.show = show
+        }
+
+        public static func == (lhs: Detail, rhs: Detail) -> Bool { lhs.text == rhs.text }
+    }
+
     public let text: String
     public let serial: Int
+    public var detail: Detail?
 
-    public init(text: String, serial: Int) {
+    public init(text: String, serial: Int, detail: Detail? = nil) {
         self.text = text
         self.serial = serial
+        self.detail = detail
     }
 
     /// "Moved to Trash" for one item, "Moved 3 dictations to Trash" or "Moved 4 items to Trash" for more.
@@ -611,6 +628,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .graphIdentity = route, !ownedSections.contains(.people) { return }
+        if case .memory = route, !ownedSections.contains(.memory) { return }
         if case .localGraph(let local) = route,
             !ownedSections.contains(.graph) || path.last != local.focus.origin
         {
@@ -625,6 +643,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             switch route {
             case .item(let kind, _): kind.section
             case .graphIdentity: .people
+            case .memory: .memory
             case .askChatList, .askCitation, .graphCitation, .localGraph, .localGraphCitation: nil
             }
         if let ownerSection, ownedSections.contains(ownerSection), destination != .section(ownerSection) {

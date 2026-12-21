@@ -100,6 +100,9 @@ public struct AskConversationRow: Equatable, Sendable, Identifiable {
 
 /// What a reply looked at (D8): the kinds searched, the passages shown and the items they came from.
 public struct AskEvidenceRecord: Equatable, Sendable {
+    /// Stored among the kinds when the owner's preferences did not fit into the prompt. It is no kind of item.
+    public static let preferencesLeftOut = "preferences-left-out"
+
     public var kinds: [String]
     public var passages: Int
     public var items: Int
@@ -217,12 +220,20 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let memoryRefusal: AskMemoryRefusal?
     public let evidence: AskEvidenceRecord?
     public let sources: [AskSourceRecord]
+    /// How many wishes about answers were in its prompt, or in an earlier reply's that it read.
+    public let preferences: Int
+    /// Forget cleared it: it used a memory, or repeated its words.
+    public let isForgotten: Bool
 }
 
 public struct AskConversationSnapshot: Equatable, Sendable {
     public let thread: AskThread
     public let replies: [String: AskReplyDetails]
     public let blobs: [String: AskAttachmentCardMetadata]
+    /// By the version that asked to remember it.
+    public let memories: [String: AskSavedMemory]
+    /// The versions that a dictation spoke, in whole or in part, which is still in Dictations.
+    public let inDictations: Set<String>
 }
 
 /// Only what the thread needs to draw a sent card, not the extracted text or file bytes.

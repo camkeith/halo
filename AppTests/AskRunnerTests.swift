@@ -1261,13 +1261,18 @@ import Testing
         let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
         let scope = AskScope(shipped: [.dictations])
         let first = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date, lookIn: scope,
-            attachments: [ref])
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", origins: [AskInputSpan(0..<9, .typed)],
+            sentAt: date, lookIn: scope, attachments: [ref])
         let second = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: "Another paragraph", sentAt: date, lookIn: scope)
+            turnID: UUID().uuidString, ordinal: 1, text: "Another paragraph",
+            origins: [AskInputSpan(8..<17, .outside)], sentAt: date, lookIn: scope)
         try await runner.queueMessage(in: chatID, version: first, attachments: [draft], model: model)
         try await runner.queueMessage(in: chatID, version: second, attachments: [], model: model)
         #expect(await runner.queuedMessage(in: chatID)?.version.text == "Follow-up\n\nAnother paragraph")
+        #expect(
+            await runner.queuedMessage(in: chatID)?.version.origins == [
+                AskInputSpan(0..<9, .typed), AskInputSpan(19..<28, .outside),
+            ])
         #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().map(\.id) == [versionID])
         #expect(try await fixture.store.blob(hash: draft.hash) == nil)
         #expect(await service.requests.count == 1)
@@ -1337,8 +1342,8 @@ import Testing
         let draft = AskDraftAttachment(data: bytes, kind: "text")
         let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
         let followUp = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date, lookIn: active.lookIn,
-            attachments: [ref])
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", origins: [AskInputSpan(0..<9, .typed)],
+            sentAt: date, lookIn: active.lookIn, attachments: [ref])
         try await runner.queueMessage(
             in: chatID, version: followUp, attachments: [draft], model: model, afterVersionID: active.id)
         try #require(try await eventually { session.queuedMessage?.version.id == followUp.id })
@@ -1357,6 +1362,7 @@ import Testing
         #expect(session.draft.isEmpty)
         await session.restoreRefusedFollowUp(in: chatID, versionID: followUp.id)
         #expect(session.draft == followUp.text)
+        #expect(session.draftOrigins == followUp.origins)
         #expect(session.draftFiles.map(\.file.reference) == [ref])
         let restored = try #require(session.draftFiles.first?.file.draft)
         if case .data(let restoredBytes) = restored.content {

@@ -42,6 +42,7 @@ import SwiftUI
     private let handoff: (String?, AskSession.Draft) -> Bool
     @ObservationIgnored private var hiddenAt: ContinuousClock.Instant?
     @ObservationIgnored private var idleSummon: Task<Void, Never>?
+    @ObservationIgnored private var erasedWords: Task<Void, Never>?
     @ObservationIgnored private var localMouseMonitor: Any?
     @ObservationIgnored private var globalMouseMonitor: Any?
     @ObservationIgnored private var outsideClick = QuickAskDismissal()
@@ -119,9 +120,23 @@ import SwiftUI
         let hosting = NSHostingView(rootView: QuickAskContent(controller: self, session: session))
         hosting.sizingOptions = []
         panel.contentView = hosting
+        erasedWords = Task { [weak self, store = session.store] in
+            await followErasedWords(in: store) { await self?.readPreviousTitle(in: store) }
+        }
     }
 
-    isolated deinit { removeMouseMonitors() }
+    isolated deinit {
+        erasedWords?.cancel()
+        removeMouseMonitors()
+    }
+
+    /// The title may have been made from a message that was just erased (add-agent-memory D6).
+    private func readPreviousTitle(in store: LocalStore) async {
+        guard let id = previousChat?.id else { return }
+        let title = try? await store.conversation(id: id)?.title
+        guard previousChat?.id == id else { return }
+        previousChat = title.map { (id, $0) }
+    }
 
     func summon() {
         let decision = QuickAskDismissal.summon(

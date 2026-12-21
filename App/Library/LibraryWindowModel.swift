@@ -42,6 +42,8 @@ final class LibraryWindowModel {
         var quickAsk: @MainActor () -> Void = {}
         var stopAllAskReplies: @MainActor () -> Void = {}
         var askHalo: @MainActor (String) -> Void = { _ in }
+        /// Remember… on chosen words (add-agent-memory D4).
+        var remember: @MainActor (MemoryRequest) -> Void = { _ in }
         /// A chat (every chat for nil) went to Trash or was erased, so Quick Ask lets go of it.
         var chatRemoved: @MainActor (String?) -> Void = { _ in }
         /// Delete All Chats… moved this many chats to Trash; the toast offers their Undo.
@@ -72,6 +74,7 @@ final class LibraryWindowModel {
         /// Home's Teach Halo offer: start it, or never offer it again (add-word-calibration D15).
         var teachWords: @MainActor () -> Void = {}
         var dismissTeachWords: @MainActor () -> Void = {}
+        var postToast: @MainActor (NoticeCenter.FeatureToast) -> Void = { _ in }
     }
 
     /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
@@ -112,10 +115,12 @@ final class LibraryWindowModel {
     @ObservationIgnored var readNames: @MainActor (Int) -> Void = { _ in }
 
     @ObservationIgnored private let store: LocalStore?
+    var memoryStore: LocalStore? { store }
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
     @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private var storeIsOpen = false
+    @ObservationIgnored private var erasedWords: Task<Void, Never>?
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var graphTrashObservation: UUID?
     @ObservationIgnored private var searchGeneration = 0
@@ -193,6 +198,7 @@ final class LibraryWindowModel {
     }
 
     isolated deinit {
+        erasedWords?.cancel()
         if let graphTrashObservation { store?.graphPresentationFence.removeObserver(graphTrashObservation) }
         minuteTask?.cancel()
         for (center, token) in observers { center.removeObserver(token) }
@@ -308,6 +314,22 @@ final class LibraryWindowModel {
     func storeOpened() async {
         storeIsOpen = true
         loadedDictationIDs = nil
+        readAgainAfterErasedWords()
+        await reload()
+    }
+
+    /// Recent, All Chats, a search and Trash can name a chat by words that were just erased (add-agent-memory D6).
+    private func readAgainAfterErasedWords() {
+        guard let store else { return }
+        erasedWords?.cancel()
+        erasedWords = Task { [weak self] in
+            await followErasedWords(in: store) { await self?.wordsErased() }
+        }
+    }
+
+    private func wordsErased() async {
+        chatsErased += 1
+        if case .deleteChat = state.alert { state.alert = nil }
         await reload()
     }
 
@@ -329,6 +351,7 @@ final class LibraryWindowModel {
                 try await store.open()
                 storeIsOpen = true
                 state.outOfSpace = false
+                readAgainAfterErasedWords()
                 host.storeReopened()
             } catch {
                 // LocalStore.open logs the case name.
@@ -831,6 +854,7 @@ final class LibraryWindowModel {
             askNotices?.chatTrashed(id)
             host.chatRemoved(id)
             announce("Moved chat to Trash. Press Command-Z to undo.")
+            Task { await self.sayMemoriesGoing(with: [(.chat, id)]) }
         }
         write("Move Chat to Trash", onSuccess: didTrash) { [askRunner] store, now in
             if let askRunner { return [try await askRunner.trashConversation(id: id, at: now)] }
@@ -903,6 +927,7 @@ final class LibraryWindowModel {
                 return true
             }
             announce("Moved all chats to Trash. Press Command-Z to undo.")
+            await sayMemoriesGoing(with: "these chats") { try await $0.memoryLoss(fromAll: .ask) }
         }
         await reload()
     }
@@ -972,7 +997,13 @@ final class LibraryWindowModel {
             state.path.removeLast()
         }
         let kinds = notes.map { _ in ItemKind.note } + dictations.map { _ in ItemKind.dictation }
-        write("Move to Trash", notice: kinds, touchesDictations: !dictations.isEmpty) { store, now in
+        let didTrash: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            let rows = Array(zip(kinds, notes + dictations)).map { (kind: $0, id: $1) }
+            Task { [noticeSerial] in await sayMemoriesGoing(with: rows, on: noticeSerial) }
+        }
+        write("Move to Trash", onSuccess: didTrash, notice: kinds, touchesDictations: !dictations.isEmpty) {
+            store, now in
             var sets: [String] = []
             for id in notes { sets.append(try await store.trashNote(id: id, at: now)) }
             if let moved = try await store.trashDictations(ids: dictations, at: now) {
@@ -983,12 +1014,15 @@ final class LibraryWindowModel {
     }
 
     /// A Move to Trash the Dictations section made itself: register its Undo here and show the notice.
-    func dictationsMovedToTrash(_ result: DictationTrashResult) {
+    func dictationsMovedToTrash(_ result: DictationTrashResult, id: String) {
         let sets = [result.changeSetID]
         let token = registerUndo(name: "Move to Trash") { sets }
         showNotice(Array(repeating: .dictation, count: max(result.count, 1)), sets: sets, token: token)
         host.dictationsChanged()
-        Task { await reload() }
+        Task { [noticeSerial] in
+            await reload()
+            await sayMemoriesGoing(with: [(.dictation, id)], on: noticeSerial)
+        }
     }
 
     func moveGraphIdentityToTrash(_ identity: GraphOwnerIdentity) {
@@ -1097,7 +1131,7 @@ final class LibraryWindowModel {
 
     /// The App's actions for the window's views.
     func makeActions() -> LibraryActions {
-        LibraryActions(
+        var actions = LibraryActions(
             copyDictations: { [weak self] ids in
                 guard let self else { return }
                 Task { await self.copyDictations(ids) }
@@ -1169,6 +1203,8 @@ final class LibraryWindowModel {
             deleteNow: { [weak self] id in self?.deleteTrashRow(id) },
             emptyTrash: { [weak self] in self?.emptyTrash() },
             deleteChat: { [weak self] id in self?.deleteChatImmediately(id) })
+        actions.memories = { [weak self] in self?.memories(goingWith: $0) }
+        return actions
     }
 
     /// Empty Trash: every trashed note and chat through `LocalStore.emptyTrash` (add-ask D58). The chats it erased
@@ -1365,6 +1401,7 @@ final class LibraryWindowModel {
     func meetingDeleted(id: String, changeSet: String) {
         if registerUndo(name: "Delete Meeting", { [changeSet] }) == nil { pendingMeetingUndo.append(changeSet) }
         state.path.removeAll { $0 == .item(.meeting, id) }
+        Task { await sayMemoriesGoing(with: [(.meeting, id)]) }
     }
 
     /// Registers the Undo of meetings deleted before the window existed, each as its own step, oldest first.
@@ -1421,6 +1458,28 @@ final class LibraryWindowModel {
         registerUndo(name: name) { [changeSetID] }
     }
 
+    /// A change to a memory on the window's undo stack. Returns the Undo of its toast, which takes the same entry off.
+    /// `undone` runs when the window's own Undo was used first.
+    func registerMemoryUndo(
+        changeSetID: String, name: String, undone: @escaping @MainActor () -> Void
+    ) -> @MainActor () -> Void {
+        let manager = undoManager()
+        let token = registerUndo(name: name) {
+            undone()
+            return [changeSetID]
+        }
+        return { [weak self] in
+            if let token { manager?.removeAllActions(withTarget: token) }
+            self?.revert(name: name, in: manager) { [changeSetID] }
+        }
+    }
+
+    /// Forget erased a message or an answer in these chats, so their "Answer ready" toasts go. Everything that shows words
+    /// reads again by itself (`followErasedWords`).
+    func memoryForgotten(in chats: [String]) {
+        for id in chats { askNotices?.chatDeleted(id) }
+    }
+
     /// The registration's own target, so a Redo that would do nothing can be removed alone.
     private final class UndoToken {}
 
@@ -1467,6 +1526,9 @@ final class LibraryWindowModel {
                     case .available, .undone: break
                     }
                     if !result.keptFields.isEmpty { outcome.kept = true }
+                } catch MemoryError.saidByAnother {
+                    outcome.failure = .inMemory
+                    break
                 } catch {
                     outcome.failure = .failed
                     HaloLog.store.notice(

@@ -70,6 +70,9 @@ public struct AskSettingsView: View {
         public static let retentionMessage = "These chats and their attachments are deleted now, without Trash."
         public static let modelFooter =
             "Ask answers on this Mac. Your questions and chats stay on it, except a web search you approve."
+        public static let usesMemory = "Use memory"
+        public static let memoryFooter =
+            "Ask saves what you tell it to remember, and reads Memory when it answers. Memory stays on this Mac. When this is off, Memory keeps what it has."
     }
 
     private let modelChoices: [ModelChoice]
@@ -83,14 +86,18 @@ public struct AskSettingsView: View {
     private let getModel: @MainActor () -> Void
     private let answerRetention: @MainActor (Bool) -> Void
     private let deleteAll: (@MainActor (_ erase: Bool) -> Void)?
+    private let usesMemory: Binding<Bool>?
+    private let memories: DeletionExtra?
     @State private var confirmDeleteAll: Bool
 
+    /// `usesMemory` is nil while Memory is not offered.
     public init(
         modelChoices: [ModelChoice], model: Binding<String?>, idleTimeout: Binding<IdleTimeout>,
         keepChats: Binding<KeepChats> = .constant(.forever), retentionQuestion: RetentionQuestion? = nil,
         storage: String?, shortcut: AnyView? = nil, webSearchSection: AnyView? = nil,
         getModel: @escaping @MainActor () -> Void, answerRetention: @escaping @MainActor (Bool) -> Void = { _ in },
-        deleteAll: (@MainActor (_ erase: Bool) -> Void)? = nil, confirmsDeleteAll: Bool = false
+        deleteAll: (@MainActor (_ erase: Bool) -> Void)? = nil, confirmsDeleteAll: Bool = false,
+        usesMemory: Binding<Bool>? = nil, memories: DeletionExtra? = nil
     ) {
         self.modelChoices = modelChoices
         _model = model
@@ -103,6 +110,8 @@ public struct AskSettingsView: View {
         self.getModel = getModel
         self.answerRetention = answerRetention
         self.deleteAll = deleteAll
+        self.usesMemory = usesMemory
+        self.memories = memories
         _confirmDeleteAll = State(initialValue: confirmsDeleteAll)
     }
 
@@ -136,6 +145,13 @@ public struct AskSettingsView: View {
             } footer: {
                 Text(Strings.modelFooter)
             }
+            if let usesMemory {
+                Section {
+                    Toggle(Strings.usesMemory, isOn: usesMemory)
+                } footer: {
+                    Text(Strings.memoryFooter)
+                }
+            }
             if let shortcut { Section { shortcut } }
             Section {
                 Picker("Keep chats", selection: $keepChats) {
@@ -162,7 +178,7 @@ public struct AskSettingsView: View {
                                     confirmDeleteAll = false
                                     deleteAll(false)
                                 }
-                            ))
+                            ), extra: memories)
                     }
                 }
             }

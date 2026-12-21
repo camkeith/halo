@@ -45,13 +45,18 @@ public struct AskWebSourceInput: Equatable {
 
 public enum AskReplyResult: Equatable {
     case working, stopped, searchOnly
+    /// Halo's own line, such as what it saved to Memory. Nothing generated it.
+    case noModel
     case generated(model: String, mode: String)
     case failed(String, recovery: AskReplyRecovery? = nil)
     case interrupted(String, recovery: AskReplyRecovery? = nil)
+    /// Forget cleared it (add-agent-memory D6).
+    case forgotten
 
     public var notice: (message: String, recovery: AskReplyRecovery?)? {
         switch self {
         case .failed(let message, let recovery), .interrupted(let message, let recovery): (message, recovery)
+        case .forgotten: ("This answer used something you asked Halo to forget.", nil)
         default: nil
         }
     }

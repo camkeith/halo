@@ -72,6 +72,7 @@ extension LocalStore {
                     let (currentSpan, currentRecordings) = try Self.redactionInputs(
                         db, meeting: meetingID, segment: segmentID)
                     guard currentSpan == span, currentRecordings == recordings else { throw StoreError.conflict }
+                    try MemorySources.willRemove(db, .redaction(meetingID: meetingID, segmentID: segmentID))
                     try Self.commitRedaction(db, meeting: meetingID, span: span, replacements: replacements)
                 }
             } catch {
