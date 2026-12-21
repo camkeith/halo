@@ -302,4 +302,32 @@ import Testing
         #expect(view.string == "Plans\n\n---\n\n")
         #expect(view.selectedRange() == NSRange(location: 12, length: 0))
     }
+
+    /// The Insert menu's items validate against the caret's region and say why they are off (design D2).
+    @Test func insertItemsSayWhyTheyAreOff() {
+        for (text, caret, place) in [
+            ("| a | b |\n| - | - |\n| 1 | 2 |", 22, "table"), ("```\ncode\n```", 5, "code block"),
+            ("---\ntitle: x\n---\n\nPlans", 6, "properties"),
+        ] {
+            let harness = EditorHarness(text: text)
+            defer { harness.window.close() }
+            let view = harness.textView
+            view.setSelectedRange(NSRange(location: caret, length: 0))
+            for item in NoteComponent.menuItems(placement: .atCaret, target: nil) where !item.isSeparatorItem {
+                let component = (item.representedObject as? NoteComponentRequest)?.component
+                let on = view.validateUserInterfaceItem(item)
+                #expect(on == component?.isAvailable(in: BlockEdits.region(in: text, selection: view.selectedRange())))
+                if on {
+                    #expect(item.toolTip == component?.help)
+                    #expect(item.accessibilityHelp() == nil)
+                } else {
+                    #expect(
+                        item.toolTip
+                            == "Move out of the \(place) to add this. The + beside the \(place) adds it after the \(place)."
+                    )
+                    #expect(item.accessibilityHelp() == "Move out of the \(place) to add this.")
+                }
+            }
+        }
+    }
 }

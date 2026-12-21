@@ -511,7 +511,15 @@ public final class HaloTextView: NSTextView {
         case #selector(formatLink(_:)): return isEditable && selectedRange().length > 0 && canInsert(.link)
         case #selector(editLink(_:)): return isEditable && readingRenderer == nil && editableLink() != nil
         case #selector(insertNoteComponent(_:)):
-            guard let request = (item as? NSMenuItem)?.representedObject as? NoteComponentRequest else { return false }
+            guard let menuItem = item as? NSMenuItem, let request = menuItem.representedObject as? NoteComponentRequest
+            else { return false }
+            if case .atCaret = request.placement, isEditable, readingRenderer == nil {
+                // An item off where the caret is says why (design D2 "Where a block can go").
+                let region = BlockEdits.region(in: string, selection: selectedRange())
+                let why = request.component.unavailableHelp(in: region, plusListsIt: true)
+                menuItem.toolTip = why?.tooltip ?? request.component.help
+                menuItem.setAccessibilityHelp(why?.accessibility)
+            }
             return canInsert(request.component, placement: request.placement)
         case let action? where Self.turnIntoActions.contains(action): return canTurnInto
         case #selector(formatIndent(_:)), #selector(formatOutdent(_:)): return isEditable && readingRenderer == nil

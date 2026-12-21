@@ -1,4 +1,5 @@
 import Foundation
+import HaloNotes
 import Testing
 
 @testable import HaloUI
@@ -189,5 +190,40 @@ import Testing
         view.insertComponent(try #require(item.component), placement: .atCaret)
         #expect(view.string == "Plans\n\n---\n\n")
         #expect(item.spoken == "Divider, block")
+    }
+
+    /// Library rows write links or words: off in front matter and code with the first sentence of the D2 help,
+    /// on in a table row. Choose Image or PDF… is a block: only in the body, with both sentences.
+    @Test func whereLibraryRowsAndFilesGo() {
+        let model = Self.withLibrary()
+        let note = Self.item("Roadmap")
+        #expect(model.isEnabled(note) && model.canChooseFile && model.help(note) == nil)
+        model.blockRegion = .table
+        #expect(model.isEnabled(note) && !model.canChooseFile)
+        #expect(
+            model.chooseFileHelp?.tooltip
+                == "Move out of the table to add this. The + beside the table adds it after the table.")
+        #expect(model.chooseFileHelp?.accessibility == "Move out of the table to add this.")
+        for (region, place) in [(BlockEdits.Region.frontMatter, "properties"), (.codeBlock, "code block")] {
+            model.blockRegion = region
+            for kind in [InsertItem.Kind.note, .meeting, .dictation] {
+                #expect(!model.isEnabled(Self.item("x", kind)))
+            }
+            #expect(model.help(note) == "Move out of the \(place) to add this.")
+            #expect(!model.canChooseFile)
+        }
+        model.blockRegion = .body
+        model.blocksEnabled = false
+        #expect(!model.canChooseFile && model.isEnabled(note))
+    }
+
+    /// A library row off where the caret is inserts nothing on Return.
+    @Test func returnOnARowThatIsOff() async {
+        let model = Self.libraryModel { _, _ in [InsertSection(title: "Recent", items: [Self.item("Roadmap")])] }
+        model.blockRegion = .frontMatter
+        await model.reload()
+        var inserted: [InsertItem] = []
+        model.choose { inserted.append($0) }
+        #expect(inserted.isEmpty)
     }
 }

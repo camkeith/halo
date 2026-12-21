@@ -187,9 +187,23 @@ public enum InsertFilter: String, CaseIterable, Sendable {
         return InsertSection(title: Self.blocksTitle, items: components.map(InsertItem.block))
     }
 
-    /// Whether a row can be inserted now: a Blocks row only while blocks are enabled.
+    /// Whether a row can be inserted now: a Blocks row only while blocks are enabled; a library row writes a link
+    /// or words, which front matter and code cannot hold (design D2 "Where a block can go").
     public func isEnabled(_ item: InsertItem) -> Bool {
-        item.kind != .block || blocksEnabled
+        item.kind == .block ? blocksEnabled : blockRegion != .frontMatter && blockRegion != .codeBlock
+    }
+
+    /// Why a library row is off where the caret is, the first sentence alone, since the "+" does not list it.
+    func help(_ item: InsertItem) -> String? {
+        isEnabled(item) ? nil : NoteComponent.unavailableHelp(in: blockRegion, plusListsIt: false)?.accessibility
+    }
+
+    /// Choose Image or PDF…: a block, so only where Image or PDF… goes (design D2).
+    public var canChooseFile: Bool { blocksEnabled && NoteComponent.imageOrPDF.isAvailable(in: blockRegion) }
+
+    /// Why Choose Image or PDF… is off: both sentences in the tooltip, since the "+" lists Image or PDF….
+    var chooseFileHelp: (tooltip: String, accessibility: String)? {
+        NoteComponent.imageOrPDF.unavailableHelp(in: blockRegion, plusListsIt: true)
     }
 
     private func searchChanged() {
@@ -278,6 +292,9 @@ public struct InsertPicker: View {
             HaloTokens.Color.rule.color.frame(height: 1)
             Button(action: chooseFile) { Label(Self.chooseFile, systemImage: "paperclip") }
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .disabled(!model.canChooseFile)
+                .help(model.chooseFileHelp?.tooltip ?? "")
+                .accessibilityHint(model.chooseFileHelp?.accessibility ?? "")
                 .padding(HaloTokens.Spacing.md)
         }
         .frame(width: Self.width)
@@ -311,9 +328,11 @@ public struct InsertPicker: View {
                                 .padding(.bottom, HaloTokens.Spacing.xs)
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(section.items) { item in
-                                InsertRow(item: item, selected: item.id == model.selectedID) { insert(item) }
-                                    .disabled(!model.isEnabled(item))
-                                    .id(item.id)
+                                InsertRow(item: item, selected: item.id == model.selectedID, why: model.help(item)) {
+                                    insert(item)
+                                }
+                                .disabled(!model.isEnabled(item))
+                                .id(item.id)
                             }
                         }
                     }
@@ -337,6 +356,8 @@ public struct InsertPicker: View {
 private struct InsertRow: View {
     let item: InsertItem
     let selected: Bool
+    /// Why the row is off where the caret is (design D2), shown and read instead of its title and hint.
+    let why: String?
     let action: @MainActor () -> Void
     @State private var hovering = false
 
@@ -353,9 +374,11 @@ private struct InsertRow: View {
                         .foregroundStyle(HaloTokens.Color.ink.color)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Text(item.detail)
-                        .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                    if !item.detail.isEmpty {
+                        Text(item.detail)
+                            .haloTextStyle(HaloTokens.Typography.caption)
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -372,9 +395,9 @@ private struct InsertRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, HaloTokens.Spacing.xs)
         .onHover { hovering = $0 }
-        .help(item.title)
+        .help(why ?? item.title)
         .accessibilityLabel(item.spoken)
-        .accessibilityHint(item.kind.hint)
+        .accessibilityHint(why ?? item.kind.hint)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
