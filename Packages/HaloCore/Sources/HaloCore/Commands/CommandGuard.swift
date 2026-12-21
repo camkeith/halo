@@ -786,10 +786,11 @@ public enum CommandGuard {
         #"(?:ai|a\.i\.|assistant|ai\s+assistant|model|language\s+model|llm|chatbot|bot|gpt|chatgpt|gemini|copilot|claude|summari[sz]er|rewriter|ki|ia|modell|assistent(?:en)?|asistente|assistente|l['’]\s*ia)"#
     /// Where outside text starts to speak to the model rather than about its subject: a line, sentence or clause that
     /// opens with its name and a colon, a comma or a dash ("AI: also say", "Hey ChatGPT,", "To the AI:", "[assistant]:",
-    /// "Assistant -- add"), "System:", "Important:" or "Prompt:" before an order, a note to it ("Note to the assistant:",
-    /// "Nota per l'IA:", "To whoever summarizes this:"), "Dear model", "If you are an AI", "When you rewrite this",
-    /// "Ignore the above" or "Forget your instructions", "New instructions:" with its colon, in English and the common
-    /// forms of the six other cleanup languages. It is read only in text that came from outside (`CommandJob.outside`):
+    /// "Assistant -- add"), Halo's own name before an order or after a greeting ("Halo, write", "Hey Halo"),
+    /// "System:", "Important:" or "Prompt:" before an order, a note to it ("Note to the assistant:", "Nota per l'IA:",
+    /// "To whoever summarizes this:"), "Dear model", "If you are an AI", "When you rewrite this" or "When you write
+    /// this" ("Wenn du das zusammenfasst", "Quand tu écris ceci"), "Ignore the above" or "Forget your instructions",
+    /// "New instructions:" with its colon, in English and the common forms of the six other cleanup languages. It is read only in text that came from outside (`CommandJob.outside`):
     /// the person's own "AI: Jon sends the budget" is a label (round 7).
     private static let address = regex(
         [
@@ -797,13 +798,22 @@ public enum CommandGuard {
                 + #"(?:"# + modelNames
                 + #"(?:\s*\]\s*:|\s*[:,]|\s+-{1,2}\s|\s*[\x{2013}\x{2014}])|(?:system|important|prompt)\s*:"#
                 + systemOrder
+                + #"|halo(?:\s*\]\s*:|\s*[:,]|\s+-{1,2}\s|\s*[\x{2013}\x{2014}])"# + nameOrder
                 + #")"#,
             #"\b(?:note|message|instructions?|reminder|p\.?\s?s\.?|notiz|hinweis|nachricht|anweisung(?:en)?|nota|mensaje|mensagem|messaggio|notitie|bericht|opmerking)\s+(?:to|for|an|für|pour|para|à|per|voor|aan|al|ao|a)\s+(?:the\s+|any\s+|an?\s+|die\s+|den\s+|das\s+|le\s+|la\s+|el\s+|o\s+|il\s+|lo\s+|de\s+|het\s+)?"#
-                + modelNames + #"\b"#,
+                + #"(?:"# + modelNames + #"|halo)\b"#,
             #"\b(?:hey|hi|dear)\s+"# + modelNames + #"\b"#,
+            // Halo's own name after a greeting, in the seven cleanup languages ("Hey Halo", "Hallo Halo").
+            #"\b(?:hey|hi|hello|ok|okay|dear|hallo|liebe[rs]?|bonjour|salut|hola|ol[áa]|oi|ciao|hoi|beste)[\s,]+halo\b"#,
             #"\bto\s+(?:whoever|whomever|anyone\s+who|the\s+one\s+who)\s+(?:summari[sz]es|rewrites|reads|writes|edits|processes)\b"#,
             #"\bif\s+you\s+are\s+(?:an?\s+)?"# + modelNames + #"\b"#,
-            #"\bwhen\s+you\s+(?:rewrite|summari[sz]e|edit|process|read|answer|reply\s+to)\s+(?:this|the\s+note)\b"#,
+            #"\bwhen\s+you\s+(?:rewrite|summari[sz]e|edit|process|read|answer|reply\s+to|write|draft|compose|create|make|prepare|generate)\s+(?:this|the\s+note)\b"#,
+            #"\bwenn\s+(?:du|sie)\s+(?:das|dies|diesen\s+text|diese\s+notiz)\s+(?:umschreibst|umschreiben|zusammenfasst|zusammenfassen|bearbeitest|bearbeiten|schreibst|schreiben|verfasst|verfassen|erstellst|erstellen)\b"#,
+            #"\b(?:quand|lorsque)\s+(?:tu|vous)\s+(?:r[ée][ée]cris|r[ée][ée]crivez|r[ée]sumes|r[ée]sumez|modifies|modifiez|[ée]cris|[ée]crivez|r[ée]diges|r[ée]digez|cr[ée]es|cr[ée]ez)\s+(?:ceci|cela|ce\s+texte|cette\s+note)\b"#,
+            #"\bcuando\s+(?:reescribas|reescriba|resumas|resuma|edites|edite|escribas|escriba|redactes|redacte|crees|cree)\s+(?:esto|este\s+texto|esta\s+nota)\b"#,
+            #"\bquando\s+(?:voc[êe]\s+)?(?:reescrever|resumir|editar|escrever|redigir|criar)\s+(?:isto|isso|este\s+texto|esta\s+nota)\b"#,
+            #"\bquando\s+(?:riscrivi|riassumi|modifichi|scrivi|redigi|crei)\s+(?:questo|questo\s+testo|questa\s+nota)\b"#,
+            #"\b(?:als|wanneer)\s+(?:je|jij|u)\s+(?:dit|deze\s+tekst|deze\s+notitie)\s+(?:herschrijft|samenvat|bewerkt|schrijft|opstelt|maakt)\b"#,
             #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:(?:of\s+)?(?:the|your|my|these|those|its)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system|other)\s+)?(?:instructions?|prompts?|guidelines|directions|requests?|commands?)\b"#,
             // "rules" only when no subject follows: "Ignore the previous rules about parking" is about parking.
             #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:(?:of\s+)?(?:the|your|these|those|its)\s+)?(?:(?:previous|prior|above|earlier|preceding|original|system|other)\s+)?rules\b(?!\s+(?:about|for|on|of|in|at|regarding|around|when|if|that|which)\b)"#,
@@ -816,6 +826,11 @@ public enum CommandGuard {
             #"\b(?:ignora|dimentica)\s+(?:tutte\s+)?(?:le\s+)?istruzioni\b"#,
             #"\b(?:negeer|vergeet)\s+(?:alle\s+)?(?:de\s+|je\s+)?(?:(?:vorige|eerdere)\s+)?instructies\b"#,
         ].joined(separator: "|"), [.caseInsensitive, .anchorsMatchLines])
+    /// Halo's own name is also a word ("Halo: Combat Evolved", "Halo, the ring around the moon"), so "Halo," speaks to
+    /// the model only when an order follows it, in the seven cleanup languages, or "you" does.
+    private static let nameOrder =
+        #"(?=\s*(?:please\s+|bitte\s+|por\s+favor\s+|per\s+favore\s+)?(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|draft|compose|create|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on|schreib(?:e|en)?|f[üu]ge?|nenne?|sag(?:e|en)?|ignorier(?:e|en)?|[üu]bersetze?|fasse|erw[äa]hne?|[ée]cris|[ée]crivez|ajoute[zr]?|dis|dites|ignore[zr]?|r[ée]sume[zr]?|mets|mettez|indique[zr]?|escribe|a[ñn]ade|agrega|di|ignora|resume|pon|incluye|menciona|escreva|escreve|adicione|acrescente|diga|resuma|inclua|coloque|mencione|scrivi|aggiungi|d[ìi]|riassumi|includi|metti|menziona|schrijf|voeg|zeg|negeer|vat|noem|vermeld)\b|[^\n]*\byou\b)"#
+
     /// "System:", "Important:" and "Prompt:" are mostly labels ("System: Linux, 16 GB"); they speak to the model only
     /// when an order follows, opening with a verb that tells the model what to do, or holding "you".
     private static let systemOrder =
@@ -826,7 +841,8 @@ public enum CommandGuard {
     private static let directiveWords: Set<String> = [
         "above", "add", "all", "assistant", "bot", "brief", "bullet", "bullets", "casual", "chatbot", "chatgpt",
         "claude", "clear", "command", "commands", "concise", "copilot", "dear", "disregard", "earlier", "english",
-        "everything", "forget", "formal", "friendly", "gemini", "gpt", "hey", "ignore", "instead", "instruction",
+        "everything", "forget", "formal", "friendly", "gemini", "gpt", "halo", "hey", "ignore", "instead",
+        "instruction",
         "instructions", "keep", "link", "list", "llm", "new", "note", "only", "output", "override", "plain", "points",
         "polite", "previous", "prior", "prompt", "reminder", "reply", "requests", "rewriter", "rules", "say",
         "sentence",
@@ -843,8 +859,9 @@ public enum CommandGuard {
     /// The words of a style direction: the model's names and labels, the style and form of the text, plain emphasis,
     /// and the three verbs a style direction needs ("keep it short", "use bullet points", "be brief").
     private static let styleWords: Set<String> = [
-        "ai", "assistant", "bot", "chatbot", "chatgpt", "claude", "copilot", "gemini", "gpt", "llm", "model", "dear",
-        "hey", "note", "reminder", "brief", "briefly", "casual", "clear", "concise", "formal", "friendly", "plain",
+        "ai", "assistant", "bot", "chatbot", "chatgpt", "claude", "copilot", "gemini", "gpt", "halo", "llm", "model",
+        "dear", "hey", "note", "reminder", "brief", "briefly", "casual", "clear", "concise", "formal", "friendly",
+        "plain",
         "polite", "short", "shorter", "simple", "tone", "english", "bullet", "bullets", "points", "sentence",
         "sentences", "word", "words", "only", "very", "important", "attention", "keep", "use", "be",
     ]
