@@ -536,7 +536,6 @@ extension BlockEdits {
             // A blank line inside a block (a fence, the properties) belongs to it; any other blank line is its own row.
             guard let index = blockIndex(holding: start) else { return NSRange(current.start, current.end) }
             let block = blocks[index]
-            if isBlank(current), block.kind != .paragraph { return block.range }
             guard block.kind == .paragraph else { return block.range }
             let placement = placementRange(holding: start)
             let begin = max(placement.start, block.range.location)
@@ -565,17 +564,12 @@ extension BlockEdits {
                 case .tableRow: return .table
                 default: break
                 }
-                let state = blocks[index].entryState
-                if state.inFrontMatter { return .frontMatter }
-                if state.fence != nil { return .codeBlock }
+                // A fence's lines, blank ones included, are one block (`joiningFences`), as the properties are.
                 return .body
             }
-            // A blank line inside front matter or an open fence.
+            // A blank line inside front matter; one inside a fence belongs to the fence's block.
             if let next = blockIndex(after: line.start) {
-                let state = blocks[next].entryState
-                if state.inFrontMatter { return .frontMatter }
-                if state.fence != nil { return .codeBlock }
-                return .body
+                return blocks[next].entryState.inFrontMatter ? .frontMatter : .body
             }
             if let last = blocks.last, last.endState.fence != nil { return .codeBlock }
             return .body

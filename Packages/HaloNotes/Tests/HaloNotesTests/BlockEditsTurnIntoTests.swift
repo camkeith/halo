@@ -87,6 +87,24 @@ extension BlockEditsTests {
         #expect(BlockEdits.turnIntoRefusal(in: "Plans", selection: NSRange(location: 2, length: 0)) == nil)
     }
 
+    /// The rules the run audit's mutants T1 to T4 showed untested.
+    @Test func turnIntoEdgeRules() {
+        // T1: a quote with a lazy continuation line is already a quote, so Quote takes it off.
+        turn(.quote, "«> a\nb»", "a\nb")
+        // T2: a quote or callout right under a quote keeps a blank line, so it does not join that quote.
+        turn(.quote, "> a\n# b‸", "> a\n\n> b", blocks: ["quote", "quote"])
+        turn(.callout(type: "note"), "> a\n# b‸", "> a\n\n> [!note]\n> b")
+        // T3: an indented line under a new list item joins it; a line at column 0 gets a blank line.
+        turn(.bulletedList, "# Head‸\n  more", "- Head\n  more")
+        turn(.bulletedList, "# Head‸\nmore", "- Head\n\nmore")
+        // T4: a checklist item's nested lines move out by the item's content offset, not the task box: an indented
+        // code block in the item stays code.
+        turn(.bodyText(""), "- [ ] task‸\n      nested", "task\n    nested")
+        let (text, selection) = Marked.parse("- [ ] task‸\n\n      nested")
+        let edit = BlockEdits.turnInto(.bodyText(""), in: text, selection: selection)
+        #expect(edit.map { shape($0.change.text) } == ["p task", "indented code"])
+    }
+
     @Test func middleItemToBodyText() {
         turn(
             .bodyText(""), "- [ ] a\n- [ ] b‸\n- [ ] c", "- [ ] a\n\nb\n\n- [ ] c",

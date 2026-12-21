@@ -352,6 +352,25 @@ import Testing
         }
     }
 
+    /// Regions the run audit's mutants B12 and B13b showed untested: code wins over the properties for a selection
+    /// that touches both, and a blank line in a fence, closed or open, reads as code.
+    @Test func regionEdges() {
+        let properties = "---\ntitle: x\n---\n```\ncode\n```"
+        #expect(BlockEdits.region(in: properties, selection: NSRange(location: 5, length: 18)) == .codeBlock)
+        #expect(BlockEdits.region(in: properties, selection: NSRange(location: 5, length: 0)) == .frontMatter)
+        // A blank line inside the properties, and one in properties left open, are the properties.
+        let blank = "---\ntitle: x\n\ntags: a\n---\n\nPlans"
+        #expect(BlockEdits.region(in: blank, selection: NSRange(location: 13, length: 0)) == .frontMatter)
+        #expect(BlockEdits.region(in: "---\ntitle: x\n\ntags: a", selection: NSRange(location: 13, length: 0)) == .body)
+        for (text, at) in [
+            ("```\ncode\n\nmore\n```", 9), ("```\ncode\n\n", 9), ("```\ncode\n\n\nmore", 10),
+            ("Plans\n\n```\ncode\n\n\nmore\n```\n\nNext", 18),
+        ] {
+            #expect(BlockEdits.region(in: text, selection: NSRange(location: at, length: 0)) == .codeBlock, "\(text)")
+        }
+        #expect(BlockEdits.region(in: "```\ncode\n```\n\nNext", selection: NSRange(location: 13, length: 0)) == .body)
+    }
+
     @Test func pipesAreEscaped() {
         #expect(BlockEdits.escapingPipes("[[Roadmap|the plan]]") == "[[Roadmap\\|the plan]]")
         #expect(BlockEdits.escapingPipes("a\\|b") == "a\\|b")
