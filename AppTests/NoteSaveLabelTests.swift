@@ -66,8 +66,16 @@ import Testing
             at: rig.instant)
         let session = try await rig.open(id)
         let view = session.view
+        // One Undo step per typing: with no event between them, the test app would make them one.
+        rig.undo.groupsByEvent = false
+        func typeStep(_ text: String) {
+            rig.undo.beginUndoGrouping()
+            type(text, in: view)
+            view.breakUndoCoalescing()
+            rig.undo.endUndoGrouping()
+        }
         view.setSelectedRange(NSRange(location: 3, length: 0))
-        type("!", in: view)
+        typeStep("!")
         let storage = try #require(view.textStorage)
         storage.addAttribute(
             .haloTaint, value: EditorTaint.firstParty.rawValue, range: NSRange(location: 0, length: storage.length))
@@ -77,9 +85,11 @@ import Testing
         let first = Task { await session.flush() }
         try await waitUntil { indexer.waiting == 1 }
         view.setSelectedRange(NSRange(location: 5, length: 0))
-        type("Zq", in: view)
+        typeStep("Zq")
         indexer.unblock()
-        #expect(await first.value)
+        // The save succeeds; "Zq", typed while it ran, is still pending, so the flush reports work left.
+        #expect(await first.value == false)
+        #expect(try await rig.store.noteBody(id: id) == "Own!\nPasted")
 
         #expect(try await rig.store.noteTaintRuns(id: id) == [TaintRun(start: 5, end: 11, label: .thirdParty)])
         #expect(view.string == "Own!\nZqPasted")
@@ -97,7 +107,7 @@ import Testing
             id: id, title: "Renamed", body: "Own!\nPasted", author: .owner, at: rig.instant)
         rig.tick()
         view.setSelectedRange(NSRange(location: 11, length: 0))
-        type(".", in: view)
+        typeStep(".")
         #expect(await session.flush())
         #expect(try await rig.store.noteBody(id: id) == "Own!\nPasted.")
         #expect(try await rig.store.noteTaintRuns(id: id) == [TaintRun(start: 5, end: 11, label: .thirdParty)])
