@@ -341,9 +341,10 @@ import Testing
     /// While an input method composes, every Insert and Format item is off and says why (design D4, round 2 run
     /// audit B4); after the commit they act again and the reason is gone.
     @Test func formatItemsAreOffWhileComposing() {
-        let harness = EditorHarness(text: "Plans [a](https://example.com)")
+        // The caret is in a link, so Edit Link… would act but for the composition.
+        let harness = EditorHarness(text: "Plans [ab](https://example.com)")
         let view = harness.textView
-        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setSelectedRange(NSRange(location: 8, length: 0))
         view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
         var on: [String] = []
         for action in Self.everyFormatAction {

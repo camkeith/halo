@@ -145,9 +145,27 @@ extension BlockEditsTests {
                 #expect(BlockEdits.turnInto(.bodyText(""), in: note, selection: caret) == nil)
             }
         }
+        // Only a bare run of three or more of the opener's marks, at least as long, closes; quoted lines after the
+        // fence act again.
+        for (note, free, code) in [
+            ("> ```\n> x\n> ```\n> tail", "tail", "x"), ("> ````\n> ```\n> x\n> ````\n> tail", "tail", "x"),
+            ("> ```\n> ``` not\n> x\n> ```\n> tail", "tail", "x"), ("> ``inline``\n> tail", "tail", nil),
+            ("> ```\n> ~~~\n> x\n> ```\n> tail", "tail", "x"),
+        ] {
+            let string = note as NSString
+            let tail = NSRange(location: string.range(of: free).location, length: 0)
+            #expect(BlockEdits.turnIntoRefusal(in: note, selection: tail) == nil, "\(note)")
+            if let code {
+                let line = NSRange(location: string.range(of: "> \(code)\n").location + 2, length: 0)
+                #expect(BlockEdits.turnIntoRefusal(in: note, selection: line) == .quotedCode, "\(note)")
+            }
+        }
         let intro = "> Intro\n>\n> ```\n> x\n> ```\n\nAfter"
         #expect(BlockEdits.turnIntoRefusal(in: intro, selection: NSRange(location: 3, length: 0)) == nil)
         #expect(BlockEdits.turnIntoRefusal(in: intro, selection: NSRange(location: 3, length: 12)) == .quotedCode)
+        // A selection from a paragraph above into the quoted fence.
+        let above = "Plans\n\n> ```\n> x\n> ```"
+        #expect(BlockEdits.turnIntoRefusal(in: above, selection: NSRange(location: 0, length: 16)) == .quotedCode)
         // A block from a quoted fence goes after the whole quote, the fence unchanged.
         let edit = BlockEdits.insert(.divider, in: intro, selection: NSRange(location: 19, length: 0))
         #expect(
