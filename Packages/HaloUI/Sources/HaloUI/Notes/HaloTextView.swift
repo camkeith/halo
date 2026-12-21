@@ -110,6 +110,7 @@ public final class HaloTextView: NSTextView {
     private var pendingKeys: [NSEvent] = []
     private var busyWaiters: [CheckedContinuation<Void, Never>] = []
     private var composingWaiters: [CheckedContinuation<Void, Never>] = []
+    private var dictationFlushScheduled = false
     /// While `replace` applies several replacements as one storage edit: each one's range in the text at its turn and
     /// its change in length, in the order applied.
     var editSteps: [(range: NSRange, delta: Int)]?
@@ -249,19 +250,32 @@ public final class HaloTextView: NSTextView {
     /// Halo's own dictation, inserted in process as first-party text and one Undo (design D8).
     /// The App wraps the view in HaloPlatform's `OwnTextTarget` (`NoteDictationTarget`),
     /// because HaloUI does not depend on HaloPlatform.
-    /// While the view is read-only (a Halo write is in progress) the text waits and is
-    /// inserted at the caret once the view is editable again; it is never dropped.
-    public func insert(_ text: String) {
-        guard !text.isEmpty else { return }
-        guard isEditable else {
+    /// While the view is read-only (a Halo write is in progress) or an input method composes, the text waits and is
+    /// inserted at the caret once the view is editable and the composition is committed or cancelled; it is never
+    /// dropped (add-notes-live-editing D4). True when the words are in the note now, false while they wait.
+    @discardableResult
+    public func insert(_ text: String) -> Bool {
+        guard !text.isEmpty else { return true }
+        guard isEditable, !hasMarkedText() else {
             pendingDictation.append(text)
-            return
+            return false
         }
+        // Words that waited go first, in order.
+        flushPendingDictation()
         insertDictation(text)
+        return true
     }
 
-    /// Dictated text waiting for the view to be editable again.
+    /// Dictated text waiting for the view to be editable again or for a composition to end.
     public var pendingDictationCount: Int { pendingDictation.count }
+
+    /// Inserts the waiting dictations, in order, once the view takes text.
+    private func flushPendingDictation() {
+        guard isEditable, !hasMarkedText(), !pendingDictation.isEmpty else { return }
+        let waiting = pendingDictation
+        pendingDictation = []
+        for text in waiting { insertDictation(text) }
+    }
 
     // MARK: Busy and reload (design D15, K7)
 
@@ -304,9 +318,19 @@ public final class HaloTextView: NSTextView {
         }
     }
 
-    /// Resumes `waitUntilWritable` callers once the input method committed or cancelled its text.
+    /// Resumes `waitUntilWritable` callers once the input method committed or cancelled its text, and inserts the
+    /// dictations that waited for it after the input method's own call returns, so the commit and the words stay
+    /// two Undo steps.
     private func resumeComposingWaiters() {
-        guard !hasMarkedText(), !composingWaiters.isEmpty else { return }
+        guard !hasMarkedText() else { return }
+        if !pendingDictation.isEmpty, isEditable, !dictationFlushScheduled {
+            dictationFlushScheduled = true
+            Task { @MainActor [weak self] in
+                self?.dictationFlushScheduled = false
+                self?.flushPendingDictation()
+            }
+        }
+        guard !composingWaiters.isEmpty else { return }
         let resumes = composingWaiters
         composingWaiters.removeAll()
         for resume in resumes { resume.resume() }
@@ -371,6 +395,8 @@ public final class HaloTextView: NSTextView {
             clip.scroll(to: origin)
             enclosingScrollView?.reflectScrolledClipView(clip)
         }
+        // A Halo write can end a composition; what waited for its end goes on now.
+        resumeComposingWaiters()
     }
 
     /// `range` after `edited` (in the old text) was replaced by `delta` more units. A range
@@ -387,10 +413,8 @@ public final class HaloTextView: NSTextView {
     public override var isEditable: Bool {
         didSet {
             if isEditable != oldValue { placeBlockPlus(pointer: blockPlusPointer) }
-            guard isEditable, !oldValue, !pendingDictation.isEmpty else { return }
-            let waiting = pendingDictation
-            pendingDictation = []
-            for text in waiting { insertDictation(text) }
+            guard isEditable, !oldValue else { return }
+            flushPendingDictation()
         }
     }
 
@@ -438,6 +462,11 @@ public final class HaloTextView: NSTextView {
     @discardableResult
     public func readPaste(from pasteboard: any NotePasteboardReading, matchStyle: Bool) -> Bool {
         willInteract?()
+        guard !hasMarkedText() else {
+            // A paste never lands in the middle of a composition (add-notes-live-editing D4).
+            beep()
+            return false
+        }
         guard isEditable, let content = NotePaste.read(pasteboard, provider: pasteboardProvider, matchStyle: matchStyle)
         else { return false }
         switch content {

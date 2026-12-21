@@ -3,7 +3,8 @@ import HaloPlatform
 import HaloUI
 
 /// A note editor as Halo's in-process dictation target (add-notes-editor D8): `HaloTextView.insert(_:)` inserts the
-/// words as first-party text and one Undo, or queues them while a Halo write holds the note. HaloUI does not depend
+/// words as first-party text and one Undo, or queues them while a Halo write holds the note or an input method
+/// composes (then the dictation settles as inserted but unverified). HaloUI does not depend
 /// on HaloPlatform, so the App adapts the view here.
 final class NoteDictationTarget: OwnTextTarget {
     let view: HaloTextView
@@ -12,8 +13,8 @@ final class NoteDictationTarget: OwnTextTarget {
         self.view = view
     }
 
-    func insert(_ text: String) {
-        view.insert(text)
+    func insert(_ text: String) -> OwnTextLanding {
+        view.insert(text) ? .inserted : .pending
     }
 }
 

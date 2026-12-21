@@ -7,8 +7,12 @@ import Testing
 @MainActor
 final class FakeOwnTarget: OwnTextTarget {
     private(set) var inserted: [String] = []
+    var landing = OwnTextLanding.inserted
 
-    func insert(_ text: String) { inserted.append(text) }
+    func insert(_ text: String) -> OwnTextLanding {
+        inserted.append(text)
+        return landing
+    }
 }
 
 /// The in-process route into Halo's own text views (add-notes-editor design.md D8): consulted before the control
@@ -51,6 +55,22 @@ struct OwnTargetInsertionTests {
         #expect(world.snapshot.axWrites == 0)
         #expect(world.snapshot.events.isEmpty)
         #expect(world.snapshot.value.value == "Hi ")
+    }
+
+    /// Words the view queues (busy, or an input method composing) settle as inserted but unverified, never as
+    /// verified before they are in the note (add-notes-live-editing D4).
+    @Test func aQueuedInsertIsUnverified() async {
+        let own = FakeOwnTarget()
+        own.landing = .pending
+        var landed: [DictationOutcome] = []
+        let result = await inserter(own: own)
+            .insert("hello", into: fakeTarget(.native, pid: Self.haloPID), onLanded: { landed.append($0) })
+        #expect(own.inserted == ["hello"])
+        #expect(result.outcome == .inserted(.unverified))
+        #expect(result.verify == .unverified)
+        #expect(result.verifiedAt == nil)
+        #expect(landed == [.inserted(.unverified)])
+        #expect(world.snapshot.events.isEmpty)
     }
 
     @Test func aCancelledSessionNeverReachesTheOwnTarget() async {

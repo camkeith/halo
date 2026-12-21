@@ -218,11 +218,12 @@ public final class TextInserter {
     }
 
     private func insertInProcess(_ text: String, into target: any OwnTextTarget) -> InsertionResult {
-        target.insert(text)
-        var result = InsertionResult(route: .inProcess, appClass: .native, outcome: .inserted(.verified))
-        result.verify = .verified
+        let landed = target.insert(text) == .inserted
+        var result = InsertionResult(
+            route: .inProcess, appClass: .native, outcome: .inserted(landed ? .verified : .unverified))
+        result.verify = landed ? .verified : .unverified
         result.dispatchedAt = clock.now
-        result.verifiedAt = result.dispatchedAt
+        if landed { result.verifiedAt = result.dispatchedAt }
         return result
     }
 

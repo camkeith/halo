@@ -67,13 +67,37 @@ import Testing
         let inserter = inserter(rig)
 
         session.beginBusy()
-        #expect(inserter.insertInProcess(" later") != nil)
+        // Queued words settle as inserted but unverified (add-notes-live-editing D4).
+        #expect(inserter.insertInProcess(" later")?.outcome == .inserted(.unverified))
         #expect(session.view.string == "Body")
         await session.endBusy()
 
         #expect(session.view.string == "Body later")
         await session.flush()
         #expect(try await rig.body(id) == "Body later")
+    }
+
+    /// Dictation while an input method composes waits for the commit and lands after it (round 2 product B1).
+    @Test func aComposingNoteGetsTheWordsAfterTheCommit() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Draft", body: "Plans", at: rig.instant)
+        let session = try await rig.open(id)
+        session.view.setSelectedRange(NSRange(location: 5, length: 0))
+        session.view.setMarkedText(
+            "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: session.view.selectedRange())
+        let inserter = inserter(rig)
+
+        #expect(inserter.insertInProcess(" hello world")?.outcome == .inserted(.unverified))
+        #expect(session.view.string == "Plansか")
+        session.view.insertText("仮", replacementRange: NSRange(location: NSNotFound, length: 0))
+        for _ in 0..<50 where session.view.pendingDictationCount > 0 { await Task.yield() }
+
+        #expect(session.view.string == "Plans仮 hello world")
+        await session.flush()
+        #expect(try await rig.body(id) == "Plans仮 hello world")
+        // Typed afterwards, the words go straight in and are verified.
+        #expect(inserter.insertInProcess("!")?.outcome == .inserted(.verified))
     }
 
     @Test func noFocusedNoteKeepsTheNoFieldPath() async throws {

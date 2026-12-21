@@ -378,7 +378,8 @@ import Testing
         view.insertComponent(.divider)
         view.formatQuote(nil)
         #expect(!view.writeComponent(.divider, choice: nil, placement: .atCaret))
-        // The picker's and dictation's write path refuses too, rather than replace text under the marked range.
+        // The picker's write path refuses too, rather than replace text under the marked range; dictation waits
+        // (`dictationWhileComposingLandsAfterTheCommit`).
         #expect(!view.insert("Jon", runs: [], actionName: "Insert"))
         #expect(beeps == 2)
         #expect(view.string == "Plansか")
@@ -386,6 +387,128 @@ import Testing
         #expect(view.string == "Plans仮")
         view.insertComponent(.divider)
         #expect(view.string.hasPrefix("Plans仮\n\n---"), "\(view.string.debugDescription)")
+    }
+
+    /// Dictation while an input method composes waits and lands after the commit (round 2 product B1).
+    @Test func dictationWhileComposingLandsAfterTheCommit() async {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(!view.insert(" hello world"))
+        #expect(view.pendingDictationCount == 1)
+        #expect(view.string == "Plansか")
+        view.insertText("仮", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(view)
+        #expect(view.string == "Plans仮 hello world")
+        #expect(view.pendingDictationCount == 0)
+        // The commit and the words are two Undo steps: Undo takes back only the words.
+        view.undoManager?.undo()
+        #expect(view.string == "Plans仮")
+    }
+
+    /// The same when the composition is cancelled: the words land where the marked text was.
+    @Test func dictationWhileComposingLandsAfterACancel() async {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(!view.insert(" hello"))
+        #expect(!view.insert(" world"))
+        view.setMarkedText(
+            "", selectedRange: NSRange(location: 0, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        view.unmarkText()
+        await settle(view)
+        #expect(view.string == "Plans hello world")
+        // A later dictation goes straight in.
+        #expect(view.insert("!"))
+        #expect(view.string == "Plans hello world!")
+    }
+
+    /// A Halo write that clears the marked text lets the waiting words and writes go on.
+    @Test func reloadThatEndsACompositionFlushesDictation() async {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(!view.insert(" hello"))
+        view.unmarkText()
+        view.isBusy = true
+        view.reload("Plans", runs: [])
+        #expect(view.pendingDictationCount == 1)
+        view.isBusy = false
+        await settle(view)
+        #expect(view.string.hasSuffix(" hello"), "\(view.string.debugDescription)")
+        #expect(view.pendingDictationCount == 0)
+    }
+
+    /// A text paste during a composition beeps and changes nothing.
+    @Test func pasteWhileComposingBeeps() {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        var beeps = 0
+        view.beepHook = { beeps += 1 }
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(!view.readPaste(from: FakePasteboard(strings: [.string: " Jon"]), matchStyle: false))
+        #expect(beeps == 1)
+        #expect(view.string == "Plansか")
+        view.unmarkText()
+        #expect(view.readPaste(from: FakePasteboard(strings: [.string: " Jon"]), matchStyle: false))
+        #expect(view.string == "Plansか Jon")
+    }
+
+    /// `waitUntilWritable` resumes when the composition commits (run audit round 2).
+    @Test func waitUntilWritableResumesOnCommit() async {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        var done = false
+        let task = Task { @MainActor in
+            await view.waitUntilWritable()
+            done = true
+        }
+        for _ in 0..<5 { await Task.yield() }
+        #expect(!done)
+        view.unmarkText()
+        await task.value
+        #expect(done)
+        #expect(view.string == "Plansか")
+    }
+
+    /// The same when the composition is cancelled (setMarkedText with an empty string).
+    @Test func waitUntilWritableResumesOnCancel() async {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        var done = false
+        let task = Task { @MainActor in
+            await view.waitUntilWritable()
+            done = true
+        }
+        for _ in 0..<5 { await Task.yield() }
+        #expect(!done)
+        view.setMarkedText(
+            "", selectedRange: NSRange(location: 0, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(!view.hasMarkedText())
+        await task.value
+        #expect(done)
+        #expect(view.string == "Plans")
+    }
+
+    /// Lets the dictation flush that a composition's end schedules run.
+    private func settle(_ view: HaloTextView) async {
+        for _ in 0..<50 where view.pendingDictationCount > 0 { await Task.yield() }
     }
 
     /// Why the place follows `willProcessEditing`: for one typed character it reports only that character, while
