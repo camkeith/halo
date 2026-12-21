@@ -13,7 +13,7 @@ import Testing
         "Your clipboard couldn't be put back.",
         "Press \u{2318}Z there, or copy your original text. Your clipboard couldn't be put back.",
         "Halo checked the words, not where they were. Press \u{2318}Z there to undo. Your clipboard couldn't be put back.",
-        "macOS blocked Halo from your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original.",
+        "macOS blocked Halo from reading your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original.",
         cut,
     ]
 
@@ -36,6 +36,9 @@ import Testing
         }
         #expect(NotificationToast.Layout.lines(Self.cut, style: HaloTokens.Typography.body) == 4)
         #expect(!NotificationToast.Layout.fits(message: "Couldn't undo in Mail", detail: Self.cut))
+        // The Undo policy toast's detail (`CommandController.undoPolicyDetail`) fits whole (round 7).
+        let policy = Self.samples[3]
+        #expect(NotificationToast.Layout.fits(message: "Couldn't undo in Microsoft PowerPoint", detail: policy))
     }
 
     @Test func theTextColumnIsTheCardLessItsPaddingGapAndDismissButton() {
@@ -43,7 +46,9 @@ import Testing
         #expect(NotificationToast.Layout.lineLimit == 3)
     }
 
-    /// VoiceOver hears the whole detail, even past the line limit.
+    /// VoiceOver hears the whole detail, even past the line limit. The test sets AppKit's process-wide
+    /// `accessibilityEnabled` and enhanced user interface flags and puts them back before it returns, with no await
+    /// between, so no other main-actor test runs while they are on (as `PlateAccessibilityTests` does).
     @Test func voiceOverReadsTheWholeDetail() throws {
         let toast = NotificationToast(message: "Couldn't undo in Mail", detail: Self.cut, onDismiss: {})
             .frame(width: NotificationToast.Layout.width)

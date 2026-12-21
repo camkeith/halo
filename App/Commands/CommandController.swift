@@ -54,7 +54,7 @@ import SwiftUI
     /// Undo pastes only when it can put the clipboard back, and the macOS setting does not let Halo read it (round 2,
     /// note 6). Diagnostics names the same setting. Short enough to show in full in the toast (round 3).
     static let undoPolicyDetail =
-        "macOS blocked Halo from your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original."
+        "macOS blocked Halo from reading your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original."
     static let undoFailedDetail = "Press \u{2318}Z there, or copy your original text."
     static let unverifiedDetail = "Halo couldn't check it. Press \u{2318}Z there to undo."
     /// The field took the result, but it gives no position: Halo matched the words it read, not where they were.
