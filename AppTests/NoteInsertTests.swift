@@ -378,6 +378,33 @@ import Testing
         #expect(view.string == "Cameron\n\nPlans for Q3\n\nNext")
     }
 
+    /// A template whose place an edit removed, or that was deleted while the sheet was open, adds nothing and says
+    /// so under the editor, as a chosen file does (round 2 run audit B5).
+    @Test func aRefusedTemplateSaysSo() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        let template = try await rig.store.createNote(
+            title: "Agenda", body: "## {{title}}\n", isTemplate: true, at: at)
+        let host = try await rig.open(
+            try await rig.store.createNote(title: "Q3", body: "Intro\n\nPlans\n\nNext", at: at))
+        let view = host.editor.sourceView
+        let attachments = rig.context.paste.attachments
+        let placement = view.embedPlacement(for: .after(block: BlockEdits.plusBlock(in: view.string, at: 7)))
+        view.reload("Intro\n\nNext", runs: [])
+        await host.insertTemplate(template, at: placement)
+        #expect(view.string == "Intro\n\nNext")
+        #expect(rig.undo.undoActionName != NoteInspectorCopy.insertTemplate)
+        #expect(attachments.caption == NoteAttachments.templatePlacementRefusal)
+        attachments.dismissCaption()
+
+        view.setSelectedRange(NSRange(location: 2, length: 0))
+        let missing = view.embedPlacement(for: .atCaret)
+        await host.insertTemplate("no-such-template", at: missing)
+        #expect(view.string == "Intro\n\nNext")
+        #expect(attachments.caption == NoteAttachments.templateMissingRefusal)
+    }
+
     /// A dictation inserted into a table row stays in that row: its line break becomes a space and its `|` is stored
     /// as `\|`, so the rows below stay a table (slice 1 audits).
     @Test func dictationInATableRowStaysInTheRow() async throws {

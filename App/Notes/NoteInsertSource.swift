@@ -117,11 +117,16 @@ extension NoteEditorHost {
     /// Insert › Template… and "/"'s Insert Template… (add-notes-live-editing D2): the template's expansion goes where
     /// any block from the caret goes, with blank lines around it, at the place followed since the sheet opened, as
     /// one Undo "Insert Template" in the editor, saved with the note's other edits. It waits while an input method
-    /// composes.
+    /// composes. A template refused there, or deleted meanwhile, says so in the caption under the editor, as a file
+    /// chosen from a menu does.
     func insertTemplate(_ templateID: String, at placement: EmbedPlacement) async {
         let view = editor.sourceView
         do {
-            guard let template = try await store.noteRecord(id: templateID) else { return placement.stop() }
+            guard let template = try await store.noteRecord(id: templateID) else {
+                placement.stop()
+                context.paste.attachments.show(.templateMissing, in: view)
+                return HaloLog.notes.notice("notes template refused reason=missing")
+            }
             let templateRuns = try await store.noteTaintRuns(id: templateID)
             let days = coordinator.days
             let expansion = TemplateExpander.expand(
@@ -138,6 +143,7 @@ extension NoteEditorHost {
                     expansion.text, runs: runs, at: placement, actionName: NoteInspectorCopy.insertTemplate,
                     announcement: Self.templateInserted)
             else {
+                context.paste.attachments.show(.templatePlacement, in: view)
                 return HaloLog.notes.notice("notes template refused reason=notWritten")
             }
         } catch {

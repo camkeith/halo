@@ -50,6 +50,11 @@ import UniformTypeIdentifiers
     static let insertRefusal = "Halo couldn't add the attachment to the note. Paste it again."
     /// An edit removed the place a file chosen from a menu was going (add-notes-live-editing D2).
     static let placementRefusal = "The note changed where the file was going, so Halo didn't add it. Choose it again."
+    /// An edit removed the place a chosen template was going (add-notes-live-editing D2); the same caption shows it.
+    static let templatePlacementRefusal =
+        "The note changed where the template was going, so Halo didn't add it. Choose it again."
+    /// The chosen template was deleted before it could be added.
+    static let templateMissingRefusal = "That template is no longer in your library, so Halo didn't add it."
 
     /// The refusal caption showing, if any.
     var caption: String?
@@ -262,6 +267,8 @@ import UniformTypeIdentifiers
         case unreadable
         case insertion
         case placement
+        case templatePlacement
+        case templateMissing
     }
 
     /// Capture the file URL or image data while the pasteboard still represents this paste.
@@ -319,13 +326,16 @@ import UniformTypeIdentifiers
         return view.insert(embed, runs: [EditorTaintRun(start: 0, end: embed.utf16.count, label: .thirdParty)])
     }
 
-    private func show(_ refusal: Refusal, in view: HaloTextView) {
+    /// Shows `refusal`'s caption under the editor until the next edit or its close button.
+    func show(_ refusal: Refusal, in view: HaloTextView) {
         switch refusal {
         case .size: caption = Self.sizeRefusal
         case .type: caption = Self.typeRefusal
         case .unreadable: caption = Self.readRefusal
         case .insertion: caption = Self.insertRefusal
         case .placement: caption = Self.placementRefusal
+        case .templatePlacement: caption = Self.templatePlacementRefusal
+        case .templateMissing: caption = Self.templateMissingRefusal
         }
         if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }
         captionObserver = NotificationCenter.default.addObserver(
