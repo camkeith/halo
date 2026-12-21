@@ -356,6 +356,89 @@ struct DictationInsertionQueueTests {
         #expect(rig.world.snapshot.value.value == "Hi hello there")
     }
 
+    /// A second quit drains while a dictation that went through a cancelled first one is kept out of Halo: its
+    /// notice waits for the second quit's answer, so a quit that goes on shows nothing (notes audit 3).
+    @Test func aKeptOutDictationWaitsForASecondQuitsAnswer() async {
+        let view = NSTextView()
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.clock.sleepers == 3 })
+        rig.advance(.milliseconds(300))
+        queue.quitCancelled()
+        rig.frontmost = DictationRig.halo
+        rig.ownTextView = view
+        holdTheQueue()
+        queue.refusesInsertions = true
+        rig.fnUp()
+        #expect(await eventually { queue.waitingForQuit == 1 })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(controller.lastOutcome == nil, "said so while the second quit drains")
+        queue.refusesInsertions = false
+        queue.leave()
+        queue.quitCancelled()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
+        #expect(view.string.isEmpty)
+        #expect(rig.world.snapshot.events.isEmpty)
+    }
+
+    /// The same for Paste Last: kept out of Halo while a second quit drains, it says so only once that quit is
+    /// cancelled (notes audit 3).
+    @Test func aKeptOutPasteLastWaitsForASecondQuitsAnswer() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { !queue.isBusy })
+        let rejection = controller.pasteboardRejectionID
+        let outcome = controller.lastOutcome
+        let view = NSTextView()
+        holdTheQueue()
+        controller.pasteLast()
+        #expect(await eventually { queue.queued == 1 })
+        queue.quitCancelled()
+        rig.frontmost = DictationRig.halo
+        rig.ownTextView = view
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { queue.waitingForQuit == 1 && !queue.isBusy })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(controller.lastOutcome == outcome, "said so while the second quit drains")
+        #expect(controller.pasteboardRejectionID == rejection)
+        queue.refusesInsertions = false
+        queue.quitCancelled()
+        #expect(await eventually { controller.pendingPasteCount == 0 })
+        #expect(controller.lastOutcome == .failed(.notInserted(.quitting, appName: "Notes")))
+        #expect(controller.pasteboardRejectionID != rejection)
+        #expect(view.string.isEmpty)
+    }
+
+    /// The words are deleted during Paste Last's target read: nothing is written and no notice shows, even when a
+    /// cancelled quit would keep it out of Halo (notes audit 3, N4).
+    @Test func wordsDeletedDuringPasteLastsReadShowNothing() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { !queue.isBusy })
+        let rejection = controller.pasteboardRejectionID
+        let events = rig.world.snapshot.events.count
+        let reads = rig.ax.targetReads
+        let session = controller.lastTranscript?.sessionID
+        #expect(session != nil)
+        rig.ax.hold()
+        controller.pasteLast()
+        #expect(await eventually { rig.ax.targetReads > reads })
+        controller.forgetDictations(Set([session].compactMap(\.self)))
+        queue.quitCancelled()
+        rig.frontmost = DictationRig.halo
+        rig.ownTextView = NSTextView()
+        rig.ax.release()
+        #expect(await eventually { controller.pendingPasteCount == 0 })
+        #expect(controller.lastOutcome != .failed(.notInserted(.quitting, appName: "Notes")))
+        #expect(controller.pasteboardRejectionID == rejection)
+        #expect(rig.world.snapshot.events.count == events)
+        #expect(await eventually { !queue.isBusy })
+    }
+
     /// A refused dictation keeps the dictations and Paste Last behind it waiting until the quit is cancelled; then
     /// they run, Paste Last writing the kept words (notes audit 1).
     @Test func aRefusedDictationHoldsLaterInsertionsUntilTheQuitIsCancelled() async {

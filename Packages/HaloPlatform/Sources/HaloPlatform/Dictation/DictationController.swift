@@ -765,7 +765,7 @@ public struct InputEnvironment: Sendable, Equatable {
             // A quit cancelled since the press leaves Halo in front (a cancel is a click in its alert): words for
             // another app never go into Halo's field or get its paste chord, and say so instead (notes audit 2).
             let quitting = DictationFailure.notInserted(.quitting, appName: app.name)
-            if keptOutOfHalo(app, since: quits) { return showRejection(quitting) }
+            if keptOutOfHalo(app, since: quits) { return await rejectKeptOut(quitting, permit: permit) }
             if inserter.insertInProcess(text) != nil { return }
             // One job on the insertion queue: after a voice command's write and its restore, never during them
             // (add-voice-commands round 2). The target is read once its turn comes.
@@ -776,14 +776,14 @@ public struct InputEnvironment: Sendable, Equatable {
             }
             if keptOutOfHalo(app, since: quits) {
                 inserter.queue.leave()
-                return showRejection(quitting)
+                return await rejectKeptOut(quitting, permit: permit)
             }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility,
                 ownWindow: inserter.ownWindow)
             if keptOutOfHalo(app, since: quits) {
                 inserter.queue.leave()
-                return showRejection(quitting)
+                return await rejectKeptOut(quitting, permit: permit)
             }
             let result = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
             inserter.queue.leave()
@@ -807,6 +807,15 @@ public struct InputEnvironment: Sendable, Equatable {
         let own = inserter.ownWindow.pid
         return inserter.queue.quitsCancelled != quits && app.pid != own
             && (inserter.ownTarget() != nil || frontmost()?.pid == own)
+    }
+
+    /// Says that a Paste Last was kept out of Halo, called once out of the queue. While another quit drains, it waits
+    /// for that quit's answer first, as a refused job does, so a quit that goes on shows nothing; words deleted
+    /// meanwhile, or during the target read, show nothing either (notes audit 3, N4).
+    private func rejectKeptOut(_ failure: DictationFailure, permit: PastePermit) async {
+        if inserter.queue.refusesInsertions { await inserter.queue.waitForQuitCancel() }
+        guard permit.open.withLock({ $0 }) else { return }
+        showRejection(failure)
     }
 
     /// Revoke in-memory words and pending explicit pastes only for rows the user actually deleted.
@@ -1365,6 +1374,8 @@ public struct InputEnvironment: Sendable, Equatable {
         var outcome: DictationOutcome
         // Whether this dictation holds the insertion queue; it lets go after its insertion, restore included.
         var queued = false
+        // Kept out of Halo after a cancelled quit (notes audit 2).
+        var keptOut = false
         switch result {
         case .failure(let failure):
             // A password field at either read keeps no audio to transcribe later (fix-secure-field-history D1).
@@ -1536,6 +1547,7 @@ public struct InputEnvironment: Sendable, Equatable {
                                 outcome = .failed(.notInserted(holding, appName: startApp?.name))
                             } else if intoHalo {
                                 outcome = .failed(.notInserted(.quitting, appName: startApp?.name))
+                                keptOut = true
                             } else if inProcess, session.mode != .pushToTalk, start?.hasTextField == true,
                                 start?.app.pid != inserter.ownWindow.pid
                             {
@@ -1599,8 +1611,14 @@ public struct InputEnvironment: Sendable, Equatable {
         if queued { inserter.queue.leave() }
         // Refused by the inserter during Halo's quit: the words wait for Paste Last, and the dictation settles only if
         // the quit is cancelled. A quit that goes on ends Halo with it still waiting, so its notice never shows (notes
-        // audit 1). One kept out of Halo after a cancelled quit settles at once.
-        if case .failed(.notInserted(.quitting, _))? = insertion?.outcome { await inserter.queue.waitForQuitCancel() }
+        // audit 1). One kept out of Halo after a cancelled quit settles at once, unless another quit is draining now:
+        // then it waits for that quit's answer the same way. It is never let through while refusing, since the composer
+        // and in-process routes would write into Halo (notes audit 3).
+        if case .failed(.notInserted(.quitting, _))? = insertion?.outcome {
+            await inserter.queue.waitForQuitCancel()
+        } else if keptOut, inserter.queue.refusesInsertions {
+            await inserter.queue.waitForQuitCancel()
+        }
         if insertion == nil { session.snapshot?.cancel() }
         // A late Esc must not relabel an insertion that already landed. A cancel that never wrote,
         // including one that arrived inside the AX or paste call, still flags the kept transcript.
