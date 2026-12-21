@@ -73,18 +73,16 @@ public struct CommandJob: Sendable, Equatable {
         }
     }
 
-    /// Whether write commands wait for Qwen3.5-9B or a larger model. On since the rerun at 6b0652500 (D16), which
+    /// Whether write commands wait for a model that passed D16 and its held-out set. On since the rerun at 6b0652500 (D16), which
     /// measured the models: Qwen3.5-4B passed the suite but wrote the held-out texts poorly (wrong sums, the note as its
     /// summary, placeholders); Qwen3.5-9B and Qwen4 wrote them well enough for the panel's review. Change commands run
     /// on every model.
     public static let writesNeedLargeModel = true
 
-    /// The models that write new text: Qwen3.5-9B and the larger ones Halo offers. A model not listed (a smaller one,
-    /// or one added later) does not, until a D16 run says it does.
-    public static let writingModels: Set<ModelSpec.ID> = [
-        ModelRegistry.qwen35_9B.id, ModelRegistry.qwen36_35BA3B.id, ModelRegistry.qwen4_35BA3B3bit.id,
-        ModelRegistry.qwen4_35BA3B.id,
-    ]
+    /// The models that write new text: those that passed D16 and its held-out set at this prompt, Qwen3.5-9B and
+    /// Qwen4 (4-bit). Any other model (Qwen3.5-4B, Qwen4 with 3-bit experts, Qwen3.6-35B-A3B, one added later) joins
+    /// only after such a run.
+    public static let writingModels: Set<ModelSpec.ID> = [ModelRegistry.qwen35_9B.id, ModelRegistry.qwen4_35BA3B.id]
 
     /// Whether write commands run on the main model `modelID` (the one ready, or the one on its way): always while
     /// `modelCheck` is off, else only on one of `writingModels`.

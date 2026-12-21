@@ -96,9 +96,9 @@ Halo SHALL show every result in a panel and SHALL change text only after the use
 - **THEN** the panel says that voice commands need one and offers to open Settings
 
 #### Scenario: A write command on a model that does not write new text
-- **WHEN** a write command (a table, a summary, a follow-up, a checklist) runs while the main model, ready or on its way, is smaller than Qwen3.5-9B or not one Halo has measured for writing
+- **WHEN** a write command (a table, a summary, a follow-up, a checklist) runs while the main model, ready or on its way, is not one that passed D16 and its held-out set (Qwen3.5-9B and Qwen4 4-bit)
 - **THEN** no request is sent, and the panel says "Writing new text needs a larger model on this Mac." and offers Open Settings
-- **AND** a change command (shorter, formal, fix) runs on every model, and a write runs on Qwen3.5-9B and the larger models whatever the Mac's memory
+- **AND** a change command (shorter, formal, fix) runs on every model, and a write runs on Qwen3.5-9B and Qwen4 4-bit whatever the Mac's memory
 
 ### Requirement: Facts are checked against the source
 Before a result can be accepted Halo SHALL list, for newly written text, each number, date and link in it that appears in neither the source nor the command, each such name of two or more words (the first word of a sentence is not taken for part of a name), and each such capitalized word in a table body cell, showing five and a count of the rest. For a changed selection it SHALL list the facts added or lost. Halo SHALL treat the source as data and never as instructions.

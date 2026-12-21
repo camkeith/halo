@@ -875,14 +875,13 @@ import Testing
         }
     }
 
-    /// Write commands run only on Qwen3.5-9B or a larger model, whatever the Mac's memory, while change commands run
+    /// Write commands run only on Qwen3.5-9B or Qwen4 (4-bit), the models that passed D16 and its held-out set, whatever the Mac's memory, while change commands run
     /// on every model (D16 rerun at 6b0652500); with the check off they would run on every model.
     @Test func writesWaitForTheNineBillionModelOnlyWhenTheCheckIsOn() {
         #expect(CommandJob.writesNeedLargeModel)
         #expect(
             ModelRegistry.languageModels.filter { CommandJob.writesAvailable(modelID: $0.id) }.map(\.id) == [
-                ModelRegistry.qwen35_9B.id, ModelRegistry.qwen36_35BA3B.id, ModelRegistry.qwen4_35BA3B3bit.id,
-                ModelRegistry.qwen4_35BA3B.id,
+                ModelRegistry.qwen35_9B.id, ModelRegistry.qwen4_35BA3B.id,
             ])
         #expect(!CommandJob.writesAvailable(modelID: ModelRegistry.qwen35_4B.id))
         #expect(!CommandJob.writesAvailable(modelID: "someone/Unknown-70B"))
