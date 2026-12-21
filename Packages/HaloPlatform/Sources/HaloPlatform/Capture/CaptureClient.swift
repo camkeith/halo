@@ -46,7 +46,8 @@ public struct CaptureInputSample: Equatable, Sendable {
 
     public var firstBufferHostTime: UInt64? { hub.firstBufferHostTime(for: id) }
 
-    /// `.dictation` sets the hub's device; `.standard` does only while no `.dictation` client exists (D8).
+    /// `.dictation` sets the hub's device; `.standard` does only while no `.dictation` client exists (D8);
+    /// `.standing` never does (add-always-on D6).
     public func select(deviceUID: String?) {
         hub.select(id, deviceUID: deviceUID)
     }
