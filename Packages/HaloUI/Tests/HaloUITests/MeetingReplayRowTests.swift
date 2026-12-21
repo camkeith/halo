@@ -275,8 +275,7 @@ extension MeetingReplayReaderTests {
         #expect(misses == MeetingReplayReader.targetTries)
         clock.now += 1
         // The grace after the last walk ends on a still layout pass after 100 ms.
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(try await Self.settle(column.scroll) { true })
+        #expect(try await Self.settle(column.scroll) { !reader.isHoldingForLayout })
         let y = column.scroll.contentView.bounds.minY
         column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 100))
         #expect(reader.isFollowing, "the last try can still arrive")
@@ -314,12 +313,10 @@ extension MeetingReplayReaderTests {
             guard target.serial != serial else { break }
             serial = target.serial
             let before = column.scroll.contentView.bounds.minY
-            if reader.scroll(to: target) {
-                if !reduceMotion { try await Task.sleep(for: .milliseconds(400)) }
-                walked.append(column.scroll.contentView.bounds.minY - before)
-            }
+            if reader.scroll(to: target) { walked.append(column.scroll.contentView.bounds.minY - before) }
         }
-        // The first try is SwiftUI's jump; every other one walks up by 0.8 of the 200 point page.
+        // The first try is SwiftUI's jump; every other one walks up by 0.8 of the 200 point page at once, also with
+        // motion, as SwiftUI's jump goes.
         #expect(walked == Array(repeating: -160, count: MeetingReplayReader.targetTries + 1))
         #expect(reader.isFollowing)
         // One more step: SwiftUI builds the line where the page is while it moves, the line is in view, which ends the
@@ -333,6 +330,83 @@ extension MeetingReplayReaderTests {
         clock.now += 0.1
         reader.advance(to: 1)
         column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y + 30))
+        #expect(reader.isFollowing)
+    }
+
+    /// A page of rows "r1" to "r5" at 9,000 points, in view, with lines "t" and "u" before them that SwiftUI never
+    /// builds; then a seek back to "t".
+    private static func walkingPage(_ clock: Clock) async -> (MeetingReplayReader, Column) {
+        let lines =
+            [Self.line("t", 0, 10_000), Self.line("u", 10_000, 600_000)]
+            + (1...5).map { Self.line("r\($0)", 700_000 + $0, 800_000) }
+        let (reader, _) = Self.playing(lines, clock: clock)
+        let column = Column(height: 10_000)
+        for index in 1...5 {
+            reader.register(column.add("Row \(index)", 9_000 + CGFloat(index) * 30), lineID: "r\(index)")
+        }
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 9_000))
+        reader.advance(to: 700.5)
+        await Self.nextTurn()
+        reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 1)
+        return (reader, column)
+    }
+
+    /// One step of following at `seconds`: whether the page walked, missed, or asked for nothing new.
+    private static func step(
+        _ reader: MeetingReplayReader, _ clock: Clock, at seconds: Double, serial: inout Int
+    ) async -> Bool? {
+        clock.now += 1
+        reader.advance(to: seconds)
+        await Self.nextTurn()
+        guard let target = reader.target, target.serial != serial else { return nil }
+        serial = target.serial
+        return reader.scroll(to: target)
+    }
+
+    /// The person moved the page away from where a step went once its grace is over (VoiceOver, a dragged selection):
+    /// following stops and the walk takes no further step. A move within the step's own range is still the walk's.
+    @Test func aMoveAwayFromAWalkIsThePersons() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock)
+        var serial = 0
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == false)
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == true)
+        let y = column.scroll.contentView.bounds.minY
+        #expect(y == 8_840)
+        // In the grace, SwiftUI places the rows it built.
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 300))
+        #expect(reader.isFollowing)
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        #expect(try await Self.settle(column.scroll) { !reader.isHoldingForLayout })
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y + 100))
+        #expect(reader.isFollowing)
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: y - 400))
+        #expect(!reader.isFollowing)
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == nil)
+        #expect(column.scroll.contentView.bounds.minY == y - 400)
+    }
+
+    /// A line has its own walk: after one line used up all 40 steps, the next line, and Jump to Playing for the same
+    /// line, walk again.
+    @Test(arguments: [false, true]) func everyLineWalksAgain(_ jumps: Bool) async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock)
+        var serial = 0
+        var steps: [Bool] = []
+        while let walked = await Self.step(reader, clock, at: 1, serial: &serial) { steps.append(walked) }
+        #expect(steps.count { $0 } == MeetingReplayReader.walkLimit)
+        #expect(steps.count { !$0 } == MeetingReplayReader.targetTries)
+        let y = column.scroll.contentView.bounds.minY
+        #expect(y == 9_000 - 160 * CGFloat(MeetingReplayReader.walkLimit))
+        if jumps { reader.jumpToPlaying() }
+        let seconds = jumps ? 1.0 : 11
+        #expect(await Self.step(reader, clock, at: seconds, serial: &serial) == false)
+        #expect(await Self.step(reader, clock, at: seconds, serial: &serial) == true)
+        #expect(column.scroll.contentView.bounds.minY == y - 160)
         #expect(reader.isFollowing)
     }
 

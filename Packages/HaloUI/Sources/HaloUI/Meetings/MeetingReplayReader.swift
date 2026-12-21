@@ -93,6 +93,8 @@ import Observation
     @ObservationIgnored private var tries = (lineID: "", count: 0)
     /// Steps toward a line that SwiftUI's jump left unbuilt.
     @ObservationIgnored private var walks = 0
+    /// Where the last step went from and to, while the page has not scrolled for the line in another way since.
+    @ObservationIgnored private var walkedTo: ClosedRange<CGFloat>?
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private let now: () -> TimeInterval
     @ObservationIgnored private let mouseIsDown: () -> Bool
@@ -223,6 +225,7 @@ import Observation
         isFollowing = true
         lastTargetAt = -.infinity
         tries.count = 0
+        walks = 0
         follow()
     }
 
@@ -254,14 +257,21 @@ import Observation
             // SwiftUI puts a line it has not built where it guesses the rows above add up to, and asked again it does
             // not move. After its jump the page walks toward the line until the line is built.
             if target.isWalk, let scroll = scrollView, let origin = walk(toward: target.lineID, in: scroll) {
-                move(scroll, to: origin)
+                // At once, as SwiftUI's jump goes.
+                let clip = scroll.contentView
+                stopScroll()
+                walkedTo = min(clip.bounds.minY, origin.y)...max(clip.bounds.minY, origin.y)
+                clip.scroll(to: origin)
+                scroll.reflectScrolledClipView(clip)
                 // The rows it builds can move the page as SwiftUI places them, also once the line is in view.
                 holdForLayout()
                 return true
             }
+            walkedTo = nil
             isJumping = true
             return false
         }
+        walkedTo = nil
         let shown = visible(in: scroll)
         let share = target.isTall ? 0 : 0.33
         let clip = scroll.contentView
@@ -425,6 +435,7 @@ import Observation
         guard case .away(let isTall) = place(of: id, isReturn: isReturn) else {
             tries.count = 0
             walks = 0
+            walkedTo = nil
             isJumping = false
             return
         }
@@ -558,6 +569,9 @@ import Observation
 
     static let layoutPasses = 20
 
+    /// For tests: a size change or a step's grace still runs.
+    var isHoldingForLayout: Bool { layout != nil }
+
     /// Returns after the main run loop's next layout and display, which run as it is about to wait.
     private static func layoutPass() async {
         await withCheckedContinuation { continuation in
@@ -583,8 +597,12 @@ import Observation
             return userScrolled()
         }
         guard layout == nil, now() - heldAt >= Self.targetInterval else { return }
-        // A jump ends when its line is in view, however late a busy Mac makes it.
-        if isJumping { return }
+        // A jump ends when its line is in view, however late a busy Mac makes it. After a step toward the line and
+        // its grace, though, a move away from where the step went is the person's (VoiceOver, a dragged selection).
+        if isJumping {
+            guard let walkedTo, !(walkedTo.lowerBound - 1...walkedTo.upperBound + 1).contains(y) else { return }
+            return userScrolled()
+        }
         if let goal, (min(last, goal) - 1...max(last, goal) + 1).contains(y) { return }
         // Content that got shorter takes the page up to its new end.
         let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height

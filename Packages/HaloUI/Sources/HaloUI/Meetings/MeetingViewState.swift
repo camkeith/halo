@@ -316,7 +316,7 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let playFromHere = "Play from Here"
     /// In the menus of a line, where some of its words may be selected: it takes the whole line.
     public static let rememberLine = "Remember Line\u{2026}"
-    /// The button beside a line that opens its menu.
+    /// The help tag of the button beside a line that opens its menu.
     public static let lineActions = "Line actions"
     /// "Play from 12:04".
     static func playFrom(_ time: String) -> String { "Play from \(time)" }

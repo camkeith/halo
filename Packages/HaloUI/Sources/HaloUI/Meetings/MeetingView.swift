@@ -343,8 +343,9 @@ public struct MeetingView: View {
                         )
                         .id(item.id)
                         .contextMenu {
-                            if let remember { Button(S.rememberLine, action: remember) }
-                            Button(S.redact, role: .destructive, action: redact).disabled(!state.redactEnabled)
+                            MeetingRowView.LineActionButtons(
+                                actions: MeetingRowView.lineActions(
+                                    remember: remember, redact: state.redactEnabled ? redact : nil))
                         }
                         .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
@@ -563,14 +564,42 @@ struct MeetingRowView: View {
         .accessibilityHint(row.speakerHint ?? "")
         .accessibilityActions {
             if let play { Button(MeetingViewState.playFromHere, action: play) }
-            if let remember { Button(MeetingViewState.rememberLine, action: remember) }
-            if let redact { Button(MeetingViewState.redact, action: redact) }
+            ForEach(lineActions.filter { $0.run != nil }, id: \.title) { action in
+                Button(action.title) { action.run?() }
+            }
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
     }
 
-    private var hasActions: Bool { remember != nil || redact != nil }
+    /// One of a line's own actions, for the button beside it, the row's menu and VoiceOver.
+    struct LineAction {
+        let title: String
+        let isDestructive: Bool
+        /// Nil while it cannot be chosen: the menus show it dimmed, and VoiceOver does not offer it.
+        let run: (() -> Void)?
+    }
+
+    /// Remember Line… while Memory is offered, then Redact…, dimmed until the meeting is done.
+    static func lineActions(remember: (() -> Void)?, redact: (() -> Void)?) -> [LineAction] {
+        (remember.map { [LineAction(title: MeetingViewState.rememberLine, isDestructive: false, run: $0)] } ?? [])
+            + [LineAction(title: MeetingViewState.redact, isDestructive: true, run: redact)]
+    }
+
+    /// A menu's items for a line's actions.
+    struct LineActionButtons: View {
+        let actions: [LineAction]
+
+        var body: some View {
+            ForEach(actions, id: \.title) { action in
+                Button(action.title, role: action.isDestructive ? .destructive : nil) { action.run?() }
+                    .disabled(action.run == nil)
+            }
+        }
+    }
+
+    private var lineActions: [LineAction] { Self.lineActions(remember: remember, redact: redact) }
+    private var hasActions: Bool { lineActions.contains { $0.run != nil } }
 
     /// Plays the meeting from this line; nil when its audio is gone.
     private var play: (() -> Void)? {
@@ -607,15 +636,15 @@ struct MeetingRowView: View {
                 // A Tab stop, and the way to the line's menu without a secondary click or VoiceOver.
                 if hasActions {
                     Menu {
-                        if let remember { Button(MeetingViewState.rememberLine, action: remember) }
-                        Button(MeetingViewState.redact, role: .destructive) { redact?() }.disabled(redact == nil)
+                        LineActionButtons(actions: lineActions)
                     } label: {
                         // The glyph is a few points high; the whole square takes the click.
                         Image(systemName: "ellipsis").frame(width: 16, height: 16).contentShape(Rectangle())
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     .foregroundStyle(HaloTokens.Color.ink2.color)
-                    .accessibilityLabel(MeetingViewState.lineActions)
+                    // VoiceOver reads the line as one element and offers these as its own actions.
+                    .accessibilityHidden(true)
                     .help(MeetingViewState.lineActions).focused($isButtonFocused)
                     .opacity(isHovered || isButtonFocused ? 1 : 0)
                 }

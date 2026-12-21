@@ -641,6 +641,79 @@ import Testing
         #expect(redacted == (redacts ? 1 : 0))
     }
 
+    /// The button's menu, the row's menu and VoiceOver take one list: Remember Line… while Memory is offered and runs
+    /// the remembering, then Redact…, which runs the redaction and is dimmed without it.
+    @Test func theLineActionsAreOneList() throws {
+        var ran: [String] = []
+        let both = MeetingRowView.lineActions(remember: { ran.append("remember") }, redact: { ran.append("redact") })
+        #expect(both.map(\.title) == [MeetingViewState.rememberLine, MeetingViewState.redact])
+        #expect(both.map(\.isDestructive) == [false, true])
+        for action in both { action.run?() }
+        #expect(ran == ["remember", "redact"])
+        let writing = MeetingRowView.lineActions(remember: { ran.append("remember") }, redact: nil)
+        #expect(writing.map(\.title) == [MeetingViewState.rememberLine, MeetingViewState.redact])
+        #expect(writing[1].run == nil)
+        let withoutMemory = MeetingRowView.lineActions(remember: nil, redact: { ran.append("redact") })
+        #expect(withoutMemory.map(\.title) == [MeetingViewState.redact])
+        let redact = try #require(withoutMemory.first?.run)
+        redact()
+        #expect(ran == ["remember", "redact", "redact"])
+    }
+
+    /// The line's words end before the button beside them, at both widths, so the button never covers a word.
+    @Test(arguments: [760.0, 420]) func theWordsStayClearOfTheLineActions(_ width: CGFloat) {
+        let segments = Self.segments([
+            "The export is ready, and the only open question is whether support has the new help page by Thursday.",
+            "Agreed.",
+        ])
+        let (window, host) = Self.host(
+            MeetingView(state: Self.state(segments), actions: MeetingViewActions(), replay: Self.reader(segments)),
+            width: width)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let buttons = Self.all(NSView.self, in: host)
+            .filter { String(describing: type(of: $0)) == "KeyViewProxy" }
+            .map { $0.convert($0.bounds, to: host) }
+            .filter { $0.minX > host.bounds.width / 2 }
+        // SwiftUI keeps a hidden layout of each line beside the shown one at a narrow width.
+        let lines = Self.all(ReadingTextView.self, in: host).filter { !$0.isHiddenOrHasHiddenAncestor }
+            .map { $0.convert($0.bounds, to: host) }
+        #expect(buttons.count == segments.count)
+        #expect(lines.count == segments.count)
+        // The buttons stand at the trailing edge, and no line reaches under one.
+        let edge = buttons.map(\.minX).min() ?? 0
+        #expect(lines.allSatisfy { $0.maxX <= edge })
+    }
+
+    /// The button beside a line is not an element of its own: VoiceOver reads the line once, with its actions, and the
+    /// page has no more menu buttons than one without line actions.
+    @Test func theLineActionsButtonIsNoSecondElement() {
+        let segments = Self.segments(["Good morning", "Agreed."])
+        func menuButtons(_ phase: MeetingPhase, remembers: Bool) -> Int {
+            var actions = MeetingViewActions()
+            if remembers { actions.remember = { _, _ in } }
+            let (window, host) = Self.host(
+                MeetingView(
+                    state: Self.state(segments, phase: phase), actions: actions, replay: Self.reader(segments)))
+            defer { window.close() }
+            let app = NSApplication.shared
+            let enhanced = NSSelectorFromString("setAccessibilityEnhancedUserInterface:")
+            app.setValue(true, forKey: "accessibilityEnabled")
+            app.perform(enhanced, with: NSNumber(value: true))
+            defer {
+                app.perform(enhanced, with: NSNumber(value: false))
+                app.setValue(false, forKey: "accessibilityEnabled")
+            }
+            host.layoutSubtreeIfNeeded()
+            let elements = Self.accessibilityTree(host)
+            let label = { Self.accessibilityValue($0, "accessibilityLabel") as? String }
+            #expect(!elements.contains { label($0) == MeetingViewState.lineActions })
+            let roles = [NSAccessibility.Role.popUpButton.rawValue, NSAccessibility.Role.menuButton.rawValue]
+            return elements.count { roles.contains(Self.accessibilityValue($0, "accessibilityRole") as? String ?? "") }
+        }
+        #expect(menuButtons(.done, remembers: true) == menuButtons(.writing, remembers: false))
+    }
+
     static func accessibilityValue(_ element: NSObject, _ name: String) -> Any? {
         let selector = NSSelectorFromString(name)
         return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
