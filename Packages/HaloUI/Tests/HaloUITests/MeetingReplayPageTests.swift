@@ -72,12 +72,13 @@ extension MeetingReplayReaderTests {
 
         init(
             _ segments: [MeetingSegmentInput], cited: String? = nil, summary: MeetingSummaryViewState? = nil,
-            tab: MeetingTab? = nil, reached: Int? = nil, mouseIsDown: @escaping () -> Bool = { false }
+            tab: MeetingTab? = nil, reached: Int? = nil, inset: CGFloat = 90,
+            mouseIsDown: @escaping () -> Bool = { false }
         ) throws {
             reader = MeetingReplayReaderTests.reader(
                 Array(segments.prefix(reached ?? segments.count)), mouseIsDown: mouseIsDown)
             host = NSHostingView(
-                rootView: Self.view(segments, reader: reader, cited: cited, summary: summary, tab: tab))
+                rootView: Self.view(segments, reader: reader, cited: cited, summary: summary, tab: tab, inset: inset))
             window = KeyWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .resizable],
                 backing: .buffered, defer: false)
@@ -92,14 +93,14 @@ extension MeetingReplayReaderTests {
 
         static func view(
             _ segments: [MeetingSegmentInput], reader: MeetingReplayReader, cited: String? = nil,
-            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil
+            summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil, inset: CGFloat = 90
         ) -> AnyView {
             AnyView(
                 MeetingView(
                     state: state(segments), actions: MeetingViewActions(), citedSegmentID: cited, summary: summary,
                     tab: tab, replay: reader
                 )
-                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
+                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: inset) })
         }
 
         /// Frames for a while, with the call going on.
@@ -218,12 +219,13 @@ extension MeetingReplayReaderTests {
         #expect(page.reader.isFollowing)
     }
 
-    /// Another size, or a line above that gets more words, moves the page without the person.
-    @Test func aLayoutIsNotThePerson() async throws {
+    /// Another size, or a line above that gets more words or fewer, moves the page without the person, with the
+    /// player's room below the page or without it.
+    @Test(arguments: [90, 0] as [CGFloat]) func aLayoutIsNotThePerson(_ inset: CGFloat) async throws {
         PlayerMotion.override = false
         defer { PlayerMotion.override = nil }
         var segments = Self.call(300)
-        let page = try Page(segments)
+        let page = try Page(segments, inset: inset)
         defer { page.window.close() }
         page.seek(to: 200.5, 1)
         #expect(try await page.settles { page.shows(50) })
@@ -238,14 +240,14 @@ extension MeetingReplayReaderTests {
         try await page.play(for: 0.8)
         for index in 44...52 {
             segments[index].text += String(repeating: "and it goes on for longer ", count: 12)
-            page.host.rootView = Page.view(segments, reader: page.reader)
+            page.host.rootView = Page.view(segments, reader: page.reader, inset: inset)
             try await page.play(for: 0.3)
             #expect(page.reader.isFollowing, "line \(index)")
         }
         let playing = Int(page.seconds) / 4
         #expect(try await page.settles { page.shows(playing) })
         // And back, which makes the page shorter.
-        page.host.rootView = Page.view(Self.call(300), reader: page.reader)
+        page.host.rootView = Page.view(Self.call(300), reader: page.reader, inset: inset)
         try await page.play(for: 0.8)
         #expect(page.reader.isFollowing)
     }
@@ -448,6 +450,8 @@ extension MeetingReplayReaderTests {
             })
         clock.now += 1
         reader.advance(to: 800.5)
+        // The lines built there are measured over the next layouts, and a move with them is theirs.
+        #expect(try await Self.settle(host) { !reader.isHoldingForLayout })
         clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - 300))
         #expect(!reader.isFollowing)
     }

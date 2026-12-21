@@ -70,13 +70,13 @@ import Observation
     @ObservationIgnored private var spoken: [Int] = []
     /// The position moved by more than playing on, or the lines changed: the next frame looks at every line once.
     @ObservationIgnored private var isStale = true
-    /// The scroll view that holds the rows, its place and its width when last seen, and who hears it move.
+    /// The scroll view that holds the rows, its place and its size when last seen, and who hears it move.
     @ObservationIgnored private weak var scrollView: NSScrollView?
     @ObservationIgnored private var pageY: CGFloat = 0
     @ObservationIgnored private var pageSize = [CGFloat]()
     @ObservationIgnored private var pageObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var scrollObservers: [any NSObjectProtocol] = []
-    /// Set after the page got another width or height: what moves then is its content, not the person. It lasts
+    /// Set after the page or its content got another width or height: what moves then is its content, not the person. It lasts
     /// 100 ms and then until a layout pass in which the page held still, so a stall that holds a layout back past the
     /// 100 ms does not end it before that layout moves the page.
     @ObservationIgnored private var layout: Task<Void, Never>?
@@ -536,9 +536,12 @@ import Observation
         observe(NSView.frameDidChangeNotification, scroll.documentView) { [weak self] in self?.pageResized() }
     }
 
-    /// The content's height is not in it: it changes with every scroll, as lines are built and measured.
+    /// The content's height is in it: SwiftUI moves the page to keep its lines in place when a line above gets more
+    /// words or fewer, and as lines are built and measured. A move that comes with it is a layout. The person's wheel,
+    /// scroller and keys are heard on their own, so a layout never hides them.
     private func size(of scroll: NSScrollView) -> [CGFloat] {
-        [scroll.contentView.frame.width, scroll.contentView.frame.height, scroll.documentView?.frame.width ?? 0]
+        let content = scroll.documentView?.frame.size ?? .zero
+        return [scroll.contentView.frame.width, scroll.contentView.frame.height, content.width, content.height]
     }
 
     /// Another size wraps the lines again, and the page moves with them over the next layouts.

@@ -117,6 +117,9 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
 - [x] 1.19 Audit of ca82108fc (2026-12-20). Blockers: the spec said VoiceOver reads the button as "Line actions" (the row is one element: the button is now hidden from VoiceOver and the spec says what is true) and that it shows on unfinished meetings with Memory (Halo offers it on finished meetings only); DESIGN.md says a far line is reached at once, so walk steps are now instant. Also: every new line and Jump to Playing walk again; after a step's grace a move away from it is the person's; one list for the line's actions; the words end before the button; the never-arrives test waits for the grace itself.
   Verify: `MeetingReplayReaderTests`: `aMoveAwayFromAWalkIsThePersons`, `everyLineWalksAgain`, `theLineActionsAreOneList`, `theWordsStayClearOfTheLineActions`, `theLineActionsButtonIsNoSecondElement`, `thePageWalksToALineSwiftUIHasNotBuilt` (steps at once, also with motion), `aJumpThatNeverArrivesIsGivenUp`.
   Done 2026-12-20: they pass, and each fails when its fix is taken out (no walk reset for a new line or for Jump to Playing, no move rule after a step, an animated step, Redact… enabled without an action, no room for the button).
+- [x] 1.20 CI of ca82108fc (lead, 2026-12-20): following stopped when the page got shorter. A change of the content's height starts the layout grace like a new width or height, so SwiftUI's move to keep the lines in place is not the person's.
+  Verify: `aLayoutIsNotThePerson` with the player's room below the page (90 pt) and without it (0), and `aLateJumpIsNotThePersons`, which now moves the page once the lines it built are measured.
+  Done 2026-12-20: 10 of 10 runs alone, every replay suite run and two full HaloUI runs pass; without the change the case without the room fails 2 of 2 replay suite runs.
 
 ## 2. Words follow the audio
 
