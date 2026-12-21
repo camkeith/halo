@@ -53,7 +53,11 @@ Halo SHALL let the owner name a speaker, link a person from People, mark a speak
 
 #### Scenario: A name that reads as a label
 - **WHEN** the owner types "Me", "Others", "In the room" or "Speaker 2" (in any case) as a speaker's name, or a name with nothing that shows, and chooses Save
-- **THEN** the Speakers sheet stays open, a line under that field says why, and nothing is saved; a name in any script or with any accent, such as "Mẹ", is saved as typed
+- **THEN** the Speakers sheet stays open, a line under that field says why, and nothing is saved; a name in any script or with any accent, such as "Mẹ" or "塚本" with the compatibility ideograph U+FA10, is saved with the characters typed, without normalization
+
+#### Scenario: What a saved name drops
+- **WHEN** the owner saves a name
+- **THEN** Halo removes only format, control and other default-ignorable characters other than the direction marks (LRM, RLM, ALM) and isolates closed by a PDI; tag characters outside a well-formed emoji tag flag (U+1F3F4, one to seven tag letters or digits, then U+E007F); a joiner or variation selector at the start, after a space or at the end; and extra spaces, with the braille blank and the blank Hangul and Khitan fillers read as spaces; text of only White_Space clears the name, and a zero-width space alone is a name with nothing that shows
 
 #### Scenario: Redo Final Transcript
 - **WHEN** the transcript is written again
