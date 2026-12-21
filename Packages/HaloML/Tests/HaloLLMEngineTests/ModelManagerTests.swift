@@ -476,6 +476,71 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await h.manager.keepsNothing)
     }
 
+    /// Audit N4: the connection ends while a question is being read and before it kept anything. Dropping must also
+    /// stop that question from keeping its state when it ends.
+    @Test func aQuestionBeingReadWhenTheConnectionEndsKeepsNothing() async throws {
+        let h = try await Self.streaming()
+        let (entered, proceed) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+        let first = h.log.all.count + 1
+        h.log.onStep.withLock {
+            $0 = { _, count in
+                if count == first {
+                    entered.signal()
+                    proceed.wait()
+                }
+            }
+        }
+        var request = Self.ask(String(repeating: "a", count: 1_200), maxTokens: 4)
+        request.removals = 0
+        let manager = h.manager
+        let asking = Task { [request] in try await manager.generate(request) }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                entered.wait()
+                continuation.resume()
+            }
+        }
+        // The first step ends at token 512 and keeps nothing; the guard holds the question before the second.
+        await h.gate.setGuard(held: true, sequence: 1)
+        proceed.signal()
+        await manager.dropKept()
+        await h.gate.setGuard(held: false, sequence: 2)
+        #expect(try await asking.value.finish == .length)
+        #expect(h.log.checkpoints.withLock { $0 } == 0)
+        #expect(await manager.keepsNothing)
+    }
+
+    /// Audit run-1: a question that waits, here behind dictation, does not hold what is kept past five minutes after
+    /// the last reply, and keeps nothing itself when it runs.
+    @Test func aWaitingQuestionDoesNotStopTheFiveMinutes() async throws {
+        let clock = ManualClock()
+        let h = try await ready(clock: clock)
+        let whole = try await prefilled(h, 1_200)
+        await eventually { clock.sleeperCount == 1 }
+        await h.gate.setGuard(held: true, sequence: 1)
+        let manager = h.manager
+        // A request that keeps nothing takes the turn and waits for dictation; the question waits for the turn.
+        let holding = Task { try await manager.generate(Self.ask(maxTokens: 4)) }
+        await eventually { await manager.reservedBytes > 0 }
+        var request = Self.ask(String(repeating: "a", count: 1_200), maxTokens: 4)
+        request.removals = 0
+        let before = h.log.all.count
+        let waiting = Task { [request] in try await manager.generate(request) }
+        await eventually { await manager.waitingJobs == 1 }
+
+        let clears = h.cacheClears.all.count
+        clock.advance(by: ModelManager.reuseIdle)
+        await eventually("the five minutes waited for a queued question") { await manager.keepsNothing }
+        #expect(h.cacheClears.all.count == clears + 1)
+        await h.gate.setGuard(held: false, sequence: 2)
+        _ = try await holding.value
+        #expect(try await waiting.value.text == "OK")
+        // The question read its whole prompt; the request that held the turn read its own.
+        var read: [Int: Int] = [:]
+        for case .prefill(let runner, let tokens) in h.log.all.dropFirst(before) { read[runner, default: 0] += tokens }
+        #expect(read.values.contains(whole))
+    }
+
     /// Task 2.10's longest step: a request that may keep nothing (no count, another role, background steps) copies and
     /// restores no state, clears no cache and reserves what it reserved before kept states existed. An Ask request with
     /// a count, the control, makes one copy of a 1,200-token prompt, starts from it the next time, and reserves room

@@ -35,6 +35,10 @@ Kept state SHALL exist only in the service's memory. It SHALL be dropped five mi
 - **WHEN** five minutes pass after an Ask reply
 - **THEN** no kept state remains and the model stays loaded
 
+#### Scenario: A question waits
+- **WHEN** a question waits behind a long dictation and five minutes pass after the last reply
+- **THEN** the kept state is dropped all the same, and that question keeps nothing when it runs
+
 #### Scenario: A draft without a question
 - **WHEN** Cameron types a draft four minutes after the last reply and sends nothing
 - **THEN** the kept state is dropped one minute later

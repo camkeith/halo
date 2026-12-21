@@ -168,8 +168,6 @@ public actor ModelManager {
     /// as numbers: never logged, never written to disk.
     private let reuse = PromptReuse<any RunnerCheckpoint>()
     private var reuseTimer: Task<Void, Never>?
-    /// Ask requests that may leave a state, queued ones included.
-    private var askRequests = 0
     private var embeddingMsPerToken = StepSizer.targetMilliseconds / Double(StepSizer.maximumTokens)
     private var epochs = 0
     private var lastMainActivity: ContinuousClock.Instant
@@ -409,13 +407,7 @@ public actor ModelManager {
         }
         if let removals = request.removals, removals > reuse.removals { textRemoved(count: removals) }
         let mayKeep = request.role == .agent && request.maxTokens > 0 && request.removals != nil
-        if mayKeep { askRequests += 1 }
-        defer {
-            if mayKeep {
-                askRequests -= 1
-                scheduleReuseExpiry()
-            }
-        }
+        defer { if mayKeep { scheduleReuseExpiry() } }
         do {
             return try await runJob(id: request.id) { [self] in
                 try await generateHoldingToken(
@@ -715,16 +707,18 @@ public actor ModelManager {
         env.mlx.clearCache()
     }
 
-    /// The app's connection ended, so it can no longer say that text was removed.
+    /// The app's connection ended, so it can no longer say that text was removed. Also a prompt that is being read
+    /// keeps nothing when it ends.
     func dropKept() { clearReuse() }
 
-    /// Drops what is kept and frees its memory. True when there was any.
+    /// Drops what is kept and frees its memory, and a prompt that is being read keeps nothing when it ends. True when
+    /// something was kept.
     @discardableResult
     private func clearReuse() -> Bool {
-        guard !reuse.isEmpty else { return false }
+        let held = !reuse.isEmpty
         reuse.clear()
-        env.mlx.clearCache()
-        return true
+        if held { env.mlx.clearCache() }
+        return held
     }
 
     private func scheduleReuseExpiry() {
@@ -737,9 +731,10 @@ public actor ModelManager {
         }
     }
 
+    /// Five minutes after the last reply, even while a question waits for its turn or for dictation; a prompt being
+    /// read then keeps nothing. A reply that ends sooner starts the time again.
     private func expireReuse() {
-        // A request in between starts the time again when it ends.
-        guard askRequests == 0, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
         clearReuse()
     }
 
