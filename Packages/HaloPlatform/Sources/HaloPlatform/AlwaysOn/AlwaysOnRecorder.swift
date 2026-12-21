@@ -265,14 +265,13 @@ public actor AlwaysOnRecorder {
     private var dictationKey: UUID?
     /// Settles that came before their key-down (D6.10), newest last.
     private var earlySettles: [(id: UUID, at: UInt64)] = []
-    /// Own-sound signals in instant order, a stop with its padded end, at most `ownSoundSignalLimit`: Halo's own
-    /// sound plays at an instant when the latest signal at or before it is a start, whatever order they arrived in
+    /// The own-sound mutes last derived from the owner's signals (`AlwaysOnRewrites.ownSounds`): Halo's own sound
+    /// plays at an instant when the latest signal at or before it is a start, whatever order or path they came by
     /// (D6.10).
-    private var ownSoundSignals: [(instant: UInt64, playing: Bool, end: UInt64)] = []
-    /// The own-sound mutes last derived from `ownSoundSignals`.
     private var ownSoundRuns: [Mute] = []
-    /// Past it the earliest signal is forgotten. A mute is open only while the latest signal is a start, so
-    /// forgetting the earliest never leaves one open; a signal older than every kept one is then ignored (D6.10).
+    /// The owner keeps this many own-sound signals; past it the earliest is forgotten. A mute is open only while the
+    /// latest signal is a start, so forgetting the earliest never leaves one open; a signal older than every kept one
+    /// is then ignored (D6.10).
     static let ownSoundSignalLimit = 32
 
     public init(_ dependencies: Dependencies) {
@@ -319,6 +318,7 @@ public actor AlwaysOnRecorder {
         if let sinkTask {
             writer = dependencies.rewrites.register(recorder: self, sink: dependencies.sink, drained: sinkTask)
         }
+        seedOwnSounds()
         let chunks = source.timedChunks()
         consumeTask = Task { [weak self] in
             for await chunk in chunks {
@@ -422,25 +422,21 @@ public actor AlwaysOnRecorder {
     /// Applies an own-sound signal unless the recorder finished; false when it did.
     func acceptOwnSound(playing: Bool, at hostTime: UInt64) -> Bool {
         guard phase != .finished else { return false }
-        let padding = playing ? 0 : max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
-        // At one instant a start sorts before a stop, so a stop at its start's instant ends it.
-        let index =
-            ownSoundSignals.firstIndex { playing ? $0.instant >= hostTime : $0.instant > hostTime }
-            ?? ownSoundSignals.count
-        ownSoundSignals.insert((hostTime, playing, hostTime &+ clock.ticks(seconds: padding)), at: index)
-        if ownSoundSignals.count > Self.ownSoundSignalLimit { ownSoundSignals.removeFirst() }
-        // A run opens at a start with none open and ends at the next stop; a stop with none open ends nothing.
-        var runs: [Mute] = []
-        var open: UInt64?
-        for signal in ownSoundSignals {
-            if signal.playing {
-                if open == nil { open = signal.instant }
-            } else if let start = open {
-                runs.append(Mute(kind: .ownSound, start: start, end: max(signal.end, start)))
-                open = nil
-            }
-        }
-        if let open { runs.append(Mute(kind: .ownSound, start: open)) }
+        let end = playing ? nil : hostTime &+ clock.ticks(seconds: ownSoundStopPadding())
+        applyOwnSounds(dependencies.rewrites.ownSounds(adding: .init(instant: hostTime, playing: playing, end: end)))
+        return true
+    }
+
+    /// Derives the own-sound mutes again from the owner's signals, after `AlwaysOnRewrites` took one on a stale path
+    /// or from the owner while this recorder runs; false once it finished.
+    func refreshOwnSounds() -> Bool {
+        guard phase != .finished else { return false }
+        applyOwnSounds(dependencies.rewrites.ownSounds(adding: nil))
+        return true
+    }
+
+    private func applyOwnSounds(_ signals: [AlwaysOnRewrites.OwnSoundSignal]) {
+        let runs = self.runs(of: signals)
         let previous = ownSoundRuns
         ownSoundRuns = runs
         mutes.removeAll { $0.kind == .ownSound }
@@ -449,7 +445,37 @@ public actor AlwaysOnRecorder {
         for run in runs where !previous.contains(where: { $0.start == run.start }) {
             zeroLate(from: run.start, to: run.end, kind: .ownSound, key: nil)
         }
-        return true
+    }
+
+    /// The runs of the signals any recorder or the owner saw, so a recorder that starts while a sound plays mutes it
+    /// from its first second; it has written nothing, so nothing is zeroed late.
+    private func seedOwnSounds() {
+        ownSoundRuns = runs(of: dependencies.rewrites.ownSounds(adding: nil))
+        mutes.removeAll { $0.kind == .ownSound }
+        mutes.append(contentsOf: ownSoundRuns)
+    }
+
+    /// The output latency, at most 1 s, plus the room's 100 ms (D6.9).
+    private func ownSoundStopPadding() -> Double {
+        max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
+    }
+
+    private func runs(of signals: [AlwaysOnRewrites.OwnSoundSignal]) -> [Mute] {
+        // A run opens at a start with none open and ends at the next stop; a stop with none open ends nothing. A stop
+        // the owner took while no recorder ran has no end yet and is padded here.
+        var runs: [Mute] = []
+        var open: UInt64?
+        for signal in signals {
+            if signal.playing {
+                if open == nil { open = signal.instant }
+            } else if let start = open {
+                let end = signal.end ?? signal.instant &+ clock.ticks(seconds: ownSoundStopPadding())
+                runs.append(Mute(kind: .ownSound, start: start, end: max(end, start)))
+                open = nil
+            }
+        }
+        if let open { runs.append(Mute(kind: .ownSound, start: open)) }
+        return runs
     }
 
     /// Waits until every reply and every write asked for so far was handled, and, for at most 10 s, every late zero

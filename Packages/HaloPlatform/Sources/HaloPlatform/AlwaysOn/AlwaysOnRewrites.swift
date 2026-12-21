@@ -151,6 +151,34 @@ public final class AlwaysOnRewrites: Sendable {
         /// The host time past the newest second dropped from `entries`.
         var forgottenEnd: UInt64?
         var pending: [Pending] = []
+        /// Own-sound signals any recorder or the owner saw, sorted by instant, at most
+        /// `AlwaysOnRecorder.ownSoundSignalLimit`.
+        var ownSounds: [OwnSoundSignal] = []
+    }
+
+    /// An own-sound start or stop at its instant. A stop a recorder took carries its padded end; one taken here
+    /// (forwarded from a stopped recorder, or given to the owner) has none, and the recorder that derives its runs
+    /// pads it (D6.10).
+    struct OwnSoundSignal: Sendable {
+        let instant: UInt64
+        let playing: Bool
+        let end: UInt64?
+    }
+
+    /// Adds an own-sound signal and returns the kept ones in instant order, a start before a stop at one instant.
+    func ownSounds(adding signal: OwnSoundSignal?) -> [OwnSoundSignal] {
+        state.withLock { state in
+            if let signal { Self.insert(signal, into: &state) }
+            return state.ownSounds
+        }
+    }
+
+    private static func insert(_ signal: OwnSoundSignal, into state: inout State) {
+        let index =
+            state.ownSounds.firstIndex { signal.playing ? $0.instant >= signal.instant : $0.instant > signal.instant }
+            ?? state.ownSounds.count
+        state.ownSounds.insert(signal, at: index)
+        if state.ownSounds.count > AlwaysOnRecorder.ownSoundSignalLimit { state.ownSounds.removeFirst() }
     }
 
     /// How far back, in seconds of host time behind the newest written second, a late signal still zeroes.
@@ -250,19 +278,23 @@ public final class AlwaysOnRewrites: Sendable {
         case ownSound(playing: Bool)
     }
 
-    /// Gives a signal to the running recorder, or handles it here when none runs. A recorder that finished while
-    /// the signal was on its way says so, and the next one, if any, is tried.
     private func deliver(_ given: Given, at hostTime: UInt64) async {
+        switch given {
+        case .dictation(let signal): await deliverDictation(signal, at: hostTime)
+        case .ownSound(let playing): await deliverOwnSound(playing: playing, at: hostTime)
+        }
+    }
+
+    /// Gives a dictation signal to the running recorder, or handles it here when none runs. A recorder that finished
+    /// while the signal was on its way says so, and the next one, if any, is tried.
+    private func deliverDictation(_ signal: DictationSignal, at hostTime: UInt64) async {
         var tried: Int?
         while let running = state.withLock({ $0.running }), running.writer != tried, let recorder = running.recorder {
             tried = running.writer
-            switch given {
-            case .dictation(let signal): if await recorder.accept(signal, at: hostTime) { return }
-            case .ownSound(let playing): if await recorder.acceptOwnSound(playing: playing, at: hostTime) { return }
-            }
+            if await recorder.accept(signal, at: hostTime) { return }
         }
-        switch given {
-        case .dictation(.keyDown(let id, let uptimeNanoseconds)):
+        switch signal {
+        case .keyDown(let id, let uptimeNanoseconds):
             let start = min(clock.ticks(uptimeNanoseconds: uptimeNanoseconds), hostTime)
             let result = late(from: start, to: nil, cause: .dictation, key: id, caller: nil)
             if result.late {
@@ -270,16 +302,27 @@ public final class AlwaysOnRewrites: Sendable {
                     "alwaysOn keyDown after stop ms=\(self.clock.milliseconds(from: start, to: hostTime), privacy: .public) written=\(result.written ? 1 : 0, privacy: .public) beyond=\(result.beyond ? 1 : 0, privacy: .public)"
                 )
             }
-        case .dictation(.settled(let id, _, _, _, _)):
+        case .settled(let id, _, _, _, _):
             _ = settled(key: id, at: hostTime, caller: nil)
-        case .ownSound(let playing):
-            guard playing else { return }
-            let result = late(from: hostTime, to: nil, cause: .ownSound, key: nil, caller: nil)
-            if result.late {
-                HaloLog.app.notice(
-                    "alwaysOn ownSound after stop written=\(result.written ? 1 : 0, privacy: .public) beyond=\(result.beyond ? 1 : 0, privacy: .public)"
-                )
-            }
+        }
+    }
+
+    /// Adds an own-sound signal to the kept ones, a stop too, and has the running recorder derive its mutes again;
+    /// one that registers later seeds from them. With none running, or one that finished, a start zeroes the stopped
+    /// recorders' written seconds from its instant (D6.10).
+    private func deliverOwnSound(playing: Bool, at hostTime: UInt64) async {
+        let running = state.withLock { state in
+            Self.insert(OwnSoundSignal(instant: hostTime, playing: playing, end: nil), into: &state)
+            return state.running?.recorder
+        }
+        // The running recorder's own late zero covers the stopped recorders' seconds too.
+        if let running, await running.refreshOwnSounds() { return }
+        guard playing else { return }
+        let result = late(from: hostTime, to: nil, cause: .ownSound, key: nil, caller: nil)
+        if result.late {
+            HaloLog.app.notice(
+                "alwaysOn ownSound after stop written=\(result.written ? 1 : 0, privacy: .public) beyond=\(result.beyond ? 1 : 0, privacy: .public)"
+            )
         }
     }
 
