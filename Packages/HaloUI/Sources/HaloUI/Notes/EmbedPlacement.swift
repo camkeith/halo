@@ -17,7 +17,9 @@ import HaloNotes
     private(set) var choiceSelection: NSRange
     /// For the "+": text inserted exactly at the point stays in that block, so the point stays in front of it.
     private let keepsInsertionAtPoint: Bool
-    private var observer: (any NSObjectProtocol)?
+    /// Removed by `stop()` or, for a place nobody stopped (a sheet cancelled), when the place is released.
+    /// `NotificationCenter.removeObserver` is safe from any thread.
+    nonisolated(unsafe) private var observer: (any NSObjectProtocol)?
     private weak var storage: NSTextStorage?
     private weak var view: HaloTextView?
 
@@ -82,6 +84,10 @@ import HaloNotes
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
     }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
 }
 
 extension HaloTextView {
@@ -119,31 +125,69 @@ extension HaloTextView {
     /// changing nothing, when an edit removed the place.
     @discardableResult
     public func writeEmbed(name: String, isPDF: Bool, at placement: EmbedPlacement) -> Bool {
+        let embed = "![[\(name)]]"
+        return writeBlock(
+            embed, runs: [EditorTaintRun(start: 0, end: embed.utf16.count, label: .thirdParty)], at: placement,
+            actionName: "Insert Image or PDF", announcement: isPDF ? "PDF inserted" : "Image inserted")
+    }
+
+    /// Writes `block` as one unit where `placement` now is, as `writeEmbed` writes an embed: where any block
+    /// component from that point goes, with the blank lines around it and its empty line after, as one Undo
+    /// `actionName`. `runs` are offsets in `block`. Line breaks around `block` are dropped (a template's last line
+    /// break). Returns false, changing nothing, while an input method composes (the place keeps following, so a
+    /// later write lands where it is then), when an edit removed the place, or when `block` is only line breaks.
+    @discardableResult
+    public func writeBlock(
+        _ block: String, runs: [EditorTaintRun], at placement: EmbedPlacement, actionName: String,
+        announcement: String
+    ) -> Bool {
+        guard !hasMarkedText() else { return false }
         placement.stop()
         let text = string
         guard let point = placement.point, point <= (text as NSString).length else { return false }
-        let embed = "![[\(name)]]"
+        let trimmed = Self.trimmingLineBreaks(block, runs: runs)
+        guard !trimmed.text.isEmpty else { return false }
         let caret = NSRange(location: point, length: 0)
         let edit: BlockEdits.Edit =
             if let query = placement.query, BlockEdits.region(in: text, selection: caret) == .body {
-                BlockEdits.insert(.embed(embed), in: text, replacingQuery: query)
+                BlockEdits.insert(.embed(trimmed.text), in: text, replacingQuery: query)
             } else {
-                BlockEdits.insert(.embed(embed), in: text, selection: caret)
+                BlockEdits.insert(.embed(trimmed.text), in: text, selection: caret)
             }
         let edits = edit.replacements.map { replacement -> (range: NSRange, text: String, runs: [EditorTaintRun]) in
-            let found = (replacement.text as NSString).range(of: embed)
-            let runs =
+            // The block follows only line breaks in its replacement.
+            let found = (replacement.text as NSString).range(of: trimmed.text)
+            let placed =
                 found.location == NSNotFound
-                ? [] : [EditorTaintRun(start: found.location, end: NSMaxRange(found), label: .thirdParty)]
-            return (replacement.range, replacement.text, runs)
+                ? []
+                : trimmed.runs.map {
+                    EditorTaintRun(start: $0.start + found.location, end: $0.end + found.location, label: $0.label)
+                }
+            return (replacement.range, replacement.text, placed)
         }
         let current = selectedRange()
         let moves = current == placement.choiceSelection
         let selection = moves ? edit.selection : Self.mapped(current, through: edit.replacements)
-        guard replace(edits, selecting: selection, actionName: "Insert Image or PDF") else { return false }
+        guard replace(edits, selecting: selection, actionName: actionName) else { return false }
         if moves { scrollRangeToVisible(edit.selection) }
-        announce(isPDF ? "PDF inserted" : "Image inserted")
+        announce(announcement)
         return true
+    }
+
+    /// `block` without its leading and trailing line breaks, and `runs` clipped and shifted to match.
+    static func trimmingLineBreaks(_ block: String, runs: [EditorTaintRun]) -> (text: String, runs: [EditorTaintRun]) {
+        let units = block as NSString
+        var start = 0
+        var end = units.length
+        let breaks: Set<unichar> = [0x0A, 0x0D]
+        while start < end, breaks.contains(units.character(at: start)) { start += 1 }
+        while end > start, breaks.contains(units.character(at: end - 1)) { end -= 1 }
+        let clipped = runs.compactMap { run -> EditorTaintRun? in
+            let lower = max(run.start, start)
+            let upper = min(run.end, end)
+            return lower < upper ? EditorTaintRun(start: lower - start, end: upper - start, label: run.label) : nil
+        }
+        return (units.substring(with: NSRange(location: start, length: end - start)), clipped)
     }
 
     /// `range` after `replacements` (ranges in the text before them, not overlapping).

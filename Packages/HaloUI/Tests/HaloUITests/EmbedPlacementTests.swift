@@ -442,6 +442,49 @@ import Testing
         #expect(view.editSteps == nil)
     }
 
+    /// `writeBlock` (Insert Template…): a multi-line block from mid-line goes after the paragraph with blank lines,
+    /// its runs shifted into place and its outer line breaks dropped, at the place followed through a Halo write.
+    @Test func aBlockFromMidLineGoesAfterTheParagraph() {
+        let (harness, _) = editor("Plans for Q3\n\nNext")
+        defer { harness.window.close() }
+        let view = harness.textView
+        var said: [String] = []
+        view.announce = { said.append($0) }
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        let placement = view.embedPlacement(for: .atCaret)
+        view.reload("Cameron\n\nPlans for Q3\n\nNext", runs: [])
+        #expect(
+            view.writeBlock(
+                "\n## Q3\n\n- Jon\n", runs: [EditorTaintRun(start: 0, end: 3, label: .thirdParty)], at: placement,
+                actionName: "Insert Template", announcement: "Template inserted"))
+        #expect(view.string == Self.templated, "\(view.string.debugDescription)")
+        #expect(view.selectedRange() == NSRange(location: 37, length: 0))
+        #expect(view.taintRuns == [EditorTaintRun(start: 23, end: 25, label: .thirdParty)])
+        #expect(view.undoManager?.undoActionName == "Insert Template")
+        #expect(said == ["Template inserted"])
+    }
+
+    /// The block, then the empty line the caret goes to (BlockEdits' caret rule for a unit).
+    static let templated = "Cameron\n\nPlans for Q3\n\n## Q3\n\n- Jon\n\n\n\nNext"
+
+    /// While an input method composes the block is not written and the place keeps following the composition.
+    @Test func aBlockWaitsForTheComposition() {
+        let (harness, _) = editor("Plans\n\nNext")
+        defer { harness.window.close() }
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        let placement = view.embedPlacement(for: .after(block: NSRange(location: 0, length: 5)))
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: view.selectedRange())
+        #expect(!view.writeBlock("## A", runs: [], at: placement, actionName: "Insert Template", announcement: ""))
+        view.insertText("仮", replacementRange: view.markedRange())
+        #expect(placement.point == 6)
+        #expect(view.writeBlock("## A", runs: [], at: placement, actionName: "Insert Template", announcement: ""))
+        #expect(view.string.hasPrefix("仮Plans\n\n## A"))
+        // Only line breaks: nothing is written.
+        let again = view.embedPlacement(for: .atCaret)
+        #expect(!view.writeBlock("\n\n", runs: [], at: again, actionName: "Insert Template", announcement: ""))
+    }
+
     /// A deletion that pulls `/image` under a table's last row: the embed after the table, `/image` as typed.
     @Test func aQueryPulledIntoATable() {
         let (harness, _) = editor("| a | b |\n| - | - |\n| 1 | 2 |\n\n/image")

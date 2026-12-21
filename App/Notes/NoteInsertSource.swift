@@ -114,6 +114,40 @@ import HaloUI
 }
 
 extension NoteEditorHost {
+    /// Insert › Template… and "/"'s Insert Template… (add-notes-live-editing D2): the template's expansion goes where
+    /// any block from the caret goes, with blank lines around it, at the place followed since the sheet opened, as
+    /// one Undo "Insert Template" in the editor, saved with the note's other edits. It waits while an input method
+    /// composes.
+    func insertTemplate(_ templateID: String, at placement: EmbedPlacement) async {
+        let view = editor.sourceView
+        do {
+            guard let template = try await store.noteRecord(id: templateID) else { return placement.stop() }
+            let templateRuns = try await store.noteTaintRuns(id: templateID)
+            let days = coordinator.days
+            let expansion = TemplateExpander.expand(
+                template.body, title: title, date: coordinator.now(), calendar: days.calendar, locale: days.locale)
+            let runs = templateRuns.compactMap { run in
+                expansion.run(start: run.start, end: run.end).map {
+                    EditorTaintRun(
+                        start: $0.start, end: $0.end, label: EditorTaint(rawValue: run.label.rawValue) ?? .thirdParty)
+                }
+            }
+            await view.waitUntilWritable()
+            guard
+                view.writeBlock(
+                    expansion.text, runs: runs, at: placement, actionName: NoteInspectorCopy.insertTemplate,
+                    announcement: Self.templateInserted)
+            else {
+                return HaloLog.notes.notice("notes template refused reason=notWritten")
+            }
+        } catch {
+            placement.stop()
+            HaloLog.notes.notice("notes template failed reason=\(DictationHistory.reason(error), privacy: .public)")
+        }
+    }
+
+    static let templateInserted = "Template inserted"
+
     /// Toolbar plus and Edit › Insert…: the popover, over the source view's caret.
     var canInsert: Bool { isLoaded && canEdit && diff == nil && asOf == nil }
 

@@ -415,20 +415,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         activeNote?.showInsert()
     }
 
-    /// Edit › Insert Template…: a template's text at the caret, one Undo (D16).
+    /// Edit › Insert Template… and "/": the template where a block from the caret goes, one Undo (D16).
     @objc func insertNoteTemplate(_ sender: Any?) {
         guard let note = activeNote else { return }
-        let offset = note.editor.sourceView.selectedRange().location
+        // The place is followed from now, so an edit while the sheet is open (a dictation, a Halo write) moves it
+        // (add-notes-live-editing D2); a cancelled sheet releases it.
+        let placement = note.editor.sourceView.embedPlacement(for: .atCaret)
         presentTemplates(.insert) { [weak note] templateID in
-            guard let note else { return }
-            Task {
-                do {
-                    try await note.coordinator.insertTemplate(templateID, into: note.noteID, at: offset)
-                } catch {
-                    HaloLog.notes.notice(
-                        "notes template failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                }
-            }
+            guard let note else { return placement.stop() }
+            Task { await note.insertTemplate(templateID, at: placement) }
         }
     }
 

@@ -354,6 +354,30 @@ import Testing
         #expect(try await rig.store.attachmentData(name: "chart.png") == nil)
     }
 
+    /// Insert › Template… from mid-line: the expansion goes after the paragraph with blank lines around it (not
+    /// inside the sentence), at the place followed through a Halo write while the sheet was open, as one Undo
+    /// "Insert Template" with the template's runs (slice 1 audits).
+    @Test func templateGoesWhereABlockGoes() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let at = rig.notes.instant
+        let template = try await rig.store.createNote(
+            title: "Agenda", body: "## {{title}}\n\n- Jon\n", runs: [TaintRun(start: 0, end: 2, label: .thirdParty)],
+            isTemplate: true, at: at)
+        let host = try await rig.open(try await rig.store.createNote(title: "Q3", body: "Plans for Q3\n\nNext", at: at))
+        let view = host.editor.sourceView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        let placement = view.embedPlacement(for: .atCaret)
+        view.reload("Cameron\n\nPlans for Q3\n\nNext", runs: [])
+        await host.insertTemplate(template, at: placement)
+        #expect(view.string == "Cameron\n\nPlans for Q3\n\n## Q3\n\n- Jon\n\n\n\nNext")
+        #expect(view.selectedRange() == NSRange(location: 37, length: 0))
+        #expect(view.taintRuns == [EditorTaintRun(start: 23, end: 25, label: .thirdParty)])
+        #expect(rig.undo.undoActionName == NoteInspectorCopy.insertTemplate)
+        rig.undo.undo()
+        #expect(view.string == "Cameron\n\nPlans for Q3\n\nNext")
+    }
+
     /// A dictation inserted into a table row stays in that row: its line break becomes a space and its `|` is stored
     /// as `\|`, so the rows below stay a table (slice 1 audits).
     @Test func dictationInATableRowStaysInTheRow() async throws {
