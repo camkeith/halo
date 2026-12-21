@@ -1380,8 +1380,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // A paste still inside its restore window: put the clipboard back, or clear borrowed text, before AppKit hands
-        // out Halo's promise as it exits (add-voice-commands round 3).
+        // A paste still inside its restore window: AppKit has already asked for Halo's promised text during the quit, so
+        // put the earlier clipboard back over it, or clear borrowed text, while the clipboard still holds Halo's write
+        // (add-voice-commands rounds 3 and 4).
         dictation?.inserter.settlePendingRestore()
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
