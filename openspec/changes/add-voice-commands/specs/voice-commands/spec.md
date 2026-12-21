@@ -165,7 +165,7 @@ In an app that Halo may control, a command SHALL read the selected text once and
 
 #### Scenario: The clipboard could not be put back
 - **WHEN** the clipboard privacy setting changes, or the pasteboard refuses the copy, before Halo puts the clipboard back after Replace or Undo
-- **THEN** the toast says "Your clipboard couldn't be put back.", unless another command, the app quitting, the Mac locking or sleeping, switching to another user, or Halo quitting closed the command meanwhile
+- **THEN** the toast says "Your clipboard couldn't be put back.", unless the app quitting, the Mac locking or sleeping, switching to another user, or Halo quitting closed the command meanwhile, or another command closed an Undo
 - **AND** after Undo, Halo clears the original from the clipboard while the clipboard still holds Halo's write, whether or not the command was closed
 
 #### Scenario: App not allowed
