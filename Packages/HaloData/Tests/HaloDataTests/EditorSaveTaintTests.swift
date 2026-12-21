@@ -22,7 +22,7 @@ import Testing
     @discardableResult
     private func save(
         _ store: LocalStore, _ note: String, _ body: String, _ runs: [TaintRun]?, author: ChangeAuthor = .owner
-    ) async throws -> NoteBase {
+    ) async throws -> SavedNote {
         let base = NoteBase(
             versionID: try await store.noteVersionID(id: note), title: try await store.noteRecord(id: note)?.title)
         return try await store.saveNote(id: note, base: base, body: body, runs: runs, author: author, at: time + 60)
@@ -71,6 +71,37 @@ import Testing
             store, note in
             try await save(store, note, "Own\nClipped line\nMore", [])
             #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 4, end: 16, label: .thirdParty)])
+        }
+    }
+
+    /// Every line end AppKit draws ends a line for the raise: a pasted line after a CR, CRLF, U+2028 or U+2029 that
+    /// the save left whole keeps its label while the owner edits the line before it.
+    @Test(arguments: ["\r", "\r\n", "\u{2028}", "\u{2029}"])
+    func everyLineEndKeepsAWholeLinesLabel(_ end: String) throws {
+        let start = 3 + end.utf16.count
+        let previousRuns = [TaintRun(start: start, end: start + 6, label: .thirdParty)]
+        let stored = try TaintRuns.editorStored(
+            previousBody: "Own" + end + "Pasted", previousRuns: previousRuns, nextBody: "Own!" + end + "Pasted",
+            sent: [])
+        #expect(stored == [TaintRun(start: start + 1, end: start + 7, label: .thirdParty)])
+    }
+
+    /// A save the raise leaves equal to the note (the owner typed the same letters over a pasted line, or the editor
+    /// lost every label) writes nothing, succeeds and returns the current base with the stored labels.
+    @Test(arguments: [[TaintRun](), [TaintRun(start: 0, end: 3, label: .thirdParty)]])
+    func aSaveTheRaiseLeavesEqualWritesNothing(_ sent: [TaintRun]) async throws {
+        let runs = [TaintRun(start: 0, end: 3, label: .thirdParty), TaintRun(start: 4, end: 7, label: .mixed)]
+        try await withNote("Abc\nDef", runs: runs) { store, note in
+            let version = try await store.noteVersionID(id: note)
+            let sets = try await store.withDatabase { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM change_set")
+            }
+            let saved = try await save(store, note, "Abc\nDef", sent)
+            #expect(saved.base.versionID == version)
+            #expect(saved.runs == runs)
+            #expect(try await store.noteVersionID(id: note) == version)
+            #expect(
+                try await store.withDatabase { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM change_set") }
+                    == sets)
         }
     }
 

@@ -33,6 +33,19 @@ public struct NoteBase: Sendable, Equatable {
     }
 }
 
+/// What an editor's save left stored: the base the next save is made against, and the version's runs, which can be
+/// higher than the editor sent where the save left a labelled line whole (`TaintRuns.editorStored`). The editor
+/// shows these runs, so a raised label stays raised in its next save.
+public struct SavedNote: Sendable, Equatable {
+    public var base: NoteBase
+    public var runs: [TaintRun]
+
+    public init(base: NoteBase, runs: [TaintRun]) {
+        self.base = base
+        self.runs = runs
+    }
+}
+
 /// What a `commitNotes` change set's message names. A note renders from its live title. A tag renders from its
 /// live path (looked up after the write, so a renamed tag names its new path) with the number of notes changed.
 public enum ChangeSubject: Sendable, Equatable {
@@ -104,16 +117,18 @@ extension LocalStore {
         }
     }
 
-    /// An editor's save (add-notes-editor D15): one `edited-note` change set with the body and runs (as
-    /// `commitNote`), written only while the note is still at `base`, its version and its title, byte for byte. A
-    /// note that moved since (another save, a rename, a Halo write) throws `StoreError.conflict` with nothing
-    /// written, so an editor never saves over text or a title it did not show. The title is kept. Returns the base
-    /// the next save is made against. The owner's `runs` are the editor's label for every character it shows: they are
-    /// stored as sent, raised on the lines the save left whole (`TaintRuns.editorStored`), so a save never fails for
-    /// a label. Nil, or another author, labels by the diff as `commitNote`.
+    /// An editor's save (add-notes-editor D15): one `edited-note` change set with the body and runs, written only
+    /// while the note is still at `base`, its version and its title, byte for byte. A note that moved since (another
+    /// save, a rename, a Halo write) throws `StoreError.conflict` with nothing written, so an editor never saves over
+    /// text or a title it did not show. The title is kept. The owner's `runs` are the editor's label for every
+    /// character it shows: they are stored as sent, raised on the lines the save left whole
+    /// (`TaintRuns.editorStored`), and the save never fails for a label. When that leaves the note as it is, nothing
+    /// is written and the current base comes back. Nil runs, or another author, label by the diff as `commitNote`
+    /// (and an unchanged note throws `invalidJournal`). Returns the next base and the stored runs.
+    @discardableResult
     public func saveNote(
         id: String, base: NoteBase, body: String, runs: [TaintRun]?, author: ChangeAuthor = .owner, at time: Date
-    ) async throws -> NoteBase {
+    ) async throws -> SavedNote {
         let stamp = StoreTime.string(from: time)
         let body = body.nativeUTF8
         return try await exclusive {
@@ -127,13 +142,23 @@ extension LocalStore {
                 let version: String? = row["current_version_id"]
                 guard version == base.versionID, title.map({ Array($0.utf8) }) == base.title.map({ Array($0.utf8) })
                 else { throw StoreError.conflict }
-                _ = try ChangeJournal.commit(
-                    db, noteID: id, title: title, body: body, author: author, turnID: nil, runs: runs,
-                    createdAt: stamp, indexedAt: input == nil ? nil : stamp, editorLabels: true)
-                if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
+                let indexedAt = input == nil ? nil : stamp
+                let written: String?
+                if author == .owner, let runs {
+                    written = try ChangeJournal.commitEditorSave(
+                        db, noteID: id, title: title, body: body, runs: runs, createdAt: stamp, indexedAt: indexedAt)
+                } else {
+                    written = try ChangeJournal.commit(
+                        db, noteID: id, title: title, body: body, author: author, turnID: nil, runs: runs,
+                        createdAt: stamp, indexedAt: indexedAt)
+                }
+                if written != nil, let input {
+                    try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue)
+                }
                 let next = try String.fetchOne(
                     db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [id])
-                return NoteBase(versionID: next, title: title)
+                return SavedNote(
+                    base: NoteBase(versionID: next, title: title), runs: try TaintRuns.load(db, versionID: next))
             }
         }
     }

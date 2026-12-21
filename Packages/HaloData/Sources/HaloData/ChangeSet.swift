@@ -127,18 +127,39 @@ enum ChangeJournal {
         turnID: String?,
         runs: [TaintRun]?,
         createdAt: String,
-        indexedAt: String? = nil,
-        editorLabels: Bool = false
+        indexedAt: String? = nil
     ) throws -> String {
         let fields = try applyEdit(
             db, noteID: noteID, title: title, body: body, author: author, runs: runs, createdAt: createdAt,
-            indexedAt: indexedAt, editorLabels: editorLabels)
+            indexedAt: indexedAt)
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         return try insertSet(
             db,
             refs: noteRefs(noteID),
             author: author,
             turnID: turnID,
+            messageKey: "edited-note",
+            createdAt: createdAt,
+            fields: fields
+        )
+    }
+
+    /// The owner's editor save (`LocalStore.saveNote` with runs): one `edited-note` set with the labels the editor
+    /// sends, raised on the lines the save left whole (`TaintRuns.editorStored`). Nil, with nothing written, when
+    /// that leaves the note as it is (the owner typed the same letters over a labelled line, which keeps its label).
+    static func commitEditorSave(
+        _ db: Database, noteID: String, title: String?, body: String, runs: [TaintRun], createdAt: String,
+        indexedAt: String?
+    ) throws -> String? {
+        let fields = try applyEdit(
+            db, noteID: noteID, title: title, body: body, author: .owner, runs: runs, createdAt: createdAt,
+            indexedAt: indexedAt, editorLabels: true)
+        guard !fields.isEmpty else { return nil }
+        return try insertSet(
+            db,
+            refs: noteRefs(noteID),
+            author: .owner,
+            turnID: nil,
             messageKey: "edited-note",
             createdAt: createdAt,
             fields: fields

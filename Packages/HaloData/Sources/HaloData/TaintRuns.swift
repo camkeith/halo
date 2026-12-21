@@ -100,12 +100,12 @@ enum TaintRuns {
         return "[\(parts.joined(separator: ","))]"
     }
 
-    /// One label per UTF-16 unit. An empty run list is first-party for the whole body.
     /// The labels of the owner's editor save (`LocalStore.saveNote`): the labels the editor sends, which follow each
     /// character through typing, cut and paste, raised to the previous label on every unit of a line the save left
     /// whole (a line diff, so a deleted line's first characters are never paired with a line that starts the same
     /// way). The editor can label typed text as the owner's, but a save never lowers the label of a line it did not
-    /// change (Mark as My Writing does that), and it never fails for a label.
+    /// change (Mark as My Writing does that), and it never fails for a label. Letters typed over a labelled line that
+    /// leave it as it was keep the label, since the line is whole.
     static func editorStored(
         previousBody: String, previousRuns: [TaintRun], nextBody: String, sent: [TaintRun]
     ) throws -> [TaintRun] {
@@ -139,18 +139,31 @@ enum TaintRuns {
         return coalesce(labels)
     }
 
-    /// Each line's units without its line break, so a last line that only gained one is the same line.
+    /// Each line's units without its line end, so a last line that only gained one is the same line. A line ends at
+    /// a line feed, a carriage return (with the line feed after it, if any), U+2028 or U+2029.
     private static func lineRanges(_ units: [UInt16]) -> [Range<Int>] {
         var ranges: [Range<Int>] = []
         var start = 0
-        for (index, unit) in units.enumerated() where unit == 10 {
-            ranges.append(start..<index)
-            start = index + 1
+        var index = 0
+        while index < units.count {
+            switch units[index] {
+            case 10, 0x2028, 0x2029:
+                ranges.append(start..<index)
+                start = index + 1
+            case 13:
+                ranges.append(start..<index)
+                if index + 1 < units.count, units[index + 1] == 10 { index += 1 }
+                start = index + 1
+            default:
+                break
+            }
+            index += 1
         }
         ranges.append(start..<units.count)
         return ranges
     }
 
+    /// One label per UTF-16 unit. An empty run list is first-party for the whole body.
     static func labels(for body: String, runs: [TaintRun]) throws -> [TaintLabel] {
         try labelValues(count: body.utf16.count, runs: runs)
     }
