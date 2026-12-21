@@ -223,7 +223,7 @@ When removing a `/query` leaves a line holding only a list marker that reads as 
 - **THEN** the text reads `Plans`, a blank line, the table, a blank line and an empty last line, and `Plans` is still a paragraph
 
 ### Requirement: Block components keep the blocks around them
-Because a block component from a caret surface or the block "+" goes only at a boundary, no other line SHALL change its block kind, its list depth or the item it is nested under: a setext heading SHALL keep its underline, a list item its nested, indented and lazy lines, a quote or callout its body, and an emphasis, code span or link its text.
+Because a block component from a caret surface, the block "+" and "/", measured against the note with the query removed, goes only at a boundary, no other line SHALL change its block kind, its list depth or the item it is nested under: a setext heading SHALL keep its underline, a list item its nested, indented and lazy lines, a quote or callout its body, and an emphasis, code span or link its text.
 
 #### Scenario: Table from a list item with nested items
 - **GIVEN** the list `- a`, `  - a1`, `- b` with the caret in "a"
