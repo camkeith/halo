@@ -189,7 +189,9 @@ struct NoteDictation {
                 }
                 return TitleMatcher(candidates).rank(query).compactMap { Int($0.id).map { notes[$0] } }
             })
-        // Date… and the link editor name daily notes in the owner's format (add-notes-live-editing D2, D5).
+        // Date… and the link editor open on the note clock and name daily notes in the owner's format
+        // (add-notes-live-editing D2, D5).
+        source.clock = { [weak self] in self?.clock() ?? NoteClock() }
         let fallback = source
         source.dailyNoteTitle = { [weak coordinator = self.coordinator] date in
             guard let coordinator else { return fallback.dailyNoteTitle(date) }

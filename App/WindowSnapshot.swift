@@ -48,7 +48,25 @@
                 Entry(
                     name: "library-vault-locked", make: { L.window(L.load(.unavailable)) },
                     afterShow: L.openLockedVault),
-            ] + calendarWindows
+            ] + calendarWindows + noteWindows
+
+        /// add-notes-live-editing task 1.10: the "+" follows a pointer and the choosers open as popovers, so they act
+        /// once the note window shows (`NoteFixtures.afterShow`).
+        private static var noteWindows: [Entry] {
+            func entry(_ name: String, _ scene: NoteFixtures.Scene, opensChild: Bool = true) -> Entry {
+                Entry(name: name, make: { N.window(scene) }, afterShow: N.afterShow, opensChild: opensChild)
+            }
+            return [
+                entry("notes-block-plus", .blockPlus, opensChild: false),
+                entry("notes-block-plus-foreign", .blockPlusForeign, opensChild: false),
+                entry("notes-table-size", .tableSize),
+                entry("notes-callout-type", .calloutType),
+                entry("notes-code-language", .codeLanguage),
+                entry("notes-link-editor", .linkEditor),
+                entry("notes-link-editor-note", .linkEditorNote),
+                entry("notes-date-insert", .dateInsert),
+            ]
+        }
 
         /// The Calendar section over the fixture calendar (add-calendar-views D37, tasks 14.2 and 14.3): Monday,
         /// December 7, 2026 at 2:18 PM in Los Angeles, the default router, so what users get on develop.
@@ -1002,6 +1020,10 @@
             ("notes-block-popover", { N.window(.blockPopover) }),
             ("notes-slash-menu", { N.window(.slashMenu) }),
             ("notes-format-menu", { N.window(.formatMenu) }),
+            ("notes-insert-menu", { N.window(.insertMenu) }),
+            ("notes-context-insert", { N.window(.contextInsert) }),
+            ("notes-turn-into", { N.window(.turnInto) }),
+            ("notes-insert-picker-blocks", { N.window(.insertBlocks) }),
             ("notes-templates", { N.window(.templates) }),
             ("notes-template-chooser", { N.window(.templateChooser) }),
             ("notes-insert-template", { N.window(.insertTemplate) }),

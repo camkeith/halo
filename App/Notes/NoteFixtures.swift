@@ -21,6 +21,10 @@
             case remoteOffline
             case schemeConfirm, removeHistoryConfirm
             case insert, insertSearch, insertEmpty, moreMenu
+            // add-notes-live-editing task 1.10.
+            case insertMenu, contextInsert, turnInto, insertBlocks
+            case blockPlus, blockPlusForeign, tableSize, calloutType, codeLanguage, linkEditor, linkEditorNote
+            case dateInsert
         }
 
         /// Monday 7 December 2026, 14:20 in Los Angeles, the library fixtures' time zone.
@@ -48,6 +52,14 @@
             guard let sheet = window.attachedSheet else { return }
             window.endSheet(sheet)
             try await Task.sleep(for: .seconds(0.5))
+        }
+
+        /// The scene's step once its window shows: the "+" follows a pointer and the choosers open as popovers, which
+        /// need the window on screen. The returned cleanup closes what it opened.
+        static func afterShow(_ window: NSWindow) async throws -> @MainActor () -> Void {
+            let fixture = fixtures[ObjectIdentifier(window)]
+            try await fixture?.afterShow()
+            return { fixture?.finish() }
         }
 
         /// Removes every temporary library the run made.
@@ -84,6 +96,7 @@
         private var listening = false
         private var menu: NSMenu?
         private var ids: [String: String] = [:]
+        private var host: NoteEditorHost?
 
         var window: NSWindow { controller.window }
 
@@ -204,6 +217,7 @@
             model.state.footer = LibraryFooter(modelName: "Parakeet Ultra")
             model.state.select(.section(.notes))
             let host = try await open(noteTitle)
+            self.host = host
             switch scene {
             case .source, .dictateRest:
                 break
@@ -304,6 +318,31 @@
                 Task { _ = await LinkPolicy(opener: context.links).loadAll(images) }
             case .schemeConfirm:
                 LinkPolicy(opener: context.links).open(URL(filePath: "/Users/Shared/Budget 2027.numbers"))
+            case .insertMenu:
+                let view = try caret(atEndOf: NoteFixtureText.goalsEnd, in: host)
+                popUp(MainMenu.insertMenu(), at: point(at: view.selectedRange(), in: view), in: view)
+            case .contextInsert, .turnInto:
+                let view = try caret(atEndOf: NoteFixtureText.goalsEnd, in: host)
+                let at = point(at: view.selectedRange(), in: view)
+                let menu = try contextMenu(at: at, in: view)
+                if scene == .contextInsert {
+                    popUp(menu, at: at, in: view)
+                } else {
+                    // The submenu as it opens beside its item.
+                    guard let item = menu.items.first(where: { $0.title == "Turn Into" }), let turn = item.submenu
+                    else { throw NoteFixtureError.missingControl }
+                    item.submenu = nil
+                    popUp(turn, at: at, in: view)
+                }
+            case .insertBlocks:
+                host.showInsert()
+                guard let picker = host.insertPicker else { throw NoteFixtureError.missingControl }
+                picker.query = "list"
+                await picker.reload()
+            case .blockPlus, .blockPlusForeign, .tableSize, .calloutType, .codeLanguage, .dateInsert:
+                _ = try caret(atEndOf: NoteFixtureText.goalsEnd, in: host)
+            case .linkEditor, .linkEditorNote:
+                break
             case .remoteOffline:
                 // Load pressed while Offline is on (merge decision M4): the placeholder says why nothing loaded.
                 host.showReading()
@@ -311,6 +350,38 @@
                 host.editor.readingView.scrollToEndOfDocument(nil)
                 try await wait { host.editor.renderer.remoteImages != nil }
                 await host.editor.renderer.remoteImages?.load(0)
+            }
+        }
+
+        /// The step after the window shows (`NoteFixtures.afterShow`).
+        func afterShow() async throws {
+            guard let host else { throw NoteFixtureError.missingNote }
+            let view = host.editor.sourceView
+            window.makeFirstResponder(view)
+            switch scene {
+            case .blockPlus:
+                let button = try hoverPlus(beside: "Goals for the quarter", in: view)
+                try await openMenu { button.performClick(nil) }
+            case .blockPlusForeign:
+                // The pasted customer quote is from outside Halo: its margin rule with the "+" beside it.
+                _ = try hoverPlus(beside: "From the Northwind call", in: view)
+            case .tableSize:
+                view.insertComponent(.table, placement: .atCaret)
+            case .calloutType:
+                view.insertComponent(.callout, placement: .atCaret)
+            case .codeLanguage:
+                view.insertComponent(.codeBlock, placement: .atCaret)
+            case .dateInsert:
+                view.insertComponent(.date, placement: .atCaret)
+            case .linkEditor:
+                try select("the quarter", in: view)
+                view.formatLink(nil)
+            case .linkEditorNote:
+                let range = try select("Weekly review", in: view)
+                view.setSelectedRange(NSRange(location: range.location + 3, length: 0))
+                view.editLink(nil)
+            default:
+                break
             }
         }
 
@@ -348,6 +419,84 @@
             view.insertText("\n", replacementRange: view.selectedRange())
             view.insertText(text, replacementRange: view.selectedRange())
             view.scrollRangeToVisible(view.selectedRange())
+        }
+
+        /// The caret at the end of the line holding `needle`, in Source, scrolled into view.
+        private func caret(atEndOf needle: String, in host: NoteEditorHost) throws -> HaloTextView {
+            let view = host.editor.sourceView
+            window.makeFirstResponder(view)
+            let text = view.string as NSString
+            let found = text.range(of: needle)
+            guard found.location != NSNotFound else { throw NoteFixtureError.missingControl }
+            view.setSelectedRange(NSRange(location: NSMaxRange(found), length: 0))
+            view.scrollRangeToVisible(view.selectedRange())
+            window.contentView?.layoutSubtreeIfNeeded()
+            return view
+        }
+
+        /// Selects `needle`'s first occurrence and returns its range.
+        @discardableResult
+        private func select(_ needle: String, in view: HaloTextView) throws -> NSRange {
+            let range = (view.string as NSString).range(of: needle)
+            guard range.location != NSNotFound else { throw NoteFixtureError.missingControl }
+            view.setSelectedRange(range)
+            view.scrollRangeToVisible(range)
+            return range
+        }
+
+        /// The bottom left of `range`'s first line, in the view's coordinates.
+        private func point(at range: NSRange, in view: HaloTextView) -> NSPoint {
+            let screen = view.firstRect(forCharacterRange: range, actualRange: nil)
+            return view.convert(window.convertPoint(fromScreen: NSPoint(x: screen.minX, y: screen.minY)), from: nil)
+        }
+
+        /// The text view's context menu for a right-click at `point`.
+        private func contextMenu(at point: NSPoint, in view: HaloTextView) throws -> NSMenu {
+            guard
+                let event = NSEvent.mouseEvent(
+                    with: .rightMouseDown, location: view.convert(point, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1),
+                let menu = view.menu(for: event)
+            else { throw NoteFixtureError.missingControl }
+            return menu
+        }
+
+        /// Moves the pointer, as an event, over the first line holding `needle`, so the "+" shows beside its block.
+        private func hoverPlus(beside needle: String, in view: HaloTextView) throws -> NSButton {
+            let range = (view.string as NSString).range(of: needle)
+            guard range.location != NSNotFound else { throw NoteFixtureError.missingControl }
+            view.scrollRangeToVisible(range)
+            window.contentView?.layoutSubtreeIfNeeded()
+            let screen = view.firstRect(
+                forCharacterRange: NSRange(location: range.location, length: 0), actualRange: nil)
+            guard
+                let event = NSEvent.mouseEvent(
+                    with: .mouseMoved,
+                    location: window.convertPoint(fromScreen: NSPoint(x: screen.minX + 8, y: screen.midY)),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+            else { throw NoteFixtureError.missingControl }
+            view.mouseMoved(with: event)
+            guard
+                let button = view.subviews.compactMap({ $0 as? NSButton }).first(where: {
+                    !$0.isHidden && $0.accessibilityLabel() == "Insert block"
+                })
+            else { throw NoteFixtureError.missingControl }
+            return button
+        }
+
+        /// Runs `open` from the run loop, as a click would, and keeps the menu it starts tracking for `finish`.
+        private func openMenu(_ open: @escaping @MainActor () -> Void) async throws {
+            let began = NotificationCenter.default.addObserver(
+                forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+            ) { [weak self] note in
+                nonisolated(unsafe) let menu = note.object as? NSMenu
+                MainActor.assumeIsolated { if self?.menu == nil { self?.menu = menu } }
+            }
+            defer { NotificationCenter.default.removeObserver(began) }
+            RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated { open() } }
+            try await wait { self.menu != nil }
         }
 
         /// Heading and block candidates come from the target note's parse, read on first use.
@@ -517,6 +666,9 @@
 
     /// The fixture notes' text: invented sample prose, never user data.
     private enum NoteFixtureText {
+        /// The end of Q1 planning's first paragraph, where the Insert, chooser and Date scenes put the caret.
+        static let goalsEnd = "Ship notes to every customer by March.=="
+
         static let pastedQuote =
             "The export took four clicks, and nobody on our team found the setting without asking support."
 
