@@ -742,6 +742,18 @@
             return (link, bar)
         }
 
+        /// Runs `checks`, then stops the rig's meeting however they ended, so the bar hides before the next test (a
+        /// `defer` cannot await the stop).
+        private static func stoppingTheMeeting(
+            _ rig: MeetingRig, _ checks: () async throws -> Void
+        ) async throws {
+            var failure: (any Error)?
+            do { try await checks() } catch { failure = error }
+            await rig.coordinator.stop(reason: .owner)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
+            if let failure { throw failure }
+        }
+
         /// R2-B1: a double-click on the floating bar's Pause (or Resume) acts once. The second click lands after the
         /// coordinator paused and the bar redrew Resume; it is held for 300 ms, and a click after that resumes.
         @Test(arguments: [false, true]) func aDoubleClickOnTheBarsPauseActsOnce(fromPaused: Bool) async throws {
@@ -751,10 +763,7 @@
             let bar = Self.linkAndBar(now: { clock.now }).bar
             bar.attach(meetings: rig.coordinator)
             await rig.coordinator.start(source: .manual)
-            // The meeting stops however the checks end, so its bar hides before the next test (a `defer` cannot
-            // await the stop).
-            var failure: (any Error)?
-            do {
+            try await Self.stoppingTheMeeting(rig) {
                 let id = try #require(rig.coordinator.currentMeetingID)
                 if fromPaused { await rig.coordinator.pause() }
                 try #require(await eventually { Self.barPaused(bar) == fromPaused })
@@ -773,12 +782,7 @@
                 clock.now += 0.2
                 bar.pauseTapped()
                 #expect(await eventually { rig.coordinator.activity == original }, "a click after 300 ms acts")
-            } catch {
-                failure = error
             }
-            await rig.coordinator.stop(reason: .owner)
-            _ = await rig.until { rig.coordinator.postPass.isIdle }
-            if let failure { throw failure }
         }
 
         /// Audit round 3: whether the floating bar draws its meeting paused.
@@ -811,14 +815,14 @@
             let bar = Self.linkAndBar(now: { clock.now }).bar
             bar.attach(meetings: rig.coordinator)
             await rig.coordinator.start(source: .manual)
-            let id = try #require(rig.coordinator.currentMeetingID)
-            try #require(await eventually { Self.barPaused(bar) == false })
-            clock.now += 1
-            Self.makeCurrentMouseUp(clickCount: 2, age: 30)
-            bar.pauseTapped()
-            #expect(await eventually { rig.coordinator.activity == .paused(id) }, "a VoiceOver press pauses")
-            await rig.coordinator.stop(reason: .owner)
-            _ = await rig.until { rig.coordinator.postPass.isIdle }
+            try await Self.stoppingTheMeeting(rig) {
+                let id = try #require(rig.coordinator.currentMeetingID)
+                try #require(await eventually { Self.barPaused(bar) == false })
+                clock.now += 1
+                Self.makeCurrentMouseUp(clickCount: 2, age: 30)
+                bar.pauseTapped()
+                #expect(await eventually { rig.coordinator.activity == .paused(id) }, "a VoiceOver press pauses")
+            }
         }
 
         /// Audit round 3: the bar's hold after Pause turns into Resume ends at exactly 300 ms, as the dial's does; a
@@ -832,38 +836,39 @@
             let bar = Self.linkAndBar(now: { clock.now }).bar
             bar.attach(meetings: rig.coordinator)
             await rig.coordinator.start(source: .manual)
-            let id = try #require(rig.coordinator.currentMeetingID)
-            try #require(await eventually { Self.barPaused(bar) == false })
-            clock.now += 1
+            try await Self.stoppingTheMeeting(rig) {
+                let id = try #require(rig.coordinator.currentMeetingID)
+                try #require(await eventually { Self.barPaused(bar) == false })
+                clock.now += 1
 
-            Self.makeCurrentMouseUp(clickCount: 1)
-            bar.pauseTapped()
-            try #require(await eventually { rig.coordinator.activity == .paused(id) && Self.barPaused(bar) == true })
-            let swapAt = clock.now
-            Self.makeCurrentMouseUp(clickCount: 3)
-            clock.now = swapAt + 1
-            bar.pauseTapped()
-            for _ in 0..<10 { await Task.yield() }
-            #expect(rig.coordinator.activity == .paused(id), "a triple click's third click does nothing")
+                Self.makeCurrentMouseUp(clickCount: 1)
+                bar.pauseTapped()
+                try #require(
+                    await eventually { rig.coordinator.activity == .paused(id) && Self.barPaused(bar) == true })
+                let swapAt = clock.now
+                Self.makeCurrentMouseUp(clickCount: 3)
+                clock.now = swapAt + 1
+                bar.pauseTapped()
+                for _ in 0..<10 { await Task.yield() }
+                #expect(rig.coordinator.activity == .paused(id), "a triple click's third click does nothing")
 
-            Self.makeCurrentMouseUp(clickCount: 1)
-            clock.now = swapAt + BodyClickGate.swapDelay - 0.001
-            bar.pauseTapped()
-            for _ in 0..<10 { await Task.yield() }
-            #expect(rig.coordinator.activity == .paused(id), "299 ms after the swap the click is held")
-            clock.now = swapAt + BodyClickGate.swapDelay
-            bar.pauseTapped()
-            try #require(
-                await eventually { rig.coordinator.activity == .recording(id) && Self.barPaused(bar) == false })
+                Self.makeCurrentMouseUp(clickCount: 1)
+                clock.now = swapAt + BodyClickGate.swapDelay - 0.001
+                bar.pauseTapped()
+                for _ in 0..<10 { await Task.yield() }
+                #expect(rig.coordinator.activity == .paused(id), "299 ms after the swap the click is held")
+                clock.now = swapAt + BodyClickGate.swapDelay
+                bar.pauseTapped()
+                try #require(
+                    await eventually { rig.coordinator.activity == .recording(id) && Self.barPaused(bar) == false })
 
-            // The meeting pauses from the menu; a click on the bar's Pause before it redraws only pauses again.
-            clock.now += 1
-            await rig.coordinator.pause()
-            bar.pauseTapped()
-            for _ in 0..<10 { await Task.yield() }
-            #expect(rig.coordinator.activity == .paused(id), "a flip during the click never resumes")
-            await rig.coordinator.stop(reason: .owner)
-            _ = await rig.until { rig.coordinator.postPass.isIdle }
+                // The meeting pauses from the menu; a click on the bar's Pause before it redraws only pauses again.
+                clock.now += 1
+                await rig.coordinator.pause()
+                bar.pauseTapped()
+                for _ in 0..<10 { await Task.yield() }
+                #expect(rig.coordinator.activity == .paused(id), "a flip during the click never resumes")
+            }
         }
 
         /// Audit round 3: an offer from a relaunched app (same name, new pid) and a second process of the same app.
