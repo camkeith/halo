@@ -38,4 +38,23 @@ struct RelaunchTests {
         while !ran, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
         #expect(ran)
     }
+
+    /// Only in the default mode: not in the modal panel mode AppKit's quit loop runs in after `.terminateLater`, which
+    /// AppKit makes a common mode (round 5, mutant RL6).
+    @Test func theCalloutWaitsOutTheModalPanelMode() {
+        let modal = RunLoop.Mode("NSModalPanelRunLoopMode")
+        // As AppKit does, so a callout in the common modes would run in it. A timer keeps the mode from being empty,
+        // which would make each run below return at once.
+        CFRunLoopAddCommonMode(CFRunLoopGetMain(), CFRunLoopMode(rawValue: modal.rawValue as CFString))
+        let keepAlive = Timer(timeInterval: 600, repeats: false) { _ in }
+        RunLoop.main.add(keepAlive, forMode: modal)
+        defer { keepAlive.invalidate() }
+        var ran = false
+        Relaunch.onRunLoop { ran = true }
+        for _ in 0..<5 { RunLoop.main.run(mode: modal, before: Date().addingTimeInterval(0.02)) }
+        #expect(!ran, "ran in the modal panel mode")
+        let deadline = Date().addingTimeInterval(5)
+        while !ran, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        #expect(ran)
+    }
 }
