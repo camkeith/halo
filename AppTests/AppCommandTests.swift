@@ -1145,17 +1145,40 @@ extension AppCommandTests {
     }
 
     /// While Halo's quit waits for the queue, a Replace or an Undo whose turn comes is refused before it reads the
-    /// field again: nothing is written (round 5).
+    /// field again: nothing is written (round 5). It lets the queue go at once, and its panel or toast comes back
+    /// only once the refusal is lifted, so a quit that goes on shows nothing (round 7).
     @Test func aQuitWaitRefusesAReplaceAtItsTurn() async throws {
         let rig = try Rig([Self.reply()])
         defer { rig.close() }
         await rig.give("make this friendlier")
+        let presents = rig.presents
         rig.queue.refusesInsertions = true
-        await rig.accept()
+        rig.controller.accept()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!rig.queue.isBusy, "the refused Replace still holds the queue")
+        #expect(rig.presents == presents && rig.controller.refusal == nil, "shown again while Halo was quitting")
         rig.queue.refusesInsertions = false
+        await rig.controller.settle()
         #expect(rig.inserts.isEmpty)
         #expect(rig.ax.value == Self.message)
         #expect(rig.controller.isPresented && rig.controller.refusal == .notPasted)
+        #expect(rig.presents == presents + 1)
+    }
+
+    /// The quit goes on: the refused Replace is dropped and its panel never comes back.
+    @Test func aRefusedReplaceDroppedByTheQuitShowsNothing() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        let presents = rig.presents
+        rig.queue.refusesInsertions = true
+        rig.controller.accept()
+        for _ in 0..<100 { await Task.yield() }
+        rig.controller.drop()
+        rig.queue.refusesInsertions = false
+        await rig.controller.settle()
+        #expect(rig.inserts.isEmpty)
+        #expect(rig.presents == presents && !rig.controller.isPresented)
     }
 
     @Test func aQuitWaitRefusesAnUndoAtItsTurn() async throws {
@@ -1166,8 +1189,13 @@ extension AppCommandTests {
         let replaced = rig.ax.value
         let inserts = rig.inserts.count
         rig.queue.refusesInsertions = true
-        try await rig.pressToast()
+        let shown = try #require(rig.sink.shown)
+        rig.center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!rig.queue.isBusy, "the refused Undo still holds the queue")
+        #expect(!rig.posted.contains { $0.hasPrefix("Couldn't undo") }, "posted while Halo was quitting")
         rig.queue.refusesInsertions = false
+        await rig.controller.settle()
         #expect(rig.inserts.count == inserts)
         #expect(rig.ax.value == replaced)
         #expect(rig.toast?.title == "Couldn't undo in Mail")

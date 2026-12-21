@@ -462,7 +462,8 @@ import SwiftUI
                 // the field is read once the turn comes (round 2).
                 await apps.queue.enter(.undo)
                 // Halo is quitting: refused before the field is read again (round 5).
-                if self?.generation == generation, !apps.queue.refusesInsertions,
+                let refused = apps.queue.refusesInsertions
+                if self?.generation == generation, !refused,
                     let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
                     self?.generation == generation
                 {
@@ -470,6 +471,8 @@ import SwiftUI
                     written = await apps.insert(original.text, fresh, true) { wanted.isSet }
                 }
                 apps.queue.leave()
+                // Its toast waits until the refusal is lifted: a quit that goes on ends Halo first (round 7).
+                if refused { await apps.queue.waitUntilOpen() }
             }
             guard let self, self.generation == generation else { return }
             let restore = written?.restore ?? .none
