@@ -764,7 +764,7 @@ import Testing
     private static func citation(_ startMs: Int, available: Bool = true) -> TranscriptCitation {
         TranscriptCitation(
             blockID: "b\(startMs)", track: .me, startMs: startMs, endMs: startMs + 1_000,
-            segmentIDs: available ? ["s\(startMs)"] : [], quote: nil)
+            segmentIDs: available ? ["s\(startMs)"] : [], quote: nil, speakerID: nil)
     }
 
     private static func line(
