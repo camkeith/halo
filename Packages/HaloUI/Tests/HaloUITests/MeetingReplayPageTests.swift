@@ -1323,8 +1323,8 @@ extension MeetingReplayReaderTests {
     /// The code auditor's probe (round 2): the playing line sits 6 pt from the top of the page, under the strip, when
     /// the person jumps to it or seeks to it. The strip covers the page's top margin, so the line is out of view, and
     /// the reader brings it out below the strip. Under Reduce Motion, so the reader's move lands at once: an animated
-    /// move runs on the Mac's time while a driven page's clock runs ten times faster, and could outlast the reader's
-    /// goal on a loaded Mac (the run audit's flake of round 3).
+    /// move runs on the Mac's time while a driven page's clock runs up to ten times faster, and could outlast the
+    /// reader's goal (the run audit's flake of round 3).
     @Test(arguments: ["jump", "seek"]) func thePlayingLineComesOutFromUnderTheStrip(_ how: String) async throws {
         let page = try Page(
             Self.call(300), tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter),
@@ -1434,7 +1434,9 @@ extension MeetingReplayReaderTests {
                 page.host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(10))
             }
-            if let top = Self.place(of: index, in: page), top < stripBottom - 1 { hidden.append("line \(index) at \(top)") }
+            if let top = Self.place(of: index, in: page), top < stripBottom - 1 {
+                hidden.append("line \(index) at \(top)")
+            }
         }
         #expect(hidden.isEmpty, "the playing line was under the strip (bottom \(stripBottom)): \(hidden)")
     }
@@ -1530,7 +1532,8 @@ extension MeetingReplayReaderTests {
         let expected = place == .top ? before + 34 : before
         #expect(
             abs(after - expected) < 1,
-            "\(place): line \(line) went from \(before) to \(after) (\(immediate) after one layout), page \(y) to \(page.y)")
+            "\(place): line \(line) went from \(before) to \(after) (\(immediate) after one layout), page \(y) to \(page.y)"
+        )
         if place == .top {
             #expect(abs(page.y + page.scroll.contentInsets.top) < 1, "a page at its top goes to its new top: \(page.y)")
         }
@@ -1575,10 +1578,12 @@ extension MeetingReplayReaderTests {
         try #require(try await Self.holdsStill(page))
         let before = try #require(Self.place(of: 297, in: page))
         let y = page.y
-        for strip in [nil, MeetingChapterStrip(hasChapters: false, current: nil), MeetingChapterStrip(
-            hasChapters: true, current: Self.chapter), nil]
-        {
-            page.host.rootView = Page.view(segments, reader: page.reader, tab: .transcript, chapters: strip, room: false)
+        for strip in [
+            nil, MeetingChapterStrip(hasChapters: false, current: nil),
+            MeetingChapterStrip(hasChapters: true, current: Self.chapter), nil,
+        ] {
+            page.host.rootView = Page.view(
+                segments, reader: page.reader, tab: .transcript, chapters: strip, room: false)
             for _ in 0..<5 {
                 page.tick(0.01)
                 page.host.layoutSubtreeIfNeeded()
@@ -1728,7 +1733,8 @@ extension MeetingReplayReaderTests {
         let stripBottom = page.scroll.convert(page.scroll.bounds, to: nil).maxY - page.scroll.contentInsets.top
         let track = scroller.convert(scroller.bounds, to: nil)
         let knob = scroller.convert(scroller.rect(for: .knob), to: nil)
-        #expect(track.maxY <= stripBottom + 0.5, "the track \(track) goes under the strip, which ends at \(stripBottom)")
+        #expect(
+            track.maxY <= stripBottom + 0.5, "the track \(track) goes under the strip, which ends at \(stripBottom)")
         #expect(knob.height > 0 && knob.maxY <= stripBottom + 0.5, "the knob \(knob), the strip ends at \(stripBottom)")
     }
 }
