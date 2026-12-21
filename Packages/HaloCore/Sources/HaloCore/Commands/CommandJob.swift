@@ -29,7 +29,9 @@ public struct CommandJob: Sendable, Equatable {
         let length = (source as NSString).length
         var merged: [Range<Int>] = []
         for range in outside.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-            let clamped = max(0, range.lowerBound)..<min(length, max(0, range.upperBound))
+            // Both ends are clamped, so a range that starts past the end is empty rather than a trap (round 8 N4).
+            let lower = min(length, max(0, range.lowerBound))
+            let clamped = lower..<min(length, max(lower, range.upperBound))
             guard !clamped.isEmpty else { continue }
             if let last = merged.last, clamped.lowerBound <= last.upperBound {
                 merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, clamped.upperBound)
