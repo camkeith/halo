@@ -510,8 +510,9 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await manager.keepsNothing)
     }
 
-    /// Audit run-1: a question that waits, here behind dictation, does not hold what is kept past five minutes after
-    /// the last reply, and keeps nothing itself when it runs.
+    /// Audit run-1 and run-2: a question that waits for its turn, here behind a request that dictation holds, does not
+    /// hold what is kept past five minutes after the last reply. It starts after the drop, so it reads its whole prompt
+    /// and keeps its own state, whose reply starts the five minutes again.
     @Test func aWaitingQuestionDoesNotStopTheFiveMinutes() async throws {
         let clock = ManualClock()
         let h = try await ready(clock: clock)
@@ -539,6 +540,32 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         var read: [Int: Int] = [:]
         for case .prefill(let runner, let tokens) in h.log.all.dropFirst(before) { read[runner, default: 0] += tokens }
         #expect(read.values.contains(whole))
+        #expect(await !manager.keepsNothing)
+        #expect(clock.sleeperCount == 1)
+    }
+
+    /// Audit run-2: a lone question that dictation holds before its first step when the five minutes run out has
+    /// already started reading, so the drop also stops it from keeping anything.
+    @Test func aQuestionHeldByDictationWhenTheFiveMinutesEndKeepsNothing() async throws {
+        let clock = ManualClock()
+        let h = try await ready(clock: clock)
+        _ = try await prefilled(h, 1_200)
+        await eventually { clock.sleeperCount == 1 }
+        let checkpoints = h.log.checkpoints.withLock { $0 }
+        await h.gate.setGuard(held: true, sequence: 1)
+        var request = Self.ask(String(repeating: "b", count: 1_200), maxTokens: 4)
+        request.removals = 0
+        let manager = h.manager
+        let asking = Task { [request] in try await manager.generate(request) }
+        await eventually { await h.gate.waiterCount == 1 }
+        #expect(await !manager.keepsNothing)
+
+        clock.advance(by: ModelManager.reuseIdle)
+        await eventually("the five minutes waited for a held question") { await manager.keepsNothing }
+        await h.gate.setGuard(held: false, sequence: 2)
+        #expect(try await asking.value.text == "OK")
+        #expect(h.log.checkpoints.withLock { $0 } == checkpoints)
+        #expect(await manager.keepsNothing)
     }
 
     /// Task 2.10's longest step: a request that may keep nothing (no count, another role, background steps) copies and
