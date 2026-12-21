@@ -73,9 +73,11 @@ public struct CommandJob: Sendable, Equatable {
         }
     }
 
-    /// Whether write commands wait for a Mac of 32 GB or more (D16 at eb76fe063: Qwen3.5-4B, the 16 GB default, wrote
-    /// 18 of 24 cases). Off until the rerun with the held-out set decides; change commands run on every Mac.
-    public static let writesNeedLargeTier = false
+    /// Whether write commands wait for a Mac of 32 GB or more. On since the rerun at 6b0652500 (D16): Qwen3.5-4B, the
+    /// 16 GB default, passed the suite but wrote the held-out texts poorly (wrong sums, the note as its summary,
+    /// placeholders); Qwen3.5-9B and Qwen4 wrote them well enough for the panel's review. Change commands run on every
+    /// Mac.
+    public static let writesNeedLargeTier = true
 
     /// Whether this Mac runs write commands: always while `tierCheck` is off, else from the 32 GB tier up. An
     /// unreadable memory size counts as the smallest tier, as the model recommendation does.

@@ -875,13 +875,16 @@ import Testing
         }
     }
 
-    /// Write commands run on every Mac until the tier check is turned on; then only from the 32 GB tier up, while
-    /// change commands run everywhere (D16 at eb76fe063).
+    /// Write commands run only from the 32 GB tier up, while change commands run everywhere (D16 rerun at
+    /// 6b0652500); with the check off they would run on every Mac.
     @Test func writesWaitForTheThirtyTwoGigabyteTierOnlyWhenTheCheckIsOn() {
         let gib = HardwareModelTiers.gibibyte
-        #expect(!CommandJob.writesNeedLargeTier)
+        #expect(CommandJob.writesNeedLargeTier)
+        for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib - 1] {
+            #expect(!CommandJob.writesAvailable(memoryBytes: bytes), "\(String(describing: bytes))")
+        }
+        for bytes: UInt64? in [32 * gib, 64 * gib] { #expect(CommandJob.writesAvailable(memoryBytes: bytes)) }
         for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib, 64 * gib] {
-            #expect(CommandJob.writesAvailable(memoryBytes: bytes))
             #expect(CommandJob.writesAvailable(memoryBytes: bytes, tierCheck: false))
         }
         for bytes: UInt64? in [nil, 8 * gib, 16 * gib, 24 * gib, 32 * gib - 1] {
