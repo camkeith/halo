@@ -706,6 +706,15 @@ enum ChangeJournal {
     static func undoStep(
         _ db: Database, turnID: String, createdAt: String, indexedAt: String? = nil, includesAsk: Bool = false
     ) throws -> [UndoResult] {
+        // Judging a set and then reverting it follow the same saves: the walk runs once (`CarryMemo`).
+        try CarryMemo.$current.withValue(CarryMemo()) {
+            try undoStepOnce(db, turnID: turnID, createdAt: createdAt, indexedAt: indexedAt, includesAsk: includesAsk)
+        }
+    }
+
+    private static func undoStepOnce(
+        _ db: Database, turnID: String, createdAt: String, indexedAt: String?, includesAsk: Bool
+    ) throws -> [UndoResult] {
         let sets = try Row.fetchAll(
             db,
             sql: """
@@ -816,6 +825,9 @@ enum ChangeJournal {
             guard !skipping.contains(row["note_id"] as String), let current: String = row["current_id"] else {
                 continue
             }
+            // With no labelled unit left, none of Halo's words can stand: no need to follow the saves.
+            let currentRuns = try TaintRuns.load(db, versionID: current)
+            guard !currentRuns.isEmpty else { continue }
             let before: String? = row["before_id"]
             let afterBody = try SectionManifest.body(db, versionID: row["after_id"])
             let currentBody = try SectionManifest.body(db, versionID: current)
@@ -825,7 +837,7 @@ enum ChangeJournal {
                 afterBody: afterBody,
                 afterRuns: try TaintRuns.load(db, versionID: row["after_id"]),
                 currentBody: currentBody,
-                currentRuns: try TaintRuns.load(db, versionID: current),
+                currentRuns: currentRuns,
                 carried: try carried(
                     db, noteID: row["note_id"], from: row["after_id"], afterBody: afterBody, to: current,
                     currentBody: currentBody),
@@ -874,6 +886,18 @@ enum ChangeJournal {
     /// The matcher pairs letters, not lines: a save that deletes a line can pair its first letters with a
     /// neighbouring line that shares them (a list marker), and those then count as carried (design D7).
     private static func carried(
+        _ db: Database, noteID: String, from afterID: String, afterBody: String, to currentID: String,
+        currentBody: String
+    ) throws -> [LineMerge.Carry] {
+        let key = afterID + "\u{0}" + currentID
+        if let known = CarryMemo.current?.maps[key] { return known }
+        let map = try walk(
+            db, noteID: noteID, from: afterID, afterBody: afterBody, to: currentID, currentBody: currentBody)
+        CarryMemo.current?.maps[key] = map
+        return map
+    }
+
+    private static func walk(
         _ db: Database, noteID: String, from afterID: String, afterBody: String, to currentID: String,
         currentBody: String
     ) throws -> [LineMerge.Carry] {
@@ -1202,9 +1226,10 @@ enum ChangeJournal {
             try requireVersion(db, versionID: afterID, noteID: noteID)
             let afterBody = try SectionManifest.body(db, versionID: afterID)
             let afterRuns = try TaintRuns.load(db, versionID: afterID)
-            // Which copy of a moved line is Halo's: only for a change that wrote labelled text.
+            // Which copy of a moved line is Halo's: only for a change that wrote labelled text, while the note holds
+            // a labelled unit (with none, every line is the owner's and the copies cannot differ).
             var carry: [LineMerge.Carry]?
-            if !afterRuns.isEmpty, let versionID {
+            if !afterRuns.isEmpty, !runs.isEmpty, let versionID {
                 carry = try carried(
                     db, noteID: noteID, from: afterID, afterBody: afterBody, to: versionID, currentBody: body)
                 if !nextBody.utf8.elementsEqual(body.utf8), let known = carry {
@@ -1924,4 +1949,12 @@ public enum ChangeMessage {
         default: throw StoreError.invalidJournal
         }
     }
+}
+
+/// The carry maps (`ChangeJournal.carried`) one `undoStep` computes, by the change's after version and the note's
+/// current version, so judging a set and then reverting it walk the saves once. Bound only for the length of one
+/// synchronous `undoStep` call inside the store's write, which is the only code that touches it.
+final class CarryMemo: @unchecked Sendable {
+    @TaskLocal static var current: CarryMemo?
+    var maps: [String: [LineMerge.Carry]] = [:]
 }
