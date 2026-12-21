@@ -914,7 +914,12 @@ public enum CommandGuard {
         // only stresses itself (round 9 run B2, round 10): emphasis never makes "use it, very important" style.
         if words.isEmpty { return true }
         // A part that points at text or at what follows asks for more than style ("use it", "see below", "do this:").
-        guard words.isSubset(of: styleWords.union(styleHelpers).union(fillerWords)), !pointsAtText(text),
+        // The listed pointing words and keep, use and be verbs may stand in a style direction ("keep these short",
+        // "Behalte es kurz."; round 13 run B1); `pointsAtText` still makes "use it" and "use it, very important" orders.
+        guard
+            words.isSubset(
+                of: styleWords.union(styleHelpers).union(fillerWords).union(pointingWords).union(styleVerbs)),
+            !pointsAtText(text),
             !pointsForward(text)
         else { return false }
         return !words.isDisjoint(with: styleTerms)
