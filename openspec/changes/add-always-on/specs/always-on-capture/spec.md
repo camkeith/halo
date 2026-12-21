@@ -68,7 +68,7 @@ Always-on SHALL store sound only around detected speech, from 2 seconds before i
 - **THEN** the conversations together hold every second
 
 ### Requirement: Halo does not record itself
-While Halo plays its own sound, Always-on SHALL store silence, from each own-sound start to its stop plus the output latency and 100 ms, by the signals' instants in whatever order and through whichever recorder they arrive, across a Resume too, and SHALL store the speech after the stop, except speech already written when a start that came more than the 1 s holdback late, before its stop, zeroed it.
+While Halo plays its own sound, Always-on SHALL store silence, from each own-sound start to its stop plus the output latency and 100 ms, by the signals' instants in whatever order and through whichever recorder they arrive, across a Resume too, and SHALL store the speech after the stop, except speech written before the stop's signal reached Always-on, or, with no recorder running, before the start's signal did; that speech stays silent.
 
 #### Scenario: Own sound
 - **WHEN** Halo plays a recording on speakers while Always-on records
