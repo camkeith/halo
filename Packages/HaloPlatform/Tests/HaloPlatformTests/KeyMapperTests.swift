@@ -86,18 +86,19 @@ struct KeyMapperTests {
         // Letting go of the wider modifier first leaves Control and Option spent.
         #expect(first.map(flags(key, [.maskControl, .maskAlternate], 5)) == .none)
         #expect(!first.isHeld)
-        // Control and Option first: the wider modifier discards the session as another key would, never as a
-        // key-up (a key-up within the minimum hold is a tap, which locks or toggles).
+        // Control and Option first: the wider modifier joining is `chordWidened` (once per join), never a key-up (a
+        // key-up within the minimum hold is a tap, which locks or toggles); the chord stays held, as before.
         var last = KeyMapper(controlOption: true)
         _ = last.map(flags(Self.control, .maskControl, 1))
         #expect(
             last.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 2)) == .input(.keyDown(at: 2, chord: true)))
-        #expect(last.map(flags(key, widener.union([.maskControl, .maskAlternate]), 3)) == .input(.otherKey(at: 3)))
-        #expect(!last.isHeld)
-        #expect(last.map(down(CGKeyCode(kVK_ANSI_1), 4)) == .none)
+        #expect(last.map(flags(key, widener.union([.maskControl, .maskAlternate]), 3)) == .input(.chordWidened(at: 3)))
+        #expect(last.isHeld)
+        // A second wider modifier while one is down is not another join.
+        let other = widener == .maskCommand ? CGEventFlags.maskShift : .maskCommand
+        #expect(last.map(flags(Self.shift, widener.union(other).union([.maskControl, .maskAlternate]), 4)) == .none)
         #expect(last.map(flags(key, [.maskControl, .maskAlternate], 5)) == .none)
-        #expect(last.map(flags(Self.leftOption, .maskControl, 6)) == .none)
-        // Once Option was released, Control and Option alone is the chord again.
+        #expect(last.map(flags(Self.leftOption, .maskControl, 6)) == .input(.keyUp(at: 6)))
         #expect(
             last.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 7)) == .input(.keyDown(at: 7, chord: true)))
         // With Control and Option as the key itself.
@@ -105,6 +106,73 @@ struct KeyMapperTests {
         #expect(own.map(flags(key, widener, 1)) == .none)
         #expect(own.map(flags(Self.leftOption, widener.union([.maskControl, .maskAlternate]), 2)) == .none)
         #expect(!own.isHeld)
+    }
+
+    /// The mapper feeding the machine (add-notes-live-editing D15), as the run audit's round 2 probe does.
+    private func run(_ events: [(KeyEvent, Int)]) -> DictationMachine {
+        var mapper = KeyMapper(controlOption: true)
+        var machine = DictationMachine()
+        for (event, ms) in events {
+            if case .input(let input) = mapper.map(event) { _ = machine.handle(input, at: .milliseconds(ms)) }
+        }
+        return machine
+    }
+
+    private static let command = CGKeyCode(kVK_Command)
+    private static let shift = CGKeyCode(kVK_Shift)
+    private static let co: CGEventFlags = [.maskControl, .maskAlternate]
+
+    /// ⌃⌥⌘1 pressed ⌃⌥ first within the double-tap window of a bare ⌃⌥ tap: the hands-free session that press
+    /// locked is discarded as ⌘ joins, and nothing keeps running.
+    @Test func headingChordAfterATapLeavesNoDictation() {
+        let machine = run([
+            (flags(Self.control, .maskControl, 0), 0), (flags(Self.leftOption, Self.co, 10), 10),
+            (flags(Self.leftOption, .maskControl, 110), 110), (flags(Self.control, [], 120), 120),
+            (flags(Self.control, .maskControl, 400), 400), (flags(Self.leftOption, Self.co, 410), 410),
+            (flags(Self.command, Self.co.union(.maskCommand), 430), 430),
+            (down(CGKeyCode(kVK_ANSI_1), 450), 450), (flags(Self.command, Self.co, 500), 500),
+            (flags(Self.leftOption, .maskControl, 510), 510), (flags(Self.control, [], 520), 520),
+        ])
+        #expect(machine.snapshot.active == nil)
+        // A plain ⌃⌥ tap right after does not lock: the discarded chord left no tap behind.
+        let after = run([
+            (flags(Self.control, .maskControl, 400), 400), (flags(Self.leftOption, Self.co, 410), 410),
+            (flags(Self.command, Self.co.union(.maskCommand), 430), 430), (flags(Self.command, Self.co, 440), 440),
+            (flags(Self.leftOption, .maskControl, 450), 450), (flags(Self.control, [], 460), 460),
+            (flags(Self.control, .maskControl, 600), 600), (flags(Self.leftOption, Self.co, 610), 610),
+        ])
+        #expect(after.snapshot.active?.mode == .pushToTalk)
+    }
+
+    /// A ⇧ or ⌘ tap 3 s into a ⌃⌥ hold does nothing, as before this change: the hold goes on and its release ends
+    /// the dictation normally.
+    @Test(arguments: [CGEventFlags.maskShift, .maskCommand])
+    func aLateWidenerTapKeepsTheHold(widener: CGEventFlags) {
+        let key = widener == .maskShift ? Self.shift : Self.command
+        let held = run([
+            (flags(Self.control, .maskControl, 0), 0), (flags(Self.leftOption, Self.co, 10), 10),
+            (flags(key, Self.co.union(widener), 3_000), 3_000), (flags(key, Self.co, 3_100), 3_100),
+        ])
+        #expect(held.snapshot.active?.mode == .pushToTalk)
+        var machine = held
+        _ = machine.handle(.keyUp(at: 0), at: .milliseconds(4_000))
+        #expect(machine.snapshot.active == nil)
+        #expect(machine.snapshot.finalizing == [1])
+    }
+
+    /// ⌘ joining within the minimum hold of a push-to-talk chord discards it; with Fn as the key, ⌘ changes nothing.
+    @Test func anEarlyWidenerDiscardsOnlyAChordSession() {
+        let chord = run([
+            (flags(Self.control, .maskControl, 0), 0), (flags(Self.leftOption, Self.co, 10), 10),
+            (flags(Self.command, Self.co.union(.maskCommand), 200), 200),
+        ])
+        #expect(chord.snapshot.active == nil)
+        #expect(chord.snapshot.finalizing.isEmpty)
+        let fn = run([
+            (flags(Self.fn, .maskSecondaryFn, 0), 0),
+            (flags(Self.command, [.maskSecondaryFn, .maskCommand], 100), 100),
+        ])
+        #expect(fn.snapshot.active?.mode == .pushToTalk)
     }
 
     /// A ⌘ or ⇧ key-up while a dictation key other than the chord is held changes nothing.

@@ -22,6 +22,8 @@ public enum MachineInput: Sendable, Equatable {
     case keyUp(at: UInt64)
     /// A non-modifier key went down while the key or chord was held.
     case otherKey(at: UInt64)
+    /// ⌘ or ⇧ joined the held Control and Option chord: a menu chord such as ⌃⌥⌘1 (add-notes-live-editing D15).
+    case chordWidened(at: UInt64)
     /// Space while Fn is held (the `fnSpace` Carbon hotkey).
     case space
     /// Esc (Carbon, session only).
@@ -184,6 +186,7 @@ public struct DictationMachine: Sendable {
         case .keyDown(_, let chord): return keyDown(chord: chord, at: time)
         case .keyUp: return keyUp(at: time)
         case .otherKey: return otherKey(at: time)
+        case .chordWidened: return chordWidened(at: time)
         case .space: return space()
         case .escape: return escape(at: time)
         case .pause: return pause(at: time)
@@ -249,6 +252,16 @@ public struct DictationMachine: Sendable {
     private mutating func otherKey(at time: Duration) -> [MachineEffect] {
         guard let active, active.session.mode == .pushToTalk, press?.swallowed != true else { return [] }
         guard active.session.startedByChord || time - active.startedAt < configuration.minimumHold else { return [] }
+        return drop(.cancel(active.session.id), outcome: .discarded)
+    }
+
+    /// A session this chord press started, push-to-talk or the hands-free one a double tap locked, is discarded
+    /// when ⌘ or ⇧ joins within the minimum hold: the press was a menu chord. Later, as before, nothing changes.
+    private mutating func chordWidened(at time: Duration) -> [MachineEffect] {
+        guard let press, press.chord, !press.swallowed, let active, active.session.startedByChord,
+            time - active.startedAt < configuration.minimumHold
+        else { return [] }
+        self.press?.swallowed = true
         return drop(.cancel(active.session.id), outcome: .discarded)
     }
 
