@@ -107,4 +107,43 @@ import Testing
             #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 0, end: 12, label: .thirdParty)])
         }
     }
+
+    private func lastSet(_ store: LocalStore) async throws -> String {
+        try await store.withDatabase { db in
+            try #require(try String.fetchOne(db, sql: "SELECT id FROM change_set ORDER BY seq DESC LIMIT 1"))
+        }
+    }
+
+    /// An outside paste stays third-party while the owner types around it, moves it, cuts and pastes it back, and
+    /// undoes the last save: each save sends the paste's label with it, and Undo restores the earlier version's.
+    @Test func anOutsidePasteStaysThirdPartyThroughEdits() async throws {
+        try await withNote("Own", runs: []) { store, note in
+            try await save(store, note, "Own\nTide 9am", [TaintRun(start: 4, end: 12, label: .thirdParty)])
+            try await save(store, note, "Note: Own\nTide 9am!", [TaintRun(start: 10, end: 18, label: .thirdParty)])
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 10, end: 18, label: .thirdParty)])
+            try await save(store, note, "Tide 9am\nNote: Own\n!", [TaintRun(start: 0, end: 8, label: .thirdParty)])
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 0, end: 8, label: .thirdParty)])
+            try await save(store, note, "Note: Own\n!\nTide 9am", [TaintRun(start: 12, end: 20, label: .thirdParty)])
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 12, end: 20, label: .thirdParty)])
+            _ = try await store.undoChangeSet(id: try await lastSet(store), at: time + 120)
+            #expect(try await store.noteBody(id: note) == "Tide 9am\nNote: Own\n!")
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 0, end: 8, label: .thirdParty)])
+        }
+    }
+
+    /// Halo's line keeps its label through owner saves elsewhere; letters the owner retypes in it are the owner's;
+    /// and a save whose map drops Halo's label on a line it left whole is carried, not refused: the line keeps it.
+    @Test func halosLabelsStayUnlessTheOwnerRetypesThem() async throws {
+        try await withNote("Own", runs: []) { store, note in
+            _ = try await store.commitNote(
+                id: note, title: "List", body: "Own\nHalo line", author: .agent,
+                runs: [TaintRun(start: 4, end: 13, label: .mixed)], at: time + 30)
+            try await save(store, note, "Own!\nHalo line", [TaintRun(start: 5, end: 14, label: .mixed)])
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 5, end: 14, label: .mixed)])
+            try await save(store, note, "Own!\nHalo LINE", [TaintRun(start: 5, end: 10, label: .mixed)])
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 5, end: 10, label: .mixed)])
+            try await save(store, note, "Own!!\nHalo LINE", [])
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 6, end: 11, label: .mixed)])
+        }
+    }
 }
