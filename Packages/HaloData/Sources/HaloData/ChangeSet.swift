@@ -770,8 +770,8 @@ enum ChangeJournal {
             && note["title"] as String? == written("title", "after_value")
     }
 
-    /// A body field of the set whose text the merge could not take out, while Halo's labels still mark new lines.
-    /// A created note's body counts from an empty one.
+    /// A body field of the set whose text the merge could not take out, while units the set wrote still stand with
+    /// Halo's labels in new lines. A created note's body counts from an empty one.
     private static func leavesHalosText(_ db: Database, setID: String, skipping: Set<String>) throws -> Bool {
         for row in try Row.fetchAll(
             db,
@@ -788,17 +788,59 @@ enum ChangeJournal {
                 continue
             }
             let before: String? = row["before_id"]
+            let afterBody = try SectionManifest.body(db, versionID: row["after_id"])
+            let currentBody = try SectionManifest.body(db, versionID: current)
             if try LineMerge.leavesLabelledText(
                 beforeBody: try before.map { try SectionManifest.body(db, versionID: $0) } ?? "",
                 beforeRuns: try TaintRuns.load(db, versionID: before),
-                afterBody: try SectionManifest.body(db, versionID: row["after_id"]),
-                currentBody: try SectionManifest.body(db, versionID: current),
-                currentRuns: try TaintRuns.load(db, versionID: current))
+                afterBody: afterBody,
+                afterRuns: try TaintRuns.load(db, versionID: row["after_id"]),
+                currentBody: currentBody,
+                currentRuns: try TaintRuns.load(db, versionID: current),
+                carried: try carried(
+                    db, setID: setID, noteID: row["note_id"], from: row["after_id"], afterBody: afterBody,
+                    to: current, currentBody: currentBody))
             {
                 return true
             }
         }
         return false
+    }
+
+    /// For each unit of the note's current text, the unit of `afterBody` that its label was carried from, following
+    /// the note's journaled body changes after the set one save at a time with the matcher that stores labels
+    /// (`TaintRuns.matchedOldIndex`), so text that only looks like the set's (another step's line sharing letters)
+    /// is not taken for it. A version the journal no longer leads to (history thinned, a save outside the journal)
+    /// is matched once, directly, to the current text.
+    private static func carried(
+        _ db: Database, setID: String, noteID: String, from afterID: String, afterBody: String, to currentID: String,
+        currentBody: String
+    ) throws -> [Int?] {
+        let later = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT change_field.before_version_id AS before_id, change_field.after_version_id AS after_id
+                FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
+                WHERE change_set.seq > (SELECT seq FROM change_set WHERE id = ?)
+                  AND change_field.object_kind = 'note' AND change_field.object_id = ?
+                  AND change_field.field_name = 'body' AND change_field.after_version_id IS NOT NULL
+                ORDER BY change_set.seq
+                """, arguments: [setID, noteID])
+        var version = afterID
+        var units = Array(afterBody.utf16)
+        var map: [Int?] = units.indices.map { $0 }
+        for row in later where version != currentID && row["before_id"] as String? == version {
+            let next: String = row["after_id"]
+            guard let body = try? SectionManifest.body(db, versionID: next) else { break }
+            let nextUnits = Array(body.utf16)
+            map = try TaintRuns.matchedOldIndex(previous: units, next: nextUnits).map { $0.flatMap { map[$0] } }
+            (version, units) = (next, nextUnits)
+        }
+        if version != currentID {
+            let currentUnits = Array(currentBody.utf16)
+            map = try TaintRuns.matchedOldIndex(previous: units, next: currentUnits).map { $0.flatMap { map[$0] } }
+        }
+        return map
     }
 
     /// Thirty days after a folder or tag was deleted (its latest deletion is at or before `cutoff`, and it was not
@@ -1101,6 +1143,7 @@ enum ChangeJournal {
                 beforeBody: try SectionManifest.body(db, versionID: beforeID),
                 beforeRuns: try TaintRuns.load(db, versionID: beforeID),
                 afterBody: try SectionManifest.body(db, versionID: afterID),
+                afterRuns: try TaintRuns.load(db, versionID: afterID),
                 currentBody: nextBody,
                 currentRuns: runs
             )

@@ -13,9 +13,11 @@ enum LineMerge {
     }
 
     /// Reverts the change from `beforeBody` to `afterBody` against `currentBody`.
-    /// When `currentBody` is still `afterBody`, the text is `beforeBody`.
+    /// When `currentBody` is still `afterBody`, the text is `beforeBody`. `afterRuns` are the labels the change wrote;
+    /// only a line that still carries them can be taken out as one the owner moved.
     static func revert(
-        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, currentBody: String, currentRuns: [TaintRun]
+        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun] = [],
+        currentBody: String, currentRuns: [TaintRun]
     ) throws -> Result {
         let exact = try revert(
             beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
@@ -26,42 +28,52 @@ enum LineMerge {
             currentRuns: currentRuns, loose: true)
         guard loose.kept else { return loose }
         return try movedAdditions(
-            beforeBody: beforeBody, afterBody: afterBody, currentBody: currentBody, currentRuns: currentRuns)
+            beforeBody: beforeBody, afterBody: afterBody, afterRuns: afterRuns, currentBody: currentBody,
+            currentRuns: currentRuns)
             ?? exact
     }
 
-    /// A change that only added lines, whose every added line is still in the note unchanged but not where it was
-    /// put (the owner moved it): those lines come out wherever they are now, and every other line stays as it is.
-    /// Nil when the change also removed or replaced lines, or an added line is no longer in the note as written.
+    /// A change that only added lines, whose every added line is still in the note unchanged, with the labels the
+    /// change wrote, but not where it was put (the owner moved it, and the editor's cut and paste keeps labels):
+    /// those lines come out wherever they are now, and every other line stays as it is. Nil when the change also
+    /// removed or replaced lines, wrote a first-party line, or an added line is no longer in the note with its text
+    /// and labels. A line the owner typed is first-party and never matches, nor does a pasted copy with another label.
     private static func movedAdditions(
-        beforeBody: String, afterBody: String, currentBody: String, currentRuns: [TaintRun]
+        beforeBody: String, afterBody: String, afterRuns: [TaintRun], currentBody: String, currentRuns: [TaintRun]
     ) throws -> Result? {
         let before = try lines(of: beforeBody)
         let after = try lines(of: afterBody)
         let current = try lines(of: currentBody)
         let edits = try myers(before.map { key($0.text, true) }, after.map { key($0.text, true) })
-        var added: [String] = []
+        let afterLabels = try TaintRuns.labels(for: afterBody, runs: afterRuns)
+        let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
+        /// A line's text and labels without its line break.
+        func written(_ line: TextLine, _ labels: [TaintLabel]) -> (text: String, labels: ArraySlice<TaintLabel>) {
+            let text = key(line.text, true)
+            return (text, labels[line.utf16Start..<(line.utf16Start + text.utf16.count)])
+        }
+        var added: [(text: String, labels: ArraySlice<TaintLabel>)] = []
         for edit in edits {
             switch edit {
             case .delete: return nil
             case .insert(let line):
-                let text = key(after[line].text, true)
-                if !text.trimmingCharacters(in: .whitespaces).isEmpty { added.append(text) }
+                let line = written(after[line], afterLabels)
+                guard !line.text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                guard line.labels.allSatisfy({ $0 != .firstParty }) else { return nil }
+                added.append(line)
             case .equal: break
             }
         }
         guard !added.isEmpty else { return nil }
-        let currentLabels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
-        func isFirstParty(_ line: TextLine) -> Bool {
-            currentLabels[line.utf16Start..<line.utf16End].allSatisfy { $0 == .firstParty }
-        }
         var removed = Set<Int>()
-        for text in added {
-            // A copy Halo labelled first, then the last copy: a line the note had before keeps an earlier place.
-            let candidates = current.indices.filter { !removed.contains($0) && key(current[$0].text, true) == text }
-            guard let pick = candidates.last(where: { !isFirstParty(current[$0]) }) ?? candidates.last else {
-                return nil
+        for line in added {
+            // The last copy: a line the note had before keeps an earlier place.
+            let pick = current.indices.last { index in
+                let candidate = written(current[index], currentLabels)
+                return !removed.contains(index) && candidate.text.utf8.elementsEqual(line.text.utf8)
+                    && candidate.labels.elementsEqual(line.labels)
             }
+            guard let pick else { return nil }
             removed.insert(pick)
         }
         // The rest must still hold every line the note had before, as many times.
@@ -117,23 +129,44 @@ enum LineMerge {
         return Result(body: merged.body, runs: merged.runs, kept: applied.kept)
     }
 
-    /// Whether undoing the change leaves text that the note did not have before and that is not the owner's: the
-    /// revert keeps a hunk, and a line of `currentBody` that `beforeBody` lacked still holds a unit labelled `mixed` or
-    /// `third-party`. Halo writes only those labels, and the owner's typing is first-party, so a word the owner changed
-    /// inside Halo's line leaves the rest of it Halo's, while a line the owner wrote holds none. Undo must not then be
-    /// called done.
+    /// Whether undoing the change leaves text that this change wrote: the revert keeps a hunk, and a line of
+    /// `currentBody` that `beforeBody` lacked still holds a unit that is labelled `mixed` or `third-party` and that was
+    /// carried from a unit the change added (one of `afterBody` with no match in `beforeBody`, with the change's label,
+    /// not white space). `carried` maps each current unit to the after unit its label came from (the store follows
+    /// the saves in between); without it the character matcher of stored labels (`TaintRuns.matchedOldIndex`) maps
+    /// `afterBody` to `currentBody` directly. Labelled text the change never wrote (a clipping, another step's line)
+    /// does not count. A word the owner changed inside Halo's line leaves the rest of it Halo's. Undo must not then
+    /// be called done.
+    ///
+    /// Labels follow the store, not the keyboard: when the owner types over Halo's text in one save without claimed
+    /// runs, or the editor sends runs that leave the typed units unclaimed, the matcher can carry Halo's label onto
+    /// letters they typed (design D7).
     static func leavesLabelledText(
-        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, currentBody: String, currentRuns: [TaintRun]
+        beforeBody: String, beforeRuns: [TaintRun], afterBody: String, afterRuns: [TaintRun], currentBody: String,
+        currentRuns: [TaintRun], carried: [Int?]? = nil
     ) throws -> Bool {
         let result = try revert(
-            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, currentBody: currentBody,
-            currentRuns: currentRuns)
+            beforeBody: beforeBody, beforeRuns: beforeRuns, afterBody: afterBody, afterRuns: afterRuns,
+            currentBody: currentBody, currentRuns: currentRuns)
         guard result.kept else { return false }
-        let old = Set(try lines(of: beforeBody).map { key($0.text, true) })
+        let afterUnits = Array(afterBody.utf16)
+        let currentUnits = Array(currentBody.utf16)
+        let fromBefore = try TaintRuns.matchedOldIndex(previous: Array(beforeBody.utf16), next: afterUnits)
+        let afterLabels = try TaintRuns.labels(for: afterBody, runs: afterRuns)
+        let space = Set(" \t\n\r".utf16)
+        let wrote = afterUnits.indices.map { index in
+            fromBefore[index] == nil && afterLabels[index] != .firstParty && !space.contains(afterUnits[index])
+        }
+        let fromAfter = try carried ?? TaintRuns.matchedOldIndex(previous: afterUnits, next: currentUnits)
+        guard fromAfter.count == currentUnits.count, fromAfter.allSatisfy({ $0.map(wrote.indices.contains) ?? true })
+        else { throw StoreError.invalidJournal }
         let labels = try TaintRuns.labels(for: currentBody, runs: currentRuns)
+        let old = Set(try lines(of: beforeBody).map { key($0.text, true) })
         return try lines(of: currentBody).contains { line in
             !old.contains(key(line.text, true))
-                && labels[line.utf16Start..<line.utf16End].contains { $0 != .firstParty }
+                && (line.utf16Start..<line.utf16End).contains { index in
+                    labels[index] != .firstParty && fromAfter[index].map { wrote[$0] } == true
+                }
         }
     }
 
