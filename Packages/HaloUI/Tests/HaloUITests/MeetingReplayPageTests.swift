@@ -59,9 +59,16 @@ extension MeetingReplayReaderTests {
         @objc private func moved() { if ys.last != clip.bounds.minY { ys.append(clip.bounds.minY) } }
     }
 
+    /// The reader's clock on a driven page: it moves only with the page's frames.
+    private final class FrameClock: @unchecked Sendable {
+        var now = 0.0
+    }
+
     /// A meeting page that plays, above a player's height.
     @MainActor private final class Page {
         let reader: MeetingReplayReader
+        /// Nil on a page whose reader keeps the Mac's time.
+        private let clock: FrameClock?
         let window: KeyWindow
         let host: NSHostingView<AnyView>
         let scroll: NSScrollView
@@ -74,10 +81,13 @@ extension MeetingReplayReaderTests {
         init(
             _ segments: [MeetingSegmentInput], cited: String? = nil, summary: MeetingSummaryViewState? = nil,
             tab: MeetingTab? = nil, reached: Int? = nil, mouseIsDown: @escaping () -> Bool = { false },
-            chapters: MeetingChapterStrip? = nil, room: Bool = true
+            chapters: MeetingChapterStrip? = nil, room: Bool = true, driven: Bool = false
         ) throws {
+            let clock = driven ? FrameClock() : nil
+            self.clock = clock
             reader = MeetingReplayReaderTests.reader(
-                Array(segments.prefix(reached ?? segments.count)), mouseIsDown: mouseIsDown)
+                Array(segments.prefix(reached ?? segments.count)), mouseIsDown: mouseIsDown,
+                now: clock.map { clock in { clock.now } } ?? { ProcessInfo.processInfo.systemUptime })
             host = NSHostingView(
                 rootView: Self.view(
                     segments, reader: reader, cited: cited, summary: summary, tab: tab, chapters: chapters,
@@ -112,6 +122,7 @@ extension MeetingReplayReaderTests {
             let end = ProcessInfo.processInfo.systemUptime + time
             while ProcessInfo.processInfo.systemUptime < end {
                 seconds += 0.01
+                clock?.now += Self.frame
                 reader.advance(to: seconds)
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(10))
@@ -121,9 +132,41 @@ extension MeetingReplayReaderTests {
         func settles(_ done: () -> Bool) async throws -> Bool {
             try await settle(host) {
                 seconds += 0.01
+                clock?.now += Self.frame
                 reader.advance(to: seconds)
                 return done()
             }
+        }
+
+        /// How far a driven page's clock moves in a frame: the reader's next scroll comes 5 frames after the last.
+        static let frame = 0.1
+
+        /// Plays from the playhead at line `index` until that line is on the page, on a driven page and without
+        /// motion: the reader's scrolls come after a number of frames and land at once, so the page gets there
+        /// however slowly a loaded Mac runs the frames. Reduce Motion is as it was afterwards.
+        func reach(_ index: Int) async throws -> Bool {
+            precondition(clock != nil, "a driven page")
+            let motion = PlayerMotion.override
+            PlayerMotion.override = true
+            defer { PlayerMotion.override = motion }
+            seek(to: Double(index) * 4 + 0.5, 1)
+            return try await frames {
+                seconds += 0.01
+                clock?.now += Self.frame
+                reader.advance(to: seconds)
+                return shows(index)
+            }
+        }
+
+        /// Runs frames until `done`, at most `limit` of them. A driven page waits by frames, never by time: other
+        /// suites that hold the main actor on a loaded Mac make the wait longer, never shorter.
+        func frames(_ limit: Int = 1_000, until done: () -> Bool) async throws -> Bool {
+            for _ in 0..<limit {
+                host.layoutSubtreeIfNeeded()
+                if done() { return true }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return false
         }
 
         func seek(to seconds: Double, _ seeks: Int) {
@@ -180,16 +223,21 @@ extension MeetingReplayReaderTests {
     private static let chapter = MeetingChapter(
         startMilliseconds: 600_000, endMilliseconds: 900_000, title: "Thermal", source: .topic)
 
-    /// Waits until the page has held still for a while, past the reader's own scroll and the layouts after it.
-    /// The page stops moving with the playhead held where it is, so a new line cannot start meanwhile (a loaded Mac
-    /// polls slower, and a playhead that kept going could reach the next line before 40 still polls).
+    /// Waits until nothing is left to move the page: the reader has no scroll of its own running and no layout after
+    /// a resize pending, and a layout pass driven here moves neither the page nor its content, on three polls in a row
+    /// (a target the reader set on the last frame reaches the page on the poll after it). It waits on that, by frames,
+    /// never on the page holding still for a time: other suites can hold the main actor for seconds on a loaded Mac.
+    /// The playhead is not moved meanwhile, so no new line starts.
     private static func holdsStill(_ page: Page) async throws -> Bool {
-        var still = 0
-        var last = page.y
-        return try await settle(page.host) {
-            still = abs(page.y - last) < 1 ? still + 1 : 0
-            last = page.y
-            return still >= 40
+        var rest = 0
+        return try await page.frames {
+            let y = page.y
+            let height = page.scroll.documentView?.frame.height
+            page.host.layoutSubtreeIfNeeded()
+            let still =
+                page.reader.isAtRest && abs(page.y - y) < 1 && page.scroll.documentView?.frame.height == height
+            rest = still ? rest + 1 : 0
+            return rest >= 3
         }
     }
 
@@ -204,10 +252,9 @@ extension MeetingReplayReaderTests {
     @Test(arguments: [false, true]) func theTitleComingMovesNoLine(_ following: Bool) async throws {
         let empty = MeetingChapterStrip(hasChapters: true, current: nil)
         let segments = Self.call(300)
-        let page = try Page(segments, tab: .transcript, chapters: empty)
+        let page = try Page(segments, tab: .transcript, chapters: empty, driven: true)
         defer { page.window.close() }
-        page.seek(to: 200.5, 1)
-        try #require(try await page.settles { page.shows(50) })
+        try #require(try await page.reach(50))
         // Following off before the wait, so only a layout could still move the page.
         if !following { page.reader.userScrolled() }
         try #require(try await Self.holdsStill(page))
@@ -232,10 +279,9 @@ extension MeetingReplayReaderTests {
     /// page goes on following.
     @Test func chaptersArrivingWhilePlayingKeepFollowing() async throws {
         let segments = Self.call(300)
-        let page = try Page(segments, tab: .transcript)
+        let page = try Page(segments, tab: .transcript, driven: true)
         defer { page.window.close() }
-        page.seek(to: 200.5, 1)
-        try #require(try await page.settles { page.shows(50) })
+        try #require(try await page.reach(50))
         try #require(try await Self.holdsStill(page))
         #expect(page.reader.isFollowing)
         page.host.rootView = Page.view(
@@ -262,29 +308,78 @@ extension MeetingReplayReaderTests {
         #expect(try titles(.transcript, nil) == 0)
     }
 
-    /// The room is decided when the page opens: a page opened without it (a meeting that cannot play) shows no band
-    /// and no strip, and keeps its lines where they are when the answer changes later; a page opened with it keeps it.
-    @Test(arguments: [false, true]) func theRoomIsDecidedWhenThePageOpens(_ opensWithRoom: Bool) async throws {
+    /// The room never goes once a page has it, and comes when it is offered later (the final pass finished on the open
+    /// page): a line under the reader keeps its place each time, and the strip shows the chapter.
+    @Test(arguments: [false, true]) func theRoomComesOnceAndNeverGoes(_ opensWithRoom: Bool) async throws {
         let segments = Self.call(300)
-        let page = try Page(segments, tab: .transcript, room: opensWithRoom)
+        let page = try Page(segments, tab: .transcript, room: opensWithRoom, driven: true)
         defer { page.window.close() }
-        page.seek(to: 200.5, 1)
-        try #require(try await page.settles { page.shows(50) })
+        try #require(try await page.reach(50))
         page.reader.userScrolled()
         try #require(try await Self.holdsStill(page))
         let before = try #require(Self.place(of: 50, in: page))
         let strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter)
+        for room in [!opensWithRoom, opensWithRoom] {
+            page.host.rootView = Page.view(segments, reader: page.reader, tab: .transcript, chapters: strip, room: room)
+            page.host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            page.host.layoutSubtreeIfNeeded()
+            let after = try #require(Self.place(of: 50, in: page))
+            #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after) with room \(room)")
+            let titles = Self.assisted(page.host) { elements in
+                elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
+            }
+            #expect(titles > 0)
+        }
+    }
+
+    enum Finish: CaseIterable, Sendable { case following, cited, top }
+
+    /// The final pass finishes on an open page and the room comes: a followed line and a cited line keep their place
+    /// (the page moves down by the room with its content), and following goes on. A page at its top stays there, so
+    /// its header moves down once with the rest of the finished page.
+    @Test(arguments: Finish.allCases) func theRoomAtTheFinishKeepsTheLine(_ finish: Finish) async throws {
+        let segments = Self.call(300)
+        let cited = finish == .cited ? "s120" : nil
+        let page = try Page(segments, cited: cited, tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        let line: Int
+        switch finish {
+        case .following:
+            line = 50
+            try #require(try await page.reach(50))
+        case .cited:
+            line = 120
+            page.reader.update(isAvailable: true, isEngaged: false, isPlaying: false, rate: 1, seeks: 0)
+        case .top:
+            line = 0
+            page.reader.update(isAvailable: true, isEngaged: false, isPlaying: false, rate: 1, seeks: 0)
+        }
+        try #require(try await Self.holdsStill(page))
+        try #require(page.shows(line))
+        let before = try #require(Self.place(of: line, in: page))
+        let y = page.y
         page.host.rootView = Page.view(
-            segments, reader: page.reader, tab: .transcript, chapters: strip, room: !opensWithRoom)
+            segments, reader: page.reader, cited: cited, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter), room: true)
         page.host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(300))
         page.host.layoutSubtreeIfNeeded()
-        let after = try #require(Self.place(of: 50, in: page))
-        #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after)")
-        let titles = Self.assisted(page.host) { elements in
-            elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
+        let after = try #require(Self.place(of: line, in: page))
+        let room = MeetingChapterTitleStrip.height
+        if finish == .top {
+            #expect(abs(page.y - y) < 1)
+            #expect(abs(after - before - room) < 1, "the header moved from \(before) to \(after)")
+        } else {
+            #expect(abs(page.y - y - room) < 1, "the page moved from \(y) to \(page.y)")
+            #expect(abs(after - before) < 1, "line \(line) moved from \(before) to \(after)")
         }
-        #expect((titles > 0) == opensWithRoom)
+        if finish == .following {
+            #expect(page.reader.isFollowing)
+            try await page.play(for: 0.5)
+            #expect(page.reader.isFollowing)
+            #expect(page.shows(50) || page.shows(51))
+        }
     }
 
     /// A page with no room has nothing above its header: it lays out as a meeting page did before chapters.
@@ -306,10 +401,9 @@ extension MeetingReplayReaderTests {
         PlayerMotion.override = reduceMotion
         defer { PlayerMotion.override = nil }
         let segments = Self.call(300)
-        let page = try Page(segments, tab: .transcript)
+        let page = try Page(segments, tab: .transcript, driven: true)
         defer { page.window.close() }
-        page.seek(to: 200.5, 1)
-        try #require(try await page.settles { page.shows(50) })
+        try #require(try await page.reach(50))
         try #require(try await Self.holdsStill(page))
         page.reader.userScrolled()
         page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
@@ -347,10 +441,10 @@ extension MeetingReplayReaderTests {
     @Test func auditChaptersGoingAwayWhileReadingMoveNoLine() async throws {
         let segments = Self.call(300)
         let page = try Page(
-            segments, tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter))
+            segments, tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter),
+            driven: true)
         defer { page.window.close() }
-        page.seek(to: 200.5, 1)
-        try #require(try await page.settles { page.shows(50) })
+        try #require(try await page.reach(50))
         try #require(try await Self.holdsStill(page))
         page.reader.userScrolled()
         page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)

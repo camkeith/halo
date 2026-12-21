@@ -34,8 +34,8 @@ enum MeetingChapterMapping {
         .sorted { $0.time < $1.time }
     }
 
-    /// Whether a page can ever show chapters: a finished meeting whose audio is kept, with a player. The page asks
-    /// once, when it opens, and keeps the strip's room for it.
+    /// Whether a page can show chapters: a finished meeting whose audio is kept, with a player. The page takes the
+    /// strip's room when it opens with this, or when its final pass finishes while it is open, and keeps it.
     static func canShowChapters(_ input: MeetingViewInput?, hasPlayer: Bool) -> Bool {
         guard hasPlayer, let input else { return false }
         return input.phase == .done && input.audioKept

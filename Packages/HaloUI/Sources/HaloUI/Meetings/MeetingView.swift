@@ -129,8 +129,11 @@ public struct MeetingView: View {
     private let replay: MeetingReplayReader?
     /// The current chapter's title above the transcript (add-meeting-replay D8); nil without a player.
     private let chapters: MeetingChapterStrip?
-    /// Whether the page keeps the chapter strip's room, decided once when it opens (a finished meeting whose audio
-    /// can play): a room that came or went later would move the line under the reader.
+    /// Whether the page can show chapters now (a finished meeting whose audio can play).
+    private let offersRoom: Bool
+    /// Whether the page keeps the chapter strip's room: decided when it opens, or when the final pass finishes on the
+    /// open page, and never taken back, since a room that came and went with chapters would move the line under the
+    /// reader.
     @State private var chapterRoom: Bool
     @State private var tab: MeetingTab
     /// The citation the person followed from the Summary tab.
@@ -154,6 +157,7 @@ public struct MeetingView: View {
         self.summary = summary
         self.replay = replay
         self.chapters = chapters
+        offersRoom = chapterRoom
         _chapterRoom = State(initialValue: chapterRoom)
         _tab = State(initialValue: tab ?? (citedSegmentID == nil ? .summary : .transcript))
         self.state = state
@@ -166,7 +170,10 @@ public struct MeetingView: View {
     private var showsSummary: Bool { summary != nil && tab == .summary }
     /// The chapter title strip's room at the top of the page (add-meeting-replay D8), on both tabs so the tabs do not
     /// move when the person switches, and only on a page that can show chapters, so no other page has a blank band.
-    private var stripRoom: CGFloat { chapterRoom && !state.isLive ? MeetingChapterTitleStrip.height : 0 }
+    /// It comes in the update that offers it; `chapterRoom` then keeps it.
+    private var stripRoom: CGFloat {
+        (chapterRoom || offersRoom) && !state.isLive ? MeetingChapterTitleStrip.height : 0
+    }
     private var citedSegments: Set<String> {
         followed.map { Set($0.segmentIDs) } ?? Set([citedSegmentID].compactMap { $0 })
     }
@@ -238,6 +245,7 @@ public struct MeetingView: View {
             } action: {
                 width = $0
             }
+            .background(alignment: .top) { RoomKeeper(room: stripRoom, replay: replay).frame(width: 0, height: 0) }
             .background(alignment: .top) {
                 // Also under a page shorter than the window, so a click there ends an edit of the title.
                 PageKeys(replay: replay).focused($transcriptFocused).frame(minHeight: height, maxHeight: .infinity)
@@ -259,6 +267,7 @@ public struct MeetingView: View {
                 MeetingChapterTitleStrip(chapter: chapters.current)
             }
         }
+        .onChange(of: offersRoom) { _, offers in if offers { chapterRoom = true } }
         .scrollPosition($position)
         .defaultFocus($transcriptFocused, true)
         // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
@@ -771,6 +780,38 @@ private struct PageKeys: View {
         default: bounds.origin.y = scroll.documentView?.frame.height ?? 0
         }
         clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+}
+
+/// Keeps the line under the reader in place when the chapter strip's room comes to an open page (the final pass
+/// finished while it was open): the page moves down by the room in the same update as its content. A page at its top
+/// stays there, so its header moves down once with the rest of the finished page and the strip covers none of it.
+private struct RoomKeeper: NSViewRepresentable {
+    let room: CGFloat
+    let replay: MeetingReplayReader?
+
+    final class Coordinator {
+        var room: CGFloat?
+    }
+
+    /// Takes no click: the page's keys and a click beside the words go to the view behind it.
+    final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        let old = context.coordinator.room
+        context.coordinator.room = room
+        guard let old, room > old, let scroll = view.enclosingScrollView else { return }
+        let clip = scroll.contentView
+        guard clip.bounds.minY > -scroll.contentInsets.top + 0.5 else { return }
+        // The reader's own move, not the person's: following goes on.
+        replay?.holdTarget()
+        clip.setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + room - old))
         scroll.reflectScrolledClipView(clip)
     }
 }
