@@ -312,9 +312,10 @@ import Testing
         #expect(!shape.contains { if case .lateDictation = $0 { true } else { false } }, "\(shape)")
     }
 
-    /// A stale stop of a sound still open, landing after the next sound's start, ends nothing (D6.10): the mute runs
-    /// from the first start to the last stop.
-    @Test func aStaleOwnSoundStopAfterAStartInsideTheOpenMuteEndsNothing() async throws {
+    /// A stale stop of an earlier sound, landing after the next sound's start, ends the earlier sound at its instant
+    /// (D6.10): both sounds stay muted, and the gap between them that was still held back is kept, since no own
+    /// sound played then.
+    @Test func aStaleOwnSoundStopAfterTheNextStartEndsTheEarlierSound() async throws {
         var rig = T.Rig()
         rig.tape.quiet(10)
         rig.tape.speech(20)
@@ -329,13 +330,16 @@ import Testing
         await feeder.play(to: 16)
         await rig.recorder.ownSound(playing: false, at: T.host(16))
         await feeder.play(to: 70)
-        #expect(await Self.loudWritten(rig, tape: Self.sample(12)..<Self.sample(16.1)) == 0)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(12)..<Self.sample(12.6)) == 0)
+        #expect(await Self.loudWritten(rig, tape: Self.sample(15)..<Self.sample(16.1)) == 0)
+        let gap = await Self.loudWritten(rig, tape: Self.sample(14)..<Self.sample(15))
+        #expect(gap == Self.loud(rig.tape.samples(Self.sample(14)..<Self.sample(15))), "gap kept \(gap)")
         let kept = await Self.loudWritten(rig, tape: Self.sample(16.2)..<Self.sample(18))
         #expect(kept == Self.loud(rig.tape.samples(Self.sample(16.2)..<Self.sample(18))), "kept \(kept)")
     }
 
-    /// A stray stop from just before the next start, padded past it, does not pair with that start as its early
-    /// stop (D6.10): the sound is muted until its own stop.
+    /// A stray stop from just before the next start, padded past it, ends nothing, since no own sound played at its
+    /// instant (D6.10): the sound is muted until its own stop.
     @Test func aStrayOwnSoundStopPaddedPastTheNextStartDoesNotEndIt() async throws {
         var rig = T.Rig()
         rig.tape.quiet(10)
@@ -353,8 +357,8 @@ import Testing
         #expect(leaked == 0, "\(leaked) samples of Halo's own sound written")
     }
 
-    /// A sound whose stop has its start's instant, and arrives first, still pairs with it: the mute ends at the
-    /// padded stop and later speech is kept.
+    /// A sound whose stop has its start's instant, and arrives first, still ends: at one instant a start sorts before
+    /// a stop (D6.10), so the mute ends at the padded stop and later speech is kept.
     @Test func anOwnSoundStopAtItsStartsInstantArrivingFirstEndsTheMute() async throws {
         var rig = T.Rig()
         rig.tape.quiet(10)
