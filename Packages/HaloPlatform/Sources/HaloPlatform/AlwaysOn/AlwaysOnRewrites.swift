@@ -19,7 +19,8 @@ struct AlwaysOnClock: Sendable {
         for (index, mark) in marks.enumerated() {
             let next = index + 1 < marks.count ? marks[index + 1].offset : count
             guard mark.offset < next else { continue }
-            let candidate = min(max(mark.offset + samples(from: mark.host, to: instant), mark.offset), next)
+            // A candidate at or past `next` is in no sample of this chunk, so it needs no clamp.
+            let candidate = max(mark.offset + samples(from: mark.host, to: instant), mark.offset)
             if candidate < next { best = min(best, candidate) }
         }
         return best
@@ -82,9 +83,11 @@ struct AlwaysOnClock: Sendable {
 /// samples; a key-down or Halo's own sound whose signal comes after those seconds were written zeroes them through
 /// the sink's `zero`, for `rewriteWindow` (5 minutes) of writing after them, whether that recorder still runs or
 /// stopped (Off, Pause, quit, a failure) and whether the signal reaches a newer recorder after Resume or the owner
-/// with no recorder. A running recorder sends the zeroing of its own seconds itself, in order with its writes; the
-/// seconds of a stopped recorder are zeroed here, in order, after that recorder's last write. A late key-down's
-/// zeroed range becomes a `dictation` span only up to the instant its dictation settled.
+/// with no recorder. A signal that reaches the owner's entry points or a stopped recorder while another recorder
+/// runs is forwarded to the running one, in order, so it mutes what that recorder has not written yet too. A running
+/// recorder sends the zeroing of its own seconds itself, in order with its writes; the seconds of a stopped recorder
+/// are zeroed here, on that recorder's own queue, after its last write. A late key-down's zeroed range becomes a
+/// `dictation` span only up to the instant its dictation settled.
 public final class AlwaysOnRewrites: Sendable {
     enum Cause: Sendable { case dictation, ownSound }
 
@@ -94,10 +97,30 @@ public final class AlwaysOnRewrites: Sendable {
         case dictation(conversation: Int, from: Int, to: Int)
     }
 
+    fileprivate enum Op: Sendable {
+        case zero(conversation: Int, from: Int, to: Int)
+        case dictation(conversation: Int, from: Int, to: Int)
+        case barrier(CheckedContinuation<Void, Never>)
+    }
+
+    private enum Signal: Sendable {
+        case dictation(DictationSignal, at: UInt64)
+        case ownSound(playing: Bool, at: UInt64)
+        case barrier(CheckedContinuation<Void, Never>)
+    }
+
+    /// A recorder's sink queue: its ops wait for the recorder's last write, and each writer has its own, so a writer
+    /// that still runs never holds another's zero back.
     struct Writer: Sendable {
-        let sink: any AlwaysOnSink
-        /// Ends after the recorder's last write.
-        let drained: Task<Void, Never>
+        fileprivate let ops: AsyncStream<Op>.Continuation
+        /// Its recorder has not finished.
+        var live: Bool
+    }
+
+    /// The running recorder, held weakly so a recorder dropped without a stop is not kept.
+    struct Running: Sendable {
+        let writer: Int
+        weak var recorder: AlwaysOnRecorder?
     }
 
     /// A written second.
@@ -118,21 +141,44 @@ public final class AlwaysOnRewrites: Sendable {
         let lower: Int
     }
 
-    private enum Op: Sendable {
-        case zero(Writer, conversation: Int, from: Int, to: Int)
-        case dictation(Writer, conversation: Int, from: Int, to: Int)
-        case barrier(CheckedContinuation<Void, Never>)
-    }
-
     struct State {
         var writers: [Int: Writer] = [:]
         var nextWriter = 0
+        var running: Running?
         /// Written seconds within the window, oldest first.
         var entries: [Entry] = []
         var newestEnd: UInt64?
         /// The host time past the newest second dropped from `entries`.
         var forgottenEnd: UInt64?
         var pending: [Pending] = []
+        /// Own-sound signals any recorder or the owner saw, sorted by instant, at most
+        /// `AlwaysOnRecorder.ownSoundSignalLimit`.
+        var ownSounds: [OwnSoundSignal] = []
+    }
+
+    /// An own-sound start or stop at its instant. A stop a recorder took carries its padded end; one taken here
+    /// (forwarded from a stopped recorder, or given to the owner) has none, and the recorder that derives its runs
+    /// pads it (D6.10).
+    struct OwnSoundSignal: Sendable {
+        let instant: UInt64
+        let playing: Bool
+        let end: UInt64?
+    }
+
+    /// Adds an own-sound signal and returns the kept ones in instant order, a start before a stop at one instant.
+    func ownSounds(adding signal: OwnSoundSignal?) -> [OwnSoundSignal] {
+        state.withLock { state in
+            if let signal { Self.insert(signal, into: &state) }
+            return state.ownSounds
+        }
+    }
+
+    private static func insert(_ signal: OwnSoundSignal, into state: inout State) {
+        let index =
+            state.ownSounds.firstIndex { signal.playing ? $0.instant >= signal.instant : $0.instant > signal.instant }
+            ?? state.ownSounds.count
+        state.ownSounds.insert(signal, at: index)
+        if state.ownSounds.count > AlwaysOnRecorder.ownSoundSignalLimit { state.ownSounds.removeFirst() }
     }
 
     /// How far back, in seconds of host time behind the newest written second, a late signal still zeroes.
@@ -140,29 +186,19 @@ public final class AlwaysOnRewrites: Sendable {
 
     let clock: AlwaysOnClock
     private let state = Mutex(State())
-    private let ops: AsyncStream<Op>.Continuation
+    private let signals: AsyncStream<Signal>.Continuation
 
     public init(timebase: MachTimebase = .live) {
         clock = AlwaysOnClock(timebase: timebase)
-        let (stream, continuation) = AsyncStream.makeStream(of: Op.self)
-        ops = continuation
-        Task {
-            for await op in stream {
-                switch op {
-                case .zero(let writer, let number, let start, let end):
-                    await writer.drained.value
-                    do {
-                        try await writer.sink.zero(conversation: number, from: start, to: end)
-                    } catch {
-                        HaloLog.app.error("alwaysOn rewrite failed op=zero")
-                    }
-                case .dictation(let writer, let number, let start, let end):
-                    await writer.drained.value
-                    do {
-                        try await writer.sink.dictation(conversation: number, from: start, to: end)
-                    } catch {
-                        HaloLog.app.error("alwaysOn rewrite failed op=dictation")
-                    }
+        let (stream, continuation) = AsyncStream.makeStream(of: Signal.self)
+        signals = continuation
+        Task { [weak self] in
+            for await signal in stream {
+                switch signal {
+                case .dictation(let signal, let hostTime):
+                    await self?.deliver(.dictation(signal), at: hostTime)
+                case .ownSound(let playing, let hostTime):
+                    await self?.deliver(.ownSound(playing: playing), at: hostTime)
                 case .barrier(let continuation):
                     continuation.resume()
                 }
@@ -170,15 +206,93 @@ public final class AlwaysOnRewrites: Sendable {
         }
     }
 
-    deinit { ops.finish() }
+    deinit {
+        signals.finish()
+        for writer in state.withLock({ Array($0.writers.values) }) { writer.ops.finish() }
+    }
 
     // MARK: The owner
 
-    /// A dictation signal that reached the owner with no recorder running, or a recorder after it stopped: a
-    /// key-down zeroes what was written at or after its instant (`min` of the key-down's own instant and
-    /// `hostTime`, as a recorder does), and its settle makes that a `dictation` span up to `hostTime`. A key-down
-    /// that zeroes or would have zeroed something is logged with codes only.
+    /// A dictation signal that reached the owner, or a recorder after it stopped. While a recorder runs it goes to
+    /// that recorder, in order with the other signals given here. With none running, a key-down zeroes what was
+    /// written at or after its instant (`min` of the key-down's own instant and `hostTime`, as a recorder does), and
+    /// its settle makes that a `dictation` span up to `hostTime`; a key-down that zeroes or would have zeroed
+    /// something is logged with codes only.
     public func dictation(_ signal: DictationSignal, at hostTime: UInt64) {
+        signals.yield(.dictation(signal, at: hostTime))
+    }
+
+    /// Halo's own sound, given here as `dictation(_:at:)` is: with no recorder running, a sound that started zeroes
+    /// what was written at or after `hostTime`.
+    public func ownSound(playing: Bool, at hostTime: UInt64) {
+        signals.yield(.ownSound(playing: playing, at: hostTime))
+    }
+
+    /// Waits, at most `timeout`, until every signal given so far was handled and every zero and span they asked of a
+    /// stopped recorder's sink returned; for quit, after the owner stopped the recorder. Returns false when the time
+    /// ran out first: a zero still queued then is lost if the app exits before the store wrote its pending-zero
+    /// marker (task 2.2), and recovery keeps that audio; the owner logs `alwaysOn drain timedOut=1` (D6.8, Quit).
+    public func drain(timeout: Duration) async -> Bool {
+        let once = ResumeOnce()
+        return await withCheckedContinuation { continuation in
+            once.set(continuation)
+            let timer = Task {
+                try? await Task.sleep(for: timeout)
+                once.resume(false)
+            }
+            Task {
+                await self.idle()
+                timer.cancel()
+                once.resume(true)
+            }
+        }
+    }
+
+    /// Resumes a continuation once, from whichever side comes first.
+    private final class ResumeOnce: Sendable {
+        private let continuation = Mutex<CheckedContinuation<Bool, Never>?>(nil)
+
+        func set(_ value: CheckedContinuation<Bool, Never>) { continuation.withLock { $0 = value } }
+
+        func resume(_ value: Bool) { continuation.withLock { $0.take() }?.resume(returning: value) }
+    }
+
+    /// Returns once every signal given so far was handled and every zero queued for a stopped recorder reached its
+    /// sink. A queue whose recorder still runs is not waited for.
+    func idle() async {
+        await withCheckedContinuation { continuation in
+            if case .terminated = signals.yield(.barrier(continuation)) { continuation.resume() }
+        }
+        for queue in state.withLock({ $0.writers.values.filter { !$0.live }.map(\.ops) }) {
+            await withCheckedContinuation { continuation in
+                if case .terminated = queue.yield(.barrier(continuation)) { continuation.resume() }
+            }
+        }
+    }
+
+    /// Written seconds remembered, for tests.
+    var rememberedSeconds: Int { state.withLock { $0.entries.count } }
+
+    private enum Given: Sendable {
+        case dictation(DictationSignal)
+        case ownSound(playing: Bool)
+    }
+
+    private func deliver(_ given: Given, at hostTime: UInt64) async {
+        switch given {
+        case .dictation(let signal): await deliverDictation(signal, at: hostTime)
+        case .ownSound(let playing): await deliverOwnSound(playing: playing, at: hostTime)
+        }
+    }
+
+    /// Gives a dictation signal to the running recorder, or handles it here when none runs. A recorder that finished
+    /// while the signal was on its way says so, and the next one, if any, is tried.
+    private func deliverDictation(_ signal: DictationSignal, at hostTime: UInt64) async {
+        var tried: Int?
+        while let running = state.withLock({ $0.running }), running.writer != tried, let recorder = running.recorder {
+            tried = running.writer
+            if await recorder.accept(signal, at: hostTime) { return }
+        }
         switch signal {
         case .keyDown(let id, let uptimeNanoseconds):
             let start = min(clock.ticks(uptimeNanoseconds: uptimeNanoseconds), hostTime)
@@ -193,10 +307,22 @@ public final class AlwaysOnRewrites: Sendable {
         }
     }
 
-    /// Halo's own sound that started with no recorder running: what was written at or after `hostTime` is zeroed.
-    public func ownSound(playing: Bool, at hostTime: UInt64) {
+    /// Adds an own-sound signal to the kept ones, a stop too, and has the running recorder derive its mutes again;
+    /// one that registers later seeds from them. With none running, or one that finished, a start zeroes the stopped
+    /// recorders' written seconds from its instant to the first kept stop at or after it, plus that stop's padded end
+    /// or the most a recorder pads (1.1 s), or to the end of what was written when no such stop is kept (D6.10).
+    private func deliverOwnSound(playing: Bool, at hostTime: UInt64) async {
+        let (running, end) = state.withLock { state -> (AlwaysOnRecorder?, UInt64?) in
+            Self.insert(OwnSoundSignal(instant: hostTime, playing: playing, end: nil), into: &state)
+            // A start's run ends at the first kept stop at or after it, padded by the most a recorder pads (1.1 s).
+            let stop = playing ? state.ownSounds.first { !$0.playing && $0.instant >= hostTime } : nil
+            let pad = clock.ticks(seconds: AlwaysOnRecorder.ownSoundPaddingLimit)
+            return (state.running?.recorder, stop.map { $0.end ?? $0.instant &+ pad })
+        }
+        // The running recorder's own late zero covers the stopped recorders' seconds too.
+        if let running, await running.refreshOwnSounds() { return }
         guard playing else { return }
-        let result = late(from: hostTime, to: nil, cause: .ownSound, key: nil, caller: nil)
+        let result = late(from: hostTime, to: end, cause: .ownSound, key: nil, caller: nil)
         if result.late {
             HaloLog.app.notice(
                 "alwaysOn ownSound after stop written=\(result.written ? 1 : 0, privacy: .public) beyond=\(result.beyond ? 1 : 0, privacy: .public)"
@@ -204,23 +330,51 @@ public final class AlwaysOnRewrites: Sendable {
         }
     }
 
-    /// Returns once every zero asked for so far reached its sink. Tests only.
-    func idle() async {
-        await withCheckedContinuation { ops.yield(.barrier($0)) }
-    }
-
-    /// Written seconds remembered, for tests.
-    var rememberedSeconds: Int { state.withLock { $0.entries.count } }
-
     // MARK: Recorders
 
-    /// A recorder's sink, whose writes end with `drained`; returns its writer number.
-    func register(sink: any AlwaysOnSink, drained: Task<Void, Never>) -> Int {
-        state.withLock { state in
+    /// A running recorder's sink, whose writes end with `drained`; returns its writer number. Signals given here
+    /// go to `recorder` until it is retired.
+    func register(recorder: AlwaysOnRecorder, sink: any AlwaysOnSink, drained: Task<Void, Never>) -> Int {
+        let (stream, continuation) = AsyncStream.makeStream(of: Op.self)
+        Task {
+            await drained.value
+            for await op in stream {
+                switch op {
+                case .zero(let number, let start, let end):
+                    do {
+                        try await sink.zero(conversation: number, from: start, to: end)
+                    } catch {
+                        HaloLog.app.error("alwaysOn rewrite failed op=zero")
+                    }
+                case .dictation(let number, let start, let end):
+                    do {
+                        try await sink.dictation(conversation: number, from: start, to: end)
+                    } catch {
+                        HaloLog.app.error("alwaysOn rewrite failed op=dictation")
+                    }
+                case .barrier(let continuation):
+                    continuation.resume()
+                }
+            }
+        }
+        return state.withLock { state in
             let number = state.nextWriter
             state.nextWriter += 1
-            state.writers[number] = Writer(sink: sink, drained: drained)
+            state.writers[number] = Writer(ops: continuation, live: true)
+            state.running = Running(writer: number, recorder: recorder)
             return number
+        }
+    }
+
+    /// Writer `writer`'s recorder finished: signals no longer go to it, and its queue goes once nothing it wrote is
+    /// remembered.
+    func retire(writer: Int) {
+        state.withLock { state in
+            state.writers[writer]?.live = false
+            if state.running?.writer == writer { state.running = nil }
+            if !state.entries.contains(where: { $0.writer == writer }) {
+                state.writers.removeValue(forKey: writer)?.ops.finish()
+            }
         }
     }
 
@@ -243,7 +397,10 @@ public final class AlwaysOnRewrites: Sendable {
             guard forgot else { return }
             state.pending.removeAll { $0.entry.end &+ window < newest }
             let kept = Set(state.entries.map(\.writer))
-            state.writers = state.writers.filter { $0.key == writer || kept.contains($0.key) }
+            for (number, gone) in state.writers where !gone.live && !kept.contains(number) {
+                state.writers.removeValue(forKey: number)
+                gone.ops.finish()
+            }
         }
     }
 
@@ -328,7 +485,8 @@ public final class AlwaysOnRewrites: Sendable {
         }
     }
 
-    /// The caller's own rewrite goes back to it; another writer's is queued after that writer's last write.
+    /// The caller's own rewrite goes back to it; another writer's is queued on that writer's queue, after its last
+    /// write.
     private func route(
         _ target: (writer: Int, conversation: Int, range: Range<Int>), as rewrite: Rewrite, caller: Int?,
         state: State, into mine: inout [Rewrite]
@@ -340,9 +498,9 @@ public final class AlwaysOnRewrites: Sendable {
         guard let writer = state.writers[target.writer] else { return }
         switch rewrite {
         case .zero(let number, let start, let end):
-            ops.yield(.zero(writer, conversation: number, from: start, to: end))
+            writer.ops.yield(.zero(conversation: number, from: start, to: end))
         case .dictation(let number, let start, let end):
-            ops.yield(.dictation(writer, conversation: number, from: start, to: end))
+            writer.ops.yield(.dictation(conversation: number, from: start, to: end))
         }
     }
 }

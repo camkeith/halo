@@ -656,6 +656,39 @@ import Testing
         #expect(!chunks.contains { $0.deviceChanged })
     }
 
+    /// The default input changes while a paused standing reader keeps its recording: the rebuild in `prepare` marks
+    /// the reader's next chunk a device change, so Always-on learns the new room.
+    @Test func aPreparedRebuildOnANewDefaultMarksAPausedStandingReader() async throws {
+        let current = Locked<UInt32>(9)
+        let input = SyntheticInput(sampleRate: HubRig.rate, signal: { _ in 0.25 })
+        let hub = CaptureHub(
+            input: input, timing: .test,
+            devices: CaptureDevices(resolve: { _ in nil }, defaultInput: { current.value }))
+        let standing = hub.client(role: .standing)
+        try standing.start()
+        let recording = TimedRecording(standing.beginTimedRecording())
+        input.deliver(cycles: 20)
+        await hub.settle()
+        standing.pauseInput()
+        await hub.settle()
+        #expect(!input.isRunning)
+        current.set(10)
+        try standing.prepare()
+        // The default device is built unpinned, so the rebuild shows in the reasons.
+        #expect(input.builds == [nil, nil])
+        #expect(hub.diagnostics.rebuilds == [.deviceChanged])
+        try standing.start()
+        input.deliver(cycles: 20)
+        await hub.settle()
+        standing.stop()
+        let chunks = await recording.all()
+        let marked = chunks.indices.filter { chunks[$0].deviceChanged }
+        #expect(marked.count == 1)
+        let index = try #require(marked.first)
+        #expect(index > 0)
+        #expect(chunks[index].discontinuity)
+    }
+
     @Test func aDictationReaderStillHoldsADeviceChangeBesideAStandingOne() async throws {
         let rig = HubRig()
         let dictation = rig.hub.client(role: .dictation)
