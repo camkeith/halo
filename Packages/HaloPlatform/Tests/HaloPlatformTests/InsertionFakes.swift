@@ -61,6 +61,8 @@ final class World: AccessibilityClient {
         var writeLanding = Landing.lands
         var keyLanding = Landing.lands
         var axWrites = 0
+        /// AX read-backs of the element, to see that a cancelled insertion does not poll faster.
+        var readBacks = 0
         var clip = Clip.user
         var changeCount = 10
         var served = false
@@ -177,6 +179,7 @@ final class World: AccessibilityClient {
     func readBack(token: ElementToken) async -> TextState? {
         let now = clock.now
         return update { state in
+            state.readBacks += 1
             applyEvents(&state, now: now)
             if state.copyAtFirstRead, state.events.contains(where: { $0.keyCode == 9 }) {
                 state.copyAtFirstRead = false

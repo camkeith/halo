@@ -246,11 +246,15 @@ public final class TextInserter {
                 inputMode: inputMode())
         var (result, restore) = await run(
             route, text: text, target: target, snapshot: snapshot, proceed: proceed, borrow: returnsClipboard)
-        if restore == nil { snapshot?.cancel() }
+        if restore == nil {
+            snapshot?.cancel()
+            pending = nil
+        }
         result.receipt = pasteboard.promiseServed
         if result.outcome != .cancelled { onLanded(result.outcome) }
         if let restore {
             result.restore = await restoreCode(restore, verify: result.verify, dispatchedAt: result.dispatchedAt)
+            pending = nil
             result.clipboardNotRestored = restore.allowed && Self.notRestored(result.restore)
             if returnsClipboard, result.clipboardNotRestored { clearBorrowed(written: restore.written) }
         }
@@ -379,7 +383,7 @@ public final class TextInserter {
             let shaped = terminal ? TerminalText.shape(text) : text
             let allowed = mayReadClipboard
             if !allowed { snapshot?.cancel() }
-            let saved = allowed ? await resolveSnapshot(snapshot) : nil
+            var saved = allowed ? await resolveSnapshot(snapshot) : nil
             guard proceed() else { return stopped(&result) }
             // Borrowed text goes on the clipboard only when the clipboard can be given back. The restore code says why
             // not: the clipboard privacy setting (`skippedPolicy`), or a clipboard too large or too slow to copy.
@@ -392,10 +396,21 @@ public final class TextInserter {
             guard proceed() else { return stopped(&result) }
             _ = await poster.waitForModifierRelease(proceed: proceed)
             guard proceed() else { return stopped(&result) }
+            // Something was copied since the snapshot (Copy Last Transcript during the modifier wait, say): copy the
+            // clipboard again, so the restore puts back what the person copied last, not the older copy (round 3).
+            if let earlier = saved, pasteboard.changeCount != earlier.changeCount {
+                saved = mayReadClipboard ? await resolveSnapshot(nil) : nil
+                guard proceed() else { return stopped(&result) }
+                if borrow, saved == nil {
+                    result.restore = mayReadClipboard ? .skippedLarge : .skippedPolicy
+                    return stopped(&result)
+                }
+            }
             let written: Int
             switch pasteboard.writePromise(shaped) {
             case .written(let count):
                 written = count
+                pending = PendingWrite(snapshot: saved, written: count, allowed: allowed, borrow: borrow)
             case .rejected(let previous, let prepared):
                 result.restore = rollbackRejectedWrite(
                     previous: previous, prepared: prepared, saved: saved, allowed: allowed)
@@ -404,7 +419,9 @@ public final class TextInserter {
                 return (result, nil)
             }
             let posted = await poster.postPaste(keyCode: keyCode, to: target.app.pid, proceed: proceed)
-            guard posted else { return stoppedAfterPromise(&result, saved: saved, written: written, allowed: allowed) }
+            guard posted else {
+                return stoppedAfterPromise(&result, saved: saved, written: written, allowed: allowed, borrow: borrow)
+            }
             result.dispatchedAt = clock.now
             var verify = await readBackKeyed(token, before: before, text: shaped, terminal: terminal)
             if borrow, verify.code == .failed, let token {
@@ -544,9 +561,15 @@ public final class TextInserter {
     /// write is still the latest one and the snapshot was saved. A cancel that resumed the
     /// snapshot read with nil never reaches here: the paste route returns before `writePromise`.
     private func stoppedAfterPromise(
-        _ result: inout InsertionResult, saved: ClipboardSnapshot?, written: Int, allowed: Bool
+        _ result: inout InsertionResult, saved: ClipboardSnapshot?, written: Int, allowed: Bool, borrow: Bool
     ) -> (InsertionResult, PlannedRestore?) {
         result.restore = restoreIfOwned(saved, written: written, allowed: allowed)
+        // As after a paste: borrowed text never stays on the clipboard, and a restore Halo meant to make and could not
+        // is reported (round 3, note 4).
+        if allowed, Self.notRestored(result.restore) {
+            result.clipboardNotRestored = true
+            if borrow { clearBorrowed(written: written) }
+        }
         result.outcome = .cancelled
         return (result, nil)
     }
@@ -683,9 +706,32 @@ public final class TextInserter {
     /// A wait from the chord on keeps its full time even in a cancelled task: `SystemInsertionClock.sleep` would return
     /// at once there, the read-back would spin and the clipboard would go back before a slow app takes the paste
     /// (round 2, blocker 2). The unstructured task does not inherit the caller's cancellation.
+    /// Detached, so a read-back poll adds no main-actor hop beyond its resume (round 3, note 1).
     private func pause(_ duration: Duration) async {
         let clock = clock
-        await Task { await clock.sleep(for: duration) }.value
+        await Task.detached { await clock.sleep(for: duration) }.value
+    }
+
+    /// The paste whose clipboard restore has not run yet: from Halo's write until its restore ran or gave up.
+    private struct PendingWrite {
+        var snapshot: ClipboardSnapshot?
+        var written: Int
+        var allowed: Bool
+        var borrow: Bool
+    }
+
+    private var pending: PendingWrite?
+
+    /// Halo is quitting (`applicationWillTerminate`; round 3, blocker 1): runs the pending paste's restore now, before
+    /// AppKit hands out the promised text as Halo exits. While the clipboard still holds Halo's write it puts the
+    /// earlier clipboard back, and when it cannot, borrowed text (Undo's original) is cleared; a dictation's words stay,
+    /// as after any restore Halo could not make (D8). Synchronous; nil when no restore is pending.
+    @discardableResult public func settlePendingRestore() -> RestoreCode? {
+        guard let write = pending else { return nil }
+        pending = nil
+        let code = restoreIfOwned(write.snapshot, written: write.written, allowed: write.allowed)
+        if write.borrow, code != .restored { clearBorrowed(written: write.written) }
+        return code
     }
 
     /// A restore that Halo meant to make and could not: the setting stopped it, or the pasteboard refused it.

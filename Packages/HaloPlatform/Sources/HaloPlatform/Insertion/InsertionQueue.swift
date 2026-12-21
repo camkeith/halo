@@ -1,3 +1,4 @@
+import Foundation
 import HaloCore
 
 /// Every write Halo makes into another app is one job on this queue (add-voice-commands slice 2, round 2): a
@@ -21,6 +22,8 @@ import HaloCore
     private var holder: Job?
     private var heldSince = Duration.zero
     private var waiting: [(job: Job, turn: CheckedContinuation<Void, Never>)] = []
+    /// Callers of `waitUntilFree(limit:)`, resumed when the last job leaves or their limit passes.
+    private var freeWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     private let now: @MainActor () -> Duration
     private let log: @MainActor (String) -> Void
 
@@ -60,11 +63,28 @@ import HaloCore
         if held > Self.heldLogLimit { log(Self.heldLine(held, job: job)) }
         if waiting.isEmpty {
             holder = nil
+            let free = freeWaiters
+            freeWaiters = [:]
+            for waiter in free.values { waiter.resume(returning: true) }
         } else {
             let next = waiting.removeFirst()
             hold(next.job)
             next.turn.resume()
         }
+    }
+
+    /// Waits until no job holds the queue and none waits, at most `limit` (Halo's quit waits so that a job's clipboard
+    /// restore runs; round 3). True when the queue is free, false when the limit passed first.
+    public func waitUntilFree(limit: Duration) async -> Bool {
+        guard holder != nil else { return true }
+        let id = UUID()
+        let timer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: limit)
+            self?.freeWaiters.removeValue(forKey: id)?.resume(returning: false)
+        }
+        let free = await withCheckedContinuation { freeWaiters[id] = $0 }
+        timer.cancel()
+        return free
     }
 
     /// Codes only: the milliseconds and the kind of job, never a target, an app or text.

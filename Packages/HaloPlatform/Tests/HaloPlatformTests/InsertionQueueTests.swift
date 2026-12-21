@@ -57,4 +57,37 @@ import Testing
         queue.leave()
         #expect(rig.lines == ["insertion queue held ms=60000 job=pasteLast"])
     }
+
+    // MARK: Waiting for the queue to drain (Halo quitting, round 3)
+
+    @Test func aFreeQueueIsFreeAtOnce() async {
+        #expect(await InsertionQueue().waitUntilFree(limit: .seconds(3)))
+    }
+
+    /// Free once the last job leaves, waiters included: a job handed the turn keeps the queue busy.
+    @Test func theWaitEndsWhenTheLastJobLeaves() async {
+        let queue = InsertionQueue()
+        #expect(queue.tryEnter(.undo))
+        let next = Task { @MainActor in await queue.enter(.dictation) }
+        for _ in 0..<100 where queue.queued == 0 { await Task.yield() }
+        var free: Bool?
+        let wait = Task { @MainActor in free = await queue.waitUntilFree(limit: .seconds(30)) }
+        for _ in 0..<20 { await Task.yield() }
+        queue.leave()
+        await next.value
+        for _ in 0..<20 { await Task.yield() }
+        #expect(free == nil, "free while the dictation holds the turn")
+        queue.leave()
+        await wait.value
+        #expect(free == true)
+    }
+
+    /// A job that never leaves: the wait gives up at its limit.
+    @Test func theWaitGivesUpAtItsLimit() async {
+        let queue = InsertionQueue()
+        #expect(queue.tryEnter(.replace))
+        #expect(await queue.waitUntilFree(limit: .milliseconds(20)) == false)
+        #expect(queue.isBusy)
+        queue.leave()
+    }
 }
