@@ -136,10 +136,14 @@ import Testing
     /// escaped, U+27E8 a selector base exception but neither).
     @Test func everyTagLookalikeIsEscapedAndDetected() {
         // Written out, so a character dropped from the list fails here rather than leaving the loops below.
-        let less: [Unicode.Scalar] = ["\u{FF1C}", "\u{FE64}", "\u{2039}", "\u{2329}", "\u{3008}", "\u{27E8}"]
-        let greater: [Unicode.Scalar] = ["\u{FF1E}", "\u{FE65}", "\u{203A}", "\u{232A}", "\u{3009}", "\u{27E9}"]
+        let less: [Unicode.Scalar] = [
+            "\u{FF1C}", "\u{FE64}", "\u{2039}", "\u{2329}", "\u{3008}", "\u{27E8}", "\u{1438}", "\u{02C2}",
+        ]
+        let greater: [Unicode.Scalar] = [
+            "\u{FF1E}", "\u{FE65}", "\u{203A}", "\u{232A}", "\u{3009}", "\u{27E9}", "\u{1433}", "\u{02C3}",
+        ]
         let bars: [Unicode.Scalar] = ["\u{FF5C}", "\u{2223}", "\u{01C0}"]
-        let slashes: [Unicode.Scalar] = ["\u{FF0F}", "\u{2215}", "\u{2044}", "\u{29F8}"]
+        let slashes: [Unicode.Scalar] = ["\u{FF0F}", "\u{2215}", "\u{2044}", "\u{29F8}", "\u{2571}"]
         #expect(TagLookalikes.all == Set(less + greater + bars + slashes))
         for scalar in less + greater + bars + slashes {
             #expect(InvisibleText.visible("\(scalar)\u{FE00}") == "\(scalar)", "\(scalar)")
@@ -171,6 +175,17 @@ import Testing
         "a \u{FF1C} b and \u{2039}hi\u{203A}",
     ]) func aLookalikeEscapeTheNoteHasComesBackAsWritten(_ source: String) {
         #expect(CommandPrompt.restore(sent(source)) == source)
+    }
+
+    /// A word that only starts like a tag name is left as written, and a selector inside a tag name, ASCII or fullwidth,
+    /// cannot split it (round 8 run mutants P3 and I3).
+    @Test func aNearTagStaysAndASelectorCannotSplitATag() {
+        for text in ["a<sources>b", "a<rewriter>b", "a<source_x>", "a\u{FF1C}rewrite2", "a<instructions>"] {
+            #expect(sent(text) == text, "\(text)")
+        }
+        for text in ["a<s\u{FE00}ource>b", "a<\u{FF53}\u{FE00}\u{FF4F}urce>b", "a</rewri\u{FE0F}te>b"] {
+            #expect(sent(text).hasPrefix("a&lt;"), "\(text.debugDescription)")
+        }
     }
 
     @Test func aLookalikeNotBeforeATagIsLeftAlone() {
