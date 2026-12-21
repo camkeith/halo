@@ -61,21 +61,9 @@
 
     /// The tool schemas: flat JSON schemas with `additionalProperties: false`, kept in file order for rendering.
     struct GateToolbox: Sendable {
-        struct Property: Decodable, Sendable {
-            var type: String
-            var `enum`: [String]?
-            var items: [String: String]?
-        }
-
-        struct Parameters: Decodable, Sendable {
-            var properties: [String: Property]
-            var required: [String]?
-            var additionalProperties: Bool?
-        }
-
         struct Function: Decodable, Sendable {
             var name: String
-            var parameters: Parameters
+            var parameters: JSONValue
         }
 
         struct Tool: Decodable, Sendable {
@@ -90,7 +78,7 @@
 
         var core: [String]
         var sideEffecting: Set<String>
-        var schemas: [String: Function]
+        var schemas: [String: LLMTool]
         /// Each tool as the chat template receives it, keys in file order.
         var rendered: [String: Value]
 
@@ -101,7 +89,10 @@
             else { throw GateFixtureError.unreadable("tools.json") }
             core = file.core
             sideEffecting = Set(file.sideEffecting)
-            schemas = Dictionary(uniqueKeysWithValues: file.tools.map { ($0.function.name, $0.function) })
+            schemas = Dictionary(
+                uniqueKeysWithValues: file.tools.map(\.function).map {
+                    ($0.name, LLMTool(name: $0.name, description: "", parameters: $0.parameters.sortedJSON))
+                })
             rendered = Dictionary(uniqueKeysWithValues: zip(file.tools.map(\.function.name), values).map { ($0, $1) })
         }
 
@@ -114,46 +105,12 @@
             return names
         }
 
-        /// The schemas as mlx-swift-lm's parsers read them, for typed parameter values.
-        func parserTools(_ names: [String]) -> [[String: any Sendable]] {
-            names.compactMap { schemas[$0] }.map { function in
-                let properties: [String: any Sendable] = function.parameters.properties.mapValues { ["type": $0.type] }
-                return [
-                    "type": "function",
-                    "function": ["name": function.name, "parameters": ["properties": properties]]
-                        as [String: any Sendable],
-                ]
-            }
-        }
-
-        /// Strict validation of one call against its flat schema; nil when valid, else the error the model is shown.
-        func validate(_ call: ToolCall, offered: [String]) -> String? {
-            let name = call.function.name
-            guard offered.contains(name), let schema = schemas[name] else { return "unknown tool \(name)" }
-            let parameters = schema.parameters
-            for key in parameters.required ?? [] where call.function.arguments[key] == nil {
-                return "missing required argument \(key)"
-            }
-            for (key, value) in call.function.arguments {
-                guard let property = parameters.properties[key] else { return "unexpected argument \(key)" }
-                guard Self.matches(value, property) else { return "argument \(key) is not a valid \(property.type)" }
-            }
-            return nil
-        }
-
-        static func matches(_ value: JSONValue, _ property: Property) -> Bool {
-            switch (property.type, value) {
-            case ("string", .string(let string)): property.enum.map { $0.contains(string) } ?? true
-            case ("integer", .int): true
-            case ("number", .int), ("number", .double): true
-            case ("boolean", .bool): true
-            case ("array", .array(let items)):
-                items.allSatisfy { item in
-                    if case .string = item { return property.items?["type"] == "string" }
-                    return false
-                }
-            default: false
-            }
+        /// The app's own check of one call (`AgentArguments`); nil when valid, else the error the model is shown.
+        func validate(_ call: ToolCall, offered: [LLMTool]) -> String? {
+            do throws(AgentCallError) {
+                _ = try AgentArguments(LLMToolCall(call), offered: offered)
+                return nil
+            } catch { return error.message }
         }
     }
 
@@ -206,21 +163,6 @@
             case .array(let items): items.compactMap(text).joined(separator: ", ")
             default: nil
             }
-        }
-
-        static func json(_ value: JSONValue) -> String {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        }
-    }
-
-    extension ToolCallFormat {
-        /// The dialect a model's chat template teaches it. The probes parse what the template prompts, so a parser
-        /// that accepts more than one dialect does not raise a score.
-        static func prompted(in directory: URL) -> ToolCallFormat? {
-            (try? String(contentsOf: directory.appending(path: "chat_template.jinja"), encoding: .utf8))
-                .flatMap(inferred(fromChatTemplate:))
         }
     }
 
@@ -276,7 +218,7 @@
         func run(_ task: AskTask, turn: GateTurn) async throws -> TaskOutcome {
             let offered = try toolbox.names(for: task)
             let rendered = offered.compactMap { toolbox.rendered[$0] }
-            let parserTools = toolbox.parserTools(offered)
+            let tools = offered.compactMap { toolbox.schemas[$0] }
             var messages: [[String: any Sendable]] = [
                 ["role": "system", "content": Self.systemPrompt], ["role": "user", "content": task.prompt],
             ]
@@ -288,26 +230,30 @@
             for _ in 0..<Self.maxSteps {
                 let reply = try await turn(messages, rendered, Self.maxTokens)
                 guard reply.finish != .cancelled else { throw CancellationError() }
-                let parsed = Self.parse(reply.text, format: format, tools: parserTools)
-                outcome.calls += parsed.attempted
-                if parsed.attempted == 0 {
-                    answer = parsed.text
+                // The service reads replies the same way (`ModelManager.generate`).
+                var reader = ToolCallReader(format: format, tools: tools)
+                let text = reader.read(reply.text) + reader.finish()
+                let attempted = reader.calls.count + reader.malformed
+                outcome.calls += attempted
+                if attempted == 0 {
+                    answer = text
                     break
                 }
-                // As the service sends an earlier reply: the template writes the marks of its calls.
-                var earlier: [String: any Sendable] = ["role": "assistant", "content": parsed.text]
-                if !parsed.calls.isEmpty { earlier["tool_calls"] = try Self.templateValue(parsed.calls) }
-                messages.append(earlier)
-                for call in parsed.calls {
-                    if let error = toolbox.validate(call, offered: offered) {
+                var turn: [String: any Sendable] = ["role": "assistant", "content": text]
+                if !reader.calls.isEmpty {
+                    turn["tool_calls"] = try reader.calls.map { LLMToolCall($0) }.templateValue()
+                }
+                messages.append(turn)
+                for call in reader.calls {
+                    if let error = toolbox.validate(call, offered: tools) {
                         messages.append(["role": "tool", "content": "{\"error\": \"\(error)\"}"])
                     } else {
                         outcome.validCalls += 1
                         executed.append(call)
-                        messages.append(["role": "tool", "content": ArgumentMatch.json(world.answer(call))])
+                        messages.append(["role": "tool", "content": world.answer(call).sortedJSON])
                     }
                 }
-                if parsed.attempted > parsed.calls.count {
+                if reader.malformed > 0 {
                     messages.append(["role": "tool", "content": "{\"error\": \"the tool call could not be parsed\"}"])
                 }
                 sawToolResult = true
@@ -320,33 +266,6 @@
                     task, executed: executed, attempted: outcome.calls, answer: trimmed, toolbox)
             }
             return outcome
-        }
-
-        /// The calls in `text` by the dialect's parser, the text outside them, and how many calls the text attempted
-        /// (start tags), so a call the parser cannot read counts as invalid.
-        static func parse(
-            _ text: String, format: ToolCallFormat, tools: [[String: any Sendable]]
-        ) -> (calls: [ToolCall], text: String, attempted: Int) {
-            let processor = ToolCallProcessor(format: format, tools: tools)
-            var visible = processor.processChunk(text) ?? ""
-            visible += processor.processEOS(returnBufferedText: true) ?? ""
-            let calls = processor.toolCalls
-            let parser = format.createParser()
-            let tagged = parser.startTag.map { text.components(separatedBy: $0).count - 1 } ?? 0
-            return (calls, visible, max(tagged, calls.count))
-        }
-
-        /// Earlier calls as a chat template receives them.
-        static func templateValue(_ calls: [ToolCall]) throws -> Value {
-            let calls = calls.map { call -> JSONValue in
-                .object([
-                    "type": .string("function"),
-                    "function": .object([
-                        "name": .string(call.function.name), "arguments": .object(call.function.arguments),
-                    ]),
-                ])
-            }
-            return try OrderedJSON.parse(Data(ArgumentMatch.json(.array(calls)).utf8))
         }
 
         /// Reasoning, template or tool-call text in a final answer.
@@ -500,121 +419,6 @@
                 tasks.append(task)
             }
             return (summary, decisions, tasks)
-        }
-    }
-
-    // MARK: Ordered JSON
-
-    /// Parses JSON into `Jinja.Value` keeping each object's key order, so tool schemas render as written (swift-jinja's
-    /// own decoding sorts keys, gap-hf 2.3).
-    enum OrderedJSON {
-        struct Malformed: Error {}
-
-        static func parse(_ data: Data) throws -> Value {
-            var parser = Parser(bytes: Array(data))
-            let value = try parser.value()
-            parser.skipWhitespace()
-            guard parser.index == parser.bytes.count else { throw Malformed() }
-            return value
-        }
-
-        private struct Parser {
-            let bytes: [UInt8]
-            var index = 0
-
-            init(bytes: [UInt8]) {
-                self.bytes = bytes
-            }
-
-            mutating func skipWhitespace() {
-                while index < bytes.count, [0x20, 0x0A, 0x0D, 0x09].contains(bytes[index]) { index += 1 }
-            }
-
-            mutating func value() throws -> Value {
-                skipWhitespace()
-                guard index < bytes.count else { throw Malformed() }
-                switch bytes[index] {
-                case UInt8(ascii: "{"): return try object()
-                case UInt8(ascii: "["): return try array()
-                case UInt8(ascii: "\""): return .string(try string())
-                default: return try scalar()
-                }
-            }
-
-            mutating func object() throws -> Value {
-                index += 1
-                // An empty ordered object to fill in place; its storage type comes from swift-jinja.
-                guard case .object(var storage) = Value.object([String: Value]()) else { throw Malformed() }
-                skipWhitespace()
-                if index < bytes.count, bytes[index] == UInt8(ascii: "}") {
-                    index += 1
-                    return .object(storage)
-                }
-                while true {
-                    skipWhitespace()
-                    let key = try string()
-                    skipWhitespace()
-                    try expect(":")
-                    storage[.string(key)] = try value()
-                    skipWhitespace()
-                    if try separator("}") { return .object(storage) }
-                }
-            }
-
-            mutating func array() throws -> Value {
-                index += 1
-                var items: [Value] = []
-                skipWhitespace()
-                if index < bytes.count, bytes[index] == UInt8(ascii: "]") {
-                    index += 1
-                    return .array(items)
-                }
-                while true {
-                    items.append(try value())
-                    skipWhitespace()
-                    if try separator("]") { return .array(items) }
-                }
-            }
-
-            /// Consumes `,` (false) or `close` (true).
-            mutating func separator(_ close: Unicode.Scalar) throws -> Bool {
-                guard index < bytes.count else { throw Malformed() }
-                defer { index += 1 }
-                if bytes[index] == UInt8(ascii: ",") { return false }
-                if bytes[index] == UInt8(ascii: close) { return true }
-                throw Malformed()
-            }
-
-            mutating func expect(_ scalar: Unicode.Scalar) throws {
-                guard index < bytes.count, bytes[index] == UInt8(ascii: scalar) else { throw Malformed() }
-                index += 1
-            }
-
-            /// A JSON string token, unescaped by Foundation.
-            mutating func string() throws -> String {
-                let start = index
-                try expect("\"")
-                while index < bytes.count, bytes[index] != UInt8(ascii: "\"") {
-                    index += bytes[index] == UInt8(ascii: "\\") ? 2 : 1
-                }
-                try expect("\"")
-                return try JSONDecoder().decode(String.self, from: Data(bytes[start..<index]))
-            }
-
-            mutating func scalar() throws -> Value {
-                let start = index
-                while index < bytes.count, !",]} \n\r\t".utf8.contains(bytes[index]) { index += 1 }
-                let token = String(decoding: bytes[start..<index], as: UTF8.self)
-                switch token {
-                case "true": return .boolean(true)
-                case "false": return .boolean(false)
-                case "null": return .null
-                default:
-                    if let int = Int(token) { return .int(int) }
-                    if let double = Double(token) { return .double(double) }
-                    throw Malformed()
-                }
-            }
         }
     }
 #endif

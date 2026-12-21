@@ -1,5 +1,8 @@
 # Gap research: the dictation cleanup model on the hot path
 
+> Note (2026-12-20): at the owner's request, one first name used in this record is no longer shown; it is written as [name]. The measurements are unchanged.
+
+
 Research date: 2026-11-30 to 2026-12-01. Scope: which local model and runtime Halo should use for the Auto Cleanup pass (filler removal, backtracking such as "scratch that" and "actually", spoken punctuation, lists, casing, conservative rewrite) so that it adds at most about 300 ms p50 on M-series Macs, keeps the meaning-change rate near zero, and stays usable while the GPU is busy with a long-prompt prefill (meeting summary or agent run). Method: a new 83-case fidelity eval plus latency and contention experiments on the dev Mac (M4 Max, 48 GB, macOS 26.1, AC power, High Power mode), and primary sources for everything else.
 
 Confidence tags: **[H]** measured here or read from primary source code/docs, **[M]** consistent secondary evidence or a measurement with a known confounder, **[L]** estimate or single anecdotal source. Vendor numbers are marked as vendor claims.
@@ -47,7 +50,7 @@ Hand-written ASR-style inputs: some lowercase and unpunctuated, some cased and p
 | Filler / disfluency | 8 | um/uh/hmm, stutters, "I was I was", filler-only input |
 | Self-correction | 13 | "no wait", "actually", "I mean", "scratch that", "make that", "never mind", "sorry", one with profanity |
 | Correction look-alikes | 7 | "I actually enjoyed", "I mean it when", "never mind the formatting", "scratched that chair", "not MySQL", "no wait times" |
-| Names | 7 | Aoife, Saoirse, Siobhan Nguyen, Oluwaseun Adeyemi, Xiaoyu, Kseniya, spelled "J O N", product names |
+| Names | 7 | Aoife, Saoirse, [name] Nguyen, Oluwaseun Adeyemi, Xiaoyu, Kseniya, spelled "J O N", product names |
 | Code and terminal | 10 | `git commit dash m`, `getUserById`, `App.tsx`, `NODE_ENV`, `kubectl ... dash n`, `src slash components`, `created_at`, a dictated coding prompt |
 | Email | 7 | greeting/sign-off layout, spoken addresses ("john dot smith at acme dot com", "priya underscore k") |
 | Spoken punctuation | 6 | comma, question mark, new line, new paragraph, plus two that talk *about* punctuation |

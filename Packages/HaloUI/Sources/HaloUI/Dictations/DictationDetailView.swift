@@ -192,6 +192,7 @@ public final class DictationDetailScrollView: NSScrollView {
             reflectScrolledClipView(contentView)
         }
         self.state = state
+        reading.remember = actions.remember.map { remember in { words in remember(state.id, words) } }
         header.setRoot(AnyView(DictationDetailHeader(state: state)))
         renderFooter(state)
         if state.opensCorrect {
@@ -557,6 +558,8 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     var togglePlay: (() -> Void)?
     /// A word click at a UTF-16 location: seek and play (true), or move only the playhead (false).
     var wordAction: (Int, Bool) -> Void = { _, _ in }
+    /// Takes the selected words to Memory; nil hides Remember….
+    var remember: ((String) -> Void)?
     private var pendingWord: DispatchWorkItem?
     /// Runs a deferred single click after the double-click interval; tests run it by hand.
     var schedule: (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
@@ -782,6 +785,12 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
             menu.addItem(.separator())
             extra.forEach(menu.addItem)
         }
+        if remember != nil, selectedRange().length > 0 {
+            let item = NSMenuItem(title: "Remember…", action: #selector(rememberSelection(_:)), keyEquivalent: "")
+            item.target = self
+            menu.insertItem(item, at: 0)
+            menu.insertItem(.separator(), at: 1)
+        }
         guard timed else { return menu }
         let point = convert(event.locationInWindow, from: nil)
         let index = characterIndexForInsertion(at: point)
@@ -798,6 +807,10 @@ final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRo
     func cancelPendingClick() {
         pendingWord?.cancel()
         pendingWord = nil
+    }
+
+    @objc func rememberSelection(_ sender: Any?) {
+        remember?((string as NSString).substring(with: selectedRange()))
     }
 
     @objc private func playFromHere(_ sender: NSMenuItem) {

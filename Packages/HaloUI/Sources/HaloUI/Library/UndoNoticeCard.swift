@@ -15,7 +15,15 @@ struct UndoNoticeHost: View {
     var body: some View {
         ZStack {
             if let current = notice {
-                UndoNoticeCard(text: current.text) {
+                UndoNoticeCard(
+                    text: current.text,
+                    detail: current.detail.map { detail in
+                        .init(detail.text) {
+                            notice = nil
+                            detail.show()
+                        }
+                    }
+                ) {
                     notice = nil
                     undo()
                 }
@@ -24,6 +32,9 @@ struct UndoNoticeHost: View {
                     reduceMotion
                         ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity)
                 )
+                .onChange(of: current.detail?.text) { _, text in
+                    if let text { AccessibilityNotification.Announcement(text).post() }
+                }
                 .task(id: current.serial) {
                     AccessibilityNotification.Announcement(LibraryUndoNotice.spoken).post()
                     try? await Task.sleep(for: .seconds(LibraryUndoNotice.duration))
@@ -43,15 +54,29 @@ struct UndoNoticeHost: View {
 
 struct UndoNoticeCard: View {
     let text: String
+    var detail: LibraryUndoNotice.Detail? = nil
     let undo: @MainActor () -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
         HStack(spacing: HaloTokens.Spacing.md) {
-            Text(text)
-                .haloTextStyle(HaloTokens.Typography.body)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(text)
+                    .haloTextStyle(HaloTokens.Typography.body)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(1)
+                if let detail {
+                    Text(detail.text)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let detail {
+                Button("Show", action: detail.show)
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .accessibilityHint("Shows them in Memory")
+            }
             Button("Undo", action: undo)
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                 .accessibilityHint("Puts it back where it was")

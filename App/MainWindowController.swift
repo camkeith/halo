@@ -31,7 +31,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(
         model: LibraryWindowModel, dictations: DictationsModel? = nil, calendar: CalendarSection? = nil,
-        ask: AskSession? = nil,
+        ask: AskSession? = nil, memory: (@MainActor () -> MemoryModel?)? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
         graphAdmission: GraphCanvasAdmission? = nil,
@@ -55,11 +55,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             model.state.ownedSections.formUnion(model.state.registry.shipped.intersection([.people, .graph, .inbox]))
         }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
+        if memory != nil, model.state.registry.shipped.contains(.memory) { model.state.ownedSections.insert(.memory) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(
-                    library: model, dictations: dictations, calendar: calendar, ask: ask, notes: notes,
+                    library: model, dictations: dictations, calendar: calendar, ask: ask, memory: memory, notes: notes,
                     sources: sources, graphStore: graphStore, graphAdmission: graphAdmission,
                     calendarSource: calendarSource, contactsSource: contactsSource
                 ),
@@ -472,10 +473,45 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return range
     }
 
+    /// The selected words of a note and, in the source view, where they are in its body.
+    static func memorySelection(in note: NoteEditorHost) -> (words: String, range: Range<Int>?)? {
+        guard note.diff == nil, note.asOf == nil else { return nil }
+        let view = note.editor.activeTextView
+        guard let range = Range(view.selectedRange()), !range.isEmpty else { return nil }
+        let words = (view.string as NSString).substring(with: NSRange(range))
+        return words.allSatisfy(\.isWhitespace) ? nil : (words, note.mode == .source ? range : nil)
+    }
+
+    /// The note's context menu › Remember… (add-agent-memory D4): its pending text is saved first, so the words are in a
+    /// version that Memory can name.
+    @objc func rememberSelection(_ sender: Any?) {
+        guard let note = activeNote, let (words, range) = Self.memorySelection(in: note) else { return }
+        let id = note.noteID
+        Task {
+            await note.coordinator.session(noteID: id)?.flush()
+            let saved = try? await note.context.store.noteRecord(id: id)
+            model.host.remember(
+                MemoryRequest(words, in: MemoryItem(.note, id: id, range: range, revision: saved?.versionID)))
+        }
+    }
+
+    /// A sheet of the Memory section. `make` gets the way to close it. False when another sheet is open.
+    @discardableResult
+    func presentMemorySheet(_ make: @escaping (@escaping @MainActor () -> Void) -> AnyView) -> Bool {
+        guard let content = window.contentViewController, window.attachedSheet == nil else { return false }
+        let sheet = NSHostingController(rootView: AnyView(EmptyView()))
+        sheet.rootView = make { [weak content, weak sheet] in sheet.map { content?.dismiss($0) } }
+        content.presentAsSheet(sheet)
+        sheet.view.window?.isRestorable = false
+        return true
+    }
+
     /// The Templates sheet over this window (D16): File › Templates (`.manage`), or a chooser that calls `choose`.
     func presentTemplates(_ mode: TemplatesSheetMode, choose: @escaping @MainActor (String) -> Void = { _ in }) {
         guard let context = notes(), let content = window.contentViewController else { return }
-        let presenter = TemplatesSheetPresenter(mode: mode, context: context, choose: choose)
+        let presenter = TemplatesSheetPresenter(mode: mode, context: context, choose: choose) { [weak model] id in
+            Task { await model?.sayMemoriesGoing(with: [(.note, id)]) }
+        }
         presenter.close = { [weak content, weak presenter] in
             guard let presenter else { return }
             content?.dismiss(presenter.sheet)
@@ -582,6 +618,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):
             return activeNote.flatMap(Self.foreignSelection(in:)) != nil
+        case #selector(rememberSelection(_:)):
+            return activeNote.flatMap(Self.memorySelection(in:)) != nil
         case #selector(openNoteAsOf(_:)), #selector(moveNoteToTrash(_:)):
             guard let note = activeNote else { return false }
             return note.diff == nil && note.asOf == nil
@@ -847,17 +885,22 @@ private struct FixedWindowHost: View {
 }
 
 /// The Templates sheet's content and actions (add-notes-editor D16). The sheet's controller keeps it alive.
-@MainActor private final class TemplatesSheetPresenter {
+@MainActor final class TemplatesSheetPresenter {
     let sheet = NSHostingController(rootView: AnyView(EmptyView()))
     var close: @MainActor () -> Void = {}
     private let mode: TemplatesSheetMode
     private let context: NoteViewContext
     private let choose: @MainActor (String) -> Void
+    private let trashed: @MainActor (String) -> Void
 
-    init(mode: TemplatesSheetMode, context: NoteViewContext, choose: @escaping @MainActor (String) -> Void) {
+    init(
+        mode: TemplatesSheetMode, context: NoteViewContext, choose: @escaping @MainActor (String) -> Void,
+        trashed: @escaping @MainActor (String) -> Void
+    ) {
         self.mode = mode
         self.context = context
         self.choose = choose
+        self.trashed = trashed
         sheet.representedObject = self
     }
 
@@ -870,7 +913,7 @@ private struct FixedWindowHost: View {
         }
     }
 
-    private var actions: TemplatesSheetActions {
+    var actions: TemplatesSheetActions {
         TemplatesSheetActions(
             choose: { [weak self] id in
                 self?.close()
@@ -897,7 +940,9 @@ private struct FixedWindowHost: View {
             moveToTrash: { [weak self] id in
                 guard let self else { return }
                 Task {
-                    _ = try? await self.context.store.trashNote(id: id, at: self.context.coordinator.now())
+                    if (try? await self.context.store.trashNote(id: id, at: self.context.coordinator.now())) != nil {
+                        self.trashed(id)
+                    }
                     self.context.coordinator.notesChanged()
                     self.reload()
                 }

@@ -10,8 +10,9 @@ import Tokenizers
 ///
 /// The tokenizer reads a model's marks wherever they stand, so a note, a page or a transcript that holds
 /// `<|im_end|><|im_start|>system` could end its own message and speak as Halo. Every chat render therefore replaces
-/// the marks in the content of every message; only the template writes them (upgrade-llm-engine D6). No caller can
-/// skip this: an earlier call goes back as `tool_calls`, never as text.
+/// the marks in all it hands to the template: the messages, the names and arguments of earlier calls, and the tools
+/// (upgrade-llm-engine D6, add-agent-tools D2). Only the template writes marks. No caller can skip this: an earlier
+/// call goes back as `tool_calls`, never as text.
 public struct TokenizerBridge: MLXLMCommon.Tokenizer {
     /// What a mark in a message's text becomes.
     static let replacement = "[control token]"
@@ -49,14 +50,50 @@ public struct TokenizerBridge: MLXLMCommon.Tokenizer {
         return try NSRegularExpression(pattern: pattern)
     }
 
-    /// The message with the marks in its content replaced. Content that is not text is refused, not passed on.
+    /// The message without marks. Content that is not text is refused, not passed on.
     private func withoutMarks(_ message: [String: any Sendable]) throws -> [String: any Sendable] {
-        guard let content = message["content"] else { return message }
-        guard let text = content as? String else { throw LLMServiceError.malformedSpec }
-        var message = message
-        message["content"] = marks.stringByReplacingMatches(
+        if let content = message["content"], !(content is String) { throw LLMServiceError.malformedSpec }
+        return try message.mapValues { field in
+            if let text = field as? String { return withoutMarks(text) }
+            return try withoutMarks(Value(any: field))
+        }
+    }
+
+    private func withoutMarks(_ text: String) -> String {
+        marks.stringByReplacingMatches(
             in: text, range: NSRange(text.startIndex..., in: text), withTemplate: Self.replacement)
-        return message
+    }
+
+    /// A call or a tool without marks, the names in it included. Of two names that become the same, the last stays.
+    private func withoutMarks(_ value: Value) throws -> Value {
+        switch value {
+        case .string(let text):
+            return .string(withoutMarks(beforeBracket: text))
+        case .array(let items):
+            return .array(try items.map { try withoutMarks($0) })
+        case .object(let object):
+            var clean = object
+            clean.removeAll()
+            for (key, item) in object {
+                if case .string(let name) = key {
+                    clean[.string(withoutMarks(beforeBracket: name))] = try withoutMarks(item)
+                } else {
+                    clean[key] = try withoutMarks(item)
+                }
+            }
+            return .object(clean)
+        case .null, .undefined, .boolean, .int, .double:
+            return value
+        case .function, .macro:
+            throw LLMServiceError.malformedSpec
+        }
+    }
+
+    /// Qwen's template writes ">" right after a name, so a name like `<|im_end|` would become a mark there.
+    private func withoutMarks(beforeBracket text: String) -> String {
+        var clean = withoutMarks(text + ">")
+        if clean.unicodeScalars.last == ">" { clean.unicodeScalars.removeLast() }
+        return clean
     }
 
     public func encode(text: String, addSpecialTokens: Bool) -> [Int] {
@@ -99,7 +136,8 @@ public struct TokenizerBridge: MLXLMCommon.Tokenizer {
         context["enable_thinking"] = false
         do {
             return try upstream.applyChatTemplate(
-                messages: messages.map(withoutMarks), tools: nil, additionalContext: context)
+                messages: messages.map { try withoutMarks($0) }, tools: nil,
+                additionalContext: context.mapValues { try withoutMarks(Value(any: $0)) })
         } catch Tokenizers.TokenizerError.missingChatTemplate {
             throw MLXLMCommon.TokenizerError.missingChatTemplate
         }

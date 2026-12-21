@@ -31,6 +31,8 @@ struct NoteDictation {
     var openNote: @MainActor (_ noteID: String) -> Void = { _ in }
     /// Whether the window's stack still holds the note; a note view whose note left it closes its session.
     var isOpenInWindow: @MainActor (_ noteID: String) -> Bool = { _ in false }
+    /// Remember… in the context menu (add-agent-memory D4).
+    var offersMemory = MemoryOffer.isEnabled
     /// The library's live notes, for link completion.
     var notes: @MainActor () -> [NoteCandidate] = { [] }
     /// The library's tag paths, for tag completion.

@@ -11,7 +11,8 @@ import SwiftUI
 enum LibraryOwnerViews {
     /// A window with no library (a test host's own launch) has no section that reads one through its owner.
     nonisolated static let liveRegistry = LibrarySectionRegistry(
-        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask, .people, .graph, .inbox, .sources]))
+        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask, .memory, .people, .graph, .inbox, .sources])
+    )
 
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`: Dictations
     /// (add-dictation-history), Calendar (add-calendar-views D2) and Action items (add-meeting-notes).
@@ -21,7 +22,7 @@ enum LibraryOwnerViews {
     /// A note opens once `notes` has a context (the library opened, add-notes-editor D18).
     static func make(
         library: LibraryWindowModel, dictations: DictationsModel?, calendar: CalendarSection? = nil,
-        ask: AskSession? = nil,
+        ask: AskSession? = nil, memory: (@MainActor () -> MemoryModel?)? = nil,
         notes: @escaping @MainActor () -> NoteViewContext? = { nil },
         sources: (@MainActor () -> AnyView?)? = nil, graphStore: LocalStore? = nil,
         graphAdmission: GraphCanvasAdmission? = nil,
@@ -116,6 +117,10 @@ enum LibraryOwnerViews {
             case .section(.ask):
                 guard let ask, let library else { return nil }
                 return AnyView(AskOwnerView(session: ask, library: library, dictations: dictations))
+            case .section(.memory):
+                return memory?().map { AnyView(MemorySectionRoot(model: $0)) }
+            case .memory(let id):
+                return memory?().map { AnyView(MemoryItemRoot(model: $0, id: id).id(id)) }
             case .section(.dictations):
                 guard let dictations, let actions else { return nil }
                 return AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
@@ -248,6 +253,11 @@ enum LibraryOwnerViews {
     /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
+        if MemoryOffer.isEnabled {
+            actions.remember = { [weak library] id, words in
+                library?.host.remember(MemoryRequest(words, in: MemoryItem(.dictation, id: id)))
+            }
+        }
         actions.open = { [weak library] id in
             guard let library, library.state.path.isEmpty else { return }
             library.state.open(.item(.dictation, id))
@@ -344,12 +354,23 @@ private struct MeetingItemRoot: View {
         _plays = State(initialValue: anchor != nil)
     }
 
+    /// Remember… on a line once the transcript is final, so the line it names stays.
+    private var actions: MeetingViewActions {
+        var actions = model.actions
+        actions.memoriesOfLine = { [library, id = model.id] in library.memories(goingWithLine: $0, ofMeeting: id) }
+        guard MemoryOffer.isEnabled, model.input?.phase == .done else { return actions }
+        actions.remember = { [library, id = model.id] segment, words in
+            library.host.remember(MemoryRequest(words, in: MemoryItem(.meeting, id: id, blockID: segment)))
+        }
+        return actions
+    }
+
     var body: some View {
         Group {
             if let state = model.state {
                 let panel = model.input?.phase == .done ? graphInspector?() : nil
                 MeetingItemColumn(
-                    state: state, actions: model.actions, playback: model.playback,
+                    state: state, actions: actions, playback: model.playback,
                     citedSegmentID: opened?.segmentIDs.first ?? citedSegmentID, summary: model.summary,
                     chapterRoom: MeetingChapterMapping.canShowChapters(model.input, hasPlayer: model.playback != nil)
                 )
@@ -448,7 +469,10 @@ private struct ActionItemsRoot: View {
         let day = record.meetingDate.formatted(.dateTime.month(.abbreviated).day())
         return .init(
             action: MeetingSummaryMapping.action(
-                record.line, othersName: record.othersLabel ?? MeetingViewState.othersLabelDefault),
+                record.line,
+                speakers: .init(
+                    speakers: record.speakers.map(MeetingPageModel.speaker), callLabel: record.othersLabel,
+                    inPerson: record.inPerson)),
             meetingID: record.meetingID,
             meeting: "\(record.meetingTitle ?? MeetingViewState.defaultTitle) \u{00B7} \(day)")
     }

@@ -100,7 +100,8 @@ import Observation
             let request = SpeechSessionRequest(
                 sessionID: sessionID, language: language, kind: .meetingRepass, track: track,
                 echoReference: reference == nil ? nil : true, speakerRanges: track == .me ? speakers : nil,
-                gatedRanges: track == .me && !gated.isEmpty ? gated : nil)
+                gatedRanges: track == .me && !gated.isEmpty ? gated : nil,
+                separateSpeakers: Self.separatesSpeakers(record, track) ? true : nil)
             let transcript: MeetingTranscript
             do {
                 _ = try await speech.beginSession(request)
@@ -127,7 +128,13 @@ import Observation
                     await speech.appendAudio(sessionID: sessionID, samples: piece)
                     offset = end
                 }
-                transcript = try await speech.finishMeetingSession(sessionID: sessionID, kind: .meetingRepass)
+                // Telling speakers apart runs inside the finish and can take minutes; a cancel stops it there.
+                let service = self.speech
+                transcript = try await withTaskCancellationHandler {
+                    try await service.finishMeetingSession(sessionID: sessionID, kind: .meetingRepass)
+                } onCancel: {
+                    Task { await service.cancelSession(sessionID: sessionID) }
+                }
             } catch let failure as MeetingPassFailure {
                 await fail(record, stoppedMs: failure.stoppedMilliseconds, code: Self.code(failure.error))
                 return false
@@ -171,6 +178,12 @@ import Observation
         HaloLog.app.notice("meeting repass failed code=\(code, privacy: .public)")
         try? await store.markFinalFailed(
             id: record.id, stoppedMs: stoppedMs, redactionGeneration: record.redactionGeneration)
+    }
+
+    /// Whether the pass tells `track`'s speakers apart (add-meeting-speakers D11): only for a meeting recorded with
+    /// it on, or chosen later; the call's other people, or everyone in the room.
+    static func separatesSpeakers(_ record: MeetingRecord, _ track: MeetingTrack) -> Bool {
+        record.comparesVoices && (track == .others || record.inPerson)
     }
 
     private static func isJournaling(_ state: MeetingState) -> Bool {

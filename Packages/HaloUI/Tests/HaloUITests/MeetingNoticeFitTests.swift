@@ -5,14 +5,17 @@ import Testing
 @testable import HaloUI
 
 /// Every meeting notice's text fits its two lines beside its buttons on the bar, so nothing ends in an ellipsis
-/// (add-meeting-capture D15). The row is measured from its parts with the bar's own paddings and spacings.
+/// (add-meeting-capture D15). The row is measured from its parts with the bar's own paddings and spacings. The
+/// reminder that names the comparison of voices (add-meeting-speakers) is longer than the bar's two lines; meeting
+/// notices are toasts (#116), so the bar draws a notice only for a notice center without a presenter.
 @MainActor @Suite struct MeetingNoticeFitTests {
     nonisolated static let notices: [MeetingNotice] = [
         .offer(appName: "Zoom"), .offer(appName: "Microsoft Teams"), .offer(appName: "Google Chrome"),
         .stopped(.callEnded, nobodySpoke: false), .stopped(.calendarEnded, nobodySpoke: false),
         .stopped(.silence, nobodySpoke: false), .stopped(.silence, nobodySpoke: true),
         .stopped(.sleep, nobodySpoke: false), .stopped(.diskFull, nobodySpoke: false),
-        .stopped(.saveFailed, nobodySpoke: false), .othersSilent, .othersUnavailable, .consentReminder,
+        .stopped(.saveFailed, nobodySpoke: false), .othersSilent, .othersUnavailable,
+        .consentReminder(tellsSpeakersApart: false),
         .recovered(count: 1), .recovered(count: 12), .diskLow(freeBytes: 1_960_000_000), .diskTooLow,
         .presentingHint(chord: "\u{2325}\u{2318}H"), .presentingHint(chord: nil),
     ]

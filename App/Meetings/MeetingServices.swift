@@ -10,7 +10,7 @@ protocol MeetingStore: Sendable {
     func meetingCalendarPermit() async throws -> MeetingCalendarPermit?
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?, comparesVoices: Bool
     ) async throws -> String
     func beginMeetingJournal(
         id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?) async throws
@@ -24,7 +24,7 @@ protocol MeetingStore: Sendable {
     func setMeetingState(
         id: String, _ state: MeetingState, endedAt: Date?, durationMs: Int?, autoStopReason: String?) async throws
     func setMeetingLanguage(id: String, language: String?) async throws
-    func prepareFinalTranscript(id: String, language: String?) async throws
+    func prepareFinalTranscript(id: String, language: String?, comparesVoices: Bool) async throws
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws
     func markFinalFailed(id: String, stoppedMs: Int, redactionGeneration: Int) async throws
     func commitFinalTranscript(

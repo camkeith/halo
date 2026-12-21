@@ -1,7 +1,7 @@
 import Foundation
 
 /// A sidebar destination in the library window, in the fixed brain-first order (design.md D2): the ten primary
-/// sections (Calendar after Home, add-calendar-views D2), then the Library group (Folders, Tags, Trash), then Sources. Only shipped sections are drawn.
+/// sections (Calendar after Home, add-calendar-views D2), then the Library group (Memory, Folders, Tags, Trash), then Sources. Only shipped sections are drawn.
 public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     case home
     case calendar
@@ -13,6 +13,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     case graph
     case actionItems
     case inbox
+    case memory
     case folders
     case tags
     case trash
@@ -26,7 +27,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     public var group: Group {
         switch self {
         case .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox: .primary
-        case .folders, .tags, .trash: .library
+        case .memory, .folders, .tags, .trash: .library
         case .sources: .sources
         }
     }
@@ -43,6 +44,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
         case .graph: "Graph"
         case .actionItems: "Action items"
         case .inbox: "Inbox"
+        case .memory: "Memory"
         case .folders: "Folders"
         case .tags: "Tags"
         case .trash: "Trash"
@@ -63,6 +65,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
         case .graph: "point.3.connected.trianglepath.dotted"
         case .actionItems: "checklist"
         case .inbox: "tray"
+        case .memory: "brain"
         case .folders: "folder"
         case .tags: "number"
         case .trash: "trash"
@@ -78,7 +81,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
         case .notes, .folders, .tags: .note
         case .meetings: .meeting
         case .dictations: .dictation
-        case .home, .calendar, .trash, .people, .graph, .actionItems, .inbox, .sources: nil
+        case .home, .calendar, .trash, .people, .graph, .actionItems, .inbox, .memory, .sources: nil
         }
     }
 }

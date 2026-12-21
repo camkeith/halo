@@ -14,6 +14,7 @@ nonisolated struct AskRetriever: Sendable {
         var snapshot: AskQuery.Snapshot?
         /// Added to the system text when the passages are not from the question's dates.
         var datesNote = ""
+        fileprivate var remembered = MemoryMessages()
         /// Notes, meetings or messages that matched had no place left.
         fileprivate var leftOut = false
     }
@@ -22,6 +23,8 @@ nonisolated struct AskRetriever: Sendable {
     var tier: HardwareTier = .essentials
     /// Nil without the search model: word search alone.
     var embedder: (any PassageEmbedder)?
+    /// Memory is on: a request to remember is not evidence beside the memory it made (add-agent-memory D5).
+    var remembers = false
     /// Covers loading the model. Past it, Ask answers from word search.
     private static let meaningDeadline: Duration = .milliseconds(1_500)
     private var passageLimit: Int { tier == .gigabytes48 ? 16 : 12 }
@@ -66,6 +69,7 @@ nonisolated struct AskRetriever: Sendable {
             evidenceLine: AskPassages.noWordsLine, snapshot: query.snapshot)
         guard !query.isEmpty, query.snapshot != .needsDate else { return result }
 
+        if remembers { result.remembered = try await store.memoryMessages() }
         let time = AskTimeFormat(locale: locale, calendar: calendar)
         // Only current text has vectors, so a question about past versions uses word search alone.
         let byMeaning = query.snapshot == nil && !query.includesEarlierVersions && !query.terms.isEmpty
@@ -127,7 +131,8 @@ nonisolated struct AskRetriever: Sendable {
                         ?? RetrievalLexicalQuery(query: query, notes: .none, meetings: false)
                     return try await store.semanticPassages(
                         near: vector, query: request, dictations: scope.kinds.contains(.dictations), space: space,
-                        limit: limit)
+                        limit: limit
+                    ).filter { !result.remembered.isRequest($0.id) }
                 }
                 let found = try await near(query, limit: Self.searchLimit)
                 let best = found.first?.score ?? 0
@@ -410,6 +415,7 @@ nonisolated struct AskRetriever: Sendable {
                 break
             }
             try Task.checkCancellation()
+            guard !result.remembered.isRequest(hit.versionID ?? hit.id) else { continue }
             let text: String?
             let label: String
             var meetingGeneration: Int?
@@ -466,7 +472,13 @@ nonisolated struct AskRetriever: Sendable {
     /// a passage (add-ask D26). A meeting with no transcript yet falls back to its title.
     private static func meetingText(_ record: AskMeetingTranscript) -> String? {
         let me = record.inPerson ? MeetingViewState.inTheRoomLabel : MeetingViewState.meLabel
-        let others = record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
+        // Once the call audio has speakers, its renamed label could stand for just one of them, and the page reads
+        // "Others" for the call's unnamed lines. Slice 3 labels each speaker's turns.
+        let separated = record.segments.contains { $0.track == .others && $0.speakerID != nil }
+        let others =
+            separated
+            ? MeetingViewState.othersLabelDefault
+            : record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
         var turns: [(track: MeetingTrack, text: String)] = []
         for segment in record.segments {
             let words = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)

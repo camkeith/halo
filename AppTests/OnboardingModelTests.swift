@@ -632,7 +632,7 @@ import Testing
         let harness = Harness(step: .welcome)
         defer { harness.cleanUp() }
         let meetingIDs = Set(ModelRegistry.meetings.map(\.id))
-        #expect(meetingIDs == ["silero-vad-coreml", "localvqe-coreml"])
+        #expect(meetingIDs == ["silero-vad-coreml", "localvqe-coreml", "speaker-diarization-coreml"])
         let ledger = harness.model.state.ledger.map(\.id)
         // First run also leaves out the models only Settings offers (add-personalization D6, add-context-retrieval D8).
         let settingsOnly = [ModelRegistry.parakeetCtc110m.id, ModelRegistry.qwen3Embedding.id]

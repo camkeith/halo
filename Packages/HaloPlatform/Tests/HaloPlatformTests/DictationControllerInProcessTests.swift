@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import Testing
 
 @testable import HaloPlatform
@@ -15,13 +16,15 @@ struct DictationControllerInProcessTests {
         var focused = true
         var acceptsInsertion = true
         private(set) var words: [String] = []
+        private(set) var origins: [[AskInputSpan]] = []
 
         var provider: @MainActor () -> InProcessTarget? {
             { [weak self] in
                 guard let self, focused else { return nil }
-                return InProcessTarget(id: id, app: Self.halo) { [weak self] text in
+                return InProcessTarget(id: id, app: Self.halo) { [weak self] text, marks in
                     guard let self, acceptsInsertion else { return false }
                     words.append(text)
+                    origins.append(marks)
                     return true
                 }
             }
@@ -80,6 +83,8 @@ struct DictationControllerInProcessTests {
         await dictate()
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
         #expect(composer.words == ["Hello there."])
+        let id = history.starts.first?.id.uuidString.lowercased()
+        #expect(composer.origins == [[AskInputSpan(0..<12, .dictated, dictationID: id)]])
         #expect(rig.cleanup.requests.map(\.text) == ["hello there"])
         #expect(controller.insertionTiming.insertedText == "Hello there.")
         #expect(controller.lastTranscript?.text == "Hello there.")
@@ -102,6 +107,7 @@ struct DictationControllerInProcessTests {
         #expect(await eventually { composer.words == ["hello there"] })
         controller.pasteLast(asSpoken: true)
         #expect(await eventually { composer.words == ["hello there", "hello there"] })
+        #expect(composer.origins == [[], []], "nobody knows whose words are pasted")
         #expect(rig.ax.targetReads == reads)
         #expect(rig.world.snapshot.value.value == "Hi hello there")
         #expect(rig.world.snapshot.clip == clip)
