@@ -81,7 +81,7 @@ extension MeetingReplayReaderTests {
         init(
             _ segments: [MeetingSegmentInput], cited: String? = nil, summary: MeetingSummaryViewState? = nil,
             tab: MeetingTab? = nil, reached: Int? = nil, mouseIsDown: @escaping () -> Bool = { false },
-            chapters: MeetingChapterStrip? = nil, room: Bool = true, driven: Bool = false
+            chapters: MeetingChapterStrip? = nil, room: Bool? = nil, driven: Bool = false
         ) throws {
             let clock = driven ? FrameClock() : nil
             self.clock = clock
@@ -107,12 +107,12 @@ extension MeetingReplayReaderTests {
         static func view(
             _ segments: [MeetingSegmentInput], reader: MeetingReplayReader, cited: String? = nil,
             summary: MeetingSummaryViewState? = nil, tab: MeetingTab? = nil, chapters: MeetingChapterStrip? = nil,
-            room: Bool = true
+            room: Bool? = nil
         ) -> AnyView {
             AnyView(
                 MeetingView(
                     state: state(segments), actions: MeetingViewActions(), citedSegmentID: cited, summary: summary,
-                    tab: tab, replay: reader, chapters: chapters, chapterRoom: room
+                    tab: tab, replay: reader, chapters: chapters, chapterRoom: room ?? (chapters != nil)
                 )
                 .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
         }
@@ -167,6 +167,13 @@ extension MeetingReplayReaderTests {
                 try await Task.sleep(for: .milliseconds(10))
             }
             return false
+        }
+
+        /// One frame of a driven page (audit round 2): the playhead and the reader's clock move.
+        func tick(_ step: Double) {
+            seconds += step
+            clock?.now += Self.frame
+            reader.advance(to: seconds)
         }
 
         func seek(to seconds: Double, _ seeks: Int) {
@@ -279,7 +286,7 @@ extension MeetingReplayReaderTests {
     /// page goes on following.
     @Test func chaptersArrivingWhilePlayingKeepFollowing() async throws {
         let segments = Self.call(300)
-        let page = try Page(segments, tab: .transcript, driven: true)
+        let page = try Page(segments, tab: .transcript, room: true, driven: true)
         defer { page.window.close() }
         try #require(try await page.reach(50))
         try #require(try await Self.holdsStill(page))
@@ -368,10 +375,10 @@ extension MeetingReplayReaderTests {
         let after = try #require(Self.place(of: line, in: page))
         let room = MeetingChapterTitleStrip.height
         if finish == .top {
-            #expect(abs(page.y - y) < 1)
+            #expect(abs(page.y - (y - room)) < 1, "the page went from \(y) to \(page.y), not to its new top")
             #expect(abs(after - before - room) < 1, "the header moved from \(before) to \(after)")
         } else {
-            #expect(abs(page.y - y - room) < 1, "the page moved from \(y) to \(page.y)")
+            #expect(abs(page.y - y) < 1, "the page moved from \(y) to \(page.y)")
             #expect(abs(after - before) < 1, "line \(line) moved from \(before) to \(after)")
         }
         if finish == .following {
@@ -401,7 +408,7 @@ extension MeetingReplayReaderTests {
         PlayerMotion.override = reduceMotion
         defer { PlayerMotion.override = nil }
         let segments = Self.call(300)
-        let page = try Page(segments, tab: .transcript, driven: true)
+        let page = try Page(segments, tab: .transcript, room: true, driven: true)
         defer { page.window.close() }
         try #require(try await page.reach(50))
         try #require(try await Self.holdsStill(page))
@@ -422,7 +429,7 @@ extension MeetingReplayReaderTests {
     /// strip takes its room. Does the cited line move?
     @Test func auditTheCitedLineStaysWhenTheAudioBecomesReady() async throws {
         let segments = Self.call(300)
-        let page = try Page(segments, cited: "s120", tab: .transcript)
+        let page = try Page(segments, cited: "s120", tab: .transcript, room: true)
         defer { page.window.close() }
         page.reader.update(isAvailable: true, isEngaged: false, isPlaying: false, rate: 1, seeks: 0)
         try #require(try await Self.holdsStill(page))
@@ -459,21 +466,23 @@ extension MeetingReplayReaderTests {
 
     /// The strip is one line whatever the title: a 2,000 character title, an empty one and none take the same room.
     @Test func auditTheStripTakesOneHeightForAnyTitle() throws {
-        func inset(_ title: String?) throws -> CGFloat {
+        func strip(_ title: String?) throws -> (height: CGFloat, top: CGFloat) {
             let current = title.map {
                 MeetingChapter(startMilliseconds: 0, endMilliseconds: 10_000, title: $0, source: .firstWords)
             }
+            let alone = NSHostingView(rootView: MeetingChapterTitleStrip(chapter: current).frame(width: 800))
             let page = try Page(
                 Self.call(20), tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: current))
             defer { page.window.close() }
             page.host.layoutSubtreeIfNeeded()
-            return page.scroll.contentInsets.top
+            return (alone.fittingSize.height, try #require(Self.place(of: 0, in: page)))
         }
-        let none = try inset(nil)
-        #expect(try inset(String(repeating: "Cameron and Jon talked about the budget ", count: 50)) == none)
-        #expect(try inset("") == none)
-        #expect(try inset("Thermal") == none)
-        #expect(try inset("\u{2800}") == none)
+        let none = try strip(nil)
+        #expect(none.height == MeetingChapterTitleStrip.height)
+        #expect(try strip(String(repeating: "Cameron and Jon talked about the budget ", count: 50)) == none)
+        #expect(try strip("") == none)
+        #expect(try strip("Thermal") == none)
+        #expect(try strip("\u{2800}") == none)
     }
 
     /// A seek storm across chapter boundaries, the strip's title changing with every seek: the reader keeps following
@@ -957,5 +966,379 @@ extension MeetingReplayReaderTests {
         reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 0)
         reader.advance(to: 0.5)
         #expect(views.map(\.spokenMark.isHidden) == [true, true])
+    }
+}
+
+// MARK: - Audit round 2 attacks (run role)
+
+extension MeetingReplayReaderTests {
+    /// Records the place of a line at every move of the page or its content, so a jump for one frame shows.
+    @MainActor private final class LineWatch: NSObject {
+        private(set) var places: [CGFloat] = []
+        private let measure: () -> CGFloat?
+        private var tokens: [NSObjectProtocol] = []
+
+        init(_ scroll: NSScrollView, _ measure: @escaping () -> CGFloat?) {
+            self.measure = measure
+            super.init()
+            for (name, object) in [
+                (NSView.boundsDidChangeNotification, scroll.contentView as NSView),
+                (NSView.frameDidChangeNotification, scroll.documentView ?? scroll.contentView),
+            ] {
+                tokens.append(
+                    NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) {
+                        [weak self] _ in
+                        MainActor.assumeIsolated { self?.sample() }
+                    })
+            }
+        }
+
+        func sample() { if let place = measure() { places.append(place) } }
+        func stop() { tokens.forEach(NotificationCenter.default.removeObserver) }
+    }
+
+    private static let stripBottomSlack: CGFloat = 1
+    /// Where the strip ends in the page's scroll view: the test window has no toolbar, so the strip lies at the top of
+    /// the scroll view whatever the page does with its room.
+    private static let stripBottom = MeetingChapterTitleStrip.height
+
+    /// The room comes while the person reads with playback paused, mid-page: the line under the reader never moves,
+    /// not even for one move of the page, with Reduce Motion on and off.
+    @Test(arguments: [false, true]) func audit2RoomWhilePausedMovesNoLineAfterAnyLayout(_ reduceMotion: Bool)
+        async throws
+    {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(50))
+        PlayerMotion.override = reduceMotion
+        defer { PlayerMotion.override = nil }
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 50, in: page))
+        var places: [CGFloat] = []
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: nil), room: true)
+        page.host.layoutSubtreeIfNeeded()
+        let immediate = try #require(Self.place(of: 50, in: page))
+        for _ in 0..<30 {
+            try await Task.sleep(for: .milliseconds(10))
+            page.host.layoutSubtreeIfNeeded()
+            if let place = Self.place(of: 50, in: page) { places.append(place) }
+        }
+        #expect(abs(immediate - before) < 1, "after one layout line 50 moved from \(before) to \(immediate)")
+        let worst = places.map { abs($0 - before) }.max() ?? 0
+        #expect(worst < 1, "line 50 was \(worst) pt away after a layout: \(places)")
+    }
+
+    /// The room comes inside an animated transaction: the content's padding may animate while the page moved at once.
+    @Test func audit2RoomInAnAnimatedUpdateMovesNoLine() async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(50))
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 50, in: page))
+        var places: [CGFloat] = []
+        withAnimation(.easeInOut(duration: 0.4)) {
+            page.host.rootView = Page.view(
+                segments, reader: page.reader, tab: .transcript,
+                chapters: MeetingChapterStrip(hasChapters: true, current: nil), room: true)
+        }
+        for _ in 0..<60 {
+            page.host.layoutSubtreeIfNeeded()
+            if let place = Self.place(of: 50, in: page) { places.append(place) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let worst = places.map { abs($0 - before) }.max() ?? 0
+        #expect(worst < 1, "line 50 was \(worst) pt away: \(places)")
+    }
+
+    /// The person reads the last lines (the page at its end) when the room comes: the last line stays.
+    @Test func audit2RoomAtTheEndOfThePageMovesNoLine() async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(296))
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        let clip = page.scroll.contentView
+        for _ in 0..<8 {
+            var bounds = clip.bounds
+            bounds.origin.y = page.scroll.documentView?.frame.height ?? 0
+            clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+            page.scroll.reflectScrolledClipView(clip)
+            _ = try await page.frames(10) { false }
+        }
+        try #require(try await Self.holdsStill(page))
+        try #require(page.texts.contains { $0.string.hasPrefix("Segment 299 ") }, "the last line is built")
+        let before = try #require(Self.place(of: 299, in: page))
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: nil), room: true)
+        _ = try await page.frames(30) { false }
+        let after = try #require(Self.place(of: 299, in: page))
+        #expect(abs(after - before) < 1, "line 299 moved from \(before) to \(after)")
+    }
+
+    /// The room comes in the same update as new lines below (the final pass finished with more words at the end).
+    @Test func audit2RoomWithNewLinesBelowMovesNoLine() async throws {
+        let page = try Page(Self.call(280), tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(50))
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 50, in: page))
+        page.host.rootView = Page.view(
+            Self.call(300), reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: nil), room: true)
+        _ = try await page.frames(30) { false }
+        let after = try #require(Self.place(of: 50, in: page))
+        #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after)")
+    }
+
+    /// The strip lies over the top of the page. Seeking back line by line, the playing line climbs the page; the
+    /// reader takes a line under the strip for one in view. Is the playing line ever under the strip?
+    @Test func audit2ThePlayingLineIsNeverUnderTheStrip() async throws {
+        let segments = Self.call(300)
+        let page = try Page(
+            segments, tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter),
+            driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(60))
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let stripBottom = Self.stripBottom
+        var hidden: [String] = []
+        var seeks = 2
+        for index in stride(from: 59, through: 20, by: -1) {
+            page.seconds = Double(index) * 4 + 0.5
+            page.reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: seeks)
+            seeks += 1
+            for _ in 0..<12 {
+                page.tick(0.01)
+                page.host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if let top = Self.place(of: index, in: page), top < stripBottom - Self.stripBottomSlack {
+                hidden.append("line \(index) at \(top)")
+            }
+        }
+        #expect(hidden.isEmpty, "the playing line was under the strip (bottom \(stripBottom)): \(hidden)")
+    }
+
+    /// A line taller than the page is followed with its top at the top of the page, which the strip covers.
+    @Test func audit2ATallPlayingLineStartsBelowTheStrip() async throws {
+        var segments = Self.call(120)
+        segments[50].text =
+            "Segment 50 " + String(repeating: "a very long stretch of one speaker talking on ", count: 160)
+        let page = try Page(
+            segments, tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter),
+            driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(49))
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        page.seconds = 50 * 4 + 0.5
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 2)
+        for _ in 0..<40 {
+            page.tick(0.001)
+            page.host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let line = try #require(page.texts.first { $0.string.hasPrefix("Segment 50 ") })
+        let frame = line.convert(line.bounds, to: page.scroll)
+        try #require(frame.height > page.bottom, "the line is taller than the page")
+        let stripBottom = Self.stripBottom
+        #expect(
+            frame.minY >= stripBottom - 1, "the tall line starts at \(frame.minY), the strip ends at \(stripBottom)")
+    }
+
+    /// Page Down with the strip over the page: text that was below the page before is under the strip after, so the
+    /// person never sees it.
+    @Test func audit2PageDownSkipsNoTextUnderTheStrip() async throws {
+        let page = try Page(
+            Self.call(300), tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter))
+        defer { page.window.close() }
+        page.host.layoutSubtreeIfNeeded()
+        let clip = page.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 4_000))
+        page.scroll.reflectScrolledClipView(clip)
+        page.host.layoutSubtreeIfNeeded()
+        let shownBottom = page.y + page.bottom
+        page.scroll.pageDown(nil)
+        page.host.layoutSubtreeIfNeeded()
+        let hiddenTop = page.y
+        let hiddenBottom = hiddenTop + Self.stripBottom
+        let skipped = hiddenBottom - max(shownBottom, hiddenTop)
+        #expect(skipped <= 1, "\(skipped) pt of text was never shown: below the page, then under the strip")
+    }
+
+}
+
+extension MeetingReplayReaderTests {
+    /// Lines of random lengths, the person pressing Back 15 again and again while it plays: how much of the playing
+    /// line does the strip cover, at worst?
+    @Test func audit2BackFifteenNeverHidesThePlayingLineUnderTheStrip() async throws {
+        var generator = SeededGenerator(seed: 7)
+        let segments = Self.segments(
+            (0..<200).map {
+                "Segment \($0) "
+                    + String(repeating: "word ", count: Int.random(in: 1...40, using: &generator))
+            })
+        let page = try Page(
+            segments, tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter),
+            driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(180))
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let stripBottom = Self.stripBottom
+        var worst: (covered: CGFloat, line: Int) = (0, -1)
+        var seeks = 2
+        var seconds = page.seconds
+        while seconds > 20 {
+            seconds -= 15
+            page.seconds = seconds
+            page.reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: seeks)
+            seeks += 1
+            for _ in 0..<12 {
+                page.tick(0.01)
+                page.host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let index = Int(page.seconds / 4)
+            if let top = Self.place(of: index, in: page), top < stripBottom, top > -1 {
+                let covered = stripBottom - top
+                if covered > worst.covered { worst = (covered, index) }
+            }
+        }
+        #expect(worst.covered < 1, "the strip covered the top \(worst.covered) pt of playing line \(worst.line)")
+    }
+
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+        init(seed: UInt64) { state = seed &+ 0x9E37_79B9_7F4A_7C15 }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// The page a little above its end (less than the room from it) when the room comes.
+    @Test(arguments: [0, 10, 30, 60, 200]) func audit2RoomNearTheEndMovesNoLine(_ fromEnd: CGFloat) async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(296))
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        let clip = page.scroll.contentView
+        for _ in 0..<8 {
+            var bounds = clip.bounds
+            bounds.origin.y = page.scroll.documentView?.frame.height ?? 0
+            let end = clip.constrainBoundsRect(bounds).origin
+            clip.scroll(to: NSPoint(x: end.x, y: end.y - fromEnd))
+            page.scroll.reflectScrolledClipView(clip)
+            _ = try await page.frames(10) { false }
+        }
+        try #require(try await Self.holdsStill(page))
+        let line = try #require(
+            (280..<300).last { Self.place(of: $0, in: page).map { $0 > 100 && $0 < 400 } ?? false })
+        let before = try #require(Self.place(of: line, in: page))
+        let y = page.y
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: nil), room: true)
+        page.host.layoutSubtreeIfNeeded()
+        let immediate = Self.place(of: line, in: page) ?? -1
+        _ = try await page.frames(30) { false }
+        let after = try #require(Self.place(of: line, in: page))
+        #expect(
+            abs(after - before) < 1,
+            "\(fromEnd) pt from the end: line \(line) moved from \(before) to \(after) (\(immediate) after one layout), page \(y) to \(page.y)"
+        )
+    }
+}
+
+extension MeetingReplayReaderTests {
+    /// VoiceOver moves its cursor to a line above the page (reading back): AppKit scrolls the line to the top of the
+    /// page, which the strip covers. Is the line VoiceOver reads under the strip?
+    @Test func audit2VoiceOverReadingBackLandsBelowTheStrip() async throws {
+        let page = try Page(
+            Self.call(300), tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter),
+            driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(50))
+        page.reader.update(isAvailable: true, isEngaged: true, isPlaying: false, rate: 1, seeks: 1)
+        try #require(try await Self.holdsStill(page))
+        let stripBottom = Self.stripBottom
+        // The first line whose top is above the page but that is built.
+        let index = try #require((30..<50).last { (Self.place(of: $0, in: page) ?? 0) < -5 })
+        try Self.assisted(page.host) { elements in
+            let line = try #require(
+                elements.first {
+                    (Self.value($0, "accessibilityLabel") as? String)?.contains("Segment \(index) ") == true
+                })
+            line.perform(NSSelectorFromString("accessibilityPerformAction:"), with: "AXScrollToVisible")
+        }
+        _ = try await page.frames(20) { false }
+        let top = try #require(Self.place(of: index, in: page))
+        #expect(
+            top >= stripBottom - 1,
+            "VoiceOver's line \(index) starts at \(top), under the strip that ends at \(stripBottom)")
+    }
+
+    /// The page a few points from its top when the room comes: it is not at its top, so the line keeps its place.
+    @Test(arguments: [2, 20, 39]) func audit2RoomJustBelowTheTopMovesNoLine(_ offset: CGFloat) async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: false, driven: true)
+        defer { page.window.close() }
+        page.host.layoutSubtreeIfNeeded()
+        let clip = page.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: -page.scroll.contentInsets.top + offset))
+        page.scroll.reflectScrolledClipView(clip)
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 3, in: page))
+        page.host.rootView = Page.view(
+            segments, reader: page.reader, tab: .transcript,
+            chapters: MeetingChapterStrip(hasChapters: true, current: nil), room: true)
+        _ = try await page.frames(30) { false }
+        let after = try #require(Self.place(of: 3, in: page))
+        #expect(abs(after - before) < 1, "\(offset) pt below the top: line 3 moved from \(before) to \(after)")
+    }
+}
+
+extension MeetingReplayReaderTests {
+    /// The code auditor's probe (round 2): the playing line sits 6 pt from the top of the page, under the strip, when
+    /// the person jumps to it or seeks to it. The strip covers the page's top margin, so the line is out of view, and
+    /// the reader brings it out below the strip.
+    @Test(arguments: ["jump", "seek"]) func thePlayingLineComesOutFromUnderTheStrip(_ how: String) async throws {
+        let page = try Page(
+            Self.call(300), tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter),
+            driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(50))
+        try #require(try await Self.holdsStill(page))
+        let stripBottom = Self.stripBottom
+        let clip = page.scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.y += try #require(Self.place(of: 50, in: page)) - 6
+        clip.scroll(to: bounds.origin)
+        page.scroll.reflectScrolledClipView(clip)
+        page.host.layoutSubtreeIfNeeded()
+        let under = try #require(Self.place(of: 50, in: page))
+        try #require(under < stripBottom - 20, "line 50 is under the strip, at \(under)")
+        page.reader.userScrolled()
+        if how == "jump" { page.reader.jumpToPlaying() } else { page.seek(to: page.seconds, 2) }
+        #expect(
+            try await page.frames(200) {
+                page.tick(0.001)
+                return (Self.place(of: 50, in: page) ?? 0) >= stripBottom - 1
+            })
+        #expect(page.reader.isFollowing)
     }
 }
