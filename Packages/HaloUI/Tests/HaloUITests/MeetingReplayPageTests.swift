@@ -623,11 +623,13 @@ extension MeetingReplayReaderTests {
         #expect(page.toggles == 1 && control.keys == " ")
     }
 
-    /// Memory's bookmark beside a line shows itself while it has the focus, as under the pointer, so Tab finds it.
-    @Test(arguments: [false, true]) func aFocusedBookmarkShows(_ replays: Bool) async throws {
+    /// The line actions button beside a line shows itself while it has the focus, as under the pointer, so Tab finds it;
+    /// with memory's Remember Line… in it and with Redact… alone.
+    @Test(arguments: [false, true], [false, true])
+    func aFocusedLineActionsButtonShows(_ replays: Bool, _ remembers: Bool) async throws {
         let segments = Self.segments(["One", "Two", "Three"])
         var actions = MeetingViewActions()
-        actions.remember = { _, _ in }
+        if remembers { actions.remember = { _, _ in } }
         let host = NSHostingView(
             rootView: MeetingView(
                 state: Self.state(segments), actions: actions, replay: replays ? Self.reader(segments) : nil))

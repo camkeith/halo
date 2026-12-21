@@ -324,12 +324,14 @@ public struct MeetingView: View {
                 ForEach(state.items) { item in
                     switch item {
                     case .row(let row):
+                        // One list for the button beside the line, the menu over its words and the row's own menu.
+                        // Remember takes the whole line, so not "Remember…" as over a dictation's selected words.
+                        let remember = actions.remember.map { remember in { remember(row.id, row.text) } }
+                        let redact = { dialog = .redact(segmentID: row.id) }
                         MeetingRowView(
                             row: row, collapsed: collapsed, cited: citedSegments.contains(row.id),
                             replay: replay?.isAvailable == true ? replay : nil,
                             menuItems: {
-                                // The whole line, as in the menu beside the words, so not "Remember…" as over a
-                                // dictation's selected words.
                                 (actions.remember.map { remember in
                                     [MenuAction.item(S.rememberLine) { remember(row.id, row.text) }]
                                 } ?? [])
@@ -339,15 +341,12 @@ public struct MeetingView: View {
                                         }
                                     ]
                             },
-                            remember: actions.remember.map { remember in { remember(row.id, row.text) } }
+                            remember: remember, redact: state.redactEnabled ? redact : nil
                         )
                         .id(item.id)
                         .contextMenu {
-                            if let remember = actions.remember {
-                                Button("Remember…") { remember(row.id, row.text) }
-                            }
-                            Button(S.redact, role: .destructive) { dialog = .redact(segmentID: row.id) }
-                                .disabled(!state.redactEnabled)
+                            if let remember { Button(S.rememberLine, action: remember) }
+                            Button(S.redact, role: .destructive, action: redact).disabled(!state.redactEnabled)
                         }
                         .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
@@ -510,7 +509,7 @@ private struct MeetingNotes: View {
 
 /// One row: a 64 pt timestamp gutter, a 96 pt speaker gutter shown only when the speaker changes, then the text. Below
 /// 560 pt the gutters collapse to an inline "Speaker 12:04" line above each turn.
-private struct MeetingRowView: View {
+struct MeetingRowView: View {
     let row: MeetingRow
     let collapsed: Bool
     /// The words behind a citation: gold-wash, and the time in ink so it stays readable on it.
@@ -518,7 +517,10 @@ private struct MeetingRowView: View {
     /// Set while the meeting's audio is ready.
     let replay: MeetingReplayReader?
     let menuItems: @MainActor () -> [NSMenuItem]
+    /// Remember Line…, while Memory is offered.
     let remember: (() -> Void)?
+    /// Redact…, once the meeting is done.
+    let redact: (() -> Void)?
     @State private var isHovered = false
     @FocusState private var isButtonFocused: Bool
 
@@ -563,15 +565,14 @@ private struct MeetingRowView: View {
         .accessibilityHint(row.speakerHint ?? "")
         .accessibilityActions {
             if let play { Button(MeetingViewState.playFromHere, action: play) }
-            rememberButton
+            if let remember { Button(MeetingViewState.rememberLine, action: remember) }
+            if let redact { Button(MeetingViewState.redact, action: redact) }
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
     }
 
-    @ViewBuilder private var rememberButton: some View {
-        if let remember { Button("Remember…", action: remember) }
-    }
+    private var hasActions: Bool { remember != nil || redact != nil }
 
     /// Plays the meeting from this line; nil when its audio is gone.
     private var play: (() -> Void)? {
@@ -603,14 +604,22 @@ private struct MeetingRowView: View {
         words
             .frame(maxWidth: .infinity, alignment: .leading)
             // Selectable text shows the system's own menu, so the context menu alone would hide this over the words.
-            .padding(.trailing, remember == nil ? 0 : HaloTokens.Spacing.xl)
+            .padding(.trailing, hasActions ? HaloTokens.Spacing.xl : 0)
             .overlay(alignment: .topTrailing) {
-                if let remember {
-                    Button("Remember…", systemImage: "bookmark", action: remember)
-                        .labelStyle(.iconOnly).buttonStyle(.plain)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .help("Remember…").focused($isButtonFocused)
-                        .opacity(isHovered || isButtonFocused ? 1 : 0)
+                // A Tab stop, and the way to the line's menu without a secondary click or VoiceOver.
+                if hasActions {
+                    Menu {
+                        if let remember { Button(MeetingViewState.rememberLine, action: remember) }
+                        Button(MeetingViewState.redact, role: .destructive) { redact?() }.disabled(redact == nil)
+                    } label: {
+                        // The glyph is a few points high; the whole square takes the click.
+                        Image(systemName: "ellipsis").frame(width: 16, height: 16).contentShape(Rectangle())
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .accessibilityLabel(MeetingViewState.lineActions)
+                    .help(MeetingViewState.lineActions).focused($isButtonFocused)
+                    .opacity(isHovered || isButtonFocused ? 1 : 0)
                 }
             }
     }

@@ -105,6 +105,17 @@ While a meeting plays, a click on a word SHALL continue from that word. While it
 - **WHEN** a person clicks two words before the first one's time is known
 - **THEN** playback goes to the second word only
 
+### Requirement: Line actions
+Beside each line of a finished meeting, and of any meeting while Memory is offered, Halo SHALL show one line actions button whose menu holds Remember Line… (while Memory is offered) and Redact… (enabled once the meeting is done). The button SHALL be invisible at rest, SHALL show under the pointer and while it has the keyboard focus, SHALL be one Tab stop per line, and VoiceOver SHALL read it as "Line actions". VoiceOver SHALL also offer Remember Line… and an enabled Redact… on the line itself.
+
+#### Scenario: Redact from the keys
+- **WHEN** a person with Keyboard navigation on presses Tab to a line's actions button, presses Space and chooses Redact…
+- **THEN** the button shows while it has the focus, and Halo asks before it erases anything
+
+#### Scenario: VoiceOver
+- **WHEN** a VoiceOver user reaches a line of a finished meeting while Memory is offered
+- **THEN** the line offers Play from Here (while the audio is ready), Remember Line… and Redact…
+
 ### Requirement: Chapters from the summary
 When a meeting's current summary has topics with available citations, Halo SHALL show them as chapters on the player's timeline, in time order, each starting at a cited moment and titled with the topic's heading. Halo SHALL NOT run a language model to make chapters, and SHALL NOT store them. With fewer than two chapters Halo SHALL show none from the summary.
 

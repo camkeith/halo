@@ -372,11 +372,11 @@ import Testing
         }
     }
 
-    static func state(_ segments: [MeetingSegmentInput]) -> MeetingViewState {
+    static func state(_ segments: [MeetingSegmentInput], phase: MeetingPhase = .done) -> MeetingViewState {
         MeetingViewState.make(
             MeetingViewInput(
                 id: "m", title: "Weekly sync", startedAt: Date(timeIntervalSince1970: 1_796_652_120),
-                durationMilliseconds: 1_200_000, language: .init(id: "en", name: "English"), phase: .done,
+                durationMilliseconds: 1_200_000, language: .init(id: "en", name: "English"), phase: phase,
                 segments: segments, timeZone: zone, locale: Locale(identifier: "en_US")))
     }
 
@@ -538,40 +538,39 @@ import Testing
         #expect(toggles == 1)
     }
 
-    /// Memory's bookmark beside each line stays a Tab stop, with the audio ready or not: without VoiceOver it is the only
-    /// key to Remember… on a line. SwiftUI keeps one key view proxy for each control the focus can reach and moves the
-    /// focus there with Keyboard navigation on; a window off screen takes no Tab, so this counts the proxies.
+    /// The line actions button beside each line is a Tab stop, with the audio ready or not: without VoiceOver it is the
+    /// only key to Remember Line… and Redact… on a line. It is there while either can be chosen: Redact… once the meeting
+    /// is done, Remember Line… while Memory is offered. SwiftUI keeps one key view proxy for each control the focus can
+    /// reach and moves the focus there with Keyboard navigation on; a window off screen takes no Tab, so this counts the
+    /// proxies.
     @Test(arguments: [false, true])
-    func theBookmarkBesideALineCanTakeTheFocus(_ replays: Bool) {
+    func theLineActionsCanTakeTheFocus(_ replays: Bool) {
         func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
         let segments = Self.segments(["One", "Two", "Three"])
-        func stops(remembers: Bool) -> Int {
+        func stops(remembers: Bool, phase: MeetingPhase) -> Int {
             var actions = MeetingViewActions()
             if remembers { actions.remember = { _, _ in } }
             let (window, host) = Self.host(
                 MeetingView(
-                    state: Self.state(segments), actions: actions, replay: replays ? Self.reader(segments) : nil))
+                    state: Self.state(segments, phase: phase), actions: actions,
+                    replay: replays ? Self.reader(segments) : nil))
             defer { window.close() }
             return all(host).count { String(describing: type(of: $0)) == "KeyViewProxy" }
         }
-        let without = stops(remembers: false)
+        let without = stops(remembers: false, phase: .writing)
         #expect(without > 0)
-        #expect(stops(remembers: true) == without + segments.count)
+        #expect(stops(remembers: false, phase: .done) == without + segments.count)
+        #expect(stops(remembers: true, phase: .done) == without + segments.count)
+        #expect(stops(remembers: true, phase: .writing) == without + segments.count)
     }
 
-    /// VoiceOver still reads a line as one element, with Play from Here, and not the text view inside it; with memory, the
-    /// line also has Remember…. The tree walk sets AppKit's process-wide flags for an assistive client, as
-    /// `PlateAccessibilityTests` does, and puts them back.
-    @Test(arguments: [false, true])
-    func voiceOverReadsALineOnceAndCanPlayFromIt(_ remembers: Bool) throws {
-        func value(_ element: NSObject, _ name: String) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
-        }
-        func tree(_ element: NSObject, _ depth: Int = 0) -> [NSObject] {
-            let children = depth < 40 ? value(element, "accessibilityChildren") as? [Any] ?? [] : []
-            return [element] + children.compactMap { $0 as? NSObject }.flatMap { tree($0, depth + 1) }
-        }
+    /// VoiceOver still reads a line as one element, with Play from Here, and not the text view inside it. A done meeting
+    /// adds Redact…, which asks first, and memory adds Remember Line…. The tree walk sets AppKit's process-wide flags for
+    /// an assistive client, as `PlateAccessibilityTests` does, and puts them back.
+    @Test(arguments: [false, true], [MeetingPhase.done, .writing])
+    func voiceOverReadsALineOnceAndCanPlayFromIt(_ remembers: Bool, _ phase: MeetingPhase) throws {
+        let value = Self.accessibilityValue
+        let tree = { Self.accessibilityTree($0) }
         let segments = Self.segments(["Good morning"])
         let reader = Self.reader(segments)
         var played: [String] = []
@@ -580,7 +579,7 @@ import Testing
         var meetingActions = MeetingViewActions()
         if remembers { meetingActions.remember = { id, _ in remembered.append(id) } }
         let (window, host) = Self.host(
-            MeetingView(state: Self.state(segments), actions: meetingActions, replay: reader))
+            MeetingView(state: Self.state(segments, phase: phase), actions: meetingActions, replay: reader))
         defer { window.close() }
         let app = NSApplication.shared
         app.setValue(true, forKey: "accessibilityEnabled")
@@ -595,18 +594,69 @@ import Testing
         let line = try #require(
             elements.first { value($0, "accessibilityLabel") as? String == "Others, 0:00, Good morning" })
         let actions = value(line, "accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []
+        let redacts = phase == .done
         // SwiftUI lists them in its own order.
-        #expect(Set(actions.map(\.name)) == Set(["Play from Here"] + (remembers ? ["Remember…"] : [])))
-        #expect(actions.count == (remembers ? 2 : 1))
-        for action in actions {
-            if let handler = action.handler {
-                _ = handler()
-            } else {
-                _ = (action.target as? NSObject)?.perform(action.selector, with: action)
-            }
+        let expected =
+            [MeetingViewState.playFromHere] + (remembers ? [MeetingViewState.rememberLine] : [])
+            + (redacts ? [MeetingViewState.redact] : [])
+        #expect(Set(actions.map(\.name)) == Set(expected))
+        #expect(actions.count == expected.count)
+        for action in actions where action.name != MeetingViewState.redact {
+            Self.perform(action)
         }
         #expect(played == ["s0"])
         #expect(remembered == (remembers ? ["s0"] : []))
+    }
+
+    /// A line's actions for VoiceOver run the row's own Remember Line… and Redact…, each once. The page opens its question
+    /// from Redact… (a sheet, which a window off screen does not show).
+    @Test(arguments: [false, true], [false, true])
+    func aLinesActionsRunItsOwn(_ remembers: Bool, _ redacts: Bool) throws {
+        var remembered = 0
+        var redacted = 0
+        let row = MeetingRow(
+            id: "s0", speaker: .others, time: "0:00", speakerName: "Jon", showsSpeaker: true, text: "Good morning",
+            textToken: HaloTokens.Color.ink, speakerHint: nil)
+        let (window, host) = Self.host(
+            MeetingRowView(
+                row: row, collapsed: false, cited: false, replay: nil, menuItems: { [] },
+                remember: remembers ? { remembered += 1 } : nil, redact: redacts ? { redacted += 1 } : nil))
+        defer { window.close() }
+        let app = NSApplication.shared
+        app.setValue(true, forKey: "accessibilityEnabled")
+        app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: true))
+        defer {
+            app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: false))
+            app.setValue(false, forKey: "accessibilityEnabled")
+        }
+        host.layoutSubtreeIfNeeded()
+        let actions = Self.accessibilityTree(host).flatMap {
+            Self.accessibilityValue($0, "accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []
+        }
+        let expected = (remembers ? [MeetingViewState.rememberLine] : []) + (redacts ? [MeetingViewState.redact] : [])
+        #expect(Set(actions.map(\.name)) == Set(expected))
+        #expect(actions.count == expected.count)
+        actions.forEach(Self.perform)
+        #expect(remembered == (remembers ? 1 : 0))
+        #expect(redacted == (redacts ? 1 : 0))
+    }
+
+    static func accessibilityValue(_ element: NSObject, _ name: String) -> Any? {
+        let selector = NSSelectorFromString(name)
+        return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+    }
+
+    static func accessibilityTree(_ element: NSObject, _ depth: Int = 0) -> [NSObject] {
+        let children = depth < 40 ? accessibilityValue(element, "accessibilityChildren") as? [Any] ?? [] : []
+        return [element] + children.compactMap { $0 as? NSObject }.flatMap { accessibilityTree($0, depth + 1) }
+    }
+
+    static func perform(_ action: NSAccessibilityCustomAction) {
+        if let handler = action.handler {
+            _ = handler()
+        } else {
+            _ = (action.target as? NSObject)?.perform(action.selector, with: action)
+        }
     }
 
     @Test func theTextsMenuHasTheLinesOwnActions() throws {
