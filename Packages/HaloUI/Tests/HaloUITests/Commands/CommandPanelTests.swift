@@ -43,7 +43,7 @@ import Testing
         #expect(state(.message(.writeNeedsLargerModel)).buttons == [.openSettings, .discard])
         #expect(
             CommandPanelState.Message.writeNeedsLargerModel.text
-                == "Writing new text needs a larger model on this Mac.")
+                == "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model.")
         #expect(state(.result(text)).title(.accept) == "Insert")
         #expect(state(.result(text), kind: .change).title(.accept) == "Replace")
     }

@@ -59,7 +59,7 @@ public struct CommandPanelState: Equatable {
             case .modelCheckFailed: "The language model didn't load because its file check failed."
             case .stillChecking: "Halo is still checking the language model. Try again in a moment."
             case .noMemory: "There isn't enough free memory for the language model. Close other apps and try again."
-            case .writeNeedsLargerModel: "Writing new text needs a larger model on this Mac."
+            case .writeNeedsLargerModel: "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model."
             }
         }
 
