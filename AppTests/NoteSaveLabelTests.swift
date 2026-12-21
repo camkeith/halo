@@ -53,6 +53,56 @@ import Testing
         #expect(try await rig.store.noteTaintRuns(id: id) == [TaintRun(start: 5, end: 16, label: .thirdParty)])
     }
 
+    /// The owner types "Zq" at the start of the pasted line while a save that dropped its label waits in the store.
+    /// The editor raises the label the store kept on "Pasted" where it is now, leaves "Zq" the owner's, keeps the caret
+    /// and adds no Undo step: one Undo takes "Zq" out. The next save, after a rename moved the note, starts from the
+    /// labels the store kept.
+    @Test func typingDuringASaveThatRaisedALabel() async throws {
+        let indexer = BlockingIndexer()
+        let rig = try await NotesRig(indexer: indexer)
+        defer { rig.close() }
+        let id = try await rig.store.createNote(
+            title: "Paste", body: "Own\nPasted", runs: [TaintRun(start: 4, end: 10, label: .thirdParty)],
+            at: rig.instant)
+        let session = try await rig.open(id)
+        let view = session.view
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        type("!", in: view)
+        let storage = try #require(view.textStorage)
+        storage.addAttribute(
+            .haloTaint, value: EditorTaint.firstParty.rawValue, range: NSRange(location: 0, length: storage.length))
+        #expect(view.taintRuns == [])
+
+        indexer.block()
+        let first = Task { await session.flush() }
+        try await waitUntil { indexer.waiting == 1 }
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        type("Zq", in: view)
+        indexer.unblock()
+        #expect(await first.value)
+
+        #expect(try await rig.store.noteTaintRuns(id: id) == [TaintRun(start: 5, end: 11, label: .thirdParty)])
+        #expect(view.string == "Own!\nZqPasted")
+        #expect(view.taintRuns == [EditorTaintRun(start: 7, end: 13, label: .thirdParty)])
+        #expect(view.selectedRange() == NSRange(location: 7, length: 0))
+        #expect(session.hasPendingEdits)
+        let undo = try #require(view.undoManager)
+        #expect(undo.canUndo)
+        undo.undo()
+        #expect(view.string == "Own!\nPasted")
+        #expect(view.taintRuns == [EditorTaintRun(start: 5, end: 11, label: .thirdParty)])
+
+        rig.tick()
+        try await rig.store.commitNote(
+            id: id, title: "Renamed", body: "Own!\nPasted", author: .owner, at: rig.instant)
+        rig.tick()
+        view.setSelectedRange(NSRange(location: 11, length: 0))
+        type(".", in: view)
+        #expect(await session.flush())
+        #expect(try await rig.store.noteBody(id: id) == "Own!\nPasted.")
+        #expect(try await rig.store.noteTaintRuns(id: id) == [TaintRun(start: 5, end: 11, label: .thirdParty)])
+    }
+
     /// An assistive app sets the whole value to fix one letter of the owner's line: the pasted line keeps its label
     /// in the editor and in the store, through that save and the next.
     @Test func anAccessibilityValueSetKeepsThePastedLabel() async throws {

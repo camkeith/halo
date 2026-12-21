@@ -120,24 +120,37 @@ import Testing
         let (harness, _) = harness("Own\nBuy milk 2", runs: [EditorTaintRun(start: 4, end: 14, label: .thirdParty)])
         let view = harness.textView
         view.setAccessibilityValue("Own\nBuy milk 2!")
+        harness.endEvent()
         #expect(view.string == "Own\nBuy milk 2!")
         #expect(view.taintRuns == [EditorTaintRun(start: 4, end: 15, label: .thirdParty)])
         view.setAccessibilityValue("Own!\nBuy milk 2!")
+        harness.endEvent()
         #expect(
             view.taintRuns == [
                 EditorTaintRun(start: 3, end: 4, label: .thirdParty),
                 EditorTaintRun(start: 5, end: 16, label: .thirdParty),
             ])
         view.setAccessibilityValue("Own!\nBuy milk 3!")
+        harness.endEvent()
         #expect(
             view.taintRuns == [
                 EditorTaintRun(start: 3, end: 4, label: .thirdParty),
                 EditorTaintRun(start: 5, end: 16, label: .thirdParty),
             ])
         view.setAccessibilityValue("Mine!\nBuy milk 3?")
+        harness.endEvent()
         #expect(view.taintRuns == [EditorTaintRun(start: 0, end: 17, label: .thirdParty)])
         let undo = try #require(view.undoManager)
+        // Each set is one Undo.
         undo.undo()
+        #expect(view.string == "Own!\nBuy milk 3!")
+        #expect(
+            view.taintRuns == [
+                EditorTaintRun(start: 3, end: 4, label: .thirdParty),
+                EditorTaintRun(start: 5, end: 16, label: .thirdParty),
+            ])
+        undo.undo()
+        #expect(view.string == "Own!\nBuy milk 2!")
         undo.undo()
         undo.undo()
         undo.undo()
