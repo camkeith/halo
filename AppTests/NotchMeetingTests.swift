@@ -374,6 +374,8 @@
 
         @MainActor final class Performed {
             var actions: [DialAction] = []
+            /// What the app answers; false is a Stop with no live meeting to stop.
+            var accepts = true
         }
 
         private static func dialRig(_ clock: Clock, _ performed: Performed) -> NotchRig {
@@ -381,7 +383,7 @@
                 clock: { clock.now },
                 perform: { action in
                     performed.actions.append(action)
-                    return true
+                    return performed.accepts
                 })
             rig.notices.toast = toasts
             rig.update { $0.meetingsAvailable = true }
@@ -612,6 +614,23 @@
             #expect(rig.host.committed != .capturingDial)
         }
 
+        /// Just after a sleep stop the dial can still show Stop with no live meeting: the app stops nothing, so the
+        /// dial stays open rather than close without acting.
+        @Test func aStopThatStopsNothingLeavesTheDialOpen() throws {
+            let clock = Clock()
+            let performed = Performed()
+            performed.accepts = false
+            let rig = Self.dialRig(clock, performed)
+            rig.host.setMeeting(Self.recording)
+            rig.host.showControls()
+            clock.now += 1
+            let stop = try #require(Self.dial(rig)?.slots[1])
+            rig.host.perform(stop.action)
+            #expect(performed.actions == [.stopMeeting])
+            #expect(rig.host.pinned)
+            #expect(Self.dial(rig)?.slots[1]?.action == .stopMeeting)
+        }
+
         @Test func showHaloControlsTwiceDuringAMeetingNeverOpensTheShelf() {
             let clock = Clock()
             let rig = Self.dialRig(clock, Performed())
@@ -678,7 +697,12 @@
 
         /// A link over a dictation that never runs: only the meeting side is exercised, and the link is never started,
         /// so it reads no screen, window or full-screen fact.
-        private static func link() -> IslandLiveLink {
+        private static func link() -> IslandLiveLink { linkAndBar().link }
+
+        /// The link and its floating bar; `now` is the bar's clock for the hold after Pause and Resume swap.
+        private static func linkAndBar(
+            now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        ) -> (link: IslandLiveLink, bar: FloatingBarController) {
             let defaults = NotchRig.scratchDefaults()
             let board = NSPasteboard.withUniqueName()
             let clock = SystemInsertionClock()
@@ -709,12 +733,79 @@
             noticeDeps.announce = { _ in }
             noticeDeps.idleSeconds = { 0 }
             let notices = NoticeCenter(noticeDeps)
-            let bar = FloatingBarController(dictation: dictation, notices: notices)
-            return IslandLiveLink(
+            let bar = FloatingBarController(dictation: dictation, notices: notices, now: now)
+            let link = IslandLiveLink(
                 .init(
                     controller: dictation, settings: settings, bar: bar, status: nil, speech: { nil },
                     keepsDictations: { false }, shortcuts: .fixed(), perform: { _ in false }, notices: notices,
                     silenceClock: clock, microphoneAllowed: { true }))
+            return (link, bar)
+        }
+
+        /// R2-B1: a double-click on the floating bar's Pause (or Resume) acts once. The second click lands after the
+        /// coordinator paused and the bar redrew Resume; it is held for 300 ms, and a click after that resumes.
+        @Test(arguments: [false, true]) func aDoubleClickOnTheBarsPauseActsOnce(fromPaused: Bool) async throws {
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            let clock = Clock()
+            let bar = Self.linkAndBar(now: { clock.now }).bar
+            bar.attach(meetings: rig.coordinator)
+            await rig.coordinator.start(source: .manual)
+            let id = try #require(rig.coordinator.currentMeetingID)
+            if fromPaused { await rig.coordinator.pause() }
+            func barPaused() -> Bool? {
+                guard case .meeting(let state) = bar.renderedModel.kind else { return nil }
+                if case .paused = state { return true }
+                return false
+            }
+            try #require(await eventually { barPaused() == fromPaused })
+            let flipped: MeetingActivity = fromPaused ? .recording(id) : .paused(id)
+            let original: MeetingActivity = fromPaused ? .paused(id) : .recording(id)
+            clock.now += 1  // well past the hold from the setup's own pause
+
+            bar.pauseTapped()
+            try #require(await eventually { rig.coordinator.activity == flipped && barPaused() == !fromPaused })
+            clock.now += 0.15
+            bar.pauseTapped()
+            for _ in 0..<10 { await Task.yield() }
+            #expect(rig.coordinator.activity == flipped, "the double-click's second click does nothing")
+
+            clock.now += 0.2
+            bar.pauseTapped()
+            #expect(await eventually { rig.coordinator.activity == original }, "a click after 300 ms acts")
+            await rig.coordinator.stop(reason: .owner)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
+        }
+
+        /// "Record Zoom call" from the dial or the menu records only the call it named (D9): another process, or
+        /// another app's name, records nothing, and the named call records.
+        @Test func recordOfferRecordsOnlyTheCallItNamed() async throws {
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            rig.coordinator.callActivityChanged(MeetingRig.zoom())
+            #expect(rig.coordinator.offer?.pid == 900)
+            await rig.coordinator.recordOffer(pid: 901, appName: "Zoom")
+            await rig.coordinator.recordOffer(pid: 900, appName: "Teams")
+            await rig.coordinator.recordOffer(pid: nil, appName: "Teams")
+            #expect(rig.coordinator.currentMeetingID == nil)
+            #expect(rig.mics.isEmpty)
+            await rig.coordinator.recordOffer(pid: 900, appName: "Zoom")
+            try #require(await eventually { rig.coordinator.currentMeetingID != nil })
+            let id = try #require(rig.coordinator.currentMeetingID)
+            #expect(try await rig.meeting(id)?.sourceApp == "Zoom")
+            await rig.coordinator.stop(reason: .owner)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
+        }
+
+        /// Without a pid, the app's name decides.
+        @Test func recordOfferWithoutAPidMatchesByName() async throws {
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            rig.coordinator.callActivityChanged(MeetingRig.zoom())
+            await rig.coordinator.recordOffer(pid: nil, appName: "Zoom")
+            #expect(await eventually { rig.coordinator.currentMeetingID != nil })
+            await rig.coordinator.stop(reason: .owner)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
         }
 
         @Test func aPhaseChangeChoosesTheSurfaceAndTicksDoNot() async throws {

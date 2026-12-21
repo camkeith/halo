@@ -281,7 +281,10 @@ import Testing
             cancelDictation: { [unowned self] in self.calls.append("cancelDictation") },
             openMeeting: { [unowned self] in self.calls.append("openMeeting") },
             startMeeting: { [unowned self] in self.calls.append("startMeeting") },
-            stopMeeting: { [unowned self] in self.calls.append("stopMeeting") },
+            stopMeeting: { [unowned self] in
+                self.calls.append("stopMeeting")
+                return true
+            },
             pauseMeeting: { [unowned self] in self.calls.append("pauseMeeting") },
             resumeMeeting: { [unowned self] in self.calls.append("resumeMeeting") },
             recordOfferedCall: { [unowned self] pid, app in

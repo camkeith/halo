@@ -584,7 +584,10 @@ import Testing
         menu.actions = StatusItemController.Actions(
             start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false },
             openMeeting: { sent.append("open") }, startMeeting: { sent.append("start") },
-            stopMeeting: { sent.append("stop") }, pauseMeeting: { sent.append("pause") },
+            stopMeeting: {
+                sent.append("stop")
+                return true
+            }, pauseMeeting: { sent.append("pause") },
             resumeMeeting: { sent.append("resume") },
             recordOfferedCall: { pid, app in sent.append("offer \(pid.map(String.init) ?? "-") \(app)") })
         menu.update(
@@ -604,6 +607,40 @@ import Testing
         #expect(Self.clickMeetingItems(Meeting(offerAppName: "Zoom", offerPID: 900)) == ["start", "offer 900 Zoom"])
         #expect(Self.clickMeetingItems(Meeting(offerAppName: "Zoom")) == ["start", "offer - Zoom"])
         #expect(Self.clickMeetingItems(Meeting(activity: .processing("m1"))) == ["start"])
+    }
+
+    /// An auto-stop while the menu is open never turns the Stop under the pointer into Record: the meeting items keep
+    /// what they said and do until the menu closes; the header's timer still moves (add-notch-meetings D8).
+    @Test func anOpenMenuKeepsItsMeetingItemsThroughAnAutoStop() {
+        var sent: [String] = []
+        let menu = StatusItemController.Menu()
+        menu.actions = StatusItemController.Actions(
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false },
+            startMeeting: { sent.append("start") },
+            stopMeeting: {
+                sent.append("stop")
+                return false
+            }, pauseMeeting: { sent.append("pause") }, resumeMeeting: { sent.append("resume") })
+        func show(_ meeting: Meeting) {
+            menu.update(
+                layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
+                content: Content.make(Dictation(), meeting: meeting), shortcuts: Self.chords)
+        }
+        show(Meeting(activity: .recording("m1"), elapsedMilliseconds: 1_000))
+        menu.isOpen = true
+        show(Meeting(activity: .recording("m1"), elapsedMilliseconds: 2_000))
+        #expect(menu.meetingHeaderItem.title == "Recording 0:00:02")
+        show(Meeting(activity: .processing("m1")))
+        #expect(menu.recordItem.title == "Stop Recording Meeting")
+        #expect(!menu.meetingPauseItem.isHidden)
+        for item in [menu.recordItem, menu.meetingPauseItem] {
+            _ = (item.target as? NSObject)?.perform(item.action, with: item)
+        }
+        #expect(sent == ["stop", "pause"], "the stale items stop and pause, which do nothing now; nothing starts")
+        menu.isOpen = false
+        show(Meeting(activity: .processing("m1")))
+        #expect(menu.recordItem.title == "Record Meeting")
+        #expect(menu.meetingPauseItem.isHidden)
     }
 
     @Test func offerItemWhileACallIsOffered() {
