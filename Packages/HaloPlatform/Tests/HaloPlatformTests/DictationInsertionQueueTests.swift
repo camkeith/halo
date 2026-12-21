@@ -13,6 +13,7 @@ struct DictationInsertionQueueTests {
     private let rig: DictationRig
     private var controller: DictationController { rig.controller }
     private var queue: InsertionQueue { rig.inserter.queue }
+    private let composer = DictationControllerInProcessTests.FakeComposer()
 
     init() {
         rig = DictationRig(history: history.sink)
@@ -94,6 +95,131 @@ struct DictationInsertionQueueTests {
         #expect(await eventually { history.discarded.count == 1 })
         #expect(history.texts.isEmpty)
         #expect(controller.lastTranscript == nil)
+    }
+
+    /// A refused dictation is not moved into Halo's own composer either, though in-process writes are not refused:
+    /// the focus moved there during the wait, and the dictation writes nothing and ends `.cancelled` (round 7, audit).
+    @Test func aRefusedDictationIsNotMovedIntoTheComposer() async {
+        composer.focused = false
+        controller.inProcessTarget = composer.provider
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        composer.focused = true
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { controller.lastOutcome != nil })
+        queue.refusesInsertions = false
+        #expect(composer.words.isEmpty, "written into the composer during the quit: \(composer.words)")
+        #expect(controller.lastOutcome == .cancelled, "outcome \(String(describing: controller.lastOutcome))")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.events.isEmpty)
+    }
+
+    /// Control for the test above: without the quit the same move puts the words in the composer (add-ask D13).
+    @Test func withoutTheQuitTheComposerTakesTheWordsAfterTheWait() async {
+        composer.focused = false
+        controller.inProcessTarget = composer.provider
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        composer.focused = true
+        queue.leave()
+        #expect(await eventually { composer.words == ["hello there"] })
+    }
+
+    /// Nor is it cleaned again for the composer (round 7, audit, mutant N1).
+    @Test func aRefusedDictationIsNotCleanedAgainForTheComposer() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        composer.focused = false
+        controller.inProcessTarget = composer.provider
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        let calls = rig.cleanup.calls
+        composer.focused = true
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { controller.lastOutcome != nil })
+        queue.refusesInsertions = false
+        for _ in 0..<50 { await Task.yield() }
+        #expect(rig.cleanup.calls == calls, "cleaned again for the composer while refused")
+        #expect(composer.words.isEmpty)
+    }
+
+    /// The refusal is read after the target read, where it is used: when the quit's 3 s cap lifts it during that
+    /// read, the dictation is an ordinary one again. Hands-free, the focus rule holds the words for Paste Last
+    /// (round 7, audit probe 7B).
+    @Test func theCapLiftedDuringTheRereadKeepsTheHandsFreeFocusRule() async {
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { controller.target?.app == DictationRig.notes })
+        holdTheQueue()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await eventually { queue.queued == 1 })
+        rig.frontmost = DictationRig.mail
+        let reads = rig.ax.targetReads
+        rig.ax.hold()
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { rig.ax.targetReads > reads })
+        queue.refusesInsertions = false
+        rig.ax.release()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.focusChanged, appName: "Notes")) })
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(controller.lastTranscript?.text == "hello there")
+    }
+
+    /// The same, push-to-talk: the words follow the focus and are cleaned again for the app now in front.
+    @Test func theCapLiftedDuringTheRereadFollowsThePushToTalkFocus() async {
+        rig.speech.setDefaultText("um hello there")
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        let calls = rig.cleanup.calls
+        rig.frontmost = DictationRig.mail
+        rig.ax.setFocus(focus(.native, token: 8, window: 200), pid: DictationRig.mail.pid)
+        let reads = rig.ax.targetReads
+        rig.ax.hold()
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await eventually { rig.ax.targetReads > reads })
+        queue.refusesInsertions = false
+        rig.ax.release()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Mail") })
+        #expect(rig.cleanup.calls == calls + 1)
+    }
+
+    /// The other way round: a quit that begins during the target read refuses the dictation, which is then not
+    /// cleaned again for the app now in front and writes nothing.
+    @Test func aRefusalThatBeginsDuringTheRereadIsNotCleanedAgain() async {
+        rig.speech.setDefaultText("um hello there")
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        let calls = rig.cleanup.calls
+        rig.frontmost = DictationRig.mail
+        rig.ax.setFocus(focus(.native, token: 8, window: 200), pid: DictationRig.mail.pid)
+        let reads = rig.ax.targetReads
+        rig.ax.hold()
+        queue.leave()
+        #expect(await eventually { rig.ax.targetReads > reads })
+        queue.refusesInsertions = true
+        rig.ax.release()
+        #expect(await eventually { controller.lastOutcome != nil })
+        queue.refusesInsertions = false
+        for _ in 0..<50 { await Task.yield() }
+        #expect(controller.lastOutcome == .cancelled, "outcome \(String(describing: controller.lastOutcome))")
+        #expect(rig.cleanup.calls == calls, "cleaned again while refused")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.events.isEmpty)
     }
 
     /// The queue goes straight to the dictation that waited: nothing can take it between the command letting go and

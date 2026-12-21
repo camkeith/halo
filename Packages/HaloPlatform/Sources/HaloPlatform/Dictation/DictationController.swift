@@ -1400,14 +1400,14 @@ public struct InputEnvironment: Sendable, Equatable {
                     let reread = asked || waited
                     // Refused during Halo's quit (the insert below ends `.cancelled`): the target is still read again,
                     // so a password field refuses the words and history never gets them, but they are not cleaned
-                    // again or moved to another field (rounds 5 and 6).
-                    let refused = inserter.queue.refusesInsertions
+                    // again or moved to another field, Halo's own composer included (rounds 5 to 7). The refusal is
+                    // read where it is used: the quit's cap can lift it during the target read below (round 7).
                     if reread, let field = inProcessTarget?() {
                         // The focus moved into Halo's own field during the request (add-ask D13).
-                        if now != nil, !session.cancelled {
+                        if now != nil, !session.cancelled, !inserter.queue.refusesInsertions {
                             now = nil
                             composer = field
-                            if session.mode == .pushToTalk, !refused {
+                            if session.mode == .pushToTalk {
                                 personalized = await personalize(
                                     session, transcript, bundleID: field.app.bundleID, context: nil)
                                 if let cleaned = session.cleaned, Self.askedTheModel(cleaned),
@@ -1423,7 +1423,8 @@ public struct InputEnvironment: Sendable, Equatable {
                             ownWindow: inserter.ownWindow)
                         if fresh.isSecure {
                             refusal = refuseSecure(session, fresh)
-                        } else if now != nil, !session.cancelled, !refused, let before = released,
+                        } else if now != nil, !session.cancelled, !inserter.queue.refusesInsertions,
+                            let before = released,
                             fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token
                         {
                             now = fresh
