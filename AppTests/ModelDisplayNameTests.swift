@@ -28,6 +28,7 @@ import Testing
     @Test func meetingModelsHaveTheirNames() {
         #expect(ModelRegistry.sileroVad.displayName == "Silero VAD")
         #expect(ModelRegistry.localVqe.displayName == "LocalVQE")
+        #expect(ModelRegistry.speakerSeparation.displayName == "Speaker separation")
     }
 
     /// add-meeting-capture D17: Settings › Models lists `ModelRegistry.all` only, never the meeting models.

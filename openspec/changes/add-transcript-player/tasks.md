@@ -93,11 +93,13 @@ Conventions for every task:
   - Skip Silences is wired to the meeting page. The 10 hosted queue, engine, and page tests cover paired gap jumps at 0.5×, 1× and 3×, exact paused seeks, an updated transcript restarting playback at the current source position, and audio invalidation. Visual and accessibility acceptance are still open.
 - [ ] B3.2 HaloUI: the docked bar, two lanes, Volume popover (built out per POPOVERS BUILT OUT), Skip Silences toggle, Resume button. Tests: state mapping and accessibility. Verify: `swift test --package-path Packages/HaloUI` passes by the log rule.
 
-## B4. Transcript follows (B5, B6)
+## B4. Transcript follows (B5, B6): moved to `add-meeting-replay`, slices 1 and 2
 
-- [ ] B4.1 Per-segment timing passes (lazy, playing plus next two, memory only), segment and word highlighting in `MeetingView` rows with speaker inks, following and Jump to Playing, click word or timestamp, Play from Here, R and Loop Selection, `play(span:)` with the 2 s lead-in and span underline. Tests: lazy pass scheduling; no stored segment text changes; loop ends on Esc and on a seek outside. Verify: slot `make test`; the suites passed.
+Following, the inks, word times, Jump to Playing, clicks and Play from Here are `add-meeting-replay`. What is left here is not planned for now:
 
-## B5. Chapters (B13)
+- [ ] B4.1 R and Loop Selection, `play(span:)` with the 2 s lead-in and span underline. Tests: loop ends on Esc and on a seek outside. Verify: slot `make test`; the suites passed.
+
+## B5. Chapters (B13): moved to `add-meeting-replay`, slices 3 to 5, which replace these tasks
 
 - [ ] B5.1 Preflight for chapters: confirm the lead's answer to open question 7 (the chapters migration number, or chapters in memory for the session) under design.md "Review decisions". Verify: `grep -q '^- Lead: chapters' openspec/changes/add-transcript-player/design.md && echo ok` prints `ok`.
 - [ ] B5.2 Chapter producer: the local language model pass after a meeting is done (background priority, never while dictating, titles and starts snapped to sentence or speaker-turn boundaries, meeting type shaping the stages) and the fallback (no model or 8 GB: cuts at 8 s or longer pauses and speaker changes after 2 minutes, titled by first words in SF Pro); stored by the lead-numbered migration (a new file pinned by SHA-256, journaled) or kept in memory. Tests: fallback cuts on synthetic segments; snapping to boundaries; no transcript segment text changes; the pass never starts while a dictation captures; logs carry counts and codes only. Verify: slot `make test`; the suites passed.

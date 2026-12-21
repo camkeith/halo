@@ -12,6 +12,10 @@
         enum Page {
             case recording, paused, empty, final, mySideOnly, writing, writingLong, failed, languageNote
             case echoNote
+            /// The call's people told apart (add-meeting-speakers task 1.14): Speaker 1, Jon and Me.
+            case speakers
+            /// In person, the room told apart, one name long enough to be cut.
+            case speakersInRoom
         }
 
         enum Step {
@@ -26,6 +30,65 @@
                 state,
                 ownerView: LibraryOwnerViews.fixed(
                     DictationsFixtures.state(.list), meeting: MeetingViewState.make(input(page)), dialog: dialog))
+        }
+
+        /// A finished meeting with its player (add-meeting-replay task 1.10).
+        enum Replay {
+            /// Never played: the page reads as it does without a player.
+            case ready
+            case playing
+            /// The person scrolled back to the top while a later line plays.
+            case jump, jumpNarrow
+            case narrow
+            /// Both sides speak at once, each line part way through its words.
+            case words, wordsContrast, wordsCited
+
+            var showsWords: Bool { self == .words || self == .wordsContrast || self == .wordsCited }
+        }
+
+        static func replay(_ replay: Replay) -> NSWindow {
+            let long = replay == .jump || replay == .jumpNarrow
+            var segments = segments(final: true, repeats: long ? 4 : 1)
+            if replay.showsWords { segments[4].endMilliseconds = segments[5].endMilliseconds }
+            let input = make(
+                phase: .done, duration: long ? 360_000 : 90_000, segments: segments, gaps: [dictation])
+            let playback: MeetingPlaybackController =
+                switch replay {
+                case .words, .wordsContrast, .wordsCited:
+                    .fixture(input, at: 47, highlight: spokenEvenly(segments))
+                case .ready: .fixture(input)
+                case .playing, .narrow: .fixture(input, at: 47)
+                case .jump, .jumpNarrow: .fixture(input, at: 317, isScrolledAway: true)
+                }
+            var state = LibraryFixtures.shipped(.section(.meetings))
+            state.path = [.item(.meeting, input.id)]
+            // Each window is captured before the next is made, so the override holds for this one only.
+            PlayerMotion.contrastOverride = replay == .wordsContrast ? true : nil
+            let owners = LibraryOwnerViews.fixed(
+                DictationsFixtures.state(.list), meeting: MeetingViewState.make(input),
+                cited: replay == .wordsCited ? segments[5].id : nil, playback: playback)
+            let window = LibraryFixtures.window(state, ownerView: owners)
+            if replay == .narrow || replay == .jumpNarrow {
+                window.setContentSize(
+                    NSSize(width: HaloTokens.Layout.mainWindowWidthMin, height: HaloTokens.Layout.mainWindowHeightMin))
+            }
+            return window
+        }
+
+        /// Every word of a line takes the same time.
+        private static func spokenEvenly(
+            _ segments: [MeetingSegmentInput]
+        ) -> (_ lineID: String, _ seconds: Double) -> ReadingHighlight? {
+            { id, seconds in
+                guard let line = segments.first(where: { $0.id == id }) else { return nil }
+                let words = line.text.split(separator: " ")
+                let length = (line.endMilliseconds - line.startMilliseconds) / words.count
+                let index = min((Int(seconds * 1_000) - line.startMilliseconds) / length, words.count - 1)
+                let word = words[index]
+                let range = NSRange(word.startIndex..<word.endIndex, in: line.text)
+                return ReadingHighlight(
+                    playedUpperBound: NSMaxRange(range), current: range, currentMilliseconds: length)
+            }
         }
 
         static func window(_ step: Step) -> NSWindow {
@@ -72,6 +135,39 @@
                 var input = make(phase: .done, duration: 2_530_000, segments: segments(final: true))
                 input.echo = .notDownloaded
                 return input
+            case .speakers:
+                // Lines 0 and 4 are one person, 1, 6 and 8 another, whom the owner named.
+                let owners = [0: "a", 1: "b", 4: "a", 6: "b", 8: "b"]
+                var input = make(
+                    phase: .done, duration: 2_530_000,
+                    segments: segments(final: true).enumerated().map { index, segment in
+                        var segment = segment
+                        segment.speakerID = owners[index]
+                        return segment
+                    }, gaps: [dictation])
+                input.speakers = [
+                    .init(id: "a", track: .others, ordinal: 1), .init(id: "b", track: .others, ordinal: 2, name: "Jon"),
+                ]
+                input.speakerModel = .downloaded
+                return input
+            case .speakersInRoom:
+                let owners = ["x", "x", "y", "y", "z", "y", "x", "y", "z"]
+                var input = make(
+                    phase: .done, duration: 2_530_000,
+                    segments: segments(final: true).enumerated().map { index, segment in
+                        var segment = segment
+                        segment.speaker = .me
+                        segment.speakerID = owners[index]
+                        return segment
+                    })
+                input.inPerson = true
+                input.sourceApp = nil
+                input.speakers = [
+                    .init(id: "x", track: .me, ordinal: 1, name: "Cameron"), .init(id: "y", track: .me, ordinal: 2),
+                    .init(id: "z", track: .me, ordinal: 3, name: "Jon from the platform team in Berlin"),
+                ]
+                input.speakerModel = .downloaded
+                return input
             }
         }
 
@@ -89,7 +185,7 @@
 
         private static let lines: [(MeetingSpeaker, Int, String)] = [
             (.others, 3, "Thanks for joining. The goal today is to decide whether the export work ships this week."),
-            (.others, 11, "Priya finished the last two fixes on Tuesday, so the build is ready for a final pass."),
+            (.others, 11, "Jon finished the last two fixes on Tuesday, so the build is ready for a final pass."),
             (.me, 19, "I ran it on the old laptop this morning and the large exports finished without a stall."),
             (.me, 27, "One thing I noticed is that the progress label still says preparing after it starts."),
             (.others, 36, "That's a copy change. We can fix it today without touching the export code."),
@@ -103,9 +199,11 @@
         private static func segments(final: Bool, repeats: Int = 1) -> [MeetingSegmentInput] {
             (0..<repeats).flatMap { pass in
                 lines.enumerated().map { index, line in
-                    MeetingSegmentInput(
+                    let next = index + 1 < lines.count ? lines[index + 1].1 : 90
+                    return MeetingSegmentInput(
                         id: "\(final ? "final" : "live")-\(pass)-\(index)", speaker: line.0,
-                        startMilliseconds: (pass * 90 + line.1) * 1_000, text: line.2, isFinal: final)
+                        startMilliseconds: (pass * 90 + line.1) * 1_000,
+                        endMilliseconds: (pass * 90 + next) * 1_000, text: line.2, isFinal: final)
                 }
             }
         }
@@ -148,13 +246,14 @@
             case .calendar:
                 rows(phase: .rows, audio: .granted, calendar: .notGranted)
             case .models:
-                // The tallest page: a first use on a Mac without the meeting models (one downloading, one waiting
+                // The tallest page: a first use on a Mac without the meeting models (one downloading, two waiting
                 // for Download) while Meeting audio still waits and Calendar is not set up.
                 MeetingAudioStepState(
                     mode: .firstUse, phase: .rows, audio: .waiting(showsSettings: true), calendar: .notRequested,
                     models: [
                         model(ModelRegistry.sileroVad, phase: .downloading(0.42)),
                         model(ModelRegistry.localVqe, phase: .missing),
+                        model(ModelRegistry.speakerSeparation, phase: .missing),
                     ])
             }
         }

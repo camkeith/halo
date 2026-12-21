@@ -56,13 +56,20 @@ public struct MeetingSegmentDraft: Equatable, Sendable {
     public var gated: Bool
     /// For live captions, whether this segment overlaps a speaker route span.
     public var capturedOnSpeakers: Bool?
+    /// The speaker the final pass told apart, an index into its speakers (add-meeting-speakers D4); nil when the
+    /// pass did not separate or could not place the line.
+    public var speaker: Int?
 
-    public init(startMs: Int, endMs: Int, text: String, gated: Bool = false, capturedOnSpeakers: Bool? = nil) {
+    public init(
+        startMs: Int, endMs: Int, text: String, gated: Bool = false, capturedOnSpeakers: Bool? = nil,
+        speaker: Int? = nil
+    ) {
         self.startMs = startMs
         self.endMs = endMs
         self.text = text
         self.gated = gated
         self.capturedOnSpeakers = capturedOnSpeakers
+        self.speaker = speaker
     }
 }
 
@@ -76,6 +83,50 @@ public struct MeetingSegment: Equatable, Sendable {
     public let text: String
     public let taint: SegmentTaint
     public let gated: Bool
+    /// The `meeting_speaker` row the line belongs to, nil when it has none (add-meeting-speakers).
+    public internal(set) var speakerID: String? = nil
+    /// True when the owner moved the line to its speaker; a Redo applies the move again (D8).
+    public internal(set) var speakerMoved = false
+}
+
+/// Who named a meeting speaker: the owner, or a voice match (planned, slice 3).
+public enum MeetingSpeakerNamer: String, Sendable, Equatable, CaseIterable {
+    case owner
+    case voice
+}
+
+/// One speaker a meeting's final pass told apart on one track (add-meeting-speakers D4). It holds a typed name or a
+/// person, never both, and no voice data.
+public struct MeetingSpeakerRecord: Equatable, Sendable {
+    public let id: String
+    public let track: MeetingTrack
+    /// 1 for the first to speak; a later Redo numbers new speakers after the highest.
+    public let ordinal: Int
+    /// A typed name, never logged.
+    public let name: String?
+    public let personID: String?
+    /// The linked person's name, never logged.
+    public let personName: String?
+    public let isOwner: Bool
+    public let namedBy: MeetingSpeakerNamer?
+    /// The speaker this one was joined into.
+    public let mergedInto: String?
+
+    public init(
+        id: String, track: MeetingTrack, ordinal: Int, name: String? = nil, personID: String? = nil,
+        personName: String? = nil, isOwner: Bool = false, namedBy: MeetingSpeakerNamer? = nil,
+        mergedInto: String? = nil
+    ) {
+        self.id = id
+        self.track = track
+        self.ordinal = ordinal
+        self.name = name
+        self.personID = personID
+        self.personName = personName
+        self.isOwner = isOwner
+        self.namedBy = namedBy
+        self.mergedInto = mergedInto
+    }
 }
 
 /// One journaled recording of a meeting track. A resumed meeting appends a recording per track.
@@ -113,6 +164,8 @@ public struct MeetingRecord: Equatable, Sendable {
     public let speakerOthers: String?
     /// The generation of the audio and transcript used to start an asynchronous pass.
     public let redactionGeneration: Int
+    /// The final pass tells this meeting's speakers apart (add-meeting-speakers D11).
+    public let comparesVoices: Bool
     public let recordings: [MeetingRecordingInfo]
     public let spans: [MeetingSpan]
 
@@ -124,9 +177,12 @@ public struct MeetingRecord: Equatable, Sendable {
 public struct MeetingPlaybackSnapshot: Equatable, Sendable {
     public let record: MeetingRecord
     public let segments: [MeetingSegment]
+    /// The speakers the final pass told apart, by track and ordinal.
+    public let speakers: [MeetingSpeakerRecord]
 
-    public init(record: MeetingRecord, segments: [MeetingSegment]) {
+    public init(record: MeetingRecord, segments: [MeetingSegment], speakers: [MeetingSpeakerRecord] = []) {
         self.record = record
         self.segments = segments
+        self.speakers = speakers
     }
 }

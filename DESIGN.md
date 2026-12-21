@@ -59,6 +59,8 @@ colors:
   info-dark: "#7cb0e5"
   bar-tint: "#e2e7e4"
   bar-tint-dark: "#202522"
+  dial-hover: "#b7bdba"
+  dial-hover-dark: "#454b48"
   bar-tint-hover: "#eaeeec"
   bar-tint-hover-dark: "#282d2a"
   island-hull: "#000000"
@@ -444,6 +446,10 @@ components:
     rounded: "{rounded.xl}"
     height: 64px
     width: 216px
+  sheet:
+    backgroundColor: "{colors.surface}"
+    borderColor: "{colors.rule}"
+    increaseContrastBorderColor: "{colors.border}"
   island-ask-ring:
     color: "{colors.ink-2}"
     countColor: "{colors.ink-2}"
@@ -640,6 +646,8 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 
 **Reduce Transparency.** System glass becomes opaque by itself. The bar becomes a solid bar-tint plate with a 1pt rule stroke, same shape, same layout. In the live bar's non-key, clear `NSPanel`, SwiftUI glass adapts to the windows behind it instead of carrying its tint (a light bar over a dark window measured 2.60:1 for its label, issue #118), so the panel uses `NSVisualEffectView(material: .hudWindow, blendingMode: .behindWindow, state: .active)` behind the same SwiftUI content with the stone tint layered on top as a plain fill (`FloatingBarView(hostMaterial: true)`). Test both paths over a white document, a black terminal, a mid-grey photo and full-screen video, with Reduce Transparency and Increase Contrast each on and off.
 
+**Sheets are raised.** A sheet of rows and fields over a page (the meeting's Speakers sheet) is opaque `surface`, one step above the page's `ground`, with a 1pt `rule` hairline inside the sheet's own edge (`border` under Increase Contrast), drawn on the window's concentric shape (`sheet`). A `ground` sheet over a dark page has no edge and reads as text floating over the page.
+
 **Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. The Ask composer casts none: its fill alone separates it from the page. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
 
 **Scroll edges.** Keep `.scrollEdgeEffectStyle(.automatic, for: .top)` on reading views; force `.hard` under pinned table headers. Do not stack custom blurs under the toolbar.
@@ -779,7 +787,7 @@ Title in Archivo 28 (wdth 112 narrowing to 100), subtitle metadata in caption. *
 
 ### Transcript (stenographic record)
 
-Timestamp gutter 64pt (Martian Mono 11, ink-3, on the first baseline), speaker gutter 96pt (SF Pro 11 semibold, ink-2, only when the speaker changes), text SF Pro 14/20. Your own words are ink; other speakers are ink-2 (6.66:1 or better), so "me versus them" reads without color. No chat bubbles. Live transcripts show a "Jump to live" glass button when scrolled away. Long transcripts virtualize. Gold-wash marks cited spans only; find results use the neutral selection token and text selection uses the system's selected-text color, so a selected timestamp never ends up ink-3 on gold-wash (3.65:1 in dark).
+Timestamp gutter 64pt (Martian Mono 11, ink-3, on the first baseline), speaker gutter 96pt (SF Pro 11 semibold, ink-2, only when the speaker changes), text SF Pro 14/20. Your own words are ink; other speakers are ink-2 (6.66:1 or better), so "me versus them" reads without color. No chat bubbles. Live transcripts show a "Jump to live" glass button when scrolled away. While a finished call plays, the speaker's rule gives way to one for everyone: spoken lines ink, later lines ink-2 (Transcript player). Long transcripts virtualize. Gold-wash marks cited spans only; find results use the neutral selection token and text selection uses the system's selected-text color, so a selected timestamp never ends up ink-3 on gold-wash (3.65:1 in dark).
 
 ### Notes editor
 
@@ -811,6 +819,7 @@ Owner request, 2026-12-13 (add-transcript-player D10 to D12). One row between a 
 - **Contour, not bars.** 100 peaks per second reduced to one value per 2pt column (the maximum up to 1 s per column, the 90th percentile above, so pauses stay readable at meeting scale), mapped through decibels with a 1pt floor, mirrored and joined into one filled shape, 36pt tall. Unplayed ink-3, played ink behind a mask whose right edge is the playhead (a 1.5pt ink line). Never gold, never live: only the playhead, the played mask and the one draw-in move.
 - **Ruler.** Ticks and labels in `border` and ink-3 Martian Mono 11, elapsed time only (`m:ss`, `h:mm:ss` from one hour), labels at least 48pt apart. With meeting chapters the 1pt baseline becomes 3pt rounded bands with 2pt gaps (unplayed `border`, played ink-3), the hovered band 5pt; decisions and action items stand on it as 1pt ink ticks.
 - **Reading text.** Played words in ink, unplayed in ink-2, applied as TextKit 2 rendering attributes (the text itself never changes); the current word sits on a soft `sunken` fill with no outline, never gold, gliding between neighbors on a line for at most 140 ms and jumping across lines. Increase Contrast adds a 1.5pt ink underline under the current word. Clicking a word seeks there; following scrolls the current line into the upper third, and a user scroll or page key stops it and shows "Jump to Playing" (glass, over the text) until a seek.
+- **Meeting transcript** (add-meeting-replay). Below the rows sits the same player. At rest the speaker inks hold (yours ink, others ink-2). While a call plays, or is paused part way, every line already spoken is ink and every later one ink-2, whoever speaks; a cited line keeps its gold-wash, and nothing about playback is gold. Inside the line being spoken the words darken one by one, with the current word on the same `sunken` fill as a dictation's; a line without word times turns ink as a whole when it starts. The line being spoken scrolls to about a third from the top over `snap` when it is out of view (a line taller than the page to its top), at most twice a second, instantly under Reduce Motion; with both sides talking, the line that started last is the one followed. When a short reply ends and the other side still speaks a longer line, the page goes back to the words spoken now if they are out of view, no sooner than 3 seconds after its last move. A line far away is reached at once, without animation. Any move of the page by the person (hand, key, VoiceOver, a selection dragged past the edge) stops it and shows "Jump to Playing" (a small secondary button) in the player's bottom row after Volume, the symbol alone where the title does not fit; that row keeps its height, so the page does not move. With Increase Contrast a 2 pt ink rule stands left of the lines already spoken. A line's time is a button that plays from there, "Play from 12:04", in ink-2 on a soft `sidebar-selection` fill under the pointer, with no Tab stop. A click on a word does what it does in a dictation, and goes to the line's start when the word has no time.
 - **Speed.** A bare Martian Mono chip with the exact speed (0.5×, 0.75×, 1×, 1.25×, 1.5×, 1.75×, 2×, 3×) and a soft `sunken` hover fill; a click opens a notched slider with eight detents, labels under 0.5×, 1×, 2× and 3× only, one trackpad tick per notch; Option-click returns to 1×. Pitch is kept. The speed is remembered per kind.
 - **Motion.** The timeline draws in once per load (a left-to-right sweep over `draw-on`, 220 ms); hover read-out, engage and end-of-playback fades over `quick` (140 ms). Reduce Motion: a 120 ms fade instead of the sweep, the playhead steps every 250 ms, no glide.
 - **Energy.** A display link runs only while playing and the window is visible; nothing runs while paused or idle.
@@ -1040,3 +1049,4 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 | 2026-12-18 | The floating bar's well is a 40 by 28 capsule on `surface` (was a 28 pt square, radius 8), every dictation and meeting width grows 12 pt, and the bar answers the pointer: `bar-tint-hover`, a deeper shadow, and one ink figure-eight while Paused (`add-small-requests` D5) | Owner, 2026-12-07: the tall white pill around the mark looked squeezed, and the bar should move on hover. The front matter said `sunken` for the well while the app drew `surface`; `sunken` equals `bar-tint` in dark, so the app's choice stands and the document now matches |
 | 2026-12-18 | Action items is one list grouped To do, Waiting and Done (`add-meeting-notes`), not a drag board: every item stays readable at the narrowest window and reachable from the keyboard. A finished meeting has Summary and Transcript tabs | `add-meeting-notes` D8, D9 |
 | 2026-12-19 | A task Halo finds is a row under Suggested action items with the words it came from and plain Add and Dismiss buttons; it joins Action items only when the person adds or changes it. Rows have no border, and a soft `sidebar-selection` fill on hover | `add-meeting-notes` D23 |
+| 2026-12-20 | The notch dial icon button hover fills `dial-hover` (#454b48 in the fixed-dark island, 1.74:1 over `sunken`), with ink on it (7.40:1); no gold, no glow, the hull stays black | Owner: the old hover (`sidebar-selection`, 1.28:1 over `sunken`) was too faint to see on the hull |

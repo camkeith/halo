@@ -1113,9 +1113,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hideState: { controller.hideState }, presentingChord: { nil },
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
                 clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live,
-                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
+                termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent },
+                speakerModelReady: { [weak self] in
+                    if case .ready = self?.resourceCoordinator?.readiness[ModelRegistry.speakerSeparation.id] {
+                        true
+                    } else {
+                        false
+                    }
+                }))
         meetings = coordinator
-        let playback = MeetingPlaybackController()
+        // Retry's queue, so a Retry and these passes never run at once.
+        let words = MeetingWordTimes { [weak self] audio, language in
+            await self?.retry?.wordTimes(audio: audio, language: language)
+        }
+        let playback = MeetingPlaybackController(words: words)
         meetingPlayback = playback
         await store.setMeetingPlaybackInvalidationHandler { [weak playback] ids in playback?.invalidate(ids) }
         playback.willPlay = { [weak self] in self?.player?.pause() }
@@ -1156,7 +1167,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
             onChanged: { [weak self] in Task { await self?.libraryModel.reload() } },
-            playback: playback, summaries: startSummaries(store, coordinator: coordinator))
+            playback: playback,
+            speakerModel: { [weak self] in MeetingModelRows.speakers(coordinator: self?.resourceCoordinator) },
+            downloadSpeakerModel: { [weak self] in
+                _ = self?.resourceCoordinator?.install(ModelRegistry.speakerSeparation.id)
+            },
+            summaries: startSummaries(store, coordinator: coordinator))
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
         // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
         coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }
@@ -1973,7 +1989,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hub = dictation.hub
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
-        let alwaysOn = AlwaysOnSettings(defaults: .standard)
         let history = historySettingsModel
         return makeSettingsWindow(
             SettingsWindowController.Sources(
@@ -2082,7 +2097,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
-                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
+                            personalization: dictation.personalization, history: history,
                             player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
                             notes: notes, meetingPlayback: self?.meetingPlayback)
                         self?.settingsDidReset(history: history)
@@ -2157,14 +2172,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if history.state.confirmation != nil || history.state.needsLibrary { showSettings(tab: "Privacy") }
     }
 
-    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on,
+    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning,
     /// notes (add-notes-editor D21) and dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
-    /// D2).
+    /// D2). Always-on's choices stay as they are, since a reset could lengthen what it keeps (add-always-on D4).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
-        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, player: TranscriptPlayer?,
+        history: HistorySettingsModel, player: TranscriptPlayer?,
         shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil, meetingPlayback: MeetingPlaybackController? = nil
     ) async {
         player?.resetSpeeds()
@@ -2173,7 +2188,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts()
         cleanup.resetCleanup()
         personalization.reset()
-        alwaysOn.reset()
         notes?.reset()
         await history.reset()
     }

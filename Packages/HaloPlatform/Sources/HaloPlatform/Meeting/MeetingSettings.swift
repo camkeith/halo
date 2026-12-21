@@ -50,6 +50,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         public static let summaryTemplate = "meetings.summaryTemplate"
         public static let unfinishedSummaries = "meetings.unfinishedSummaries"
         public static let cancelledSummaries = "meetings.cancelledSummaries"
+        public static let separateSpeakers = "meetings.separateSpeakers"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -67,6 +68,12 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
     /// Remind me to tell people I'm recording (D15). Default on.
     public var consentReminder: Bool {
         didSet { defaults.set(consentReminder, forKey: Key.consentReminder) }
+    }
+
+    /// Tell speakers apart in new meetings (add-meeting-speakers D11): the final pass compares voices on this Mac
+    /// when the speaker model is installed. Default on.
+    public var separateSpeakers: Bool {
+        didSet { defaults.set(separateSpeakers, forKey: Key.separateSpeakers) }
     }
 
     /// Write a summary when a meeting's final transcript is ready (add-meeting-notes). Default on.
@@ -139,6 +146,7 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         askWhenCallStarts = defaults.object(forKey: Key.askWhenCallStarts) as? Bool ?? true
         autoStopSilence = defaults.object(forKey: Key.autoStopSilence) as? Bool ?? true
         consentReminder = defaults.object(forKey: Key.consentReminder) as? Bool ?? true
+        separateSpeakers = defaults.object(forKey: Key.separateSpeakers) as? Bool ?? true
         summarizeAutomatically = defaults.object(forKey: Key.summarizeAutomatically) as? Bool ?? true
         summaryTemplate =
             defaults.string(forKey: Key.summaryTemplate).flatMap(MeetingSummaryTemplate.init(rawValue:)) ?? .general

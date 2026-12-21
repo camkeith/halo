@@ -54,6 +54,17 @@ import Testing
             // An unaligned seek straddles original source frames and the overlap with a resumed recording.
             #expect(try await read(playback, track: track, at: 12_577, count: 16_000) == Array(full[12_577..<28_577]))
             #expect(try await read(playback, track: track, at: 29_901, count: 16_000) == Array(full[29_901...]))
+            // A clip runs over frame edges and gaps, longer than one read, and stops at the meeting's end.
+            for range in [3_000..<30_000, 30_000..<90_000, 0..<1] {
+                let clip = try await playback.samples(track: track, in: range)
+                defer { clip.zero() }
+                #expect(
+                    clip.withSamples(in: 0..<clip.count) { Array($0) }
+                        == Array(full[range.clamped(to: 0..<full.count)]))
+            }
+            await #expect(throws: StoreError.invalidAudio) {
+                _ = try await playback.samples(track: track, in: 40_000..<50_000)
+            }
             var envelope = WaveformEnvelope()
             full.withUnsafeBufferPointer { envelope.append($0) }
             envelope.finish()
@@ -84,6 +95,9 @@ import Testing
         try await store.redactMeetingSegment(meetingID: meeting, segmentID: segment.id)
         await #expect(throws: StoreError.conflict) {
             _ = try await playback.read(track: .me, at: 0)
+        }
+        await #expect(throws: StoreError.conflict) {
+            _ = try await playback.samples(track: .me, in: 0..<18_000)
         }
         await store.close()
     }
