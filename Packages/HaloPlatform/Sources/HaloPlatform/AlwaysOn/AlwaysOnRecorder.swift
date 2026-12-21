@@ -122,6 +122,10 @@ public actor AlwaysOnRecorder {
     static let rewriteWindow = AlwaysOnRewrites.rewriteWindow
     /// Added to the output latency after Halo's own sound stops, for the room's echo (D6.9).
     static let ownSoundPadding = 0.1
+    /// The output latency a stop's padding counts, at most.
+    static let outputLatencyLimit = 1.0
+    /// The most a recorder pads an own-sound stop: the latency limit plus the room's 100 ms (1.1 s).
+    static let ownSoundPaddingLimit = outputLatencyLimit + ownSoundPadding
     /// Closes that came before their opens, kept at most.
     static let earlyCloseLimit = 8
 
@@ -411,17 +415,17 @@ public actor AlwaysOnRecorder {
 
     /// Mutes the input while Halo plays sound on the speakers (D6), with no span, from the instant playback started
     /// to the instant it stopped plus the output latency and 100 ms (D6.9). A stop that comes before its start is
-    /// kept and ends the mute its start opens (D6.10). After the recorder stopped, the signal goes to the owner's
-    /// `rewrites`, as a dictation's does.
+    /// kept and ends the mute its start opens (D6.10). Before the recorder runs or after it stopped, the signal goes
+    /// to the owner's `rewrites`, which has the running recorder derive its mutes again.
     public func ownSound(playing: Bool, at hostTime: UInt64) {
         if !acceptOwnSound(playing: playing, at: hostTime) {
             dependencies.rewrites.ownSound(playing: playing, at: hostTime)
         }
     }
 
-    /// Applies an own-sound signal unless the recorder finished; false when it did.
+    /// Applies an own-sound signal while the recorder runs; false before it runs or after it finished.
     func acceptOwnSound(playing: Bool, at hostTime: UInt64) -> Bool {
-        guard phase != .finished else { return false }
+        guard phase == .running else { return false }
         let end = playing ? nil : hostTime &+ clock.ticks(seconds: ownSoundStopPadding())
         applyOwnSounds(dependencies.rewrites.ownSounds(adding: .init(instant: hostTime, playing: playing, end: end)))
         return true
@@ -441,7 +445,8 @@ public actor AlwaysOnRecorder {
         ownSoundRuns = runs
         mutes.removeAll { $0.kind == .ownSound }
         mutes.append(contentsOf: runs)
-        // A new signal can end a run sooner, never later, so only a run with a new start zeroes written seconds.
+        // A new signal ends a run no later than before, so only a run with a new start zeroes written seconds. A route
+        // change can lengthen the padding of a stop `AlwaysOnRewrites` took; seconds written in the added tail stay.
         for run in runs where !previous.contains(where: { $0.start == run.start }) {
             zeroLate(from: run.start, to: run.end, kind: .ownSound, key: nil)
         }
@@ -457,7 +462,7 @@ public actor AlwaysOnRecorder {
 
     /// The output latency, at most 1 s, plus the room's 100 ms (D6.9).
     private func ownSoundStopPadding() -> Double {
-        max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
+        max(0, min(dependencies.outputLatency(), Self.outputLatencyLimit)) + Self.ownSoundPadding
     }
 
     private func runs(of signals: [AlwaysOnRewrites.OwnSoundSignal]) -> [Mute] {
