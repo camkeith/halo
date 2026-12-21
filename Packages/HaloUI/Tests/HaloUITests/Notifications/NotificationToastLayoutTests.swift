@@ -13,7 +13,7 @@ import Testing
         "Your clipboard couldn't be put back.",
         "Press \u{2318}Z there, or copy your original text. Your clipboard couldn't be put back.",
         "Halo checked the words, not where they were. Press \u{2318}Z there to undo. Your clipboard couldn't be put back.",
-        "macOS blocked Halo from your clipboard. Allow Paste from Other Apps for Halo in Privacy & Security, or copy your original.",
+        "macOS blocked Halo from your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original.",
         cut,
     ]
 

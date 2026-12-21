@@ -358,7 +358,7 @@ struct DiagnosticsInputs: Equatable {
                 accessBehavior: access)
         else { return nil }
         return
-            "Halo can't put your clipboard back after it pastes, or paste your original when you undo a voice command. To allow it, choose Allow for Halo in Privacy & Security, Paste from Other Apps."
+            "Halo can't put your clipboard back after it pastes, or paste your original when you undo a voice command. To allow it, turn on Halo in Privacy & Security, Paste from Other Apps."
     }
 
     private var signatureRow: Row {

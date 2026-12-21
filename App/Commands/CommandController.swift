@@ -54,7 +54,7 @@ import SwiftUI
     /// Undo pastes only when it can put the clipboard back, and the macOS setting does not let Halo read it (round 2,
     /// note 6). Diagnostics names the same setting. Short enough to show in full in the toast (round 3).
     static let undoPolicyDetail =
-        "macOS blocked Halo from your clipboard. Allow Paste from Other Apps for Halo in Privacy & Security, or copy your original."
+        "macOS blocked Halo from your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original."
     static let undoFailedDetail = "Press \u{2318}Z there, or copy your original text."
     static let unverifiedDetail = "Halo couldn't check it. Press \u{2318}Z there to undo."
     /// The field took the result, but it gives no position: Halo matched the words it read, not where they were.
@@ -98,6 +98,9 @@ import SwiftUI
     @ObservationIgnored private var undoWanted: AppCommandTarget.Wanted?
     /// Cleared when the panel closes or runs again, so Replace's write stops before the chord (round 2).
     @ObservationIgnored private var acceptWanted: AppCommandTarget.Wanted?
+    /// Counts lock, sleep, quit and the target app quitting: a Replace that lands after one of them posts no toast, so
+    /// no original outlives the drop.
+    @ObservationIgnored private var drops = 0
     /// The app of the live Undo toast, so its quitting retires it. A pid only: no text.
     @ObservationIgnored private var replacedPID: pid_t?
     /// Changes on `drop()`, so an Undo that was running posts nothing after it.
@@ -146,8 +149,10 @@ import SwiftUI
     func heard(_ utterance: CommandUtterance) {
         guard let spoken, spoken.id == utterance.sessionID else { return }
         self.spoken = nil
-        // A new command retires the Undo toast of the last one, and its original with it.
+        // A new command retires the Undo toast of the last one, and its original with it, and a Replace still waiting
+        // for its chord: the panel, hidden while it waited, closes and nothing is written (round 3, note 5).
         retireReplaced()
+        if acceptWanted != nil { close() }
         heardID = nil
         reading?.cancel()
         switch spoken.begun {
@@ -280,6 +285,7 @@ import SwiftUI
         case .app(let app):
             let wanted = AppCommandTarget.Wanted()
             acceptWanted = wanted
+            let drops = drops
             accepting = Task {
                 let outcome = await app.apply(
                     text, access: dependencies.apps, wanted: wanted,
@@ -287,8 +293,11 @@ import SwiftUI
                         if let self { dependencies.hide(panel) }
                     },
                     isWanted: { self.presentation == presentation })
-                guard self.presentation == presentation else { return }
-                isApplying = false
+                // A Replace retired after its chord (a new command, or the panel running again) still wrote: its toast keeps Undo and
+                // Copy Original. Only a drop (lock, sleep, quit, the app quitting) posts nothing (round 3, note 5).
+                let current = self.presentation == presentation
+                guard current || self.drops == drops else { return }
+                if current { isApplying = false }
                 HaloLog.app.notice(
                     "command apply outcome=\(Self.code(outcome), privacy: .public) restore=\(app.restore.rawValue, privacy: .public)"
                 )
@@ -297,7 +306,7 @@ import SwiftUI
                     let original = CommandOriginal(
                         text: app.source, inserted: text, location: undoAt, proof: app.proof,
                         count: dependencies.originals)
-                    close()
+                    if current { close() }
                     postReplaced(original, verified: verified, clipboardNotRestored: clipboardNotRestored)
                 case .copiedInstead:
                     // A slow app can still take the paste later (audit note 2), so the original stays with this
@@ -305,11 +314,11 @@ import SwiftUI
                     let original = CommandOriginal(
                         text: app.source, inserted: text, location: nil, proof: app.proof,
                         count: dependencies.originals)
-                    close()
+                    if current { close() }
                     replacedPID = original.pid
                     dependencies.postToast(Self.copiedToast(app.appName, copy: copyOriginal(original)))
-                case .selectionChanged: showAgain(.selectionChanged)
-                case .notPasted: showAgain(.notPasted)
+                case .selectionChanged: if current { showAgain(.selectionChanged) }
+                case .notPasted: if current { showAgain(.notPasted) }
                 case .dropped: break
                 }
             }
@@ -542,6 +551,7 @@ import SwiftUI
     /// Lock, sleep, another user and quit: nothing stays on the screen or in memory, the Undo toast's original included
     /// (lead decision 5).
     func drop() {
+        drops += 1
         spoken = nil
         heardID = nil
         reading?.cancel()
@@ -551,7 +561,10 @@ import SwiftUI
 
     /// The app a command works on quit: its panel closes, and its Undo toast goes with the original.
     func appQuit(_ pid: pid_t) {
-        if target?.app?.proof.target.app.pid == pid { close() }
+        if target?.app?.proof.target.app.pid == pid {
+            drops += 1
+            close()
+        }
         if replacedPID == pid { retireReplaced() }
     }
 

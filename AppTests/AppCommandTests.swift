@@ -142,6 +142,8 @@ import Testing
         var borrowed: [Bool] = []
         /// While set, each insert waits here until the test resumes it.
         var holdInserts = false
+        /// Holds the write after its chord: the text is already in the app when the job is retired.
+        var holdAfterChord = false
         var held: [CheckedContinuation<Void, Never>] = []
         /// How many inserts found their command retired (`proceed` false) and so wrote nothing, as the inserter does
         /// before its chord.
@@ -192,6 +194,7 @@ import Testing
                         rig.stopped += 1
                         return .init(outcome: .cancelled)
                     }
+                    if rig.holdAfterChord { await withCheckedContinuation { rig.held.append($0) } }
                     let outcome: DictationOutcome =
                         rig.outcomes.isEmpty ? .inserted(.verified) : rig.outcomes.removeFirst()
                     if case .inserted = outcome { ax.paste(text) }
@@ -935,6 +938,73 @@ extension AppCommandTests {
         await rig.controller.settle()
         #expect(rig.stopped == 1 && rig.ax.value == Self.message)
         #expect(!rig.queue.isBusy)
+    }
+
+    /// A new command while a Replace waits for its turn retires the Replace, even when the new command opens no panel
+    /// (its read found nothing): nothing is written and the hidden panel closes (round 3, note 5).
+    @Test func aNewCommandRetiresAPendingReplace() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.holdInserts = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1)
+        rig.capture = .elsewhere
+        let id = UUID()
+        rig.controller.began(id)
+        rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
+        rig.holdInserts = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        #expect(rig.stopped == 1 && rig.ax.value == Self.message)
+        #expect(!rig.controller.isPresented)
+        #expect(!rig.posted.contains { $0.hasPrefix("Replaced") })
+        #expect(!rig.queue.isBusy)
+    }
+
+    /// A Replace already past its chord when Retry or a new command retires it still wrote: its toast keeps Undo and
+    /// the original (round 3, note 5).
+    @Test(arguments: ["retry", "command"]) func aReplaceRetiredAfterItsChordStillPostsItsToast(how: String) async throws
+    {
+        let rig = try Rig([Self.reply(), Self.reply("Send the plan, please.")])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.holdAfterChord = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        #expect(rig.held.count == 1)
+        if how == "retry" {
+            rig.controller.runAgain()
+        } else {
+            let id = UUID()
+            rig.controller.began(id)
+            rig.controller.heard(CommandUtterance(sessionID: id, words: "make this shorter", language: .en))
+        }
+        rig.holdAfterChord = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        await rig.controller.runner.settle()
+        #expect(rig.toast?.title == "Replaced in Mail" && rig.toast?.action?.verb == "Undo", "\(how)")
+        #expect(rig.originals.current == 1, "\(how)")
+        #expect(!rig.queue.isBusy, "\(how)")
+    }
+
+    /// The same after lock, sleep or quit, or the app quitting: no toast, and no original outlives the drop.
+    @Test(arguments: ["drop", "quit"]) func aReplaceDroppedAfterItsChordPostsNothing(how: String) async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        rig.holdAfterChord = true
+        rig.controller.accept()
+        for _ in 0..<50 where rig.held.isEmpty { await Task.yield() }
+        if how == "drop" { rig.controller.drop() } else { rig.controller.appQuit(Self.mail.pid) }
+        rig.holdAfterChord = false
+        for continuation in rig.held { continuation.resume() }
+        await rig.controller.settle()
+        #expect(!rig.posted.contains { $0.hasPrefix("Replaced") }, "\(how)")
+        #expect(rig.toast?.title != "Replaced in Mail", "\(how)")
+        #expect(rig.originals.current == 0, "\(how)")
     }
 
     /// On macOS 27 without Allow, Undo in a field Halo pastes into cannot borrow the clipboard: the failed toast says
