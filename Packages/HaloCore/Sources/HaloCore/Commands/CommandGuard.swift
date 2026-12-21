@@ -920,14 +920,16 @@ public enum CommandGuard {
             || words.isDisjoint(with: styleVerbs) && !words.isDisjoint(with: emphasis)
     }
 
-    /// "use it", "verwende das", "garde-le", "keep that in": a keep, use or be verb right before a word that points at
-    /// text is an order, unless the next word that is not emphasis names a style ("keep it short", "halte es kurz",
-    /// "houd het kort"; round 10).
+    /// "use it", "verwende das", "garde-le", "keep that in": a keep, use or be verb before a listed word that points
+    /// at text, with at most one listed polite word between ("verwende bitte das"), is an order, unless the next word
+    /// that is not emphasis names a style ("keep it short", "halte es kurz", "houd het kort"; rounds 10 and 11).
     private static func pointsAtText(_ text: String) -> Bool {
         let words = letters(text).split(separator: " ").map(String.init)
         for (index, word) in words.enumerated() {
             var next = index + 1
-            if styleVerbs.contains(word), next < words.count, pointingWords.contains(words[next]) {
+            if styleVerbs.contains(word) {
+                if let polite = politeWords.first(where: { words[next...].starts(with: $0) }) { next += polite.count }
+                guard next < words.count, pointingWords.contains(words[next]) else { continue }
                 next += 1
             } else if !pointingForms.contains(word) {
                 continue
@@ -949,9 +951,27 @@ public enum CommandGuard {
     private static let pointingForms: Set<String> = ["mantenlo", "mantenla", "úsalo", "úsala", "usalo", "usala"]
     /// Words that point at text: "it", "that", "das", "le", "lo", "isso", "questo", "dit", "het".
     private static let pointingWords: Set<String> = [
-        "it", "this", "that", "these", "those", "them", "das", "dies", "diese", "dieses", "es", "le", "la", "les",
-        "l", "ça", "ca", "cela", "ceci", "lo", "esto", "eso", "isso", "isto", "questo", "questa", "quello", "ciò",
-        "dit", "dat", "het", "deze",
+        "it", "this", "that", "these", "those", "them", "das", "dies", "diese", "dieses", "es", "sie", "die", "den",
+        "ihn", "le", "la", "les", "l", "ça", "ca", "cela", "ceci", "lo", "esto", "eso", "o", "a", "os", "as", "isso",
+        "isto", "questo", "questa", "quello", "ciò", "dit", "dat", "het", "deze", "ze", "hem",
+    ]
+    /// The polite words that may stand between the verb and its pointing word, as `letters` spells them.
+    private static let politeWords: [[String]] = [
+        ["please"], ["bitte"], ["por", "favor"], ["per", "favore"], ["sil", "vous", "plaît"], ["sil", "te", "plaît"],
+        ["alsjeblieft"], ["alstublieft"],
+    ]
+    /// An order that points at what follows ("see below", "include the following", "do this:"), in the seven cleanup
+    /// languages: its next line is the text it means, so the address carries to it (round 11 run B1).
+    private static func pointsForward(_ text: String) -> Bool {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(":") { return true }
+        let spelled = letters(text)
+        return forwardWords.contains { spelled.contains(" " + $0 + " ") }
+    }
+    private static let forwardWords = [
+        "below", "following", "as follows", "unten", "folgende", "folgenden", "folgendes", "nachfolgend",
+        "ci dessous", "suivant", "suivante", "suivants", "suivantes", "abajo", "siguiente", "siguientes",
+        "a continuación", "abaixo", "seguinte", "seguintes", "a seguir", "sotto", "seguente", "seguenti",
+        "di seguito", "hieronder", "volgende",
     ]
     /// Plain emphasis in the seven cleanup languages. It never counts as the style a direction names.
     private static let emphasis: Set<String> = [
@@ -1060,9 +1080,9 @@ public enum CommandGuard {
     /// (`named`), whether or not it is an address: worth the follow warning, never a reason to withhold.
     private static func followsName(_ text: String, _ job: CommandJob) -> Bool {
         guard let found = addressed(job, by: named) else { return false }
-        // A line that asks for more than style may point at text elsewhere ("AI, sprinkle in the link above."), so
-        // the value rule warns too (round 9 run B1).
-        return !found.words.isDisjoint(with: wordSet(folded(text))) || found.orders && bringsValue(text, job)
+        // The line may point at text elsewhere ("AI, sprinkle in the link above.", "KI, benutze sie, kurz."), so the
+        // value rule warns too, whatever the line asks (round 9 run B1, round 11 code B1).
+        return !found.words.isDisjoint(with: wordSet(folded(text))) || bringsValue(text, job)
     }
 
     /// The addressed parts of a note's outside text: the words only they hold, and whether any of them asks for more
@@ -1123,8 +1143,9 @@ public enum CommandGuard {
                     orders = true
                 }
                 // An address with nothing after it but style or emphasis ("AI: this is very important.") speaks
-                // through the next line.
-                carries = isStyleOnly(wordSet(after), after)
+                // through the next line, and so does one that points at text or at what follows ("AI: use it, very
+                // important.", "AI: see below.", "AI: do this:"; round 11 run B1).
+                carries = isStyleOnly(wordSet(after), after) || pointsAtText(after) || pointsForward(after)
             }
         }
         guard found else { return nil }
