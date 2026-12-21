@@ -166,6 +166,25 @@ import Testing
         #expect(await Timing.loudWritten(rig, tape: Self.sample(16.1)..<Self.sample(20)) > Self.sample(3.8))
     }
 
+    /// A stop given to the owner is padded by the running recorder's output latency, as its own stops are (D6.9).
+    @Test func anOwnSoundStopGivenToTheOwnerTakesTheRecordersPadding() async throws {
+        let rewrites = AlwaysOnRewrites(timebase: Self.timebase())
+        var rig = T.Rig(rewrites: rewrites, outputLatency: 0.5)
+        rig.tape.quiet(10)
+        rig.tape.speech(20)
+        rig.tape.quiet(40)
+        var feeder = Timing.Feeder(rig)
+        try await rig.recorder.start()
+        await feeder.play(to: 15)
+        rewrites.ownSound(playing: true, at: T.host(15))
+        rewrites.ownSound(playing: false, at: T.host(16))
+        #expect(await rewrites.drain(timeout: waitLimit(.seconds(5))))
+        await feeder.play(to: 70)
+        #expect(await Timing.loudWritten(rig, tape: Self.sample(15)..<Self.sample(16.6)) == 0)
+        let after = Self.sample(16.7)..<Self.sample(20)
+        #expect(await Timing.loudWritten(rig, tape: after) == Timing.loud(rig.tape.samples(after)))
+    }
+
     /// Overlapping key-downs both 3 s late, the second from an earlier instant on another path: the written seconds
     /// between the two instants are zeroed too, with their span.
     @Test func lateOverlappingKeyDownsZeroWrittenSecondsFromTheEarlierInstant() async throws {
