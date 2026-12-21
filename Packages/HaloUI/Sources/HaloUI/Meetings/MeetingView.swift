@@ -260,8 +260,9 @@ public struct MeetingView: View {
         // chapters. Chapters come and go (the audio becomes ready, a summary is written, undone or redacted, a load
         // fails, the player is lent to another page); a room that came with them would move the line under the reader.
         // As a margin, the room is outside what the page shows, as the toolbar is: the reader follows a line to below
-        // it, Page Down and VoiceOver's scroll to a line stop at it, and no line is ever under the strip.
-        .contentMargins(.top, stripRoom, for: .scrollContent)
+        // it, Page Down and VoiceOver's scroll to a line stop at it, and no line is ever under the strip. The margin
+        // is the scroller's too, so its knob starts below the strip and can always be grabbed.
+        .contentMargins(.top, stripRoom)
         .overlay(alignment: .top) {
             if stripRoom > 0, !showsSummary, let chapters, chapters.hasChapters {
                 MeetingChapterTitleStrip(chapter: chapters.current)

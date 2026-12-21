@@ -1710,3 +1710,25 @@ extension MeetingReplayReaderTests {
         #expect(abs(after - before) < 1, "line \(line) moved from \(before) to \(after)")
     }
 }
+
+extension MeetingReplayReaderTests {
+    /// The strip's room is the scroller's too, with and without a toolbar: the track and its knob start below the
+    /// strip, so the pointer can grab the knob at the page's top (the run audit's note of round 3).
+    @Test(arguments: [false, true]) func theScrollerStartsBelowTheStrip(_ toolbar: Bool) throws {
+        let page = try Page(
+            Self.call(300), tab: .transcript, chapters: MeetingChapterStrip(hasChapters: true, current: Self.chapter))
+        defer { page.window.close() }
+        if toolbar { Self.withToolbar(page) }
+        page.scroll.scrollerStyle = .legacy
+        page.scroll.hasVerticalScroller = true
+        page.host.layoutSubtreeIfNeeded()
+        let scroller = try #require(page.scroll.verticalScroller)
+        try #require(!scroller.isHidden)
+        // In the window's coordinates, which run up: the strip ends the page's top margin below the scroll view's top.
+        let stripBottom = page.scroll.convert(page.scroll.bounds, to: nil).maxY - page.scroll.contentInsets.top
+        let track = scroller.convert(scroller.bounds, to: nil)
+        let knob = scroller.convert(scroller.rect(for: .knob), to: nil)
+        #expect(track.maxY <= stripBottom + 0.5, "the track \(track) goes under the strip, which ends at \(stripBottom)")
+        #expect(knob.height > 0 && knob.maxY <= stripBottom + 0.5, "the knob \(knob), the strip ends at \(stripBottom)")
+    }
+}
