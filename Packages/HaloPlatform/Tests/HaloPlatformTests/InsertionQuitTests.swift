@@ -64,7 +64,8 @@ struct InsertionQuitTests {
     }
 
     private func inserter(
-        clock: any InsertionClock, pasteboard: FakePasteboard? = nil, snapshotter: FakeSnapshotter? = nil,
+        clock: any InsertionClock, pasteboard: (any PasteboardWriting)? = nil,
+        snapshotter: (any ClipboardSnapshotting)? = nil,
         major: Int = 26
     ) -> TextInserter {
         TextInserter(
@@ -191,10 +192,130 @@ struct InsertionQuitTests {
             }
         }
         let snapshotter = FakeSnapshotter(world: world)
-        let result = await inserter(clock: world.clock, snapshotter: snapshotter).insert(
+        let pasteboard = AuditQuitAttackTests.RecordingPasteboard(world: world)
+        let copied = world.snapshot.changeCount + 1
+        let result = await inserter(clock: world.clock, pasteboard: pasteboard, snapshotter: snapshotter).insert(
             Self.text, into: fakeTarget(.web))
         #expect(result.outcome == .inserted(.verified))
         #expect(snapshotter.startCount == 2)
         #expect(result.restore == .restored)
+        #expect(pasteboard.restored == [copied], "restored the copy of changeCount \(pasteboard.restored)")
+    }
+
+    /// Copies the clipboard as it is at each start, and acts at the given start after reading its changeCount (a copy
+    /// landing, or a retire, while the clipboard is being copied).
+    final class ActingSnapshotter: ClipboardSnapshotting {
+        let world: World
+        let at: Int
+        let act: @Sendable () -> Void
+        let starts = Mutex(0)
+        init(world: World, at: Int, act: @escaping @Sendable () -> Void) {
+            self.world = world
+            self.at = at
+            self.act = act
+        }
+        func start() -> PendingSnapshot {
+            let start = starts.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            let pending = PendingSnapshot()
+            let count = world.snapshot.changeCount
+            if start == at { act() }
+            pending.finish(
+                ClipboardSnapshot(
+                    changeCount: count, items: [[.init(type: "public.utf8-plain-text", data: Data("user".utf8))]]))
+            return pending
+        }
+    }
+
+    /// A second copy lands while Halo copies the first one: the clipboard is checked once more, so the restore puts
+    /// back the newest copy (round 4, note 8).
+    @Test func aCopyDuringTheCopyAgainIsCopiedOnceMore() async {
+        world.update { $0.heldPolls = 2 }
+        world.setModifierPoll { [world] in
+            world.setModifierPoll(nil)
+            world.update {
+                $0.clip = .userCopy
+                $0.changeCount += 1
+            }
+        }
+        let snapshotter = ActingSnapshotter(world: world, at: 2) { [world] in
+            world.update { $0.changeCount += 1 }
+        }
+        let newest = world.snapshot.changeCount + 2
+        let pasteboard = AuditQuitAttackTests.RecordingPasteboard(world: world)
+        let result = await inserter(clock: world.clock, pasteboard: pasteboard, snapshotter: snapshotter).insert(
+            Self.text, into: fakeTarget(.web))
+        #expect(result.restore == .restored)
+        #expect(snapshotter.starts.withLock { $0 } == 3)
+        #expect(pasteboard.restored == [newest], "restored the copy of changeCount \(pasteboard.restored)")
+    }
+
+    /// C6: a retire while the clipboard is copied again stops the insertion before Halo's write.
+    @Test func aRetireDuringTheCopyAgainWritesNothing() async {
+        world.update { $0.heldPolls = 2 }
+        world.setModifierPoll { [world] in
+            world.setModifierPoll(nil)
+            world.update {
+                $0.clip = .userCopy
+                $0.changeCount += 1
+            }
+        }
+        let stop = AuditQueueAttackTests.StopFlag()
+        let snapshotter = ActingSnapshotter(world: world, at: 2) { stop.set() }
+        let writer = inserter(clock: world.clock, snapshotter: snapshotter)
+        let result = await writer.insert(
+            Self.text, into: fakeTarget(.web), proceed: { !stop.isSet }, returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(world.snapshot.clip == .userCopy)
+        #expect(world.snapshot.chordAt == nil)
+        #expect(writer.settlePendingRestore() == nil)
+    }
+
+    // MARK: A dictation's words stay (D8; round 4, mutants T7 and S3)
+
+    /// The quit flush cannot restore a dictation's clipboard (the setting changed): the words stay, as after any restore
+    /// Halo could not make; only borrowed text is cleared.
+    @Test func theQuitFlushLeavesADictationsWords() async {
+        world.update { $0.readable = false }
+        let pasteboard = FakePasteboard(world: world)
+        pasteboard.accessBehavior = .alwaysAllow
+        let clock = ParkingClock(world.clock, holds: true) { pasteboard.accessBehavior = .ask }
+        let writer = inserter(clock: clock, pasteboard: pasteboard, major: 27)
+        let dictation = Task { await writer.insert(Self.text, into: fakeTarget(.web)) }
+        #expect(await eventually { clock.isParked })
+        #expect(writer.settlePendingRestore() == .skippedPolicy)
+        #expect(world.snapshot.clip == .promise(Self.text))
+        clock.release()
+        _ = await dictation.value
+        #expect(world.snapshot.clip == .promise(Self.text))
+    }
+
+    /// A dictation stopped between its promise and its chord with the setting changed keeps its words on the clipboard
+    /// and says the clipboard was not put back.
+    @Test func aDictationStoppedAfterItsPromiseKeepsItsWords() async {
+        let stop = AuditQueueAttackTests.StopFlag()
+        let pasteboard = AuditQueueAttackTests.FlipPasteboard(world: world, stop: stop, flipsPolicy: true)
+        let result = await inserter(clock: world.clock, pasteboard: pasteboard, major: 27).insert(
+            Self.text, into: fakeTarget(.web), proceed: { !stop.isSet })
+        #expect(result.outcome == .cancelled)
+        #expect(result.restore == .skippedPolicy)
+        #expect(result.clipboardNotRestored)
+        #expect(world.snapshot.clip == .promise(Self.text))
+    }
+
+    // MARK: Refused while quitting (round 4, note 5)
+
+    /// While Halo's quit waits for the queue, an insertion that has not begun writes nothing.
+    @Test func aQuitWaitRefusesANewInsertion() async {
+        let writer = inserter(clock: world.clock)
+        writer.queue.refusesInsertions = true
+        let result = await writer.insert(Self.text, into: fakeTarget(.web))
+        #expect(result.outcome == .cancelled)
+        #expect(world.snapshot.clip == .user && world.snapshot.events.isEmpty)
+        #expect(writer.settlePendingRestore() == nil)
+        writer.queue.refusesInsertions = false
+        #expect(await writer.insert(Self.text, into: fakeTarget(.web)).outcome == .inserted(.verified))
     }
 }

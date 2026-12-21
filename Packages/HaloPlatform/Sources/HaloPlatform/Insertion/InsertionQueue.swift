@@ -29,6 +29,9 @@ import HaloCore
 
     /// How many jobs had to wait for their turn (tests).
     public private(set) var waits = 0
+    /// Set while Halo's quit waits for the queue (round 4): an insertion that has not begun when its turn comes writes
+    /// nothing (`TextInserter` answers `.cancelled`), so a dictation started during the wait leaves no restore pending.
+    public var refusesInsertions = false
 
     /// `now` and `log` are for tests; by default the time is the continuous clock and the line goes to `HaloLog.app`.
     public init(now: (@MainActor () -> Duration)? = nil, log: (@MainActor (String) -> Void)? = nil) {

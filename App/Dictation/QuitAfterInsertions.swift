@@ -17,8 +17,12 @@ enum QuitAfterInsertions {
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
         guard let queue, queue.isBusy else { return next() }
+        // Nothing new starts writing while the quit waits; the quit questions may still cancel it, so the queue opens
+        // again before they are asked.
+        queue.refusesInsertions = true
         Task { @MainActor in
             _ = await queue.waitUntilFree(limit: limit)
+            queue.refusesInsertions = false
             switch next() {
             case .terminateNow: reply(true)
             case .terminateCancel: reply(false)

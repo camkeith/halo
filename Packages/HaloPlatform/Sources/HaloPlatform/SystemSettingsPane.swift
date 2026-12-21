@@ -131,16 +131,42 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
 public enum Relaunch {
     /// Launches a new instance of this app, then terminates this one. Stays running if the launch fails.
     @MainActor public static func quitAndReopen() {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        Task { @MainActor in
-            do {
+        quitAndReopen(
+            open: {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.createsNewApplicationInstance = true
                 _ = try await NSWorkspace.shared.openApplication(
                     at: Bundle.main.bundleURL, configuration: configuration)
-                NSApplication.shared.terminate(nil)
+            },
+            terminate: { NSApplication.shared.terminate(nil) })
+    }
+
+    /// `terminate` runs from a run loop callout in the default mode, never inside the task that waited for the launch:
+    /// AppKit runs a quit answered `.terminateLater` in a nested modal loop, and from inside a main-actor job that loop
+    /// would block every later main-actor task, including the one that replies, so the quit would hang (add-voice-commands
+    /// round 4). A menu item and Command-Q quit from such a callout too.
+    @MainActor static func quitAndReopen(
+        open: @escaping @MainActor () async throws -> Void, terminate: @escaping @MainActor () -> Void,
+        perform: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = Relaunch.onRunLoop
+    ) {
+        Task { @MainActor in
+            do {
+                try await open()
+                perform(terminate)
             } catch {
                 HaloLog.app.error("relaunch failed")
             }
         }
+    }
+
+    /// Runs `body` from the main run loop's next pass in the default mode, outside any task.
+    @MainActor static func onRunLoop(_ body: @escaping @MainActor () -> Void) {
+        let call = UncheckedCall(body)
+        RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated { call.body() } }
+    }
+
+    private struct UncheckedCall: @unchecked Sendable {
+        let body: @MainActor () -> Void
+        init(_ body: @escaping @MainActor () -> Void) { self.body = body }
     }
 }

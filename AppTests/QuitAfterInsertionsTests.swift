@@ -9,13 +9,15 @@ import Testing
 struct QuitAfterInsertionsTests {
     @Test func aFreeQueueAnswersAtOnce() {
         var asked = 0
+        let queue = InsertionQueue()
         let reply = QuitAfterInsertions.reply(
-            queue: InsertionQueue(),
+            queue: queue,
             next: {
                 asked += 1
                 return .terminateNow
             }, reply: { _ in Issue.record("replied") })
         #expect(reply == .terminateNow)
+        #expect(!queue.refusesInsertions)
         #expect(asked == 1)
     }
 
@@ -34,9 +36,13 @@ struct QuitAfterInsertionsTests {
         #expect(reply == .terminateLater)
         for _ in 0..<20 { await Task.yield() }
         #expect(asked == 0, "asked to quit while the restore was pending")
+        // Nothing new starts writing during the wait; the queue opens again before the quit questions, which may
+        // cancel the quit (round 4).
+        #expect(queue.refusesInsertions)
         queue.leave()
         #expect(await eventually { replies == [false] })
         #expect(asked == 1)
+        #expect(!queue.refusesInsertions)
     }
 
     /// A job that never leaves: the quit goes on at the cap.

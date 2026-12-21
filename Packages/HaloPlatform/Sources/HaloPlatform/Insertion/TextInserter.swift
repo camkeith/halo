@@ -244,6 +244,12 @@ public final class TextInserter {
                 trusted: currentScope == .chosenAppsOnly && target.app.bundleID.map(trusted) == true,
                 pasteKey: pasteKey(),
                 inputMode: inputMode())
+        // Halo is quitting (round 4): an insertion that has not begun writes nothing, so no new restore is left for
+        // the exit. Halo's own window takes words in process above and never touches the clipboard.
+        if queue.refusesInsertions {
+            snapshot?.cancel()
+            return InsertionResult(route: route, appClass: target.appClass, outcome: .cancelled)
+        }
         var (result, restore) = await run(
             route, text: text, target: target, snapshot: snapshot, proceed: proceed, borrow: returnsClipboard)
         if restore == nil {
@@ -397,8 +403,12 @@ public final class TextInserter {
             _ = await poster.waitForModifierRelease(proceed: proceed)
             guard proceed() else { return stopped(&result) }
             // Something was copied since the snapshot (Copy Last Transcript during the modifier wait, say): copy the
-            // clipboard again, so the restore puts back what the person copied last, not the older copy (round 3).
-            if let earlier = saved, pasteboard.changeCount != earlier.changeCount {
+            // clipboard again, so the restore puts back what the person copied last, not the older copy (round 3). A
+            // copy that lands during that copy is checked once more (round 4); a clipboard still changing after that
+            // goes ahead with the newest copy Halo has.
+            var copies = 0
+            while copies < 2, let earlier = saved, pasteboard.changeCount != earlier.changeCount {
+                copies += 1
                 saved = mayReadClipboard ? await resolveSnapshot(nil) : nil
                 guard proceed() else { return stopped(&result) }
                 if borrow, saved == nil {
@@ -722,8 +732,9 @@ public final class TextInserter {
 
     private var pending: PendingWrite?
 
-    /// Halo is quitting (`applicationWillTerminate`; round 3, blocker 1): runs the pending paste's restore now, before
-    /// AppKit hands out the promised text as Halo exits. While the clipboard still holds Halo's write it puts the
+    /// Halo is quitting (`applicationWillTerminate`; round 3, blocker 1): runs the pending paste's restore now. AppKit
+    /// has already asked for the promised text during the quit (round 4), so this replaces it on the clipboard: while
+    /// the clipboard still holds Halo's write it puts the
     /// earlier clipboard back, and when it cannot, borrowed text (Undo's original) is cleared; a dictation's words stay,
     /// as after any restore Halo could not make (D8). Synchronous; nil when no restore is pending.
     @discardableResult public func settlePendingRestore() -> RestoreCode? {
