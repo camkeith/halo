@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import Observation
 import SwiftUI
 import Testing
 
@@ -40,6 +41,48 @@ import Testing
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(800))
         return (window, playback)
+    }
+
+    /// Whether the page is offered the strip's room: the final pass finishing while the page is open.
+    @MainActor @Observable final class RoomOffer {
+        var offered = false
+    }
+
+    /// The meeting page, offered the room when `offer` says so, as `MeetingItemRoot` offers it when the meeting's
+    /// phase turns done.
+    struct OfferedColumn: View {
+        let state: MeetingViewState
+        let playback: MeetingPlaybackController
+        let offer: RoomOffer
+
+        var body: some View {
+            MeetingItemColumn(
+                state: state, actions: MeetingViewActions(), playback: playback, chapterRoom: offer.offered)
+        }
+    }
+
+    private static func window(offer: RoomOffer) async throws -> (NSWindow, MeetingPlaybackController) {
+        let playback = MeetingPlaybackController.fixture(input)
+        var state = LibraryFixtures.shipped(.section(.meetings))
+        state.path = [.item(.meeting, input.id)]
+        let meeting = MeetingViewState.make(input)
+        let window = LibraryFixtures.window(
+            state,
+            ownerView: { ref in
+                guard case .item(.meeting, _) = ref else { return nil }
+                return AnyView(OfferedColumn(state: meeting, playback: playback, offer: offer))
+            })
+        window.animationBehavior = .none
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(800))
+        return (window, playback)
+    }
+
+    /// The meeting page's scroll view: the one around its lines, not the sidebar's.
+    private static func page(in window: NSWindow) throws -> NSScrollView {
+        let line = try #require(all(ReadingTextView.self, in: window.contentView).first)
+        return try #require(line.enclosingScrollView)
     }
 
     private static func all<T: NSView>(_ type: T.Type, in view: NSView?) -> [T] {
@@ -96,5 +139,38 @@ import Testing
             let after = try #require(Self.place(line, in: window), "step \(step)")
             #expect(abs(after - before) < 1, "step \(step): line \(line) moved from \(before) to \(after)")
         }
+    }
+
+    /// The final pass finishes while the page is open, under the window's toolbar: the room comes as a margin below
+    /// the toolbar's. Read mid-call, the line under the reader stays; at the page's top, the header and every line
+    /// move down by the room, once. The chapters that come after it move nothing.
+    @Test(arguments: [false, true]) func theRoomAtTheFinishMovesNoLine(_ atTop: Bool) async throws {
+        let offer = RoomOffer()
+        let (window, playback) = try await Self.window(offer: offer)
+        defer { window.close() }
+        let scroll = try Self.page(in: window)
+        if !atTop {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: 3_000))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        try await Self.settle(window)
+        let inset = scroll.contentInsets.top
+        let line = try Self.reading(in: window)
+        let before = try #require(Self.place(line, in: window))
+        offer.offered = true
+        try await Self.settle(window)
+        let room = MeetingChapterTitleStrip.height
+        #expect(
+            abs(scroll.contentInsets.top - inset - room) < 1,
+            "the top margin went from \(inset) to \(scroll.contentInsets.top)")
+        let after = try #require(Self.place(line, in: window))
+        // The window's coordinates run up: a line that moves down has a smaller y.
+        let expected = atTop ? before - room : before
+        #expect(abs(after - expected) < 1, "at the top \(atTop): line \(line) went from \(before) to \(after)")
+        playback.setChapters(Self.chapters, marks: [], owner: MeetingPlaybackController.fixtureOwner)
+        try await Self.settle(window)
+        #expect(playback.shownChapters.count == Self.chapters.count)
+        let withChapters = try #require(Self.place(line, in: window))
+        #expect(abs(withChapters - after) < 1, "the chapters moved line \(line) from \(after) to \(withChapters)")
     }
 }
