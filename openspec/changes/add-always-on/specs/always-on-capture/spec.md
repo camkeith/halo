@@ -68,7 +68,7 @@ Always-on SHALL store sound only around detected speech, from 2 seconds before i
 - **THEN** the conversations together hold every second
 
 ### Requirement: Dictation comes first
-Always-on SHALL NOT delay a dictation. It SHALL NOT keep what the owner dictates when the key-down's signal reaches it at most 5 minutes late: a key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, whether Always-on still records, stopped, or records again with a new recorder. A signal later than that SHALL be logged with codes only (`beyond=1`), and the policy text SHALL NOT promise more than this (task 5.13).
+Always-on SHALL NOT delay a dictation. It SHALL NOT keep what the owner dictates when the key-down's signal reaches it at most 5 minutes late: a key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, whether Always-on still records, stopped, or records again. A signal later than that SHALL be logged with codes only (`beyond=1`). The policy text SHALL NOT promise more than this, and SHALL name the exception below (tasks 5.13, 6.2).
 
 #### Scenario: Dictating
 - **WHEN** the owner dictates while Always-on records
@@ -85,6 +85,17 @@ Always-on SHALL NOT delay a dictation. It SHALL NOT keep what the owner dictates
 #### Scenario: Late key-down after Pause
 - **WHEN** the owner pauses Always-on and a key-down's signal from before the pause arrives afterwards, within 5 minutes
 - **THEN** the part of the dictation that was written is sealed again as silence
+
+### Requirement: A late zero at quit or crash
+A late zero the store has not made durable when Halo quits, after the quit's 2 s bound (logged `alwaysOn drain timedOut=1`), or before Halo crashes MAY be lost, and recovery MAY then keep and transcribe that part. A zero is durable once the store wrote its pending-zero marker, before the reseal (task 2.2); recovery SHALL honor every marker before it transcribes.
+
+#### Scenario: Crash during a late zero
+- **WHEN** Halo is killed after the store wrote a late zero's pending-zero marker and before the reseal finished
+- **THEN** at the next launch the range is zeroed again, or that conversation's audio is discarded, before recovery transcribes it
+
+#### Scenario: Quit with a zero not yet durable
+- **WHEN** the owner quits while a late zero waits for a store that has not written its marker
+- **THEN** Halo quits within 2 s and logs `alwaysOn drain timedOut=1`, and that zero may be lost
 
 ### Requirement: Transcripts on the Mac
 Halo SHALL write a conversation's transcript on the Mac after it ends, after any waiting meeting, and recover a conversation cut off by a crash.

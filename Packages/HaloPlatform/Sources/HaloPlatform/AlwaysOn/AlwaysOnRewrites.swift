@@ -202,7 +202,8 @@ public final class AlwaysOnRewrites: Sendable {
 
     /// Waits, at most `timeout`, until every signal given so far was handled and every zero and span they asked of a
     /// stopped recorder's sink returned; for quit, after the owner stopped the recorder. Returns false when the time
-    /// ran out first: what is still queued then is lost if the app exits, and the store's recovery keeps that audio.
+    /// ran out first: a zero still queued then is lost if the app exits before the store wrote its pending-zero
+    /// marker (task 2.2), and recovery keeps that audio; the owner logs `alwaysOn drain timedOut=1` (D6.8, Quit).
     public func drain(timeout: Duration) async -> Bool {
         let once = ResumeOnce()
         return await withCheckedContinuation { continuation in
