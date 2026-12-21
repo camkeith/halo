@@ -99,7 +99,7 @@ import Testing
 
     /// The first line fully in view, below the strip's room.
     private static func reading(in window: NSWindow) throws -> Int {
-        let scroll = try #require(all(NSScrollView.self, in: window.contentView).first { $0.documentView != nil })
+        let scroll = try page(in: window)
         let shown = scroll.convert(scroll.contentView.frame, to: nil)
         let lines = all(ReadingTextView.self, in: window.contentView).filter { !$0.isHiddenOrHasHiddenAncestor }
         let index = lines.compactMap { line -> (Int, CGFloat)? in
@@ -123,8 +123,7 @@ import Testing
         let (window, playback) = try await Self.window(cited: cited)
         defer { window.close() }
         if cited == nil {
-            let scroll = try #require(
-                Self.all(NSScrollView.self, in: window.contentView).first { $0.documentView != nil })
+            let scroll = try Self.page(in: window)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: 3_000))
             scroll.reflectScrolledClipView(scroll.contentView)
         }
