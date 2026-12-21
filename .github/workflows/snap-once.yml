@@ -1,0 +1,73 @@
+name: Snapshots
+on:
+  push:
+    branches: ['snap/**']
+permissions:
+  contents: read
+jobs:
+  snapshots:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The self-hosted runner keeps build/, .spm/ and .tools/ between runs (its warm cache); the step below
+          # removes every other untracked or ignored file.
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Clean the self-hosted workspace
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffdx -e /build -e /.spm -e /.tools
+      - name: Select Xcode (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          want="$(cat .xcode-version)"
+          have="$(DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -version | sed -n 's/^Xcode //p')"
+          [ "$have" = "$want" ] || { echo "::error::self-hosted Xcode is $have, .xcode-version wants $want"; exit 1; }
+          echo "XCODE_VERSION=$want" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Select Xcode
+        if: runner.environment == 'github-hosted'
+        run: |
+          version="$(cat .xcode-version)"
+          # The xcode-27 image carries 27.3 as a release candidate that GitHub may withdraw (actions/runner-images
+          # #15551); 27.2 then keeps this check running (support-macos-27-3 D6).
+          if [ ! -d "/Applications/Xcode_$version.app" ]; then
+            echo "::warning::the hosted image has no Xcode $version; using 27.2"
+            version=27.2
+          fi
+          echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$version.app/Contents/Developer" >> "$GITHUB_ENV"
+          # Also switch the system default, so tools that ignore DEVELOPER_DIR (MLX runs g++ through xcrun) use the same Xcode.
+          sudo xcode-select -s "/Applications/Xcode_$version.app/Contents/Developer"
+      # Caches are saved only by pushes to develop and restored everywhere, so pull requests
+      # never evict each other from the repository's cache quota.
+      - name: Restore package cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      # The prepared MLX packages (build/.halo-mlx) and DerivedData from the latest develop build.
+      # prepare-mlx-build.py re-verifies the pinned, patched sources before every build, and
+      # Xcode rebuilds whatever the checkout changed, so a restored cache only skips unchanged work.
+      - name: Restore build cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-${{ github.sha }}
+          restore-keys: |
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-
+      - run: make bootstrap
+      - run: make snapshots ONLY=meeting-,dictations-,memory-
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots
+          path: |
+            build/snapshots
+            build/snapshots.log
+          retention-days: 3
