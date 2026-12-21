@@ -108,7 +108,9 @@ extension LocalStore {
     /// `commitNote`), written only while the note is still at `base`, its version and its title, byte for byte. A
     /// note that moved since (another save, a rename, a Halo write) throws `StoreError.conflict` with nothing
     /// written, so an editor never saves over text or a title it did not show. The title is kept. Returns the base
-    /// the next save is made against.
+    /// the next save is made against. The owner's `runs` are the editor's label for every character it shows: they are
+    /// stored as sent, raised on the lines the save left whole (`TaintRuns.editorStored`), so a save never fails for
+    /// a label. Nil, or another author, labels by the diff as `commitNote`.
     public func saveNote(
         id: String, base: NoteBase, body: String, runs: [TaintRun]?, author: ChangeAuthor = .owner, at time: Date
     ) async throws -> NoteBase {
@@ -127,7 +129,7 @@ extension LocalStore {
                 else { throw StoreError.conflict }
                 _ = try ChangeJournal.commit(
                     db, noteID: id, title: title, body: body, author: author, turnID: nil, runs: runs,
-                    createdAt: stamp, indexedAt: input == nil ? nil : stamp)
+                    createdAt: stamp, indexedAt: input == nil ? nil : stamp, editorLabels: true)
                 if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
                 let next = try String.fetchOne(
                     db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [id])

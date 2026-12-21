@@ -201,8 +201,8 @@ import Testing
     // MARK: What the stored labels do when the owner types over Halo's text in one save (B4)
 
     /// Halo's whole line typed over. Saved without runs, the character matcher carries Halo's labels onto the
-    /// letters the two lines share; saved by the editor, the line's first and last units keep them. Halo leaves the
-    /// line and keeps Undo, and the owner's words stay.
+    /// letters the two lines share, so Halo leaves the line and keeps Undo. The editor's save sends the typed
+    /// letters as the owner's, so Undo is done. The owner's words stay either way.
     @Test(arguments: [true, false])
     func aLineTypedOverHalosWholeLineIsLeftWithUndo(inTheEditor: Bool) async throws {
         try await withAskStore { store, _ in
@@ -216,7 +216,9 @@ import Testing
                     id: note, title: "Plan", body: "One\nTwo\nCall the mechanic", author: .owner, at: askEpoch + 60)
             }
             let outcome = try await undo(store, step, note)
-            #expect(outcome.states == [.available] && outcome.body == "One\nTwo\nCall the mechanic", "\(outcome)")
+            #expect(
+                outcome.states == [inTheEditor ? .undone : .available] && outcome.body == "One\nTwo\nCall the mechanic",
+                "\(outcome)")
         }
     }
 
@@ -383,12 +385,11 @@ import Testing
         }
     }
 
-    // MARK: Known limits (design D7)
+    // MARK: Editor saves keep the labels the editor sends
 
-    /// The owner types a list line under Halo's and later deletes Halo's: the deletion save's matcher pairs Halo's
-    /// "- B" with the owner's "- Bread", so Halo's label stays on the owner's letters and Undo stays open. Nothing is
-    /// taken out.
-    @Test func aSharedListMarkerOnAnOwnerLineKeepsTheUndoOpen() async throws {
+    /// The owner types a list line under Halo's and later deletes Halo's in the editor: the save keeps the labels
+    /// the editor sends, so Halo's "- B" does not move onto the owner's "- Bread", and Undo is done.
+    @Test func aListLineDeletedBesideAnOwnersListLineIsUndone() async throws {
         try await withAskStore { store, _ in
             let note = try await store.createNote(
                 title: "List", body: "Clip\n- Eggs", runs: [TaintRun(start: 0, end: 4, label: .thirdParty)],
@@ -399,9 +400,11 @@ import Testing
             body = try #require(try await store.noteBody(id: note))
             try await editorEdit(store, note, [(try range(body, "\n- Buy milk"), "")], at: askEpoch + 120)
             let outcome = try await undo(store, step, note)
-            #expect(outcome.states == [.available] && outcome.body == "Clip\n- Eggs\n- Bread", "\(outcome)")
+            #expect(outcome.states == [.undone] && outcome.body == "Clip\n- Eggs\n- Bread", "\(outcome)")
         }
     }
+
+    // MARK: Known limits (design D7)
 
     /// Two steps wrote the very same line and the owner deleted the older copy: the text cannot tell the copies
     /// apart, so the older card takes out the copy left and the newer card then has nothing to take out. Both say

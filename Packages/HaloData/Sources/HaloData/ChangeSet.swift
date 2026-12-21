@@ -127,11 +127,12 @@ enum ChangeJournal {
         turnID: String?,
         runs: [TaintRun]?,
         createdAt: String,
-        indexedAt: String? = nil
+        indexedAt: String? = nil,
+        editorLabels: Bool = false
     ) throws -> String {
         let fields = try applyEdit(
             db, noteID: noteID, title: title, body: body, author: author, runs: runs, createdAt: createdAt,
-            indexedAt: indexedAt)
+            indexedAt: indexedAt, editorLabels: editorLabels)
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         return try insertSet(
             db,
@@ -193,7 +194,7 @@ enum ChangeJournal {
     /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
     private static func applyEdit(
         _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
-        createdAt: String, indexedAt: String?, restoringVersionID: String? = nil
+        createdAt: String, indexedAt: String?, restoringVersionID: String? = nil, editorLabels: Bool = false
     ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
@@ -218,6 +219,12 @@ enum ChangeJournal {
             // A restored version's own stored runs (D14), checked against its text, not merged with the current ones.
             _ = try TaintRuns.labels(for: body, runs: runs ?? [])
             nextRuns = runs ?? []
+        } else if editorLabels, author == .owner, let runs {
+            // The owner's editor save keeps the labels the editor sends, raised on the lines it left whole. The
+            // character matcher would pair a deleted labelled line's first characters with a line the owner typed
+            // that starts the same way, and then refuse the save or put the label on the owner's words.
+            nextRuns = try TaintRuns.editorStored(
+                previousBody: currentBody, previousRuns: previousRuns, nextBody: body, sent: runs)
         } else {
             nextRuns = try TaintRuns.stored(
                 previousBody: currentBody,

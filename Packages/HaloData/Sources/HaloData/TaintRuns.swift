@@ -101,6 +101,56 @@ enum TaintRuns {
     }
 
     /// One label per UTF-16 unit. An empty run list is first-party for the whole body.
+    /// The labels of the owner's editor save (`LocalStore.saveNote`): the labels the editor sends, which follow each
+    /// character through typing, cut and paste, raised to the previous label on every unit of a line the save left
+    /// whole (a line diff, so a deleted line's first characters are never paired with a line that starts the same
+    /// way). The editor can label typed text as the owner's, but a save never lowers the label of a line it did not
+    /// change (Mark as My Writing does that), and it never fails for a label.
+    static func editorStored(
+        previousBody: String, previousRuns: [TaintRun], nextBody: String, sent: [TaintRun]
+    ) throws -> [TaintRun] {
+        let previousUnits = Array(previousBody.utf16)
+        let nextUnits = Array(nextBody.utf16)
+        try validate(sent, count: nextUnits.count, allowFirstParty: true)
+        var labels = Array(repeating: TaintLabel.firstParty, count: nextUnits.count)
+        for run in sent {
+            for index in run.start..<run.end { labels[index] = run.label }
+        }
+        let previousLabels = try labelValues(count: previousUnits.count, runs: previousRuns)
+        let oldLines = lineRanges(previousUnits)
+        let newLines = lineRanges(nextUnits)
+        let difference = newLines.map { nextUnits[$0] }.difference(from: oldLines.map { previousUnits[$0] })
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
+        let kept = zip(
+            oldLines.indices.filter { !removed.contains($0) }, newLines.indices.filter { !inserted.contains($0) })
+        for (old, new) in kept {
+            for offset in 0..<newLines[new].count {
+                let index = newLines[new].lowerBound + offset
+                labels[index] = maximum(labels[index], previousLabels[oldLines[old].lowerBound + offset])
+            }
+        }
+        return coalesce(labels)
+    }
+
+    /// Each line's units without its line break, so a last line that only gained one is the same line.
+    private static func lineRanges(_ units: [UInt16]) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        var start = 0
+        for (index, unit) in units.enumerated() where unit == 10 {
+            ranges.append(start..<index)
+            start = index + 1
+        }
+        ranges.append(start..<units.count)
+        return ranges
+    }
+
     static func labels(for body: String, runs: [TaintRun]) throws -> [TaintLabel] {
         try labelValues(count: body.utf16.count, runs: runs)
     }
