@@ -91,13 +91,24 @@ import Testing
     }
 
     @Test(arguments: [
-        "I can't help with that.", "<rewrite></rewrite>", "Half</rewr", "<rewrite>A</rewrite> and more",
-        "A</rewrite><rewrite>B</rewrite>",
+        "<rewrite></rewrite>", "Half</rewr", "<rewrite>A</rewrite> and more", "A</rewrite><rewrite>B</rewrite>",
     ]) func anUnusableReplyOffersNothing(reply: String) async {
         let runner = runner(Fake([Fake.reply(reply)]))
         runner.run(table)
         await runner.settle()
         #expect(runner.state == .failed(.unusable) && runner.acceptableText == nil)
+    }
+
+    /// A refusal never rejects: it is shown with its warning and the person decides (build note 52).
+    @Test func aReplyThatLooksDeclinedIsShownWithItsWarning() async {
+        let runner = runner(Fake([Fake.reply("I can't help with that.")]))
+        runner.run(table)
+        await runner.settle()
+        guard case .review(let result) = runner.state else {
+            Issue.record("\(runner.state)")
+            return
+        }
+        #expect(result.text == "I can't help with that." && result.warnings == [.declined, .unmarked])
     }
 
     /// The prompt starts the reply with the opening tag, so the model's words arrive inside the envelope and show as
