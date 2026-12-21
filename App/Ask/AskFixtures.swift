@@ -651,10 +651,19 @@
                 appearance: appearance, cards: AskCardActions(), toggleLookIn: { _ in nil }, perform: { _ in })
         }
 
-        private static func replyRow(_ reply: AskReplyInput, appearance: AskAppearance) -> some View {
-            AskReplyView(
-                reply: reply, appearance: appearance, recover: { _ in }, perform: { _ in }, selectVersion: { _ in },
-                citation: { _, _ in })
+        /// The reply, with its memory card under it inside the same row and gap, as `AskViewInputs` draws it.
+        private static func replyRow(_ reply: AskReplyInput, appearance: AskAppearance, memory: AskMemoryCard? = nil)
+            -> some View
+        {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                AskReplyView(
+                    reply: reply, appearance: appearance, recover: { _ in }, perform: { _ in }, selectVersion: { _ in },
+                    citation: { _, _ in })
+                if let memory {
+                    AskMemoryCardView(
+                        card: memory, appearance: appearance, choose: { _ in }, tick: { _ in }, perform: { _ in })
+                }
+            }
         }
 
         private static var alsoDeleted: AskMemory.AlsoDeleted {
@@ -700,7 +709,7 @@
                     isOn: isOn,
                     canOpen: true,
                     canEdit: true)
-            if inQuickAsk { return quickAsk(chat: true, placeholder: nil, reply: shown, memory: memory) }
+            if inQuickAsk { return quickAsk(chat: true, placeholder: nil, reply: shown, memory: memory, asked: text) }
             return thread(shown, asked: text, memory: memory)
         }
 
@@ -732,12 +741,7 @@
                         }
                         if let reply {
                             ownerRow(message(asked ?? question, cards: cards), editing: editing, appearance: appearance)
-                            replyRow(reply, appearance: appearance)
-                            if let memory {
-                                AskMemoryCardView(
-                                    card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
-                                    perform: { _ in })
-                            }
+                            replyRow(reply, appearance: appearance, memory: memory)
                             if let queued { ownerRow(queued, appearance: appearance) }
                         }
                     }
@@ -780,7 +784,7 @@
             chat: Bool, placeholder: String?, reply: AskReplyInput? = nil,
             sendSlot: AskComposerState.SendSlot = .send, cards: [AskCardInput] = [], height: CGFloat? = nil,
             width: CGFloat = HaloTokens.Layout.quickAskWidth, appearance: AskAppearance = .init(),
-            memory: AskMemoryCard? = nil, ownerCards: [AskCardInput] = []
+            memory: AskMemoryCard? = nil, asked: String? = nil, ownerCards: [AskCardInput] = []
         ) -> NSWindow {
             let composer = composerState(
                 host: .quickAsk, sendSlot: sendSlot, cards: cards, lookIn: nil, mic: .idle, micPopover: nil,
@@ -792,7 +796,7 @@
                         title: "Release planning", canNewChat: true, close: {}, openInHalo: {}, newChat: {})
                     ScrollView {
                         VStack(alignment: .leading, spacing: HaloTokens.Layout.sectionGap) {
-                            ownerRow(message(cards: ownerCards), appearance: appearance)
+                            ownerRow(message(asked ?? question, cards: ownerCards), appearance: appearance)
                             replyRow(
                                 reply
                                     ?? Self.reply(
@@ -801,12 +805,7 @@
                                                 .text("Here is what Halo found in your dictations "), .anchor(1),
                                                 .text("."),
                                             ])
-                                        ], result: .searchOnly), appearance: appearance)
-                            if let memory {
-                                AskMemoryCardView(
-                                    card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
-                                    perform: { _ in })
-                            }
+                                        ], result: .searchOnly), appearance: appearance, memory: memory)
                         }
                         .padding(HaloTokens.Spacing.lg)
                     }
