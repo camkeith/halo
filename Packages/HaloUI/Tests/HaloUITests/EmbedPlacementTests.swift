@@ -336,6 +336,32 @@ import Testing
         #expect(view.string == "Plans\n\n/image")
     }
 
+    /// The embed is its own Undo even when it lands in the run loop pass of the typing before it, as a loaded Mac
+    /// can resume the store's answer: Undo restores the typed `/image`, a second Undo the note before it, and Redo
+    /// puts both back.
+    @Test func slashImageInTheTypingsPass() throws {
+        let (harness, _) = editor("Plans\n\n")
+        defer { harness.window.close() }
+        let view = harness.textView
+        let undo = try #require(view.undoManager)
+        harness.endEvent()
+        view.setSelectedRange(NSRange(location: 7, length: 0))
+        type("/image", into: view)
+        try #require(undo.groupingLevel == 1)
+        let placement = view.embedPlacement(for: .replacing(query: NSRange(location: 7, length: 6)))
+        #expect(view.writeEmbed(name: "chart.png", isPDF: false, at: placement))
+        let written = view.string
+        harness.endEvent()
+        #expect(undo.undoActionName == "Insert Image or PDF")
+        undo.undo()
+        #expect(view.string == "Plans\n\n/image")
+        undo.undo()
+        #expect(view.string == "Plans\n\n")
+        undo.redo()
+        undo.redo()
+        #expect(view.string == written)
+    }
+
     /// The spec's "Image from a slash command inside a line".
     @Test func slashImageInsideALine() {
         let text = "Plans /image for Q3\nCall Jon"

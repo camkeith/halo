@@ -168,6 +168,13 @@ extension HaloTextView {
         let current = selectedRange()
         let moves = current == placement.choiceSelection
         let selection = moves ? edit.selection : Self.mapped(current, through: edit.replacements)
+        // The write lands in whatever run loop pass the store's answer resumes in, and the event group of that pass
+        // may still hold the typing before it; a new group keeps the write its own Undo. Level 1 is only the event
+        // group: an explicit group under it is level 2.
+        if let undo = undoManager, undo.groupsByEvent, undo.groupingLevel == 1 {
+            undo.endUndoGrouping()
+            undo.beginUndoGrouping()
+        }
         guard replace(edits, selecting: selection, actionName: actionName) else { return false }
         if moves { scrollRangeToVisible(edit.selection) }
         announce(announcement)
