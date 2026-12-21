@@ -180,8 +180,11 @@ import Testing
         let returned = done.load(ordering: .sequentiallyConsistent)
         print("AUDIT r5 A4 stopReturnedWithin1s=\(returned)")
         await sink.release()
-        await stopping.value
+        // Bounded, so a deadlock in `stop` fails the test instead of holding the suite.
+        let finished = await R.eventually { done.load(ordering: .sequentiallyConsistent) }
         #expect(!returned, "stop returned before the store answered")
+        #expect(finished, "stop did not return after the store answered")
+        if finished { await stopping.value }
     }
 
     /// An own sound that starts while `stop` waits for the input: the flushed seconds are zeroed.
