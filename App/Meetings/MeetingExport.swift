@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import Foundation
+import HaloCore
 import HaloUI
 import UniformTypeIdentifiers
 
@@ -74,7 +75,9 @@ enum MeetingExport {
                 let mark = done.map { $0 ? "- [x] " : "- [ ] " } ?? (bullet ? "- " : "")
                 output += "\(isList && listing ? "" : "\n")\(mark)\(([escaped(text)] + links).joined(separator: " "))\n"
             case .turn(let id, let time, let speaker, let text):
-                let name = speaker.map { "**\(escaped($0))** " } ?? ""
+                // Isolated, so a right-to-left name does not set the direction of the line in a viewer that reads it
+                // from the first strong letter.
+                let name = speaker.map { "**\(MeetingSpeakerNames.isolated(escaped($0)))** " } ?? ""
                 output += "\n\(name)\(time) \(escaped(text)) ^\(blockID(id))\n"
             case .gap(let time, let text): output += "\n\(time) *\(escaped(text))*\n"
             }
@@ -115,9 +118,7 @@ enum MeetingExport {
         guard let consumer = CGDataConsumer(data: data),
             let context = CGContext(consumer: consumer, mediaBox: &page, info)
         else { return nil }
-        var text = NSAttributedString()
-        // Paper is light whatever the Mac's appearance is.
-        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance { text = attributed(blocks(meeting, summary)) }
+        let text = pdfText(meeting, summary: summary)
         let frames = CTFramesetterCreateWithAttributedString(text)
         let body = page.insetBy(dx: 64, dy: 64)
         var start = 0
@@ -133,6 +134,13 @@ enum MeetingExport {
         }
         context.closePDF()
         return data as Data
+    }
+
+    /// The PDF's text. Paper is light whatever the Mac's appearance is.
+    static func pdfText(_ meeting: MeetingViewState, summary: MeetingSummaryViewState.Content?) -> NSAttributedString {
+        var text = NSAttributedString()
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance { text = attributed(blocks(meeting, summary)) }
+        return text
     }
 
     private static func attributed(_ blocks: [Block]) -> NSAttributedString {
@@ -174,9 +182,11 @@ enum MeetingExport {
             case .turn(_, let time, let speaker, let text):
                 append(time + "\t", mono, HaloTokens.Color.ink2, before: speaker == nil ? 4 : 10, indent: 56)
                 if let speaker {
+                    // Isolated: the paragraph takes its direction from its first strong letter, which would otherwise
+                    // be a Hebrew or Arabic name's, drawing an English line right to left.
                     append(
-                        speaker + "  ", .systemFont(ofSize: 11, weight: .semibold), HaloTokens.Color.ink, before: 10,
-                        indent: 56)
+                        MeetingSpeakerNames.isolated(speaker) + "  ", .systemFont(ofSize: 11, weight: .semibold),
+                        HaloTokens.Color.ink, before: 10, indent: 56)
                 }
                 append(text + "\n", body, HaloTokens.Color.ink, before: speaker == nil ? 4 : 10, indent: 56)
             case .gap(let time, let text):

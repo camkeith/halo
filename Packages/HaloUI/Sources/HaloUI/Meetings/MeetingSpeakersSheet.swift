@@ -138,7 +138,8 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         case .none, .name: nil
         case .invisible: invisibleProblem
         case .label(let label):
-            "\u{201C}\(label)\u{201D} is one of the transcript\u{2019}s own labels. Type another name."
+            // Isolated, so a kept direction mark in the typed text cannot turn the sentence around.
+            "\u{201C}\(MeetingSpeakerNames.isolated(label))\u{201D} is one of the transcript\u{2019}s own labels. Type another name."
         }
     }
 

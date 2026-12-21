@@ -138,7 +138,8 @@ import Testing
         #expect(
             state.problems(["a": " me ", "b": "\u{200D}", "c": "Others"])
                 == [
-                    "a": "\u{201C}me\u{201D} is one of the transcript\u{2019}s own labels. Type another name.",
+                    "a":
+                        "\u{201C}\u{2068}me\u{2069}\u{201D} is one of the transcript\u{2019}s own labels. Type another name.",
                     "b": Sheet.invisibleProblem,
                 ])
         #expect(state.problems(["a": "Speaker 4", "b": ""]).keys.sorted() == ["a"])
