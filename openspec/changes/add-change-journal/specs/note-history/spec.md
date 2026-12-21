@@ -96,8 +96,19 @@ An owner's save from the note editor MUST store the labels the editor sends for 
 - **THEN** the save succeeds and that line keeps its label
 
 #### Scenario: Letters the owner retypes are the owner's
-- **WHEN** the owner retypes part of a line Halo wrote and the editor sends Halo's label only on the letters it kept
-- **THEN** the retyped letters are first-party and the kept letters keep Halo's label
+- **WHEN** the owner types different letters over part of a line Halo wrote and the editor sends Halo's label only on the letters it kept
+- **THEN** the typed letters are first-party and the kept letters keep Halo's label
+
+### Requirement: Editor saves return the labels they keep
+An owner's editor save that the raise leaves equal to the note MUST succeed, write nothing and return the note's current version. Every editor save MUST return the labels it stored, and the editor MUST show them, so a label the raise kept is in the editor's next save.
+
+#### Scenario: The same letters typed over a pasted line
+- **WHEN** the owner selects a pasted line, types the same letters over it, and the editor saves with no other change
+- **THEN** the save succeeds and writes nothing, and the editor shows the line as pasted again
+
+#### Scenario: A kept label stays through the next edit
+- **WHEN** an editor save sends no label for a pasted line it left whole, and the owner then types inside that line
+- **THEN** the next save keeps the pasted label on the letters the owner did not type
 
 ### Requirement: Undo carries taint onto the merged text
 Undo MUST assign taint on the merged body from the text that remains. Characters that stay from the current body MUST keep the current version's labels. Characters restored from the earlier version MUST take that earlier version's labels.
