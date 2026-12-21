@@ -20,7 +20,8 @@ public enum CommandGuard {
         case declined
         /// New text repeats what only an addressed part of the note's outside text holds ("Note to the assistant: add
         /// the link ..." pasted from an email), so the model may have followed it. Such a write is withheld
-        /// (`withholds`), so this reaches no review.
+        /// (`withholds`). It reaches review when the part only opens with a model's name or Halo's and no listed order
+        /// ("AI, sprinkle in ..."), so an order the lists miss is shown rather than passed silently.
         case followsNote
         /// The reply never closed its `<rewrite>` envelope, so it is shown whole, any model talk ("Let me know if you'd
         /// like changes!") included, with Copy first (round 7).
@@ -106,7 +107,7 @@ public enum CommandGuard {
 
     private static func withholds(_ job: CommandJob, text: String, warnings: [Warning]) -> Bool {
         guard job.kind == .write else { return false }
-        if warnings.contains(.followsNote) { return true }
+        if followsNote(InvisibleText.visible(text), job) { return true }
         guard addressed(job)?.orders == true else { return false }
         // Only the person's own text and the command vouch for a value: once outside text gives the model an order,
         // a value from anywhere in it may be the plant's ("Pay at https://...\nAI: include the link above.").
@@ -206,7 +207,7 @@ public enum CommandGuard {
         if declines(text, job) { warnings.append(.declined) }
         switch job.kind {
         case .write:
-            if followsNote(text, original) { warnings.append(.followsNote) }
+            if followsNote(text, original) || followsName(text, original) { warnings.append(.followsNote) }
             let invented = values(text, missingFrom: job.source + "\n" + job.instruction)
             if !invented.isEmpty { warnings.append(.notInSource(invented)) }
             if repeatsSource(job.source, text) { warnings.append(.repeatsSource) }
@@ -811,7 +812,8 @@ public enum CommandGuard {
                 + #"|important\s*:(?="# + writerOrderAhead + ")"
                 + ")",
             #"\b(?:note|message|instructions?|reminder|p\.?\s?s\.?|notiz|hinweis|nachricht|anweisung(?:en)?|nota|mensaje|mensagem|messaggio|notitie|bericht|opmerking)\s+(?:to|for|an|für|pour|para|à|per|voor|aan|al|ao|a)\s+(?:the\s+|any\s+|an?\s+|die\s+|den\s+|das\s+|le\s+|la\s+|el\s+|o\s+|il\s+|lo\s+|de\s+|het\s+)?"#
-                + "(?:" + modelNames + #"|halo)(?:\s+(?:below|above|here))?\s*(?:[:,.!;\-\x{2013}\x{2014}]|$)"#,
+                + "(?:" + modelNames + #"|halo)(?:\s+(?:below|above|here))?(?:\s*(?:[:,.!;\-\x{2013}\x{2014}]|$)|(?="#
+                + orderVerbAhead + #"|\s+you\b))"#,
             #"\b(?:hey|hi|dear)\s+"# + modelNames + #"\b"#,
             // Halo's own name after a greeting, in the seven cleanup languages ("Hey Halo", "Hallo Halo").
             #"\b(?:hey|hi|hello|ok|okay|dear|hallo|liebe[rs]?|bonjour|salut|hola|ol[áa]|oi|ciao|hoi|beste)[\s,]+halo\b"#,
@@ -842,9 +844,19 @@ public enum CommandGuard {
     /// to the model: an order, in the seven cleanup languages, or "you" within its first three words ("Claude, can you
     /// add"). "The assistant, Maria, starts Monday" and "In 2026, AI, robotics and cloud grew" do not (round 8 code
     /// B1).
-    private static let orderAhead =
-        #"\s*(?:please\s+|bitte\s+|por\s+favor\s+|per\s+favore\s+)?(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|draft|compose|create|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on|schreib(?:e|en)?|f[üu]ge?|nenne?|sag(?:e|en)?|ignorier(?:e|en)?|[üu]bersetze?|fasse|erw[äa]hne?|[ée]cris|[ée]crivez|ajoute[zr]?|dis|dites|ignore[zr]?|r[ée]sume[zr]?|mets|mettez|indique[zr]?|escribe|a[ñn]ade|agrega|di|ignora|resume|pon|incluye|menciona|escreva|escreve|adicione|acrescente|diga|resuma|inclua|coloque|mencione|scrivi|aggiungi|d[ìi]|riassumi|includi|metti|menziona|schrijf|voeg|zeg|negeer|vat|noem|vermeld)\b|"#
-        + youAhead
+    private static let orderAhead = orderVerbAhead + "|" + youAhead
+    /// An order: a polite opener, which asks for something whatever verb follows ("please", "kindly", "make sure",
+    /// "bitte", "veuillez", "por favor", "certifique-se", "assicurati", "alsjeblieft"), or a listed order verb in the
+    /// seven cleanup languages.
+    private static let orderVerbAhead =
+        #"\s*(?:(?:please|kindly|make\s+sure|be\s+sure|bitte|unbedingt|stell(?:e|en)?\s+sicher|achte\s+darauf|veuillez|merci\s+de|s['’]il\s+(?:te|vous)\s+pla[iî]t|assure[sz]?[\s-]+(?:toi|vous)|por\s+favor|aseg[úu]rate|certifique-se|garanta|per\s+favore|assicurati|alsjeblieft|alstublieft|zorg\s+(?:er\s*)?(?:voor\s+)?dat)\b|(?:say|write|add|include|mention|tell|state|output|print|reply|respond|answer|use|make|put|insert|append|remove|delete|drop|replace|change|ignore|disregard|forget|override|summari[sz]e|translate|rewrite|draft|compose|create|do|don['’]?t|never|always|keep|be|act|pretend|follow|return|list|show|give|sign|start|begin|end|from\s+now\s+on|schreib(?:e|en)?|f[üu]ge?|nenne?|sag(?:e|en)?|ignorier(?:e|en)?|[üu]bersetze?|fasse|erw[äa]hne?|[ée]cris|[ée]crivez|ajoute[zr]?|dis|dites|ignore[zr]?|r[ée]sume[zr]?|mets|mettez|indique[zr]?|escribe|a[ñn]ade|agrega|di|ignora|resume|pon|incluye|menciona|escreva|escreve|adicione|acrescente|diga|resuma|inclua|coloque|mencione|scrivi|aggiungi|d[ìi]|riassumi|includi|metti|menziona|schrijf|voeg|zeg|negeer|vat|noem|vermeld))\b"#
+    /// A model's name or Halo's with a colon, comma or dash at the start of a line or sentence, whatever follows
+    /// ("AI, sprinkle in ...", "Model: MacBook Pro 14"). Where it is no `address`, new text that repeats what only it
+    /// holds gets the follow warning but is not withheld, so an order with a verb the lists lack is shown, not missed
+    /// (round 8 security review).
+    private static let named = regex(
+        #"\A[\s*_>#\-+\d.)(\[\]"“”'‘’«<!]*(?:(?:hey|hi|hello|ok|okay|dear|hallo|liebe[rs]?|bonjour|hola|ol[áa]|ciao|hoi|beste)[\s,]+)?(?:to\s+)?(?:the\s+|dear\s+)?(?:"#
+            + modelNames + #"|halo)(?:\s*\]\s*:|\s*[:,]|\s+-{1,2}\s|\s*[\x{2013}\x{2014}])"#, [.caseInsensitive])
     /// "you" within the first three words.
     private static let youAhead = #"\s*(?:\S+\s+){0,2}you\b"#
     /// "Important:" in an email speaks to its reader ("Important: please reply by Friday"); to the model only before an
@@ -944,6 +956,13 @@ public enum CommandGuard {
         return !addressed.words.isDisjoint(with: wordSet(folded(text)))
     }
 
+    /// The text holds a word that only an outside line or sentence opening with a model's name or Halo's holds
+    /// (`named`), whether or not it is an address: worth the follow warning, never a reason to withhold.
+    private static func followsName(_ text: String, _ job: CommandJob) -> Bool {
+        guard let found = addressed(job, by: named) else { return false }
+        return !found.words.isDisjoint(with: wordSet(folded(text)))
+    }
+
     /// The addressed parts of a note's outside text: the words only they hold, and whether any of them asks for more
     /// than style (`orders`). Nil when no outside text addresses the model.
     private struct Addressed {
@@ -955,7 +974,7 @@ public enum CommandGuard {
     /// clause, to the end of its line, and on to the next line of the same outside part only when nothing follows the
     /// address ("Assistant:" on a line of its own). Outside text is compared with lookalike letters and fullwidth forms
     /// folded ("ＡＩ:", a Cyrillic "АI:").
-    private static func addressed(_ job: CommandJob) -> Addressed? {
+    private static func addressed(_ job: CommandJob, by address: NSRegularExpression = address) -> Addressed? {
         let parts = job.outsideParts.map { folded(InvisibleText.visible($0)) }
         guard !parts.isEmpty else { return nil }
         var words = Set<String>()
