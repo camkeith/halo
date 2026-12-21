@@ -101,6 +101,10 @@ import Testing
         defer { rig.window.close() }
         var said: [String] = []
         rig.model.announce = { said.append($0) }
+        // The Notes segment, so the catalog's Blocks rows, listed first in All, are not among them.
+        let model = rig.model
+        model.filter = .notes
+        try await waitUntil { model.rows.map(\.itemID) == ["recent", "older"] }
         await rig.press(.down)
         await rig.press(.up)
         // At the end of the list the row is said again.
