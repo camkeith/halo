@@ -300,6 +300,39 @@ import Testing
         }
     }
 
+    /// Notes chore audit 2: saving a stored name again keeps it as it is, empty isolates and spaces beside them
+    /// included ("⁦Others⁨⁩⁩ \u{F850}" kept its space outside the isolates).
+    @Test func aSecondSaveKeepsTheName() {
+        let alphabet: [Unicode.Scalar] = [
+            "a", "M", "e", "2", " ", "\t", "\u{00A0}", "\u{3000}", "\u{05D3}", "\u{0662}", "\u{07C2}", "\u{200E}",
+            "\u{200F}", "\u{061C}", "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200D}", "\u{FE0F}",
+            "\u{F850}", "\u{F8FF}", "\u{0E00}", "\u{FFFC}", "\u{1680}", "\u{200B}", "\u{1F3F4}", "\u{E0067}",
+            "\u{E007F}",
+        ]
+        var seed: UInt64 = 0x5EED
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        let fixed = [
+            "\u{2066}Others\u{2068}\u{2069}\u{2069}\t\u{F850}\u{05D3}\u{05D5}\u{05D3}",
+            "\u{05D3}\u{05D5}\u{05D3}\u{2066}\u{2067}\u{00A0}\u{2069}\u{05D3}\u{05D5}\u{05D3}2\u{2069}",
+        ]
+        let random = (0..<20_000).map { _ in
+            String(String.UnicodeScalarView((0..<(1 + next(10))).map { _ in alphabet[next(alphabet.count)] }))
+        }
+        var unstable: [[UInt32]] = []
+        for text in fixed + random {
+            guard let once = MeetingSpeakerNames.storedName(text) else { continue }
+            if scalars(MeetingSpeakerNames.storedName(once)) != scalars(once) { unstable.append(scalars(text) ?? []) }
+        }
+        #expect(unstable.isEmpty, "\(unstable.count) change on a second save, first \(unstable.prefix(3))")
+        // The first save keeps the space outside the isolates it sits beside.
+        #expect(
+            scalars(MeetingSpeakerNames.storedName(fixed[0]))
+                == scalars("\u{2066}Others\u{2068}\u{2069}\u{2069} \u{F850}\u{05D3}\u{05D5}\u{05D3}"))
+    }
+
     /// Notes chore audit 1 (B1): a private-use or unassigned character, the object replacement character or the null
     /// notehead can draw nothing inside a name, so the label check reads the name without them ("Me\u{F850}" draws
     /// "Me"); a name of only such characters, or with other letters, stays as typed.
@@ -308,6 +341,9 @@ import Testing
             "Speaker\u{F850}2", "Speaker \u{F870}2", "Speaker 2\u{FB0F}", "Speaker\u{FFFC}2", "Me\u{F850}",
             "Me\u{0E00}",
             "Others\u{0E00}", "Others\u{181A}", "In the\u{A48D} room", "\u{1D159}Me", "Me\u{F8FF}",
+            // Audit 2: a space left beside a dropped character is no part of the label.
+            "Me \u{F850}", "Others\u{3000}\u{F850}", "Speaker 2 \u{FB0F}", "\u{F850} Me", "Speaker \u{F850} 2",
+            "Me\t\u{F850}", "Me\u{00A0}\u{FB0F}", "In the room \u{FFFC}",
         ] {
             guard case .label = MeetingSpeakerNames.typedName(text) else {
                 Issue.record("not a label: \(text.unicodeScalars.map(\.value))")

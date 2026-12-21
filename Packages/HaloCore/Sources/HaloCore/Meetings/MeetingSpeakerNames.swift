@@ -88,8 +88,8 @@ public enum MeetingSpeakerNames {
     /// - each run of spaces, tabs, line breaks and blanks (braille, Hangul and Khitan fillers) becomes one space: the
     ///   first space separator typed in it, so a typed U+3000 or no-break space stays, or U+0020 for a run with none;
     ///   a kept direction mark or isolate does not split a run, a run at the very start or end goes, inside an isolate
-    ///   too, and a run's space beside an isolate's edge sits outside it (before its initiator, after its PDI). The
-    ///   Ogham space mark draws a stroke at the baseline, so it stays as a character of the name.
+    ///   too, and a run's space beside an isolate's edge sits outside it (before its initiator, after its PDI, never
+    ///   across an empty isolate). The Ogham space mark draws a stroke at the baseline, so it stays as a character of the name.
     /// Private-use and unassigned characters stay, but only the Apple logo (U+F8FF) counts as drawing on its own, since
     /// some draw nothing. Text of only White_Space is no name; text with no character sure to draw is refused. The name is a label when, without the direction
     /// marks, isolates, joiners, selectors and tags, and without the private-use and unassigned characters, the object
@@ -166,7 +166,10 @@ public enum MeetingSpeakerNames {
             String.UnicodeScalarView(
                 words.filter { !isModifier($0.value) && !isTag($0.value) && !mayDrawNothing($0) }
                     .map { isSpace($0) ? " " : $0 }))
+        // The characters dropped above can leave a space at an end or two in a row ("Me \u{F850}" reads "me "), so
+        // the spaces are collapsed and trimmed again.
         let folded = plain.precomposedStringWithCompatibilityMapping.folding(options: .caseInsensitive, locale: nil)
+            .split(separator: " ").joined(separator: " ")
         if isLabel(folded) { return .label(name) }
         // A strong right-to-left number draws on the far side of the word ("߂ Speaker" draws "Speaker ߂"), so with one
         // the word "speaker" and numbers alone is the label wherever the numbers sit. Every number in the blocks counts,
@@ -277,6 +280,9 @@ public enum MeetingSpeakerNames {
 
     private static func isIsolate(_ value: UInt32) -> Bool { (0x2066...0x2069).contains(value) }
 
+    /// An isolate initiator: LRI, RLI or FSI.
+    private static func isOpening(_ value: UInt32) -> Bool { (0x2066...0x2068).contains(value) }
+
     /// `scalars` with each run of gaps as one space: the first space separator typed in the run (U+3000, a no-break
     /// space), or U+0020 for a run of tabs, line breaks and blanks. A direction mark or isolate does not split a run,
     /// a run at the very start or end goes, inside an isolate too, and a run's space beside an isolate's edge moves
@@ -311,18 +317,20 @@ public enum MeetingSpeakerNames {
         while index < result.count {
             defer { index += 1 }
             guard isGap(result[index]) else { continue }
-            // Past the marks and PDIs after it, to after the last PDI; else before the first initiator before it.
+            // Past the marks and PDIs after it, to after the last PDI; else before the initiators before it. Each scan
+            // stops at an isolate's other edge, so a space never crosses an empty isolate into the next one and a
+            // second save keeps it where it is.
             var after = index + 1
             var lastClose: Int?
-            while after < result.count, isDirection(result[after].value) {
+            while after < result.count, isDirection(result[after].value), !isOpening(result[after].value) {
                 if result[after].value == 0x2069 { lastClose = after }
                 after += 1
             }
             var before = index
             var firstOpen: Int?
-            while before > 0, isDirection(result[before - 1].value) {
+            while before > 0, isDirection(result[before - 1].value), result[before - 1].value != 0x2069 {
                 before -= 1
-                if (0x2066...0x2068).contains(result[before].value) { firstOpen = before }
+                if isOpening(result[before].value) { firstOpen = before }
             }
             if let lastClose {
                 result.insert(result.remove(at: index), at: lastClose)
