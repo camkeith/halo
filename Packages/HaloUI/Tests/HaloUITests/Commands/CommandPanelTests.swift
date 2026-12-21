@@ -37,7 +37,7 @@ import Testing
         #expect(withheld.isPrimary(.copy) && withheld.help(.copy) == "Copy (Return)")
         #expect(state(.withheld(text), kind: .change).buttons == [.copy, .retry, .discard])
         #expect(withheld.announcement(after: nil) == CommandPanelState.withheldText)
-        #expect(CommandPanelState.withheldText.contains("instruction written in your note"))
+        #expect(CommandPanelState.withheldText.contains("instruction in text you pasted"))
         #expect(state(.message(.tooMuchText)).buttons == [.discard])
         #expect(state(.message(.noModel)).buttons == [.openSettings, .discard])
         #expect(state(.message(.writeNeedsLargerModel)).buttons == [.openSettings, .discard])
@@ -112,10 +112,10 @@ import Testing
         #expect(led.help(.copy) == "Copy (Return)" && led.help(.accept) == "Insert")
         #expect(
             CommandPanelState.lines(led.warnings)
-                == ["This may follow an instruction written in your note. Check it before you insert."])
+                == ["This may follow an instruction in text you pasted. Check it before you insert."])
         #expect(
             led.announcement(after: nil)
-                == "Command result ready. This may follow an instruction written in your note. Check it before you insert."
+                == "Command result ready. This may follow an instruction in text you pasted. Check it before you insert."
         )
     }
 

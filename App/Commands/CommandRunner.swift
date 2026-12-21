@@ -38,7 +38,7 @@ import Observation
         /// Waiting or writing. `blocks` is what can be shown of the reply so far.
         case running(ModelRequest.Phase, blocks: [CommandBlocks.Block])
         case review(Result)
-        /// The result followed an instruction written in the note: it can be copied, never inserted.
+        /// The result followed an instruction in text pasted into the note: it can be copied, never inserted.
         case withheld(Result)
         case unchanged
         /// The person pressed Stop. Nil when nothing was written yet.

@@ -31,14 +31,14 @@ public struct CommandPanelState: Equatable {
         case result(Body)
         /// Stopped by the person; nil when nothing was written yet.
         case stopped(Body?)
-        /// Not used, because it followed an instruction written in the note; it can be copied, never inserted.
+        /// Not used, because it followed an instruction in text pasted into the note; it can be copied, never inserted.
         case withheld(Body)
         case message(Message)
     }
 
     /// Why a withheld result is shown but not used.
     public static let withheldText =
-        "Halo didn't use this: it follows an instruction written in your note. Copy it if you want it, or try again."
+        "Halo didn't use this: it follows an instruction in text you pasted. Copy it if you want it, or try again."
 
     public enum Message: Equatable, Sendable {
         case unchanged, unusable, modelStopped
@@ -231,7 +231,7 @@ public struct CommandPanelState: Equatable {
         case .declined:
             "This looks like the model declined. Check it before you \(kind == .change ? "replace" : "insert")."
         case .followsNote:
-            "This may follow an instruction written in your note. "
+            "This may follow an instruction in text you pasted. "
                 + "Check it before you \(kind == .change ? "replace" : "insert")."
         case .unmarked:
             "The model did not mark its text. Check where it starts and ends before you "
