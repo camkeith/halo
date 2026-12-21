@@ -265,8 +265,10 @@ public actor AlwaysOnRecorder {
     private var dictationKey: UUID?
     /// Settles that came before their key-down (D6.10), newest last.
     private var earlySettles: [(id: UUID, at: UInt64)] = []
-    /// An own sound's padded stop that came before its start (D6.10).
-    private var earlyOwnSoundStop: UInt64?
+    /// An own sound's stop that came before its start: its instant and its padded end (D6.10).
+    private var earlyOwnSoundStop: (instant: UInt64, end: UInt64)?
+    /// The latest own-sound start given, so a stop from before it, on a stale path, is dropped (D6.10).
+    private var latestOwnSoundStart: UInt64?
 
     public init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -418,21 +420,25 @@ public actor AlwaysOnRecorder {
         if playing {
             let early = earlyOwnSoundStop
             earlyOwnSoundStop = nil
+            latestOwnSoundStart = max(latestOwnSoundStart ?? hostTime, hostTime)
             guard !mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) else { return true }
-            if let early, early > hostTime {
-                mutes.append(Mute(kind: .ownSound, start: hostTime, end: early))
-                zeroLate(from: hostTime, to: early, kind: .ownSound, key: nil)
+            // Only a stop at or after this start is this sound's; one from before it ended an earlier sound.
+            if let early, early.instant >= hostTime {
+                mutes.append(Mute(kind: .ownSound, start: hostTime, end: early.end))
+                zeroLate(from: hostTime, to: early.end, kind: .ownSound, key: nil)
                 return true
             }
             mutes.append(Mute(kind: .ownSound, start: hostTime))
             zeroLate(from: hostTime, to: nil, kind: .ownSound, key: nil)
         } else {
+            // A stop from before the latest start came on a stale path after it, so it ends nothing (D6.10).
+            if let latestOwnSoundStart, hostTime < latestOwnSoundStart { return true }
             let padding = max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
             let end = hostTime &+ clock.ticks(seconds: padding)
             if mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) {
                 close(.ownSound, at: end)
             } else {
-                earlyOwnSoundStop = end
+                earlyOwnSoundStop = (hostTime, end)
             }
         }
         return true
