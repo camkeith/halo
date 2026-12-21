@@ -68,11 +68,15 @@ Always-on SHALL store sound only around detected speech, from 2 seconds before i
 - **THEN** the conversations together hold every second
 
 ### Requirement: Dictation comes first
-Always-on SHALL NOT delay a dictation, and SHALL NOT keep what the owner dictates. A key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, for signals up to 5 minutes late.
+Always-on SHALL NOT delay a dictation. It SHALL NOT keep what the owner dictates when the key-down's signal reaches it at most 5 minutes late: a key-down whose signal reaches Always-on after part of the dictation was written SHALL zero that part in the store, whether Always-on still records, stopped, or records again with a new recorder. A signal later than that SHALL be logged with codes only (`beyond=1`), and the policy text SHALL NOT promise more than this (task 5.13).
 
 #### Scenario: Dictating
 - **WHEN** the owner dictates while Always-on records
 - **THEN** the words are in Dictations and that time is silent in the conversation
+
+#### Scenario: Signal on a stale path while Always-on records again
+- **WHEN** a dictation's signals reach the recorder that Pause stopped, while the recorder made at Resume runs
+- **THEN** the running recorder zeroes the dictation too, and none of it stays in either recorder's conversations
 
 #### Scenario: Late key-down signal
 - **WHEN** the key-down's signal reaches Always-on 3 seconds after the key went down, after some of the dictation was written
