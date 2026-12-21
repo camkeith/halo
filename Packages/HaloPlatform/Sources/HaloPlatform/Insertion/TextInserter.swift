@@ -246,7 +246,8 @@ public final class TextInserter {
                 inputMode: inputMode())
         // Halo is quitting (round 4): an insertion that has not begun writes nothing, so no new restore is left for
         // the exit. A focused text view of Halo's own takes the words in process above; every other route is refused
-        // here, `.ownWindow` included, though it never touches the clipboard either.
+        // here, `.ownWindow` included, though it never leaves a restore pending (its copy-instead fallback keeps the
+        // words on the clipboard).
         if queue.refusesInsertions {
             snapshot?.cancel()
             return InsertionResult(route: route, appClass: target.appClass, outcome: .cancelled)

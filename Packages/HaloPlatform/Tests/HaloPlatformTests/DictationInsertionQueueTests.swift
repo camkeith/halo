@@ -56,22 +56,44 @@ struct DictationInsertionQueueTests {
         #expect(await eventually { !queue.isBusy })
     }
 
-    /// Halo's quit waits for the queue: the dictation whose turn comes then is refused before it reads its target
-    /// again or is cleaned again, and writes nothing (round 5).
-    @Test func aDictationRefusedDuringAQuitReadsNothingAgain() async {
+    /// Halo's quit waits for the queue: the push-to-talk dictation whose turn comes then is refused. It reads its
+    /// target again (the password rule below) but is not cleaned again for the app now in front, and writes nothing
+    /// (rounds 5 and 6).
+    @Test func aDictationRefusedDuringAQuitIsNotCleanedAgain() async {
+        rig.speech.setDefaultText("um hello there")
         controller.startListening()
         holdTheQueue()
         await dictate()
         #expect(await eventually { queue.queued == 1 })
-        let reads = rig.ax.targetReads
+        let calls = rig.cleanup.calls
+        rig.frontmost = DictationRig.mail
+        rig.ax.setFocus(focus(.native, token: 8, window: 200), pid: DictationRig.mail.pid)
         queue.refusesInsertions = true
         queue.leave()
         #expect(await eventually { !queue.isBusy })
         queue.refusesInsertions = false
         for _ in 0..<50 { await Task.yield() }
-        #expect(rig.ax.targetReads == reads, "read the target again while refused")
+        #expect(rig.cleanup.calls == calls, "cleaned again while refused")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
+    }
+
+    /// The same refusal keeps the password rule: a field that turned secure during the wait refuses the words, so
+    /// history and Paste Last never get them (round 6, blocker).
+    @Test func aDictationRefusedDuringAQuitStillRefusesAPasswordField() async {
+        controller.startListening()
+        holdTheQueue()
+        await dictate()
+        #expect(await eventually { queue.queued == 1 })
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        queue.refusesInsertions = true
+        queue.leave()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: "Notes")) })
+        queue.refusesInsertions = false
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(controller.lastTranscript == nil)
     }
 
     /// The queue goes straight to the dictation that waited: nothing can take it between the command letting go and

@@ -617,7 +617,12 @@ import SwiftUI
                     MainActor.assumeIsolated {
                         guard let self, let window = self.target?.note?.window, closed == ObjectIdentifier(window)
                         else { return }
-                        self.drop()
+                        // Only this note's panel goes: an app's Undo toast and a Replace still being written are not
+                        // a drop (round 6).
+                        self.spoken = nil
+                        self.heardID = nil
+                        self.reading?.cancel()
+                        self.close()
                     }
                 }
             ))

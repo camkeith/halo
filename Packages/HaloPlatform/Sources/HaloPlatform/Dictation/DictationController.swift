@@ -1397,14 +1397,17 @@ public struct InputEnvironment: Sendable, Equatable {
                             await waitForTurn()
                         }
                     }
-                    // Refused during Halo's quit (the insert below ends `.cancelled`): no second read or cleanup (round 5).
-                    let reread = (asked || waited) && !inserter.queue.refusesInsertions
+                    let reread = asked || waited
+                    // Refused during Halo's quit (the insert below ends `.cancelled`): the target is still read again,
+                    // so a password field refuses the words and history never gets them, but they are not cleaned
+                    // again or moved to another field (rounds 5 and 6).
+                    let refused = inserter.queue.refusesInsertions
                     if reread, let field = inProcessTarget?() {
                         // The focus moved into Halo's own field during the request (add-ask D13).
                         if now != nil, !session.cancelled {
                             now = nil
                             composer = field
-                            if session.mode == .pushToTalk {
+                            if session.mode == .pushToTalk, !refused {
                                 personalized = await personalize(
                                     session, transcript, bundleID: field.app.bundleID, context: nil)
                                 if let cleaned = session.cleaned, Self.askedTheModel(cleaned),
@@ -1420,7 +1423,7 @@ public struct InputEnvironment: Sendable, Equatable {
                             ownWindow: inserter.ownWindow)
                         if fresh.isSecure {
                             refusal = refuseSecure(session, fresh)
-                        } else if now != nil, !session.cancelled, let before = released,
+                        } else if now != nil, !session.cancelled, !refused, let before = released,
                             fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token
                         {
                             now = fresh
