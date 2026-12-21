@@ -141,6 +141,12 @@ public enum Relaunch {
             terminate: { NSApplication.shared.terminate(nil) })
     }
 
+    /// Quits Halo from the main run loop's next pass, for code running inside a main-actor task, where a direct
+    /// `terminate` would hang once a delegate answers `.terminateLater` (see below).
+    @MainActor public static func terminate() {
+        onRunLoop { NSApplication.shared.terminate(nil) }
+    }
+
     /// `terminate` runs from a run loop callout in the default mode, never inside the task that waited for the launch:
     /// AppKit runs a quit answered `.terminateLater` in a nested modal loop, and from inside a main-actor job that loop
     /// would block every later main-actor task, including the one that replies, so the quit would hang (add-voice-commands
