@@ -55,7 +55,7 @@ A Mac with Apple silicon and macOS 26 or later.
 |---|---|---|
 | Dictation and meetings | 8 GB | about 1.1 GB during setup |
 | Answers in Ask, voice commands | 16 GB or more recommended | 3 to 31 GB more, by your Mac’s memory |
-| Voice commands that write new text | 32 GB or more | the same model as Ask |
+| Voice commands that write new text | 24 GB or more, with Qwen3.5-9B or a larger model | the same model as Ask |
 | Meeting summaries | 24 GB or more | the same model as Ask |
 
 ## More
