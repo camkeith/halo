@@ -649,11 +649,13 @@ struct MeetingRowView: View {
         .accessibilityLabel(cited ? "Cited. \(row.accessibilityLabel)" : row.accessibilityLabel)
         .accessibilityHint(row.speakerHint ?? "")
         .accessibilityActions {
-            if let play { Button(MeetingViewState.playFromHere, action: play) }
-            if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
-            ForEach(lineActions.filter { $0.run != nil }, id: \.title) { action in
+            // SwiftUI gives VoiceOver these last first, so VoiceOver offers Play from Here, Speakers…, then the line's
+            // own actions.
+            ForEach(lineActions.filter { $0.run != nil }.reversed(), id: \.title) { action in
                 Button(action.title) { action.run?() }
             }
+            if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
+            if let play { Button(MeetingViewState.playFromHere, action: play) }
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
