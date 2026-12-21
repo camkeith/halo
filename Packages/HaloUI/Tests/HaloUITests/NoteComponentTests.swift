@@ -115,8 +115,8 @@ import Testing
         #expect(ids(Self.insertMenuItems(), surface: .insertMenu) == catalog)
         let plus = NoteComponent.menuItems(placement: .after(block: NSRange(location: 0, length: 0)), target: view)
         #expect(ids(plus, surface: .blockPlus) == catalog)
-        let context = NoteComponent.menuItems(placement: .atCaret, target: nil)
-        #expect(ids(context, surface: .contextMenu) == catalog)
+        let context = try #require(view.componentMenuItems().first { $0.title == "Insert" }?.submenu)
+        #expect(ids(context.items, surface: .contextMenu) == catalog)
         // Titles differ by surface, ids do not.
         #expect(
             Self.insertMenuItems().first { $0.identifier == NoteComponent.table.itemIdentifier }?.title
