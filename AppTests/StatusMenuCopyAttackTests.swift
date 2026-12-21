@@ -94,6 +94,72 @@
             #expect(!sent.calls.contains("resume"), "a row that says Pause never resumes")
         }
 
+        /// Audit round 4: a meeting starts elsewhere while More shows the copied Record Meeting. A click on it asks to
+        /// start (the coordinator ignores it while a meeting records) and never stops the new meeting.
+        @Test func aCopiedRecordRowNeverStops() throws {
+            let sent = Sent()
+            let menu = Self.menu(sent)
+            Self.show(menu, Meeting())
+            let copy = try Self.copy(menu.recordItem)
+            #expect(copy.title == "Record Meeting")
+            Self.show(menu, Meeting(activity: .recording("m1")))
+            Self.click(copy)
+            #expect(sent.calls == ["start"])
+        }
+
+        /// Audit round 4: the meeting resumes elsewhere while More shows the copied Resume Meeting: a click resumes
+        /// (a no-op) and never pauses.
+        @Test func aCopiedResumeRowNeverPauses() throws {
+            let sent = Sent()
+            let menu = Self.menu(sent)
+            Self.show(menu, Meeting(activity: .paused("m1")))
+            let copy = try Self.copy(menu.meetingPauseItem)
+            Self.show(menu, Meeting(activity: .recording("m1")))
+            Self.click(copy)
+            #expect(sent.calls == ["resume"])
+        }
+
+        /// Audit round 4: the offer goes away and a meeting starts while More shows the copied "Record Zoom call": a
+        /// click names only its own call (the coordinator then records nothing), never Stop or Start.
+        @Test func aCopiedOfferRowAfterTheOfferWentAwayNamesOnlyItsCall() throws {
+            let sent = Sent()
+            let menu = Self.menu(sent)
+            Self.show(menu, Meeting(offerAppName: "Zoom", offerPID: 900))
+            let copy = try Self.copy(menu.offerItem)
+            Self.show(menu, Meeting(activity: .recording("m1")))
+            #expect(menu.offerItem.isHidden)
+            Self.click(copy)
+            #expect(sent.calls == ["offer 900 Zoom"])
+        }
+
+        /// Audit round 4: a copy keeps its own intent while the original follows the live state once the status menu
+        /// is closed. Each acts as its own title says.
+        @Test func theOriginalAndItsCopyEachActAsTheirTitlesSay() throws {
+            let sent = Sent()
+            let menu = Self.menu(sent)
+            Self.show(menu, Meeting(activity: .recording("m1")))
+            let copy = try Self.copy(menu.recordItem)
+            Self.show(menu, Meeting())
+            #expect(menu.recordItem.title == "Record Meeting")
+            #expect(copy.title == "Stop Recording Meeting")
+            Self.click(menu.recordItem)
+            Self.click(copy)
+            #expect(sent.calls == ["start", "stop"])
+        }
+
+        /// Audit round 4: rows with nothing to act on carry no intent, so a stray action (or a copy of a hidden row)
+        /// sends nothing.
+        @Test func hiddenMeetingRowsCarryNoIntent() {
+            let sent = Sent()
+            let menu = Self.menu(sent)
+            Self.show(menu, Meeting())
+            #expect(menu.meetingPauseItem.representedObject == nil)
+            #expect(menu.openMeetingItem.representedObject == nil)
+            #expect(menu.offerItem.representedObject == nil)
+            for item in [menu.meetingPauseItem, menu.openMeetingItem, menu.offerItem] { Self.click(item) }
+            #expect(sent.calls.isEmpty)
+        }
+
         /// The status menu stays open across an auto-stop and a new meeting: its frozen Stop sends a stop (the new
         /// meeting is the one recording now, and the header's live timer names it) and never a start; once closed,
         /// the items catch up.

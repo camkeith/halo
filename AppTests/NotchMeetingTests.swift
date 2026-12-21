@@ -793,12 +793,12 @@
         }
 
         /// Makes a left mouse-up with `clickCount` the app's current event, as AppKit does while it handles a click
-        /// and keeps afterwards. `age` seconds old.
-        private static func makeCurrentMouseUp(clickCount: Int, age: TimeInterval = 0) {
+        /// and keeps afterwards. `age` seconds old, in the window numbered `windowNumber` (0 for none).
+        private static func makeCurrentMouseUp(clickCount: Int, age: TimeInterval = 0, windowNumber: Int = 0) {
             let event = NSEvent.mouseEvent(
                 with: .leftMouseUp, location: .zero, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime - age, windowNumber: 0, context: nil, eventNumber: 0,
-                clickCount: clickCount, pressure: 0)
+                timestamp: ProcessInfo.processInfo.systemUptime - age, windowNumber: windowNumber, context: nil,
+                eventNumber: 0, clickCount: clickCount, pressure: 0)
             guard let event else { return }
             NSApp.postEvent(event, atStart: true)
             _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
@@ -1004,6 +1004,60 @@
                 #expect(host.committed == .meeting)
                 #expect(!host.meetingMeterOpen)
                 #expect(!NotchWingMark.hasRunningDisplayLink(in: view))
+            }
+        }
+
+        /// Audit round 4: a real click on the bar's Pause carries the bar's panel as its window. The second click of a
+        /// double-click there, after the 300 ms hold, is held by its click count alone.
+        @Test func aDoubleClickInTheBarsOwnPanelIsHeld() async throws {
+            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            let clock = Clock()
+            let bar = Self.linkAndBar(now: { clock.now }).bar
+            bar.attach(meetings: rig.coordinator)
+            await rig.coordinator.start(source: .manual)
+            try await Self.stoppingTheMeeting(rig) {
+                let id = try #require(rig.coordinator.currentMeetingID)
+                try #require(await eventually { Self.barPaused(bar) == false })
+                let panel = try #require(NSApp.windows.last { $0 is FloatingBarPanel && $0.isVisible })
+                clock.now += 1
+                Self.makeCurrentMouseUp(clickCount: 1, windowNumber: panel.windowNumber)
+                bar.pauseTapped()
+                try #require(
+                    await eventually { rig.coordinator.activity == .paused(id) && Self.barPaused(bar) == true })
+                clock.now += 1
+                Self.makeCurrentMouseUp(clickCount: 2, windowNumber: panel.windowNumber)
+                try #require(NSApp.currentEvent?.window === panel)
+                bar.pauseTapped()
+                for _ in 0..<10 { await Task.yield() }
+                #expect(rig.coordinator.activity == .paused(id), "the second click in the bar's panel does nothing")
+            }
+        }
+
+        /// Audit round 4: a double-click in another Halo window (a word selected in a note) is not the bar's: a press
+        /// of the bar's Pause right after it still pauses.
+        @Test func aDoubleClickInAnotherWindowNeverHoldsTheBar() async throws {
+            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            let note = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered,
+                defer: false)
+            note.isReleasedWhenClosed = false
+            defer { note.close() }
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            let clock = Clock()
+            let bar = Self.linkAndBar(now: { clock.now }).bar
+            bar.attach(meetings: rig.coordinator)
+            await rig.coordinator.start(source: .manual)
+            try await Self.stoppingTheMeeting(rig) {
+                let id = try #require(rig.coordinator.currentMeetingID)
+                try #require(await eventually { Self.barPaused(bar) == false })
+                clock.now += 1
+                Self.makeCurrentMouseUp(clickCount: 2, windowNumber: note.windowNumber)
+                try #require(NSApp.currentEvent?.window === note)
+                bar.pauseTapped()
+                #expect(await eventually { rig.coordinator.activity == .paused(id) }, "the bar's Pause pauses")
             }
         }
     }
