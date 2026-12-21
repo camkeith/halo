@@ -194,7 +194,7 @@ A block component from a caret surface SHALL go at the first boundary after the 
 - **THEN** the paragraph still reads "Plans for Q3", a blank line and the table follow it, and the caret is in the table
 
 ### Requirement: Lines typed with Return that stay together
-A line typed with Return that begins with a letter SHALL not be a boundary when it would read as a table's header row, when the line above it ends in `\`, when emphasis, a code span or a link runs across the line break, or when the paragraph carries a block ID.
+A line typed with Return that begins with a letter SHALL not be a boundary when it would read as a table's header row, when the line above it ends in `\`, when emphasis, a code span, or a link or note link runs across the line break, or when the paragraph carries a block ID.
 
 #### Scenario: Table from a line inside bold text
 - **GIVEN** the paragraph `**Q3`, `plans**`, joined by a soft break, with the caret in "Q3"
@@ -202,17 +202,25 @@ A line typed with Return that begins with a letter SHALL not be a boundary when 
 - **THEN** a blank line and the table follow `plans**`, and "Q3 plans" is still bold
 
 ### Requirement: Block components from a slash command
-A block component from "/" SHALL go where a caret at the query's start puts it, decided with the query in place: a query alone on its line, or after only a marker, makes that line count as blank or only a marker. When the line is not taken, the `/query` SHALL be removed, with its line break when it stood alone, so no line around it changes how it reads.
+A block component from "/" SHALL go where a block component from a caret at the query's start goes in the note with the `/query` characters removed, the note as it was when "/" was typed, so it matches Insert from the same caret. When the line is not taken, only the query's characters SHALL be removed and the line SHALL be kept.
 
 #### Scenario: Slash command with text after it
 - **GIVEN** the note's last line reads `Plans /divider for Q3` with the caret after `/divider`
 - **WHEN** the owner presses Return
 - **THEN** the line reads `Plans  for Q3`, followed by a blank line, `---`, a blank line and an empty line with the caret, and one Undo restores the line as typed
 
-#### Scenario: Slash command alone above a numbered line
-- **GIVEN** the paragraph `Intro`, `/table`, `2. Call Jon`, joined by soft breaks, with the caret after `/table`
+#### Scenario: Slash command on an empty line above a numbered item
+- **GIVEN** the paragraph `Intro`, a blank line and the list item `2. Call Jon`, with `/table` typed on the blank line and the caret after it
 - **WHEN** the owner presses Return and picks 2 columns by 1 row
-- **THEN** the text reads `Intro`, `2. Call Jon`, a blank line and the table, and `2. Call Jon` is still part of the paragraph, not a list
+- **THEN** the text reads `Intro`, a blank line, the table, a blank line and `2. Call Jon`, still a list item, as Insert › Table from that empty line gives
+
+### Requirement: A list marker typed before a slash command
+When removing a `/query` leaves a line holding only a list marker that reads as part of the paragraph line directly above it, the same edit SHALL add a blank line above the marker, and the place SHALL be decided on that text, so the marker stays a list item and the paragraph keeps its kind.
+
+#### Scenario: Slash command after a marker under a paragraph
+- **GIVEN** in Source the note ends with `Plans` and, on the next line, `- /table` with the caret after `/table`
+- **WHEN** the owner presses Return and picks 2 columns by 1 row
+- **THEN** the text reads `Plans`, a blank line, the table, a blank line and an empty last line, and `Plans` is still a paragraph
 
 ### Requirement: Block components keep the blocks around them
 Because a block component from a caret surface or the block "+" goes only at a boundary, no other line SHALL change its block kind, its list depth or the item it is nested under: a setext heading SHALL keep its underline, a list item its nested, indented and lazy lines, a quote or callout its body, and an emphasis, code span or link its text.
