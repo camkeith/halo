@@ -58,7 +58,8 @@ public enum CommandPrompt {
         return replace("&amp;(?=(?:amp;)*\(escape)\(tag))", in: restored, with: "&")
     }
 
-    /// A tag name after `<`, also with a lookalike slash ("／", "∕", "⁄", "⧸") or in fullwidth letters ("ｓｏｕｒｃｅ").
+    /// A tag name after `<`, also with a lookalike slash ("／", "∕", "⁄", "⧸") or in fullwidth letters ("ｓｏｕｒｃｅ"). A
+    /// `>` lookalike ends the name although some are letters ("sourceᐳ", round 9 run B5).
     private static let tag =
         #"\s*[/"# + TagLookalikes.slashes.map { "\\x{\(hex($0))}" }.joined() + #"]?\s*(?:"#
         + ["source", "instruction", "rewrite"].map { name in
@@ -67,7 +68,8 @@ public enum CommandPrompt {
                 let wideUpper = String(format: "%04X", scalar.value - 0x20 + 0xFEE0)
                 return "[\(Character(scalar))\\x{\(wide)}\\x{\(wideUpper)}]"
             }.joined()
-        }.joined(separator: "|") + #")(?![\p{L}\p{N}_])"#
+        }.joined(separator: "|") + ")(?!(?![" + TagLookalikes.greaterThan.map { "\\x{\(hex($0))}" }.joined()
+        + #"])[\p{L}\p{N}_])"#
     /// The lookalikes of `<` that `CommandGuard` reads as marks too.
     private static let lookalikes = TagLookalikes.lessThan
     private static let escape = "(?:lt|#x(?:" + lookalikes.map(hex).joined(separator: "|") + "));"
