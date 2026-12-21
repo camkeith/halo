@@ -614,7 +614,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             guard let note = activeNote, note.diff == nil, note.asOf == nil else { return false }
             return true
         case #selector(insertNoteTemplate(_:)):
-            guard let note = activeNote, note.diff == nil, note.asOf == nil, note.mode == .source else { return false }
+            guard let note = activeNote, note.diff == nil, note.asOf == nil else { return false }
+            guard note.mode == .source else {
+                menuItem.toolTip = HaloTextView.switchToSourceToAdd
+                menuItem.setAccessibilityHelp(HaloTextView.switchToSourceToAdd)
+                return false
+            }
             // A template expands to blocks, so it is off where a block cannot go, and says why in one sentence: the
             // "+" has no Template… item (add-notes-live-editing D2).
             let view = note.editor.sourceView
@@ -624,10 +629,13 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             menuItem.setAccessibilityHelp(why?.accessibility)
             return why == nil
         case #selector(insertInNote(_:)):
-            // Like every Insert item, off in Reading (add-notes-live-editing D2); the toolbar's plus switches to
-            // Source instead.
+            // Like every Insert item, off in Reading with the reason (add-notes-live-editing D2); the toolbar's plus
+            // switches to Source instead.
             guard let note = activeNote else { return false }
-            return note.canInsert && note.mode == .source
+            let reading = note.mode != .source
+            menuItem.toolTip = reading ? HaloTextView.switchToSourceToAdd : nil
+            menuItem.setAccessibilityHelp(reading ? HaloTextView.switchToSourceToAdd : nil)
+            return note.canInsert && !reading
         case #selector(exportNote(_:)):
             return activeNote?.canExport == true
         case #selector(markAsOwnWriting(_:)):

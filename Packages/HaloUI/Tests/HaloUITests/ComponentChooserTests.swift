@@ -152,6 +152,32 @@ import Testing
         #expect(view.string == "Plans for Jon")
     }
 
+    /// Any other edit while a chooser is open (a dictation landing in the note) closes it without a choice and says
+    /// so, so a later Return commits nothing.
+    @Test func anEditClosesTheChooserAndSaysSo() throws {
+        let harness = editor("Plans")
+        defer { harness.window.close() }
+        let view = harness.textView
+        var said: [String] = []
+        view.announce = { said.append($0) }
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        view.insertComponent(.table)
+        let controller = try #require(view.componentChoosers.controller)
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        #expect(view.insert("Jon ", runs: []))
+        #expect(view.componentChoosers.controller == nil)
+        #expect(said == [HaloTextView.chooserClosedByEdit])
+        try press(Self.returnKey, in: controller)
+        #expect(view.string == "Jon Plans")
+        // A chosen size writes once, with no announcement about a change.
+        said = []
+        view.setSelectedRange(NSRange(location: 9, length: 0))
+        view.insertComponent(.table)
+        try press(Self.returnKey, in: try #require(view.componentChoosers.controller))
+        #expect(view.string.contains("| Column"))
+        #expect(!said.contains(HaloTextView.chooserClosedByEdit))
+    }
+
     /// The spec's "Slash command with a chooser" with the real grid.
     @Test func slashWithTheGrid() throws {
         let harness = editor("Plans\n\n")

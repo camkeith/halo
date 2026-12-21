@@ -543,7 +543,13 @@ public final class HaloTextView: NSTextView {
         case #selector(makeTextLarger(_:)): return readingStyle?.canGrow ?? false
         case #selector(makeTextSmaller(_:)): return readingStyle?.canShrink ?? false
         case #selector(makeTextStandardSize(_:)): return !(readingStyle?.isDefault ?? true)
-        case #selector(formatLink(_:)): return isEditable && selectedRange().length > 0 && canInsert(.link)
+        case #selector(formatLink(_:)):
+            if let menuItem = item as? NSMenuItem {
+                let why = readingRenderer != nil ? (Self.switchToSourceToAdd, Self.switchToSourceToAdd) : linkHelp
+                menuItem.toolTip = why?.0
+                menuItem.setAccessibilityHelp(why?.1)
+            }
+            return isEditable && selectedRange().length > 0 && canInsert(.link)
         case #selector(editLink(_:)): return isEditable && readingRenderer == nil && editableLink() != nil
         case #selector(insertNoteComponent(_:)):
             guard let menuItem = item as? NSMenuItem, let request = menuItem.representedObject as? NoteComponentRequest
@@ -554,9 +560,18 @@ public final class HaloTextView: NSTextView {
                 let why = request.component.unavailableHelp(in: region, plusListsIt: true)
                 menuItem.toolTip = why?.tooltip ?? request.component.help
                 menuItem.setAccessibilityHelp(why?.accessibility)
+            } else if readingRenderer != nil {
+                menuItem.toolTip = Self.switchToSourceToAdd
+                menuItem.setAccessibilityHelp(Self.switchToSourceToAdd)
             }
             return canInsert(request.component, placement: request.placement)
-        case let action? where Self.turnIntoActions.contains(action): return canTurnInto
+        case let action? where Self.turnIntoActions.contains(action):
+            if let menuItem = item as? NSMenuItem {
+                let why = turnIntoHelp
+                menuItem.toolTip = why
+                menuItem.setAccessibilityHelp(why)
+            }
+            return canTurnInto
         case #selector(formatIndent(_:)), #selector(formatOutdent(_:)): return isEditable && readingRenderer == nil
         case let action? where Self.formatActions.contains(action): return isEditable
         default: return super.validateUserInterfaceItem(item)
@@ -623,8 +638,9 @@ public final class HaloTextView: NSTextView {
         if event.type == .keyDown, commandOnly, event.charactersIgnoringModifiers?.lowercased() == "k",
             window?.firstResponder === self, readingRenderer == nil, isEditable
         {
-            // ⌘K edits the link at the caret, or links the selection; anywhere else it stays the palette (D5).
-            if selectedRange().length > 0 {
+            // ⌘K edits the link at the caret, or links the selection where a link can go; anywhere else it stays
+            // the palette (D5).
+            if selectedRange().length > 0, canInsert(.link) {
                 formatLink(nil)
                 return true
             }
@@ -765,7 +781,16 @@ public final class HaloTextView: NSTextView {
             HaloLog.signposter.endInterval("editorKeystroke", interval)
         }
         placeBlockPlus(pointer: blockPlusPointer)
+        if componentChoosers.isOpen {
+            // An edit while a chooser is open (a dictation landing in the note) closes it without a choice, so
+            // the choice never commits to text that moved (add-notes-live-editing D2).
+            componentChoosers.cancel()
+            announce(Self.chooserClosedByEdit)
+        }
     }
+
+    /// Said when an edit closed an open chooser.
+    public static let chooserClosedByEdit = "The note changed, so nothing was inserted."
 
     /// The character range of the text laid out in the viewport, or nil before layout.
     public var visibleCharacterRange: NSRange? {

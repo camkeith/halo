@@ -38,6 +38,30 @@ extension HaloTextView {
         return BlockEdits.turnIntoRefusal(in: string, selection: selectedRange()) == nil
     }
 
+    /// Help for an Insert item in the Reading view, where nothing is inserted.
+    public static let switchToSourceToAdd = "Switch to Source to add this."
+    /// Help for a Format block item or Turn Into in the Reading view.
+    public static let switchToSourceToChange = "Switch to Source to change this."
+
+    /// Why Format's block items and Turn Into are off where the caret is, or nil where they act (design D3).
+    var turnIntoHelp: String? {
+        if readingRenderer != nil { return Self.switchToSourceToChange }
+        guard isEditable else { return nil }
+        switch BlockEdits.turnIntoRefusal(in: string, selection: selectedRange()) {
+        case .table?: return "Move out of the table to change this block."
+        case .frontMatter?: return "Move out of the properties to change this block."
+        case .html?: return "Halo keeps HTML as you wrote it, so it doesn't change this block."
+        case nil: return nil
+        }
+    }
+
+    /// Why Link… is off where the selection is, or nil where it acts.
+    var linkHelp: (tooltip: String, accessibility: String)? {
+        guard isEditable else { return nil }
+        return NoteComponent.link.unavailableHelp(
+            in: BlockEdits.region(in: string, selection: selectedRange()), plusListsIt: false)
+    }
+
     /// Turns the selected blocks into `component`'s kind. Callout asks its type (on a callout, a new type) and Code
     /// Block its language first, except on a fenced code block, which Code Block makes body text again.
     func turnInto(_ component: NoteComponent) {

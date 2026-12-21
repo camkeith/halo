@@ -276,6 +276,75 @@ import Testing
         #expect(view.validateUserInterfaceItem(heading))
     }
 
+    /// Format's block items and Turn Into that cannot act say why in their help; where they act the help is empty.
+    @Test func blockItemsSayWhyTheyAreOff() {
+        let text = "---\ntitle: x\n---\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n<div>\nhtml\n</div>\n\nPlans"
+        let harness = EditorHarness(text: text)
+        let view = harness.textView
+        let quote = NSMenuItem(title: "", action: #selector(HaloTextView.formatQuote(_:)), keyEquivalent: "")
+        for (offset, why) in [
+            (6, "Move out of the properties to change this block."),
+            (24, "Move out of the table to change this block."),
+            (57, "Halo keeps HTML as you wrote it, so it doesn't change this block."),
+            (text.utf16.count, nil),
+        ] as [(Int, String?)] {
+            view.setSelectedRange(NSRange(location: offset, length: 0))
+            #expect(view.validateUserInterfaceItem(quote) == (why == nil), "\(offset)")
+            #expect(quote.toolTip == why, "\(offset)")
+            #expect(quote.accessibilityHelp() == why, "\(offset)")
+        }
+        // Link… with a selection in the properties says why too.
+        let link = NSMenuItem(title: "", action: #selector(HaloTextView.formatLink(_:)), keyEquivalent: "")
+        view.setSelectedRange(NSRange(location: 4, length: 5))
+        #expect(!view.validateUserInterfaceItem(link))
+        #expect(link.toolTip == "Move out of the properties to add this.")
+    }
+
+    /// In the Reading view Insert, Format and Turn Into say to switch to Source.
+    @Test func readingSaysToSwitchToSource() {
+        let harness = EditorHarness(text: "Plans")
+        let view = harness.textView
+        view.isEditable = false
+        view.readingRenderer = ReadingRenderer(
+            readingStyle: ReadingStyle(defaults: UserDefaults(suiteName: "FormatCommandTests.reading") ?? .standard),
+            actions: .inert)
+        let quote = NSMenuItem(title: "", action: #selector(HaloTextView.formatQuote(_:)), keyEquivalent: "")
+        #expect(!view.validateUserInterfaceItem(quote))
+        #expect(quote.toolTip == "Switch to Source to change this.")
+        let divider = NoteComponent.menuItems(placement: .atCaret, target: view).first {
+            ($0.representedObject as? NoteComponentRequest)?.component == .divider
+        }
+        if let divider {
+            #expect(!view.validateUserInterfaceItem(divider))
+            #expect(divider.toolTip == "Switch to Source to add this.")
+        } else {
+            Issue.record("no Divider item")
+        }
+    }
+
+    /// ⌘K with a selection where a link cannot go reaches the menu (the palette) rather than doing nothing.
+    @Test func commandKFallsThroughWhereALinkCannotGo() throws {
+        let harness = EditorHarness(text: "```\ncode\n```\n\nPlans")
+        let view = harness.textView
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: harness.window.windowNumber, context: nil, characters: "k",
+                charactersIgnoringModifiers: "k",
+                isARepeat: false, keyCode: 40))
+        var asked = 0
+        view.presentChooser = { _, _, done in
+            asked += 1
+            done(nil)
+        }
+        view.setSelectedRange(NSRange(location: 4, length: 4))
+        _ = view.performKeyEquivalent(with: event)
+        #expect(asked == 0)
+        view.setSelectedRange(NSRange(location: 16, length: 5))
+        #expect(view.performKeyEquivalent(with: event))
+        #expect(asked == 1)
+    }
+
     @Test func disabledInTheReadingView() {
         let harness = EditorHarness(text: "word")
         let view = harness.textView
