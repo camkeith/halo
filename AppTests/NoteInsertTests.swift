@@ -316,8 +316,6 @@ import Testing
         rig.controller.window.makeFirstResponder(view)
         view.setSelectedRange(NSRange(location: 7, length: 0))
         for character in "/image" { view.insertText(String(character), replacementRange: view.selectedRange()) }
-        // Return is a later event than the typing, so the run loop closes the typing's undo group first.
-        try await Task.sleep(for: .milliseconds(50))
         let typed = view.string
         let before = rig.undo.undoActionName
         view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
