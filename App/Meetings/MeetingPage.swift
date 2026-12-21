@@ -14,6 +14,7 @@ nonisolated protocol MeetingPageStore: Sendable {
     func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String?
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
     func trashMeeting(id: String, at time: Date) async throws -> String
+    func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String?
 }
 
 extension LocalStore: MeetingPageStore {}
@@ -33,6 +34,9 @@ extension LocalStore: MeetingPageStore {}
     /// A title, a label or the Trash changed: the library lists refresh (D16).
     var onChanged: @MainActor () -> Void
     var playback: MeetingPlaybackController? = nil
+    /// The speaker model's state and its download (add-meeting-speakers).
+    var speakerModel: @MainActor () -> MeetingEchoState = { .notDownloaded }
+    var downloadSpeakerModel: @MainActor () -> Void = {}
     /// Nil in a build or a snapshot without a language model service: the page is the transcript alone.
     var summaries: MeetingSummaries? = nil
     var now: @MainActor () -> Date = { Date() }
@@ -82,7 +86,13 @@ extension LocalStore: MeetingPageStore {}
         self.context = context
     }
 
-    var state: MeetingViewState? { input.map(MeetingViewState.make) }
+    /// The speaker model's state is read here rather than kept from the last store read, so the Speakers sheet leaves
+    /// "Downloading" when the download ends or fails: the readiness it reads is observable, and the view follows it.
+    var state: MeetingViewState? {
+        guard var input else { return nil }
+        input.speakerModel = context.speakerModel()
+        return MeetingViewState.make(input)
+    }
     var playback: MeetingPlaybackController? { context.playback }
 
     /// The Summary tab; nil until the final transcript is written.
@@ -91,7 +101,7 @@ extension LocalStore: MeetingPageStore {}
         return MeetingSummaryMapping.state(
             record: summaryRecord, activity: summaries.summarizer.activities[id],
             failure: summaries.summarizer.failures[id], tooShort: tooShort, machine: summaries.machine(),
-            othersName: input.othersLabel ?? MeetingViewState.othersLabelDefault,
+            speakers: .init(speakers: input.speakers, callLabel: input.othersLabel, inPerson: input.inPerson),
             defaultTemplate: summaries.summarizer.defaultTemplate, timeZone: context.timeZone, locale: context.locale)
     }
 
@@ -194,7 +204,7 @@ extension LocalStore: MeetingPageStore {}
     }
 
     private func apply(_ snapshot: MeetingPlaybackSnapshot?) {
-        input = snapshot.map { makeInput($0.record, segments: $0.segments) }
+        input = snapshot.map { makeInput($0.record, segments: $0.segments, speakers: $0.speakers) }
         tooShort = MeetingSummaryWriter.isTooShort(
             (snapshot?.segments ?? []).map {
                 MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
@@ -220,6 +230,9 @@ extension LocalStore: MeetingPageStore {}
             delete: { [weak self] in self?.run { await $0.delete() } },
             redact: { [weak self] segment in self?.run { await $0.redact(segment) } },
             summary: { [weak self] action in self?.run { await $0.perform(action) } },
+            nameSpeakers: { [weak self] names in self?.run { await $0.nameSpeakers(names) } },
+            tellSpeakersApart: { [weak self] in self?.run { await $0.tellSpeakersApart() } },
+            downloadSpeakerModel: { [weak self] in self?.context.downloadSpeakerModel() },
             rowAppeared: rowAppeared)
     }
 
@@ -244,6 +257,23 @@ extension LocalStore: MeetingPageStore {}
         await journal(actionName: "Rename Call Audio") { store, now in
             try await store.renameOthersSpeaker(id: self.id, label: value, at: now)
         }
+    }
+
+    /// The Speakers sheet's Save: one change set for every changed name, with Undo "Name Speakers".
+    func nameSpeakers(_ names: [String: String?]) async {
+        guard !names.isEmpty else { return }
+        await journal(actionName: MeetingSpeakersSheetState.undoName) { store, now in
+            try await store.nameMeetingSpeakers(meetingID: self.id, names: names, at: now)
+        }
+    }
+
+    /// Tell Speakers Apart for a meeting recorded before the model or with the switch off: the owner chose it, so
+    /// its voices may be compared from now on, and the final transcript is written again with speakers. The choice is
+    /// stored with the Redo in one write, so a Redo that is refused leaves the meeting as it was.
+    func tellSpeakersApart() async {
+        guard let coordinator = context.coordinator, input?.phase == .done else { return }
+        redoLanguage = nil
+        await coordinator.redoFinalTranscript(meetingID: id, comparesVoices: true)
     }
 
     func setInPerson(_ on: Bool) async {
@@ -432,7 +462,9 @@ extension LocalStore: MeetingPageStore {}
 
     // MARK: Mapping
 
-    private func makeInput(_ record: MeetingRecord, segments: [MeetingSegment]) -> MeetingViewInput {
+    private func makeInput(
+        _ record: MeetingRecord, segments: [MeetingSegment], speakers: [MeetingSpeakerRecord]
+    ) -> MeetingViewInput {
         let coordinator = context.coordinator
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
         let phase: MeetingPhase =
@@ -453,18 +485,28 @@ extension LocalStore: MeetingPageStore {}
             languages: DictationLanguage.allCases.map(option).sorted { $0.name < $1.name },
             languageSupport: context.languageSupport(language), redoLanguage: redoLanguage.map { option($0).name },
             phase: phase, inPerson: record.inPerson, othersCaptured: record.othersCaptured != .no,
-            othersLabel: record.speakerOthers,
+            othersLabel: record.speakerOthers, speakers: speakers.map(Self.speaker),
+            speakerModel: context.speakerModel(),
+            separableAudio: record.recordings.contains {
+                $0.track == (record.inPerson ? .me : .others) && $0.frameCount > 0
+            },
             segments: segments.map { segment in
                 MeetingSegmentInput(
                     id: segment.id, speaker: segment.track == .me ? .me : .others,
                     startMilliseconds: segment.startMs, endMilliseconds: segment.endMs, text: segment.text,
-                    isFinal: segment.pass == .final)
+                    isFinal: segment.pass == .final, speakerID: segment.speakerID)
             },
             gaps: record.spans.compactMap(Self.gap),
             finalEngine: record.finalEngine.flatMap(SpeechEngineID.init(rawValue:))?.displayName,
             finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio,
             audioDeletedOn: record.state == .failed ? LocalStore.failedMeetingAudioDeletion(record) : nil,
             canResume: canResume, timeZone: context.timeZone)
+    }
+
+    nonisolated static func speaker(_ record: MeetingSpeakerRecord) -> MeetingSpeakerNames.Speaker {
+        MeetingSpeakerNames.Speaker(
+            id: record.id, track: record.track, ordinal: record.ordinal, name: record.name,
+            personName: record.personName, isOwner: record.isOwner, mergedInto: record.mergedInto)
     }
 
     private func option(_ language: DictationLanguage) -> MeetingLanguageOption {

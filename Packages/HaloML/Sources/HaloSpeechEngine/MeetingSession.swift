@@ -165,28 +165,74 @@ actor MeetingSession: MeetingSessionHandling {
     }
 }
 
-/// Groups timed words into transcript segments: a segment ends after a word that ends a sentence or before a pause
-/// of at least 1 s (add-meeting-capture D9, D11).
+/// Groups timed words into transcript segments: a segment ends after a word that ends a sentence (`.`, `?`, `!`, `。`,
+/// `？`, `！`), before a pause of at least 1 s, and, when speakers are given, where the speaker changes
+/// (add-meeting-capture D9, D11; add-meeting-speakers D4). Words are joined with a space, except next to a Chinese or
+/// Japanese character.
 enum MeetingSegmenter {
     static let pauseMilliseconds = 1_000
+    static let sentenceEnds: Set<Character> = [".", "?", "!", "。", "？", "！"]
 
-    static func segments(_ words: [TimedWord], gated: Bool) -> [LiveTranscriptSegment] {
-        var segments: [LiveTranscriptSegment] = []
-        var current: [TimedWord] = []
-        func close() {
-            guard let first = current.first, let last = current.last else { return }
-            segments.append(
-                LiveTranscriptSegment(
-                    startMilliseconds: first.startMilliseconds, endMilliseconds: last.endMilliseconds,
-                    text: current.map(\.text).joined(separator: " "), gated: gated))
-            current = []
+    /// `speakers`, when given, has one entry per word; a segment carries its words' speaker.
+    static func segments(_ words: [TimedWord], gated: Bool, speakers: [Int?]? = nil) -> [LiveTranscriptSegment] {
+        groups(words, speakers: speakers).map { range in
+            LiveTranscriptSegment(
+                startMilliseconds: words[range.lowerBound].startMilliseconds,
+                endMilliseconds: words[range.upperBound - 1].endMilliseconds,
+                text: join(words[range].map(\.text)), gated: gated,
+                speaker: speakers.flatMap { range.lowerBound < $0.count ? $0[range.lowerBound] : nil })
         }
-        for word in words {
-            if let last = current.last, word.startMilliseconds - last.endMilliseconds >= pauseMilliseconds { close() }
-            current.append(word)
-            if let end = word.text.last, ".?!".contains(end) { close() }
+    }
+
+    /// The index ranges of `words` that make one segment each, in order; together they cover every word.
+    static func groups(_ words: [TimedWord], speakers: [Int?]? = nil) -> [Range<Int>] {
+        func speaker(_ index: Int) -> Int? {
+            speakers.flatMap { index < $0.count ? $0[index] : nil }
         }
-        close()
-        return segments
+        var groups: [Range<Int>] = []
+        var start = 0
+        for index in words.indices {
+            if index > start,
+                words[index].startMilliseconds - words[index - 1].endMilliseconds >= pauseMilliseconds
+                    || (speakers != nil && speaker(index) != speaker(start))
+            {
+                groups.append(start..<index)
+                start = index
+            }
+            if endsSentence(words[index].text) {
+                groups.append(start..<(index + 1))
+                start = index + 1
+            }
+        }
+        if start < words.count { groups.append(start..<words.count) }
+        return groups
+    }
+
+    static func endsSentence(_ text: String) -> Bool {
+        text.last.map { sentenceEnds.contains($0) } ?? false
+    }
+
+    /// The words with a space between two, unless the character on either side of the gap is Chinese or Japanese.
+    static func join(_ texts: [String]) -> String {
+        var joined = ""
+        for text in texts where !text.isEmpty {
+            if let last = joined.last, let first = text.first, !isSpaceless(last), !isSpaceless(first) {
+                joined += " "
+            }
+            joined += text
+        }
+        return joined
+    }
+
+    /// Han, kana and the CJK punctuation block: scripts written without spaces between words.
+    static func isSpaceless(_ character: Character) -> Bool {
+        character.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x3000...0x303F, 0x3040...0x30FF, 0x31F0...0x31FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF,
+                0xFF00...0xFFEF, 0x20000...0x2FA1F:
+                true
+            default: false
+            }
+        }
     }
 }

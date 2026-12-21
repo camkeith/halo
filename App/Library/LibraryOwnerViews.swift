@@ -467,7 +467,10 @@ private struct ActionItemsRoot: View {
         let day = record.meetingDate.formatted(.dateTime.month(.abbreviated).day())
         return .init(
             action: MeetingSummaryMapping.action(
-                record.line, othersName: record.othersLabel ?? MeetingViewState.othersLabelDefault),
+                record.line,
+                speakers: .init(
+                    speakers: record.speakers.map(MeetingPageModel.speaker), callLabel: record.othersLabel,
+                    inPerson: record.inPerson)),
             meetingID: record.meetingID,
             meeting: "\(record.meetingTitle ?? MeetingViewState.defaultTitle) \u{00B7} \(day)")
     }

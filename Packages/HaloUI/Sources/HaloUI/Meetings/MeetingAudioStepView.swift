@@ -109,7 +109,8 @@ public struct MeetingAudioStepState: Equatable, Sendable {
 
     public static let consent =
         "Halo records your microphone and the call's audio on this Mac. Some places require everyone's consent "
-        + "before you record a call, including several US states. Let people know."
+        + "before you record a call, including several US states. Let people know. If you download the speaker "
+        + "model, Halo also tells people apart by their voices. Tell them that too."
     public static let consentHeadline = "Before you record"
     public static let rowsHeadline = "Hear the other side of calls"
     public static let rowsParagraph =

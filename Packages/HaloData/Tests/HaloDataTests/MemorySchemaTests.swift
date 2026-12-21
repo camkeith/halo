@@ -28,7 +28,7 @@ import Testing
         for _ in 0..<2 {
             let store = fixture.store()
             try await store.open()
-            #expect(try await store.migrationIdentifiers().last == "v44-agent-memory")
+            #expect(try await store.migrationIdentifiers().contains("v44-agent-memory"))
             try await store.withDatabase { db in
                 for table in ["memory", "memory_source", "ask_reply_memory", "agent_input_span"] {
                     #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") == 0)

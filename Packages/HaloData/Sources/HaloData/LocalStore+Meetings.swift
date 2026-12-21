@@ -30,7 +30,8 @@ extension LocalStore {
     @discardableResult
     public func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof? = nil
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof? = nil,
+        comparesVoices: Bool = false
     ) async throws -> String {
         let id = Self.newID()
         let stamp = StoreTime.string(from: createdAt)
@@ -48,6 +49,9 @@ extension LocalStore {
                     arguments: [
                         id, stamp, title, stamp, sourceApp, inPerson ? 1 : 0, language, calendarSeriesKey, occurrence,
                     ])
+                if comparesVoices {
+                    try db.execute(sql: "UPDATE meeting SET compares_voices = 1 WHERE id = ?", arguments: [id])
+                }
                 // Graph consent and recovery can lapse during capture. The recording still belongs to the owner.
                 if let calendarProof, let check, (try? check(db)) != nil {
                     try calendarProof.insertIfCurrent(db, meetingID: id)
@@ -257,16 +261,20 @@ extension LocalStore {
         try await updateMeeting(id: id, sql: "UPDATE meeting SET language = ? WHERE id = ?", [language, id])
     }
 
-    /// Atomically request another pass without taking a recording or a trashed meeting out of its state.
-    public func prepareFinalTranscript(id: String, language: String?) async throws {
+    /// Atomically request another pass without taking a recording or a trashed meeting out of its state. With
+    /// `comparesVoices` (Tell Speakers Apart for a meeting recorded without it, add-meeting-speakers D11) the same write
+    /// records that the owner chose to have its voices compared, so its next pass separates and a refused pass leaves
+    /// the flag as it was. The flag is not journaled: the owner chose it for this meeting, and the pass can be redone.
+    public func prepareFinalTranscript(id: String, language: String?, comparesVoices: Bool = false) async throws {
         try await exclusiveWithMeetingGraphWithdrawal(id: id) {
             await self.invalidateMeetingPlayback(id)
             try await durableWrite { db in
                 try db.execute(
                     sql: """
-                        UPDATE meeting SET state = 'processing', language = COALESCE(?, language), auto_stop_reason = NULL
+                        UPDATE meeting SET state = 'processing', language = COALESCE(?, language), auto_stop_reason = NULL,
+                          compares_voices = CASE WHEN ? THEN 1 ELSE compares_voices END
                         WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
-                        """, arguments: [language, id])
+                        """, arguments: [language, comparesVoices, id])
                 guard db.changesCount == 1 else { throw StoreError.invalidJournal }
             }
         }
@@ -313,7 +321,8 @@ extension LocalStore {
                     guard let transcript = tracks[track] else { continue }
                     let drafts = transcript.segments.map {
                         MeetingSegmentDraft(
-                            startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
+                            startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated,
+                            speaker: $0.speaker)
                     }
                     if try Self.replaceTrackSegments(
                         db, meetingID: id, track: track, drafts: drafts, engine: transcript.engine.rawValue,
@@ -387,13 +396,38 @@ extension LocalStore {
             sql: """
                 SELECT * FROM transcript_segment WHERE meeting_id = ? AND track = ? ORDER BY rowid
                 """, arguments: [meetingID, track.rawValue])
+        let separates = try hasSpeakers(db)
+        let ordinals =
+            try separates
+            ? Dictionary(
+                uniqueKeysWithValues: Row.fetchAll(
+                    db, sql: "SELECT id, ordinal FROM meeting_speaker WHERE meeting_id = ? AND track = ?",
+                    arguments: [meetingID, track.rawValue]
+                ).map { ($0["id"] as String, $0["ordinal"] as Int) }) : [:]
+        let assignments = MeetingSpeakerMap.assign(
+            old: current.map {
+                MeetingSpeakerMap.OldLine(
+                    startMs: $0["start_ms"], endMs: $0["end_ms"], speakerID: $0["speaker_id"],
+                    moved: ($0["speaker_moved"] as Bool?) ?? false)
+            },
+            new: segments.map { MeetingSpeakerMap.NewLine(startMs: $0.startMs, endMs: $0.endMs, speaker: $0.speaker) },
+            ordinals: ordinals)
         let unchanged =
             current.count == segments.count
-            && zip(current, segments).allSatisfy { row, segment in
-                (row["pass"] as String) == "final" && (row["start_ms"] as Int) == segment.startMs
+            && zip(zip(current, segments), assignments).allSatisfy { pair, assignment in
+                let (row, segment) = pair
+                let speaker: String?
+                switch assignment.speaker {
+                case .new: return false
+                case .existing(let id): speaker = id
+                case nil: speaker = nil
+                }
+                return (row["pass"] as String) == "final" && (row["start_ms"] as Int) == segment.startMs
                     && (row["end_ms"] as Int) == segment.endMs && (row["gated"] as Bool) == segment.gated
                     && (row["taint"] as String) == segmentTaint(segment).rawValue
                     && (row["text"] as String).utf8.elementsEqual(segment.text.utf8)
+                    && (row["speaker_id"] as String?) == speaker
+                    && ((row["speaker_moved"] as Bool?) ?? false) == assignment.moved
             }
         var erasedGraph = false
         if !unchanged {
@@ -407,11 +441,30 @@ extension LocalStore {
             try db.execute(
                 sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
                 arguments: [meetingID, track.rawValue])
-            for segment in segments {
-                let taint = segmentTaint(segment)
-                try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
+            let added = try Self.addSpeakers(
+                db, meetingID: meetingID, track: track, assignments: assignments,
+                after: ordinals.values.max() ?? 0)
+            for (segment, assignment) in zip(segments, assignments) {
+                let speaker: String? =
+                    switch assignment.speaker {
+                    case .existing(let id): id
+                    case .new(let index): added[index]
+                    case nil: nil
+                    }
+                try Self.insertSegment(
+                    db, meetingID: meetingID, track: track, pass: .final, segment, taint: segmentTaint(segment),
+                    speakerID: speaker, speakerMoved: assignment.moved)
             }
             try TranscriptBlocks.remap(db, blocks, meeting: meetingID, track: track)
+            if separates { try Self.removeUnheardSpeakers(db, meetingID: meetingID) }
+        }
+        if track == .others, assignments.contains(where: { $0.speaker != nil }) {
+            // The call's speakers take the place of the call audio's name, which nothing shows from here on and the
+            // owner can no longer rename, so it goes, journaled under its own message: nobody renamed it (D9).
+            _ = try MeetingJournal.set(
+                db, meetingID: meetingID, field: "speaker_others", value: nil,
+                messageKey: "meeting.speakersReplaceCallName",
+                createdAt: StoreTime.string(from: Date()))
         }
         try db.execute(
             sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
@@ -437,6 +490,21 @@ extension LocalStore {
     @discardableResult
     public func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String? {
         try await journalSet(id: id, field: "in_person", value: inPerson ? "1" : "0", key: "meeting.inPerson", at: time)
+    }
+
+    /// Names the meeting's speakers in one change set (`meeting.nameSpeakers`, add-meeting-speakers D9, D10): speaker
+    /// id to typed name, nil, blank, invisible or a reserved word ("Me", "Others", "Speaker 2") to clear it. Returns
+    /// the set for Undo, or nil when no name changed. A speaker a Redo removed is skipped. Refused (`invalidJournal`)
+    /// for a speaker of another meeting or a meeting in Trash.
+    @discardableResult
+    public func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String?
+    {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try MeetingSpeakerJournal.name(db, meeting: meetingID, names: names, createdAt: stamp)
+            }
+        }
     }
 
     // MARK: Trash
@@ -688,7 +756,8 @@ extension LocalStore {
 
     static func storedMeetingPlaybackSnapshot(_ db: Database, id: String) throws -> MeetingPlaybackSnapshot? {
         guard let record = try storedMeeting(db, id: id), record.trashedAt == nil else { return nil }
-        return try MeetingPlaybackSnapshot(record: record, segments: storedMeetingSegments(db, id: id))
+        return try MeetingPlaybackSnapshot(
+            record: record, segments: storedMeetingSegments(db, id: id), speakers: storedMeetingSpeakers(db, id: id))
     }
 
     private static func storedMeeting(_ db: Database, id: String) throws -> MeetingRecord? {
@@ -741,7 +810,7 @@ extension LocalStore {
         try Row.fetchAll(
             db,
             sql: """
-                SELECT id, track, pass, start_ms, end_ms, text, taint, gated FROM transcript_segment
+                SELECT * FROM transcript_segment
                 WHERE meeting_id = ? ORDER BY start_ms, track, rowid
                 """,
             arguments: [id]
@@ -755,7 +824,37 @@ extension LocalStore {
             else { throw StoreError.invalidJournal }
             return MeetingSegment(
                 id: row["id"], track: track, pass: pass, startMs: row["start_ms"], endMs: row["end_ms"],
-                text: row["text"], taint: taint, gated: gated == 1)
+                text: row["text"], taint: taint, gated: gated == 1, speakerID: row["speaker_id"],
+                speakerMoved: (row["speaker_moved"] as Bool?) ?? false)
+        }
+    }
+
+    /// The meeting's speakers by track and ordinal, with a linked person's name.
+    public func meetingSpeakers(id: String) async throws -> [MeetingSpeakerRecord] {
+        try await exclusive {
+            try await self.read { db in try Self.storedMeetingSpeakers(db, id: id) }
+        }
+    }
+
+    static func storedMeetingSpeakers(_ db: Database, id: String) throws -> [MeetingSpeakerRecord] {
+        guard try hasSpeakers(db) else { return [] }
+        return try Row.fetchAll(
+            db,
+            sql: """
+                SELECT s.id, s.track, s.ordinal, s.name, s.person_id, e.display_name, s.is_owner, s.named_by,
+                  s.merged_into
+                FROM meeting_speaker s LEFT JOIN entity e ON e.id = s.person_id
+                WHERE s.meeting_id = ? ORDER BY s.track, s.ordinal, s.id
+                """,
+            arguments: [id]
+        ).map { row in
+            let track: String = row["track"]
+            let namedBy: String? = row["named_by"]
+            guard let track = MeetingTrack(rawValue: track) else { throw StoreError.invalidJournal }
+            return MeetingSpeakerRecord(
+                id: row["id"], track: track, ordinal: row["ordinal"], name: row["name"], personID: row["person_id"],
+                personName: row["display_name"], isOwner: row["is_owner"],
+                namedBy: namedBy.flatMap(MeetingSpeakerNamer.init(rawValue:)), mergedInto: row["merged_into"])
         }
     }
 
@@ -1066,17 +1165,70 @@ extension LocalStore {
 
     private static func insertSegment(
         _ db: Database, meetingID: String, track: MeetingTrack, pass: TranscriptPass, _ segment: MeetingSegmentDraft,
-        taint: SegmentTaint
+        taint: SegmentTaint, speakerID: String? = nil, speakerMoved: Bool = false
     ) throws {
+        // A store opened before the speaker migration (tests at an older target) never has a speaker to write.
+        let speaker = speakerID != nil || speakerMoved
+        var values: [(any DatabaseValueConvertible)?] = [
+            newID(), meetingID, track.rawValue, pass.rawValue, segment.startMs, segment.endMs, segment.text,
+            taint.rawValue, segment.gated ? 1 : 0,
+        ]
+        if speaker { values += [speakerID, speakerMoved ? 1 : 0] }
+        let columns = speaker ? ", speaker_id, speaker_moved" : ""
+        let marks = speaker ? ", ?, ?" : ""
         try db.execute(
             sql: """
-                INSERT INTO transcript_segment (id, meeting_id, track, pass, start_ms, end_ms, text, taint, gated)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO transcript_segment (
+                  id, meeting_id, track, pass, start_ms, end_ms, text, taint, gated\(columns)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?\(marks))
                 """,
-            arguments: [
-                newID(), meetingID, track.rawValue, pass.rawValue, segment.startMs, segment.endMs, segment.text,
-                taint.rawValue, segment.gated ? 1 : 0,
-            ])
+            arguments: StatementArguments(values))
+    }
+
+    /// Whether the store has the speaker tables; a store opened at an older migration target (tests) has not.
+    static func hasSpeakers(_ db: Database) throws -> Bool {
+        try db.tableExists("meeting_speaker")
+    }
+
+    /// Adds a `meeting_speaker` row for each new speaker of a pass, numbered after `after` in index order (the pass
+    /// numbers its speakers by first speech). Returns the row id for each index.
+    private static func addSpeakers(
+        _ db: Database, meetingID: String, track: MeetingTrack, assignments: [MeetingSpeakerMap.Assignment],
+        after: Int
+    ) throws -> [Int: String] {
+        let indexes = Set(
+            assignments.compactMap { assignment -> Int? in
+                guard case .new(let index)? = assignment.speaker else { return nil }
+                return index
+            }
+        ).sorted()
+        var added: [Int: String] = [:]
+        for (offset, index) in indexes.enumerated() {
+            let id = newID()
+            try db.execute(
+                sql: "INSERT INTO meeting_speaker (id, meeting_id, track, ordinal) VALUES (?, ?, ?, ?)",
+                arguments: [id, meetingID, track.rawValue, after + offset + 1])
+            added[index] = id
+        }
+        return added
+    }
+
+    /// Deletes the meeting's speakers that have no line left, except one that a speaker with lines is joined into,
+    /// directly or along a chain: deleting it would take the name off those lines (D8). A join loop with no line goes
+    /// too (`UNION` stops the walk at a speaker already kept). Their journal values go with them (`v46` triggers).
+    static func removeUnheardSpeakers(_ db: Database, meetingID: String) throws {
+        guard try hasSpeakers(db) else { return }
+        try db.execute(
+            sql: """
+                WITH RECURSIVE kept(id) AS (
+                  SELECT m.id FROM meeting_speaker m WHERE m.meeting_id = ?1
+                    AND EXISTS (SELECT 1 FROM transcript_segment s WHERE s.speaker_id = m.id)
+                  UNION
+                  SELECT m.merged_into FROM meeting_speaker m JOIN kept ON m.id = kept.id
+                  WHERE m.merged_into IS NOT NULL
+                )
+                DELETE FROM meeting_speaker WHERE meeting_id = ?1 AND id NOT IN (SELECT id FROM kept)
+                """, arguments: [meetingID])
     }
 
     private static func meetingRecord(
@@ -1099,7 +1251,9 @@ extension LocalStore {
             autoStopReason: row["auto_stop_reason"], trashedAt: date("trashed_at"), language: row["language"],
             durationMs: row["duration_ms"], finalEngine: row["final_engine"], finalMs: row["final_ms"],
             finalStoppedMs: row["final_stopped_ms"], speakerOthers: row["speaker_others"],
-            redactionGeneration: row["redaction_generation"], recordings: recordings,
+            redactionGeneration: row["redaction_generation"],
+            comparesVoices: (row["compares_voices"] as Bool?) ?? false,
+            recordings: recordings,
             spans: spans)
     }
 }

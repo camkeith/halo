@@ -122,6 +122,57 @@ import Testing
         }
     }
 
+    /// A speaker's name and the call audio's name are words the owner typed. The question names a call that says the
+    /// memory there now, and the name before a rename, which Undo could bring back, is the owner's earlier text: it goes
+    /// when they choose that, and the name the call shows now stays.
+    @Test(arguments: ["speaker", "callAudio"]) func aSpeakerName(place: String) async throws {
+        try await withAskStore { store, fixture in
+            let token = memoryToken()
+            let words = "Jon leads \(token)"
+            let id = try await store.save(words, from: .typed(typed(words)))
+            let call = try await finishedMeeting(
+                store, at: askEpoch, seconds: 4, state: .processing, audioExpiresAt: askEpoch.addingTimeInterval(86_400)
+            )
+            try await store.replaceSegments(
+                meetingID: call, track: .others,
+                with: [
+                    // The call audio's name shows, and can be renamed, only while the call has no speakers.
+                    MeetingSegmentDraft(
+                        startMs: 0, endMs: 900, text: "Harbor opens in May", speaker: place == "speaker" ? 0 : nil),
+                    MeetingSegmentDraft(
+                        startMs: 1_500, endMs: 2_400, text: "Docks are full", speaker: place == "speaker" ? 1 : nil),
+                ], engine: "parakeetUltra", ms: 1)
+            try await store.setMeetingState(id: call, .done)
+            let speaker = try await store.meetingSpeakers(id: call).first?.id ?? ""
+            #expect(speaker.isEmpty == (place != "speaker"))
+            func name(_ text: String) async throws -> String? {
+                place == "speaker"
+                    ? try await store.nameMeetingSpeakers(meetingID: call, names: [speaker: text], at: askEpoch)
+                    : try await store.renameOthersSpeaker(id: call, label: text, at: askEpoch)
+            }
+            func shown() async throws -> String? {
+                place == "speaker"
+                    ? try await store.meetingSpeakers(id: call).first { $0.id == speaker }?.name
+                    : try await store.meeting(id: call)?.speakerOthers
+            }
+            try #require(try await name(words) != nil)
+            let now = try await store.memoryForgetQuestion(id: id)
+            #expect(now.alsoIn.map(\.id) == [call] && !now.alsoIn.contains(where: \.isEarlier))
+            let rename = try #require(try await name("Ana"))
+            let question = try await store.memoryForgetQuestion(id: id)
+            #expect(question.alsoIn.map(\.id) == [call] && question.alsoIn.allSatisfy(\.isEarlier))
+            #expect(question.alsoIn.first?.earlier?.speakerNames.isEmpty == false)
+            #expect(question.alsoIn.first?.earlier?.titles.isEmpty == true)
+            try await store.forgetMemory(question, eraseDictation: true, removeEarlier: true)
+            #expect(try await remains(of: token, store, fixture) == [])
+            #expect(try await shown() == "Ana")
+            let state = try await store.withDatabase { db in
+                try String.fetchOne(db, sql: "SELECT undo_state FROM change_set WHERE id = ?", arguments: [rename])
+            }
+            #expect(state == "tombstone", "Undo of the rename would bring the words back")
+        }
+    }
+
     /// Restore Previous Transcript would bring the words back, in any of its texts.
     @Test(arguments: ["raw", "cleaned", "corrected"]) func aReplacedTranscript(place: String) async throws {
         try await withAskStore { store, fixture in

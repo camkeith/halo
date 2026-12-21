@@ -26,7 +26,7 @@ import Testing
     private let windows = WindowKeeper()
     private static let session = UUID()
     private static let longWords =
-        "Send the revised pricing deck to Priya before the review on Thursday, and copy Marco on the thread so he "
+        "Send the revised pricing deck to Jon before the review on Thursday, and copy Cameron on the thread so he "
         + "can check the numbers for the second quarter against the forecast."
 
     // MARK: Fixtures

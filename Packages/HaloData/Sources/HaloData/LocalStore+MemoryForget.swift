@@ -54,6 +54,13 @@ public struct MemoryForgetQuestion: Equatable, Sendable {
         public internal(set) var hasTranscript = false
         /// Journal rows of renames.
         public internal(set) var titles: [String] = []
+        /// Journal rows of the names a call's speakers and its call audio were given.
+        public internal(set) var speakerNames: [String] = []
+        /// The call audio's name says it while the call's speakers hide it, so the owner cannot rename it: Erase
+        /// clears it through the journal. It is the meeting's current name, not an old one.
+        public internal(set) var hiddenCallLabel = false
+        /// The journal rows that hold that hidden name, kept apart from `speakerNames` (old names).
+        var callLabelFields: [String] = []
         /// Summary lines that go.
         var lines: [String] = []
         /// Summary lines that stay, without the words Halo wrote first.
@@ -711,8 +718,19 @@ struct MemoryMentions {
                 }
             }
         }
-        // A call's title, and the lines of its summary, are in no index.
+        // A call's title, the names its speakers were given, and the lines of its summary, are in no index.
         try addScanned("SELECT id, trashed_at IS NOT NULL AS trashed, title AS said FROM meeting", .meeting)
+        try addScanned(
+            """
+            SELECT id, trashed_at IS NOT NULL AS trashed, speaker_others AS said FROM meeting
+            WHERE speaker_others IS NOT NULL
+            """, .meeting)
+        try addScanned(
+            """
+            SELECT meeting.id, meeting.trashed_at IS NOT NULL AS trashed, meeting_speaker.name AS said
+            FROM meeting_speaker JOIN meeting ON meeting.id = meeting_speaker.meeting_id
+            WHERE meeting_speaker.name IS NOT NULL
+            """, .meeting)
         try addScanned(
             """
             SELECT coalesce(heading || ' ', '') || text AS said, meeting.id, meeting.trashed_at IS NOT NULL AS trashed

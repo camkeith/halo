@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// What the meeting page does. The App routes each closure to the meeting coordinator and the store.
@@ -19,6 +20,11 @@ public struct MeetingViewActions: Sendable {
     /// Erase what one transcript row says, with its audio and everything written from this meeting.
     public var redact: @MainActor @Sendable (_ segmentID: String) -> Void
     public var summary: @MainActor @Sendable (MeetingSummaryAction) -> Void
+    /// The Speakers sheet's Save: the changed names by speaker id, nil clearing one (add-meeting-speakers).
+    public var nameSpeakers: @MainActor @Sendable ([String: String?]) -> Void
+    /// Marks the meeting as one whose voices may be compared and writes its final transcript again.
+    public var tellSpeakersApart: @MainActor @Sendable () -> Void
+    public var downloadSpeakerModel: @MainActor @Sendable () -> Void
     /// Called as the lazy stack builds a row (the long-meeting test counts them).
     public var rowAppeared: (@MainActor @Sendable (String) -> Void)?
 
@@ -34,6 +40,9 @@ public struct MeetingViewActions: Sendable {
         delete: @escaping @MainActor @Sendable () -> Void = {},
         redact: @escaping @MainActor @Sendable (_ segmentID: String) -> Void = { _ in },
         summary: @escaping @MainActor @Sendable (MeetingSummaryAction) -> Void = { _ in },
+        nameSpeakers: @escaping @MainActor @Sendable ([String: String?]) -> Void = { _ in },
+        tellSpeakersApart: @escaping @MainActor @Sendable () -> Void = {},
+        downloadSpeakerModel: @escaping @MainActor @Sendable () -> Void = {},
         rowAppeared: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.rename = rename
@@ -47,6 +56,9 @@ public struct MeetingViewActions: Sendable {
         self.delete = delete
         self.redact = redact
         self.summary = summary
+        self.nameSpeakers = nameSpeakers
+        self.tellSpeakersApart = tellSpeakersApart
+        self.downloadSpeakerModel = downloadSpeakerModel
         self.rowAppeared = rowAppeared
     }
 }
@@ -56,6 +68,11 @@ public enum MeetingViewDialog: Sendable, Equatable {
     case renameCallAudio
     case delete
     case redact(segmentID: String)
+    /// The Speakers sheet, with the focus in one speaker's row; fixtures pass `typed` to show that row's field after
+    /// Save refused it.
+    case speakers(focus: String?, typed: String? = nil)
+    /// Redo Final Transcript's or Retry's question once a speaker has a name (`MeetingViewState.redoAsks`).
+    case redo(MeetingNoteAction)
 }
 
 /// What a finished meeting's page shows under its header.
@@ -156,7 +173,7 @@ public struct MeetingView: View {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xl2) {
                 MeetingHeader(state: state, actions: actions)
                 if !state.notes.isEmpty || state.redoTitle != S.redo(in: nil) && state.redoEnabled {
-                    MeetingNotes(state: state, actions: actions)
+                    MeetingNotes(state: state, actions: actions, redo: { redo($0) })
                 }
                 if summary != nil {
                     Picker("Show", selection: $tab) {
@@ -228,10 +245,15 @@ public struct MeetingView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button(S.renameCallAudio) { dialog = .renameCallAudio }
-                        .disabled(!state.renameEnabled)
-                        .help(S.renameHint)
-                    Button(state.redoTitle) { actions.perform(.redoFinalTranscript) }
+                    if state.speakersShown {
+                        Button(MeetingSpeakersSheetState.menuTitle) { dialog = .speakers(focus: nil) }
+                    }
+                    if state.renameShown {
+                        Button(S.renameCallAudio) { dialog = .renameCallAudio }
+                            .disabled(!state.renameEnabled)
+                            .help(S.renameHint)
+                    }
+                    Button(state.redoTitle) { redo() }
                         .disabled(!state.redoEnabled)
                     if let summary { summaryMenu(summary) }
                     Divider()
@@ -248,6 +270,27 @@ public struct MeetingView: View {
                 dialog = nil
                 if let label { actions.renameCallAudio(label) }
             }
+        }
+        .sheet(isPresented: speakersPresented) {
+            MeetingSpeakersSheet(
+                state: state.speakers, focus: speakersFocus, typed: speakersTyped,
+                replay: replay?.isAvailable == true ? replay : nil,
+                download: { actions.downloadSpeakerModel() }, tellApart: { actions.tellSpeakersApart() }
+            ) { names in
+                dialog = nil
+                if let names, !names.isEmpty { actions.nameSpeakers(names) }
+            }
+        }
+        .sheet(isPresented: redoAsking) {
+            HaloDestructiveConfirmation(
+                title: S.redoQuestion, message: S.redoMessage,
+                confirmTitle: redoAction == .retry ? MeetingNoteAction.retry.title : state.redoTitle,
+                cancel: { dialog = nil },
+                confirm: {
+                    guard let action = redoAction else { return }
+                    dialog = nil
+                    actions.perform(action)
+                })
         }
         .sheet(isPresented: presented(.delete)) {
             HaloDestructiveConfirmation(
@@ -312,6 +355,48 @@ public struct MeetingView: View {
             set: { if !$0, case .redact = dialog { dialog = nil } })
     }
 
+    private var speakersPresented: Binding<Bool> {
+        Binding(
+            get: { if case .speakers = dialog { true } else { false } },
+            set: { if !$0, case .speakers = dialog { dialog = nil } })
+    }
+
+    /// The menu over a line's words: Remember Line… (when Memory is on), then Redact….
+    private func rowMenuItems(_ row: MeetingRow) -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if let remember = actions.remember {
+            items.append(MenuAction.item(S.rememberLine) { remember(row.id, row.text) })
+        }
+        items.append(MenuAction.item(S.redact, isEnabled: state.redactEnabled) { dialog = .redact(segmentID: row.id) })
+        return items
+    }
+
+    private func openSpeakers(_ row: MeetingRow) -> (@MainActor () -> Void)? {
+        guard state.speakersShown, let speaker = row.speakerID else { return nil }
+        return { dialog = .speakers(focus: speaker) }
+    }
+
+    private var speakersFocus: String? {
+        if case .speakers(let focus, _) = dialog { focus } else { nil }
+    }
+
+    private var speakersTyped: String? {
+        if case .speakers(_, let typed) = dialog { typed } else { nil }
+    }
+
+    /// Redo Final Transcript and Retry: straight away, or after the question when a speaker has a name.
+    private func redo(_ action: MeetingNoteAction = .redoFinalTranscript) {
+        if state.redoAsks { dialog = .redo(action) } else { actions.perform(action) }
+    }
+
+    private var redoAction: MeetingNoteAction? {
+        if case .redo(let action) = dialog { action } else { nil }
+    }
+
+    private var redoAsking: Binding<Bool> {
+        Binding(get: { redoAction != nil }, set: { if !$0, redoAction != nil { dialog = nil } })
+    }
+
     private func presented(_ which: MeetingViewDialog) -> Binding<Bool> {
         Binding(get: { dialog == which }, set: { if !$0, dialog == which { dialog = nil } })
     }
@@ -329,16 +414,8 @@ public struct MeetingView: View {
                         MeetingRowView(
                             row: row, collapsed: collapsed, cited: citedSegments.contains(row.id),
                             replay: replay?.isAvailable == true ? replay : nil,
-                            menuItems: {
-                                (actions.remember.map { remember in
-                                    [MenuAction.item(S.rememberLine) { remember(row.id, row.text) }]
-                                } ?? [])
-                                    + [
-                                        MenuAction.item(S.redact, isEnabled: state.redactEnabled) {
-                                            dialog = .redact(segmentID: row.id)
-                                        }
-                                    ]
-                            },
+                            openSpeakers: openSpeakers(row),
+                            menuItems: { rowMenuItems(row) },
                             remember: remember, redact: state.redactEnabled ? redact : nil
                         )
                         .id(item.id)
@@ -469,6 +546,8 @@ private struct MeetingHeader: View {
 private struct MeetingNotes: View {
     let state: MeetingViewState
     let actions: MeetingViewActions
+    /// Redo and Retry go through the page, which asks first when a speaker has a name.
+    let redo: (MeetingNoteAction) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -489,14 +568,19 @@ private struct MeetingNotes: View {
                     }
                     Spacer(minLength: HaloTokens.Spacing.sm)
                     if let action = note.action {
-                        Button(action.title) { actions.perform(action) }
-                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                        Button(action.title) {
+                            switch action {
+                            case .redoFinalTranscript, .retry: redo(action)
+                            default: actions.perform(action)
+                            }
+                        }
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                     }
                 }
                 .accessibilityElement(children: .combine)
             }
             if state.redoEnabled, state.redoTitle != MeetingViewState.redo(in: nil) {
-                Button(state.redoTitle) { actions.perform(.redoFinalTranscript) }
+                Button(state.redoTitle) { redo(.redoFinalTranscript) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
             }
         }
@@ -515,6 +599,8 @@ struct MeetingRowView: View {
     let cited: Bool
     /// Set while the meeting's audio is ready.
     let replay: MeetingReplayReader?
+    /// A click on a separated speaker's name opens the Speakers sheet at that speaker.
+    let openSpeakers: (@MainActor () -> Void)?
     let menuItems: @MainActor () -> [NSMenuItem]
     /// Remember Line…, while Memory is offered.
     let remember: (() -> Void)?
@@ -564,6 +650,7 @@ struct MeetingRowView: View {
         .accessibilityHint(row.speakerHint ?? "")
         .accessibilityActions {
             if let play { Button(MeetingViewState.playFromHere, action: play) }
+            if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
             ForEach(lineActions.filter { $0.run != nil }, id: \.title) { action in
                 Button(action.title) { action.run?() }
             }
@@ -619,12 +706,23 @@ struct MeetingRowView: View {
         }
     }
 
-    private var speaker: some View {
-        Text(row.speakerName)
+    @ViewBuilder private var speaker: some View {
+        if let openSpeakers {
+            Button(action: openSpeakers) { speakerText }
+                .buttonStyle(.plain)
+                .focusable(false)
+        } else {
+            speakerText
+        }
+    }
+
+    private var speakerText: some View {
+        Text(MeetingSpeakerNames.isolated(row.speakerName))
             .haloTextStyle(Self.speakerStyle)
             .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.labelToken.color)
             .lineLimit(1)
-            .help(row.speakerHint ?? "")
+            // A long name is cut in its gutter; the tag shows it whole.
+            .help(row.speakerHint ?? (row.speakerID == nil ? "" : MeetingSpeakerNames.isolated(row.speakerName)))
     }
 
     private var text: some View {

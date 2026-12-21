@@ -619,7 +619,7 @@ import Testing
             textToken: HaloTokens.Color.ink, speakerHint: nil)
         let (window, host) = Self.host(
             MeetingRowView(
-                row: row, collapsed: false, cited: false, replay: nil, menuItems: { [] },
+                row: row, collapsed: false, cited: false, replay: nil, openSpeakers: nil, menuItems: { [] },
                 remember: remembers ? { remembered += 1 } : nil, redact: redacts ? { redacted += 1 } : nil))
         defer { window.close() }
         let app = NSApplication.shared

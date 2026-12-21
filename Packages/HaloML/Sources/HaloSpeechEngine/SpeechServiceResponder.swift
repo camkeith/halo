@@ -76,6 +76,10 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         var bySlot: [Slot: String] = [:]
         /// Timing passes still finishing, so `cancelSession` can stop them between windows.
         var timing: [String: OSAllocatedUnfairLock<Bool>] = [:]
+        /// Meeting passes still finishing (a speaker separation can wait as long as a live meeting runs), so
+        /// `cancelSession` and `deinit` stop them and free their audio (add-meeting-speakers D4). They no longer hold
+        /// a slot or the P3 class.
+        var finishingMeetings: [String: OpenMeeting] = [:]
 
         /// Removes the session in `slot`, if any, and returns what to cancel.
         mutating func vacate(_ slot: Slot) -> (session: OpenSession?, meeting: OpenMeeting?) {
@@ -101,10 +105,11 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
     /// A dropped connection releases its sessions, so a dictation or live meeting left open by a crashed app never
     /// holds the P3 class of the shared engine (add-meeting-capture D8).
     deinit {
-        let (sessions, meetings) = open.withLock { table in
+        let (sessions, meetings, finishing) = open.withLock { table in
             defer { table = Table() }
-            return (Array(table.byID.values), Array(table.meetings.values))
+            return (Array(table.byID.values), Array(table.meetings.values), Array(table.finishingMeetings.values))
         }
+        for meeting in finishing { meeting.cancel() }
         for session in sessions {
             engine.sessionClosed(session.kind)
             session.cancel()
@@ -344,6 +349,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
     }
 
     public func cancelSession(sessionID: String) {
+        let finishing = open.withLock { $0.finishingMeetings.removeValue(forKey: sessionID) }
+        finishing?.cancel()
         let (session, meeting) = open.withLock { table -> (OpenSession?, OpenMeeting?) in
             table.timing[sessionID]?.withLock { $0 = true }
             if let session = table.byID.removeValue(forKey: sessionID) {
@@ -405,11 +412,13 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         open.withLock { table in _ = table.meetings[sessionID]?.operations.yield(.gate(on)) }
     }
 
-    /// Ends a meeting session after every operation sent before it, and replies with its transcript.
+    /// Ends a meeting session after every operation sent before it, and replies with its transcript. Until it has
+    /// replied, `cancelSession` still reaches it; a cancelled finish replies too.
     public func finishMeetingSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
         let finished = open.withLock { table -> OpenMeeting? in
             guard let meeting = table.meetings.removeValue(forKey: sessionID) else { return nil }
             if table.bySlot[meeting.slot] == sessionID { table.bySlot[meeting.slot] = nil }
+            table.finishingMeetings[sessionID] = meeting
             return meeting
         }
         guard let finished else {
@@ -420,7 +429,9 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
         engine.sessionClosed(finished.slot.kind)
         finished.operations.finish()
+        let open = open
         Task(priority: .utility) {
+            defer { _ = open.withLock { $0.finishingMeetings.removeValue(forKey: sessionID) } }
             switch await finished.consumer.value {
             case .success((_, let session)):
                 Self.send(await session.finish(), to: reply)

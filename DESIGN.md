@@ -59,6 +59,8 @@ colors:
   info-dark: "#7cb0e5"
   bar-tint: "#e2e7e4"
   bar-tint-dark: "#202522"
+  dial-hover: "#b7bdba"
+  dial-hover-dark: "#454b48"
   bar-tint-hover: "#eaeeec"
   bar-tint-hover-dark: "#282d2a"
   island-hull: "#000000"
@@ -444,6 +446,10 @@ components:
     rounded: "{rounded.xl}"
     height: 64px
     width: 216px
+  sheet:
+    backgroundColor: "{colors.surface}"
+    borderColor: "{colors.rule}"
+    increaseContrastBorderColor: "{colors.border}"
   island-ask-ring:
     color: "{colors.ink-2}"
     countColor: "{colors.ink-2}"
@@ -639,6 +645,8 @@ Glass never appears on transcripts, summaries, notes, list rows, tables, sheets,
 **Tint rule.** System glass stays untinted. Halo's own glass (the bar) carries the stone tint at 92 percent so the ground under gold is known, and the mark sits in an opaque well.
 
 **Reduce Transparency.** System glass becomes opaque by itself. The bar becomes a solid bar-tint plate with a 1pt rule stroke, same shape, same layout. In the live bar's non-key, clear `NSPanel`, SwiftUI glass adapts to the windows behind it instead of carrying its tint (a light bar over a dark window measured 2.60:1 for its label, issue #118), so the panel uses `NSVisualEffectView(material: .hudWindow, blendingMode: .behindWindow, state: .active)` behind the same SwiftUI content with the stone tint layered on top as a plain fill (`FloatingBarView(hostMaterial: true)`). Test both paths over a white document, a black terminal, a mid-grey photo and full-screen video, with Reduce Transparency and Increase Contrast each on and off.
+
+**Sheets are raised.** A sheet of rows and fields over a page (the meeting's Speakers sheet) is opaque `surface`, one step above the page's `ground`, with a 1pt `rule` hairline inside the sheet's own edge (`border` under Increase Contrast), drawn on the window's concentric shape (`sheet`). A `ground` sheet over a dark page has no edge and reads as text floating over the page.
 
 **Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. The Ask composer casts none: its fill alone separates it from the page. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
 
@@ -1041,3 +1049,4 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 | 2026-12-18 | The floating bar's well is a 40 by 28 capsule on `surface` (was a 28 pt square, radius 8), every dictation and meeting width grows 12 pt, and the bar answers the pointer: `bar-tint-hover`, a deeper shadow, and one ink figure-eight while Paused (`add-small-requests` D5) | Owner, 2026-12-07: the tall white pill around the mark looked squeezed, and the bar should move on hover. The front matter said `sunken` for the well while the app drew `surface`; `sunken` equals `bar-tint` in dark, so the app's choice stands and the document now matches |
 | 2026-12-18 | Action items is one list grouped To do, Waiting and Done (`add-meeting-notes`), not a drag board: every item stays readable at the narrowest window and reachable from the keyboard. A finished meeting has Summary and Transcript tabs | `add-meeting-notes` D8, D9 |
 | 2026-12-19 | A task Halo finds is a row under Suggested action items with the words it came from and plain Add and Dismiss buttons; it joins Action items only when the person adds or changes it. Rows have no border, and a soft `sidebar-selection` fill on hover | `add-meeting-notes` D23 |
+| 2026-12-20 | The notch dial icon button hover fills `dial-hover` (#454b48 in the fixed-dark island, 1.74:1 over `sunken`), with ink on it (7.40:1); no gold, no glow, the hull stays black | Owner: the old hover (`sidebar-selection`, 1.28:1 over `sunken`) was too faint to see on the hull |
