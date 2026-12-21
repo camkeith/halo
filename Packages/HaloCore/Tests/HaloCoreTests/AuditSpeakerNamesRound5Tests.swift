@@ -17,12 +17,12 @@ import Testing
         "\u{05D3}\u{05B8}\u{05BC}\u{05D5}\u{05B4}\u{05D3}", "\u{200F}\u{05D3}\u{05D5}\u{05D3} 2",
         "\u{0645}\u{064F}\u{062D}\u{064E}\u{0645}\u{0651}\u{064E}\u{062F}",
         "\u{0645}\u{062D}\u{0645}\u{062F} \u{061C}2",
-        "\u{2068}\u{05D3}\u{05D5}\u{05D3}\u{2069} Jon", "\u{2066}a\u{2067}b\u{2069}c\u{2069}",
+        "\u{2068}\u{05D3}\u{05D5}\u{05D3}\u{2069} Jon", "\u{2066}\u{05D0}\u{2067}b\u{2069}c\u{2069}",
         // Flags: regional, tag flags with letters and digits, two in a row, inside an isolate
         "\u{1F1EC}\u{1F1E7} Ana", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
         "\u{1F3F4}\u{E0075}\u{E0073}\u{E0030}\u{E0036}\u{E007F}",
         "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}",
-        "\u{2068}\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\u{2069}",
+        "\u{05D0}\u{2068}\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\u{2069}",
         // Private use and unassigned (each draws a glyph on a Mac: the Apple logo or a LastResort box)
         "\u{F8FF}", "\u{E000}", "\u{F0000}", "Me\u{F8FF}", "x\u{1FAFF}", "\u{0378}",
         // Emoji selectors that stay at the end
@@ -44,7 +44,7 @@ import Testing
     @Test(arguments: [
         ("\u{2067}\u{05D3}\u{05D5}\u{05D3}", "\u{05D3}\u{05D5}\u{05D3}"),
         ("\u{05D3}\u{05D5}\u{05D3}\u{2069}", "\u{05D3}\u{05D5}\u{05D3}"),
-        ("\u{2066}a\u{2067}b\u{2069}", "a\u{2067}b\u{2069}"),
+        ("\u{2066}\u{05D0}\u{2067}b\u{2069}", "\u{05D0}\u{2067}b\u{2069}"),
         ("\u{2069}a\u{2066}", "a"),
         ("\u{202E}Jon\u{202C}", "Jon"),
     ])

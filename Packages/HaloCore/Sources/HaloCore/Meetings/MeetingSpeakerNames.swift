@@ -70,21 +70,22 @@ public enum MeetingSpeakerNames {
     /// The one name rule for the Speakers sheet and the store. Only the owner names their speakers, so a name that
     /// merely looks like a label deceives nobody; the rule only keeps a name from being taken for one of the
     /// transcript's labels, and keeps it one visible line. Every scalar stays as typed (no normalization) except:
-    /// - format, control and other default-ignorable characters go, apart from the direction marks (LRM, RLM, ALM),
-    ///   isolates closed by a PDI, and joiners and selectors after a character that is not a space;
+    /// - format, control and other default-ignorable characters go, apart from joiners and selectors after a
+    ///   character that is not a space, and, in a name with a right-to-left letter, the direction marks (LRM, RLM,
+    ///   ALM) and isolates closed by a PDI; a name with no right-to-left letter keeps no mark or isolate, so what it
+    ///   stores is what it draws;
     /// - tag characters go outside a well-formed emoji tag flag (U+1F3F4, one to seven tag letters or digits, U+E007F);
     /// - a joiner or selector with nothing before it (at the start or after a space) goes, and at the end a joiner,
     ///   the Mongolian vowel separator, or a text or emoji selector after a character that is not an emoji goes
     ///   (an emoji's selector, an ideographic variation selector and the free variation selectors stay);
     /// - tabs, line breaks and the blanks (braille, Hangul and Khitan fillers) become U+0020, and each run of spaces
-    ///   keeps only its first, so a typed U+3000 or no-break space stays; spaces at either end go, but a space next to
-    ///   a kept direction mark stays.
+    ///   keeps only its first, so a typed U+3000 or no-break space stays; a space at the very start or end goes (a
+    ///   kept direction mark between spaces splits their run).
     /// Private-use and unassigned characters stay and count as drawing (the Apple logo is a name). Text of only
     /// White_Space is no name; text that draws nothing is refused. The name is a label when, without the direction
     /// marks, isolates, joiners, selectors and tags, in compatibility form, without case and with its spaces as single
     /// spaces, it is exactly "me", "others", "in the room" or "speaker" followed by a number (with or without the
-    /// space), or, when it holds a direction mark or isolate, its words in the other order are. Accents and other
-    /// scripts are never folded, so "Mẹ" and "Με" stay names.
+    /// space). Accents and other scripts are never folded, so "Mẹ" and "Με" stay names.
     public static func typedName(_ text: String) -> TypedName {
         let typed = Array(text.unicodeScalars)
         if typed.allSatisfy(\.properties.isWhitespace) { return .none }
@@ -138,25 +139,33 @@ public enum MeetingSpeakerNames {
         // An isolate left open would carry its direction into the rest of the line.
         kept = kept.enumerated().filter { !isIsolate($0.element.value) || closedIsolates.contains($0.offset) }.map(
             \.element)
+        // Without a right-to-left letter every run draws left to right, so a mark can only reorder the name into
+        // something it does not say ("‏e‏M" draws "Me"): the marks go, and what is stored is what draws.
+        if !kept.contains(where: isRightToLeftLetter) { kept.removeAll { isDirection($0.value) } }
         var words = spaced(kept)
         while let last = words.last, endsNothing(last, after: words.dropLast().last) { words.removeLast() }
         let name = String(String.UnicodeScalarView(words))
         guard words.contains(where: drawsGlyph) else { return .invisible }
         let plain = String(
             String.UnicodeScalarView(
-                spaced(
-                    words.filter { !isModifier($0.value) && !isTag($0.value) && !isDirection($0.value) }
-                        .map { isSpace($0) ? " " : $0 })))
+                words.filter { !isModifier($0.value) && !isTag($0.value) && !isDirection($0.value) }
+                    .map { isSpace($0) ? " " : $0 }))
         let folded = plain.precomposedStringWithCompatibilityMapping.folding(options: .caseInsensitive, locale: nil)
             .split(separator: " ").joined(separator: " ")
-        if isLabel(folded) { return .label(name) }
-        // A direction mark or isolate can draw the words in the other order: "‏2 Speaker" draws "Speaker 2".
-        if words.contains(where: { isDirection($0.value) }),
-            isLabel(folded.split(separator: " ").reversed().joined(separator: " "))
-        {
-            return .label(name)
+        return isLabel(folded) ? .label(name) : .name(name)
+    }
+
+    /// A strong right-to-left letter: Hebrew, Arabic, Syriac, Thaana, N'Ko and the other scripts in U+0590 to U+08FF,
+    /// their presentation forms, and the right-to-left blocks of the supplementary planes.
+    private static func isRightToLeftLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFE, 0x10800...0x10FFF, 0x1E800...0x1EFFF:
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
+            default: return false
+            }
+        default: return false
         }
-        return .name(name)
     }
 
     /// "me", "others", "in the room", or "speaker" with a number, with or without the space.

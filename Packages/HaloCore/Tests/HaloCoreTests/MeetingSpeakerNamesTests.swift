@@ -188,7 +188,9 @@ import Testing
         // An isolate without its PDI, a PDI without an isolate, and embeddings and overrides go.
         #expect(scalars(MeetingSpeakerNames.storedName("\u{2067}Jon")) == scalars("Jon"))
         #expect(scalars(MeetingSpeakerNames.storedName("Jon\u{2069}")) == scalars("Jon"))
-        #expect(scalars(MeetingSpeakerNames.storedName("\u{2068}A\u{2068}B\u{2069}")) == scalars("A\u{2068}B\u{2069}"))
+        #expect(
+            scalars(MeetingSpeakerNames.storedName("\u{2068}\u{05D3}\u{2068}B\u{2069}"))
+                == scalars("\u{05D3}\u{2068}B\u{2069}"))
         #expect(scalars(MeetingSpeakerNames.storedName("\u{202E}Jon\u{202C}")) == scalars("Jon"))
         // They never hide a label, and alone they draw nothing.
         for text in [
@@ -257,19 +259,38 @@ import Testing
         }
     }
 
-    /// Round 5: a direction mark or isolate that draws a label's words in the other order is a label too.
-    @Test func aMarkThatDrawsALabelIsRefused() {
-        for text in [
-            "\u{200F}2 Speaker", "\u{2067}2 Speaker\u{2069}", "\u{061C}2 speaker", "\u{2067}others\u{2069}",
+    /// Round 6: without a right-to-left letter every run draws left to right, so a name keeps no direction mark or
+    /// isolate, and what is stored is what draws. A mark can then never make a name draw as a label.
+    @Test func aNameWithoutARightToLeftLetterKeepsNoMarks() {
+        for (typed, stored) in [
+            ("\u{200F}2 Speaker", "2 Speaker"), ("\u{2067}2 Speaker\u{2069}", "2 Speaker"),
+            ("2\u{200F}Speaker", "2Speaker"),
+            ("\u{200F}e\u{200F}M", "eM"), ("Jon\u{200E} Rivera", "Jon Rivera"),
+            ("\u{2066}a\u{2067}b\u{2069}c\u{2069}", "abc"),
+            ("\u{2068}\u{1F1EF}\u{1F1F5}\u{2069}", "\u{1F1EF}\u{1F1F5}"),
+            ("\u{200F}\u{0662} Speaker", "\u{0662} Speaker"),
         ] {
+            #expect(
+                scalars(MeetingSpeakerNames.storedName(typed)) == scalars(stored),
+                "\(typed.unicodeScalars.map(\.value))")
+        }
+        // A label written between marks is still the label.
+        for text in ["\u{200F}Speaker 2\u{200F}", "\u{2067}others\u{2069}", "M\u{200F}e", "\u{061C}In the room"] {
             guard case .label = MeetingSpeakerNames.typedName(text) else {
                 Issue.record("not a label: \(text.unicodeScalars.map(\.value))")
                 continue
             }
         }
-        // Without a mark the words draw in the typed order, so they are a name.
-        #expect(MeetingSpeakerNames.storedName("2 Speaker") == "2 Speaker")
-        #expect(MeetingSpeakerNames.storedName("\u{200F}\u{05D3}\u{05D5}\u{05D3} 2") != nil)
+        // A right-to-left letter keeps the marks: it draws itself, so the name cannot draw as a label.
+        let hebrew = "\u{200F}\u{05D3}\u{05D5}\u{05D3} 2"
+        #expect(scalars(MeetingSpeakerNames.storedName(hebrew)) == scalars(hebrew))
+    }
+
+    /// Round 6 (S10): a joiner or selector after a typed space separator has nothing to join, so it goes.
+    @Test func aModifierAfterATypedSpaceGoes() {
+        #expect(scalars(MeetingSpeakerNames.storedName("Jon\u{3000}\u{200D}Rivera")) == scalars("Jon\u{3000}Rivera"))
+        #expect(scalars(MeetingSpeakerNames.storedName("Jon\u{00A0}\u{FE0F}Rivera")) == scalars("Jon\u{00A0}Rivera"))
+        #expect(MeetingSpeakerNames.typedName("Me\u{3000}\u{FE0F}") == .label("Me"))
     }
 
     /// The Khitan filler draws a blank (C2), like the braille blank and the Hangul fillers.
