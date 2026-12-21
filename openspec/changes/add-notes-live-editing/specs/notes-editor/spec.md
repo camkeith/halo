@@ -346,6 +346,11 @@ A block component SHALL never be placed inside front matter, a code block or a t
 - **WHEN** the owner opens the Insert menu, then types "/" in the row
 - **THEN** in both, Table, Divider, Image or PDF…, Template… and every other block component are disabled or not listed, Today's Date is available, a disabled item's tooltip reads "Move out of the table to add this. The + beside the table adds it after the table." and its accessibility help "Move out of the table to add this.", and the table is unchanged apart from the typed `/`
 
+#### Scenario: Template from inside a line
+- **GIVEN** the caret is between `Plans` and ` for Q3` in a paragraph
+- **WHEN** the owner chooses Insert › Template… and a template that starts with `## {{title}}`
+- **THEN** the template goes after that paragraph with a blank line before it, `Plans for Q3` unchanged and still a paragraph, and one Undo "Insert Template" removes it
+
 ### Requirement: Disabled insert items say why
 An insert item that is off because of where the caret is SHALL say why in its tooltip and, when the block "+" lists that item, that the "+" adds it after that block; its accessibility help SHALL say only why it is off.
 
@@ -440,6 +445,15 @@ The Format menu and a Turn Into submenu of the context menu SHALL change the sel
 #### Scenario: Three paragraphs into one callout
 - **WHEN** three paragraphs separated by blank lines are selected and the owner chooses Turn Into › Callout
 - **THEN** the result parses as one callout holding three paragraphs
+
+#### Scenario: Code block with a blank line
+- **GIVEN** a fenced code block whose code holds a blank line
+- **WHEN** the caret is on its second half and the owner chooses Format › Body Text
+- **THEN** both fences are removed, every code line is kept byte for byte, and no fence is left open
+
+#### Scenario: Raw HTML stays as written
+- **WHEN** the caret is in a raw HTML block and the owner opens Format
+- **THEN** the block kind items and Turn Into are disabled, and their help reads "Halo keeps HTML as you wrote it, so it doesn't change this block."
 
 ### Requirement: Kind changes keep the words
 A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends. Body Text on a callout with a title SHALL keep the title as its first paragraph. Turn Into another kind on a callout SHALL first do the same, dropping a head line without a title, and then apply the chosen kind.
@@ -583,11 +597,15 @@ The editor SHALL bind Body Text ⌃⌥⌘0, Heading 1 to 3 ⌃⌥⌘1 to ⌃⌥�
 - **THEN** every new chord is present once, owned by `add-notes-live-editing`, and no chord appears twice
 
 ### Requirement: Shortcuts under VoiceOver
-While VoiceOver runs, the Keyboard Shortcuts sheet SHALL mark every chord that holds both ⌃ and ⌥ as taken by VoiceOver and point to the menu, which SHALL still reach every such item.
+While VoiceOver runs, the Keyboard Shortcuts sheet SHALL mark every menu chord it lists that holds both ⌃ and ⌥ as taken by VoiceOver and point to the menu, which SHALL still reach every such item. ⌃ and ⌥ held with ⌘ or ⇧ SHALL NOT start a dictation on the Control and Option dictation key.
 
 #### Scenario: VoiceOver running
 - **WHEN** the Keyboard Shortcuts sheet opens while VoiceOver runs
-- **THEN** Heading 1 ⌃⌥⌘1 and the inspector tab chords say VoiceOver uses them and to use the menu instead
+- **THEN** Body Text ⌃⌥⌘0 and Heading 1 to 3 ⌃⌥⌘1 to ⌃⌥⌘3 say VoiceOver uses them and to use the menu instead
+
+#### Scenario: Heading chord with Control and Option as the dictation key
+- **WHEN** the dictation key is Control and Option and the owner presses ⌃⌥⌘1 in a note
+- **THEN** the line becomes Heading 1 and no dictation starts
 
 ### Requirement: Live Preview qualification
 Halo SHALL show Live Preview only after a TextKit 2 spike on the real editor and the integrated slice pass the typing gate, keep bytes and caret positions right with CRLF, emoji, combining marks, CJK and right-to-left text, keep IME composition working (including a real input method run on a signed build), stay on TextKit 2, keep the stored text unchanged by display, and let VoiceOver reach and press a control inside the text.
