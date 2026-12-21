@@ -12,6 +12,27 @@ public enum HaloMarkdown {
         var parser = Parser(text)
         return parser.run()
     }
+
+    /// A code block or raw HTML block at any depth, as swift-markdown reads it: what Turn Into must not rewrite
+    /// inside a quote, callout or list (add-notes-live-editing D3).
+    struct VerbatimBlock: Equatable {
+        var isHTML: Bool
+        /// From its first line's content to its last line's content end.
+        var range: NSRange
+        /// 0 at the note's top level; more inside a quote, callout or list item.
+        var depth: Int
+        /// Raw HTML only: its line count, from its raw text. cmark ends an HTML block in a container a line
+        /// short when the block holds a blank line, so `range` alone can miss its last line.
+        var lineCount: Int?
+    }
+
+    /// The note's code and raw HTML blocks at every depth, from the block pass alone (no inline pass).
+    static func verbatimBlocks(_ text: String) -> [VerbatimBlock] {
+        var parser = Parser(text)
+        let document = Document(parsing: parser.masked, options: [.disableSmartOpts])
+        for child in document.children { parser.visitBlock(child, depth: 0) }
+        return parser.verbatim
+    }
 }
 
 private struct Parser {
@@ -25,6 +46,7 @@ private struct Parser {
     let shifts: [Int: (at: Int, bytes: Int)]
 
     var blocks: [Block] = []
+    var verbatim: [HaloMarkdown.VerbatimBlock] = []
     var links: [Link] = []
     var tags: [Tag] = []
     var tasks: [TaskItem] = []
@@ -199,14 +221,19 @@ private struct Parser {
             for child in quote.children { visitBlock(child, depth: depth + 1) }
         case let code as CodeBlock:
             if let full = self.range(code) { exclusions.append(full) }
+            verbatim.append(HaloMarkdown.VerbatimBlock(isHTML: false, range: range, depth: depth))
             let fenced = units[range.location] == Unit.backtick || units[range.location] == Unit.tilde
             if depth == 0 { blocks.append(Block(kind: .codeBlock(fenced: fenced), range: range, depth: 0)) }
         case is Markdown.Table:
             if depth == 0 { blocks.append(Block(kind: .table, range: range, depth: 0)) }
         case is ThematicBreak:
             if depth == 0 { blocks.append(Block(kind: .thematicBreak, range: range, depth: 0)) }
-        case is HTMLBlock:
+        case let html as HTMLBlock:
             if let full = self.range(markup) { exclusions.append(full) }
+            let raw = html.rawHTML
+            let lineCount = raw.utf8.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 } + (raw.utf8.last == 0x0A ? 0 : 1)
+            verbatim.append(
+                HaloMarkdown.VerbatimBlock(isHTML: true, range: range, depth: depth, lineCount: lineCount))
             if depth == 0 { blocks.append(Block(kind: .html, range: range, depth: 0)) }
         default:
             for child in markup.children { visitBlock(child, depth: depth + 1) }

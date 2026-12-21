@@ -293,15 +293,23 @@ import Testing
             #expect(quote.toolTip == why, "\(offset)")
             #expect(quote.accessibilityHelp() == why, "\(offset)")
         }
-        // Code inside a quote, and HTML that runs past a blank line, say why too.
+        // Code inside a quote, callout or list, and HTML that runs past a blank line or sits in a quote, say why too.
+        let nestedCode = "Halo keeps code in a quote, callout or list as you wrote it, so it doesn't change this block."
+        let html = "Halo keeps HTML as you wrote it, so it doesn't change this block."
         for (note, offset, why) in [
-            ("> ```\n> x\n> ```\n\nAfter", 8, "Move out of the code in the quote to change this block."),
-            ("<pre>\na\n\nb\n</pre>\n\nAfter", 9, "Halo keeps HTML as you wrote it, so it doesn't change this block."),
+            ("> ```\n> x\n> ```\n\nAfter", 8, nestedCode),
+            ("> [!tip]\n> ```\n> a\n> ```\n\nAfter", 2, nestedCode),
+            ("> - ```\n>   x\n>   ```\n\nAfter", 11, nestedCode),
+            ("<pre>\na\n\nb\n</pre>\n\nAfter", 9, html),
+            ("> <pre>\n> a\n>\n> b\n> </pre>\n\nAfter", 20, html),
         ] {
             let other = EditorHarness(text: note)
             other.textView.setSelectedRange(NSRange(location: offset, length: 0))
             #expect(!other.textView.validateUserInterfaceItem(quote), "\(note)")
             #expect(quote.toolTip == why, "\(note)")
+            // Heading 1 sent anyway (a key equivalent) leaves the note as it was.
+            other.textView.formatHeading1(nil)
+            #expect(other.textView.string == note, "\(note)")
         }
         // Link… with a selection in the properties says why too.
         let link = NSMenuItem(title: "", action: #selector(HaloTextView.formatLink(_:)), keyEquivalent: "")

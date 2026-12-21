@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Raw HTML that runs past a blank line, and code inside a quote (design D3)
+// MARK: - Raw HTML that runs past a blank line (design D3)
 
 extension BlockEdits.Document {
     /// The scan ends every HTML block at a blank line. CommonMark's HTML blocks of types 1 to 5 (`<pre>`,
@@ -82,61 +82,5 @@ extension BlockEdits.Document {
             return true
         }
         return false
-    }
-
-    /// The line starts of the lines of fenced code inside a quote or callout, fence lines included. Turn Into on
-    /// one of them would rewrite one quoted line of the fence and leave the fence open (design D3).
-    func quotedFenceLines(from first: Int, to last: Int) -> Set<Int> {
-        var result: Set<Int> = []
-        for block in blocks where block.range.location <= last && block.range.end >= first {
-            switch block.kind {
-            case .blockQuote, .callout: break
-            default: continue
-            }
-            var fence: (unit: UInt16, length: Int)?
-            var current = line(at: block.range.location)
-            while current.start <= block.range.end {
-                let content = quotedContentStart(current)
-                let run = fenceRun(at: content, end: current.end)
-                if let open = fence {
-                    result.insert(current.start)
-                    if let run, run.unit == open.unit, run.length >= open.length,
-                        units.isBlank(content + run.length, current.end)
-                    {
-                        fence = nil
-                    }
-                } else if let run {
-                    result.insert(current.start)
-                    fence = run
-                }
-                guard current.next > current.start, current.next < units.count else { break }
-                current = line(at: current.next)
-            }
-        }
-        return result
-    }
-
-    /// Where a quoted line's own text starts: past its `>` markers (nested ones too), the optional space after
-    /// each, and up to three spaces of indent.
-    func quotedContentStart(_ current: BlockScanner.Line) -> Int {
-        var index = current.start
-        while true {
-            var spaces = 0
-            while index < current.end, units[index] == Unit.space, spaces < 3 {
-                index += 1
-                spaces += 1
-            }
-            guard index < current.end, units[index] == Unit.greaterThan else { return index }
-            index += 1
-            if index < current.end, Unit.isSpaceOrTab(units[index]) { index += 1 }
-        }
-    }
-
-    /// A run of three or more backticks or tildes at `start`.
-    func fenceRun(at start: Int, end: Int) -> (unit: UInt16, length: Int)? {
-        guard start < end, units[start] == Unit.backtick || units[start] == Unit.tilde else { return nil }
-        var index = start
-        while index < end, units[index] == units[start] { index += 1 }
-        return index - start >= 3 ? (units[start], index - start) : nil
     }
 }

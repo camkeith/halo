@@ -140,7 +140,7 @@ extension BlockEditsTests {
             }
             for start in starts {
                 let caret = NSRange(location: start + 2, length: 0)
-                #expect(BlockEdits.turnIntoRefusal(in: note, selection: caret) == .quotedCode, "\(note) at \(start)")
+                #expect(BlockEdits.turnIntoRefusal(in: note, selection: caret) == .nestedCode, "\(note) at \(start)")
                 #expect(BlockEdits.turnInto(.heading(1), in: note, selection: caret) == nil)
                 #expect(BlockEdits.turnInto(.bodyText(""), in: note, selection: caret) == nil)
             }
@@ -157,15 +157,15 @@ extension BlockEditsTests {
             #expect(BlockEdits.turnIntoRefusal(in: note, selection: tail) == nil, "\(note)")
             if let code {
                 let line = NSRange(location: string.range(of: "> \(code)\n").location + 2, length: 0)
-                #expect(BlockEdits.turnIntoRefusal(in: note, selection: line) == .quotedCode, "\(note)")
+                #expect(BlockEdits.turnIntoRefusal(in: note, selection: line) == .nestedCode, "\(note)")
             }
         }
         let intro = "> Intro\n>\n> ```\n> x\n> ```\n\nAfter"
         #expect(BlockEdits.turnIntoRefusal(in: intro, selection: NSRange(location: 3, length: 0)) == nil)
-        #expect(BlockEdits.turnIntoRefusal(in: intro, selection: NSRange(location: 3, length: 12)) == .quotedCode)
+        #expect(BlockEdits.turnIntoRefusal(in: intro, selection: NSRange(location: 3, length: 12)) == .nestedCode)
         // A selection from a paragraph above into the quoted fence.
         let above = "Plans\n\n> ```\n> x\n> ```"
-        #expect(BlockEdits.turnIntoRefusal(in: above, selection: NSRange(location: 0, length: 16)) == .quotedCode)
+        #expect(BlockEdits.turnIntoRefusal(in: above, selection: NSRange(location: 0, length: 16)) == .nestedCode)
         // A block from a quoted fence goes after the whole quote, the fence unchanged.
         let edit = BlockEdits.insert(.divider, in: intro, selection: NSRange(location: 19, length: 0))
         #expect(

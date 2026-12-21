@@ -25,8 +25,9 @@ extension BlockEdits {
         case table
         /// A raw HTML block: Halo keeps HTML as text and places no marker by its lines.
         case html
-        /// A line of fenced code inside a quote or callout, fence lines included.
-        case quotedCode
+        /// A code block inside a quote, callout or list, which the change would rewrite: one of its lines is
+        /// touched, or a callout's head line takes the whole callout with it.
+        case nestedCode
     }
 
     /// The place that stops Turn Into on `selection`, or nil where it acts.
@@ -42,14 +43,59 @@ extension BlockEdits.Document {
         case .frontMatter: return .frontMatter
         case .body, .codeBlock: break
         }
-        let lines = touchedLines(selection)
-        let html = lines.contains { line in
+        let html = touchedLines(selection).contains { line in
             blockIndex(holding: line.start).map { blocks[$0].kind == .html } ?? false
         }
         if html { return .html }
-        guard let first = lines.first, let last = lines.last else { return nil }
-        let quoted = quotedFenceLines(from: first.start, to: last.start)
-        return lines.contains { quoted.contains($0.start) } ? .quotedCode : nil
+        guard let scope = scope(selection) else { return nil }
+        return verbatimRefusal(lines: [scope.first...scope.last] + unevenlyMovedLines(after: scope.last))
+    }
+
+    /// The nested lines an item leaving its list moves out by less than its content offset (a line indented with a
+    /// tab, say), as one-line ranges. Code or HTML there would not keep its text; lines moved by the whole offset
+    /// keep it. Counted whatever the kind, so a list kind is refused there too.
+    func unevenlyMovedLines(after last: Int) -> [ClosedRange<Int>] {
+        var current = line(at: last)
+        while isBlank(current), let above = previousLine(before: current.start) { current = above }
+        guard let item = marked(current).item, current.next < units.count, current.next != current.start else {
+            return []
+        }
+        return outdentNested(after: item, from: current.next).short.map { $0...$0 }
+    }
+
+    /// Code and raw HTML at any depth that `lines` (ranges of line starts) reach. A top-level code block is not
+    /// refused: Turn Into acts on the whole fence. swift-markdown runs only when a container or HTML block is among
+    /// those lines.
+    func verbatimRefusal(lines: [ClosedRange<Int>]) -> BlockEdits.TurnIntoRefusal? {
+        func reached(_ start: Int, _ end: Int) -> Bool {
+            lines.contains { $0.lowerBound <= end && $0.upperBound >= start }
+        }
+        let reachesContainer = blocks.contains { block in
+            guard reached(block.range.location, lineStart(containing: block.range.end)) else { return false }
+            switch block.kind {
+            case .blockQuote, .callout, .listItem, .html, .footnoteDefinition: return true
+            default: return block.entryState.container != nil
+            }
+        }
+        guard reachesContainer else { return nil }
+        var refusal: BlockEdits.TurnIntoRefusal?
+        for block in HaloMarkdown.verbatimBlocks(text) where block.isHTML || block.depth > 0 {
+            let start = lineStart(containing: block.range.location)
+            var end = lineStart(containing: max(block.range.location, block.range.end - 1))
+            if let count = block.lineCount {
+                var current = line(at: start)
+                var remaining = count - 1
+                while remaining > 0, current.next < units.count, current.next != current.start {
+                    current = line(at: current.next)
+                    remaining -= 1
+                }
+                end = max(end, current.start)
+            }
+            guard reached(start, end) else { continue }
+            if block.isHTML { return .html }
+            refusal = .nestedCode
+        }
+        return refusal
     }
 }
 
@@ -133,40 +179,53 @@ extension BlockEdits.Document {
         case removed(BlockScanner.Line)
     }
 
-    func turnInto(_ requested: BlockEdits.Component, selection: NSRange) -> BlockEdits.Edit? {
-        // The lines to change: every line the selection touches, widened to a whole code block, a whole setext
-        // heading and a whole callout when its head line is touched.
-        let touched = touchedLines(selection)
-        guard var first = touched.first?.start, var last = touched.last?.start else { return nil }
+    /// The lines a Turn Into changes: every line the selection touches, widened to a whole code block, a whole
+    /// setext heading and a whole callout when its head line is touched.
+    struct Scope {
+        var first: Int
+        var last: Int
         var unwrapsCode = false
+        /// Callout on lines of one callout: only its type changes.
         var calloutTypeChange: (range: NSRange, type: String)?
+    }
+
+    func scope(_ selection: NSRange, requested: BlockEdits.Component? = nil) -> Scope? {
+        let touched = touchedLines(selection)
+        guard let first = touched.first?.start, let last = touched.last?.start else { return nil }
+        var scope = Scope(first: first, last: last)
         for current in touched {
             guard let index = blockIndex(holding: current.start) else { continue }
             let block = blocks[index]
             let lastLine = lineStart(containing: block.range.end)
             switch block.kind {
             case .codeBlock(fenced: true):
-                unwrapsCode = true
-                first = min(first, block.range.location)
-                last = max(last, lastLine)
+                scope.unwrapsCode = true
+                scope.first = min(scope.first, block.range.location)
+                scope.last = max(scope.last, lastLine)
             case .heading where lastLine != block.range.location:
-                first = min(first, block.range.location)
-                last = max(last, lastLine)
+                scope.first = min(scope.first, block.range.location)
+                scope.last = max(scope.last, lastLine)
             case .callout:
                 // Callout on lines of one callout changes its type, so its body never splits off.
                 let withinIt = touched.allSatisfy { blockIndex(holding: $0.start) == index }
-                if case .callout(let type) = requested, withinIt {
-                    calloutTypeChange = (calloutTypeRange(line(at: block.range.location)), type)
+                if case .callout(let type)? = requested, withinIt {
+                    scope.calloutTypeChange = (calloutTypeRange(line(at: block.range.location)), type)
                 }
                 if current.start == block.range.location {
-                    first = min(first, block.range.location)
-                    last = max(last, lastLine)
+                    scope.first = min(scope.first, block.range.location)
+                    scope.last = max(scope.last, lastLine)
                 }
             default:
                 break
             }
         }
-        if let change = calloutTypeChange {
+        return scope
+    }
+
+    func turnInto(_ requested: BlockEdits.Component, selection: NSRange) -> BlockEdits.Edit? {
+        guard let scope = scope(selection, requested: requested) else { return nil }
+        let (first, last, unwrapsCode) = (scope.first, scope.last, scope.unwrapsCode)
+        if let change = scope.calloutTypeChange {
             return finish([Piece(range: change.range, text: change.type, caret: nil)], mapping: selection)
         }
         var changes: [Change] = []
@@ -423,11 +482,13 @@ extension BlockEdits.Document {
         return Piece(range: replaced, text: inserted, caret: nil)
     }
 
-    /// The nested lines of `item` from `start` on, each moved out by the item's content offset.
-    func outdentNested(after item: ItemMarker, from start: Int) -> (pieces: [Piece], first: Int?) {
+    /// The nested lines of `item` from `start` on, each moved out by the item's content offset, and the line starts
+    /// of those moved by less (`short`).
+    func outdentNested(after item: ItemMarker, from start: Int) -> (pieces: [Piece], first: Int?, short: [Int]) {
         let width = item.contentStart - item.line.start - (item.hasTask ? 4 : 0)
         var pieces: [Piece] = []
         var first: Int?
+        var short: [Int] = []
         var current = line(at: start)
         while current.start < units.count {
             if !isBlank(current) {
@@ -443,6 +504,7 @@ extension BlockEdits.Document {
                     pieces.append(Piece(range: NSRange(location: current.start, length: remove), text: "", caret: nil))
                     if first == nil { first = current.start }
                 }
+                if remove < width { short.append(current.start) }
             } else if let next = nextNonBlankLine(from: current.next), next.start > current.start {
                 let (columns, _) = units.indentation(next.start, next.end)
                 guard columns > item.indentColumns else { break }
@@ -452,7 +514,7 @@ extension BlockEdits.Document {
             if current.next >= units.count || current.next == current.start { break }
             current = line(at: current.next)
         }
-        return (pieces, first)
+        return (pieces, first, short)
     }
 
     // MARK: Isolation
