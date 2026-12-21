@@ -194,7 +194,9 @@ struct LinkEditorView: View {
                     .datePickerPopover(
                         isPresented: $model.showsDatePicker,
                         state: .constant(
-                            DatePickerState(mode: .date, value: day, now: Date(), calendar: .autoupdatingCurrent))
+                            DatePickerState(
+                                mode: .date, value: day, now: model.source.clock().now,
+                                calendar: model.source.clock().calendar))
                     ) { date in
                         if let date { model.pick(date) }
                     }

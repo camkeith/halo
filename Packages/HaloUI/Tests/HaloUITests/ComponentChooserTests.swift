@@ -181,6 +181,25 @@ import Testing
         #expect(view.string == "Plans\n\n/tab")
     }
 
+    /// Date… opens on the note's clock and calendar, so its today is the one `@` completion uses.
+    @Test func dateOpensOnTheNoteClock() {
+        let harness = editor("Call Jon ")
+        defer { harness.window.close() }
+        let view = harness.textView
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 14, minute: 20))!
+        var source = CompletionSource()
+        source.clock = { NoteClock(now: now, calendar: calendar) }
+        view.completionSource = source
+        view.setSelectedRange(NSRange(location: 9, length: 0))
+        view.insertComponent(.date)
+        #expect(view.componentChoosers.dateBox?.state.now == now)
+        #expect(view.componentChoosers.dateBox?.state.calendar.timeZone == calendar.timeZone)
+        view.componentChoosers.answerDate(nil)
+        #expect(view.componentChoosers.dateBox == nil)
+    }
+
     /// Date… links the chosen day's daily note as `@` does; closing the picker inserts nothing.
     @Test func dateLinksTheDailyNote() throws {
         let harness = editor("Call Jon ")

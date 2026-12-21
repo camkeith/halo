@@ -58,6 +58,9 @@ public struct CompletionSource {
     /// Ranks titles for a query when the library's `TitleMatcher` is present; nil ranks by
     /// prefix, then substring.
     public var rank: (@MainActor (_ query: String, [NoteCandidate]) -> [NoteCandidate])?
+    /// The clock Date… and the link editor's date picker open on, so their today is the note's (the App passes its
+    /// note clock).
+    public var clock: @MainActor () -> NoteClock = { NoteClock() }
     /// The daily note title for any day, for Date… (add-notes-live-editing D2); the App passes its format.
     public var dailyNoteTitle: @MainActor (Date) -> String = { date in
         MomentFormat.format("YYYY-MM-DD", date: date, calendar: .current, locale: Locale(identifier: "en_US_POSIX"))

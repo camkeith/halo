@@ -335,6 +335,8 @@ enum ChooserKey {
     private(set) var linkController: LinkEditorController?
     private var popover: NSPopover?
     private var dateAnchor: NSView?
+    /// The open Date… picker's state.
+    private(set) var dateBox: DateChooserBox?
     private var dateAnswer: (@MainActor (Date?) -> Void)?
     private weak var textView: HaloTextView?
 
@@ -432,8 +434,10 @@ enum ChooserKey {
     /// the day's daily note as `@` does, Cancel and a click outside insert nothing.
     private func presentDate(in textView: HaloTextView, at rect: NSRect, answer: @escaping @MainActor (Date?) -> Void) {
         dateAnswer = answer
+        let clock = (textView.completionSource ?? CompletionSource()).clock()
         let box = DateChooserBox(
-            state: DatePickerState(mode: .date, value: nil, now: Date(), calendar: .autoupdatingCurrent))
+            state: DatePickerState(mode: .date, value: nil, now: clock.now, calendar: clock.calendar))
+        dateBox = box
         // The picker can close just before it hands over an applied date, so a close answers on the next turn.
         box.closed = { [weak self] in DispatchQueue.main.async { self?.answerDate(nil) } }
         box.applied = { [weak self] date in self?.answerDate(date) }
@@ -450,6 +454,7 @@ enum ChooserKey {
         dateAnswer = nil
         dateAnchor?.removeFromSuperview()
         dateAnchor = nil
+        dateBox = nil
         if let textView { textView.window?.makeFirstResponder(textView) }
         answer(date)
     }
