@@ -295,6 +295,21 @@ import Testing
         #expect(join(words("Bonjour", "Jon"), "Bonjour ! Jon") == ["Bonjour!", "Jon"])
         #expect(join(words("bonjour", "Jon"), "bonjour \u{00BB}. Jon") == ["bonjour\u{00BB}.", "Jon"])
         #expect(MeetingRepass.joiningUntimed(words("Hi"), "Hi.")?.first?.startMilliseconds == 0)
+        // The notes chore: a run of marks between whitespace is decided whole, by its spacing first.
+        #expect(join(words("Quoi", "Non"), "Quoi ?! Non") == ["Quoi?!", "Non"])
+        #expect(join(words("Bon", "alors"), "Bon ... alors") == ["Bon...", "alors"])
+        #expect(join(words("Wait", "what"), "Wait -- what") == ["Wait--", "what"])
+        #expect(
+            join(words("sagte", "Hallo", "und"), "sagte \u{201E}Hallo\u{201C} und")
+                == ["sagte", "\u{201E}Hallo\u{201C}", "und"])
+        #expect(
+            join(words("sagte", "Hej", "och"), "sagte \u{00BB}Hej\u{00AB} och") == [
+                "sagte", "\u{00BB}Hej\u{00AB}", "och",
+            ])
+        #expect(
+            join(words("\u{4ED6}\u{8BF4}", "\u{597D}"), "\u{4ED6}\u{8BF4}\u{FF1A}\u{201C}\u{597D}\u{201D}") == [
+                "\u{4ED6}\u{8BF4}\u{FF1A}", "\u{201C}\u{597D}\u{201D}",
+            ])
     }
 }
 
