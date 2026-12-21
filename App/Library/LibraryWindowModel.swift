@@ -489,11 +489,16 @@ final class LibraryWindowModel {
     // MARK: State changes
 
     /// Record Now and the toolbar's Record or Stop Recording, as the control showed it (add-notch-meetings D8). The
-    /// second click of a double-click, and a press in the 300 ms after the control changed, do nothing, so a
-    /// double-click on Stop never starts a new meeting and one on Record never stops the meeting it started.
+    /// second click of a double-click, and a press made in the 300 ms after the control changed, do nothing, so a
+    /// double-click on Stop never starts a new meeting and one on Record never stops the meeting it started. A click
+    /// is timed when it was made (`RepeatClick.pressAge`), so one handled late behind a busy main thread is held too.
     func recordMeetingPressed(event: NSEvent? = NSApp.currentEvent) {
         if RepeatClick.isRepeat(event) { return }
-        if let changedAt = meetingOpenChangedAt, uptime() < changedAt + BodyClickGate.swapDelay { return }
+        if let changedAt = meetingOpenChangedAt,
+            uptime() - RepeatClick.pressAge(event) < changedAt + BodyClickGate.swapDelay
+        {
+            return
+        }
         host.recordMeeting(state.meetingOpen)
     }
 

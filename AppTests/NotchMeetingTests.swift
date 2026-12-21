@@ -757,6 +757,7 @@
         /// R2-B1: a double-click on the floating bar's Pause (or Resume) acts once. The second click lands after the
         /// coordinator paused and the bar redrew Resume; it is held for 300 ms, and a click after that resumes.
         @Test(arguments: [false, true]) func aDoubleClickOnTheBarsPauseActsOnce(fromPaused: Bool) async throws {
+            Self.clearCurrentClick()
             let rig = try await MeetingRig()
             defer { rig.remove() }
             let clock = Clock()
@@ -804,11 +805,24 @@
             _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
         }
 
+        /// Makes an application-defined event current, so no earlier click times the next press (`RepeatClick.pressAge`)
+        /// against the test's clock.
+        private static func clearCurrentClick() {
+            guard
+                let event = NSEvent.otherEvent(
+                    with: .applicationDefined, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, subtype: 0,
+                    data1: 0, data2: 0)
+            else { return }
+            NSApp.postEvent(event, atStart: true)
+            _ = NSApp.nextEvent(matching: .applicationDefined, until: .distantPast, inMode: .default, dequeue: true)
+        }
+
         /// Audit round 3: VoiceOver's press reaches the button with no event of its own, so `NSApp.currentEvent` is
         /// still the last event Halo handled. After the person double-clicked anywhere in Halo (the bar's Pause
         /// included), a VoiceOver press on Pause must still pause.
         @Test func aVoiceOverPressAfterAnEarlierDoubleClickStillPauses() async throws {
-            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            defer { Self.clearCurrentClick() }
             let rig = try await MeetingRig()
             defer { rig.remove() }
             let clock = Clock()
@@ -829,7 +843,7 @@
         /// triple click's third click is held as the second is; and a click that lands after the meeting paused
         /// elsewhere but before the bar redrew stays a pause.
         @Test func theBarsHoldEdgesAndATripleClick() async throws {
-            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            defer { Self.clearCurrentClick() }
             let rig = try await MeetingRig()
             defer { rig.remove() }
             let clock = Clock()
@@ -852,7 +866,8 @@
                 for _ in 0..<10 { await Task.yield() }
                 #expect(rig.coordinator.activity == .paused(id), "a triple click's third click does nothing")
 
-                Self.makeCurrentMouseUp(clickCount: 1)
+                // A press with no click of its own, so the edge is the clock's alone.
+                Self.clearCurrentClick()
                 clock.now = swapAt + BodyClickGate.swapDelay - 0.001
                 bar.pauseTapped()
                 for _ in 0..<10 { await Task.yield() }
@@ -1010,7 +1025,7 @@
         /// Audit round 4: a real click on the bar's Pause carries the bar's panel as its window. The second click of a
         /// double-click there, after the 300 ms hold, is held by its click count alone.
         @Test func aDoubleClickInTheBarsOwnPanelIsHeld() async throws {
-            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            defer { Self.clearCurrentClick() }
             let rig = try await MeetingRig()
             defer { rig.remove() }
             let clock = Clock()
@@ -1035,10 +1050,52 @@
             }
         }
 
+        /// A click on the bar's Pause handled late, behind a busy main thread, is timed when it was made: one made
+        /// 100 ms after Pause turned into Resume is held even when the bar gets to it at 400 ms; one made in another
+        /// window is not the bar's, so its press is timed now and acts.
+        @Test(.enabled(if: NSEvent.doubleClickInterval > 0.35)) func aClickHandledLateIsTimedWhenItWasMade()
+            async throws
+        {
+            defer { Self.clearCurrentClick() }
+            let note = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered,
+                defer: false)
+            note.isReleasedWhenClosed = false
+            defer { note.close() }
+            let rig = try await MeetingRig()
+            defer { rig.remove() }
+            let clock = Clock()
+            let bar = Self.linkAndBar(now: { clock.now }).bar
+            bar.attach(meetings: rig.coordinator)
+            await rig.coordinator.start(source: .manual)
+            try await Self.stoppingTheMeeting(rig) {
+                let id = try #require(rig.coordinator.currentMeetingID)
+                try #require(await eventually { Self.barPaused(bar) == false })
+                let panel = try #require(NSApp.windows.last { $0 is FloatingBarPanel && $0.isVisible })
+                clock.now += 1
+                Self.clearCurrentClick()
+                bar.pauseTapped()
+                try #require(
+                    await eventually { rig.coordinator.activity == .paused(id) && Self.barPaused(bar) == true })
+                let swapAt = clock.now
+                clock.now = swapAt + 0.4
+                Self.makeCurrentMouseUp(clickCount: 1, age: 0.3, windowNumber: panel.windowNumber)
+                bar.pauseTapped()
+                for _ in 0..<10 { await Task.yield() }
+                #expect(rig.coordinator.activity == .paused(id), "a click made 100 ms after the swap is held")
+                Self.makeCurrentMouseUp(clickCount: 1, age: 0.3, windowNumber: note.windowNumber)
+                try #require(NSApp.currentEvent?.window === note)
+                bar.pauseTapped()
+                #expect(
+                    await eventually { rig.coordinator.activity == .recording(id) },
+                    "a click in another window does not time the bar's press")
+            }
+        }
+
         /// Audit round 4: a double-click in another Halo window (a word selected in a note) is not the bar's: a press
         /// of the bar's Pause right after it still pauses.
         @Test func aDoubleClickInAnotherWindowNeverHoldsTheBar() async throws {
-            defer { Self.makeCurrentMouseUp(clickCount: 1) }
+            defer { Self.clearCurrentClick() }
             let note = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered,
                 defer: false)

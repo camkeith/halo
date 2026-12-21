@@ -65,6 +65,18 @@ import Testing
         _ = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
     }
 
+    /// Makes an application-defined event current, so no earlier click times the next press.
+    private static func clearCurrentClick() {
+        guard
+            let event = NSEvent.otherEvent(
+                with: .applicationDefined, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, subtype: 0, data1: 0,
+                data2: 0)
+        else { return }
+        NSApp.postEvent(event, atStart: true)
+        _ = NSApp.nextEvent(matching: .applicationDefined, until: .distantPast, inMode: .default, dequeue: true)
+    }
+
     private static func window() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered,
@@ -142,7 +154,7 @@ import Testing
 
     /// Record Now and the toolbar's button reach the hold through the window's actions, with `NSApp.currentEvent`.
     @Test func recordNowAndTheToolbarGoThroughTheHold() {
-        defer { Self.makeCurrentMouseUp(clickCount: 1) }
+        defer { Self.clearCurrentClick() }
         let (model, clock, sent) = Self.rig()
         let actions = model.makeActions()
         Self.makeCurrentMouseUp(clickCount: 1)
@@ -155,6 +167,7 @@ import Testing
         actions.recordMeeting()
         #expect(sent.stops.isEmpty, "a fresh second click of a double-click")
         Self.makeCurrentMouseUp(clickCount: 1)
+        clock.now += 0.2
         actions.recordMeeting()
         #expect(sent.stops == [true])
     }
@@ -177,6 +190,61 @@ import Testing
         clock.now += 0.1
         model.recordMeetingPressed(event: try Self.mouse(clickCount: 2, age: 0.25))
         #expect(sent.stops == [true], "a late second click 150 ms after the change")
+    }
+
+    /// A click handled late, behind a busy main thread, is timed when it was made: one made 100 ms after Record turned
+    /// into Stop Recording is held even when Halo gets to it at 400 ms. A click older than the double-click interval
+    /// is not this press's own, so that press is timed now and acts.
+    @Test(.enabled(if: NSEvent.doubleClickInterval > 0.35)) func aClickHandledLateIsTimedWhenItWasMade() throws {
+        let (model, clock, sent) = Self.rig()
+        Self.reload(model, .recording)
+        let changedAt = clock.now
+        clock.now = changedAt + 0.4
+        model.recordMeetingPressed(event: try Self.mouse(clickCount: 1, age: 0.3))
+        #expect(sent.stops.isEmpty, "a click made 100 ms after the change")
+        model.recordMeetingPressed(event: try Self.mouse(clickCount: 1, age: 0.05))
+        #expect(sent.stops == [true], "a click made 350 ms after the change acts")
+        Self.reload(model, .writing)
+        clock.now += 0.4
+        let old = try Self.mouse(clickCount: 1, age: NSEvent.doubleClickInterval + 0.05)
+        model.recordMeetingPressed(event: old)
+        #expect(sent.stops == [true, false], "an old click left as the current event does not time this press")
+        Self.reload(model, .recording)
+        clock.now += 0.4
+        let other = Self.window()
+        defer { other.close() }
+        let elsewhere = try Self.mouse(clickCount: 1, age: 0.3, window: other)
+        try #require(elsewhere.window === other)
+        model.recordMeetingPressed(event: elsewhere)
+        #expect(sent.stops == [true, false], "the toolbar names no window: any Halo click times the press")
+    }
+
+    private static func near(_ value: TimeInterval, _ expected: TimeInterval) -> Bool { abs(value - expected) < 1e-9 }
+
+    /// `RepeatClick.pressAge`: a left click from within the double-click interval, in the named window, gives its age;
+    /// a key press, a right click, a click from the future, an old click or one in another window give 0.
+    @Test func pressAgeTakesOnlyThisPressesClick() throws {
+        let t: TimeInterval = 1000
+        let bar = Self.window()
+        let note = Self.window()
+        defer {
+            bar.close()
+            note.close()
+        }
+        #expect(RepeatClick.pressAge(nil, now: t, interval: 0.5) == 0)
+        #expect(try Self.near(RepeatClick.pressAge(Self.mouse(clickCount: 1, at: t - 0.2), now: t, interval: 0.5), 0.2))
+        #expect(
+            try Self.near(
+                RepeatClick.pressAge(Self.mouse(.leftMouseDown, clickCount: 2, at: t - 0.2), now: t, interval: 0.5), 0.2
+            ))
+        #expect(try RepeatClick.pressAge(Self.mouse(clickCount: 1, at: t - 0.5), now: t, interval: 0.5) == 0)
+        #expect(try RepeatClick.pressAge(Self.mouse(clickCount: 1, at: t + 0.1), now: t, interval: 0.5) == 0)
+        #expect(try RepeatClick.pressAge(Self.mouse(.rightMouseUp, clickCount: 1, at: t - 0.2), now: t) == 0)
+        #expect(try RepeatClick.pressAge(Self.space(at: t - 0.2), now: t) == 0)
+        let inBar = try Self.mouse(clickCount: 1, at: t - 0.2, window: bar)
+        let inNote = try Self.mouse(clickCount: 1, at: t - 0.2, window: note)
+        #expect(Self.near(RepeatClick.pressAge(inBar, in: bar, now: t, interval: 0.5), 0.2))
+        #expect(RepeatClick.pressAge(inNote, in: bar, now: t, interval: 0.5) == 0)
     }
 
     /// A double-click AppKit handled more than 100 ms ago is not this press; one from 50 ms ago is.

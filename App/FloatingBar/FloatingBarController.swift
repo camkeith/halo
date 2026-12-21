@@ -442,12 +442,18 @@ enum FloatingBarStateMap {
     }
 
     /// The bar's Pause button. For a meeting it is one-way and holds a stale click, as the notch dial does
-    /// (add-notch-meetings D8): the second click of a double-click, and any click in the 300 ms after the button
-    /// changed between Pause and Resume, do nothing, so a double-click on Pause never resumes.
+    /// (add-notch-meetings D8): the second click of a double-click, and any press made in the 300 ms after the button
+    /// changed between Pause and Resume, do nothing, so a double-click on Pause never resumes. A click is timed when
+    /// it was made (`RepeatClick.pressAge`), so one handled late behind a busy main thread is still held.
     func pauseTapped() {
         guard case .meeting(let state) = model.kind else { return dictation.togglePause() }
-        if RepeatClick.isRepeat(NSApp.currentEvent, in: panel) { return }
-        if let swappedAt = meetingPauseSwappedAt, now() < swappedAt + BodyClickGate.swapDelay { return }
+        let event = NSApp.currentEvent
+        if RepeatClick.isRepeat(event, in: panel) { return }
+        if let swappedAt = meetingPauseSwappedAt,
+            now() - RepeatClick.pressAge(event, in: panel) < swappedAt + BodyClickGate.swapDelay
+        {
+            return
+        }
         if case .paused = state { meetings.resume() } else { meetings.pause() }
     }
 }
@@ -462,10 +468,29 @@ enum RepeatClick {
     static func isRepeat(
         _ event: NSEvent?, in window: NSWindow? = nil, now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
-        guard let event, event.type == .leftMouseUp || event.type == .leftMouseDown else { return false }
+        guard let event = click(event, in: window) else { return false }
         guard now - event.timestamp < freshness else { return false }
-        if let window, let eventWindow = event.window, eventWindow !== window { return false }
         return event.clickCount > 1
+    }
+
+    /// How long ago the press happened, for the 300 ms hold. A left click (in `window`, when named) from within the
+    /// double-click interval is the click that pressed the control, so a click queued behind a busy main thread is
+    /// timed when it was made, not when Halo got to it. Any other press, such as the keyboard's or VoiceOver's, is
+    /// timed now (0). Event timestamps and `systemUptime` share one clock, so the age holds against any `now`.
+    static func pressAge(
+        _ event: NSEvent?, in window: NSWindow? = nil, now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        interval: TimeInterval = NSEvent.doubleClickInterval
+    ) -> TimeInterval {
+        guard let event = click(event, in: window) else { return 0 }
+        let age = now - event.timestamp
+        return age > 0 && age < interval ? age : 0
+    }
+
+    /// `event` when it is a left mouse-down or mouse-up, in `window` when one is named and the event has a window.
+    private static func click(_ event: NSEvent?, in window: NSWindow?) -> NSEvent? {
+        guard let event, event.type == .leftMouseUp || event.type == .leftMouseDown else { return nil }
+        if let window, let eventWindow = event.window, eventWindow !== window { return nil }
+        return event
     }
 }
 
