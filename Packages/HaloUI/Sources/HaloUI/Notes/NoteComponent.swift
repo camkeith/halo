@@ -329,6 +329,11 @@ extension HaloTextView {
             return
         }
         if chooser == .file {
+            // The host opens the file panel and follows the place from now on (`embedPlacement(for:)`); a
+            // `/query` stays as typed with the caret after it until the embed is written.
+            if case .replacing(let query) = placement {
+                setSelectedRange(NSRange(location: NSMaxRange(query), length: 0))
+            }
             onChooseAttachment?(placement)
             return
         }
