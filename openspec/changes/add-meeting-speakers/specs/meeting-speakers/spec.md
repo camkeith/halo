@@ -57,7 +57,11 @@ Halo SHALL let the owner name a speaker, link a person from People, mark a speak
 
 #### Scenario: What a saved name drops
 - **WHEN** the owner saves a name
-- **THEN** Halo removes only format, control and other default-ignorable characters other than the direction marks (LRM, RLM, ALM) and isolates closed by a PDI; tag characters outside a well-formed emoji tag flag (U+1F3F4, one to seven tag letters or digits, then U+E007F); a joiner or variation selector at the start, after a space or at the end; and extra spaces, with the braille blank and the blank Hangul and Khitan fillers read as spaces; text of only White_Space clears the name, and a zero-width space alone is a name with nothing that shows
+- **THEN** Halo keeps every other character as typed and removes only: format, control and other default-ignorable characters, except the direction marks (LRM, RLM, ALM), isolates closed by a PDI, and joiners and selectors that follow a character other than a space; tag characters outside a well-formed emoji tag flag (U+1F3F4, one to seven tag letters or digits, then U+E007F); at the end of the name, a joiner, the Mongolian vowel separator, or a text or emoji selector after a character that is not an emoji (an emoji's selector, an ideographic variation selector and the free variation selectors stay); and spaces at either end and all but the first space of a run, where a tab, a line break, the braille blank and the blank Hangul and Khitan fillers count as an ordinary space and a typed space separator such as U+3000 is kept as typed (a space beside a kept direction mark stays); text of only White_Space clears the name, and a zero-width space alone is a name with nothing that shows
+
+#### Scenario: A name that draws as a label
+- **WHEN** the owner types a name whose direction mark or isolate draws a label's words in the other order, such as RLM followed by "2 Speaker"
+- **THEN** it is refused like the label itself, with the reason under the field
 
 #### Scenario: Redo Final Transcript
 - **WHEN** the transcript is written again
