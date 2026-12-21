@@ -80,7 +80,7 @@ The live `FloatingBarPanel`, which is never key, SHALL draw the bar's material w
 - **THEN** its "Recording" label and its timer measure at least 4.5:1 against the bar
 
 ### Requirement: Record Meeting commands
-The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting, the notch dial's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start a meeting when none records and stop the recording one otherwise. Each SHALL act only in the state it showed when chosen: a control that showed Stop SHALL never start a meeting, one that showed Record SHALL never stop one, Pause Meeting SHALL never resume and Resume Meeting SHALL never pause, and a "Record <App> call" item SHALL record only that call while it is still offered. Option-Cmd-R SHALL decide at the key press from whether a meeting shows as recording or paused. While the status menu is open its meeting items SHALL keep the titles and actions they had when it opened, and each item, a copy in the notch's More included, SHALL act on what it showed. The floating bar's Pause and Resume and the library's Record and Stop Recording SHALL ignore the second click of a double-click and any press in the 300 ms after the control changed. Outside those 300 ms, a press with no click of its own, such as VoiceOver's or the keyboard's, SHALL act, even after an earlier double-click.
+The status item's Record Meeting item, the app menu's Record Meeting, the palette's Record Meeting, the notch dial's Record Meeting and Option-Cmd-R (through `DictationController.onRecordMeeting`) SHALL start a meeting when none records and stop the recording one otherwise. Each SHALL act only in the state it showed when chosen: a control that showed Stop SHALL never start a meeting, one that showed Record SHALL never stop one, Pause Meeting SHALL never resume and Resume Meeting SHALL never pause, and a "Record <App> call" item SHALL record only that call while it is still offered. Option-Cmd-R SHALL decide at the key press from whether a meeting shows as recording or paused. While the status menu is open its meeting items SHALL keep the titles and actions they had when it opened, and each item, a copy in the notch's More included, SHALL act on what it showed. The floating bar's Pause and Resume and the library's Record and Stop Recording SHALL ignore the second click of a double-click and any press made in the 300 ms after the control changed. A click SHALL be timed when it was made, so a click handled late behind a busy main thread is still ignored. A keyboard press SHALL be timed when it is handled. A press with no event of its own, such as VoiceOver's, SHALL be timed by the last click Halo handled when that click is less than the double-click interval old (for the bar, only a click in the bar's panel), and otherwise when it is handled. Outside those 300 ms, a VoiceOver or keyboard press SHALL act, even after an earlier double-click.
 
 #### Scenario: Dead control fixed
 - **WHEN** the owner chooses Record Meeting in the status menu while no meeting records
@@ -101,6 +101,10 @@ The status item's Record Meeting item, the app menu's Record Meeting, the palett
 #### Scenario: Double-click on the library's Stop Recording
 - **WHEN** the owner double-clicks Stop Recording in the Meetings toolbar
 - **THEN** the meeting stops and no new meeting starts
+
+#### Scenario: A click handled late is still held
+- **WHEN** the owner clicks Stop Recording in the Meetings toolbar 100 ms after it turned from Record, and Halo handles the click 400 ms after that change
+- **THEN** the meeting keeps recording
 
 #### Scenario: A stale Pause resumes nothing
 - **WHEN** the status menu showed Pause Meeting and the meeting was paused before the owner chose it
