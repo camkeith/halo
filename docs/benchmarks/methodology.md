@@ -1,6 +1,6 @@
 ---
 title: How Halo is measured
-updated: 2026-12-08
+updated: 2026-12-22
 ---
 
 ## What is measured
@@ -58,6 +58,31 @@ The results file records the Mac's model, chip, memory, macOS version and build,
 
 The word error rate does not depend on how busy the Mac is: the same audio gives the same words. Speed does. A speed figure, the seconds of audio transcribed per second of work, is published only from a run on a Mac that was not under heavy load. When a run was made under load, the tables show the error rates and no speed figure.
 
+## Words from your own dictionary
+
+Halo lets you save the words it keeps getting wrong: names, products, the words of your work. The dictionary
+benchmark asks what a thousand saved words are worth. It uses the 100 contextual clips of the same earnings calls,
+each with the names its call uses, from the repository `argmaxinc/contextual-earnings22` at revision
+`59d7f94771cc197984d8038e494c83abeff87282` (CC BY-SA 4.0; Earnings-22 by Rev.com, with the contextual keyword lists
+by Argmax).
+
+One dictionary of exactly 1,000 saved terms is built once from that split and its drawing is fixed, so the test can
+be run again: the 100 real names these nine calls use, and then terms drawn from the words of those names, two words
+each from two different names. A drawn term is never one of the listed names and never appears in what anyone said,
+though a pair of words can still happen to be somebody's name. The drawn terms are there to make the
+dictionary a thousand terms long, because length is what matters to the parts being measured: Halo sends at most 50
+saved terms to the speech model per dictation, and the rest of the dictionary is matched afterwards. When the table
+is published, the page names both counts beside it. The drawn terms are never counted as a name anyone said.
+
+Each spoken name is called hard when the speech model alone did not write it and easy when it did, so the table
+reads: names the model missed that the dictionary recovers, and names it already wrote that survive. A wrong name is
+one of the calls' real names appearing where nobody said it, counted per 1,000 words of reference text. Two
+dictionaries are scored, the same terms with two histories: one just saved, with no word used yet, and one whose
+names have been used recently, because Halo chooses which 50 terms to send by what you use.
+
+The clips are spontaneous earnings calls, not one person's dictation, and the saved names are theirs. The figure
+shows what a large dictionary does to a transcript, not how much it helps one person.
+
 ## End of speech to text
 
 When it is published, the latency figure is the time from the end of speech to the text being typed and checked in TextEdit, which takes Halo's direct write route, through the speech service, cleanup and insertion, on an idle Mac that is plugged in. Each of three spoken sentences, of about 3, 6 and 10 seconds, is run 30 times; the page gives the typical time (the median) and the time the slowest 1 in 20 trials exceed. The audio comes from a file, so the microphone's own buffering and Halo's capture path are not in the figure.
@@ -69,7 +94,7 @@ On a Mac with the Xcode version the repository names, `uv` installed, and Parake
 - Run `make build` once to prepare the guarded package cache. Use the same Xcode and `DERIVED` setting for the benchmark.
 - `make bench-data` downloads the four sets from huggingface.co, about 4 GB into the shared Hugging Face cache, checks each file, and prepares about 2 GB of clips under `build/bench/`. It announces the download before starting.
 - `make bench BENCH_SETS=voxpopuli-cleaned BENCH_RUN=base` transcribes and cleans one set and scores the run so far; run it once for each of `ami-cleaned`, `earnings22-chunked`, `monsoon-en-in` and `voxpopuli-cleaned` with the same run name.
-- `make bench-publish RUN=base` writes the results file this page is built from. It refuses a run that is missing a set, was capped, mixes versions, or uses a set whose license does not allow publishing.
+- `make bench-publish RUN=base` writes the results file this page is built from. It refuses a run that is missing a set, was capped, mixes versions, or uses a set whose license does not allow publishing. `TERMS=<report>` adds the dictionary figures from the term-recall harness in `Evals/personalization`, and refuses anything but a whole run of 100 clips against the committed 1,000-term drawing.
 - `make bench-check` runs the scorer's own tests offline.
 
 The full guide is `Evals/asr-bench/README.md` in the repository.
@@ -84,7 +109,7 @@ The leaderboard publishes a row for Parakeet Ultra, the model Halo runs, and the
 - Scores on private recordings of real users' dictations, or figures drawn from usage data. They cannot be repeated by anyone else.
 - Languages other than English.
 - Long recordings such as whole meetings, and speaker labels.
-- Recall of names and terms from a personal dictionary. Its protocol is written down in the repository and will be measured in a later change.
+- How much a personal dictionary helps one person over weeks of their own dictation. When it is published, the dictionary figure is measured on other people's earnings calls, with their names.
 - In the latency figure, the microphone's buffering and Halo's capture path.
 
 ## Raw results
