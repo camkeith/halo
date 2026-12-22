@@ -37,6 +37,9 @@ public actor LLMServiceClient {
     private var guardSequence: UInt64 = 0
     private var heartbeat: Task<Void, Never>?
 
+    /// How long the service may take to confirm that it dropped what it kept.
+    static let removalLimit: Duration = .seconds(5)
+
     /// The language model service embedded in the running app.
     public static func embedded(peerSigning: PeerSigningPolicy.Configuration) -> LLMServiceClient {
         LLMServiceClient(
@@ -169,6 +172,58 @@ public actor LLMServiceClient {
 
     public func unload() async throws {
         let _: LLMAck = try await request { service, reply in service.unload(withReply: reply) }
+    }
+
+    /// Tells the service that text it may have read was removed or hidden, so that it drops every prompt state it keeps
+    /// (speed-up-answers D6). `count` is how many removals there have been. Returns when nothing is kept any more. A
+    /// service that is not running keeps nothing and is not launched. One that does not confirm gets the signal again,
+    /// then `unload`, and at last loses its connection, at whose end it drops everything. Cancelling the caller
+    /// changes nothing.
+    public func textRemoved(count: Int) async {
+        guard let id = transport?.id else { return }
+        await Task {
+            for attempt in 1...2 {
+                if await confirms(on: id, { $0.textRemoved(count: count, withReply: $1) }) { return }
+                HaloLog.llm.error("llm textRemoved unconfirmed attempt=\(attempt, privacy: .public)")
+            }
+            if await confirms(on: id, { $0.unload(withReply: $1) }) { return }
+            HaloLog.llm.error("llm textRemoved unload unconfirmed")
+            guard let transport, transport.id == id else { return }
+            connectionInvalidated(id)
+            transport.connection.invalidate()
+        }.value
+    }
+
+    /// Whether the service confirms the call in time, or the connection is gone and the service's memory with it. The
+    /// call itself cannot be cancelled, so it goes on alone after the limit.
+    private func confirms(
+        on id: UUID, _ send: @escaping @Sendable (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
+    ) async -> Bool {
+        let (answers, answer) = AsyncStream<Bool>.makeStream()
+        Task { answer.yield(await acknowledges(on: id, send)) }
+        let sleep = self.sleep
+        let limit = Task {
+            try await sleep(Self.removalLimit)
+            answer.yield(false)
+        }
+        defer { limit.cancel() }
+        return await answers.first { _ in true } ?? false
+    }
+
+    private func acknowledges(
+        on id: UUID, _ send: (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
+    ) async -> Bool {
+        guard transport?.id == id else { return true }
+        do {
+            let _: LLMAck = try await request(send)
+            return true
+        } catch LLMServiceError.cancelled {
+            return true
+        } catch ServiceClientError.connectionFailed {
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// One way. Debug builds of the service run the pressure handler; Release ignores it (D18).

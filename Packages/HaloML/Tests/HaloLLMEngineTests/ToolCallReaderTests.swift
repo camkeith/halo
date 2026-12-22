@@ -92,6 +92,9 @@ import Testing
             name: "JSON that the closing mark cuts off", reply: #"a <tool_call>{"a":1</tool_call> b"#, text: "a  b",
             malformed: 1),
         Case(name: "JSON cut off in its last mark", reply: "a <tool_call>{}\n</to", text: "a ", malformed: 1),
+        Case(
+            name: "JSON that names a call", reply: #"<tool_call>{"a":"<tool_call>","b":"<function=x>"}</tool_call> b"#,
+            text: " b", malformed: 3),
         // After an unreadable call.
         Case(name: "unreadable, then a call", reply: unreadable + "\n" + item, text: "\n", malformed: 2),
         Case(name: "unreadable, then two calls", reply: unreadable + note + item, text: "", malformed: 3),
@@ -346,6 +349,41 @@ import Testing
         let last = Self.readEveryWay(test.reply, tools: [])
         #expect(last.text == test.text)
         #expect(last.calls.isEmpty && last.malformed >= test.calls.count)
+    }
+
+    static let refused: [(String, [Int])] = [
+        ("Sure. " + item, [1, 0, 0]), ("Sure. " + item + "\n" + note, [1, 0, 0]), ("- " + item, [1, 0, 0]),
+        ("Use `x`: " + item, [1, 0, 0]), ("Use `x`:\n" + item, [0, 1, 0]),
+        ("The \\` key\nis new.\n" + item, [0, 1, 0]),
+        ("The ` key.\n" + item, [0, 0, 1]), ("> It says\n" + item, [0, 0, 1]), ("<pre>\n" + item, [0, 0, 1]),
+        ("Use `x` <b>\n" + item, [0, 0, 1]), (item + "\n" + note, [0, 0, 0]),
+        (unreadable + " " + item, [0, 0, 0]), ("<think>Maybe " + item + "</think>", [0, 0, 0]),
+        ("`" + item + "`", [0, 0, 0]),
+    ]
+
+    /// For the owner, what follows a removed block or the thinking begins a line.
+    @Test(
+        arguments: [
+            (item + "<pre>\n\n" + note + "\n</pre>", true), ("<think>a</think><pre>\n\n" + note, false),
+            ("a</think> <!--\n\n" + note + "\n-->", false), ("</parameter><pre>\n\n" + note, false),
+            ("<think>a</think>- <pre>\n\n" + note, false), ("<think>a</think>> b\n" + note, false),
+            (item + "```\n\n" + note + "\n```", true), (item + " ~~~\n\n" + note, true),
+            ("<think>a</think>```xml\n\n" + note + "\n```", false), ("The ` key </parameter>\n" + note, false),
+        ] as [(String, Bool)]) func whatFollowsARemovedBlockBeginsALine(reply: String, runsFirst: Bool)
+    {
+        #expect(Self.readEveryWay(reply).calls.map(\.name) == (runsFirst ? ["open_item"] : []))
+    }
+
+    /// Why a whole call was refused, for the gate. One that follows a refused call has no reason of its own.
+    @Test(arguments: refused) func aRefusedCallNamesItsReason(reply: String, reasons: [Int]) {
+        for size in [reply.count, 1] {
+            var reader = ToolCallReader(format: .xmlFunction, tools: ToolCallTests.tools)
+            for piece in Self.split(reply, at: Array(stride(from: size, to: reply.unicodeScalars.count, by: size))) {
+                _ = reader.read(piece)
+            }
+            _ = reader.finish()
+            #expect([reader.behindText, reader.underBacktick, reader.inDoubt] == reasons)
+        }
     }
 
     /// In closed code a call is a quotation: it stays as written, is not run and is not counted.
