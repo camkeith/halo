@@ -34,6 +34,7 @@ private struct OnboardingColumn: View {
     /// The column's content inset (design.md D9).
     private static let side = HaloTokens.Spacing.xl4
     private static let top: CGFloat = 56
+    private static let contentWidth = HaloTokens.Onboarding.windowWidth - HaloTokens.Onboarding.plateWidth - 2 * side
 
     var body: some View {
         ScrollView {
@@ -46,7 +47,9 @@ private struct OnboardingColumn: View {
                             : .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity)
                     )
             }
-            .padding(.horizontal, Self.side)
+            // The same width with and without a scroll bar that always shows, which stands in the trailing inset.
+            .frame(width: Self.contentWidth, alignment: .topLeading)
+            .padding(.leading, Self.side)
             .padding(.top, Self.top)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .animation(
