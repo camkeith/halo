@@ -117,6 +117,8 @@ import Testing
                 "beginMeetingJournal", "finishMeetingJournal", "insertMeeting", "insertLiveSegments", "replaceSegments",
                 "addSpan", "commitFinalTranscript", "markFinalDone", "markFinalFailed", "setMeetingState",
                 "setOthersCaptured", "recoverMeeting", "saveMeetingSummary",
+                // The evaluation questions (add-context-retrieval O2): a make target keeps and scores them, never Ask.
+                "addRetrievalQuestion", "saveRetrievalResults",
                 // The library itself.
                 "open", "unlock", "vaultRecoveryStatus", "reindexNote", "attachmentData",
             ], .notOwnersCommand)
