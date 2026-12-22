@@ -42,7 +42,8 @@ extension MeetingReplayReaderTests {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         private let page: FlippedView
 
-        init(height: CGFloat = 4_000) {
+        init(height: CGFloat = 4_000, page pageHeight: CGFloat = 200) {
+            scroll.frame.size.height = pageHeight
             page = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: height))
             scroll.documentView = page
         }
@@ -271,7 +272,6 @@ extension MeetingReplayReaderTests {
         }
         #expect(reader.target?.serial == steps + MeetingReplayReader.targetTries)
         #expect(walks == steps)
-        #expect(MeetingReplayReader.walkLimit == 40)
         #expect(misses == MeetingReplayReader.targetTries)
         clock.now += 1
         // The grace after the last walk ends on a still layout pass after 100 ms.
@@ -334,13 +334,13 @@ extension MeetingReplayReaderTests {
     }
 
     /// A page of rows "r1" to "r5" at 9,000 points, in view, with lines "t" and "u" before them that SwiftUI never
-    /// builds; then a seek back to "t".
-    private static func walkingPage(_ clock: Clock) async -> (MeetingReplayReader, Column) {
+    /// builds; then a seek back to "t". `page` is the height of the scroll view.
+    private static func walkingPage(_ clock: Clock, page: CGFloat = 200) async -> (MeetingReplayReader, Column) {
         let lines =
             [Self.line("t", 0, 10_000), Self.line("u", 10_000, 600_000)]
             + (1...5).map { Self.line("r\($0)", 700_000 + $0, 800_000) }
         let (reader, _) = Self.playing(lines, clock: clock)
-        let column = Column(height: 10_000)
+        let column = Column(height: 10_000, page: page)
         for index in 1...5 {
             reader.register(column.add("Row \(index)", 9_000 + CGFloat(index) * 30), lineID: "r\(index)")
         }
@@ -386,6 +386,129 @@ extension MeetingReplayReaderTests {
         #expect(!reader.isFollowing)
         #expect(await Self.step(reader, clock, at: 1, serial: &serial) == nil)
         #expect(column.scroll.contentView.bounds.minY == y - 400)
+    }
+
+    /// SwiftUI's jump comes before a walk: for a line whose row went away before the page got to it, and for the next
+    /// line while the last one's jump is still on its way.
+    @Test func aWalkComesOnlyAfterAJump() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock)
+        // "t" is built far above, so the reader asks to scroll to it; the row is gone before the page gets there.
+        let row = column.add("The line", 100)
+        reader.register(row, lineID: "t")
+        clock.now += 1
+        reader.advance(to: 1)
+        await Self.nextTurn()
+        var serial = try #require(reader.target).serial
+        #expect(reader.target?.isWalk == false)
+        row.isHidden = true
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == false, "a jump first")
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == true, "then the walk")
+        // "u" starts while the page is still on its way to "t".
+        #expect(await Self.step(reader, clock, at: 11, serial: &serial) == false, "a jump first")
+        #expect(await Self.step(reader, clock, at: 11, serial: &serial) == true, "then the walk")
+    }
+
+    /// A line that came into view and left it again has its whole walk again, here 18 steps up to the page's top
+    /// after 39.
+    @Test func aLineBackInViewWalksAgain() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock)
+        var serial = 0
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == false)
+        for _ in 1..<MeetingReplayReader.walkLimit {
+            #expect(await Self.step(reader, clock, at: 1, serial: &serial) == true)
+        }
+        let y = column.scroll.contentView.bounds.minY
+        #expect(y == 2_760)
+        // SwiftUI builds it in view, which ends the jump, and later takes the row away again.
+        let row = column.add("The line", y + 40)
+        reader.register(row, lineID: "t")
+        clock.now += 1
+        reader.advance(to: 1)
+        await Self.nextTurn()
+        row.isHidden = true
+        var walked = 0
+        while let step = await Self.step(reader, clock, at: 1, serial: &serial) { walked += step ? 1 : 0 }
+        #expect(walked == 18)
+        #expect(column.scroll.contentView.bounds.minY == 0)
+    }
+
+    /// A step lands on a whole point, as every other scroll of the reader does, also on a page whose height is not.
+    @Test func aStepLandsOnAWholePoint() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock, page: 201)
+        var serial = 0
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == false)
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == true)
+        // 0.8 of 201 is 160.8.
+        #expect(column.scroll.contentView.bounds.minY == 8_839)
+    }
+
+    /// A line SwiftUI built away from the page during a walk is scrolled to, as any built line is, and not walked to;
+    /// when SwiftUI takes that row away again before the page gets there, the walk goes on.
+    @Test func aLineBuiltDuringAWalkIsScrolledTo() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock)
+        var serial = 0
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == false)
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == true)
+        let row = column.add("The line", 100)
+        reader.register(row, lineID: "t")
+        clock.now += 1
+        reader.advance(to: 1)
+        await Self.nextTurn()
+        let target = try #require(reader.target)
+        #expect(target.serial == serial + 1)
+        #expect(!target.isWalk)
+        serial = target.serial
+        // Gone before the page got there.
+        row.isHidden = true
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == true)
+        #expect(column.scroll.contentView.bounds.minY == 8_680)
+    }
+
+    /// No step for a line between two rows SwiftUI built: the page is there already, so the jump's tries go on.
+    @Test func aLineBetweenBuiltRowsIsNotWalkedTo() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, _) = Self.playing(
+            [Self.line("a", 0, 10_000), Self.line("b", 10_000, 20_000), Self.line("c", 20_000, 30_000)], clock: clock)
+        let column = Column()
+        reader.register(column.add("Row a", 1_000), lineID: "a")
+        reader.register(column.add("Row c", 1_060), lineID: "c")
+        column.scroll.contentView.scroll(to: NSPoint(x: 0, y: 1_000))
+        reader.advance(to: 0.5)
+        await Self.nextTurn()
+        #expect(reader.target == nil)
+        var serial = 0
+        #expect(await Self.step(reader, clock, at: 10.5, serial: &serial) == false)
+        #expect(await Self.step(reader, clock, at: 10.5, serial: &serial) == false)
+        #expect(column.scroll.contentView.bounds.minY == 1_000)
+    }
+
+    /// A row SwiftUI keeps hidden is not a shown line: the page still walks toward a line that has only such a row.
+    @Test func aHiddenRowIsNotShown() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock)
+        let hidden = column.add("The line", 9_010)
+        hidden.isHidden = true
+        reader.register(hidden, lineID: "t")
+        var serial = 0
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == false)
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == true)
+        #expect(column.scroll.contentView.bounds.minY == 8_840)
     }
 
     /// A line has its own walk: after one line used up all 40 steps, the next line, and Jump to Playing for the same

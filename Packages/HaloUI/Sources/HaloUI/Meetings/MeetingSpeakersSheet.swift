@@ -33,8 +33,10 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         var shownName: String { name.isEmpty ? placeholder : name }
         /// "Speaker 2, 4 minutes".
         public var accessibilityLabel: String { "\(shownName), \(timeSpoken)" }
-        /// "Play Speaker 2", the name isolated so a mixed-direction name keeps "Play" before it.
+        /// "Play Speaker 2", the name isolated so a mixed-direction name keeps "Play" before it (the help tag).
         public var playLabel: String { "Play \(MeetingSpeakerNames.isolated(shownName))" }
+        /// "Play Speaker 2" for VoiceOver, without the isolates.
+        public var playAccessibilityLabel: String { "Play \(shownName)" }
     }
 
     public enum Content: Equatable, Sendable {
@@ -138,8 +140,14 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         case .none, .name: nil
         case .invisible: invisibleProblem
         case .label(let label):
-            // Isolated, so a kept direction mark in the typed text cannot turn the sentence around.
-            "\u{201C}\(MeetingSpeakerNames.isolated(label))\u{201D} is one of the transcript\u{2019}s own labels. Type another name."
+            // Isolated, so a kept direction mark in the typed text cannot turn the sentence around. A name with a
+            // right-to-left number is refused as "Speaker" with numbers, also where it draws as typed ("٢ Speaker"),
+            // so its reason does not call it a label.
+            MeetingSpeakerNames.holdsRightToLeftNumber(label)
+                ? "\u{201C}\(MeetingSpeakerNames.isolated(label))\u{201D} mixes \u{201C}Speaker\u{201D} with numbers, "
+                    + "which the transcript keeps for its own labels. Type another name."
+                : "\u{201C}\(MeetingSpeakerNames.isolated(label))\u{201D} is one of the transcript\u{2019}s own labels. "
+                    + "Type another name."
         }
     }
 
@@ -256,8 +264,11 @@ public struct MeetingSpeakersSheet: View {
     @ViewBuilder private var content: some View {
         switch state.content {
         case .speakers(let rows):
-            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                ForEach(rows) { row in speakerRow(row) }
+            // The rows at their own height; on a screen too short for them (`SheetWindowGrowth` stops at its bottom),
+            // they scroll and the buttons stay in view.
+            ViewThatFits(in: .vertical) {
+                speakerRows(rows)
+                ScrollView(.vertical) { speakerRows(rows) }
             }
             if !state.audioKept { sentence(S.audioDeletedSentence) }
             buttons {
@@ -300,6 +311,12 @@ public struct MeetingSpeakersSheet: View {
         }
     }
 
+    private func speakerRows(_ rows: [S.Row]) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            ForEach(rows) { row in speakerRow(row) }
+        }
+    }
+
     private func speakerRow(_ row: S.Row) -> some View {
         let canPlay = state.audioKept && row.longestLineID.map { replay?.line($0) != nil } == true
         return VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xxs) {
@@ -324,7 +341,7 @@ public struct MeetingSpeakersSheet: View {
             }
             .buttonStyle(HaloButtonStyle(.secondary, size: .small))
             .disabled(!canPlay)
-            .accessibilityLabel(row.playLabel)
+            .accessibilityLabel(row.playAccessibilityLabel)
             .help(row.playLabel)
             Text(row.timeSpoken)
                 .haloTextStyle(HaloTokens.Typography.caption)
@@ -337,7 +354,7 @@ public struct MeetingSpeakersSheet: View {
                 .disabled(!row.isEditable)
                 .onSubmit { save() }
                 .accessibilityLabel(row.accessibilityLabel)
-                .accessibilityHint(problems[row.id] ?? "")
+                .accessibilityHint(problems[row.id].map(MeetingSpeakerNames.withoutIsolates) ?? "")
         }
     }
 
@@ -381,16 +398,17 @@ public struct MeetingSpeakersSheet: View {
         problems = found
         if case .speakers(let rows) = state.content, let first = rows.first(where: { found[$0.id] != nil }) {
             focused = first.id
-            AccessibilityNotification.Announcement(found[first.id] ?? "").post()
+            AccessibilityNotification.Announcement(MeetingSpeakerNames.withoutIsolates(found[first.id] ?? "")).post()
         }
     }
 }
 
-/// Grows the sheet's window when its content needs more height than the window has. A presented sheet keeps the size
-/// it opened at: when Save adds reason lines, SwiftUI raises only the window's minimum, and AppKit does not apply it,
-/// so the last reasons or the buttons were cut off (round 4, checked in Halo by AppTests'
-/// `MeetingSpeakersSheetPresentationTests`). It never shrinks the window; spare room is the sheet's own fill.
-private struct SheetWindowGrowth: NSViewRepresentable {
+/// Fits the sheet's window to its content's height. A presented sheet keeps the size it opened at: when Save adds
+/// reason lines, SwiftUI raises only the window's minimum, and AppKit does not apply it, so the last reasons or the
+/// buttons were cut off (round 4, checked in Halo by AppTests' `MeetingSpeakersSheetPresentationTests`); and a sheet
+/// could open taller than its content. The window grows no lower than the bottom of its screen, where the rows
+/// scroll; any room left over while its size catches up is the sheet's own fill.
+struct SheetWindowGrowth: NSViewRepresentable {
     let reasons: [String: String]
 
     func makeNSView(context: Context) -> NSView { NSView() }
@@ -398,11 +416,21 @@ private struct SheetWindowGrowth: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         // After this update, once the content has laid out with the new reasons.
         Task { @MainActor [weak view] in
-            guard let window = view?.window, let content = window.contentView else { return }
-            let needed = content.fittingSize.height
+            // Only a presented sheet: a window that hosts the sheet's view otherwise keeps its own size.
+            guard let window = view?.window, window.sheetParent != nil, let content = window.contentView else { return }
             let room = window.contentLayoutRect.size
-            guard needed > room.height + 0.5 else { return }
-            window.setContentSize(NSSize(width: room.width, height: needed))
+            let height = Self.height(
+                needed: content.fittingSize.height, chrome: window.frame.height - room.height,
+                top: window.frame.maxY, screenBottom: window.screen?.visibleFrame.minY)
+            guard abs(height - room.height) > 0.5 else { return }
+            window.setContentSize(NSSize(width: room.width, height: height))
         }
+    }
+
+    /// The content height for a sheet window whose top edge stays at `top`: what the content needs, but no lower
+    /// than the screen's bottom.
+    static func height(needed: CGFloat, chrome: CGFloat, top: CGFloat, screenBottom: CGFloat?) -> CGFloat {
+        guard let screenBottom else { return needed }
+        return max(0, min(needed, top - screenBottom - chrome))
     }
 }

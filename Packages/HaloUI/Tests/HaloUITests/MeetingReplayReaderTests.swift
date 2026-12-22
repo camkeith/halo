@@ -596,12 +596,10 @@ import Testing
             elements.first { value($0, "accessibilityLabel") as? String == "Others, 0:00, Good morning" })
         let actions = value(line, "accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []
         let redacts = phase == .done
-        // SwiftUI lists them in its own order.
         let expected =
             [MeetingViewState.playFromHere] + (remembers ? [MeetingViewState.rememberLine] : [])
             + (redacts ? [MeetingViewState.redact] : [])
-        #expect(Set(actions.map(\.name)) == Set(expected))
-        #expect(actions.count == expected.count)
+        #expect(actions.map(\.name) == expected)
         for action in actions where action.name != MeetingViewState.redact {
             Self.perform(action)
         }
@@ -640,6 +638,41 @@ import Testing
         actions.forEach(Self.perform)
         #expect(remembered == (remembers ? 1 : 0))
         #expect(redacted == (redacts ? 1 : 0))
+    }
+
+    /// A line of a speaker the final pass told apart also offers Speakers…, which opens the sheet at that speaker:
+    /// Play from Here, Speakers…, then the line's own actions, each run once.
+    @Test func aSeparatedSpeakersLineOffersSpeakers() throws {
+        let segments = Self.segments(["Good morning"])
+        let reader = Self.reader(segments)
+        var ran: [String] = []
+        reader.play = { id, location, plays in if plays, location == nil { ran.append("play \(id)") } }
+        let row = MeetingRow(
+            id: "s0", speaker: .others, time: "0:00", speakerName: "Jon", showsSpeaker: true, text: "Good morning",
+            textToken: HaloTokens.Color.ink, speakerHint: nil)
+        let (window, host) = Self.host(
+            MeetingRowView(
+                row: row, collapsed: false, cited: false, replay: reader, openSpeakers: { ran.append("speakers") },
+                menuItems: { [] }, remember: { ran.append("remember") }, redact: { ran.append("redact") }))
+        defer { window.close() }
+        let app = NSApplication.shared
+        app.setValue(true, forKey: "accessibilityEnabled")
+        app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: true))
+        defer {
+            app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: false))
+            app.setValue(false, forKey: "accessibilityEnabled")
+        }
+        host.layoutSubtreeIfNeeded()
+        let actions = Self.accessibilityTree(host).flatMap {
+            Self.accessibilityValue($0, "accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []
+        }
+        #expect(
+            actions.map(\.name) == [
+                MeetingViewState.playFromHere, MeetingSpeakersSheetState.menuTitle, MeetingViewState.rememberLine,
+                MeetingViewState.redact,
+            ])
+        actions.forEach(Self.perform)
+        #expect(ran == ["play s0", "speakers", "remember", "redact"])
     }
 
     /// The button's menu, the row's menu and VoiceOver take one list: Remember Line… while Memory is offered and runs

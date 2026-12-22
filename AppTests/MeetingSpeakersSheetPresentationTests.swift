@@ -75,6 +75,10 @@ import Testing
         let content = try #require(sheet.contentView)
         try await Task.sleep(for: .milliseconds(500))
         let plain = content.fittingSize.height
+        // The notes chore: the sheet opens at its content's height, with no spare band under the buttons.
+        #expect(
+            await eventually { abs(sheet.contentLayoutRect.height - content.fittingSize.height) < 1 },
+            "opened at \(sheet.contentLayoutRect) for \(content.fittingSize)")
         let before = sheet.contentLayoutRect.height
         let found = fields(in: content)
         try #require(found.count == 3, "fields: \(found.count)")
