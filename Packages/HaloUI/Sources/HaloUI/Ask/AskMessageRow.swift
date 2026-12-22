@@ -98,6 +98,12 @@ struct AskInlineButton: NSViewRepresentable {
 
     func updateNSView(_ button: NSButton, context: Context) {
         button.title = title
+        // `ink`: the system draws an inline bezel's title, and a borderless one, in its secondary color, which reads as
+        // disabled (3.68:1 in light).
+        let ink = NSMutableAttributedString(attributedString: button.attributedTitle)
+        ink.addAttribute(
+            .foregroundColor, value: HaloTokens.Color.ink.nsColor, range: NSRange(location: 0, length: ink.length))
+        button.attributedTitle = ink
         context.coordinator.action = action
     }
 
