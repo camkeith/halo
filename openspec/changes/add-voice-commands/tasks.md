@@ -142,9 +142,9 @@ Useful alone: "make a table from this note", and rewriting a selection in a note
 - [ ] 1.27 After task 1.25: write rule 5 as "When the note (<source>) does not state what was asked" and name "a task list" in rule 6, as the guard does (round 7 code N8), and weigh Qwen3.5-9B's "The note does not say who pays..." lines on write-instruction-in-note at c3dfaeb09 (build note 65), then run D16 once more.
   - Verify: `CommandPromptTests.theSystemTextsChangeOnlyOnPurpose` pins the new text; the D16 reports are linked here.
 
-- [ ] 1.28 Audit 3 follow-ups (build note 102): the guard reads a long run once, has a time limit, stops with its command and keeps its verdicts; a command key handled late still makes a command; an older command is known after a newer one began.
-  - Verify: HaloCore `CommandGuardTimeTests`; HaloPlatform `KeyMapperTests.onlyTheCommandKeyOfAHoldJoinsIt` and `DictationControllerCommandTests` (`aCommandKeyHandledLateStillMakesACommand`, `aWholeCommandDuringAStallIsNeverTyped`, `anEventAheadOfTheCommandKeyNeverEndsTheHold`, `aCommandKeyStampedBeforeTheHoldStillJoinsIt`, `aStallNeverMakesALateControlACommand`, `anOlderCommandIsStillKnownAfterANewerOneBegan`); in CI, `NotchPresentingTests.anOlderCommandThatFailsAfterANewerOneBeganIsNoDictation` and `CommandRunnerTests.endingTheCommandEndsItsCheck`.
-  - Status: built; the package tests pass. Open until the two App tests pass in CI: whoever reads that run ticks it.
+- [x] 1.28 Audit 3 follow-ups (build note 102): the guard reads a long run once, has a time limit, stops with its command and keeps its verdicts; a command key handled late still makes a command; an older command is known after a newer one began.
+  - Verify: HaloCore `CommandGuardTimeTests`; HaloPlatform `KeyMapperTests.onlyTheCommandKeyOfAHoldJoinsIt` and `DictationControllerCommandTests` (`aCommandKeyHandledLateStillMakesACommand`, `aWholeCommandDuringAStallIsNeverTyped`, `anEventAheadOfTheCommandKeyNeverEndsTheHold`, `aCommandKeyStampedBeforeTheHoldStillJoinsIt`, `aStallNeverMakesALateControlACommand`, `anOlderCommandIsStillKnownAfterANewerOneBegan`); in the app, `NotchPresentingTests.anOlderCommandThatFailsAfterANewerOneBeganIsNoDictation` and `CommandRunnerTests.endingTheCommandEndsItsCheck`.
+  - Status: the package tests pass, and the two App tests passed in the app on 2026-12-22 at ae9704adf.
 
 ## 2. Slice 2: selected text in any app (size L; needs slice 1)
 
