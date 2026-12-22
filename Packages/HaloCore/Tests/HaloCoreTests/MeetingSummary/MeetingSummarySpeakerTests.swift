@@ -168,14 +168,14 @@ import Testing
         turns([("a", "Good morning everyone."), ("c", request), (voice, answer)], Self.everyone)
     }
 
-    /// Whatever word opens the line: the promise, or "leave it with me", says who has the task.
+    /// Whatever word opens the line: the promise, or "leave it with me", says who has the task. A mere yes does not
+    /// (`anAnswerThatMayTakeTheTaskLeavesItWithNobody`).
     @Test(arguments: [
         "Okay, I'll draft it tonight.", "Okay, I'll do it.", "Okay, I can do that.", "Right, I'll draft it.",
         "Great, I'll draft it tonight.", "Fine, I'll draft the harbor budget tonight.", "Perfect, I will draft it.",
         "Oh, I'll draft it.", "Well, I can draft the harbor budget.", "Sounds good, I'll take care of it.",
         "Okay, let me draft it.", "Great. Thanks. I'll draft it tonight.", "Okay, I'll draft tonight.",
-        "I'll draft it.", "No, I'll draft it.", "Sure, no problem.", "Okay, sure.", "Gladly.",
-        "Sure, I'll send it tonight.", "Will do that today.", "Okay, will do.", "I've got this one.",
+        "I'll draft it.", "No, I'll draft it.", "Will do that today.", "Okay, will do.", "I've got this one.",
         "Okay, I'll draft the budget.", "Okay, I can handle that.",
         "I'm on it.", "Okay, I'm on it.", "On it.", "Leave it with me.", "Great, leave that to me.",
         "Don't worry, leave it with me.", "No, leave it with me.", "Jon is away, so leave it with me.",
@@ -218,12 +218,13 @@ import Testing
         }
     }
 
-    /// "I'll send it" may mean the work or what comes after it, and "Yes" that it should be done: a doubt means nobody,
-    /// not Jon and not Cameron.
+    /// "I'll send it" may mean the work or what comes after it, and "Yes" or "Sure" that it should be done: a doubt means
+    /// nobody, not Jon and not Cameron.
     @Test(arguments: [
         "Okay, I'll send it tonight.", "Great, I'll review it tomorrow.", "Okay, maybe I'll draft it.",
         "Yes, the budget is overdue.", "Sure, I agree.", "Perfect, I'll take it from there.", "Okay, we'll do it.",
-        "Okay, I'll have a draft ready tonight.",
+        "Okay, I'll have a draft ready tonight.", "Sure.", "Sure, no problem.", "Okay, sure.", "Gladly.",
+        "Sure, I'll send it tonight.",
     ])
     func anAnswerThatMayTakeTheTaskLeavesItWithNobody(_ answer: String) throws {
         for voice in ["d", "me"] {
@@ -310,7 +311,8 @@ import Testing
             #expect(try owner(asker, [(asker, "Okay, next topic."), ("b", "Okay, the gate is late.")]) == "Jon Park")
             #expect(try owner(asker, [(asker, "Okay, next topic.")]) == "Jon Park", "\(asker)")
         }
-        #expect(try owner("c", [("c", "It is for finance."), ("d", "Sure, no problem.")]) == "Cameron")
+        #expect(try owner("c", [("c", "It is for finance."), ("d", "Sure, no problem.")]) == "nobody")
+        #expect(try owner("c", [("c", "It is for finance."), ("d", "I'm on it.")]) == "Cameron")
         // Nobody can say whether the second line is the asker's.
         #expect(try owner(nil, [(nil, "Okay, next topic.")]) == "nobody")
         // Taken back by the one who asked.
