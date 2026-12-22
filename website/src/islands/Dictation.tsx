@@ -6,7 +6,7 @@ import { useDemo } from './lib/useDemo';
 import { DELAY, Glyph, Hallmark, Keycap } from './lib/marks';
 import { LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
 import { Split } from './lib/Split';
-import { STEP_LEVEL, level, levelPoints } from './lib/meter';
+import { STEP_LEVEL, level, levelTrack, surfacePoints } from './lib/meter';
 import { fadeIn, fadeOut, reveal, rise, stamp, wipeIn, type Point, type Timeline } from './lib/timeline';
 
 const SPEECH = 170; // ms per spoken word (D10)
@@ -21,12 +21,14 @@ function hold(t: Timeline) {
   ]);
   rise(t, '.dict-bar', 60);
   const end = reveal(t, '.said-raw .w', 200, SPEECH) + SPEECH;
-  // The level rises from the bottom with the voice (D42).
+  // The level rises from the bottom with the voice (D42), under the app's liquid edge: it laps while
+  // the voice moves it and is flat while it holds (update-website-live-mark-surface).
   const from = 140;
-  t.track('.dict-bar .lv-level', 'clipPath', [
-    [from, level(0)],
-    ...levelPoints(from + m.quick, end - from - m.quick),
-  ]);
+  t.track(
+    '.dict-bar .lv-level',
+    'clipPath',
+    surfacePoints([[from, 0], ...levelTrack(from + m.quick, end - from - m.quick)], m),
+  );
 }
 
 function letGo(t: Timeline) {
