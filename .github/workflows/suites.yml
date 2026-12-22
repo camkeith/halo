@@ -1,0 +1,32 @@
+# Temporary: package suites of one commit. This branch is never merged; ghsuites.sh deletes it.
+name: Suites
+on:
+  push:
+    branches: ['suites/**']
+permissions:
+  contents: read
+jobs:
+  suite:
+    name: ${{ matrix.suite }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["HaloData"]
+    env:
+      SUITE: ${{ matrix.suite }}
+      HALO_TIMING_SLACK: 1000
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 4
+      HALO_SKIP_CAPTURE_TESTS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        shell: bash
+        run: |
+          v="$(cat .xcode-version)"; [ -d "/Applications/Xcode_$v.app" ] || v=27.2
+          sudo xcode-select -s "/Applications/Xcode_$v.app/Contents/Developer"
+          set -f; a=($SUITE)
+          swift test --package-path "Packages/${a[0]}" --parallel "${a[@]:1}"
