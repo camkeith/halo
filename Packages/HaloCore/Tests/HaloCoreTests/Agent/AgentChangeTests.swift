@@ -74,4 +74,33 @@ import Testing
         #expect(Self.problem("👍", "ok", "👍🏽")?.contains("does not have") == true)
         #expect(try AgentNoteText.replacing("cafe", with: "tea", in: "cafe\u{301} cafe").body == "cafe\u{301} tea")
     }
+    /// The model may have read the note without the characters nobody sees (task 1.15a), so they do not count in the
+    /// passage and stay in the note (task 2.3a).
+    @Test func charactersNobodySeesDoNotHideAPassage() throws {
+        let body = "\u{FEFF}Mo\u{AD}vers on\u{200B} Mon\u{200B}day 🚚,\u{200B} box\u{AD}es"
+        let edited = try AgentNoteText.replacing("on Monday 🚚", with: "on Friday", in: body)
+        // Those around the passage stay, and the one in its unchanged start does too.
+        #expect(edited.body == "\u{FEFF}Mo\u{AD}vers on\u{200B} Friday,\u{200B} box\u{AD}es")
+        #expect(String(decoding: Array(edited.body.utf16)[edited.written], as: UTF16.self) == "on\u{200B} Friday")
+        let longer = try AgentNoteText.replacing("boxes", with: "12 boxes", in: body)
+        #expect(longer.body.hasSuffix(",\u{200B} 12 box\u{AD}es"))
+        // The model may also give the characters back, from a prompt that still has them.
+        let given = try AgentNoteText.replacing("on\u{200B} Mon\u{200B}day", with: "on\u{200B} Sunday", in: body)
+        #expect(given.body == "\u{FEFF}Mo\u{AD}vers on\u{200B} Sun\u{200B}day 🚚,\u{200B} box\u{AD}es")
+        let removed = try AgentNoteText.replacing("Movers on Monday 🚚, ", with: "", in: body)
+        #expect(removed.body == "\u{FEFF}box\u{AD}es" && removed.written == 1..<1)
+        // Two places stay two, and hidden characters alone are no passage and no change.
+        #expect(Self.problem("box", "x", "bo\u{AD}x box")?.contains("2 times") == true)
+        #expect(Self.problem("\u{200B}", "x", body) == "find is empty")
+        #expect(Self.problem("Monday", "Mon\u{AD}day", body) == "find and replace are the same")
+        // Half of a character is no passage behind a hidden one either.
+        #expect(Self.problem("cafe", "tea", "cafe\u{AD}\u{301}")?.contains("does not have") == true)
+    }
+
+    @Test func aHeadingIsFoundAcrossCharactersNobodySees() throws {
+        let body = "# Pack\u{AD}ing\nTape\n\n# Tra\u{200B}vel"
+        #expect(
+            try AgentNoteText.adding("Boxes", to: body, under: "Packing").body
+                == "# Pack\u{AD}ing\nTape\nBoxes\n\n# Tra\u{200B}vel")
+    }
 }

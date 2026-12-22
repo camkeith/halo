@@ -70,14 +70,16 @@ public enum AgentNoteText {
 
     /// Replaces `find`, which must stand in the note exactly once, as an editor's find and replace. It never rewrites
     /// more than that passage, so a small model cannot drop the rest of a note. The comparison is of UTF-16 units, and a
-    /// match inside one character ("e" in a decomposed "é") does not count.
+    /// match inside one character ("e" in a decomposed "é") does not count. Characters that nobody sees do not count
+    /// either, because the model may have read the note without them (`InvisibleText`): those around the passage stay,
+    /// and those inside it stay where its start and end are unchanged.
     public static func replacing(_ find: String, with text: String, in body: String) throws(AgentCallError)
         -> Replacement
     {
-        guard !find.isEmpty else { throw AgentCallError("find is empty") }
-        let units = Array(body.utf16)
-        let wanted = Array(find.utf16)
-        let whole = body as NSString
+        let (units, offsets) = InvisibleText.visibleUnits(of: body)
+        let wanted = Array(InvisibleText.visible(find).utf16)
+        guard !wanted.isEmpty else { throw AgentCallError("find is empty") }
+        let whole = String(decoding: units, as: UTF16.self) as NSString
         var found: [Range<Int>] = []
         if units.count >= wanted.count {
             for start in 0...(units.count - wanted.count) where units[start] == wanted[0] {
@@ -96,11 +98,15 @@ public enum AgentNoteText {
             throw AgentCallError(
                 "those words stand in the note \(found.count) times. Give a longer passage that stands there once")
         }
-        let new = Array(text.utf16)
-        guard !new.elementsEqual(wanted) else { throw AgentCallError("find and replace are the same") }
+        let given = InvisibleText.visible(text)
+        guard !given.utf16.elementsEqual(wanted) else { throw AgentCallError("find and replace are the same") }
+        let original = Array(body.utf16)
+        let passage = offsets[range.lowerBound]..<(offsets[range.upperBound - 1] + 1)
+        let new = Array(InvisibleText.restoring(String(decoding: original[passage], as: UTF16.self), in: given).utf16)
         return Replacement(
-            body: String(decoding: units[..<range.lowerBound] + new + units[range.upperBound...], as: UTF16.self),
-            written: range.lowerBound..<(range.lowerBound + new.count))
+            body: String(
+                decoding: original[..<passage.lowerBound] + new + original[passage.upperBound...], as: UTF16.self),
+            written: passage.lowerBound..<(passage.lowerBound + new.count))
     }
 
     public static func headings(in body: String) -> [Heading] {
@@ -155,7 +161,7 @@ public enum AgentNoteText {
     }
 
     private static func fold(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespaces).folding(
+        InvisibleText.visible(text).trimmingCharacters(in: .whitespaces).folding(
             options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 }

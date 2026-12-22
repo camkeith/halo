@@ -138,12 +138,13 @@ import HaloData
         return Outcome(result: .failure(AgentCallError(message)), refusal: reason)
     }
 
-    /// The folder with this name, compared without case and accents; the first of several.
+    /// The folder with this name, compared without case, accents and characters nobody sees; the first of several.
     static func folder(named name: String, in store: LocalStore) async throws -> String? {
-        let key = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        return try await store.folders().first {
-            $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) == key
-        }?.id
+        func key(_ name: String) -> String {
+            InvisibleText.visible(name).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        let wanted = key(name)
+        return try await store.folders().first { key($0.name) == wanted }?.id
     }
 }
 

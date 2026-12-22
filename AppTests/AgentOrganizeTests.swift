@@ -34,6 +34,25 @@ import Testing
         #expect(view.string == "Mine: Movers on Monday\nBoxes")
     }
 
+    /// Tasks 1.15a and 2.3a: the model reads the note without the characters nobody sees, and the note keeps them.
+    @Test func anEditAcrossCharactersNobodySeesChangesOnlyThePassage() async throws {
+        let rig = try await NotesRig()
+        defer { rig.files.remove() }
+        let body = "Mo\u{AD}vers on Mon\u{200B}day\nbox\u{AD}es"
+        let note = try await rig.store.createNote(title: "Plan", body: body, at: rig.instant)
+        let turn = AgentTurn(replyID: try await runningReply(rig))
+        var run = AgentRun(passages: [.init(kind: "note", id: note)])
+        let outcome = await writer(rig).write(
+            .editNote, try call(.editNote, ["item": 1, "find": "on Monday", "replace": "on Friday"]), turn: turn,
+            run: &run)
+        #expect(try outcome.result.get() == "done: edited Plan")
+        let saved = try await rig.store.noteBody(id: note)
+        #expect(saved?.utf16.elementsEqual("Mo\u{AD}vers on Fri\u{200B}day\nbox\u{AD}es".utf16) == true)
+        rig.tick()
+        _ = try await rig.coordinator.undoStep(try #require(outcome.stepID))
+        #expect(try await rig.store.noteBody(id: note)?.utf16.elementsEqual(body.utf16) == true)
+    }
+
     @Test func aPassageThatIsNotThereOnceChangesNothing() async throws {
         let rig = try await NotesRig()
         defer { rig.files.remove() }
