@@ -31,7 +31,8 @@
             scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
             showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
             acknowledgementsRequest: Int = 0, calendar: CalendarSection? = nil,
-            notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true
+            notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true,
+            openingStyle: WritingKind? = nil
         ) -> NSWindow {
             var dictationState = SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US"))
             dictationState.alsoAddToToday = alsoAddToToday
@@ -42,7 +43,7 @@
                     let action = ShortcutAction(rawValue: shortcut.rawValue) ?? .toggleDictation
                     return AnyView(FixtureRecorder(text: SettingsInputs.shortcutText(action, lookup: shortcuts)))
                 },
-                appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
+                appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo, openingStyle: openingStyle)
             let general = GeneralSettingsView(
                 state: general ?? GeneralSettingsViewState(loginItem: loginItem, updates: updates),
                 actions: GeneralSettingsActions())
@@ -137,6 +138,16 @@
         /// A Cleanup state scrolled to the Cleanup section, or with `list` to "Keep my wording in" (D10).
         static func cleanupWindow(_ inputs: SettingsInputs, list: Bool = false) -> NSWindow {
             window(inputs, scrollsTo: list ? CleanupRowsState.appsSectionID : CleanupRowsState.sectionID)
+        }
+
+        /// The Writing style section, or one kind's sheet over it (add-writing-styles-and-languages D6).
+        static func stylesWindow(_ inputs: SettingsInputs, editing kind: WritingKind? = nil) -> NSWindow {
+            window(inputs, scrollsTo: WritingStyleRowsState.sectionID, openingStyle: kind)
+        }
+
+        /// The Language sections (add-writing-styles-and-languages D7).
+        static func languagesWindow(_ inputs: SettingsInputs) -> NSWindow {
+            window(inputs, scrollsTo: DictationSettingsViewState.languageSectionID)
         }
 
         /// The window on its General tab.
@@ -982,6 +993,94 @@
                 })
         }
         static var cleanupLowPower: SettingsInputs { cleanupInputs(lowPower: true) }
+
+        // MARK: Writing style and languages (add-writing-styles-and-languages D6, D7)
+
+        /// The apps of each kind the fixtures see installed, beside `apps`.
+        static let writingApps: [InstalledApp] = [
+            InstalledApp(id: "com.apple.mail", name: "Mail", path: "/System/Applications/Mail.app"),
+            InstalledApp(id: "com.tinyspeck.slackmacgap", name: "Slack", path: "/Applications/Slack.app"),
+            InstalledApp(id: "us.zoom.xos", name: "Zoom", path: "/Applications/zoom.us.app"),
+            InstalledApp(id: "com.apple.MobileSMS", name: "Messages", path: "/System/Applications/Messages.app"),
+            InstalledApp(id: "net.whatsapp.WhatsApp", name: "WhatsApp", path: "/Applications/WhatsApp.app"),
+            InstalledApp(id: "com.apple.Notes", name: "Notes", path: "/System/Applications/Notes.app"),
+        ]
+
+        static func stylesInputs(
+            languages: [DictationLanguage] = [], _ change: (CleanupSettings) -> Void = { _ in }
+        ) -> SettingsInputs {
+            SettingsInputs(
+                settings: settings { settings in for language in languages { settings.addLanguage(language) } },
+                report: OnboardingFixtures.granted, environment: environment, backgroundDelivery: .seen,
+                speech: readySpeech, level: -24, cleanup: cleanup(change), apps: .fixed(writingApps),
+                cleanupModel: s1Ready)
+        }
+
+        /// Work chat with a learned final period: 4 of the last 5 signs, on three days (D8).
+        static var stylesLearned: SettingsInputs {
+            stylesInputs { $0.habits = learnedHabits }
+        }
+
+        private static var learnedHabits: StyleHabits {
+            let signs: [(value: StyleSignValue, day: String)] = [
+                (.keep, "3"), (.keep, "3"), (.longer, "2"), (.keep, "2"), (.keep, "1"),
+            ]
+            return StyleHabits(
+                signs: signs.map {
+                    RecordedStyleSign(kind: .workChat, trait: .finalPeriod, value: $0.value, day: $0.day)
+                })
+        }
+
+        /// The notice of that habit, from the real `StyleNotice` over throwaway settings.
+        static func styleToast() -> NoticeCenter.FeatureToast? {
+            final class Posted { var toast: NoticeCenter.FeatureToast? }
+            let posted = Posted()
+            let notice = StyleNotice(
+                StyleNotice.Dependencies(
+                    cleanup: cleanup(), store: { nil }, post: { posted.toast = $0 }, retire: { _ in }, show: { _ in },
+                    log: { _ in }))
+            notice.publish(learnedHabits, announces: true)
+            return posted.toast
+        }
+
+        /// English with Spanish and German added; Halo remembers two apps.
+        static var languages: SettingsInputs {
+            SettingsInputs(
+                settings: settings {
+                    $0.addLanguage(.es)
+                    $0.addLanguage(.de)
+                    $0.choose(.es, for: "net.whatsapp.WhatsApp")
+                    $0.choose(.de, for: "com.apple.mail")
+                },
+                report: OnboardingFixtures.granted, environment: environment, backgroundDelivery: .seen,
+                speech: readySpeech, level: -24, apps: .fixed(writingApps), cleanupModel: s1Ready)
+        }
+
+        /// Spanish chosen for WhatsApp while a dictation runs, from the real switch over throwaway settings.
+        static func languageToast() -> NoticeCenter.FeatureToast? {
+            final class Posted { var toast: NoticeCenter.FeatureToast? }
+            let posted = Posted()
+            let app = FrontmostApp(pid: 0, bundleID: "net.whatsapp.WhatsApp", name: "WhatsApp", bundleURL: nil)
+            let languages = LanguageSwitch(
+                LanguageSwitch.Dependencies(
+                    settings: settings { $0.addLanguage(.es) }, front: { app }, ownBundleID: nil,
+                    dictating: { true }, post: { posted.toast = $0 }, openLanguages: {}))
+            languages.choose(.es, for: app)
+            return posted.toast
+        }
+
+        /// Added languages that cannot run yet: German needs Parakeet Ultra, Japanese Apple's model.
+        static var languagesUnavailable: SettingsInputs {
+            SettingsInputs(
+                settings: settings {
+                    $0.addLanguage(.de)
+                    $0.addLanguage(.ja)
+                },
+                report: OnboardingFixtures.granted, environment: environment, backgroundDelivery: .seen,
+                speech: SpeechServiceStatus(
+                    engines: [.ultra: .notInstalled, .parakeetV2: .ready], appleLanguages: [.en]),
+                level: -24, apps: .fixed(writingApps), cleanupModel: s1Ready)
+        }
     }
 
     /// The fixtures' stand-in for the shortcut recorder: the fixed chord in a recorder-shaped field.

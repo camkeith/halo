@@ -23,7 +23,11 @@ struct SettingsInputs: Equatable {
     var keyBehavior: DictationKeyBehavior = .hold
     var controlOption = false
     var keySpace = true
+    /// The main language, the ones added to it and the installed apps with a language of their own
+    /// (add-writing-styles-and-languages D7).
     var language: DictationLanguage = .en
+    var otherLanguages: [DictationLanguage] = []
+    var appLanguages: [AppLanguage] = []
     var microphone: MicrophoneSelection = .automatic
     /// The chosen device's last known name, for the missing-device line.
     var microphoneName: String?
@@ -51,7 +55,6 @@ struct SettingsInputs: Equatable {
     var reduceMotion = false
     // Cleanup (add-dictation-cleanup D10).
     var cleanupEnabled = true
-    var cleanupStyle: CleanupStyle = .standard
     var cleanupLists = true
     var cleanupMatchContext = true
     /// The installed apps of the effective rules-only list; ids that are not installed are kept but not listed.
@@ -61,6 +64,27 @@ struct SettingsInputs: Equatable {
     /// S1-mini in the model store; nil reads as missing.
     var cleanupModel: ModelReadiness?
     var lowPower = false
+
+    /// Each kind of writing with its installed apps and its style (add-writing-styles-and-languages D6).
+    var styles: [KindOfWriting] = []
+
+    /// An installed app whose language Halo remembers.
+    struct AppLanguage: Equatable {
+        var app: InstalledApp
+        var language: DictationLanguage
+    }
+
+    /// One kind of writing as `CleanupSettings` has it.
+    struct KindOfWriting: Equatable {
+        var kind: WritingKind
+        var apps: [InstalledApp]
+        /// The apps that are also in "Keep my wording in", which wins.
+        var keepingWording: Set<String>
+        var style: WritingStyle
+        var isCustomized: Bool
+        /// The habits that decide this kind's style now (D8).
+        var learned: [WritingStyleRowsState.Learned] = []
+    }
 
     /// The learning switches (add-personalization D16).
     var learn = true
@@ -99,19 +123,32 @@ struct SettingsInputs: Equatable {
         self.historyOn = historyOn
         showControlsChord = Self.shortcutText(.showHaloControls, lookup: shortcuts)
         presentingChord = Self.shortcutText(.hideWhilePresenting, lookup: shortcuts)
-        language = settings.language
+        language = settings.mainLanguage
+        otherLanguages = settings.otherLanguages
+        appLanguages = settings.appLanguages.compactMap { id, language in
+            apps.find(id).map { AppLanguage(app: $0, language: language) }
+        }.sorted { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }
         microphone = settings.microphone
         microphoneName = settings.microphoneName
         learn = personalization?.learn ?? true
         screenNames = personalization?.screenNames ?? true
         if let cleanup {
             cleanupEnabled = cleanup.enabled
-            cleanupStyle = cleanup.style
             cleanupLists = cleanup.lists
             cleanupMatchContext = cleanup.matchContext
         }
         let effective = cleanup?.effectiveRulesOnly ?? CleanupRouting.defaultRulesOnlyBundleIDs
         rulesOnlyApps = Self.installed(effective, apps: apps)
+        styles = WritingKind.allCases.map { kind in
+            let ids = cleanup?.apps(in: kind) ?? kind.defaultBundleIDs
+            return KindOfWriting(
+                kind: kind, apps: Self.installed(ids, apps: apps), keepingWording: ids.intersection(effective),
+                style: cleanup?.writingStyle(for: kind) ?? .defaults(for: kind),
+                isCustomized: cleanup?.isCustomized(kind) ?? false,
+                learned: (cleanup?.habitsInUse(for: kind) ?? []).map {
+                    WritingStyleRowsState.Learned(trait: $0.trait, count: $0.habit.count, of: $0.habit.of)
+                })
+        }
         rulesOnlyCustomized = cleanup.map { !$0.rulesOnlyAdded.isEmpty || !$0.rulesOnlyRemoved.isEmpty } ?? false
         self.cleanupModel = cleanupModel
         self.lowPower = lowPower
@@ -181,18 +218,52 @@ struct SettingsInputs: Equatable {
             showControlsChord: inputs.showControlsChord,
             presentingChord: inputs.presentingChord,
             cleanup: cleanup(inputs, locale: locale),
+            writingStyle: writingStyle(inputs, locale: locale),
             learn: inputs.learn,
-            screenNames: inputs.screenNames
+            screenNames: inputs.screenNames,
+            addedLanguages: inputs.otherLanguages.map { language in
+                S.AddedLanguage(
+                    id: language.rawValue, name: language.displayName(locale: locale),
+                    beta: languages(locale: locale).first { $0.id == language.rawValue }?.beta ?? false,
+                    availability: availability(
+                        language, speech: inputs.speech, downloading: inputs.ultraDownloading))
+            },
+            appLanguages: inputs.appLanguages.map {
+                S.AppLanguage(
+                    id: $0.app.id, name: $0.app.name, iconKey: $0.app.path, language: $0.language.rawValue)
+            }
         )
     }
 
-    /// The Cleanup section (D10): the stored values, the installed rules-only apps, S1-mini in the store and in the
+    /// The Writing style section (add-writing-styles-and-languages D6): each kind's apps and style, and what a style
+    /// does in the languages the owner dictates in.
+    static func writingStyle(_ inputs: SettingsInputs, locale: Locale) -> WritingStyleRowsState {
+        typealias S = WritingStyleRowsState
+        return S(
+            enabled: inputs.cleanupEnabled,
+            rows: inputs.styles.map { kind in
+                S.Row(
+                    kind: kind.kind,
+                    apps: kind.apps.map {
+                        S.App(
+                            id: $0.id, name: $0.name, iconKey: $0.path,
+                            keepsWording: kind.keepingWording.contains($0.id))
+                    },
+                    summary: kind.style.summary, learned: kind.learned, isCustomized: kind.isCustomized,
+                    preset: kind.style.preset,
+                    finalPeriod: kind.style.finalPeriod, lowercase: kind.style.lowercase)
+            },
+            languages: ([inputs.language] + inputs.otherLanguages).map {
+                S.Language(name: $0.displayName(locale: locale), reach: StyleReach($0))
+            })
+    }
+
+    /// The Cleanup section (D10): the switches, the installed rules-only apps, S1-mini in the store and in the
     /// service, the dictation language and Low Power Mode.
     static func cleanup(_ inputs: SettingsInputs, locale: Locale) -> CleanupRowsState {
         let language = inputs.language.rawValue
         return CleanupRowsState(
             enabled: inputs.cleanupEnabled,
-            style: CleanupRowsState.Style(rawValue: inputs.cleanupStyle.rawValue) ?? .standard,
             lists: inputs.cleanupLists,
             matchContext: inputs.cleanupMatchContext,
             apps: inputs.rulesOnlyApps.map {
@@ -204,6 +275,7 @@ struct SettingsInputs: Equatable {
             service: cleanupService(inputs.speech?.cleanup),
             language: language,
             languageName: languages(locale: locale).first { $0.id == language }?.name ?? language,
+            alsoEnglish: inputs.otherLanguages.contains(.en),
             lowPower: inputs.lowPower,
             isCustomized: inputs.rulesOnlyCustomized)
     }

@@ -1164,7 +1164,4 @@ public struct WritingStyleRowsState: Sendable, Equatable {
     public static let keepsWordingCaption = "Keeps your wording"
     public static let undoTitle = "Undo"
     public static let learnedLine = "Learned from your edits"
-    /// Only the editions that can read the text around the cursor can put a period back (D4).
-    public static let repairFootnote =
-        "Two dictations in one message are joined with a period when Match the text around the cursor is on."
 }

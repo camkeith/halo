@@ -378,12 +378,10 @@ import Testing
     @Test func storedValuesAndReadinessReachTheState() {
         let state = Self.cleanupState(apps: []) {
             $0.enabled = false
-            $0.style = .veryCasual
             $0.lists = false
             $0.matchContext = false
         }
         #expect(!state.enabled && !state.lists && !state.matchContext)
-        #expect(state.style == .veryCasual)
         #expect(state.model == .ready && state.service == .ready)
         var inputs = Self.inputs()
         inputs.cleanupModel = .downloading(completedBytes: 42, totalBytes: 100)
@@ -392,6 +390,141 @@ import Testing
         #expect(Self.state(inputs).cleanup.offersDownload)
         inputs.language = .de
         #expect(Self.state(inputs).cleanup.languageName == "German")
+    }
+
+    // MARK: Writing style (add-writing-styles-and-languages D6)
+
+    private static let messages = InstalledApp(
+        id: "com.apple.MobileSMS", name: "Messages", path: "/System/Applications/Messages.app")
+    private static let whatsApp = InstalledApp(
+        id: "net.whatsapp.WhatsApp", name: "WhatsApp", path: "/Applications/WhatsApp.app")
+
+    private static func styleState(
+        apps: [InstalledApp] = [], adding languages: [DictationLanguage] = [],
+        _ change: (CleanupSettings) -> Void = { _ in }
+    ) -> WritingStyleRowsState {
+        let inputs = SettingsInputs(
+            settings: SettingsFixtures.settings { settings in
+                for language in languages { settings.addLanguage(language) }
+            },
+            report: OnboardingFixtures.granted, environment: SettingsFixtures.environment,
+            speech: SettingsFixtures.readySpeech, cleanup: SettingsFixtures.cleanup(change), apps: .fixed(apps),
+            cleanupModel: SettingsFixtures.s1Ready)
+        return Self.state(inputs).writingStyle
+    }
+
+    @Test func everyKindListsItsInstalledAppsAndItsStyle() throws {
+        let state = Self.styleState(apps: [Self.whatsApp, Self.messages, Self.notes])
+        #expect(state.enabled)
+        #expect(state.rows.map(\.kind) == [.email, .workChat, .personal, .other])
+        #expect(state.row(.personal)?.appsLine == "Messages, WhatsApp")
+        #expect(state.row(.personal)?.summary == "Casual, no final period")
+        #expect(state.row(.email)?.appsLine == "No apps yet")
+        #expect(state.row(.other)?.appsLine == nil)
+        #expect(state.rows.allSatisfy { !$0.isCustomized })
+        #expect(!Self.styleState { $0.enabled = false }.enabled)
+    }
+
+    @Test func aMovedAppAndAChosenStyleReachTheRows() throws {
+        let state = Self.styleState(apps: [Self.whatsApp, Self.messages, Self.notes]) {
+            $0.move("com.apple.Notes", to: .personal)
+            $0.removeApp("net.whatsapp.WhatsApp")
+            $0.setFinalPeriod(.keep, for: .personal)
+            $0.setPreset(.veryCasual, for: .other)
+        }
+        let personal = try #require(state.row(.personal))
+        #expect(personal.appsLine == "Messages, Notes")
+        #expect(personal.finalPeriod == .keep && personal.isCustomized)
+        #expect(personal.summary == "Casual")
+        let other = try #require(state.row(.other))
+        #expect(other.preset == .veryCasual && other.forcesFields)
+        #expect(other.finalPeriod == .never && other.lowercase)
+    }
+
+    @Test func anAppThatKeepsItsWordingSaysSoInItsKind() throws {
+        let state = Self.styleState(apps: [Self.messages, Self.whatsApp]) { $0.add("com.apple.MobileSMS") }
+        let personal = try #require(state.row(.personal))
+        #expect(personal.apps.map(\.keepsWording) == [true, false])
+    }
+
+    @Test func theStyleLineNamesTheLanguagesItReachesLess() {
+        #expect(Self.styleState().languageLine == nil)
+        let line = Self.styleState(adding: [.de]).languageLine
+        #expect(line?.hasPrefix("In German, a style changes only the final period and capitals.") == true)
+    }
+
+    // MARK: Languages (add-writing-styles-and-languages D7)
+
+    @Test func addedAndRememberedLanguagesReachTheState() throws {
+        let settings = SettingsFixtures.settings {
+            $0.addLanguage(.es)
+            $0.addLanguage(.ja)
+            $0.choose(.es, for: "net.whatsapp.WhatsApp")
+            $0.choose(.ja, for: "com.example.notInstalled")
+        }
+        let state = Self.state(
+            SettingsInputs(
+                settings: settings, report: OnboardingFixtures.granted, environment: SettingsFixtures.environment,
+                speech: SettingsFixtures.readySpeech, apps: .fixed([Self.whatsApp])))
+        #expect(state.language == "en")
+        #expect(state.addedLanguages.map(\.name) == ["Spanish", "Japanese"])
+        #expect(state.addedLanguages.map(\.availability) == [.ready, .appleLocaleMissing])
+        // An app that is not installed keeps its row in the settings and shows none here.
+        #expect(
+            state.appLanguages == [
+                .init(
+                    id: "net.whatsapp.WhatsApp", name: "WhatsApp", iconKey: "/Applications/WhatsApp.app",
+                    language: "es")
+            ])
+        #expect(state.ownLanguages.map(\.id) == ["en", "es", "ja"])
+    }
+
+    /// Settings shows the main language, not the one of the app in front, which is Halo itself.
+    @Test func settingsShowsTheMainLanguage() {
+        let settings = SettingsFixtures.settings {
+            $0.addLanguage(.es)
+            $0.choose(.es, for: "io.github.camkeith.halo")
+            $0.frontApp = { "io.github.camkeith.halo" }
+        }
+        #expect(settings.language == .es)
+        let inputs = SettingsInputs(
+            settings: settings, report: OnboardingFixtures.granted, environment: SettingsFixtures.environment)
+        #expect(Self.state(inputs).language == "en")
+    }
+
+    @Test func theLanguageActionsWriteTheSettings() {
+        let world = SettingsWindowTests.FakeWorld()
+        let sources = SettingsWindowTests.sources(world)
+        let actions = SettingsWindowController(sources: sources).dictationActions
+        let settings = sources.settings
+        actions.addLanguage("es")
+        actions.addLanguage("nonsense")
+        actions.setAppLanguage("com.apple.mail", "es")
+        #expect(settings.languages == [.en, .es])
+        #expect(settings.appLanguages == ["com.apple.mail": .es])
+        actions.forgetAppLanguage("com.apple.mail")
+        #expect(settings.appLanguages.isEmpty)
+        actions.setLanguage("es")
+        #expect(settings.languages == [.es, .en])
+        actions.removeLanguage("en")
+        #expect(settings.languages == [.es])
+    }
+
+    @Test func theStyleActionsWriteTheSettings() {
+        let world = SettingsWindowTests.FakeWorld()
+        let sources = SettingsWindowTests.sources(world)
+        let actions = SettingsWindowController(sources: sources).dictationActions
+        let cleanup = sources.cleanup
+        actions.setWritingPreset(.email, .casual)
+        actions.setWritingFinalPeriod(.email, .never)
+        actions.setWritingLowercase(.email, true)
+        #expect(cleanup.writingStyle(for: .email) == .init(preset: .casual, finalPeriod: .never, lowercase: true))
+        actions.removeAppFromKind(.personal, "com.apple.MobileSMS")
+        #expect(cleanup.writingKind(bundleID: "com.apple.MobileSMS") == .other)
+        actions.restoreKind(.email)
+        actions.restoreKind(.personal)
+        #expect(cleanup.writingStyle(for: .email) == .defaults(for: .email))
+        #expect(cleanup.writingKind(bundleID: "com.apple.MobileSMS") == .personal)
     }
 
     @Test func downloadS1MiniRequestsExactlyThatModel() {
@@ -448,8 +581,12 @@ import Testing
         cleanup.matchContext = false
         cleanup.add("com.apple.Notes")
         cleanup.remove("com.apple.dt.Xcode")
+        cleanup.setFinalPeriod(.never, for: .email)
+        cleanup.move("com.apple.Notes", to: .workChat)
         let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
         settings.language = .de
+        settings.addLanguage(.es)
+        settings.choose(.es, for: "com.apple.mail")
         let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
         history.store = FakeHistoryCounts()
         defaults.set(3.0, forKey: PlaybackKind.dictation.speedDefaultsKey)
@@ -466,13 +603,17 @@ import Testing
         for read in [cleanup, stored] {
             #expect(read.enabled)
             #expect(read.style == .standard)
+            #expect(read.kindStyles.isEmpty)
+            #expect(read.appKinds.isEmpty)
             #expect(read.lists)
             #expect(read.matchContext)
             #expect(read.rulesOnlyAdded.isEmpty)
             #expect(read.rulesOnlyRemoved.isEmpty)
             #expect(read.effectiveRulesOnly == CleanupRouting.defaultRulesOnlyBundleIDs)
         }
-        #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
+        let languages = DictationSettings(defaults: defaults, globe: { .doNothing })
+        #expect(languages.languages == [.en])
+        #expect(languages.appLanguages.isEmpty)
     }
 
     /// Reset Settings puts the recorded shortcuts back too (QA settings-6); the live closure resets KeyboardShortcuts'
