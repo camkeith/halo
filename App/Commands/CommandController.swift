@@ -14,8 +14,8 @@ import SwiftUI
     /// A command that turned out to be a question (D12).
     struct Question: Equatable {
         var words: String
-        /// Typed with Give a Command…, else spoken.
-        var isTyped: Bool
+        /// Where the words came from, for Ask's memory: the words as Halo heard them, and no mark for any other.
+        var origins: [AskInputSpan]
         /// The text that was selected; nil when nothing was.
         var selection: String?
         /// The selection is the person's own writing, so Ask need not take it for somebody else's.
@@ -49,6 +49,15 @@ import SwiftUI
 
     /// The Edit and status menus' item for a typed command.
     static let menuTitle = "Give a Command\u{2026}"
+    /// Whether that item is on: voice commands are, and no dictation is running, whose words would go into the panel's
+    /// field.
+    static func canGiveCommand(isOn: Bool, during state: DictationState) -> Bool {
+        guard isOn else { return false }
+        return switch state {
+        case .listening, .paused, .finalizing: false
+        case .idle, .inserted, .failed: true
+        }
+    }
     /// In Halo, outside a note; or anywhere in the store edition, which has no Accessibility API.
     static let elsewhereNotice =
         HaloEdition.isAppStore
@@ -91,7 +100,9 @@ import SwiftUI
 
     private(set) var isPresented = false
     /// The words in the panel: what Halo heard or the person typed, or what the person made of them.
-    var instruction = ""
+    /// The panel's field cannot tell typing from a paste, so an edit leaves only the words that stayed with a mark.
+    var instruction = "" { didSet { origins = origins.carried(from: oldValue, to: instruction) } }
+    @ObservationIgnored private var origins: [AskInputSpan] = []
     private(set) var isEditing = false
     /// Give a Command… waits for its words (slice 3).
     private(set) var isTyping = false
@@ -103,8 +114,6 @@ import SwiftUI
     @ObservationIgnored let panel = CommandPanel()
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private(set) var target: CommandTarget?
-    /// The words were typed, not spoken.
-    @ObservationIgnored private var isTyped = false
     /// What a command was begun on: what had the keyboard in Halo, the panel's own target, or a read of another app.
     private enum Begun {
         case capture(NoteCommandTarget.Capture)
@@ -257,7 +266,7 @@ import SwiftUI
         let isOpen = isPresented && target.isSame(as: self.target)
         self.target = target
         self.instruction = instruction ?? ""
-        isTyped = instruction == nil
+        origins = instruction.map { [AskInputSpan(0..<$0.utf16.count, .dictated)] } ?? []
         if instruction == nil {
             reset()
             runner.cancel()
@@ -310,7 +319,7 @@ import SwiftUI
         guard isPresented, let target else { return }
         let hasSelection = target.kind == .change
         let question = Question(
-            words: instruction, isTyped: isTyped, selection: hasSelection ? target.source : nil,
+            words: instruction, origins: origins, selection: hasSelection ? target.source : nil,
             isOwnWriting: hasSelection && target.note?.outside.isEmpty == true)
         // Quick Ask has the keyboard now, so the note must not take it back.
         if dependencies.openQuestion(question) { close(focusesNote: false) }
@@ -636,7 +645,6 @@ import SwiftUI
         instruction = ""
         isEditing = false
         isTyping = false
-        isTyped = false
         isApplying = false
         refusal = nil
         copied = false
@@ -768,7 +776,8 @@ import SwiftUI
             instruction: instruction, kind: runner.job?.kind ?? target?.kind ?? .write, content: content,
             warnings: warnings,
             refusal: refusal, startedAt: runner.startedAt, isBusy: isApplying || runner.isChecking, copied: copied,
-            isEditing: isEditing, source: target?.sourceName ?? .note)
+            isEditing: isEditing, source: target?.sourceName ?? .note,
+            writesNewText: !isTyping || runner.writesNewText)
     }
 
     private static func phase(_ phase: ModelRequest.Phase) -> CommandPanelState.Phase {

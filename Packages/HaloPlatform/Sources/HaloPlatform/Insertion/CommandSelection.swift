@@ -13,7 +13,7 @@ public enum CommandSelection {
         case browserChrome
         /// Halo may not control this app (D8), or the Accessibility API is off.
         case notAllowed
-        /// No focused element, or it did not answer, or it has no selected text to read.
+        /// No focused element, or it did not answer, or it holds a selection that Halo cannot read.
         case unreadable
         /// The selection is over `SelectionRead.maximumBytes`.
         case tooLong
@@ -64,14 +64,24 @@ public enum CommandSelection {
         case .focused(let focused): element = focused
         }
         if let reason = refusal(target) { return .refused(reason) }
-        guard let read = await accessibility.selection(token: element.token) else { return .refused(.unreadable) }
+        guard let read = await accessibility.selection(token: element.token) else {
+            // A page or a message being read never answers, so it is asked only whether something is selected.
+            if isTextField(element) { return .refused(.unreadable) }
+            return .refused(await accessibility.holdsSelection(token: element.token) ? .unreadable : .noTextField)
+        }
         guard !read.isTooLong else { return .refused(.tooLong) }
         let proof = Proof(target: target, text: read.text, range: read.range, bounds: read.bounds)
         guard isBlank(read.text) else { return .selected(proof) }
-        return target.hasTextField ? .empty(proof) : .refused(.noTextField)
+        return isTextField(element) ? .empty(proof) : .refused(.noTextField)
     }
 
     private static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+
+    /// Stricter than `InsertionTarget.hasTextField`, for which all web content is text: a link or a row in a page takes
+    /// no draft.
+    private static func isTextField(_ element: FocusedElement) -> Bool {
+        element.role.map(InsertionTarget.textRoles.contains) ?? false
+    }
 
     /// Just before Halo replaces the text: the same app is in front, still allowed, and its focused field is the one
     /// that was read (by D7's rule: the same window for web content, whose elements are rebuilt, else the same
@@ -136,8 +146,9 @@ public enum CommandSelection {
     @MainActor private static func refusal(_ target: InsertionTarget) -> Reason? {
         if target.isSecure { return .secure }
         if target.appClass == .terminal { return .terminal }
+        // The page itself has the focus while it is read, and has no page above it.
         if let bundleID = target.app.bundleID, DictationController.browserBundleIDs.contains(bundleID),
-            target.element?.hasWebAreaAncestor != true
+            target.element?.hasWebAreaAncestor != true, target.element?.role != "AXWebArea"
         {
             return .browserChrome
         }

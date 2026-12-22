@@ -17,6 +17,8 @@ import Testing
             /// Each field's whole text, for Undo's check before it selects.
             var values: [ElementToken: String] = [:]
             var selectAnswers = true
+            /// Text is selected although `selection` answers nil, as in a page being read.
+            var holdsSelection = false
             var calls: [String] = []
         }
 
@@ -60,6 +62,12 @@ import Testing
             state.withLock {
                 $0.calls.append("selection")
                 return $0.selections[token]
+            }
+        }
+        func holdsSelection(token: ElementToken) async -> Bool {
+            state.withLock {
+                $0.calls.append("holdsSelection")
+                return $0.holdsSelection
             }
         }
         func select(_ range: Range<Int>, token: ElementToken) async -> Bool {
@@ -201,20 +209,41 @@ import Testing
             }
             #expect(proof.target.app == Self.mail && proof.text == text && proof.range?.lowerBound == 4)
         }
-        // A message being read has no place for a draft, but a selection in it can still be read.
-        ax.setFocus(Self.element(role: "AXWebArea"))
-        ax.setSelection(Self.cursor(at: 0), token: Self.field)
-        #expect(await read(Self.mail, ax) == .refused(.noTextField))
-        ax.setSelection(Self.message, token: Self.field)
-        guard case .selected = await read(Self.mail, ax) else {
-            Issue.record("a selection needs no text field")
-            return
-        }
-        ax.setFocus(Self.element())
         ax.setSelection(SelectionRead(text: "", isTooLong: true, range: 0..<70_000, bounds: nil), token: Self.field)
         #expect(await read(Self.mail, ax) == .refused(.tooLong))
         ax.setSelection(nil, token: Self.field)
         #expect(await read(Self.mail, ax) == .refused(.unreadable))
+    }
+
+    /// A page or a message being read is no place for a draft. WebKit answers no selected text and no range for it,
+    /// whether or not text is selected there (measured on a WKWebView), so what it holds decides what the person hears.
+    @Test(arguments: ["AXWebArea", "AXLink", "AXRow", "AXTable"])
+    func whatIsOnlyReadHasNoPlaceForADraft(role: String) async {
+        let web = role == "AXLink" || role == "AXRow"
+        for app in [Self.mail, Self.safari] where app == Self.mail || role != "AXTable" {
+            let ax = FakeSelectionAX()
+            ax.setFocus(Self.element(role: role, web: web))
+            #expect(await read(app, ax) == .refused(.noTextField))
+            // Text is selected there and Halo cannot read it: the person must not be told to select it.
+            ax.state.withLock { $0.holdsSelection = true }
+            #expect(await read(app, ax) == .refused(.unreadable))
+            // An app that answers with an empty selection, and one that answers with text.
+            ax.setSelection(Self.cursor(at: 0), token: Self.field)
+            #expect(await read(app, ax) == .refused(.noTextField))
+            ax.setSelection(Self.message, token: Self.field)
+            guard case .selected = await read(app, ax) else {
+                Issue.record("a selection needs no text field")
+                return
+            }
+        }
+    }
+
+    /// A text field whose selection cannot be read says so, with nothing more asked of it.
+    @Test func aFieldThatCannotBeReadIsUnreadable() async {
+        let ax = FakeSelectionAX()
+        ax.setFocus(Self.element(web: true))
+        #expect(await read(Self.safari, ax) == .refused(.unreadable))
+        #expect(ax.calls == ["focus", "selection"])
     }
 
     // MARK: Before replacing
@@ -486,5 +515,6 @@ import Testing
         let ax = OldAX()
         #expect(await ax.selection(token: Self.field) == nil)
         #expect(await !ax.select(0..<1, token: Self.field))
+        #expect(await !ax.holdsSelection(token: Self.field))
     }
 }

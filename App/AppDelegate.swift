@@ -1179,13 +1179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         commands?.giveCommand()
     }
 
-    /// Voice commands are on, and no dictation is running: its words would go into the panel's field.
     private var canGiveCommand: Bool {
-        guard commands != nil, let dictation, dictation.settings.commands else { return false }
-        return switch dictation.controller.state {
-        case .listening, .paused, .finalizing: false
-        case .idle, .inserted, .failed: true
-        }
+        guard commands != nil, let dictation else { return false }
+        return CommandController.canGiveCommand(isOn: dictation.settings.commands, during: dictation.controller.state)
     }
 
     /// The guide to the typing permission over System Settings, as Diagnostics opens it (lead decision 1).

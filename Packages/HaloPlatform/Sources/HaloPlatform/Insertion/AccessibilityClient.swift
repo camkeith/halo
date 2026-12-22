@@ -116,6 +116,9 @@ public protocol AccessibilityClient: Sendable {
     /// `SelectionRead.maximumBytes` and its bounds, in one job (on the main thread for Halo's own element). Nil when
     /// the token is unknown or the selected text cannot be read.
     func selection(token: ElementToken) async -> SelectionRead?
+    /// Whether text is selected in an element whose `selection(token:)` is nil. A page or a message being read answers
+    /// neither the selected text nor its range, only the length of a selection. Reads no text; false when unknown.
+    func holdsSelection(token: ElementToken) async -> Bool
     /// Sets the element's `kAXSelectedTextRangeAttribute` to `range` (UTF-16 units), for a voice command's Undo. False
     /// when the token is unknown or the app refused it. Changes no text.
     func select(_ range: Range<Int>, token: ElementToken) async -> Bool
@@ -124,6 +127,7 @@ public protocol AccessibilityClient: Sendable {
 extension AccessibilityClient {
     /// A client that cannot read a selection, such as a fake written before voice commands.
     public func selection(token: ElementToken) async -> SelectionRead? { nil }
+    public func holdsSelection(token: ElementToken) async -> Bool { false }
     public func select(_ range: Range<Int>, token: ElementToken) async -> Bool { false }
 }
 
@@ -381,6 +385,22 @@ struct ElementTokens<Element> {
                 return SelectionRead(text: "", isTooLong: true, range: range, bounds: bounds)
             }
             return SelectionRead(text: text, range: range, bounds: bounds)
+        }
+
+        /// WebKit and Chromium name a selection in a page by a pair of text markers, which have no public constants.
+        public func holdsSelection(token: ElementToken) -> Bool {
+            guard let element = element(for: token) else { return false }
+            return onCallThread(pid: AXCallThread.pid(of: element)) {
+                var markers: CFTypeRef?
+                var length: CFTypeRef?
+                guard
+                    AXUIElementCopyAttributeValue(element, "AXSelectedTextMarkerRange" as CFString, &markers)
+                        == .success, let markers,
+                    AXUIElementCopyParameterizedAttributeValue(
+                        element, "AXLengthForTextMarkerRange" as CFString, markers, &length) == .success
+                else { return false }
+                return (length as? Int ?? 0) > 0
+            }
         }
 
         public func select(_ range: Range<Int>, token: ElementToken) -> Bool {

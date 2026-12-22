@@ -219,9 +219,7 @@ import SwiftUI
             }
         }
         session.updateDraft(question.words)
-        session.draftOrigins = [
-            AskInputSpan(0..<question.words.utf16.count, question.isTyped ? .typed : .dictated)
-        ]
+        session.draftOrigins = question.origins
         if chatID != nil {
             session.attachmentPreview.close()
             session.retireWebPresentation()

@@ -47,11 +47,13 @@ public struct CommandPanelState: Equatable {
         case tooMuchText, commandTooLong
         case noModel, modelCheckFailed, stillChecking
         case noMemory
-        /// A write command on a main model that does not write new text (`CommandJob.writesAvailable(modelID:)`).
+        /// A write command on a main model that does not write new text (`CommandJob.writesAvailable(modelID:)`). Every
+        /// write has nothing selected, and "make this shorter" would run on this model with a selection, so it says both.
         case writeNeedsLargerModel
         /// The command changes text, and nothing was selected.
         case needsSelection
-        /// A question, while Quick Ask holds a draft that must not be lost (slice 3). The panel keeps the question.
+        /// A question that Quick Ask did not take: it holds a draft that must not be lost, or is busy (slice 3). The panel
+        /// keeps the question.
         case quickAskBusy
 
         public var text: String {
@@ -65,11 +67,12 @@ public struct CommandPanelState: Equatable {
             case .modelCheckFailed: "The language model didn't load because its file check failed."
             case .stillChecking: "Halo is still checking the language model. Try again in a moment."
             case .noMemory: "There isn't enough free memory for the language model. Close other apps and try again."
-            case .writeNeedsLargerModel: "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model."
+            case .writeNeedsLargerModel:
+                "Nothing is selected. To change text, select it first. Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model."
             case .needsSelection:
                 "Nothing is selected. Select the text you want to change, then give the command again."
             case .quickAskBusy:
-                "This is a question, but Quick Ask still holds a draft. Copy the question, or send or clear the draft and try again."
+                "This is a question, but Quick Ask is busy or still holds a draft. Copy the question, or send or clear the draft and try again."
             }
         }
 
@@ -145,11 +148,13 @@ public struct CommandPanelState: Equatable {
     public var isEditing: Bool
     /// Where the source came from. The checks name it ("isn't in your note", "your text", "your command").
     public var source: Source
+    /// The main model writes new text. False changes what an empty typed command promises.
+    public var writesNewText: Bool
 
     public init(
         instruction: String, kind: CommandJob.Kind, content: Content, warnings: [CommandGuard.Warning] = [],
         refusal: Refusal? = nil, startedAt: Date? = nil, isBusy: Bool = false, copied: Bool = false,
-        isEditing: Bool = false, source: Source = .note
+        isEditing: Bool = false, source: Source = .note, writesNewText: Bool = true
     ) {
         self.instruction = instruction
         self.kind = kind
@@ -161,6 +166,7 @@ public struct CommandPanelState: Equatable {
         self.copied = copied
         self.isEditing = isEditing
         self.source = source
+        self.writesNewText = writesNewText
     }
 
     /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied;
@@ -242,6 +248,7 @@ public struct CommandPanelState: Equatable {
     public var typingHint: String {
         switch (kind, source) {
         case (.change, _): "Halo changes the text you selected."
+        case (.write, _) where !writesNewText: Message.writeNeedsLargerModel.text
         case (.write, .command): "Nothing is selected, so Halo writes new text at the cursor."
         case (.write, _): "Nothing is selected, so Halo reads the note and writes new text at the cursor."
         }

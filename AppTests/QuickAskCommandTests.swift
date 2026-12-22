@@ -71,10 +71,12 @@ import Testing
     }
 
     private static func question(
-        _ words: String = "When is the rent due?", isTyped: Bool = false, selection: String? = nil,
+        _ words: String = "When is the rent due?", isHeard: Bool = true, selection: String? = nil,
         isOwnWriting: Bool = false
     ) -> CommandController.Question {
-        .init(words: words, isTyped: isTyped, selection: selection, isOwnWriting: isOwnWriting)
+        .init(
+            words: words, origins: isHeard ? [AskInputSpan(0..<words.utf16.count, .dictated)] : [],
+            selection: selection, isOwnWriting: isOwnWriting)
     }
 
     @Test func theQuestionWaitsInTheComposerWithTheSelection() async throws {
@@ -104,14 +106,17 @@ import Testing
         #expect(try await rig.stored() == 0)
     }
 
-    @Test func aNoteSelectionIsTheOwnersAndTypedWordsAreTyped() async throws {
+    @Test func aNoteSelectionIsTheOwnersAndWordsWithoutAMarkGetNone() async throws {
         let rig = try await Rig()
         defer { rig.close() }
         #expect(
             rig.controller.open(
-                question: Self.question(isTyped: true, selection: "Jon pays the rent.", isOwnWriting: true)))
+                question: Self.question(isHeard: false, selection: "Jon pays the rent.", isOwnWriting: true)))
         #expect(rig.session.draftFiles.map(\.file.reference.ownWriting) == [true])
-        #expect(rig.session.draftOrigins == [AskInputSpan(0..<21, .typed)])
+        // Showing them in the composer adds none.
+        let composer = try await rig.composer()
+        #expect(await eventually { composer.string == "When is the rent due?" })
+        #expect(rig.session.draftOrigins.isEmpty)
     }
 
     @Test func aQuestionAloneAttachesNothing() async throws {
@@ -145,6 +150,34 @@ import Testing
         #expect(rig.controller.open(question: Self.question("First question")))
         #expect(!rig.controller.open(question: Self.question("Second question")))
         #expect(rig.session.draft == "First question")
+    }
+
+    /// A sheet on the panel, or a message being sent, keeps the question out even with an empty composer.
+    @Test func aSheetOrASendKeepsTheQuestionOut() async throws {
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let rig = try await Rig(service: QuickAskPanelTests.NewChatHeldReply(release: release.stream))
+        defer { rig.close() }
+        let question = Self.question(selection: "The rent is due on March 3.")
+        let sheet = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        sheet.isReleasedWhenClosed = false
+        rig.controller.panel.beginSheet(sheet)
+        try #require(rig.controller.panel.attachedSheet === sheet)
+        #expect(!rig.controller.open(question: question))
+        rig.controller.panel.endSheet(sheet)
+        #expect(rig.session.draft.isEmpty && rig.session.draftFiles.isEmpty && !rig.controller.isPresented)
+
+        rig.session.updateDraft("First question")
+        Task { await rig.session.sendFirst { _ in } }
+        for _ in 0..<100 where !rig.session.isSending { await Task.yield() }
+        try #require(rig.session.isSending)
+        rig.session.updateDraft("")
+        #expect(!rig.controller.open(question: question))
+        #expect(rig.session.draft.isEmpty && rig.session.draftFiles.isEmpty && !rig.controller.isPresented)
+        #expect(await eventually { !rig.session.isSending })
+        #expect(rig.controller.open(question: question))
     }
 
     @Test func withoutAScreenNothingIsFilled() async throws {

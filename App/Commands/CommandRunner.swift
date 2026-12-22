@@ -74,6 +74,9 @@ import Observation
     /// The result goes to another app: Markdown marks become plain text before it is shown (`CommandPlainText`).
     @ObservationIgnored private var plainText = false
 
+    /// False when the main model writes no new text, for what the typed panel promises.
+    var writesNewText: Bool { dependencies.writesAvailable() }
+
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
         request = ModelRequest(

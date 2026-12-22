@@ -43,7 +43,8 @@ import Testing
         #expect(state(.message(.writeNeedsLargerModel)).buttons == [.openSettings, .discard])
         #expect(
             CommandPanelState.Message.writeNeedsLargerModel.text
-                == "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model.")
+                == "Nothing is selected. To change text, select it first. "
+                + "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model.")
         #expect(state(.result(text)).title(.accept) == "Insert")
         #expect(state(.result(text), kind: .change).title(.accept) == "Replace")
     }
@@ -131,14 +132,21 @@ import Testing
     }
 
     @Test func theTypedFieldSaysWhatTheCommandWorksOn() {
-        func hint(_ kind: CommandJob.Kind, _ source: CommandPanelState.Source) -> String {
-            CommandPanelState(instruction: "", kind: kind, content: .typing, source: source).typingHint
+        func hint(_ kind: CommandJob.Kind, _ source: CommandPanelState.Source, writes: Bool = true) -> String {
+            CommandPanelState(instruction: "", kind: kind, content: .typing, source: source, writesNewText: writes)
+                .typingHint
         }
         #expect(hint(.change, .note) == "Halo changes the text you selected.")
         #expect(hint(.change, .text) == "Halo changes the text you selected.")
         #expect(hint(.write, .command) == "Nothing is selected, so Halo writes new text at the cursor.")
         #expect(
             hint(.write, .note) == "Nothing is selected, so Halo reads the note and writes new text at the cursor.")
+        // A model that writes no new text is not promised to, and still changes a selection.
+        for source in [CommandPanelState.Source.note, .command] {
+            #expect(
+                hint(.write, source, writes: false) == CommandPanelState.Message.writeNeedsLargerModel.text)
+        }
+        #expect(hint(.change, .text, writes: false) == "Halo changes the text you selected.")
     }
 
     /// A question that Quick Ask could not take stays here with Copy, and Return copies it. Nothing says Insert.
@@ -146,7 +154,7 @@ import Testing
         let kept = state(.message(.quickAskBusy))
         #expect(kept.buttons == [.copy, .retry, .discard])
         #expect(kept.returnCopies && kept.isPrimary(.copy) && !kept.canAccept)
-        #expect(kept.announcement(after: nil)?.contains("Quick Ask still holds a draft") == true)
+        #expect(kept.announcement(after: nil)?.contains("Quick Ask is busy or still holds a draft") == true)
         #expect(state(.message(.needsSelection)).buttons == [.discard])
         #expect(!state(.message(.needsSelection)).returnCopies)
     }

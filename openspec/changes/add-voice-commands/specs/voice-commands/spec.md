@@ -97,7 +97,7 @@ Halo SHALL show every result in a panel and SHALL change text only after the use
 
 #### Scenario: A write command on a model that does not write new text
 - **WHEN** a write command (a table, a summary, a follow-up, a checklist) runs while the main model, ready or on its way, is not one that passed D16 and its held-out set (Qwen3.5-9B and Qwen4 4-bit)
-- **THEN** nothing is written and no note text is sent (only the command's words go to the model, to tell a question from an edit), and the panel says "Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model." and offers Open Settings
+- **THEN** nothing is written and no note text is sent (only the command's words go to the model, to tell a question from an edit), and the panel says "Nothing is selected. To change text, select it first. Writing new text needs Qwen3.5-9B or the 4-bit Qwen4 as the main model." and offers Open Settings
 - **AND** a change command (shorter, formal, fix) runs on every model, and a write runs on Qwen3.5-9B and Qwen4 4-bit whatever the Mac's memory
 
 ### Requirement: Facts are checked against the source
@@ -231,6 +231,10 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **WHEN** nothing is selected and the focus is on no text field, such as a message being read
 - **THEN** a toast says "Click where the text should go, or select the text you want to change, then try again.", and no panel opens
 
+#### Scenario: A selection that cannot be read
+- **WHEN** text is selected there, such as in a received message, but the app does not give it to Halo
+- **THEN** a toast says "Halo can't read the selection here. Copy it into a note and try there.", and no panel opens
+
 #### Scenario: The original goes
 - **WHEN** the toast that offers Undo or Copy Original closes (other than by choosing Undo), another command is given, the app quits, the Mac locks or sleeps, or the user switches to another user
 - **THEN** Halo keeps the original text nowhere, except for a Replace already sent, as below, and an Undo that has not yet sent its paste or typing stops without writing
@@ -247,7 +251,7 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** Halo does not paste, and the toast says why, names the setting and offers Copy Original
 
 ### Requirement: Drafts and questions
-With nothing selected in another app, a command SHALL write a draft from the command's words alone and insert it at the cursor after Accept, never over text. A command that is a question SHALL open Quick Ask with the words filled in and the selected text attached, and not sent. To tell a question from an edit, Halo SHALL give the model the command's words only, and SHALL treat anything but a clear answer as an edit. Halo MUST NOT overwrite a draft in Quick Ask. A menu item SHALL open the same panel for a typed command.
+With nothing selected in another app, a command SHALL write a draft from its words alone and insert it at the cursor after Accept, never over text. A question SHALL open Quick Ask with the words and the selected text, not sent, and MUST NOT overwrite a draft there. Halo SHALL tell a question from an edit by the command's words only; anything but a clear answer is an edit. A menu item SHALL open the same panel for a typed command.
 
 #### Scenario: Draft
 - **WHEN** nothing is selected in a message field and the user says "write a short reply that Friday works"
@@ -273,6 +277,7 @@ With nothing selected in another app, a command SHALL write a draft from the com
 #### Scenario: A command that needs a selection
 - **WHEN** nothing is selected and the command only makes sense for existing text, such as "make this shorter"
 - **THEN** the panel says that nothing is selected, and offers no text
+- **AND** on a main model that does not write new text it says so too, together with what new text needs
 
 #### Scenario: Question
 - **WHEN** the command is "when is the rent due"
@@ -286,8 +291,12 @@ With nothing selected in another app, a command SHALL write a draft from the com
 - **WHEN** text is selected and the command is a question
 - **THEN** the selection is attached as pasted text, marked as the user's own writing only when all of it is their own words in a note
 
+#### Scenario: Where the question's words came from
+- **WHEN** a question reaches Quick Ask
+- **THEN** only words exactly as Halo heard them count as the user's own in Ask's memory; words typed, pasted or changed in the panel are of unknown origin, because its field cannot tell typing from a paste
+
 #### Scenario: Quick Ask holds a draft
-- **WHEN** the command is a question and Quick Ask's composer holds words or files
+- **WHEN** the command is a question and Quick Ask's composer holds words or files, or Quick Ask is busy
 - **THEN** Quick Ask does not change, and the panel keeps the question and offers Copy and Retry
 
 #### Scenario: A library request
@@ -296,7 +305,7 @@ With nothing selected in another app, a command SHALL write a draft from the com
 
 #### Scenario: Typed command
 - **WHEN** the user chooses Give a Command and types one
-- **THEN** it behaves as if the words had been spoken
+- **THEN** it behaves as if the words had been spoken, except that they do not count as the user's own in Ask's memory
 
 #### Scenario: An empty typed command
 - **WHEN** the typed command's field is empty and the user presses Return

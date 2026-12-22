@@ -446,12 +446,10 @@ import Testing
         // Nothing selected: the words alone, since Ask can find the note itself.
         session.view.setSelectedRange(NSRange(location: 3, length: 0))
         await rig.give("who pays the rent")
-        #expect(
-            rig.questions == [
-                .init(words: "who pays the rent", isTyped: false, selection: "Jon pays the rent.", isOwnWriting: true),
-                .init(words: "who pays the rent", isTyped: false, selection: body, isOwnWriting: false),
-                .init(words: "who pays the rent", isTyped: false, selection: nil, isOwnWriting: false),
-            ])
+        #expect(rig.questions.map(\.selection) == ["Jon pays the rent.", body, nil])
+        #expect(rig.questions.map(\.isOwnWriting) == [true, false, false])
+        #expect(rig.questions.allSatisfy { $0.words == "who pays the rent" })
+        #expect(rig.questions.allSatisfy { $0.origins == [AskInputSpan(0..<17, .dictated)] })
         #expect(session.view.string == body && !rig.controller.isPresented)
     }
 
