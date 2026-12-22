@@ -58,7 +58,7 @@ import Testing
         add(
             [
                 "applyAskRetention", "applyDictationRetention", "applyMeetingRetention", "runRetention", "expireChats",
-                "setFindsGraphNames", "useSemanticSpace", "setPropertyType",
+                "setFindsGraphNames", "setProjectsGraphClaims", "useSemanticSpace", "setPropertyType",
             ], .exception(.retentionAndSettings))
         add(
             [
@@ -74,7 +74,8 @@ import Testing
                 "revokeCalendarGraphAccess", "grantContactsGraphAccess", "revokeContactsGraphAccess",
                 "stageCalendarGraph", "stageContactsGraph", "publishGraphSource", "quarantineCalendarGraph",
                 "quarantineContactsGraph", "advanceGraphSourceCleanup", "beginCalendarGraphRefresh",
-                "beginContactsGraphRefresh",
+                "beginContactsGraphRefresh", "keepGraphIdentitiesSeparate", "alwaysLinkGraphInboxItem",
+                "ignoreGraphInboxItem", "ignoreWorkplaceProposal", "approveWorkplaceProposal",
             ], .exception(.graphLayoutAndReview))
         add(
             [
@@ -94,7 +95,8 @@ import Testing
                 "deleteFolder", "removeWords", "removeSnippets", "renameOthersSpeaker", "nameMeetingSpeakers",
                 "renameGraphIdentity", "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity",
                 "trashGraphIdentity",
-                "removeWorksAt", "endWorksAt", "editWord", "editSnippet", "setStarred", "dismissCandidate",
+                "removeWorksAt", "endWorksAt", "replaceWorksAt", "bindIdentity", "editWord", "editSnippet",
+                "setStarred", "dismissCandidate",
                 "clearLearned", "teach", "teachWords", "addCandidateAsWord", "setCorrectedText", "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",
                 "linkMeetingCalendar", "branchConversationWithUndo",
@@ -119,6 +121,8 @@ import Testing
                 "setOthersCaptured", "recoverMeeting", "saveMeetingSummary",
                 // The library itself.
                 "open", "unlock", "vaultRecoveryStatus", "reindexNote", "attachmentData",
+                // The graph: what a source says waits for review, and the passes that `make g0` runs.
+                "proposeWorkplaceReplacement", "advanceGraphForLoad", "advanceRetrievalForLoad",
             ], .notOwnersCommand)
         return all
     }()
