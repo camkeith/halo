@@ -231,6 +231,21 @@ def selftest():
     check("the draw is the same twice", draw(cases)["terms"] == drawing["terms"])
     check("the stored order is shuffled", kinds[:50].count("n") < 40, kinds[:50])
 
+    # Two-word names, and references that say many pairs of their words: the two guards a fixture of one-word names
+    # never reaches.
+    wordy = [f"First{at:02d} Last{at:02d}" for at in range(30)]
+    spoken = [word for name in wordy for word in name.split()]
+    chatter = random.Random(1)
+    paired = [{"id": index, "call": "call", "keywords": wordy, "dictionary": wordy[:1],
+               "text": " ".join(chatter.choice(spoken) for _ in range(60))} for index in range(50)]
+    terms, kinds = resolve(draw(paired), paired)
+    drawn = [term for term, kind in zip(terms, kinds) if kind == "d"]
+    said = {tuple(words(case["text"])[at:at + 2]) for case in paired for at in range(len(words(case["text"])))}
+    heard = [term for term in drawn if tuple(words(term)) in said]
+    check("a drawn term is never a pair someone said", not heard, ", ".join(heard[:3]))
+    owned = [term for term in drawn if any(set(term.split()) <= set(name.split()) for name in wordy)]
+    check("a drawn term never joins the words of one name", not owned, ", ".join(owned[:3]))
+
     # A split whose clips changed must not resolve against the committed indexes.
     changed = [dict(case) for case in cases]
     changed[0] = dict(changed[0], keywords=changed[0]["keywords"] + ["Extra"])
@@ -261,6 +276,12 @@ def selftest():
         check(f"the committed {split} drawing holds no text",
               all(isinstance(index, int) for entry in stored["terms"] for index in entry)
               and all(len(entry) in (1, 2) for entry in stored["terms"]))
+        named = sorted(entry[0] for entry in stored["terms"] if len(entry) == 1)
+        check(f"the committed {split} drawing holds every name once", named == list(range(stored["names"])))
+        pairs = [tuple(entry) for entry in stored["terms"] if len(entry) == 2]
+        check(f"the committed {split} drawing's pairs are distinct and in range",
+              len(set(pairs)) == len(pairs)
+              and all(a != b and 0 <= a < stored["words"] and 0 <= b < stored["words"] for a, b in pairs))
 
     for failure in failures:
         print(f"error: {failure}", file=sys.stderr)
