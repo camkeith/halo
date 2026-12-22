@@ -542,6 +542,22 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         withExtendedLifetime(delegate) {}
     }
 
+    /// A generation whose caller stopped before it reached the client sends nothing, so a cancel that found no
+    /// connection loses no GPU time (round 3 run N8).
+    @Test func aStoppedCallerSendsNoGeneration() async throws {
+        let (delegate, listener) = Self.serve()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let stopped = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await client.generateStreaming(Self.ask) { _ in }
+        }
+        #expect(try await stopped.value.finish == .cancelled)
+        #expect(delegate.accepted == 0)
+        // A caller that did not stop still gets its reply.
+        #expect(try await client.generate(Self.ask).text == "fake")
+    }
+
     @Test func guardWithoutAConnectionSendsNothing() async throws {
         let (delegate, listener) = Self.serve()
         defer { listener.invalidate() }

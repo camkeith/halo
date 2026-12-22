@@ -25,7 +25,8 @@ public final class RemovedText: Sendable {
     struct Columns {
         /// Text a person wrote, said or received, also in a folded, packed or copied form.
         var words: [String]
-        /// Columns whose change hides words or shows others in their place.
+        /// Columns whose change hides words or shows others in their place. A label column, which names whose words a
+        /// line holds, is in both lists: every change of it counts, not only one that loses text.
         var hides: [String] = []
         /// A condition on the old row: while it does not hold, its words are a draft that nothing has read.
         var settled: String?
@@ -46,15 +47,21 @@ public final class RemovedText: Sendable {
             ], hides: ["trashed_at", "ai_edit_undone", "corrected_text"]),
         "dictation_replacement": Columns(words: ["original", "replacement"]),
         "dictation_previous_replacement": Columns(words: ["original", "replacement"]),
+        // The Others label and the in-person mark label the lines of each track ("Me" or "In the room").
         "meeting": Columns(
-            words: ["title", "source_app", "speaker_others"], hides: ["trashed_at", "redaction_generation"]),
+            words: ["title", "source_app", "speaker_others"],
+            hides: ["trashed_at", "redaction_generation", "speaker_others", "in_person"]),
         "transcript_segment": Columns(words: ["text"], hides: ["speaker_id"]),
-        // The name the owner typed for a speaker, and the two links that show another name in its place or none
-        // (add-meeting-speakers D8).
-        "meeting_speaker": Columns(words: ["name"], hides: ["person_id", "merged_into"]),
+        // A speaker's name, or the person, the owner or the speaker it is joined into, labels the meeting's lines.
+        "meeting_speaker": Columns(words: ["name"], hides: ["name", "person_id", "is_owner", "merged_into"]),
+        // The meeting page labels a linked speaker's lines with this name, Ask not yet: it becomes a label, in `hides`
+        // as well, when Ask names speakers (add-meeting-speakers task 3.3a).
+        "entity": Columns(words: ["display_name"]),
         "meeting_summary": Columns(words: [], hides: ["is_current"]),
+        // A dismissed line is no longer shown.
         "meeting_summary_line": Columns(
-            words: ["heading", "text", "machine_text", "owner", "due_phrase"], hides: ["removed", "replaced_by"]),
+            words: ["heading", "text", "machine_text", "owner", "due_phrase"],
+            hides: ["removed", "replaced_by", "status"]),
         "ask_conversation": Columns(words: ["title"], hides: ["trashed_at"]),
         "ask_version": Columns(words: ["text", "look_in"]),
         "ask_version_attachment": Columns(words: ["name"]),
@@ -79,7 +86,6 @@ public final class RemovedText: Sendable {
         "source": Columns(words: ["display_label"]),
         "source_asset": Columns(words: ["original_relative_name"]),
         "export_receipt": Columns(words: ["managed_identity", "relative_manifest"]),
-        "entity": Columns(words: ["display_name"]),
         "entity_alias": Columns(words: ["spelling", "lookup_key"]),
         "entity_email": Columns(words: ["address", "lookup_key"]),
         "edge": Columns(words: ["literal", "dst_text", "dst_text_key", "valid_from_phrase", "valid_to_phrase"]),

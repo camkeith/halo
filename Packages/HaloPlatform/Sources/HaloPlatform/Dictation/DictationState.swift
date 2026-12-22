@@ -43,6 +43,21 @@ public enum DictationOutcome: Sendable, Equatable {
     case inserted(InsertionVerification)
     case failed(DictationFailure)
     case cancelled, discarded
+    /// A voice command's words were handed over: nothing was inserted and nothing is shown (add-voice-commands D2).
+    case command
+}
+
+/// The recognized words of a voice command, for the app to run (add-voice-commands D2). In memory only, never logged.
+public struct CommandUtterance: Sendable, Equatable {
+    public var sessionID: UUID
+    public var words: String
+    public var language: DictationLanguage
+
+    public init(sessionID: UUID, words: String, language: DictationLanguage) {
+        self.sessionID = sessionID
+        self.words = words
+        self.language = language
+    }
 }
 
 /// Every `keyDown` is followed by exactly one `settled` for the same session id, except that a dictation cancelled with

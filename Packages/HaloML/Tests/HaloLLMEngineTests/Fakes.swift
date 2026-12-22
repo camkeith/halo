@@ -87,6 +87,9 @@ final class StepLog: Sendable {
     let onStep = Mutex<(@Sendable (Int, Int) -> Void)?>(nil)
     /// Seconds each step blocks its thread, so steps take real time.
     let stepSeconds = Mutex(0.0)
+    /// Copies of a runner's state made and started from: the work kept prompt states cost.
+    let checkpoints = Mutex(0)
+    let restores = Mutex(0)
 
     var all: [Step] { steps.withLock { $0 } }
 
@@ -144,8 +147,15 @@ final class FakeRunner: StepRunner {
         init(read: [Int]) { self.read = read }
     }
 
-    func checkpoint() -> (any RunnerCheckpoint)? { Checkpoint(read: read) }
-    func restore(_ checkpoint: any RunnerCheckpoint) { read = (checkpoint as! Checkpoint).read }
+    func checkpoint() -> (any RunnerCheckpoint)? {
+        log.checkpoints.withLock { $0 += 1 }
+        return Checkpoint(read: read)
+    }
+
+    func restore(_ checkpoint: any RunnerCheckpoint) {
+        log.restores.withLock { $0 += 1 }
+        read = (checkpoint as! Checkpoint).read
+    }
 }
 
 /// How many fake models anything still refers to, and the most at one time.

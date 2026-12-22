@@ -1,5 +1,6 @@
 import AppKit
 import HaloUI
+import ServiceManagement
 import Testing
 
 @testable import Halo
@@ -46,6 +47,64 @@ import Testing
         let state = GeneralSettingsViewState(loginItem: service.loginItem.status())
         #expect(state.openAtLogin)
         #expect(state.loginItemLine == "macOS needs your approval in Login Items.")
+    }
+
+    /// Every status macOS reports has a row: `notFound` (Halo is not where macOS expects it) reads off with no line,
+    /// so the toggle never claims a registration that does not exist.
+    @Test func everyServiceStatusHasARow() {
+        #expect(LoginItem.state(.enabled) == .enabled)
+        #expect(LoginItem.state(.requiresApproval) == .requiresApproval)
+        #expect(LoginItem.state(.notFound) == .notFound)
+        #expect(LoginItem.state(.notRegistered) == .notRegistered)
+        let notFound = GeneralSettingsViewState(loginItem: .notFound)
+        #expect(!notFound.openAtLogin)
+        #expect(notFound.loginItemLine == nil)
+        let notRegistered = GeneralSettingsViewState(loginItem: .notRegistered)
+        #expect(!notRegistered.openAtLogin)
+        #expect(notRegistered.loginItemLine == nil)
+    }
+
+    // MARK: Settings › General
+
+    /// A refused change says so and leaves the toggle on the status macOS reports; the line clears when the window
+    /// becomes key again and the status is read again (D4).
+    @Test func settingsReportsARefusalUntilTheWindowComesBack() {
+        let service = FakeService()
+        service.refuses = true
+        var sources = SettingsWindowTests.sources(SettingsWindowTests.FakeWorld())
+        sources.loginItem = service.loginItem
+        let controller = SettingsWindowController(sources: sources)
+        controller.show()
+        defer { controller.window?.close() }
+        #expect(controller.loginItemRow.item == .notRegistered)
+
+        controller.setOpenAtLogin(true)
+        #expect(controller.loginItemRow.failed)
+        #expect(controller.loginItemRow.item == .notRegistered)
+        #expect(
+            GeneralSettingsViewState(loginItem: .notRegistered, loginItemFailed: true).loginItemLine
+                == "macOS couldn't change this setting. Try it in Login Items.")
+
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(!controller.loginItemRow.failed)
+
+        service.refuses = false
+        controller.setOpenAtLogin(true)
+        #expect(!controller.loginItemRow.failed)
+        #expect(controller.loginItemRow.item == .enabled)
+    }
+
+    /// A Mac that is already registered keeps its setting: the Complete checkbox starts checked and finishing setup
+    /// again reports no choice, so no launch unregisters what the user chose before (D2).
+    @Test func anAlreadyRegisteredMacKeepsItsSettingThroughSetupAgain() {
+        let harness = OnboardingModelTests.Harness(step: .complete, openAtLogin: true)
+        defer { harness.cleanUp() }
+        #expect(harness.model.state.openAtLogin)
+        #expect(harness.model.openAtLoginChoice == nil)
+        harness.model.actions.setOpenAtLogin(false)
+        #expect(harness.model.openAtLoginChoice == false)
+        harness.model.actions.setOpenAtLogin(true)
+        #expect(harness.model.openAtLoginChoice == nil)
     }
 
     // MARK: Login launches

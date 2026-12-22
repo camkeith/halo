@@ -8,13 +8,16 @@
     /// The latency bench behind `make llm-latency`, Debug only: `HaloLLM -HaloGateLatency <model id>
     /// -HaloGateRepeats <n> -HaloGateFixtures <absolute path>` (and `-HaloGateModels <store root>`, as the gate
     /// runner). It drives the service's own `ModelManager`, so a result includes rendering, scheduling, admission,
-    /// prefill, decode and streaming. Prints one JSON line per request: milliseconds, token counts of the committed
-    /// fixtures and a digest of the greedy output tokens; never text.
+    /// prefill, decode and streaming. `-HaloGateNoKeep` sends the `ttft` scenarios without a count of removals, so they
+    /// keep no prompt state: the arm that tells the cost of keeping from noise (speed-up-answers 2.10). Prints one JSON
+    /// line per request: milliseconds, token counts of the committed fixtures and a digest of the greedy output tokens;
+    /// never text.
     ///
     /// Each repeat unloads the model first, so nothing is kept from the repeat before and equal digests across
     /// repeats show that the output is deterministic. MLX's cache limit is the one a Mac of the model's tier gets.
     enum LatencyBench {
         static let flag = "-HaloGateLatency"
+        static let noKeepFlag = "-HaloGateNoKeep"
         static let systemPrompt = "You answer questions about the owner's meetings. Use only the transcript."
         static let question = "Retell this part of the meeting in order and in detail, speaker by speaker."
         /// Target prompt tokens and the reply limit of each; the 2,000-token prompt also measures 256 decoded tokens.
@@ -91,7 +94,7 @@
             else {
                 note(
                     "usage: \(flag) <model id> -HaloGateRepeats <n> -HaloGateFixtures <absolute path> "
-                        + "[-HaloGateModels <root>] [-HaloGateSpec <file>]; "
+                        + "[-HaloGateModels <root>] [-HaloGateSpec <file>] [\(noKeepFlag)]; "
                         + "models: \(ModelRegistry.languageModels.map(\.id))")
                 return 2
             }
@@ -107,7 +110,7 @@
             defer { UserDefaults().removePersistentDomain(forName: suite) }
             do {
                 try await measure(
-                    spec, repeats: repeats, root: root,
+                    spec, repeats: repeats, root: root, keepsTTFT: !arguments.contains(noKeepFlag),
                     fixtures: try GateRunner.Fixtures(directory: URL(fileURLWithPath: fixtures, isDirectory: true)),
                     defaults: UserDefaults(suiteName: suite) ?? .standard)
                 return 0
@@ -117,8 +120,14 @@
             }
         }
 
+        /// Ask sends a count, so its requests may keep a state. `load` is not an Ask request and keeps nothing anyway.
+        static func removals(_ scenario: String, keepsTTFT: Bool) -> Int? {
+            keepsTTFT || !scenario.hasPrefix("ttft") ? 0 : nil
+        }
+
         static func measure(
-            _ spec: ModelSpec, repeats: Int, root: URL, fixtures: GateRunner.Fixtures, defaults: UserDefaults
+            _ spec: ModelSpec, repeats: Int, root: URL, keepsTTFT: Bool, fixtures: GateRunner.Fixtures,
+            defaults: UserDefaults
         ) async throws {
             let observer = Observer()
             var environment = ModelManager.Environment.production(gate: GPUGate(), defaults: defaults, root: root)
@@ -147,7 +156,7 @@
             ) async throws -> (Line, LLMResult, [Int]) {
                 var request = LLMRequest(
                     role: scenario == "load" ? .rewrite : .agent, messages: [], maxTokens: maxTokens)
-                request.removals = 0
+                request.removals = removals(scenario, keepsTTFT: keepsTTFT)
                 let start = ContinuousClock.now
                 let result = try await manager.generate(
                     request,

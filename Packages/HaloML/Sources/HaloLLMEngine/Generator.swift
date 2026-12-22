@@ -136,7 +136,8 @@ public struct Generator: Sendable {
     /// Runs the prompt and decodes. Cancellation ends with finish `.cancelled` and the tokens so far; runner
     /// errors are thrown. With a `stream`, phase changes and text go out as events, and the last text is flushed
     /// before this returns, cancelled or not. With `reuse`, the prompt starts from the state an earlier one left there
-    /// and leaves its own (speed-up-answers D3); without it, the prompt uses and leaves nothing.
+    /// and leaves its own (speed-up-answers D3), but only with fixed `stepTokens`; without it, the prompt uses and leaves
+    /// nothing.
     public func run(
         runner: any StepRunner, prompt: [Int], parameters: GenerationParameters, stream: GenerationStream? = nil,
         reuse: (kept: PromptReuse<any RunnerCheckpoint>, model: Int, removals: Int)? = nil,
@@ -167,10 +168,10 @@ public struct Generator: Sendable {
         // Prefill every token but the last; the first decode step feeds the last and yields the first new token.
         var position = 0
         let body = prompt.dropLast()
+        // Kept states lie on whole fixed steps; steps sized as they go would read a prompt otherwise than a fresh run.
+        let reuse = parameters.stepTokens == nil ? nil : reuse
         var kept = reuse.map {
-            $0.kept.start(
-                prompt, model: $0.model, removals: $0.removals,
-                step: parameters.stepTokens ?? Self.interactiveStepTokens)
+            $0.kept.start(prompt, model: $0.model, removals: $0.removals, step: parameters.stepTokens ?? 0)
         }
         if let entry = kept?.entry {
             try runner.restore(entry.state)

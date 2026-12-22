@@ -92,8 +92,8 @@ public actor ModelManager {
     public static let lastExitKey = "llm.lastExit"
     /// The embedding model unloads after this long without a request.
     public static let embedderIdle: Duration = .seconds(120)
-    /// What the last Ask prompts left goes this long after a reply at the latest (speed-up-answers D6). The Privacy
-    /// Policy names this time.
+    /// What the last Ask prompts left goes this long, at the latest, after the last Ask request that began to read its
+    /// prompt with it ended (speed-up-answers D6). The Privacy Policy is to name this time (task 2.8).
     static let reuseIdle: Duration = .seconds(300)
     /// A kept state's bytes beside its attention keys and values: the linear layers' fixed state, rounded up.
     static let keptStateFixedBytes: Int64 = 64 << 20
@@ -146,6 +146,10 @@ public actor ModelManager {
     private var holder: UUID?
     private var waiters: [Waiter] = []
     private var jobs: [UUID: Job] = [:]
+    /// Cancels that arrived before their job: the request takes more hops to get here than its cancel does.
+    private var earlyCancels: [UUID: ContinuousClock.Instant] = [:]
+    /// How long an early cancel waits for its job.
+    static let earlyCancelLifetime = Duration.seconds(30)
     private var reservations: [UUID: Reservation] = [:]
     private var backgroundPaused = false
     private var normalTimer: Task<Void, Never>?
@@ -168,8 +172,9 @@ public actor ModelManager {
     /// as numbers: never logged, never written to disk.
     private let reuse = PromptReuse<any RunnerCheckpoint>()
     private var reuseTimer: Task<Void, Never>?
-    /// Ask requests that may leave a state, queued ones included.
-    private var askRequests = 0
+    /// Ask requests that began to read their prompt with `reuse`. Only these may have kept or used a state, so only
+    /// these start the five minutes again when they end; one cancelled before its turn does not (D6).
+    private var reuseReaders: Set<UUID> = []
     private var embeddingMsPerToken = StepSizer.targetMilliseconds / Double(StepSizer.maximumTokens)
     private var epochs = 0
     private var lastMainActivity: ContinuousClock.Instant
@@ -301,6 +306,8 @@ public actor ModelManager {
     private func runJob<T: Sendable>(id: UUID, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
         let task = Task { try await body() }
         jobs[id] = Job(cancel: { task.cancel() })
+        forgetExpiredCancels()
+        if earlyCancels.removeValue(forKey: id) != nil { task.cancel() }
         updateTransaction()
         defer {
             jobs[id] = nil
@@ -384,16 +391,28 @@ public actor ModelManager {
         events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
     ) async throws -> LLMResult {
         try await generate(
-            request,
-            render: { tokenizer in
-                let messages = try request.messages.map { message in
-                    var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
-                    if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
-                    return rendered
-                }
-                let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
-                return try tokenizer.render(messages, tools: tools.isEmpty ? nil : tools)
-            }, privateDiagnostics: privateDiagnostics, events: events)
+            request, render: { tokenizer in try Self.prompt(request, tokenizer: tokenizer) },
+            privateDiagnostics: privateDiagnostics, events: events)
+    }
+
+    /// The prompt's tokens: the chat template with its generation prompt. A last assistant message without calls is
+    /// the start of the reply, not a finished turn: its text follows the generation prompt, and the model writes on
+    /// from there (add-voice-commands, `CommandPrompt.replyStart`).
+    static func prompt(_ request: LLMRequest, tokenizer: any ChatTemplateTokenizer) throws -> [Int] {
+        var messages = request.messages
+        var start = ""
+        if messages.count > 1, let last = messages.last, last.role == .assistant, last.calls == nil {
+            start = last.content
+            messages.removeLast()
+        }
+        let rendered = try messages.map { message in
+            var rendered: [String: any Sendable] = ["role": message.role.rawValue, "content": message.content]
+            if let calls = message.calls { rendered["tool_calls"] = try calls.templateValue() }
+            return rendered
+        }
+        let tools = try (request.tools ?? []).map { tool in try tool.templateValue() }
+        let tokens = try tokenizer.render(rendered, tools: tools.isEmpty ? nil : tools)
+        return start.isEmpty ? tokens : tokens + tokenizer.encode(text: start, addSpecialTokens: false)
     }
 
     /// Generates one reply to the prompt `render` builds on the model's tokenizer. The gate runner (D15) renders
@@ -408,14 +427,7 @@ public actor ModelManager {
         case .agent, .rewrite, .notes: break
         }
         if let removals = request.removals, removals > reuse.removals { textRemoved(count: removals) }
-        let mayKeep = request.role == .agent && request.maxTokens > 0 && request.removals != nil
-        if mayKeep { askRequests += 1 }
-        defer {
-            if mayKeep {
-                askRequests -= 1
-                scheduleReuseExpiry()
-            }
-        }
+        defer { if reuseReaders.remove(request.id) != nil { scheduleReuseExpiry() } }
         do {
             return try await runJob(id: request.id) { [self] in
                 try await generateHoldingToken(
@@ -426,8 +438,19 @@ public actor ModelManager {
         }
     }
 
+    /// Cancels the job for `requestID`, or the job that registers under it within `earlyCancelLifetime`.
     public func cancel(requestID: UUID) {
-        jobs[requestID]?.cancel()
+        if let job = jobs[requestID] {
+            job.cancel()
+        } else {
+            forgetExpiredCancels()
+            earlyCancels[requestID] = env.now()
+        }
+    }
+
+    private func forgetExpiredCancels() {
+        let now = env.now()
+        earlyCancels = earlyCancels.filter { now - $0.value < Self.earlyCancelLifetime }
     }
 
     private func generateHoldingToken(
@@ -506,6 +529,7 @@ public actor ModelManager {
             }
             return GenerationStream(decode: { tokenizer.decode(tokenIds: $0, skipSpecialTokens: false) }, send: send)
         }
+        if removals != nil, maxTokens > 0 { reuseReaders.insert(request.id) }
         let output = try await generator(jobID: request.id, background: !interactive).run(
             runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
             stream: stream, reuse: removals.map { (reuse, model: target.epoch, removals: $0) },
@@ -715,16 +739,18 @@ public actor ModelManager {
         env.mlx.clearCache()
     }
 
-    /// The app's connection ended, so it can no longer say that text was removed.
+    /// The app's connection ended, so it can no longer say that text was removed. Also a prompt that is being read
+    /// keeps nothing when it ends.
     func dropKept() { clearReuse() }
 
-    /// Drops what is kept and frees its memory. True when there was any.
+    /// Drops what is kept and frees its memory, and a prompt that is being read keeps nothing when it ends. True when
+    /// something was kept.
     @discardableResult
     private func clearReuse() -> Bool {
-        guard !reuse.isEmpty else { return false }
+        let held = !reuse.isEmpty
         reuse.clear()
-        env.mlx.clearCache()
-        return true
+        if held { env.mlx.clearCache() }
+        return held
     }
 
     private func scheduleReuseExpiry() {
@@ -737,9 +763,11 @@ public actor ModelManager {
         }
     }
 
+    /// Five minutes after the last request that began to read its prompt with `reuse` ended (a reply, or a question
+    /// stopped or failed while it read), even while a question waits for its turn or for dictation; a prompt being read
+    /// then keeps nothing. Such a request that ends sooner starts the time again.
     private func expireReuse() {
-        // A request in between starts the time again when it ends.
-        guard askRequests == 0, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
         clearReuse()
     }
 

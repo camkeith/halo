@@ -350,6 +350,13 @@
             return window
         }
 
+        /// Dictation scrolled to Voice commands (add-voice-commands D13).
+        static func commandsWindow(needModel: Bool = false) -> NSWindow {
+            var inputs = dictation
+            inputs.commandsNeedModel = needModel
+            return window(inputs, scrollsTo: DictationSettingsViewState.commandsRowID)
+        }
+
         /// Dictation scrolled to No text field and its "Also add to Today" row (add-notes-editor D17).
         static func dictationTodayWindow() -> NSWindow {
             window(dictation, scrollsTo: DictationSettingsViewState.noFieldSectionID)

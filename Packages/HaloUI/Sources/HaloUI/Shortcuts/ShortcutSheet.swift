@@ -57,7 +57,7 @@ public struct ShortcutSheet: Sendable, Equatable {
     /// The sheet for the instructed `key`. `keySpace` is Fn + Space (it applies only while the key is Fn);
     /// `toggle`, `pause`, `paste` and `copy` are the recorded chords (nil when not recorded); `others` are the
     /// remaining actions with a recorded chord; `windowRows` is the shortcut table, of which the bound menu rows
-    /// become the window rows.
+    /// become the window rows. `commands` is false while voice commands are off or VoiceOver has their keys.
     public static func make(
         key: DictationSettingsViewState.Key,
         behavior: DictationSettingsViewState.KeyBehavior,
@@ -68,7 +68,8 @@ public struct ShortcutSheet: Sendable, Equatable {
         copy: KeyChord?,
         others: [Recorded] = [],
         windowRows: [ShortcutEntry],
-        reservedByVoiceOver: Bool = false
+        reservedByVoiceOver: Bool = false,
+        commands: Bool = false
     ) -> ShortcutSheet {
         func caps(_ chord: KeyChord?) -> [[KeyCap]] { chord.map { [KeyCap.caps(for: $0)] } ?? [] }
 
@@ -83,6 +84,12 @@ public struct ShortcutSheet: Sendable, Equatable {
         case .tap:
             rows.append(
                 Row(id: "hold", label: "Tap to start and stop", condition: condition, caps: [KeyCap.hold(key: key)]))
+        }
+        if commands, !reservedByVoiceOver {
+            rows.append(
+                Row(
+                    id: "command", label: "Give a command", condition: "While you hold, in a note",
+                    caps: [KeyCap.command(key: key)]))
         }
         if let toggle {
             rows.append(Row(id: "toggleDictation", label: "Start or stop", caps: caps(toggle)))
