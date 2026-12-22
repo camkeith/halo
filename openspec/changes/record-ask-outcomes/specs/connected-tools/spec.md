@@ -10,7 +10,7 @@ Before a request with the arguments of a connected call leaves the Mac, Halo SHA
 - **THEN** nothing is sent and the card says "Nothing was sent."
 
 #### Scenario: A source is erased before the call leaves
-- **WHEN** a dictation, a chat, a note or a meeting that the answer has read is erased before Allow Once is pressed
+- **WHEN** a dictation, a chat, a note or a meeting that the answer has read is erased, or the meeting is moved to Trash, before Allow Once is pressed
 - **THEN** nothing is sent, and the words are not stored
 
 #### Scenario: Two presses
@@ -44,11 +44,15 @@ When the owner presses Don't Allow or Stop, when 5 minutes pass without an answe
 - **THEN** either the call is sent once, or the card says "Not sent." and nothing is sent
 
 ### Requirement: Halo asks after an unknown outcome
-Halo SHALL look at the calls of a tool of a server in a chat that reached the server or may have reached it. While the newest of them has an unknown outcome, Halo SHALL show the card before the next call of that tool in that chat, whatever the setting of the tool. A call that was not allowed, or that never left the Mac, SHALL NOT end this.
+Halo SHALL look at the calls of a tool of a server in a chat that reached the server or may have reached it, also when it could not save how a call ended. While the newest of them has an unknown outcome, Halo SHALL show the card before the next call of that tool in that chat, whatever the setting of the tool. A call that was not allowed, or that never left the Mac, SHALL NOT end this.
 
 #### Scenario: The model tries again
 - **WHEN** a call to a tool set to Always allow ended without an answer and the model calls the tool again with other words
 - **THEN** nothing is sent until Allow Once, and the card says "An earlier call may have worked."
+
+#### Scenario: The outcome could not be saved
+- **WHEN** a call to a tool set to Always allow was sent, Halo could not save how it ended, and the model or a later question calls the tool again
+- **THEN** nothing is sent until Allow Once
 
 #### Scenario: The owner says no to the second try
 - **WHEN** a call to a tool set to Always allow ended without an answer, the model tries again, the owner presses Don't Allow, and the model or a later question calls the tool once more
@@ -70,14 +74,18 @@ Until its chat is erased, the card of a sent call SHALL show the outcome and the
 - **THEN** the card still shows where the text went and what it was
 
 ### Requirement: Erasing a source erases what was sent
-When something an answer has read is erased, Halo SHALL erase the arguments of the answer's calls from the library, whether the answer cites it or not, and in branched chats too. This covers dictations, other chats, meetings, notes and memories. The card SHALL then say "What was sent has been removed from this chat."
+When something an answer has read is erased, Halo SHALL erase the arguments of the answer's calls from the library, also in branched chats. This SHALL hold whether the answer cites it or not, and whether Halo found it through the search index or not. It covers dictations, other chats, meetings, notes and memories. The card SHALL then say "What was sent has been removed from this chat."
 
 #### Scenario: A note is deleted for good
 - **WHEN** the owner permanently deletes a note that the answer had read, or removes the version that was read from its History
 - **THEN** the arguments are gone from the library file, and the card says "What was sent has been removed from this chat."
 
-#### Scenario: A note changes while the answer is being written
-- **WHEN** a note that the answer has read is edited, moved or put in Trash before the answer is finished
+#### Scenario: The index had not reached the item
+- **WHEN** Ask finds a note or a meeting before the search index has reached it, or only by its title, sends its words and does not cite it, and the owner then deletes the note for good or moves the meeting to Trash
+- **THEN** the arguments are gone from the library file
+
+#### Scenario: A version that was read before the index reached it
+- **WHEN** Ask has read a note that was not indexed yet, the owner edits the note and later removes its earlier versions
 - **THEN** the arguments are gone from the library file
 
 #### Scenario: A dictation that the answer does not cite
@@ -95,6 +103,10 @@ When something an answer has read is erased, Halo SHALL erase the arguments of t
 #### Scenario: A meeting goes to Trash
 - **WHEN** the owner moves a meeting that the answer had read to Trash and later puts it back
 - **THEN** the arguments are gone and do not come back
+
+#### Scenario: Trash alone, for a dictation, a chat or a note
+- **WHEN** the owner moves a dictation, another chat or a note that a finished answer has read to Trash
+- **THEN** the card may keep showing what was sent, until the item is deleted for good
 
 #### Scenario: Forget
 - **WHEN** the owner forgets a memory that was in the answer's prompt
