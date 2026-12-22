@@ -44,8 +44,9 @@ Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validit
 
 #### Scenario: A local Graph leaves out a hub
 - **WHEN** a hub is within the chosen depth of a local Graph's item
-- **THEN** the hub is in neither that page's canvas, list, Find nor Connections, and the page says how many hubs are left out and to open Graph to see them
-- **AND** the global Graph over the same scope has each of them in its list, Find and Connections, with Hide hubs on or off
+- **THEN** the hub is in neither that page's canvas, list, Find nor Connections, and the page says how many hubs are left out and offers Open Graph
+- **AND** Open Graph shows the global Graph in one click, on the dates of that page and with Hide hubs off
+- **AND** the global Graph has each of those hubs in its list, Find and Connections, with Hide hubs on or off
 
 #### Scenario: Hide hubs
 - **WHEN** global Graph opens with default visibility on a frame that has a hub
