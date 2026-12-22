@@ -144,6 +144,7 @@ import Testing
         bounds += (0..<20).map { _ in Self.instant(using: &dice) }
         bounds = bounds.filter { Self.span.start <= $0 && $0 <= Self.span.end }
 
+        let listed = await GraphSectionModel.sorted(whole.nodes, prior: [])
         var shapes = Set<Int>()
         for _ in 0..<12 {
             let ends = [bounds.randomElement(using: &dice)!, bounds.randomElement(using: &dice)!].sorted()
@@ -156,12 +157,20 @@ import Testing
             let right = try await Picture(fresh, calendar: Self.calendar)
             #expect(left == right)
             shapes.insert(reused.nodes.count)
+            // The list keeps the order it had, which is the order a sort of the narrower range gives.
+            let kept = await GraphSectionModel.sorted(reused.nodes, prior: listed)
+            #expect(kept == (await GraphSectionModel.sorted(fresh.nodes, prior: [])))
             // The reader waits its turn while it filters, once for each 1,024 proofs, and never reads a page. A page
             // read would also have replaced the resident range, and the next narrowing would then fail to cover.
             #expect(pages.value - read <= whole.proofs.count / 1_024 + 1)
             #expect(await reader.residentTime == .during(Self.span))
         }
         #expect(shapes.count > 1)
+        // An item the earlier list named otherwise is sorted again, not left where it was.
+        let renamed = listed.reversed().map {
+            GraphNodeSummary(id: $0.id, kind: $0.kind, title: "Old", taint: $0.taint)
+        }
+        #expect(await GraphSectionModel.sorted(whole.nodes, prior: renamed) == listed)
     }
 
     /// Degrees belong to the committed range, so a hub of three weeks is an ordinary note in the first few days.
@@ -276,6 +285,7 @@ import Testing
         #expect(await reader.residentTime == loaded)
         // The settled places carry over to the new range.
         #expect(model.previous != nil)
+        #expect(model.strataPositions.count == 2)
     }
 
     @Test func theKillSwitchReadsTheSameKeyInEveryBuild() throws {

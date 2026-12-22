@@ -222,4 +222,24 @@ import Testing
         let off = GraphNamedViewSettings(name: "Everything", lens: Lens(), window: GraphWindowSettings())
         #expect(!off.hideHubs)
     }
+
+    #if DEBUG
+        /// The snapshot entries claim a hub and a row with more items than it draws. This is the library they show.
+        @Test func theDenseFixtureHasAHubAndAClippedRow() async throws {
+            let window = GraphFixtures.window(.dense)
+            defer { GraphFixtures.removeStores() }
+            try await GraphFixtures.prepare(window)
+            let store = try #require(GraphFixtures.store(of: window))
+            let snapshot = try await GraphStore(store: store).load(
+                scope: GraphOwnerTimelineModel.scope, time: .during(nil))
+            let hub = try #require(snapshot.nodes.first { $0.title == "Team handbook" })
+            #expect(snapshot.hubIDs == [hub.id])
+            let scene = try await GraphCanvasScene.build(
+                snapshot: snapshot, calendar: LibraryFixtures.calendar, presentationID: UUID(),
+                hubIDs: snapshot.hubIDs)
+            #expect(scene.strata?.more.count == 1)
+            #expect((scene.strata?.more.values.first ?? 0) > 5)
+            #expect(Set((scene.strata?.bands ?? [:]).values).count == 3)
+        }
+    #endif
 }

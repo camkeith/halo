@@ -1166,6 +1166,13 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         onScreen && !isHiddenOrHasHiddenAncestor && bounds.width > 0 && bounds.height > 0
     }
 
+    private static var increasesContrast: Bool {
+        #if DEBUG
+            if fixtureContrast { return true }
+        #endif
+        return NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
     private var onScreen: Bool {
         #if DEBUG
             if !drawsFrames { return window != nil }
@@ -1178,6 +1185,8 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         /// frame, so accessibility and input run on the same state as after a real one. Set it before the view joins
         /// a window.
         var drawsFrames = true
+        /// Draws the canvas as Increase Contrast does, for `make snapshots`.
+        static var fixtureContrast = false
         /// A change is waiting to be drawn.
         var wantsFrame: Bool { dirty }
 
@@ -1236,7 +1245,7 @@ nonisolated struct GraphCanvasRenderer: Sendable {
                 surface.drawableSize = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
                 CATransaction.commit()
                 let appearance = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
-                let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                let contrast = Self.increasesContrast
                 var overrides = movedPositions
                 if let dragNode, let tentative { overrides[dragNode] = tentative }
                 let frame = try await renderer.encode(

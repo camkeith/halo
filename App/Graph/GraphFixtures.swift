@@ -12,9 +12,16 @@
         enum Scene {
             case people, newPeople, companies, person, newPerson, company, merge, forget, split
             case inbox, emptyInbox, web, strata, asOf, list, newGraph
+            /// A month with more items than its row draws, and one note most of the others link to.
+            case dense, hubs, hiddenHubs
+            case personInspector, locked, failed, webContrast, strataContrast
 
             /// One meeting and no notes or people yet.
             var isNewLibrary: Bool { self == .newPeople || self == .newGraph }
+            var isDense: Bool { self == .dense || self == .hubs || self == .hiddenHubs }
+            /// Strata needs more than one month to show its rows.
+            var showsRows: Bool { self == .strata || self == .strataContrast || self == .dense }
+            var showsWeb: Bool { self == .web || self == .asOf || self == .webContrast || isDense && !showsRows }
         }
 
         static let now = NoteFixtures.now
@@ -29,6 +36,9 @@
         static func prepare(_ window: NSWindow) async throws {
             try await fixtures[ObjectIdentifier(window)]?.prepare()
         }
+
+        /// The library behind a window, for the test that checks what its entry shows.
+        static func store(of window: NSWindow) -> LocalStore? { fixtures[ObjectIdentifier(window)]?.store }
 
         static func removeStores() {
             for fixture in fixtures.values { fixture.remove() }
@@ -69,7 +79,7 @@
         let scene: GraphFixtures.Scene
         let controller: MainWindowController
         private let support: URL
-        private let store: LocalStore
+        fileprivate let store: LocalStore
         private let model: LibraryWindowModel
         private let resources = Resources()
         private let defaults: UserDefaults
@@ -104,34 +114,45 @@
         }
 
         func prepare() async throws {
-            await store.setNoteIndexer(NoteIndexAdapter())
-            try await store.open()
-            try await seed()
-            try await readNames()
-            await model.storeOpened()
+            GraphCanvasView.fixtureContrast = scene == .webContrast || scene == .strataContrast
+            GraphSectionModel.fixtureFailingStore = scene == .failed ? store : nil
+            if scene == .locked {
+                // The library's key could not be read, so nothing of it was opened.
+                model.storeOpenFailed()
+            } else {
+                await store.setNoteIndexer(NoteIndexAdapter())
+                try await store.open()
+                try await seed()
+                try await readNames()
+                await model.storeOpened()
+            }
             model.state.fixedNow = GraphFixtures.now
             model.state.footer = LibraryFooter(modelName: "Parakeet Ultra")
             switch scene {
             case .people, .newPeople, .companies: model.state.select(.section(.people))
-            case .person, .newPerson, .merge, .forget, .split:
+            case .person, .newPerson, .merge, .forget, .split, .personInspector:
                 if let jon { model.state.open(.graphIdentity(jon.id)) }
             case .company: if let northwind { model.state.open(.graphIdentity(northwind.id)) }
             case .inbox, .emptyInbox: model.state.select(.section(.inbox))
-            case .web, .strata, .asOf, .list, .newGraph:
-                GraphWindowSettings.latest?.layoutChosen = scene == .strata
+            default:
+                GraphWindowSettings.latest?.layoutChosen = scene.showsRows
                 model.state.select(.section(.graph))
             }
             // The page reads its first rows, and the canvas settles.
             try await Task.sleep(for: .seconds(1.5))
             try press()
-            try await Task.sleep(for: .seconds(scene == .web || scene == .asOf ? 2 : 1))
+            try await Task.sleep(for: .seconds(scene.showsWeb || scene == .personInspector ? 2 : 1))
         }
 
         /// Reaches the scene through the same controls a person uses.
         private func press() throws {
             switch scene {
             case .companies: try select(segment: "Companies")
-            case .web: GraphWindowSettings.latest?.layout = .web
+            case .web, .webContrast, .hubs: GraphWindowSettings.latest?.layout = .web
+            case .hiddenHubs:
+                GraphWindowSettings.latest?.layout = .web
+                GraphWindowSettings.latest?.hideHubs = true
+            case .personInspector: GraphOwnerIdentityView.fixtureAction?(.graph)
             case .list: GraphWindowSettings.latest?.showsCanvas = false
             case .asOf:
                 GraphWindowSettings.latest?.layout = .web
@@ -160,10 +181,10 @@
         // MARK: The library
 
         private func seed() async throws {
-            // Strata needs more than one month to show its rows.
+            if scene.isDense { return try await seedDense() }
             let at: (Int, Int, Int) -> Date = { [scene] day, hour, minute in
                 let date = NoteFixtures.local(day: day, hour: hour, minute: minute)
-                guard scene == .strata, day < 4 else { return date }
+                guard scene.showsRows, day < 4 else { return date }
                 return LibraryFixtures.calendar.date(byAdding: .month, value: day - 4, to: date)!
             }
             if scene.isNewLibrary {
@@ -209,6 +230,39 @@
                 ["Jon Park can join on Thursday.", "Cameron Blake from Globex will send the contract."],
                 at: at(5, 13, 0))
             try await note("Contract", "Cameron Blake sent the Globex contract.", at: at(6, 16, 20))
+        }
+
+        /// Fifty-six notes about seven accounts, most of which link to the handbook and make it a hub. All but a few
+        /// were last touched this month, so its row holds more than it draws.
+        private func seedDense() async throws {
+            let jon = try await person("Jon Rivera", at: NoteFixtures.local(day: 1, hour: 8, minute: 0))
+            self.jon = jon
+            try await note(
+                "Team handbook", "Jon Rivera keeps this up to date.",
+                at: LibraryFixtures.calendar.date(
+                    byAdding: .month, value: -3, to: NoteFixtures.local(day: 1, hour: 9, minute: 0))!)
+            for (title, body) in [("Offsite budget", "Rooms and travel."), ("Offsite", "See [[Offsite budget]].")] {
+                try await note(
+                    title, body,
+                    at: LibraryFixtures.calendar.date(
+                        byAdding: .month, value: -2, to: NoteFixtures.local(day: 2, hour: 10, minute: 0))!)
+            }
+            let accounts = ["Northwind", "Globex", "Acme", "Contoso", "Fabrikam", "Initech", "Umbrella"]
+            let topics = [
+                "kickoff", "pricing", "rollout", "support", "training", "security", "feedback", "renewal",
+            ]
+            for (row, topic) in topics.enumerated() {
+                for (column, account) in accounts.enumerated() {
+                    let index = row * accounts.count + column
+                    var time = NoteFixtures.local(day: 1 + index % 6, hour: 9 + row, minute: column * 7)
+                    if index < 10 { time = LibraryFixtures.calendar.date(byAdding: .month, value: -1, to: time)! }
+                    var links = index % 4 == 3 ? [] : ["[[Team handbook]]"]
+                    if row > 0 { links.append("[[\(account) \(topics[row - 1])]]") }
+                    if index == 20 { links.append("Jon Rivera") }
+                    let body = links.isEmpty ? "First call." : "See " + links.joined(separator: " and ") + "."
+                    try await note("\(account) \(topic)", body, at: time)
+                }
+            }
         }
 
         private func person(_ name: String, at time: Date) async throws -> GraphOwnerIdentity {

@@ -899,7 +899,15 @@ final class GraphSectionModel {
         }
     }
 
+    #if DEBUG
+        /// Every read of this library fails, for `make snapshots`.
+        static weak var fixtureFailingStore: LocalStore?
+    #endif
+
     private func load(_ request: Request, sorted prior: [GraphNodeSummary]) async -> Phase {
+        #if DEBUG
+            if Self.fixtureFailingStore === store { return .failed }
+        #endif
         foregroundReads += 1
         defer { foregroundReads -= 1 }
         await waitForCheckpoint()

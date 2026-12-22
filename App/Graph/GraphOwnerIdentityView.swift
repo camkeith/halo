@@ -72,8 +72,8 @@ struct GraphOwnerIdentityView: View {
     @State private var erasing = false
 
     #if DEBUG
-        enum FixtureAction { case merge, split, forget }
-        /// Opens a sheet of the page on screen for `make snapshots`, as its menu item does.
+        enum FixtureAction { case merge, split, forget, graph }
+        /// Opens a sheet or the Graph inspector of the page on screen for `make snapshots`, as its control does.
         static var fixtureAction: ((FixtureAction) -> Void)?
     #endif
 
@@ -234,6 +234,7 @@ struct GraphOwnerIdentityView: View {
                         case .merge: merging = item
                         case .split: splitting = item
                         case .forget: forgetting = item
+                        case .graph: showingGraph = true
                         }
                     }
                 #endif
