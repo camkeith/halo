@@ -214,7 +214,8 @@ Numbered 28 so the references to sections 26 and 27 stay valid; it is done befor
   - JavaScript off: every plate shows its end frame, no Replay control is in the DOM and the nav is
     sticky and opaque.
   - Increase Contrast: `--gold-ink` computes to `#5f390d` in light and `#e4c98c` in dark.
-  - Keyboard: 49 tab stops in reading order, each with an accessible name, none inside an
+  - Keyboard: 57 tab stops once every demo has hydrated (counted again on 2026-12-21; this line first
+    said 49), in reading order, each with an accessible name, none inside an
     `aria-hidden` element, and the focus ring is the 2 px graphite outline. Two findings, both fixed on
     this branch and re-checked: the seven FAQ questions took no tab stop at all, because `tabindex="-1"`
     on a `<details>` takes its `<summary>` out of the tab order in Chromium (the attribute was there so
@@ -225,8 +226,8 @@ Numbered 28 so the references to sections 26 and 27 stay valid; it is done befor
   - Every `figure` has a `figcaption`. There is no `aria-live` region left: task 9.3's only one was the
     old graph readout, and redesign-website removed that demonstration.
   - `make site-check` passes in full. Per page, all but JavaScript: 404 140,389 B; benchmarks 162,343 B;
-    index 216,692 B; privacy 228,299 B; terms 191,998 B. JavaScript, features page: 99,337 B gzip of
-    112,640 B.
+    index 216,692 B; privacy 228,299 B; terms 191,998 B. JavaScript, features page: 99,352 B gzip of
+    112,640 B (99,337 B before the liquid edge's still segments got their curve back).
 - [x] 26.2 Metadata and icons. Verify: the superseded task 10.1 checks on every built page (canonical and Open Graph URLs start with `SITE_URL`); `curl -s http://127.0.0.1:8787/og.png | wc -c` is non-zero; task 19.3's legal screenshots stand.
 - [x] 26.3 Full browse pass (the superseded task 14.1): every page at 360, 390, 768, 1440 and 2560, light and dark, motion on, Reduce Motion, JavaScript off where named. Verify: every request is to `127.0.0.1:8787`; `document.cookie` is empty; no CSP violation in the console on any page; record the host list, the screenshot list in `$SHOTS` and one sentence per screenshot.
 - [x] 26.4 Design review against Touchstone by a fresh reviewer (the superseded task 14.2's checklist). Verify: the final pass lists no finding; record it.

@@ -23,18 +23,19 @@
     the Listening track now. Its drain, hold and Ready keyframes are stills, so they stay flat.
 - [x] 2.2 Review the demos in light and dark, at phone width, with Reduce Motion and without JavaScript. Verify: screenshots at fixed times show the wave only while the level changes.
   - Measured on the built page (Chromium 158, `astro preview`), 1440 light and 390 dark: the dictation
-    plate draws 187 keyframes, 167 of them lapping, and the in-any-app notch 113, 97 lapping. The
-    greatest edge spread is 10.9 percent of the mark, 1.97 px on the 18 px bar mark and 2.57 px on the
-    notch's 25 px mark, inside the maximum of 13.9 percent. No lap survives 300 ms of a held level, and
+    plate draws 218 keyframes, 194 of them lapping, and the in-any-app notch 40, 34 lapping (read with
+    `getKeyframes()`). The greatest sampled frame spreads 10.9 percent of the mark, 1.97 px on the
+    18 px bar mark and 2.57 px on the notch's 25 px mark; the greatest keyframe spreads 11.22 percent
+    (10.21 on the notch), all inside the maximum of 13.9 percent. No lap survives 300 ms of a held level, and
     the end frame of each demo is the CSS `inset(...)` still. With Reduce Motion and without JavaScript
     every Listening level is `inset(38% 0% 0%)` or `inset(100% 0% 0%)`, a straight edge.
   - The in-any-app scene's third view, the floating bar, runs the same track: 95 of 241 sampled frames
-    lap, greatest spread 11.2 percent. So the bar, the notch and the dictation plate all have the edge.
+    lap, greatest spread 11.2 percent (its track has 186 keyframes, 165 lapping). So the bar, the notch and the dictation plate all have the edge.
 
 ## 3. Gates
 
 - [x] 3.1 Run `make site-check`, `make infra-check`, `make lint` and `make docs-check`. Verify: all pass, and the features page stays within 110 KB gzip of JavaScript.
-  - All four pass. The features page is 99,337 B gzip of JavaScript of the 112,640 B budget, 55 B more
+  - All four pass. The features page is 99,352 B gzip of JavaScript of the 112,640 B budget, 70 B more
     than before the change: the keyframes are built at run time, so only the sampler is in the bundle.
 - [x] 3.2 Update CLAUDE.md's website line. Verify: `make docs-check`.
 - [ ] 3.3 Deploy with `make site-deploy` (lead only).

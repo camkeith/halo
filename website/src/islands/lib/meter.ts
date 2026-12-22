@@ -83,7 +83,7 @@ function surface(l: number, amplitude: number, phase: number, cycles: number): s
 
 /** Turns a scripted level track into one `clip-path` track with the app's liquid edge (D1). The
  * first and last keyframes are flat: the first is the start frame hydration shows, and the last is
- * the still the CSS keeps when the step ends. */
+ * the still the CSS keeps when the step ends. A still segment keeps the timeline's default curve. */
 export function surfacePoints(track: readonly LevelPoint[], m: MotionTokens): Point[] {
   const s = m.surface;
   // The maximum is quoted in points on the bar's own ribbon, so as a fraction of the box it is the
@@ -96,14 +96,14 @@ export function surfacePoints(track: readonly LevelPoint[], m: MotionTokens): Po
   const out: Point[] = [];
   /** A keyframe, as `amplitude` 0 for a flat edge. A sample and the scripted point it meets land on
    * the same instant; the later state wins there, and the first keyframe is never overwritten (D3). */
-  const emit = (at: number, l: number, amplitude: number) => {
+  const emit = (at: number, l: number, amplitude: number, ease: Point[2] | null = 'linear') => {
     const value = surface(l, Math.max(0, Math.min(amplitude, l, 1 - l)), phase, s.cycles);
     const previous = out[out.length - 1];
     if (previous && at <= previous[0] + 0.5) {
-      if (out.length > 1) out[out.length - 1] = [previous[0], value, 'linear'];
+      if (out.length > 1) out[out.length - 1] = [previous[0], value, ease ?? undefined];
       return;
     }
-    out.push([at, value, 'linear']);
+    out.push([at, value, ease ?? undefined]);
   };
   const flat = (at: number, l: number) => emit(at, l, 0);
   const wave = (at: number, l: number) => emit(at, l, swell * ceiling);
@@ -138,7 +138,8 @@ export function surfacePoints(track: readonly LevelPoint[], m: MotionTokens): Po
       phase = 0;
       followed = undefined;
       at = t1;
-      flat(t1, l1);
+      // The release drain and the Ready fill ease out, as before the liquid edge.
+      emit(t1, l1, 0, null);
       continue;
     }
     while (at + STEP < t1 - 0.5) {

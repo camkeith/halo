@@ -76,3 +76,35 @@ test('a demo script keeps one shape, rising times and flat first and last keyfra
   assert.ok(flat(frames[0]));
   assert.ok(flat(frames.at(-1)));
 });
+
+// The timeline reads a keyframe with no curve as ease-out, which the release drain and the Ready fill take.
+test('a still segment arrives on the timeline’s default curve, a listening one linearly', () => {
+  const frames = surfacePoints([[0, 0.6], [200, 0.6, true], [340, 0.5], [500, 0]], tokens);
+  const curve = (ms) => frames.find((f) => f[0] === ms)[2];
+  assert.equal(curve(200), 'linear');
+  assert.equal(curve(340), undefined);
+  assert.equal(curve(500), undefined);
+});
+
+test('a level that only drifts, slower than the dead rate, stays flat', () => {
+  const rise = surface.deadRate / 2;
+  const frames = surfacePoints([[0, 0.1], [1000, 0.1 + rise, true]], tokens);
+  assert.ok(frames.every(flat));
+});
+
+test('a script that ends in a jump still ends flat', () => {
+  const frames = surfacePoints([[0, 0.2], [200, 0.2, true], [240, 0.8, true]], tokens);
+  assert.ok(frames.some((f) => !flat(f)), 'the jump laps');
+  assert.ok(flat(frames.at(-1)));
+});
+
+test('the wave stays inside the box at levels near empty and full', () => {
+  const frames = surfacePoints([[0, 0.01], [100, 0.99, true], [200, 0.01, true], [300, 0.99, true]], tokens);
+  assert.ok(frames.some((f) => !flat(f)), 'the jumps lap');
+  for (const frame of frames) for (const y of edge(frame)) assert.ok(y >= 0 && y <= 100, `height ${y}`);
+});
+
+test('a listening segment after a still one starts flat', () => {
+  const frames = surfacePoints([[0, 0.2], [100, 0.2, true], [200, 0.8], [600, 0.8, true]], tokens);
+  assert.ok(frames.every(flat));
+});
