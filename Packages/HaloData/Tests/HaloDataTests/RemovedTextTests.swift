@@ -228,6 +228,84 @@ import Testing
         }
     }
 
+    /// Ask labels a linked speaker's lines with the person's name in People, so every edit there that shows another
+    /// label counts, also one that writes the same name again (add-meeting-speakers task 3.3a).
+    @Test func thePersonASpeakerIsLinkedTo() async throws {
+        try await withFixture { f in
+            let store = f.store
+            let id = try await f.meeting()
+            try await store.replaceSegments(
+                meetingID: id, track: .others, with: [.init(startMs: 700, endMs: 900, text: "Yes", speaker: 0)],
+                engine: "ultra", ms: 1)
+            let speaker = try #require(try await store.meetingSpeakers(id: id).first).id
+            func label() async throws -> String {
+                let text = try #require(try await store.askMeetingTranscript(id: id)?.labelledText)
+                return String(try #require(text.split(separator: "\n").last).prefix { $0 != ":" })
+            }
+            /// The count is up, and Ask reads another label than before.
+            func raises(_ name: String, _ shown: String, _ body: () async throws -> Void) async throws {
+                let old = try await label()
+                try await f.raises(name, body)
+                let new = try await label()
+                #expect(new == shown && new != old, "\(name)")
+            }
+
+            var jon: GraphOwnerIdentity?
+            try await f.isQuiet("add a person") {
+                jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon", at: f.start).identity
+            }
+            var person = try #require(jon)
+            try await raises("link", "Jon") {
+                try await store.linkMeetingSpeaker(meetingID: id, speakerID: speaker, person: person.id, at: f.start)
+            }
+            try await raises("rename, keeping the old name", "Jon Park") {
+                person = try #require(
+                    try await store.renameGraphIdentity(
+                        id: person.id, expectedRevision: person.revision, to: "Jon Park", at: f.start)
+                ).identity
+            }
+            var trash = ""
+            try await raises("trash", "Others") {
+                let edit = try await store.trashGraphIdentity(
+                    id: person.id, expectedRevision: person.revision, at: f.start)
+                (person, trash) = (edit.identity, edit.changeSetID)
+            }
+            try await raises("undo of the trash", "Jon Park") {
+                _ = try await store.undoChangeSet(id: trash, at: f.start)
+            }
+            person = try #require(try await store.ownerGraphIdentity(id: person.id))
+            try await raises("trash again", "Others") {
+                person = try await store.trashGraphIdentity(
+                    id: person.id, expectedRevision: person.revision, at: f.start
+                ).identity
+            }
+            try await raises("restore", "Jon Park") {
+                person = try await store.restoreGraphIdentity(
+                    id: person.id, expectedRevision: person.revision, at: f.start
+                ).identity
+            }
+            let cameron = try await store.createGraphIdentity(kind: .person, displayName: "Cameron", at: f.start)
+                .identity
+            var merge = ""
+            try await raises("merge", "Cameron") {
+                merge = try await store.mergeGraphIdentity(person, into: cameron, at: f.start)
+            }
+            try await raises("undo of the merge", "Jon Park") {
+                _ = try await store.undoChangeSet(id: merge, at: f.start)
+            }
+            person = try #require(try await store.ownerGraphIdentity(id: person.id))
+            try await raises("forget", "Others") {
+                try await store.forgetGraphIdentity(id: person.id, expectedRevision: person.revision, at: f.start)
+            }
+            // The name counts by itself too, also one that keeps the old name as its beginning.
+            try await f.raises("a longer name") {
+                try await store.withWrite { db in
+                    try db.execute(sql: "UPDATE entity SET display_name = display_name || ' Park'")
+                }
+            }
+        }
+    }
+
     @Test func chats() async throws {
         try await withFixture { f in
             let store = f.store

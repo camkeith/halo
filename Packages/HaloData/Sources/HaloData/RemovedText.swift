@@ -54,9 +54,9 @@ public final class RemovedText: Sendable {
         "transcript_segment": Columns(words: ["text"], hides: ["speaker_id"]),
         // A speaker's name, or the person, the owner or the speaker it is joined into, labels the meeting's lines.
         "meeting_speaker": Columns(words: ["name"], hides: ["name", "person_id", "is_owner", "merged_into"]),
-        // The meeting page labels a linked speaker's lines with this name, Ask not yet: it becomes a label, in `hides`
-        // as well, when Ask names speakers (add-meeting-speakers task 3.3a).
-        "entity": Columns(words: ["display_name"]),
+        // The person a speaker is linked to: the name labels that speaker's lines (add-meeting-speakers task 3.3a).
+        // `personEdit` counts the edits that show another label and leave the name as it was.
+        "entity": Columns(words: ["display_name"], hides: ["display_name"]),
         "meeting_summary": Columns(words: [], hides: ["is_current"]),
         // A dismissed line is no longer shown.
         "meeting_summary_line": Columns(
@@ -97,6 +97,15 @@ public final class RemovedText: Sendable {
         "contacts_graph_name": Columns(words: ["name"]),
     ]
 
+    /// Trash, Restore, a merge and the Undo of each add a revision to a record in People and write its name again. The
+    /// lines of a speaker linked to it read another label from then on. The first revision only adds the record.
+    private static let personEdit = """
+        CREATE TEMP TRIGGER removed_person_edit AFTER INSERT ON main.graph_identity_revision
+        WHEN EXISTS (SELECT 1 FROM main.graph_identity_revision r
+            WHERE r.entity_id = NEW.entity_id AND r.change_id <> NEW.change_id)
+        BEGIN SELECT \(signal)(); END
+        """
+
     private static let signal = "halo_text_removed"
 
     /// Watches every write of this connection. The triggers are temporary: they see the old and the new value, rows
@@ -114,6 +123,7 @@ public final class RemovedText: Sendable {
         for (table, columns) in Self.tables where try db.tableExists(table) {
             try db.execute(sql: Self.triggers(table: table, columns))
         }
+        if try db.tableExists("graph_identity_revision") { try db.execute(sql: Self.personEdit) }
     }
 
     private static func triggers(table: String, _ columns: Columns) -> String {
