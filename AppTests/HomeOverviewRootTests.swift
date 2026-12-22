@@ -78,6 +78,8 @@ import Testing
         let library = LibraryWindowModel(
             store: temporary.store, defaults: LibraryTestStore.defaults(), currentDate: { now })
         await library.storeOpened()
+        // Four causes and five dictations are taller than the window at any width it can have.
+        library.setAttention([.microphone, .typing, .hotkey, .listener])
         let controller = MainWindowController(model: library)
         let window = controller.window
         window.setFrameAutosaveName("")
@@ -97,15 +99,21 @@ import Testing
         func distance() -> CGFloat? {
             page().map { $0.bounds.minY + ($0.enclosingScrollView?.contentInsets.top ?? 0) }
         }
-        // The toolbar's height arrives after the first layout.
+        func layout() -> String {
+            allViews(in: window.contentView!).compactMap { $0 as? NSScrollView }
+                .map { "\($0.frame) inset \($0.contentInsets.top) page \($0.documentView?.frame.height ?? 0)" }
+                .joined(separator: "; ")
+        }
+        // The first layouts are narrow and have no toolbar yet, so the page is taller and starts higher in them.
         var inset: CGFloat?
         var steady = 0
-        try await wait("the page under its toolbar") {
+        let settled = await eventually {
             let next = page()?.enclosingScrollView?.contentInsets.top
             steady = next == inset ? steady + 1 : 0
             inset = next
             return next != nil && steady > 40
         }
+        try #require(settled, "\(layout())")
         let clip = try #require(page())
         clip.scroll(to: NSPoint(x: 0, y: 37 - (inset ?? 0)))
         clip.enclosingScrollView?.reflectScrolledClipView(clip)
@@ -127,11 +135,8 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         #expect(
             returned && isBack(),
-            """
-            at \(String(describing: distance())), kept \(library.homeOverviewScroll), path \(library.state.path), \
-            overview \(library.state.showsHomeOverview), \(allViews(in: window.contentView!).compactMap { $0 as? NSScrollView }
-                .map { "\($0.frame) \($0.contentInsets.top) \($0.documentView?.frame.height ?? 0)" })
-            """)
+            "at \(String(describing: distance())), kept \(library.homeOverviewScroll), path \(library.state.path); \(layout())"
+        )
     }
 
     /// The due items arrive after a rebuilt page appears; until then it is too short to reach its place.
