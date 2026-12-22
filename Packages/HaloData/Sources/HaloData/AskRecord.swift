@@ -124,6 +124,8 @@ public struct AskMeetingTranscript: Sendable {
     public let speakerOthers: String?
     public let redactionGeneration: Int
     public let segments: [MeetingSegment]
+    /// Who was told apart, for the label of each turn.
+    public let speakers: [MeetingSpeakerRecord]
     /// The highest label of any segment. A title from an invitation, or a room with other people in it, is mixed.
     public let taint: TaintLabel
 }

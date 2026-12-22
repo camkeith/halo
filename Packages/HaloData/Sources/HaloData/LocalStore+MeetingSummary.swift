@@ -15,14 +15,17 @@ extension LocalStore {
                 guard let snapshot = try Self.storedMeetingPlaybackSnapshot(db, id: id), snapshot.record.state == .done
                 else { return nil }
                 return MeetingSummaryInput(
-                    record: snapshot.record, segments: snapshot.segments,
+                    record: snapshot.record, segments: snapshot.segments, speakers: snapshot.speakers,
                     transcriptKey: try Self.transcriptKey(db, id: id))
             }
         }
     }
 
-    /// SHA-256 over the name of the other side and the id, the words and the label of every segment. `retrieval_revision` would not do: live captions
-    /// do not raise it, and Trash does without changing a word.
+    /// SHA-256 over the name of the other side and the id, the words and the trust label of every segment, and, once
+    /// the meeting's people were told apart, what the transcript calls whoever says it, so that naming, linking, joining
+    /// or moving offers a new summary (add-meeting-speakers task 3.1). Without speakers the key is what it always was,
+    /// so no stored summary turns stale. `retrieval_revision` would not do: live captions do not raise it, and Trash
+    /// does without changing a word.
     private static func transcriptKey(_ db: Database, id: String) throws -> String {
         var hash = SHA256()
         func add(_ text: String) {
@@ -31,10 +34,17 @@ extension LocalStore {
             hash.update(data: bytes)
         }
         add(try String.fetchOne(db, sql: "SELECT speaker_others FROM meeting WHERE id=?", arguments: [id]) ?? "")
+        let ids = try String.fetchAll(
+            db, sql: "SELECT id FROM transcript_segment WHERE meeting_id=? AND pass='final'", arguments: [id])
+        let labels = try meetingLineLabels(db, meetingID: id, lines: ids)
         let rows = try Row.fetchCursor(
             db, sql: "SELECT id,text,taint FROM transcript_segment WHERE meeting_id=? ORDER BY id", arguments: [id])
         while let row = try rows.next() {
             for column in ["id", "text", "taint"] { add(row[column]) }
+            if let label = labels[row["id"]] {
+                add(label.text)
+                add(label.speakerID ?? "")
+            }
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }

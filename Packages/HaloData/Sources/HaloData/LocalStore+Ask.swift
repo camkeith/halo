@@ -436,7 +436,8 @@ extension LocalStore {
                 return AskMeetingTranscript(
                     title: meeting["title"], inPerson: meeting["in_person"], speakerOthers: meeting["speaker_others"],
                     redactionGeneration: meeting["redaction_generation"],
-                    segments: segments, taint: mixed ? .mixed : .firstParty)
+                    segments: segments, speakers: try Self.meetingSpeakerRecords(db, id: id),
+                    taint: mixed ? .mixed : .firstParty)
             }
         }
     }

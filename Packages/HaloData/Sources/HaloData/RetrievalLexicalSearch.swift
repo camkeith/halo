@@ -80,6 +80,9 @@ public struct RetrievalPassage: Sendable {
         let indexOffset: Int
         let sourceRange: Range<Int>
         let passageRange: Range<Int>
+        /// What the transcript calls whoever says it, once the meeting's people were told apart. Read with the passage
+        /// and never indexed, so naming somebody rebuilds nothing.
+        var speaker: MeetingSpeakerNames.Label? = nil
     }
 
     let citation: Citation
@@ -118,7 +121,7 @@ public struct RetrievalPassage: Sendable {
             return Anchor(
                 location: anchor.location, time: anchor.time, indexOffset: anchor.indexOffset,
                 sourceRange: start..<(start + upper - lower),
-                passageRange: (lower - range.lowerBound)..<(upper - range.lowerBound))
+                passageRange: (lower - range.lowerBound)..<(upper - range.lowerBound), speaker: anchor.speaker)
         }
         guard !selected.isEmpty else { return nil }
         var token = citation
@@ -127,6 +130,29 @@ public struct RetrievalPassage: Sendable {
             citation: token, kind: kind, sourceID: sourceID, version: version, meetingGeneration: meetingGeneration,
             title: title, validFrom: validFrom, validUntil: validUntil, text: String(text[indices]), taint: taint,
             titleTaint: titleTaint, anchors: selected)
+    }
+
+    /// The text as a model reads it: who says each turn stands in front of it, as on the meeting's page
+    /// (add-meeting-speakers task 3.3). A citation quotes `text`, the words alone.
+    public var labelledText: String {
+        guard anchors.contains(where: { $0.speaker != nil }) else { return text }
+        let source = text as NSString
+        var result = ""
+        var previous: Anchor?
+        for anchor in anchors {
+            let words = source.substring(
+                with: NSRange(location: anchor.passageRange.lowerBound, length: anchor.passageRange.count))
+            if let previous {
+                let skips = anchor.passageRange.lowerBound - previous.passageRange.upperBound > 1
+                result += (skips ? " …" : "") + (anchor.speaker == previous.speaker ? " " : "\n")
+            }
+            if previous == nil || anchor.speaker != previous?.speaker, let speaker = anchor.speaker {
+                result += MeetingSpeakerNames.short(speaker.text) + ": "
+            }
+            result += words
+            previous = anchor
+        }
+        return result
     }
 
     public func askSource(number: Int) -> AskSourceRecord {
@@ -408,6 +434,11 @@ struct RetrievalLexicalPlan: Sendable {
         guard !anchors.isEmpty else { return nil }
         // One vector covers every turn of a window, so a partly visible window cannot be judged by meaning.
         if query.byMeaning, anchors.count < rows.count { return nil }
+        if kind == .meeting {
+            let blocks = anchors.map { if case .block(let id, _, _) = $0.location { id } else { "" } }
+            let labels = try LocalStore.meetingLineLabels(db, meetingID: sourceID, lines: blocks)
+            for (index, block) in blocks.enumerated() { anchors[index].speaker = labels[block] }
+        }
         // A matching turn outside the requested window cannot justify returning the visible turns.
         if anchors.count < rows.count, match != nil {
             let matches = AskPassages.matches(in: rawBody, terms: query.query.terms)

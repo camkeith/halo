@@ -41,6 +41,36 @@ extension LocalStore {
         }
     }
 
+    /// What the transcript calls whoever says each of `lines`, by line, once the meeting's people were told apart;
+    /// empty before that.
+    static func meetingLineLabels(
+        _ db: Database, meetingID: String, lines: [String]
+    ) throws -> [String: MeetingSpeakerNames.Label] {
+        let speakers = try meetingSpeakerRecords(db, id: meetingID).map(\.shown)
+        guard !speakers.isEmpty, !lines.isEmpty,
+            let inPerson = try Bool.fetchOne(
+                db, sql: "SELECT in_person FROM meeting WHERE id=?", arguments: [meetingID])
+        else { return [:] }
+        let wanted = String(decoding: try JSONEncoder().encode(lines), as: UTF8.self)
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT s.id,s.track,s.speaker_id FROM json_each(?) j JOIN transcript_segment s ON s.id=j.value
+                WHERE s.meeting_id=?
+                """, arguments: [wanted, meetingID])
+        return try Dictionary(
+            rows.map { row in
+                guard let track = MeetingTrack(rawValue: row["track"]) else { throw StoreError.invalidJournal }
+                // The renamed call audio shows only while nobody was told apart.
+                return (
+                    row["id"],
+                    MeetingSpeakerNames.label(
+                        speakerID: row["speaker_id"], track: track, speakers: speakers, callLabel: nil,
+                        inPerson: inPerson)
+                )
+            }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The speaker a line of `id` shows after joins, as `MeetingSpeakerNames.resolve` does for the page (task 2.6).
     /// A chain that loops stops where it started, so a quote always reads one label.
     static func joinedSpeaker(_ db: Database, _ id: String) throws -> String {
@@ -164,5 +194,49 @@ extension LocalStore {
                 return (moved.changeSet, moved.speaker)
             }
         }
+    }
+}
+
+extension MeetingSpeakerRecord {
+    /// The speaker as the labels read it.
+    public var shown: MeetingSpeakerNames.Speaker {
+        MeetingSpeakerNames.Speaker(
+            id: id, track: track, ordinal: ordinal, name: name, personName: personName, personID: personID,
+            isOwner: isOwner, mergedInto: mergedInto)
+    }
+}
+
+extension MeetingSummaryInput {
+    /// The lines a summary is written from, each with whoever says it as the transcript labels it (task 3.1).
+    public var turns: [MeetingSummaryTurn] {
+        let speakers = speakers.map(\.shown)
+        return segments.map {
+            MeetingSummaryTurn(
+                id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text,
+                speakerID: $0.speakerID, speakers: speakers, callLabel: record.speakerOthers, inPerson: record.inPerson)
+        }
+    }
+}
+
+extension AskMeetingTranscript {
+    /// The transcript as its page shows it, one line for each speaker's turn, so a passage says who said it (task
+    /// 3.3). Nil without words.
+    public var labelledText: String? {
+        let speakers = speakers.map(\.shown)
+        var turns: [(track: MeetingTrack, label: MeetingSpeakerNames.Label, text: String)] = []
+        for segment in segments {
+            let words = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { continue }
+            let label = MeetingSpeakerNames.label(
+                speakerID: segment.speakerID, track: segment.track, speakers: speakers, callLabel: speakerOthers,
+                inPerson: inPerson)
+            if let last = turns.last, last.track == segment.track, last.label == label {
+                turns[turns.count - 1].text += " " + words
+            } else {
+                turns.append((segment.track, label, words))
+            }
+        }
+        guard !turns.isEmpty else { return nil }
+        return turns.map { "\(MeetingSpeakerNames.short($0.label.text)): \($0.text)" }.joined(separator: "\n")
     }
 }

@@ -15,7 +15,9 @@ public enum ActionItemStatus: String, Sendable, Equatable, CaseIterable {
 public struct MeetingSummaryInput: Equatable, Sendable {
     public let record: MeetingRecord
     public let segments: [MeetingSegment]
-    /// A hash of every segment's id, words and label.
+    /// Read with the segments, so every line has the name it has in the transcript.
+    public let speakers: [MeetingSpeakerRecord]
+    /// A hash of every segment's id, words, trust label and, once people were told apart, speaker.
     public let transcriptKey: String
 }
 
