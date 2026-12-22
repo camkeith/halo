@@ -52,6 +52,8 @@
             /// Tokens after the first over the time they took, streaming included; only for 256 decoded tokens.
             var decodeTokPerSec: Double?
             var loadMs: Int?
+            /// The longest use of one tensor to map it for the GPU, on `load`: `longestStepMs` does not see that work.
+            var longestMapMs: Double?
             var peakBytes: Int64
             var longestStepMs: Double
             /// Operations per GPU command buffer in effect for this process, or nil where MLX keeps its own default.
@@ -71,6 +73,20 @@
                 lock.withLock {
                     defer { last = nil }
                     return last
+                }
+            }
+        }
+
+        /// The longest mapping of a tensor since the last `take`, from the loader's threads.
+        final class Mapping: @unchecked Sendable {
+            private let lock = NSLock()
+            private var longest: Duration?
+
+            func record(_ duration: Duration) { lock.withLock { longest = max(longest ?? .zero, duration) } }
+            func take() -> Duration? {
+                lock.withLock {
+                    defer { longest = nil }
+                    return longest
                 }
             }
         }
@@ -135,7 +151,12 @@
             defaults: UserDefaults
         ) async throws {
             let observer = Observer()
-            var environment = ModelManager.Environment.production(gate: GPUGate(), defaults: defaults, root: root)
+            let mapping = Mapping()
+            let gate = GPUGate()
+            var loader = MLXModelLoader(gate: gate.flag)
+            loader.onMap = { mapping.record($0) }
+            var environment = ModelManager.Environment.production(gate: gate, defaults: defaults, root: root)
+            environment.loader = loader
             environment.generationObserver = { observer.record($0) }
             let manager = ModelManager(environment: environment)
 
@@ -185,7 +206,10 @@
 
             for index in 1...repeats {
                 await manager.unload()
-                try emit(try await request("load", index, chats[0], tools: nil, maxTokens: 1).0)
+                _ = mapping.take()
+                var load = try await request("load", index, chats[0], tools: nil, maxTokens: 1).0
+                load.longestMapMs = mapping.take().map { $0.seconds * 1_000 }
+                try emit(load)
                 for (prompt, messages) in zip(prompts, chats) {
                     let scenario = "ttft\(prompt.tokens)"
                     try emit(try await request(scenario, index, messages, tools: nil, maxTokens: prompt.reply).0)

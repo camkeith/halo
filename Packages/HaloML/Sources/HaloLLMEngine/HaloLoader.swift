@@ -53,6 +53,11 @@ public struct LoaderOptions: Sendable {
     public var threads: Int
     public var qos: QualityOfService
     public var chunkBytes: Int
+    /// The device that uses each tensor once as soon as it is read, so that the first step does not map them all
+    /// (`ReadPool.map`). Language models pass `.gpu`.
+    public var mapDevice: DeviceType?
+    /// Told on a loader thread how long each of those uses took, which is what a key press may wait for.
+    public var onMap: (@Sendable (Duration) -> Void)?
 
     public init(threads: Int, qos: QualityOfService, chunkBytes: Int = LoaderOptions.maxChunkBytes) {
         self.threads = max(1, threads)
@@ -117,7 +122,8 @@ public struct HaloLoader: Sendable {
         var weights = try await read(plan.jobs).arrays
 
         // Step 5: quantization, verified update, the model's own preparation, evaluation per layer group. On the
-        // CPU: `prepare` joins projections, and a load submits no GPU work that a key press would wait for.
+        // CPU: `prepare` joins projections, and a key press would wait for that work on the GPU. The only GPU work of a
+        // load is one addition per tensor while it is read (`ReadPool.map`).
         try withError {
             try Device.withDefaultDevice(.cpu) {
                 for (path, table) in plan.tables { weights["\(path).weight"] = table.weight }
@@ -265,7 +271,7 @@ public struct HaloLoader: Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             let threadCount = min(options.threads, jobs.count)
             let pool = ReadPool(
-                jobs: jobs, threads: threadCount, chunkBytes: options.chunkBytes, gate: gate, reader: reader,
+                jobs: jobs, threads: threadCount, options: options, gate: gate, reader: reader,
                 continuation: continuation)
             for _ in 0..<threadCount {
                 let thread = Thread { pool.run() }
@@ -294,7 +300,7 @@ struct ReadArrays: @unchecked Sendable {
 /// declines, on this thread. The last thread to finish resumes the caller.
 private final class ReadPool: @unchecked Sendable {
     private let jobs: [ReadJob]
-    private let chunkBytes: Int
+    private let options: LoaderOptions
     private let gate: any ChunkGate
     private let reader: any WeightReader
     private let lock = NSLock()
@@ -305,12 +311,12 @@ private final class ReadPool: @unchecked Sendable {
     private var continuation: CheckedContinuation<ReadArrays, any Error>?
 
     init(
-        jobs: [ReadJob], threads: Int, chunkBytes: Int, gate: any ChunkGate, reader: any WeightReader,
+        jobs: [ReadJob], threads: Int, options: LoaderOptions, gate: any ChunkGate, reader: any WeightReader,
         continuation: CheckedContinuation<ReadArrays, any Error>
     ) {
         self.jobs = jobs
         self.running = threads
-        self.chunkBytes = chunkBytes
+        self.options = options
         self.gate = gate
         self.reader = reader
         self.continuation = continuation
@@ -320,6 +326,7 @@ private final class ReadPool: @unchecked Sendable {
         while let job = take() {
             do {
                 let array = try read(job)
+                if let device = options.mapDevice { try map(array, on: device) }
                 lock.withLock { arrays[job.key] = array }
             } catch {
                 lock.withLock { failure = failure ?? error }
@@ -343,6 +350,21 @@ private final class ReadPool: @unchecked Sendable {
         }
     }
 
+    /// macOS maps a buffer for the GPU when a command buffer first uses it. For a whole model that takes about a
+    /// second of the first step, which nothing can interrupt. One addition per tensor does it while the other threads
+    /// read, and the gate is checked before each.
+    private func map(_ array: MLXArray, on device: DeviceType) throws {
+        guard array.size > 0 else { return }
+        gate.waitWhileHeld()
+        let start = ContinuousClock.now
+        try withError {
+            let stream: StreamOrDevice = device == .gpu ? .gpu : .cpu
+            let element = asStrided(array, [1], strides: [1], offset: 0, stream: stream)
+            eval(add(element, element, stream: stream))
+        }
+        options.onMap?(.now - start)
+    }
+
     private func read(_ job: ReadJob) throws -> MLXArray {
         let size = Int(job.tensor.byteCount)
         let rounded = vm_size_t(max(16_384, (size + 16_383) / 16_384 * 16_384))
@@ -354,7 +376,7 @@ private final class ReadPool: @unchecked Sendable {
         do {
             while done < size {
                 gate.waitWhileHeld()
-                let count = min(chunkBytes, size - done)
+                let count = min(options.chunkBytes, size - done)
                 try reader.read(
                     job.url, offset: job.tensor.fileOffset + Int64(done), count: count, into: pointer + done)
                 done += count

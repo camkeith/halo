@@ -9,6 +9,8 @@ import MLXLMCommon
 /// is held.
 public struct MLXModelLoader: ModelLoading {
     public var gate: any ChunkGate
+    /// The latency bench's look at how long each tensor of a language model took to map (`LoaderOptions.onMap`).
+    public var onMap: (@Sendable (Duration) -> Void)?
 
     public init(gate: any ChunkGate) {
         self.gate = gate
@@ -48,8 +50,7 @@ public struct MLXModelLoader: ModelLoading {
     public func load(
         spec: ModelSpec, directory: URL, initiator: LoadInitiator, isolation: isolated (any Actor)?
     ) async throws -> any ResidentModel {
-        let options: LoaderOptions = initiator == .owner ? .ownerInitiated : .background
-        let loaded = try await HaloLoader(options: options, gate: gate).load(spec: spec, from: directory)
+        let loaded = try await HaloLoader(options: options(initiator), gate: gate).load(spec: spec, from: directory)
         let tokenizer: TokenizerBridge
         do { tokenizer = try await TokenizerBridge.load(from: directory) } catch {
             throw LLMServiceError.loadFailed("tokenizer.json")
@@ -58,6 +59,14 @@ public struct MLXModelLoader: ModelLoading {
         return MLXResidentModel(
             spec: spec, loaded: loaded, tokenizer: tokenizer, toolCallFormat: ToolCallFormat.prompted(in: directory),
             kvBytesPerToken: config.map(KVGeometry.bytesPerToken) ?? 0)
+    }
+
+    /// How a language model loads: its tensors are mapped for the GPU as they are read.
+    func options(_ initiator: LoadInitiator) -> LoaderOptions {
+        var options: LoaderOptions = initiator == .owner ? .ownerInitiated : .background
+        options.mapDevice = .gpu
+        options.onMap = onMap
+        return options
     }
 }
 

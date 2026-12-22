@@ -25,7 +25,7 @@ import subprocess
 import sys
 
 FIXTURES = Path(__file__).resolve().parent
-METRICS = ["ttftMs", "wallMs", "decodeTokPerSec", "loadMs", "longestStepMs", "peakBytes"]
+METRICS = ["ttftMs", "wallMs", "decodeTokPerSec", "loadMs", "longestMapMs", "longestStepMs", "peakBytes"]
 WIDTH = max(map(len, METRICS))
 
 

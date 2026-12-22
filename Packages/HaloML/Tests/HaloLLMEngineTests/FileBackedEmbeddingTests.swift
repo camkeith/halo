@@ -58,9 +58,11 @@ import Testing
         return (table, all)
     }
 
-    static func loader(_ reader: any WeightReader) -> HaloLoader {
+    static func loader(
+        _ reader: any WeightReader, options: LoaderOptions = .background, gate: any ChunkGate = OpenChunkGate()
+    ) -> HaloLoader {
         HaloLoader(
-            options: .background, reader: reader,
+            options: options, gate: gate, reader: reader,
             registry: ModelTypeRegistry<LanguageModel>(creators: ["halo_table": { _ in TableModel() }]))
     }
 
@@ -99,6 +101,31 @@ import Testing
                             == Int64(tableBytes))
                 }
                 #expect(MappedRows.mappedBytes.load(ordering: .relaxed) == mapped)
+            }
+        }
+    }
+
+    /// A use of the mapping on the GPU would page the whole table in, so the loader uses only the tensors it read.
+    @Test func neverMapsATableForTheGPU() async throws {
+        let reader = RecordingReader()
+        let gate = CountingGate()
+        let maps = CountingGate()
+        var options = LoaderOptions.background
+        options.mapDevice = .cpu
+        options.onMap = { _ in maps.waitWhileHeld() }
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                let (_, all) = Self.tensors()
+                try write(all, padding: 1)
+                let loaded = try await Self.loader(reader, options: options, gate: gate)
+                    .load(spec: HaloLoaderTests.tinySpec, from: directory)
+                #expect((loaded.model as? TableModel)?.table is FileBackedEmbedding)
+                // One read and one use of the token embedding's weight, scales and biases; none of the table's.
+                let read = all.filter { !$0.0.hasPrefix(Self.tablePath) }.count
+                #expect(read == 3)
+                #expect(reader.reads.count == read)
+                #expect(maps.count.load(ordering: .relaxed) == read)
+                #expect(gate.count.load(ordering: .relaxed) == 2 * read)
             }
         }
     }
