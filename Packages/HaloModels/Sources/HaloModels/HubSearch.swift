@@ -144,7 +144,9 @@ public struct HubSearch: Sendable {
     }
 
     private static func validatedCursor(_ link: String, query: [URLQueryItem]) throws -> String {
-        guard link.utf8.count <= 4_096, let url = URL(string: link, encodingInvalidCharacters: false),
+        // The Hub writes its link with form encoding: a space comes back as a plus, a literal plus as %2B.
+        let encoded = link.replacingOccurrences(of: "+", with: "%20")
+        guard link.utf8.count <= 4_096, let url = URL(string: encoded, encodingInvalidCharacters: false),
             let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
             parts.scheme == "https", parts.percentEncodedHost == HubHost.name,
             parts.port == nil || parts.port == 443,

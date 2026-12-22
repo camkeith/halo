@@ -28,6 +28,31 @@ import Testing
         #expect(await spy.requests == [first, next])
     }
 
+    /// Hugging Face writes its next link with form encoding: a space comes back as a plus and a literal plus as `%2B`.
+    /// The first three were read from its live answers on 2026-12-22.
+    @Test(arguments: [
+        ("qwen coder", "qwen%20coder", "qwen+coder"), ("llama 3.2", "llama%203.2", "llama+3.2"),
+        ("mistral 7b instruct", "mistral%207b%20instruct", "mistral+7b+instruct"),
+        ("a+b c", "a%2Bb%20c", "a%2Bb+c"),
+    ])
+    func searchesForMoreThanOneWord(words: String, sent: String, returned: String) async throws {
+        let base = "https://huggingface.co/api/models?filter=mlx&limit=30&search="
+        let spy = SearchSpy([
+            .init(
+                status: 200, body: Data(#"[{"id":"org/One","downloads":3}]"#.utf8),
+                next: "\(base)\(returned)&cursor=opaque"),
+            .init(status: 200, body: Data(#"[{"id":"org/Two","downloads":2}]"#.utf8), next: nil),
+        ])
+        let search = HubSearch(egress: ModelEgressPolicy(isOffline: false)) {
+            try await spy.fetch($0, maximumBytes: $1)
+        }
+        let page = try await search.start(.search(words))
+        #expect(page.rows.map(\.id) == ["org/One"])
+        try #require(page.hasMore)
+        #expect(try await search.more(page).rows.map(\.id) == ["org/One", "org/Two"])
+        #expect(await spy.requests.map(\.absoluteString) == ["\(base)\(sent)", "\(base)\(sent)&cursor=opaque"])
+    }
+
     /// A row without a download count is still a model; it reads as none rather than failing the page.
     @Test func readsAMissingOrNegativeDownloadCountAsNone() async throws {
         let spy = SearchSpy([
