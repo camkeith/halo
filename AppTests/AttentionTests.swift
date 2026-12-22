@@ -136,6 +136,46 @@ import Testing
         #expect(!attention(Self.report(), readiness: readiness, models: choice.attentionOrder))
     }
 
+    // MARK: The list Home draws (add-home-dashboard D10)
+
+    @Test("every cause is its own row, worded as its notice") func theListNamesEveryCause() {
+        var report = Self.report(microphone: .denied, trusted: false, inputMonitoring: false)
+        report.hotkeyReady = false
+        var readiness = Self.ready
+        readiness[ModelRegistry.parakeetUltra.id] = .paused(completedBytes: 1, totalBytes: 2)
+        readiness[ModelRegistry.s1MiniQ4KM.id] = .failed(.integrity(.checksumMismatch(path: "model.gguf")))
+        let items = attentionItems(
+            report: report, readiness: readiness, skipped: [], downloadConsent: true,
+            failedChecks: [ModelRegistry.parakeetUltra.id])
+        #expect(items.map(\.cause) == [.microphone, .typing, .hotkey, .modelCheck, .model, .model])
+        #expect(Set(items.map(\.id)).count == items.count)
+        #expect(items.map(\.title).prefix(3) == [
+            NoticeCatalog.h1().title, NoticeCatalog.h3().title, NoticeCatalog.h2().title,
+        ])
+        #expect(items[0].fix == .openPane(.microphone))
+        #expect(items[1].fix == .openPane(.typing))
+        #expect(items[2].fix == .openPane(.inputMonitoring))
+        // Home never runs a download: every model row leads to Settings.
+        #expect(items.dropFirst(3).allSatisfy { $0.fix == .openModels && !$0.fixTitle.isEmpty })
+        #expect(items[0].row.status == .problem && items[0].row.actionTitle == items[0].fixTitle)
+    }
+
+    @Test("a refused listener asks to reopen Halo") func theListenerRowReopens() {
+        let items = attentionItems(
+            report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true, listener: .failed)
+        #expect(items.map(\.cause) == [.listener])
+        #expect(items.first?.fix == .quitAndReopen)
+    }
+
+    @Test("skipped steps and a healthy Mac list nothing") func skippedStepsListNothing() {
+        var report = Self.report(trusted: false, inputMonitoring: false)
+        report.hotkeyReady = false
+        #expect(
+            attentionItems(
+                report: report, readiness: Self.ready, skipped: [.typing, .hotkey], downloadConsent: true
+            ).isEmpty)
+    }
+
     /// The status item keeps Open Halo once onboarding is complete, and Halo Needs Attention replaces Diagnostics…
     /// (which it opens) instead of Open Halo, so no two items open the same window (D11).
     @Test func statusMenuLayout() {
