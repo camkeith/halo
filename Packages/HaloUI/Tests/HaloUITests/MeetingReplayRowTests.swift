@@ -386,6 +386,26 @@ extension MeetingReplayReaderTests {
         #expect(column.scroll.contentView.bounds.minY == y - 400)
     }
 
+    /// SwiftUI's jump can come in two moves: the line shows after the first, and the next layout moves the page again as
+    /// the rows built there are measured. Both are the page's own, and a move after them is the person's.
+    @Test func aJumpsSecondMoveIsNotThePersons() async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let clock = Clock()
+        let (reader, column) = await Self.walkingPage(clock)
+        let clip = column.scroll.contentView
+        var serial = 0
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == false)
+        clip.scroll(to: NSPoint(x: 0, y: 4_900))
+        reader.register(column.add("The line", 5_000), lineID: "t")
+        #expect(await Self.step(reader, clock, at: 1, serial: &serial) == nil)
+        clip.scroll(to: NSPoint(x: 0, y: 4_935))
+        #expect(reader.isFollowing)
+        #expect(try await Self.settle(column.scroll) { !reader.isHoldingForLayout })
+        clip.scroll(to: NSPoint(x: 0, y: 4_970))
+        #expect(!reader.isFollowing)
+    }
+
     /// SwiftUI's jump comes before a walk: for a line whose row went away before the page got to it, and for the next
     /// line while the last one's jump is still on its way.
     @Test func aWalkComesOnlyAfterAJump() async throws {
