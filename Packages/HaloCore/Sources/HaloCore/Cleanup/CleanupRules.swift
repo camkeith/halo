@@ -48,7 +48,28 @@ public enum CleanupRules {
     /// For `veryCasual` only: lowercases a capital at each sentence start (never "I" or an I-contraction, an ALL-CAPS
     /// word, or a word with an inner capital or a digit) and strips one final `.`. Other styles return `text`.
     public static func finishStyle(_ text: String, style: CleanupStyle) -> String {
-        guard style == .veryCasual else { return text }
+        finishStyleReport(text, style: style).text
+    }
+
+    /// `finishStyle` with the fact the pipeline passes on: whether it took the final period, which the next dictation
+    /// repairs (add-writing-styles-and-languages D4).
+    public static func finishStyleReport(
+        _ text: String, style: CleanupStyle
+    ) -> (text: String, droppedFinalPeriod: Bool) {
+        guard style == .veryCasual else { return (text, false) }
+        var characters = Array(lowercaseSentenceStarts(text))
+        if characters.last == ".", characters.dropLast().last != "." {
+            characters.removeLast()
+            return (String(characters), true)
+        }
+        return (String(characters), false)
+    }
+
+    /// Lowercases a capital at each sentence start, leaving "I" and its contractions, an ALL-CAPS word, a word with an
+    /// inner capital or a digit, and a `protected` glossary word (its `TermFold.key`, as `CasingPass` takes them) as
+    /// they are. Very casual and a kind whose style asks for lowercase sentence starts both use it
+    /// (add-writing-styles-and-languages D4).
+    public static func lowercaseSentenceStarts(_ text: String, protected: Set<String> = []) -> String {
         var characters = Array(text)
         var atSentenceStart = true
         var index = 0
@@ -63,7 +84,9 @@ public enum CleanupRules {
             let word = String(characters[index..<end])
             if atSentenceStart, let first = word.firstIndex(where: \.isLetter) {
                 let position = index + word.distance(from: word.startIndex, to: first)
-                if characters[position].isUppercase, !keepsCapital(word) {
+                if characters[position].isUppercase, !keepsCapital(word),
+                    !protected.contains(TermFold.key(CleanupToken.strip(word).core))
+                {
                     characters[position] = Character(characters[position].lowercased())
                 }
             }
@@ -71,7 +94,6 @@ public enum CleanupRules {
             atSentenceStart = closed.first.map { ".!?\u{2026}".contains($0) } ?? false
             index = end
         }
-        if characters.last == ".", characters.dropLast().last != "." { characters.removeLast() }
         return String(characters)
     }
 

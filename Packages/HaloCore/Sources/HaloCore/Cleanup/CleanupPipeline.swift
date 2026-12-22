@@ -37,7 +37,9 @@ public enum CleanupPipeline {
                 outcome.reason = fallbackReason(reply.failure ?? .modelFailed)
             }
         }
-        outcome.text = CleanupRules.finishStyle(outcome.text, style: control.style)
+        let finished = CleanupRules.finishStyleReport(outcome.text, style: control.style)
+        outcome.text = finished.text
+        outcome.droppedFinalPeriod = finished.droppedFinalPeriod
         return outcome
     }
 

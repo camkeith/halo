@@ -173,4 +173,23 @@ import Testing
         _ = await run("we use pgvector", glossary: Self.glossary, model: model)
         #expect(model.requests.map(\.text) == ["we use pgvector"])
     }
+
+    /// Very casual takes the final period inside the pipeline, before the app's style finisher sees the text, so the
+    /// outcome has to report it for the next dictation to put it back (add-writing-styles-and-languages D4).
+    @Test func veryCasualReportsTheDroppedPeriodOnBothRoutes() async {
+        let casual = CleanupControl(style: .veryCasual, lists: true, email: false)
+        let model = FakeModel(CleanupModelReply(text: "Sounds good.", failure: nil, modelMilliseconds: 40))
+        let onModel = await run("sounds good", control: casual, model: model)
+        #expect(onModel.route == .model)
+        #expect(onModel.text == "sounds good")
+        #expect(onModel.droppedFinalPeriod)
+        let onRules = await run("sounds good period", route: .rules, control: casual, model: model)
+        #expect(onRules.text == "sounds good")
+        #expect(onRules.droppedFinalPeriod)
+        let standard = await run("sounds good period", route: .rules, model: model)
+        #expect(standard.text == "sounds good.")
+        #expect(!standard.droppedFinalPeriod)
+        let none = await run("sounds good period", route: .none, control: casual, model: model)
+        #expect(!none.droppedFinalPeriod)
+    }
 }

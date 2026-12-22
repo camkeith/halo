@@ -90,15 +90,21 @@ public struct CleanupOutcome: Codable, Sendable, Equatable {
     public var reason: CleanupReason
     public var trip: CleanupGuardTrip?
     public var modelMilliseconds: Int?
+    /// The pipeline's own style finish took a final period, which only Very casual does
+    /// (add-writing-styles-and-languages D4). The style finisher that runs after it reports its own, and the app
+    /// combines the two, so the next dictation can put the period back.
+    public var droppedFinalPeriod: Bool
 
     public init(
-        text: String, route: CleanupRoute, reason: CleanupReason, trip: CleanupGuardTrip?, modelMilliseconds: Int?
+        text: String, route: CleanupRoute, reason: CleanupReason, trip: CleanupGuardTrip?, modelMilliseconds: Int?,
+        droppedFinalPeriod: Bool = false
     ) {
         self.text = text
         self.route = route
         self.reason = reason
         self.trip = trip
         self.modelMilliseconds = modelMilliseconds
+        self.droppedFinalPeriod = droppedFinalPeriod
     }
 }
 
