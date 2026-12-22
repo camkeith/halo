@@ -47,7 +47,9 @@ import Synchronization
                 return .idle
             },
             advance: { admission in
-                let retrieval = try await store.advanceRetrievalBackfill(mayProceed: admission)
+                let retrieval = try await Self.notInBackground {
+                    try await store.advanceRetrievalBackfill(mayProceed: admission)
+                }
                 guard retrieval == .idle else { return retrieval }
                 if let graphNoteIndexer {
                     let note = try await store.advanceGraphNoteWork(indexer: graphNoteIndexer, mayProceed: admission)
@@ -78,6 +80,19 @@ import Synchronization
         self.advance = advance
         self.sleep = sleep
         self.onError = onError
+    }
+
+    /// The word index holds the library while it writes. At background priority macOS can hold that write back, and a
+    /// save then waits behind it, so it runs at utility priority at least. Reading names stays in the background.
+    static func notInBackground<Value: Sendable>(
+        _ work: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        let task = Task(priority: max(.utility, Task.basePriority ?? .utility)) { try await work() }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     /// Call before a meeting starts or resumes capture. The app's next admission check reads the meeting state.

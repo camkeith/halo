@@ -21,6 +21,50 @@ import Testing
         #expect(seen.withLock { $0 } == priority)
     }
 
+    /// The word index writes to the library, and a save must not wait behind a write that macOS holds back.
+    @Test(arguments: [(.background, .utility), (.utility, .utility), (.userInitiated, .userInitiated)]
+        as [(TaskPriority, TaskPriority)])
+    func theWordIndexIsNeverWrittenAtBackgroundPriority(owner: TaskPriority, step: TaskPriority) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let seen = Mutex<[TaskPriority]>([])
+        let asked = AsyncStream<Void>.makeStream()
+        let runner = RetrievalBackfillRunner(
+            store: store, mayRun: { true },
+            shouldPause: {
+                // Asked once by the runner itself, then inside the step.
+                if !Thread.isMainThread, let priority = Task.basePriority {
+                    seen.withLock { $0.append(priority) }
+                    asked.continuation.yield(())
+                }
+                return false
+            }, onError: { _ in Issue.record("Projection failed") })
+        let task = Task(priority: owner) { await runner.run() }
+        var first = asked.stream.makeAsyncIterator()
+        _ = await first.next()
+        task.cancel()
+        await task.value
+        #expect(seen.withLock { $0 }.allSatisfy { $0 == step })
+        await store.close()
+    }
+
+    @Test func cancellingTheOwnerCancelsTheRaisedStep() async {
+        let started = AsyncStream<Void>.makeStream()
+        let task = Task(priority: .background) {
+            try await RetrievalBackfillRunner.notInBackground {
+                started.continuation.yield(())
+                // Longer than any run, so only the cancellation can end it.
+                try await Task.sleep(for: .seconds(86_400))
+            }
+        }
+        var start = started.stream.makeAsyncIterator()
+        _ = await start.next()
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     /// Only the owner's own wait raises the graph's name reading; the search model's priority does not.
     @Test(arguments: [false, true]) func namesAreReadAtBackgroundPriorityUnlessTheOwnerWaits(waiting: Bool) async {
         let seen = Mutex<TaskPriority?>(nil)
