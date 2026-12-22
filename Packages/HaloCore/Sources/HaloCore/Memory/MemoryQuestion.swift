@@ -79,7 +79,7 @@ public struct MemoryQuestion: Sendable {
 
     /// "June" in "Does June like tea?", and not in "before June", "the end of May", "June 3" or "June 2026". "May I" is a
     /// verb. A word that stands before people as often, such as "to" or "for", says nothing about a date.
-    private static func peopleNamedLikeMonths(_ question: String) -> Set<String> {
+    static func peopleNamedLikeMonths(_ question: String) -> Set<String> {
         var people: Set<String> = []
         for match in question.matches(of: /\b\p{Lu}\p{L}+(['\u{2019}]s)?/) {
             guard let word = AskQueryTerms.tokens(String(match.0)).first, peopleMonths.contains(word) else { continue }

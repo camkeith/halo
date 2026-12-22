@@ -127,12 +127,15 @@ struct MemoryPhrases {
         }
     }
 
-    static func tokens(_ text: String) -> [String] {
-        let isPlain = text.utf8.allSatisfy { $0 < 0x80 }
-        let folded =
-            isPlain
+    /// Without case, accents and width, as `tokens` gives each word.
+    static func folded(_ text: String) -> String {
+        text.utf8.allSatisfy { $0 < 0x80 }
             ? text.lowercased()
             : text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    static func tokens(_ text: String) -> [String] {
+        let folded = folded(text)
         var tokens: [String] = []
         var word = String.UnicodeScalarView()
         func end() {
