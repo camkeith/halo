@@ -255,12 +255,14 @@ extension BlockEdits {
         /// in order. The note's end is a boundary too and is not listed.
         let boundaries: [Int]
 
-        init(_ text: String) {
+        /// `caret`: where Turn Into reads `- ` right under words as an empty item (`splittingUnderline`).
+        init(_ text: String, caret: Int? = nil) {
             self.text = text
             let units = Array(text.utf16)
             self.units = units
             lineEnding = units.lineEnding
-            let blocks = Self.joiningRawHTML(units, Self.joiningFences(units, BlockScanner.scanAll(units)))
+            var blocks = Self.joiningRawHTML(units, Self.joiningFences(units, BlockScanner.scanAll(units)))
+            if let caret { blocks = Self.splittingUnderline(units, blocks, at: caret) }
             self.blocks = blocks
             boundaries = Self.boundaries(units, blocks)
         }
@@ -288,6 +290,30 @@ extension BlockEdits {
             if let last = result.last, case .codeBlock(fenced: true) = last.kind, last.endState.fence != nil {
                 result[result.count - 1].range = NSRange(last.range.location, units.count)
             }
+            return result
+        }
+
+        /// `- ` right under words is a heading's underline until it holds a word. With `caret` on it, it is the empty item
+        /// the person just typed, as the list keys read it, so the heading becomes the words and that item.
+        static func splittingUnderline(
+            _ units: [UInt16], _ blocks: [BlockScanner.ScannedBlock], at caret: Int
+        ) -> [BlockScanner.ScannedBlock] {
+            let line = BlockScanner.line(units, at: units.lineStart(containing: min(max(0, caret), units.count)))
+            let first = units.indentation(line.start, line.end).firstNonSpace
+            guard first + 1 < line.end, units[first] == Unit.hyphen, units.isBlank(first + 1, line.end),
+                let index = blocks.firstIndex(where: {
+                    $0.range.location < line.start && line.start <= $0.range.end
+                }), case .heading = blocks[index].kind
+            else { return blocks }
+            var result = blocks
+            var words = blocks[index]
+            words.kind = .paragraph
+            words.range = NSRange(
+                words.range.location, units.lineEnd(from: units.lineStart(containing: line.start - 1)))
+            words.next = line.start
+            result[index].kind = .listItem(ordered: false)
+            result[index].range = NSRange(line.start, line.end)
+            result.insert(words, at: index)
             return result
         }
 

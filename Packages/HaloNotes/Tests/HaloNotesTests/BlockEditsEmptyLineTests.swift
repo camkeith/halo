@@ -48,6 +48,14 @@ import Testing
         ("> [!note]‸\n> ", .quote, "> ‸"),
         ("> [!note]\n> ‸", .bodyText(""), "> [!note]\n\n‸"),
         ("Intro\n\n> [!note]‸\n> \n\nNext", .heading(1), "Intro\n\n# ‸\n\nNext"),
+        // `- ` right under words is a heading's underline until it holds a word; with the caret there it is an empty item.
+        ("Intro\n- ‸", .checklist, "Intro\n- [ ] ‸"),
+        ("Intro\n- ‸", .heading(1), "Intro\n# ‸"),
+        ("Intro\n- ‸", .numberedList, "Intro\n1. ‸"),
+        ("Intro\n- ‸", .bodyText(""), "Intro\n\n‸"),
+        ("Intro\r\nmore\r\n- ‸\r\n\r\nNext", .checklist, "Intro\r\nmore\r\n- [ ] ‸\r\n\r\nNext"),
+        ("Intro‸\n- ", .heading(1), "# Intro‸"),
+        ("Intro\n--‸", .heading(1), "# Intro‸"),
         // The empty lines after a fence that never closes are its lines, so the whole fence changes.
         ("```\nx\n\n‸", .bodyText(""), "x\n\n‸"),
     ]

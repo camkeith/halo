@@ -52,7 +52,7 @@ extension BlockEdits {
         let code: [String]
 
         public init(in text: String, selection: NSRange) {
-            let document = Document(text)
+            let document = Document(text, caret: selection.length == 0 ? selection.location : nil)
             self.document = document
             self.selection = selection
             refusal = document.turnIntoRefusal(selection)

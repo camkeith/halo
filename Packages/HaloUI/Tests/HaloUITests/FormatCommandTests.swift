@@ -372,6 +372,7 @@ import Testing
                 "Checklist"
             ),
             ("- a\n", 4, #selector(HaloTextView.formatChecklist(_:)), "- a\n- [ ] ", 10, "Checklist"),
+            ("Intro\n- ", 8, #selector(HaloTextView.formatChecklist(_:)), "Intro\n- [ ] ", 12, "Checklist"),
             ("Intro\n\n", 7, #selector(HaloTextView.formatQuote(_:)), "Intro\n\n> \n\n", 9, "Quote"),
             ("> ", 2, #selector(HaloTextView.formatBodyText(_:)), "", 0, "Body Text"),
         ]
