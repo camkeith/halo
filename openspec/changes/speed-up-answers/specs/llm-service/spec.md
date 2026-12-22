@@ -29,7 +29,7 @@ Every kept state and every stop SHALL lie on a whole prefill step from the start
 - **THEN** it reads the next 502 tokens in one step, as a full prefill does, and gives the same tokens
 
 ### Requirement: Kept prompt state is short-lived and in memory only
-Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the last Ask reply, at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes. Halo SHALL never write it to disk or log it.
+Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the last Ask reply, at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes, and neither SHALL a question that ended before it read its prompt. Halo SHALL never write it to disk or log it.
 
 #### Scenario: Idle
 - **WHEN** five minutes pass after an Ask reply
@@ -42,6 +42,10 @@ Kept state SHALL exist only in the service's memory. It SHALL be dropped five mi
 #### Scenario: A draft without a question
 - **WHEN** Cameron types a draft four minutes after the last reply and sends nothing
 - **THEN** the kept state is dropped one minute later
+
+#### Scenario: A question stopped before its turn
+- **WHEN** Cameron asks four minutes after the last reply and presses Stop while the question still waits for its turn
+- **THEN** that question read nothing, so the kept state is dropped one minute later all the same
 
 #### Scenario: Memory warning
 - **WHEN** macOS reports a memory warning
