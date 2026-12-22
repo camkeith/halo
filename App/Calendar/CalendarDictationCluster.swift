@@ -102,7 +102,7 @@ struct CalendarDictationClusterView: View {
                                 .padding(.horizontal, HaloTokens.Spacing.xs)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .frame(height: rowHeight)
-                                .background(selected ? HaloTokens.Color.selection.color : .clear)
+                                .modifier(CalendarRowSelection(isSelected: selected, isFocused: focused == .list))
                                 .modifier(CalendarRowHover(reduceMotion: rows.model.reduceMotion, isSelected: selected))
                                 .contentShape(Rectangle())
                             }
@@ -117,6 +117,7 @@ struct CalendarDictationClusterView: View {
                 .frame(idealHeight: height(for: items.count), maxHeight: height(for: items.count))
                 .focusable(interactions: .edit)
                 .focused($focused, equals: .list)
+                .focusEffectDisabled()
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Dictations")
                 .accessibilityIdentifier("calendar-cluster-list")

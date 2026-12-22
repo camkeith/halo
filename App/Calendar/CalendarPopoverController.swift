@@ -944,7 +944,8 @@ extension EnvironmentValues {
         #endif
         let content = CalendarOverflowView(
             day: day, rows: rows, span: span, model: model, calendar: calendar, router: router,
-            currentTime: currentTime, showsEventZone: showsEventZone(), openDay: navigate, choose: choose
+            currentTime: currentTime, showsEventZone: showsEventZone(), keyboardNavigation: keyboardNavigation(),
+            openDay: navigate, choose: choose
         ) { [weak self] in
             self?.dismissOverflow()
         }
@@ -1254,6 +1255,7 @@ private struct CalendarOverflowView: View {
     let router: (any CalendarLinkRouter)?
     let currentTime: () -> Date
     let showsEventZone: Bool
+    let keyboardNavigation: Bool
     let openDay: (() -> Void)?
     let choose: (OccurrenceKey) -> Void
     let close: () -> Void
@@ -1279,11 +1281,12 @@ private struct CalendarOverflowView: View {
                 }
                 .buttonStyle(CalendarPlainLinkStyle())
                 .accessibilityLabel("Back to events")
+                .padding([.top, .leading], HaloTokens.Spacing.lg)
                 CalendarEventPopoverView(
                     model: model, source: .week(origin), calendar: calendar, router: router,
-                    currentTime: currentTime, showsEventZone: showsEventZone, focusRootOnOpen: true, close: back)
+                    currentTime: currentTime, showsEventZone: showsEventZone, focusRootOnOpen: true,
+                    outlinesRootFocus: keyboardNavigation, close: back)
             }
-            .padding([.top, .leading, .trailing], HaloTokens.Spacing.lg)
         } else {
             list
                 .padding(HaloTokens.Spacing.lg)
@@ -1306,15 +1309,16 @@ private struct CalendarOverflowView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(rows.events, id: \.key) { event in
                             let selected = rows.selection == event.key
                             Button {
                                 choose(event.key)
                             } label: {
                                 row(CalendarWeekGrid.project(event, to: calendar.timeZone))
+                                    .padding(HaloTokens.Spacing.xs)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(selected ? HaloTokens.Color.selection.color : .clear)
+                                    .modifier(CalendarRowSelection(isSelected: selected, isFocused: listFocused))
                                     .modifier(CalendarRowHover(reduceMotion: model.reduceMotion, isSelected: selected))
                                     .contentShape(Rectangle())
                             }
@@ -1328,6 +1332,7 @@ private struct CalendarOverflowView: View {
                 }
                 .focusable()
                 .focused($listFocused)
+                .focusEffectDisabled()
                 .task {
                     // The detail's focus target must leave before the list can reclaim focus.
                     await Task.yield()
@@ -1356,6 +1361,22 @@ private struct CalendarOverflowView: View {
                 .lineLimit(2)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A list popover's selected row (D16): the `selection` fill, and a 2 pt `graphite` outline while the list has focus.
+/// It stands in for the system's frame around the whole list, which ran through the rows' text.
+struct CalendarRowSelection: ViewModifier {
+    let isSelected: Bool
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+        content
+            .background(isSelected ? HaloTokens.Color.selection.color : .clear, in: shape)
+            .overlay {
+                if isSelected, isFocused { shape.strokeBorder(HaloTokens.Color.graphite.color, lineWidth: 2) }
+            }
     }
 }
 
@@ -1529,6 +1550,8 @@ struct CalendarEventPopoverView: View {
     /// Settings › Calendar › Time zone support: the Date row adds the event's own zone's times.
     var showsEventZone = false
     var focusRootOnOpen = false
+    /// Outlines the content while its root has focus: with Keyboard navigation on (D12).
+    var outlinesRootFocus = false
     var onEscape: (() -> Void)? = nil
     /// A popover's fixed width, which the notes preview is cut for; nil measures it (the resizable Day ledger).
     var width: CGFloat? = nil
@@ -1605,8 +1628,19 @@ struct CalendarEventPopoverView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(HaloTokens.Spacing.lg)
-        .focusable(focusRootOnOpen)
-        .focused($rootFocused)
+        .background {
+            // The root's own focus, without the system's frame around the content. Behind the content and not around
+            // it, because a view that turns the frame off turns off the focus rings of the buttons inside it too.
+            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                .strokeBorder(
+                    outlinesRootFocus && rootFocused ? HaloTokens.Color.graphite.color : .clear, lineWidth: 2
+                )
+                .padding(HaloTokens.Spacing.xs)
+                .focusable(focusRootOnOpen)
+                .focused($rootFocused)
+                .focusEffectDisabled()
+                .accessibilityHidden(true)
+        }
         .onAppear { if focusRootOnOpen { rootFocused = true } }
         .onExitCommand(perform: onEscape ?? close)
         .onChange(of: isWeekPopoverOpen) { _, shown in
