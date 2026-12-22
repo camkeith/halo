@@ -36,6 +36,8 @@ import Observation
         var completed: @MainActor () -> Void = {}
         var close: @MainActor () -> Void = {}
         var log: @MainActor (PersonalizationLogLine.CalibrationTake, Int) -> Void = { _, _ in }
+        /// A take began (true) or ended: Always-on does not keep what is read aloud (add-always-on D6.8).
+        var listening: @MainActor (Bool) -> Void = { _ in }
         var clock: any Clock<Duration> = ContinuousClock()
     }
 
@@ -54,7 +56,12 @@ import Observation
     static let longestWord = 60
 
     private var step: Step
-    private var activity = Activity.idle
+    private var activity = Activity.idle {
+        didSet {
+            let listens = activity == .listening
+            if listens != (oldValue == .listening) { environment.listening(listens) }
+        }
+    }
     private var problem: State.Problem?
     private var fields = Array(repeating: "", count: CalibrationPrompts.maximumWords)
     /// The words this round reads, as the dictionary spells them.

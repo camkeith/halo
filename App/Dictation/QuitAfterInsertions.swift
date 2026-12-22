@@ -15,9 +15,27 @@ enum QuitAfterInsertions {
     /// here: `next` replies later through the `QuitAnswer` it is given, never to AppKit directly, so a cancelled quit,
     /// at once or later, lets the jobs refused during the wait settle (`InsertionQueue.quitCancelled()`), and a quit
     /// that goes on leaves them waiting until Halo ends (notes audit 1, B1).
+    ///
+    /// `last` stops Always-on, for at most 2 s, once nothing can cancel the quit any more: asked before the questions, it
+    /// would never record again in a run that goes on (add-always-on D6.8, Quit). It answers at once, or calls the
+    /// closure it is given when it is done.
     static func reply(
         queue: InsertionQueue?, limit: Duration = limit,
         next: @escaping @MainActor (QuitAnswer) -> NSApplication.TerminateReply,
+        last: @escaping @MainActor (@escaping @MainActor () -> Void) -> NSApplication.TerminateReply = { _ in
+            .terminateNow
+        },
+        reply: @escaping @MainActor (Bool) -> Void
+    ) -> NSApplication.TerminateReply {
+        let now = drainThenAsk(queue: queue, limit: limit, next: next) { quit in
+            guard quit else { return reply(false) }
+            if last({ reply(true) }) == .terminateNow { reply(true) }
+        }
+        return now == .terminateNow ? last { reply(true) } : now
+    }
+
+    private static func drainThenAsk(
+        queue: InsertionQueue?, limit: Duration, next: @escaping @MainActor (QuitAnswer) -> NSApplication.TerminateReply,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
         let answer = QuitAnswer(queue: queue, reply: reply)

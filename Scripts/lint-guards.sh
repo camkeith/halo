@@ -218,7 +218,7 @@ report tapConfinement "$(
 #     diarizer's models through their memberwise initializer, never `OfflineDiarizerModels.load` or `prepareModels`).
 report meetingOffline "$(
     find Packages/HaloPlatform/Sources/HaloPlatform/Meeting Packages/HaloPlatform/Sources/HaloPlatform/AlwaysOn \
-        App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
+        App/Meetings App/AlwaysOn Packages/HaloML/Sources/HaloSpeechEngine \
         \( -path 'Packages/HaloML/Sources/HaloSpeechEngine/*' ! -name 'Meeting*.swift' ! -name VoiceGate.swift \
         ! -name EchoRemoval.swift ! -name SpeakerSeparator.swift ! -name SpeakerAlignment.swift \) -prune \
         -o -name '*.swift' -type f -print0 2>/dev/null \
@@ -283,6 +283,23 @@ report noVaultOutbound "$(
     grep -rn --include='*.swift' 'NSWorkspace' App/Vault \
         | grep -vE 'NSWorkspace\.shared\.activateFileViewerSelecting\(|NSWorkspace\.didWakeNotification, center: NSWorkspace\.shared\.notificationCenter\)'
 )"
+
+# 23. Only a person starts Always-on (add-always-on D5; 22 belongs to add-notes-vault). Its turn-on and Resume, its
+#     consent record, its recorder and voice detector, the standing microphone role and the two shortcut actions stay
+#     in App/AlwaysOn, the app delegate that wires it and the Settings pane's model. Ask, the agent, Command Mode, App
+#     Intents and launch arguments may name none of them, called or passed on as a function, and no App file runs a
+#     recorded shortcut's handler itself. HaloPlatform defines them and tests drive them. Each file is matched whole,
+#     so a call that swift-format wraps is still found.
+STARTS='\b(?:turnOn|toggle|togglePause|resume)\s*\(\s*from:|\bcontroller(?:\(\))?[?!]?\s*\.turnOn\b'
+STARTS+='|\bAlwaysOn(?:Controller|Wiring|Recorder|SpeechDetector)\b|\brole:\s*\.standing\b'
+STARTS+='|\.(?:markRunning|recordConsent)\b|\bsetOn\s*\(\s*true\b'
+STARTS+='|\bhandlers[?!]?\s*\.(?:handle|alwaysOn)\b'
+STARTS+='|\b(?:handle|alwaysOn|shortcutPressed)\s*\(\s*(?:ShortcutAction)?\.(?:toggle|pause)AlwaysOn\b'
+report alwaysOnStart "$(STARTS="$STARTS" find App Services Packages/*/Sources -name .build -prune -o -name '*.swift' -type f \
+    ! -path 'App/AlwaysOn/*' ! -path App/AppDelegate.swift ! -path App/Settings/AlwaysOnSettingsModel.swift \
+    ! -path 'Packages/HaloPlatform/Sources/*' \
+    -exec perl -0777 -ne 'while (/$ENV{STARTS}/g) { print "$ARGV:", 1 + (substr($_, 0, $-[0]) =~ tr/\n//), ":\n" }' {} + \
+    | sort -t: -k1,1 -k2,2n)"
 
 # 24. The step of a tool call is set in one place (add-agent-tools D7, lint guard stepWriteConfinement): the task-local
 #     `stepWrite` is named only where it is declared and set (AskStep.swift) and where the write hook reads it

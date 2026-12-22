@@ -20,6 +20,12 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
 
     case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
 
+    /// Turns Always-on on or off from anywhere (add-always-on D11). Only a person may turn it on (D5), so the app
+    /// routes this through `AlwaysOnController.turnOn(from: .shortcut)`.
+    case toggleAlwaysOn
+    /// Pauses or resumes Always-on (D11). It never turns Always-on on.
+    case pauseAlwaysOn
+
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
         switch self {
@@ -36,6 +42,8 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .hideWhilePresenting: "Hide While Presenting"
         case .undoAIEdit: "Undo AI Edit"
         case .openDictations: "Open Dictations"
+        case .toggleAlwaysOn: "Turn Always-on On or Off"
+        case .pauseAlwaysOn: "Pause or Resume Always-on"
         }
     }
 }
@@ -56,6 +64,9 @@ public struct ShortcutHandlers {
     public var openDictations: @MainActor () -> Void = {}
     /// Opens today's note from any app (add-notes-editor D16).
     public var openToday: @MainActor () -> Void = {}
+    /// Turns Always-on on or off, and pauses or resumes it (add-always-on D11). The App routes both through
+    /// `AlwaysOnController`, the only code that may start a background recording (D5).
+    public var alwaysOn: @MainActor (ShortcutAction) -> Void = { _ in }
 
     public init() {}
 
@@ -72,6 +83,7 @@ public struct ShortcutHandlers {
         case .undoAIEdit: undoAIEdit()
         case .openDictations: openDictations()
         case .openToday: openToday()
+        case .toggleAlwaysOn, .pauseAlwaysOn: alwaysOn(action)
         }
     }
 }
@@ -125,6 +137,19 @@ public struct ShortcutLookup: Sendable {
     ) -> ShortcutLookup {
         ShortcutLookup(menuKey: { menuKeys[$0] }, chord: { chords[$0] })
     }
+
+    /// This lookup without `actions`: they read as unrecorded, so no surface shows them and no recorder refuses
+    /// their chords.
+    public func withholding(_ actions: Set<ShortcutAction>) -> ShortcutLookup {
+        ShortcutLookup(
+            menuKey: { [menuKey] in actions.contains($0) ? nil : menuKey($0) },
+            chord: { [chord] in actions.contains($0) ? nil : chord($0) })
+    }
+}
+
+extension ShortcutAction {
+    /// Always-on's two actions (add-always-on D11).
+    public static let alwaysOnActions: Set<ShortcutAction> = [.toggleAlwaysOn, .pauseAlwaysOn]
 }
 
 public enum DictationShortcuts {
@@ -166,7 +191,7 @@ public enum DictationShortcuts {
     }
 
     /// The live shortcuts: the only code that touches the `KeyboardShortcuts` names, which
-    /// read and write `UserDefaults.standard` (D4). Never used by a test.
+    /// read and write `UserDefaults.standard` (D4). Tests read only `withheld`, which touches no name.
     @MainActor public static let live = LiveShortcuts()
 }
 
@@ -179,11 +204,16 @@ public final class LiveShortcuts {
     /// the dictation controller's (improve-notch-island D20).
     public var handlers = ShortcutHandlers()
 
+    /// Actions this build does not offer: never registered with macOS, so their default chords stay free for other
+    /// apps, and absent from `lookup`. The App empties it before `install()` when it offers Always-on (add-always-on
+    /// D16).
+    public var withheld = ShortcutAction.alwaysOnActions
+
     /// Installs the always-on handlers for every action except pause (Record Meeting among them), and keeps the
     /// pause name disabled: Halo registers the pause chord itself, only during a locked session, through
     /// `SessionKeyRegistrar`.
     public func install() {
-        for action in Self.alwaysOn {
+        for action in Self.alwaysOn where !withheld.contains(action) {
             KeyboardShortcuts.onKeyDown(for: action.name) { [weak self] in self?.handlers.handle(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
@@ -229,7 +259,7 @@ public final class LiveShortcuts {
     public func conflicts(sessionHeld: Set<SessionHotkey>) -> [ShortcutAction: ShortcutConflict] {
         let probe = CarbonSessionHotkeys { _ in }
         var result: [ShortcutAction: ShortcutConflict] = [:]
-        for action in ShortcutAction.allCases {
+        for action in ShortcutAction.allCases where !withheld.contains(action) {
             guard let shortcut = KeyboardShortcuts.getShortcut(for: action.name) else { continue }
             let chord = SessionHotkey(shortcut)
             let takenBySystem = shortcut.isTakenBySystem
@@ -261,7 +291,8 @@ public final class LiveShortcuts {
                 else { return nil }
                 return MenuKeyEquivalent(keyEquivalent: key, modifierMask: shortcut.modifiers)
             },
-            chord: { action in KeyboardShortcuts.getShortcut(for: action.name).map(SessionHotkey.init) })
+            chord: { action in KeyboardShortcuts.getShortcut(for: action.name).map(SessionHotkey.init) }
+        ).withholding(withheld)
     }
 
     /// The other actions' shortcuts, for the duplicate check.
@@ -333,6 +364,8 @@ extension ShortcutAction {
         case .hideWhilePresenting: .hideWhilePresenting
         case .undoAIEdit: .undoAIEdit
         case .openDictations: .openDictations
+        case .toggleAlwaysOn: .toggleAlwaysOn
+        case .pauseAlwaysOn: .pauseAlwaysOn
         }
     }
 }
@@ -358,6 +391,10 @@ extension ShortcutAction {
         case .showHaloControls: .init(.n, modifiers: [.control, .shift, .command])
         case .hideWhilePresenting: .init(.h, modifiers: [.control, .shift, .command])
         case .undoAIEdit, .openDictations: nil
+        // Always-on (add-always-on D11). Neither chord is in Halo's table today, and neither uses
+        // Control-Option, which VoiceOver reserves.
+        case .toggleAlwaysOn: .init(.o, modifiers: [.control, .shift, .command])
+        case .pauseAlwaysOn: .init(.a, modifiers: [.control, .shift, .command])
         }
     }
 }
@@ -382,4 +419,8 @@ extension KeyboardShortcuts.Name {
         "hideWhilePresenting", initial: ShortcutAction.hideWhilePresenting.defaultShortcut)
     fileprivate static let undoAIEdit = Self("undoAIEdit")
     fileprivate static let openDictations = Self("openDictations")
+    fileprivate static let toggleAlwaysOn = Self(
+        "toggleAlwaysOn", initial: ShortcutAction.toggleAlwaysOn.defaultShortcut)
+    fileprivate static let pauseAlwaysOn = Self(
+        "pauseAlwaysOn", initial: ShortcutAction.pauseAlwaysOn.defaultShortcut)
 }

@@ -910,6 +910,12 @@
                         summaryNote: MeetingSummaryMapping.settingsNote(model: .missing, choices: []))
                 }
             ),
+            ("always-on-consent", { AlwaysOnFixtures.consentWindow(.installed) }),
+            ("always-on-consent-download", { AlwaysOnFixtures.consentWindow(.downloading(fraction: 0.4)) }),
+            ("settings-always-on-off", { S.alwaysOnWindow(AlwaysOnFixtures.off) }),
+            ("settings-always-on-recording", { S.alwaysOnWindow(AlwaysOnFixtures.recording) }),
+            ("settings-always-on-paused", { S.alwaysOnWindow(AlwaysOnFixtures.paused) }),
+            ("settings-always-on-shorter-window", { S.alwaysOnWindow(AlwaysOnFixtures.shorterWindow) }),
             ("settings-privacy-meetings", { S.privacyMeetingsWindow(shortening: false) }),
             ("settings-privacy-meetings-shorten", { S.privacyMeetingsWindow(shortening: true) }),
             // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,

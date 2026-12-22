@@ -112,14 +112,17 @@ import Testing
                 KeyChord(KeyChord.space, [.control, .shift]), KeyChord("v", [.control, .command]),
                 KeyChord("c", [.control, .command]), KeyChord("r", [.option, .command]),
                 KeyChord("k", [.control, .command]), KeyChord("n", [.control, .shift, .command]),
-                KeyChord("h", [.control, .shift, .command]),
+                KeyChord("h", [.control, .shift, .command]), KeyChord("o", [.control, .shift, .command]),
+                KeyChord("a", [.control, .shift, .command]),
             ])
         #expect(
             global.map(\.owner) == [
                 "add-dictation", "add-dictation", "add-dictation", "add-meeting-capture", "add-ask",
-                "improve-notch-island", "improve-notch-island",
+                "improve-notch-island", "improve-notch-island", "add-always-on", "add-always-on",
             ])
-        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⌘K", "⌃⇧⌘N", "⌃⇧⌘H"])
+        #expect(
+            global.map(\.chord.display)
+                == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⌘K", "⌃⇧⌘N", "⌃⇧⌘H", "⌃⇧⌘O", "⌃⇧⌘A"])
         #expect(global.map(\.meaning)[1] == "Paste Last Transcript")
     }
 

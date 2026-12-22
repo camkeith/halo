@@ -607,8 +607,8 @@ import Testing
         return try #require(bitmap.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB))
     }
 
-    /// The live window lists the same nine tabs in the same order as the fixtures. Always-on has no pane until its
-    /// feature ships.
+    /// The live window lists the same nine tabs in the same order as the fixtures. Always-on has no pane until the
+    /// app offers it.
     @Test func theLiveWindowHasTheNineTabs() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
         controller.show()
@@ -624,6 +624,26 @@ import Testing
         #expect(window.title == "Dictation")
         controller.show(tab: "About")
         #expect(window.title == "About")
+    }
+
+    /// The Always-on pane sits after Meetings and shows only when the app offers the feature (add-always-on D11, D16).
+    @Test func theAlwaysOnPaneShowsOnlyWhenOffered() throws {
+        let rig = AlwaysOnRig()
+        var sources = Self.sources(FakeWorld())
+        sources.alwaysOn = SettingsWindowController.AlwaysOnSources(
+            model: AlwaysOnSettingsModel(settings: rig.settings, controller: { [weak rig] in rig?.controller }),
+            recorder: { _ in AnyView(EmptyView()) })
+        let controller = SettingsWindowController(sources: sources)
+        controller.show(tab: "Always-on")
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(
+            tabs.tabViewItems.map(\.label) == [
+                "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Notes", "Models", "Privacy",
+                "Advanced", "About",
+            ])
+        #expect(window.title == "Always-on")
     }
 
     /// AppKit would tint the selected tab with the graphite accent, dimmer than the others in dark (13.2 defect 5), so

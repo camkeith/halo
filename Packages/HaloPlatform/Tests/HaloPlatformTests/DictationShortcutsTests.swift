@@ -57,6 +57,10 @@ struct DictationShortcutsTests {
                 .copyLastTranscript: Self.controlCommandC, .recordMeeting: optionCommandR,
                 .quickAsk: SessionHotkey(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(controlKey | cmdKey)),
                 .showHaloControls: Self.controlShiftCommandN, .hideWhilePresenting: Self.controlShiftCommandH,
+                .toggleAlwaysOn: SessionHotkey(
+                    keyCode: UInt32(kVK_ANSI_O), carbonModifiers: UInt32(controlKey | shiftKey | cmdKey)),
+                .pauseAlwaysOn: SessionHotkey(
+                    keyCode: UInt32(kVK_ANSI_A), carbonModifiers: UInt32(controlKey | shiftKey | cmdKey)),
             ])
         #expect(DictationShortcuts.defaultChords[.toggleDictation] == nil)
         #expect(DictationShortcuts.defaultChords[.teachHalo] == nil)
@@ -88,12 +92,14 @@ struct DictationShortcutsTests {
         handlers.hideWhilePresenting = { calls.append("hideWhilePresenting") }
         handlers.undoAIEdit = { calls.append("undoAIEdit") }
         handlers.openDictations = { calls.append("openDictations") }
+        handlers.alwaysOn = { calls.append("alwaysOn \($0.rawValue)") }
         for action in ShortcutAction.allCases { handlers.handle(action) }
         #expect(
             calls == [
                 "dictation toggleDictation", "dictation pauseDictation", "dictation pasteLastTranscript",
                 "dictation copyLastTranscript", "dictation recordMeeting", "dictation teachHalo",
                 "dictation switchLanguage", "showHaloControls", "hideWhilePresenting", "undoAIEdit", "openDictations",
+                "alwaysOn toggleAlwaysOn", "alwaysOn pauseAlwaysOn",
             ])
     }
 
@@ -184,6 +190,7 @@ struct DictationShortcutsTests {
             "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript", "Record meeting",
             "Teach Halo the selected word", "Switch language", "Open Today", "Quick Ask",
             "Show Halo Controls", "Hide While Presenting", "Undo AI Edit", "Open Dictations",
+            "Turn Always-on On or Off", "Pause or Resume Always-on",
         ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)
     }
