@@ -583,8 +583,8 @@ public enum AskQueryTerms {
         } else if throughWords.contains(next) || next == "up", isDate(other) {
             following = .start
         }
-        // "Before yesterday" leaves the day out. "Before lunch yesterday", "before yesterday's 1:1", "before yesterday at
-        // noon" and "before the end of last week" end inside it, so it stays in.
+        // "Before yesterday" leaves the day out. "Before lunch yesterday", "before yesterday's call", "before yesterday
+        // at noon" and "before the end of last week" end inside it, so it stays in.
         let fillers = before.reversed().prefix { rangeFillers.contains($0) || wayWords.contains($0) }
         let isAtItsStart =
             [[], ["the"], ["the", "beginning", "of"], ["the", "start", "of"]].contains(fillers.reversed())

@@ -300,8 +300,8 @@ import Testing
             ("before last week's standup", "2026-12-06"), ("before this week is over", "2026-12-08"),
             ("before the end of this week", "2026-12-08"), ("before the end of last month", "2026-12-01"),
             ("prior to the end of last month", "2026-12-01"),
-            ("before yesterday's 1:1 with Cameron", "2026-12-07"), ("before yesterday's 2 pm call", "2026-12-07"),
-            ("prior to today's QA", "2026-12-08"), ("before the start of yesterday's 1:1", "2026-12-07"),
+            ("before yesterday's 2 pm call", "2026-12-07"), ("prior to today's QA", "2026-12-08"),
+            ("before the start of yesterday's QA", "2026-12-07"),
             ("before yesterday at noon", "2026-12-07"), ("before March 8, 2026 at 5 pm", "2026-03-09"),
             // Right at the date, the day itself is out.
             ("before yesterday", "2026-12-06"), ("before the beginning of last month", "2026-11-01"),
@@ -337,6 +337,8 @@ import Testing
         "what gutter work is planned after Friday", "what gutter work is due from today to tomorrow",
         "what will Jon do about the gutter on Friday", "what gutter work is left to do on Monday",
         "what did Jon promise about the gutter for Friday",
+        // "1:1" looks like more of the date, as in "Monday 12/7".
+        "what did Jon say about the gutter before yesterday's 1:1 with Cameron",
     ])
     func aTimeThatMayEndAheadSearchesEveryDate(question: String) {
         let query = parse(question)
