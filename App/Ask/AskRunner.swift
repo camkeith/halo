@@ -270,6 +270,15 @@ actor AskRunner: AskQuitWork {
             uniqueKeysWithValues: drafts.enumerated().map { (first + $0.offset, $0.element.extractedText ?? "") })
     }
 
+    /// Loads the model of the next reply while the owner types (speed-up-answers D2). The question that follows reports
+    /// its own errors, so any error here is dropped.
+    func loadEarly(_ model: Model) async {
+        guard model.waitUntilReady == nil else { return }
+        var request = LLMRequest(role: .agent, messages: [LLMMessage(role: .user, content: "Hello")], maxTokens: 0)
+        request.expectedModelID = model.id
+        _ = try? await service.streamAsk(request) { _ in }
+    }
+
     /// Starts work for a saved version unless Stop All crossed its save. One run per chat.
     func enqueue(
         chatID: String, versionID: String, model: Model?, excerpts: [Int: String] = [:], epoch: UUID? = nil,

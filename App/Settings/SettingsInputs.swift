@@ -23,6 +23,9 @@ struct SettingsInputs: Equatable {
     var keyBehavior: DictationKeyBehavior = .hold
     var controlOption = false
     var keySpace = true
+    /// Voice commands, and that no model is installed or on its way for them (add-voice-commands D13).
+    var commands = true
+    var commandsNeedModel = false
     var language: DictationLanguage = .en
     var microphone: MicrophoneSelection = .automatic
     /// The chosen device's last known name, for the missing-device line.
@@ -90,6 +93,7 @@ struct SettingsInputs: Equatable {
         keyBehavior = settings.keyBehavior
         controlOption = settings.controlOption
         keySpace = settings.keySpace
+        commands = settings.commands
         showHaloIn = settings.showHaloIn
         showLatency = settings.showLatency
         showLastDictation = settings.showLastDictation
@@ -143,7 +147,7 @@ struct SettingsInputs: Equatable {
             case .automatic: nil
             case .device(let uid): uid
             }
-        return S(
+        var state = S(
             hotkeyReady: report.hotkeyReady,
             listener: listener(inputs.listener),
             backgroundSeen: inputs.backgroundDelivery == .seen,
@@ -184,6 +188,9 @@ struct SettingsInputs: Equatable {
             learn: inputs.learn,
             screenNames: inputs.screenNames
         )
+        state.commands = inputs.commands
+        state.commandsNeedModel = inputs.commandsNeedModel
+        return state
     }
 
     /// The Cleanup section (D10): the stored values, the installed rules-only apps, S1-mini in the store and in the

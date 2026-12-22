@@ -35,6 +35,25 @@ import Testing
         #expect(rendered.hasSuffix("<think>\n\n</think>\n\n"))
     }
 
+    /// A last assistant message is the start of the reply: it follows the generation prompt, and no turn ends after it
+    /// (add-voice-commands, the prefilled `<rewrite>`).
+    @Test func aLastAssistantMessageStartsTheReply() async throws {
+        let tokenizer = try await Self.bridge()
+        let request = LLMRequest(
+            role: .rewrite,
+            messages: [.init(role: .user, content: "Hello"), .init(role: .assistant, content: "<rewrite>")],
+            maxTokens: 8)
+        let rendered = tokenizer.decode(
+            tokenIds: try ModelManager.prompt(request, tokenizer: tokenizer), skipSpecialTokens: false)
+        #expect(rendered.hasPrefix("<|im_start|>user\nHello<|im_end|>\n<|im_start|>assistant\n"))
+        #expect(rendered.hasSuffix("<think>\n\n</think>\n\n<rewrite>"))
+        // Without one, the prompt is the template's as before.
+        let plain = LLMRequest(role: .rewrite, messages: [.init(role: .user, content: "Hello")], maxTokens: 8)
+        #expect(
+            try ModelManager.prompt(plain, tokenizer: tokenizer)
+                == tokenizer.applyChatTemplate(messages: [["role": "user", "content": "Hello"]]))
+    }
+
     @Test func toolSchemaKeysKeepTheirDeclaredOrder() async throws {
         let tokenizer = try await Self.bridge()
         // `Value`'s dictionary literal keeps the written order.
