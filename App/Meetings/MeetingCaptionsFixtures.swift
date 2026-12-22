@@ -8,7 +8,7 @@
     /// production frame math over a plain window that stands in for a display, under a drawn housing or beside the
     /// meeting bar. Only these fixtures let the panel be captured; the live one keeps `sharingType = .none`.
     @MainActor enum MeetingCaptionsFixtures {
-        enum Sample { case notch, bar, long, paused, unavailable }
+        enum Sample { case notch, bar, long, paused, unavailable, speakers }
 
         static func window(_ sample: Sample) -> NSWindow {
             let size = CGSize(width: 640, height: 260)
@@ -68,7 +68,7 @@
                 tail.apply(update(turn, volatile: "and Jon agrees", at: 14_000), of: .others)
             }
             return .make(
-                tail, paused: sample == .paused, inPerson: false, needsCallAudio: false,
+                tail, paused: sample == .paused, inPerson: false, needsCallAudio: sample == .speakers,
                 othersLabel: sample == .long ? "Cameron and the design team" : nil, language: "Japanese",
                 support: sample == .unavailable ? .afterMeeting : .live)
         }

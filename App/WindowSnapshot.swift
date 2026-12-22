@@ -798,6 +798,7 @@
             ("meeting-captions-long", { MeetingCaptionsFixtures.window(.long) }),
             ("meeting-captions-paused", { MeetingCaptionsFixtures.window(.paused) }),
             ("meeting-captions-unavailable", { MeetingCaptionsFixtures.window(.unavailable) }),
+            ("meeting-captions-speakers", { MeetingCaptionsFixtures.window(.speakers) }),
             // Every meeting notice is a toast (#116, add-notch-meetings D10).
             ("notification-toast-meeting-offer", { meetingToast(.offer(appName: "Zoom")) }),
             ("notification-toast-meeting-mark", { featureToastWindow(MeetingToasts.momentMarked { true }) }),

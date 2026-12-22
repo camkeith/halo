@@ -176,9 +176,17 @@ Words of the call that the microphone picked up from the speakers SHALL NOT show
 - **WHEN** the call says "Sounds good." through the speakers
 - **THEN** the card shows it once, under "Others"
 
+#### Scenario: One word heard differently
+- **WHEN** the call says "we can ship it on Friday" through the speakers and the microphone's copy reads "we can chip it on Friday"
+- **THEN** the card shows the sentence once, under "Others"
+
+#### Scenario: A hole in the call's audio
+- **WHEN** the call's track misses a moment, or starts again after a pause or a change of speakers
+- **THEN** what the user said before and after it, while the call was recorded, still shows, and what was said during it does not
+
 #### Scenario: Call audio not recorded
-- **WHEN** the call plays through the speakers and Halo does not record its audio
-- **THEN** the card shows no words and says "On speakers, your words show only while Halo records the call's audio too."
+- **WHEN** the call plays through the speakers and Halo does not record its audio, or cannot caption it
+- **THEN** the card shows no words and says "On speakers, your words show only while Halo records and captions the call's audio too."
 
 ### Requirement: Captions stay private
 Caption text for the card SHALL stay in memory on this Mac, SHALL be cleared when the meeting stops, and SHALL NOT be logged or announced.
