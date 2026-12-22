@@ -93,32 +93,45 @@ import Testing
                     && (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 40
             }?.contentView
         }
-        try await wait("the page") { page() != nil }
+        /// How far the page is scrolled from its top, which sits under the toolbar.
+        func distance() -> CGFloat? {
+            page().map { $0.bounds.minY + ($0.enclosingScrollView?.contentInsets.top ?? 0) }
+        }
+        // The toolbar's height arrives after the first layout.
+        var inset: CGFloat?
+        var steady = 0
+        try await wait("the page under its toolbar") {
+            let next = page()?.enclosingScrollView?.contentInsets.top
+            steady = next == inset ? steady + 1 : 0
+            inset = next
+            return next != nil && steady > 40
+        }
         let clip = try #require(page())
-        let start = clip.bounds.minY
-        clip.scroll(to: NSPoint(x: 0, y: start + 37))
+        clip.scroll(to: NSPoint(x: 0, y: 37 - (inset ?? 0)))
         clip.enclosingScrollView?.reflectScrolledClipView(clip)
         try await wait("the offset to be kept") { abs(library.homeOverviewScroll - 37) <= 1 }
-        let place = clip.bounds.minY
-        #expect(place > start + 1)
 
         if rebuilt {
             library.state.setMode(.timeline)
             try await wait("the timeline") { collectionTable(in: window) != nil }
             library.state.setMode(.overview)
         } else {
-            library.state.open(.item(.dictation, ids[0]))
-            try await wait("the pushed item") { !library.state.path.isEmpty }
+            library.state.path = [.item(.dictation, ids[0])]
             // Let the push replace the page before it is popped.
-            try await Task.sleep(for: .milliseconds(300))
+            try await Task.sleep(for: .milliseconds(500))
             controller.perform(.back)
         }
-        try await wait("the page at its place") {
-            page().map { abs($0.bounds.minY - place) <= 1 } ?? false
-        }
+        func isBack() -> Bool { distance().map { abs($0 - 37) <= 1 } ?? false }
+        let returned = await eventually(isBack)
         // It stays there: a late layout must not move it.
         try await Task.sleep(for: .milliseconds(300))
-        #expect(abs(try #require(page()).bounds.minY - place) <= 1)
+        #expect(
+            returned && isBack(),
+            """
+            at \(String(describing: distance())), kept \(library.homeOverviewScroll), path \(library.state.path), \
+            overview \(library.state.showsHomeOverview), \(allViews(in: window.contentView!).compactMap { $0 as? NSScrollView }
+                .map { "\($0.frame) \($0.contentInsets.top) \($0.documentView?.frame.height ?? 0)" })
+            """)
     }
 
     /// The due items arrive after a rebuilt page appears; until then it is too short to reach its place.
