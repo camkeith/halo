@@ -103,6 +103,21 @@ An owner's save from the note editor MUST store the labels the editor sends for 
 - **WHEN** the owner types different letters over part of a line Halo wrote and the editor sends Halo's label only on the letters it kept
 - **THEN** the typed letters are first-party and the kept letters keep Halo's label
 
+### Requirement: The raise pairs lines in order
+The raise MUST pair lines in order. A line the save left whole with the labels it had MUST pair first, and a line left over MUST NOT pair by its words alone across a line the save kept, so a labelled line the save moved past a kept line without its labels keeps the labels the editor sent.
+
+#### Scenario: A labelled line typed again elsewhere in one save
+- **WHEN** in one editor save the owner deletes a labelled line and types its words on another line, with a line the save kept between the two places
+- **THEN** the save succeeds and the typed line is first-party
+
+#### Scenario: A labelled line typed again where it stood
+- **WHEN** in one editor save the owner deletes a labelled line and types its words in its place, between the same two kept lines
+- **THEN** the save succeeds and the typed line keeps the label, as it cannot be told from letters typed over the line
+
+#### Scenario: A labelled line moved past a repeated line without its labels
+- **WHEN** an editor save moves a labelled line past a repeated line with text and sends no label for the moved line
+- **THEN** the save succeeds and the moved line is stored with the labels the editor sent
+
 ### Requirement: Editor saves return the labels they keep
 An owner's editor save that the raise leaves equal to the note MUST succeed, write nothing and return the note's current version. Every editor save MUST return the labels it stored, and the editor MUST show them, so a label the raise kept is in the editor's next save.
 
