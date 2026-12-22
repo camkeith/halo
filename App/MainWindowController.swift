@@ -410,12 +410,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         activeNote?.savingVersion = true
     }
 
-    /// Edit › Insert…: the plus button's picker, over the note's caret (add-small-requests D3).
+    /// Insert › Note, Meeting or Dictation…: the plus button's picker, over the note's caret (add-small-requests D3).
     @objc func insertInNote(_ sender: Any?) {
         activeNote?.showInsert()
     }
 
-    /// Edit › Insert Template… and "/": the template where a block from the caret goes, one Undo (D16).
+    /// Insert › Template… and "/": the template where a block from the caret goes, one Undo (D16).
     @objc func insertNoteTemplate(_ sender: Any?) {
         guard let note = activeNote else { return }
         // The place is followed from now, so an edit while the sheet is open (a dictation, a Halo write) moves it

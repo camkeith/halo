@@ -456,11 +456,14 @@ The Format menu and a Turn Into submenu of the context menu SHALL change the sel
 - **THEN** the block kind items and Turn Into are disabled, and their help reads "Halo keeps HTML as you wrote it, so it doesn't change this block."
 
 ### Requirement: Kind changes keep the words
-A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends. Body Text on a callout with a title SHALL keep the title as its first paragraph. Turn Into another kind on a callout SHALL first do the same, dropping a head line without a title, and then apply the chosen kind.
+A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends, and a heading that becomes body text SHALL be a paragraph of its own.
 
 #### Scenario: Lines into one heading
 - **WHEN** the paragraph `Plans for` (with two trailing spaces) and `Jon` is selected and the owner chooses Turn Into › Heading 2
 - **THEN** the text reads `## Plans for Jon`
+
+### Requirement: Kind changes on a callout
+Body Text on a callout with a title SHALL keep the title as its first paragraph. Turn Into another kind on a callout SHALL first do the same, dropping a head line without a title, and then apply the chosen kind, so a list inside becomes items of that kind; Quote SHALL keep the callout's lines quoted as they are.
 
 #### Scenario: Callout with a title to body text
 - **WHEN** the caret is in the callout `> [!tip] Before you ship`, `> Run the tests` and the owner chooses Turn Into › Body Text
@@ -469,6 +472,10 @@ A heading made from a paragraph of several lines SHALL join its lines with space
 #### Scenario: Callout to quote
 - **WHEN** the caret is in the callout `> [!tip] Before you ship`, `> Run the tests` and the owner chooses Turn Into › Quote
 - **THEN** the text reads `> Before you ship`, `>` and `> Run the tests`, which parse as one quote holding two paragraphs
+
+#### Scenario: Callout with a list to checklist
+- **WHEN** the caret is on the head line of the callout `> [!note]`, `> - a`, `> - b` and the owner chooses Turn Into › Checklist
+- **THEN** the text reads `- [ ] a` and `- [ ] b`, and Turn Into › Quote there gives the quote `> - a`, `> - b` instead
 
 ### Requirement: Nested code and HTML stay as written
 Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would rewrite a line of raw HTML at any depth, a line of code inside a quote, callout or list, or a line of indented code at the top level, or would make raw HTML or such code outside the changed lines read differently.
@@ -496,6 +503,22 @@ Turn Into and Format's block items SHALL be off, with their reason in their help
 - **WHEN** the caret is on `> - item` and the owner opens Format
 - **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps the lines under an item in a quote or list as you wrote them, so it doesn't change this block.", and Heading 1 changes nothing
 
+#### Scenario: Checklist over lines indented with a tab
+- **WHEN** the caret is on `- a` above a nested item indented with a tab and the owner chooses Format › Checklist
+- **THEN** the line reads `- [ ] a` and the nested item is unchanged, because the box moves no line
+
+### Requirement: Lines below keep their reading
+A block kind in Turn Into and Format SHALL be off, with its reason in its help, wherever it would make a line below the changed lines read as code or as part of another block, and SHALL leave the kinds that would not on. A heading, quote, callout or code block is written at the line's start and ends the list around it, so it meets this most.
+
+#### Scenario: Heading on a deeply nested item
+- **GIVEN** the list `- a`, `    - b`, `    - c`, its nested items indented four spaces or a tab
+- **WHEN** the caret is on "b" and the owner opens Format
+- **THEN** Heading 1 to 3, Quote, Callout and Code Block are disabled, their help reads "The lines below would read differently after this change. Outdent them or add a blank line first.", and Body Text and the list kinds still act
+
+#### Scenario: Heading on an item nested two spaces
+- **WHEN** the caret is on "b" of `- a`, `  - b`, `  - c` and the owner chooses Heading 1
+- **THEN** the text reads `- a`, `# b`, `  - c`, and "c" is still a list item
+
 ### Requirement: Block changes keep their parse
 Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, Return on an empty item or quote line) SHALL rewrite only line markers, fences, the blank lines that stop a neighbor from absorbing the edited lines or being changed by them, the indent of an item's nested lines (one level out when it leaves its list, else by the width its new marker adds or takes), and, where a requirement here says so, the line breaks it joins, so the result parses as the intended blocks.
 
@@ -519,6 +542,10 @@ Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, R
 - **WHEN** the caret is in `- a` of `- a`, `      more`, which is one paragraph, and the owner chooses Turn Into › Heading 2
 - **THEN** the text reads `## a more`, because `more` left under a heading at that indent would read as code
 
+#### Scenario: Two-line heading to a code block
+- **WHEN** the caret is in the heading `Plans`, `===` directly above the line `Next` and the owner chooses Turn Into › Code Block with no language
+- **THEN** the text reads an opening fence, `Plans`, a closing fence alone on its line and `Next`, which parse as a code block and a paragraph
+
 #### Scenario: Heading under a paragraph to body text
 - **WHEN** the caret is in `## Plans` directly under the line `Intro` and the owner chooses Turn Into › Body Text
 - **THEN** the text reads `Intro`, a blank line and `Plans`, which parse as two paragraphs
@@ -533,6 +560,17 @@ In a list item, Return SHALL start the next item with the same marker, the next 
 #### Scenario: Not in code
 - **WHEN** the caret is at the end of `- item` inside a fenced code block and the owner presses Return
 - **THEN** a plain line break is inserted and no marker is added
+
+### Requirement: List keys in lists indented with tabs
+Tab, Shift-Tab, and Return and Backspace on an empty item SHALL act in a list indented with tabs as in one indented with spaces, writing the new indent as spaces where a tab left in it would run to another stop. Where that would change code or raw HTML under the item, the key SHALL beep and change nothing, the list's numbers included.
+
+#### Scenario: Shift-Tab on a tab-indented item
+- **WHEN** the caret is in "b" of `1. a`, a tab and `1. b`, a tab and `2. c`, `2. d` and the owner presses Shift-Tab
+- **THEN** the text reads `1. a`, `2. b`, a tab and `1. c`, `3. d`, and "c" is nested in "b"
+
+#### Scenario: Return on an empty tab-indented item
+- **WHEN** the caret is on an empty item indented with a tab under `- a` and the owner presses Return twice
+- **THEN** the first Return outdents the empty item to `- ` and the second ends the list
 
 ### Requirement: Tab with nowhere to indent
 Tab on a list item with no earlier sibling to nest under, and Shift-Tab on a top-level item, SHALL change nothing and register no Undo.

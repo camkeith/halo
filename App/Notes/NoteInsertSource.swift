@@ -154,7 +154,7 @@ extension NoteEditorHost {
 
     static let templateInserted = "Template inserted"
 
-    /// Toolbar plus and Edit › Insert…: the popover, over the source view's caret.
+    /// Toolbar plus and Insert › Note, Meeting or Dictation…: the popover, over the source view's caret.
     var canInsert: Bool { isLoaded && canEdit && diff == nil && asOf == nil }
 
     func showInsert() {
