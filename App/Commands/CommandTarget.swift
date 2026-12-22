@@ -1,8 +1,9 @@
 import AppKit
 import HaloCore
+import HaloUI
 
-/// What a voice command works on: a note in Halo (slice 1), or the text selected in another app (slice 2). It holds
-/// the source and lives only as long as the panel.
+/// What a voice command works on: a note in Halo (slice 1), the text selected in another app (slice 2), or the place of
+/// a draft there (slice 3). It holds the source and lives only as long as the panel.
 @MainActor enum CommandTarget {
     case note(NoteCommandTarget)
     case app(AppCommandTarget)
@@ -18,6 +19,14 @@ import HaloCore
         switch self {
         case .note(let note): note.source
         case .app(let app): app.source
+        }
+    }
+
+    /// What the checks call the source.
+    var sourceName: CommandPanelState.Source {
+        switch self {
+        case .note: .note
+        case .app(let app): app.kind == .change ? .text : .command
         }
     }
 

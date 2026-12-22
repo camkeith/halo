@@ -21,8 +21,11 @@ import Testing
         var copied: [String] = []
         var openedModels = 0
         var isPanelKey = false
+        /// The questions handed to Quick Ask, which takes each one.
+        var questions: [CommandController.Question] = []
 
-        init(_ steps: [FakeModelService.Step]) async throws {
+        /// `asks`: Quick Ask is there, so each command is routed first and `steps` begins with its label.
+        init(_ steps: [FakeModelService.Step], asks: Bool = false) async throws {
             let notes = try await NotesRig()
             let service = FakeModelService(steps)
             self.notes = notes
@@ -30,7 +33,7 @@ import Testing
             let runner = CommandRunner(
                 .init(
                     service: service, model: { .ready(ModelRegistry.qwen35_9B) }, contextTokens: 16_000,
-                    sleep: { _ in try Task.checkCancellation() }))
+                    canAsk: { asks }, sleep: { _ in try Task.checkCancellation() }))
             let box = Box()
             controller = CommandController(
                 runner: runner,
@@ -38,6 +41,10 @@ import Testing
                     capture: { NoteCommandTarget.capture(notes.window.firstResponder, coordinator: notes.coordinator) },
                     postNotice: { title, _ in box.rig?.notices.append(title) },
                     openModels: { box.rig?.openedModels += 1 },
+                    openQuestion: { question in
+                        box.rig?.questions.append(question)
+                        return box.rig != nil
+                    },
                     copy: {
                         box.rig?.copied.append($0)
                         return true
@@ -377,6 +384,77 @@ import Testing
         #expect(!rig.controller.isPresented && rig.controller.target == nil)
         #expect(rig.controller.runner.state == .idle && rig.controller.runner.job == nil)
         #expect(session.view.string == "Note.")
+    }
+
+    // MARK: Questions and typing (slice 3)
+
+    /// A question about a selected passage takes the passage along as the person's own writing, unless part of it came
+    /// from outside or from a model. The note does not change and does not take the keyboard from Quick Ask.
+    @Test func aQuestionTakesTheSelectionAndSaysWhoseItIs() async throws {
+        let ask = Fake.reply("ASK")
+        let rig = try await Rig([ask, ask, ask, ask], asks: true)
+        defer { rig.notes.close() }
+        let session = try await rig.open("Jon pays the rent. ")
+        rig.notes.undo.beginUndoGrouping()
+        session.view.insert(
+            "The bank wrote back.", runs: [EditorTaintRun(start: 0, end: 20, label: .thirdParty)])
+        rig.notes.undo.endUndoGrouping()
+        let body = session.view.string
+        session.view.setSelectedRange(Self.range(of: "Jon pays the rent.", in: body))
+        await rig.give("who pays the rent")
+        session.view.setSelectedRange(NSRange(location: 0, length: (body as NSString).length))
+        await rig.give("who pays the rent")
+        // Nothing selected: the words alone, since Ask can find the note itself.
+        session.view.setSelectedRange(NSRange(location: 3, length: 0))
+        await rig.give("who pays the rent")
+        #expect(
+            rig.questions == [
+                .init(words: "who pays the rent", isTyped: false, selection: "Jon pays the rent.", isOwnWriting: true),
+                .init(words: "who pays the rent", isTyped: false, selection: body, isOwnWriting: false),
+                .init(words: "who pays the rent", isTyped: false, selection: nil, isOwnWriting: true),
+            ])
+        #expect(session.view.string == body && !rig.controller.isPresented)
+    }
+
+    /// Edit › Give a Command… in a note: an empty field beside the note, then what the same spoken words do.
+    @Test func aTypedCommandWorksInANote() async throws {
+        let rig = try await Rig([Fake.reply("EDIT"), Fake.reply("<rewrite>We meet Friday.</rewrite>")], asks: true)
+        defer { rig.notes.close() }
+        let body = "We will meet on Friday."
+        let session = try await rig.open(body, select: NSRange(location: 0, length: 23))
+        rig.controller.giveCommand()
+        #expect(rig.controller.isPresented && rig.controller.state.content == .typing)
+        #expect(rig.controller.state.kind == .change && rig.controller.state.source == .note)
+        rig.controller.instruction = "make this shorter"
+        rig.controller.panel.sendEvent(key("\r", 36))
+        await rig.controller.runner.settle()
+        await rig.accept()
+        #expect(session.view.string == "We meet Friday.")
+        rig.notes.undo.undo()
+        #expect(session.view.string == body)
+    }
+
+    /// Chosen while its panel has the keyboard, it clears the field and keeps the note and its text.
+    @Test func aTypedCommandInThePanelKeepsItsNote() async throws {
+        let rig = try await Rig([Fake.reply("<rewrite>One.</rewrite>")])
+        defer { rig.notes.close() }
+        _ = try await rig.open("Read this.", select: NSRange(location: 0, length: 10))
+        await rig.give("make this formal")
+        let target = try #require(rig.controller.target?.note)
+        rig.isPanelKey = true
+        rig.notes.window.makeFirstResponder(nil)
+        rig.controller.giveCommand()
+        #expect(rig.controller.target?.note === target && rig.controller.instruction.isEmpty)
+        #expect(rig.controller.state.content == .typing && rig.controller.runner.state == .idle)
+        #expect(rig.notices.isEmpty)
+    }
+
+    @Test func aTypedCommandOutsideANoteSaysWhereCommandsWork() async throws {
+        let rig = try await Rig([])
+        defer { rig.notes.close() }
+        rig.notes.window.makeFirstResponder(nil)
+        rig.controller.giveCommand()
+        #expect(rig.notices == [CommandController.elsewhereNotice] && !rig.controller.isPresented)
     }
 
     // MARK: Keys

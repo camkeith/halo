@@ -6,8 +6,8 @@ import Testing
 
 @testable import Halo
 
-/// add-voice-commands task 2.7: a selection in TextEdit and in a Safari text area is replaced and undone through the
-/// live path (the AX client, `CommandSelection`, `AppCommandTarget.apply`, the dictation's `TextInserter`), with no
+/// add-voice-commands tasks 2.7 and 3.1: a selection in TextEdit and in a Safari text area is replaced and undone, and
+/// a draft is inserted at the cursor and taken out again, through the live path (the AX client, `CommandSelection`, `AppCommandTarget.apply`, the dictation's `TextInserter`), with no
 /// model. Opt-in on an idle Mac with Accessibility for the test host and nothing typed meanwhile:
 /// `TEST_RUNNER_HALO_COMMAND_APP_RUN=1 make test`. Never in CI. It works on scratch files in a temporary folder and
 /// leaves their windows open, so no other document of TextEdit or Safari is touched.
@@ -16,6 +16,7 @@ import Testing
     static let message = "Hi Jon,\nhey can u send the plan by friday\nThanks"
     static let selected = "hey can u send the plan by friday"
     static let rewritten = "Could you send the plan by Friday?"
+    static let draft = "Friday works for me."
 
     @Test func textEditReplacesAndUndoes() async throws {
         guard Self.enabled, AXIsProcessTrusted() else { return }
@@ -69,6 +70,9 @@ import Testing
                 return .init(
                     outcome: result.outcome, restore: result.restore, clipboardNotRestored: result.clipboardNotRestored)
             },
+            remove: { text, target, proceed in
+                .init(outcome: await inserter.removeSelected(text, from: target, proceed: proceed).outcome)
+            },
             typingAllowed: DictationWiring.typingAllowed, queue: inserter.queue)
         let app = try #require(access.frontmost())
         guard case .selected(let proof) = await access.read(app) else {
@@ -90,6 +94,22 @@ import Testing
         let back = await access.insert(Self.selected, fresh, true) { true }.outcome
         #expect(back == .inserted(.verified) || back == .inserted(.unverified), "\(bundleID)")
         let token = try #require(fresh.element?.token)
+        #expect(await client.readBack(token: token)?.value == Self.message, "\(bundleID)")
+
+        // A draft with nothing selected, after the first line, and its Undo.
+        #expect(await client.select(8..<8, token: token))
+        guard case .empty(let caret) = await access.read(app) else {
+            Issue.record("the cursor was not read in \(bundleID)")
+            return
+        }
+        let place = AppCommandTarget(proof: caret, anchor: .zero)
+        #expect(place.kind == .write && place.source.isEmpty)
+        let inserted = await place.apply(Self.draft, access: access, hide: {}, isWanted: { true })
+        #expect(inserted == .replaced(undoAt: 8, verified: true), "\(bundleID)")
+        let selected = await access.reselect(Self.draft, 8, place.proof, access.frontmost())
+        let draft = try #require(selected, "Undo did not find the draft in \(bundleID)")
+        let removed = await access.remove(Self.draft, draft) { true }.outcome
+        #expect(removed == .inserted(.verified), "\(bundleID)")
         #expect(await client.readBack(token: token)?.value == Self.message, "\(bundleID)")
     }
 

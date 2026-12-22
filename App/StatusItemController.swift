@@ -166,6 +166,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Teach Halo the selected word (add-personalization D13), and whether there is an app to read it from.
         var teachHalo: () -> Void = {}
         var canTeach: () -> Bool = { false }
+        /// Give a Command… (add-voice-commands slice 3): a typed command for the app in front, while voice commands are
+        /// on.
+        var giveCommand: () -> Void = {}
+        var canGiveCommand: () -> Bool = { false }
         /// Record Meeting or Stop Recording Meeting, and Option-Cmd-R (add-meeting-capture D18).
         var recordMeeting: () -> Void = {}
         var toggleMeetingPause: () -> Void = {}
@@ -207,6 +211,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let teachItem = NSMenuItem(
             title: HaloEdition.isAppStore ? "Teach Halo the Copied Word" : "Teach Halo the Selected Word",
             action: #selector(teachHalo), keyEquivalent: "")
+        let commandItem = NSMenuItem(
+            title: CommandController.menuTitle, action: #selector(giveCommand), keyEquivalent: "")
         /// Shown in place of its primary while Option is held (add-dictation-cleanup D9).
         let pasteSpokenItem = NSMenuItem(
             title: "Paste Last Transcript as Spoken", action: #selector(pasteLastAsSpoken), keyEquivalent: "")
@@ -375,8 +381,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             aiEditItem.isHidden = true
             let dictationItems = [
                 dictationItem, pauseItem, cancelItem, noticeItem, noticeActionItem, pasteItem, pasteSpokenItem,
-                copyItem, copySpokenItem, teachItem, aiEditItem, offerItem, recordItem, meetingPauseItem,
-                openMeetingItem,
+                copyItem, copySpokenItem, teachItem, commandItem, aiEditItem, offerItem, recordItem,
+                meetingPauseItem, openMeetingItem,
             ]
             let toolItems = [
                 toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
@@ -439,7 +445,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             pauseItem.isHidden = !dictation || content.pauseTitle == nil
             cancelItem.isHidden = !dictation || !content.cancellable
 
-            for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem, teachItem] { item.isHidden = !dictation }
+            for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem, teachItem, commandItem] {
+                item.isHidden = !dictation
+            }
             let startLabel =
                 chord.map { "Start dictation, \($0)" }
                 ?? "Start dictation. VoiceOver uses Control and Option."
@@ -587,6 +595,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             case dictationItem, pauseItem, cancelItem: actions != nil
             case todayItem: openToday != nil
             case teachItem: actions?.canTeach() ?? false
+            case commandItem: actions?.canGiveCommand() ?? false
             case meetingHeaderItem: false
             default: true
             }
@@ -619,6 +628,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func pasteLast() { actions?.pasteLast() }
         @objc private func copyLast() { _ = actions?.copyLast() }
         @objc private func teachHalo() { actions?.teachHalo() }
+        @objc private func giveCommand() { actions?.giveCommand() }
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
         @objc private func copyLastAsSpoken() { _ = actions?.copyLastAsSpoken() }
         @objc private func cancelDictation() { actions?.cancelDictation() }

@@ -15,11 +15,11 @@ import Testing
     private func runner(
         _ service: FakeModelService,
         model: @escaping @MainActor () -> MeetingSummaryModel = { .ready(ModelRegistry.qwen35_9B) },
-        prepare: @escaping @MainActor () async throws -> Bool = { true }
+        prepare: @escaping @MainActor () async throws -> Bool = { true }, canAsk: Bool = false
     ) -> CommandRunner {
         CommandRunner(
             .init(
-                service: service, model: model, prepareModel: prepare, contextTokens: 16_000,
+                service: service, model: model, prepareModel: prepare, contextTokens: 16_000, canAsk: { canAsk },
                 sleep: { _ in try Task.checkCancellation() }))
     }
 
@@ -290,6 +290,117 @@ import Testing
         runner.run(table)
         await runner.settle()
         #expect(runner.acceptableText == "Done")
+    }
+
+    // MARK: Route (slice 3, D12)
+
+    @Test func anEditIsRoutedFirstAndThenWritten() async throws {
+        let service = Fake([Fake.reply("EDIT"), Fake.reply("<rewrite>We will meet on Friday to plan it.</rewrite>")])
+        let runner = runner(service, canAsk: true)
+        var questions = 0
+        runner.onQuestion = { questions += 1 }
+        runner.run(change)
+        await runner.settle()
+        #expect(runner.acceptableText == "We will meet on Friday to plan it." && questions == 0)
+        #expect(service.requests.count == 2)
+        let route = try #require(service.requests.first)
+        #expect(route.maxTokens == 4 && route.role == .rewrite)
+        #expect(route.messages.last?.content == "<instruction>make this shorter</instruction>")
+        // The source never goes to the router.
+        #expect(!route.messages.contains { $0.content.contains("at some point") })
+        #expect(service.requests[1].messages.last?.content.contains("at some point") == true)
+    }
+
+    @Test func aQuestionWritesNothing() async {
+        let service = Fake([Fake.reply("ASK")])
+        let runner = runner(service, canAsk: true)
+        var states: [CommandRunner.State] = []
+        runner.onQuestion = { states.append(runner.state) }
+        runner.run(change)
+        await runner.settle()
+        #expect(runner.state == .question && states == [.question] && runner.acceptableText == nil)
+        #expect(service.requests.count == 1)
+    }
+
+    /// Anything but a clean ASK is an edit: a preview that was not wanted costs one Esc.
+    @Test(arguments: ["Ask", "ASK.", "ASK EDIT", "", "The answer is", "<rewrite>ASK</rewrite>"])
+    func aLabelThatIsNotCleanIsAnEdit(label: String) async {
+        let service = Fake([Fake.reply(label), Fake.reply("<rewrite>We meet on Friday.</rewrite>")])
+        let runner = runner(service, canAsk: true)
+        runner.onQuestion = { Issue.record("not a question") }
+        runner.run(change)
+        await runner.settle()
+        #expect(runner.acceptableText == "We meet on Friday.")
+    }
+
+    @Test func aCutOffLabelOrAnErrorIsAnEdit() async {
+        for step in [Fake.reply("ASK", finish: .length), Fake.error(.loadFailed("x"))] {
+            let runner = runner(Fake([step, Fake.reply("<rewrite>We meet on Friday.</rewrite>")]), canAsk: true)
+            runner.onQuestion = { Issue.record("not a question") }
+            runner.run(change)
+            await runner.settle()
+            #expect(runner.acceptableText == "We meet on Friday.")
+        }
+        // An error that comes again is reported by the edit.
+        let memory = LLMServiceError.notEnoughMemory(neededBytes: 9, freeBytes: 1)
+        let short = runner(Fake([Fake.error(memory), Fake.error(memory)]), canAsk: true)
+        short.run(change)
+        await short.settle()
+        #expect(short.state == .failed(.noMemory))
+    }
+
+    /// Without Quick Ask there is no second request, and a question gets a written answer in the preview.
+    @Test func withoutQuickAskNothingIsRouted() async {
+        let service = Fake([Fake.reply("<rewrite>We meet on Friday.</rewrite>")])
+        let runner = runner(service)
+        runner.run(change)
+        await runner.settle()
+        #expect(service.requests.count == 1 && runner.acceptableText == "We meet on Friday.")
+    }
+
+    /// The label is not the result: the panel never says "Writing" for it and never shows it.
+    @Test func theLabelIsNeverShown() async {
+        let runner = runner(Fake([Fake.hang(.phase(.writing), .text("AS"))]), canAsk: true)
+        runner.run(change)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(runner.state == .running(.sending, blocks: []))
+        runner.stop()
+        #expect(runner.state == .stopped(nil))
+    }
+
+    /// Esc, or a new command, while the router runs: its late ASK opens nothing, and the service hears the cancel.
+    @Test func aCancelledRouteOpensNothing() async throws {
+        let gate = Fake.Gate()
+        defer { gate.open() }
+        let service = Fake([
+            { request, _ in
+                await Task.detached { await gate.wait() }.value
+                return Fake.result("ASK", request)
+            }
+        ])
+        let runner = runner(service, canAsk: true)
+        var questions = 0
+        runner.onQuestion = { questions += 1 }
+        runner.run(change)
+        #expect(await eventually { service.requests.count == 1 })
+        runner.cancel()
+        #expect(await eventually { service.cancels.count == 1 })
+        gate.open()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(questions == 0 && runner.state == .idle && service.requests.count == 1)
+    }
+
+    @Test func aDraftNeedsNoSelectionAndACommandThatDoesSaysSo() async {
+        let empty = CommandJob(kind: .write, source: "", instruction: "make this shorter")
+        let nothing = runner(Fake([Fake.reply("<rewrite></rewrite>")]))
+        nothing.run(empty, plainText: true)
+        await nothing.settle()
+        #expect(nothing.state == .failed(.needsSelection))
+        // With a source an empty reply is only unusable.
+        let unusable = runner(Fake([Fake.reply("<rewrite></rewrite>")]))
+        unusable.run(table)
+        await unusable.settle()
+        #expect(unusable.state == .failed(.unusable))
     }
 
     @Test func tooMuchTextStartsNothing() async {

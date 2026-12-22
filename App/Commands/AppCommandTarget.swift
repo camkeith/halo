@@ -4,9 +4,10 @@ import HaloPlatform
 import HaloUI
 import Synchronization
 
-/// The text selected in another app that a voice command works on (add-voice-commands D10). It holds what the command
-/// read there and lives only as long as the panel. Accept writes through the dictation's own `TextInserter`, only
-/// after the same app and field are in front and the selection still reads the same.
+/// The text selected in another app that a voice command works on (add-voice-commands D10), or, with nothing selected,
+/// the field that takes a draft (slice 3). It holds what the command read there and lives only as long as the panel.
+/// Accept writes through the dictation's own `TextInserter`, only after the same app and field are in front and the
+/// selection still reads the same, or, for a draft, is still empty.
 @MainActor final class AppCommandTarget {
     /// How commands reach other apps. The defaults reach none, so a build without this wiring (the store edition, the
     /// tests of notes) keeps the note-only path.
@@ -19,6 +20,8 @@ import Synchronization
         var read: @MainActor (FrontmostApp) async -> CommandSelection.Result = { _ in .refused(.unreadable) }
         /// The read just before replacing (`CommandSelection.recheck`).
         var recheck: @MainActor (CommandSelection.Proof, FrontmostApp?) async -> InsertionTarget? = { _, _ in nil }
+        /// The read just before inserting a draft (`CommandSelection.caret`): where the cursor is now.
+        var caret: @MainActor (CommandSelection.Proof, FrontmostApp?) async -> CommandSelection.Proof? = { _, _ in nil }
         /// The read for Undo (`CommandSelection.reselect`): Halo's text, where it starts, what was read.
         var reselect: @MainActor (String, Int, CommandSelection.Proof, FrontmostApp?) async -> InsertionTarget? = {
             _, _, _, _ in
@@ -30,6 +33,10 @@ import Synchronization
         var insert:
             @MainActor (String, InsertionTarget, _ returnsClipboard: Bool, _ proceed: @escaping @Sendable () -> Bool)
                 async -> Written = { _, _, _, _ in Written(outcome: .cancelled) }
+        /// `TextInserter.removeSelected`, for Undo of a draft: takes Halo's selected text out again.
+        var remove: @MainActor (String, InsertionTarget, _ proceed: @escaping @Sendable () -> Bool) async -> Written = {
+            _, _, _ in Written(outcome: .cancelled)
+        }
         /// The inserter's queue, shared with dictation and Paste Last: Replace and Undo are jobs on it, from their last
         /// read of the field until their restore (round 2).
         var queue = InsertionQueue()
@@ -63,6 +70,8 @@ import Synchronization
         case replaced(undoAt: Int?, verified: Bool, clipboardNotRestored: Bool = false)
         /// The app, the field or the selection is not what the command read: nothing changed there.
         case selectionChanged
+        /// A draft: another field is in front, or text is selected in it now. Nothing changed there.
+        case fieldUnavailable
         /// The paste could not be confirmed and the field reads as before: the result is on the clipboard.
         case copiedInstead
         /// The clipboard refused the result, or the field refused it: nothing changed.
@@ -75,17 +84,21 @@ import Synchronization
     static let frontWait: Duration = .milliseconds(300)
     static let step: Duration = .milliseconds(20)
 
-    let proof: CommandSelection.Proof
+    /// What the command read. For a draft, Accept reads the cursor again: this is then where the draft went, and what
+    /// it replaced there (nothing, or spaces).
+    private(set) var proof: CommandSelection.Proof
     let anchor: CGRect
-    /// A change: slice 2 only replaces a selection.
-    var kind: CommandJob.Kind { .change }
-    var source: String { proof.text }
+    /// A change of the selection, or a draft when nothing but spaces was selected.
+    let kind: CommandJob.Kind
+    /// A draft has no source: only the command's words reach the model.
+    var source: String { kind == .change ? proof.text : "" }
     /// For the toasts; never logged.
     var appName: String { Self.name(of: proof.target.app) }
 
     init(proof: CommandSelection.Proof, anchor: CGRect) {
         self.proof = proof
         self.anchor = anchor
+        kind = proof.text.allSatisfy(\.isWhitespace) ? .write : .change
     }
 
     /// Nonisolated, because `CommandOriginal` names its app off the main actor too.
@@ -95,7 +108,7 @@ import Synchronization
     private(set) var restore = RestoreCode.none
 
     /// Orders the panel out (`hide`), waits for the app to be in front and for its turn on the insertion queue, checks
-    /// the field and the selection again, and inserts `text` over the selection. `wanted` stops the write until its
+    /// the field and the selection again, and inserts `text` over the selection or, for a draft, at the cursor. `wanted` stops the write until its
     /// chord when the command is retired meanwhile.
     func apply(
         _ text: String, access: Access, wanted: Wanted = Wanted(), hide: @MainActor () -> Void,
@@ -132,11 +145,23 @@ import Synchronization
     ) async -> Outcome? {
         if isWanted(), access.queue.refusesInsertions { return nil }
         guard isWanted() else { return .dropped }
-        guard let fresh = await access.recheck(proof, access.frontmost()) else {
-            return isWanted() ? .selectionChanged : .dropped
+        let target: InsertionTarget
+        switch kind {
+        case .change:
+            guard let fresh = await access.recheck(proof, access.frontmost()) else {
+                return isWanted() ? .selectionChanged : .dropped
+            }
+            target = fresh
+        case .write:
+            guard let fresh = await access.caret(proof, access.frontmost()) else {
+                return isWanted() ? .fieldUnavailable : .dropped
+            }
+            target = fresh.target
+            // Undo looks where the draft goes, not where the command began.
+            if isWanted() { proof = fresh }
         }
         guard isWanted() else { return .dropped }
-        let inserted = await access.insert(text, fresh, false) { wanted.isSet }
+        let inserted = await access.insert(text, target, false) { wanted.isSet }
         restore = inserted.restore
         let lost = inserted.clipboardNotRestored
         switch inserted.outcome {
@@ -182,6 +207,9 @@ extension AppCommandTarget.Access {
         insert:
             @escaping @MainActor (String, InsertionTarget, Bool, @escaping @Sendable () -> Bool) async ->
             AppCommandTarget.Written,
+        remove:
+            @escaping @MainActor (String, InsertionTarget, @escaping @Sendable () -> Bool) async ->
+            AppCommandTarget.Written,
         typingAllowed: @escaping @MainActor (FrontmostApp) -> Bool,
         queue: InsertionQueue,
         frontmost: @escaping @MainActor () -> FrontmostApp? = { FrontmostApp.current() },
@@ -198,12 +226,17 @@ extension AppCommandTarget.Access {
             await CommandSelection.recheck(
                 proof, app: app, accessibility: accessibility, typingAllowed: typingAllowed, ownWindow: ownWindow)
         }
+        access.caret = { proof, app in
+            await CommandSelection.caret(
+                proof, app: app, accessibility: accessibility, typingAllowed: typingAllowed, ownWindow: ownWindow)
+        }
         access.reselect = { inserted, location, proof, app in
             await CommandSelection.reselect(
                 inserted, at: location, in: proof, app: app, accessibility: accessibility,
                 typingAllowed: typingAllowed, ownWindow: ownWindow)
         }
         access.insert = insert
+        access.remove = remove
         access.queue = queue
         return access
     }
@@ -241,4 +274,6 @@ nonisolated final class CommandOriginal: Sendable {
 
     var appName: String { AppCommandTarget.name(of: proof.target.app) }
     var pid: pid_t { proof.target.app.pid }
+    /// Halo inserted a draft where nothing but spaces was selected, so there is no original to copy.
+    var isDraft: Bool { text.allSatisfy(\.isWhitespace) }
 }

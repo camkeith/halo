@@ -159,7 +159,8 @@ import Testing
         #expect(
             titles == [
                 "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Teach Halo the Selected Word",
-                "Undo AI Edit", "-", "Open Dictations", "Microphone", "Language", "Clean Up Dictation",
+                "Give a Command…", "Undo AI Edit", "-", "Open Dictations", "Microphone", "Language",
+                "Clean Up Dictation",
                 "Listening Mode", "-",
                 "Show Halo Controls", "Hide While Presenting", "Hide Halo", "Parakeet Ultra · On this Mac",
             ] + StatusItemTests.tail)

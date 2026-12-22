@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import HaloData
 import HaloUI
 import Observation
@@ -199,6 +200,33 @@ import SwiftUI
             session.attachmentPreview.close()
             session.retainWeb(in: id)
             chatID = id
+        }
+        show(on: display, isSummon: false)
+        return true
+    }
+
+    /// Shows a new chat with a voice command's question in the composer and the selected text attached as pasted text
+    /// (add-voice-commands D12). Nothing is sent or stored: the person presses Send. False, with nothing changed, while
+    /// the composer holds a draft or is busy, so no draft is ever overwritten. Never toggles the panel out of sight.
+    func open(question: CommandController.Question) -> Bool {
+        guard panel.attachedSheet == nil, session.canMoveDraft, session.draft.isEmpty, session.draftFiles.isEmpty,
+            let display = currentDisplay(), !display.visibleFrame.isEmpty
+        else { return false }
+        if let selection = question.selection {
+            guard let card = session.attachPastedText(selection) else { return false }
+            if question.isOwnWriting {
+                _ = session.editPastedText(id: card.id, text: selection, ownWriting: true)
+            }
+        }
+        session.updateDraft(question.words)
+        session.draftOrigins = [
+            AskInputSpan(0..<question.words.utf16.count, question.isTyped ? .typed : .dictated)
+        ]
+        if chatID != nil {
+            session.attachmentPreview.close()
+            session.retireWebPresentation()
+            previousChat = heldChat ?? previousChat
+            chatID = nil
         }
         show(on: display, isSummon: false)
         return true

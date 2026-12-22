@@ -5,16 +5,30 @@ import HaloUI
 import Observation
 import SwiftUI
 
-/// Voice commands (add-voice-commands): takes what the dictation controller heard, reads the note or the text selected
-/// in another app, shows the preview and writes the result only when the person accepts it. The command, its source
+/// Voice commands (add-voice-commands): takes what the dictation controller heard or the person typed, reads the note or
+/// the text selected in another app, shows the preview and writes the result only when the person accepts it. A
+/// question goes to Quick Ask instead, unsent. The command, its source
 /// and its result live here until the panel closes, and nowhere else; after a replacement in another app, the original
 /// lives only in the Undo toast's actions until that toast goes.
 @MainActor @Observable final class CommandController {
+    /// A command that turned out to be a question (D12).
+    struct Question: Equatable {
+        var words: String
+        /// Typed with Give a Command…, else spoken.
+        var isTyped: Bool
+        /// The text that was selected; nil when nothing was.
+        var selection: String?
+        /// The selection is the person's own writing, so Ask need not take it for somebody else's.
+        var isOwnWriting: Bool
+    }
+
     struct Dependencies {
         /// What has the keyboard in Halo now; `.elsewhere` in another app.
         var capture: @MainActor () -> NoteCommandTarget.Capture
         var postNotice: @MainActor (_ title: String, _ detail: String?) -> Void
         var openModels: @MainActor () -> Void
+        /// Fills Quick Ask with the question and shows it, never sent. False when Quick Ask holds a draft.
+        var openQuestion: @MainActor (Question) -> Bool = { _ in false }
         var copy: @MainActor (String) -> Bool = CommandController.writeToPasteboard
         var visibleFrame: @MainActor (CGRect) -> CGRect? = CommandController.visibleFrame(for:)
         var present: @MainActor (CommandPanel) -> Void = { $0.makeKeyAndOrderFront(nil) }
@@ -33,12 +47,14 @@ import SwiftUI
         var originals = CommandOriginal.Count()
     }
 
+    /// The Edit and status menus' item for a typed command.
+    static let menuTitle = "Give a Command\u{2026}"
     /// In Halo, outside a note; or anywhere in the store edition, which has no Accessibility API.
     static let elsewhereNotice =
         HaloEdition.isAppStore
         ? "In this edition voice commands work in Halo's notes."
-        : "Voice commands work in notes and on text you select in other apps."
-    static let emptyNotice = "Select the text you want to change, then try again."
+        : "Voice commands work in notes and in other apps."
+    static let noFieldNotice = "Click where the text should go, or select the text you want to change, then try again."
     static let terminalNotice = "Voice commands don't work in a terminal."
     static let addressBarNotice = "Voice commands don't work in the address bar."
     static let unreadableNotice = "Halo can't read the selection here. Copy it into a note and try there."
@@ -46,6 +62,7 @@ import SwiftUI
     static let copiedTitle = "Copied instead"
     static func notAllowedNotice(_ app: String) -> String { "Halo can't work with text in \(app) yet." }
     static func replacedTitle(_ app: String) -> String { "Replaced in \(app)" }
+    static func insertedTitle(_ app: String) -> String { "Inserted in \(app)" }
     static func undoFailedTitle(_ app: String) -> String { "Couldn't undo in \(app)" }
     static func undoneTitle(_ app: String) -> String { "Undone in \(app)" }
     /// Halo held a copy of the clipboard and could not put it back: the clipboard privacy setting changed, or the
@@ -56,6 +73,8 @@ import SwiftUI
     static let undoPolicyDetail =
         "macOS blocked Halo from reading your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original."
     static let undoFailedDetail = "Press \u{2318}Z there, or copy your original text."
+    /// A draft went where nothing was, so there is no original to copy.
+    static let undoFailedDraftDetail = "Press \u{2318}Z there to take the text out."
     static let unverifiedDetail = "Halo couldn't check it. Press \u{2318}Z there to undo."
     /// The field took the result, but it gives no position: Halo matched the words it read, not where they were.
     static let noRangeDetail = "Halo checked the words, not where they were. Press \u{2318}Z there to undo."
@@ -71,9 +90,11 @@ import SwiftUI
     private static let firstHeight: CGFloat = 136
 
     private(set) var isPresented = false
-    /// The words in the panel: what Halo heard, or what the person made of them.
+    /// The words in the panel: what Halo heard or the person typed, or what the person made of them.
     var instruction = ""
     private(set) var isEditing = false
+    /// Give a Command… waits for its words (slice 3).
+    private(set) var isTyping = false
     private(set) var isApplying = false
     private(set) var refusal: CommandPanelState.Refusal?
     private(set) var copied = false
@@ -82,13 +103,15 @@ import SwiftUI
     @ObservationIgnored let panel = CommandPanel()
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private(set) var target: CommandTarget?
+    /// The words were typed, not spoken.
+    @ObservationIgnored private var isTyped = false
     /// What a command was begun on: what had the keyboard in Halo, the panel's own target, or a read of another app.
     private enum Begun {
         case capture(NoteCommandTarget.Capture)
         case target(CommandTarget)
         case reading(Task<CommandSelection.Result, Never>, FrontmostApp)
     }
-    /// The command being spoken and what it was begun on.
+    /// The command being spoken, or typed, and what it was begun on.
     @ObservationIgnored private var spoken: (id: UUID, begun: Begun)?
     /// A command whose words arrived while its read of another app was still running.
     @ObservationIgnored private var heardID: UUID?
@@ -129,6 +152,7 @@ import SwiftUI
         panel.onEscape = { [weak self] in self?.close() }
         panel.onStop = { [weak self] in self?.stop() }
         panel.onCopy = { [weak self] in self?.copyResult() }
+        runner.onQuestion = { [weak self] in self?.openQuestion() }
     }
 
     isolated deinit {
@@ -154,8 +178,18 @@ import SwiftUI
         }
     }
 
-    func heard(_ utterance: CommandUtterance) {
-        guard let spoken, spoken.id == utterance.sessionID else { return }
+    func heard(_ utterance: CommandUtterance) { begin(utterance.sessionID, words: utterance.words) }
+
+    /// Give a Command… (slice 3): everything the gesture does, with a field for the words instead of speech.
+    func giveCommand() {
+        let id = UUID()
+        began(id)
+        begin(id, words: nil)
+    }
+
+    /// The command that began as `id` has its words, or nil for a field to type them in.
+    private func begin(_ id: UUID, words: String?) {
+        guard let spoken, spoken.id == id else { return }
         self.spoken = nil
         // A new command retires the Undo toast of the last one, and its original with it, and a Replace still waiting
         // for its chord: the panel, hidden while it waited, closes and nothing is written (round 3, note 5).
@@ -164,19 +198,18 @@ import SwiftUI
         heardID = nil
         reading?.cancel()
         switch spoken.begun {
-        case .target(let target): open(target, instruction: utterance.words)
-        case .capture(.note(let target)): open(.note(target), instruction: utterance.words)
+        case .target(let target): open(target, instruction: words)
+        case .capture(.note(let target)): open(.note(target), instruction: words)
         case .capture(.reading): dependencies.postNotice(Self.readingNotice, nil)
         case .capture(.readOnly): dependencies.postNotice(Self.readOnlyNotice, nil)
         case .capture(.elsewhere): dependencies.postNotice(Self.elsewhereNotice, nil)
         case .reading(let read, let app):
-            let id = utterance.sessionID
             heardID = id
             reading = Task { [weak self] in
                 let result = await read.value
                 guard let self, self.heardID == id else { return }
                 self.heardID = nil
-                self.handle(result, app: app, instruction: utterance.words)
+                self.handle(result, app: app, instruction: words)
             }
         }
     }
@@ -189,16 +222,14 @@ import SwiftUI
     }
 
     /// What the read of another app found: a panel, or a toast that says why not.
-    private func handle(_ result: CommandSelection.Result, app: FrontmostApp, instruction: String) {
+    private func handle(_ result: CommandSelection.Result, app: FrontmostApp, instruction: String?) {
         switch result {
-        case .selected(let proof):
-            HaloLog.app.notice("command read outcome=selected")
-            open(
-                .app(AppCommandTarget(proof: proof, anchor: dependencies.apps.anchor(proof.bounds))),
-                instruction: instruction)
-        case .empty:
-            HaloLog.app.notice("command read outcome=empty")
-            dependencies.postNotice(Self.emptyNotice, nil)
+        // With nothing selected the command writes a draft at the cursor (slice 3).
+        case .selected(let proof), .empty(let proof):
+            let target = AppCommandTarget(proof: proof, anchor: dependencies.apps.anchor(proof.bounds))
+            let outcome = target.kind == .change ? "selected" : "empty"
+            HaloLog.app.notice("command read outcome=\(outcome, privacy: .public)")
+            open(.app(target), instruction: instruction)
         case .refused(let reason):
             HaloLog.app.notice("command read outcome=refused reason=\(reason.rawValue, privacy: .public)")
             switch reason {
@@ -213,6 +244,7 @@ import SwiftUI
             case .terminal: dependencies.postNotice(Self.terminalNotice, nil)
             case .browserChrome: dependencies.postNotice(Self.addressBarNotice, nil)
             case .unreadable: dependencies.postNotice(Self.unreadableNotice, nil)
+            case .noTextField: dependencies.postNotice(Self.noFieldNotice, nil)
             case .tooLong: dependencies.postNotice(CommandPanelState.Message.tooMuchText.text, nil)
             }
         }
@@ -220,11 +252,19 @@ import SwiftUI
 
     // MARK: The panel
 
-    private func open(_ target: CommandTarget, instruction: String) {
+    /// `instruction` nil: an empty field, and nothing runs until Return.
+    private func open(_ target: CommandTarget, instruction: String?) {
         let isOpen = isPresented && target.isSame(as: self.target)
         self.target = target
-        self.instruction = instruction
-        run()
+        self.instruction = instruction ?? ""
+        isTyped = instruction == nil
+        if instruction == nil {
+            reset()
+            runner.cancel()
+            isTyping = true
+        } else {
+            run()
+        }
         if !isOpen {
             placed = nil
             height = Self.firstHeight
@@ -236,13 +276,13 @@ import SwiftUI
             applyFrame()
         }
         dependencies.present(panel)
-        // The result has the focus, not the command's words.
-        panel.makeFirstResponder(nil)
+        // The result has the focus, not the command's words. A typed command's field takes it as it appears.
+        if !isTyping { panel.makeFirstResponder(nil) }
         if !isOpen { NSAccessibility.post(element: panel, notification: .focusedWindowChanged) }
     }
 
-    private func run() {
-        guard let target else { return }
+    /// Ends what the panel was doing, for the next run.
+    private func reset() {
         presentation += 1
         acceptWanted?.clear()
         acceptWanted = nil
@@ -251,16 +291,33 @@ import SwiftUI
         refusal = nil
         copied = false
         isEditing = false
+        isTyping = false
         announced = nil
+    }
+
+    private func run() {
+        guard let target else { return }
+        reset()
         runner.run(
             CommandJob(kind: target.kind, source: target.source, instruction: instruction), plainText: target.app != nil
         )
         announceChanges(presentation)
     }
 
-    /// Return in the field, or Retry: the same source with the words as they are now.
+    /// The words are a question: Quick Ask takes them, unsent, with the text that was selected, and the panel goes. While
+    /// Quick Ask holds a draft it takes nothing, and the panel keeps the question (D12).
+    private func openQuestion() {
+        guard isPresented, let target else { return }
+        let question = Question(
+            words: instruction, isTyped: isTyped, selection: target.kind == .change ? target.source : nil,
+            isOwnWriting: target.note?.isOwnWriting == true)
+        // Quick Ask has the keyboard now, so the note must not take it back.
+        if dependencies.openQuestion(question) { close(focusesNote: false) }
+    }
+
+    /// Return in the field, or Retry: the same source with the words as they are now. An empty typed command waits.
     func runAgain() {
-        guard isPresented else { return }
+        guard isPresented, !isTyping || state.canRun else { return }
         run()
         panel.makeFirstResponder(nil)
     }
@@ -269,8 +326,8 @@ import SwiftUI
 
     func stop() { if isPresented { runner.stop() } }
 
-    /// Return accepts, or copies a result that its changed text can no longer take.
-    func pressReturn() { state.returnCopies ? copyResult() : accept() }
+    /// Return accepts, runs a typed command, or copies a result that its changed text can no longer take, or a question.
+    func pressReturn() { isTyping ? runAgain() : state.returnCopies ? copyResult() : accept() }
 
     func accept() {
         guard isPresented, state.canAccept, let target, let text = runner.acceptableText else { return }
@@ -320,7 +377,7 @@ import SwiftUI
                 switch outcome {
                 case .replaced(let undoAt, let verified, let clipboardNotRestored):
                     let original = CommandOriginal(
-                        text: app.source, inserted: text, location: undoAt, proof: app.proof,
+                        text: app.proof.text, inserted: text, location: undoAt, proof: app.proof,
                         count: dependencies.originals)
                     if current { close() }
                     postReplaced(original, verified: verified, clipboardNotRestored: clipboardNotRestored)
@@ -328,12 +385,13 @@ import SwiftUI
                     // A slow app can still take the paste later (audit note 2), so the original stays with this
                     // toast, as with an Undo toast.
                     let original = CommandOriginal(
-                        text: app.source, inserted: text, location: nil, proof: app.proof,
+                        text: app.proof.text, inserted: text, location: nil, proof: app.proof,
                         count: dependencies.originals)
                     if current { close() }
                     replacedPID = original.pid
                     dependencies.postToast(Self.copiedToast(app.appName, copy: copyOriginal(original)))
                 case .selectionChanged: if current { showAgain(.selectionChanged) }
+                case .fieldUnavailable: if current { showAgain(.fieldUnavailable) }
                 case .notPasted: if current { showAgain(.notPasted) }
                 case .dropped: break
                 }
@@ -352,7 +410,7 @@ import SwiftUI
         switch outcome {
         case .replaced(let undoAt, let verified, _):
             verified ? (undoAt == nil ? "replacedNoRange" : "replaced") : "unverified"
-        case .selectionChanged: "changed"
+        case .selectionChanged, .fieldUnavailable: "changed"
         case .copiedInstead: "copied"
         case .notPasted: "notPasted"
         case .dropped: "dropped"
@@ -361,8 +419,8 @@ import SwiftUI
 
     // MARK: Undo in another app
 
-    /// "Replaced in Mail" with Undo, or with Copy Original when Undo could not find Halo's text again. The original
-    /// is captured by the actions only.
+    /// "Replaced in Mail" or, for a draft, "Inserted in Mail", with Undo, or with Copy Original when Undo could not find
+    /// Halo's text again. The original is captured by the actions only.
     private func postReplaced(_ original: CommandOriginal, verified: Bool, clipboardNotRestored: Bool) {
         replacedPID = original.pid
         var undo: (@MainActor () -> Bool)?
@@ -374,12 +432,15 @@ import SwiftUI
         }
         dependencies.postToast(
             Self.replacedToast(
-                original.appName, undo: undo, verified: verified, clipboardNotRestored: clipboardNotRestored,
+                original.appName, isDraft: original.isDraft, undo: undo, verified: verified,
+                clipboardNotRestored: clipboardNotRestored,
                 copy: copyOriginal(original)))
     }
 
-    private func copyOriginal(_ original: CommandOriginal) -> @MainActor () -> Bool {
-        { [weak self] in
+    /// Nil for a draft: nothing was there before it.
+    private func copyOriginal(_ original: CommandOriginal) -> (@MainActor () -> Bool)? {
+        guard !original.isDraft else { return nil }
+        return { [weak self] in
             guard let self, dependencies.copy(original.text) else { return false }
             dependencies.announce("Copied")
             return true
@@ -388,21 +449,24 @@ import SwiftUI
 
     // MARK: Toasts (also drawn by the snapshots)
 
-    /// "Replaced in Mail" with Undo; without one with Copy Original, saying why: the insertion could not be checked,
-    /// or (`verified`) the field gives no position. `clipboardNotRestored` adds that the clipboard was not put back.
+    /// "Replaced in Mail", or "Inserted in Mail" for a draft, with Undo; without one with Copy Original (a draft has
+    /// none), saying why: the insertion could not be checked, or (`verified`) the field gives no position.
+    /// `clipboardNotRestored` adds that the clipboard was not put back.
     static func replacedToast(
-        _ app: String, undo: (@MainActor () -> Bool)?, verified: Bool = false, clipboardNotRestored: Bool = false,
-        copy: @escaping @MainActor () -> Bool
+        _ app: String, isDraft: Bool = false, undo: (@MainActor () -> Bool)?, verified: Bool = false,
+        clipboardNotRestored: Bool = false, copy: (@MainActor () -> Bool)?
     ) -> NoticeCenter.FeatureToast {
+        let title = isDraft ? insertedTitle(app) : replacedTitle(app)
         guard let undo else {
             return .init(
-                key: replacedKey, title: replacedTitle(app),
+                key: replacedKey, title: title,
                 detail: detail(verified ? noRangeDetail : unverifiedDetail, clipboardNotRestored),
-                primary: copyOriginalAction(copy))
+                primary: copy.map(copyOriginalAction))
         }
         return .init(
-            key: replacedKey, title: replacedTitle(app), detail: detail(nil, clipboardNotRestored),
-            primary: .init("Undo", hint: "Puts your original text back.", perform: undo))
+            key: replacedKey, title: title, detail: detail(nil, clipboardNotRestored),
+            primary: .init(
+                "Undo", hint: isDraft ? "Takes the text out again." : "Puts your original text back.", perform: undo))
     }
 
     /// "Undone in Mail", posted only when the clipboard could not be put back; otherwise Undo is announced.
@@ -416,23 +480,26 @@ import SwiftUI
         return [base, clipboardNotRestoredDetail].compactMap(\.self).joined(separator: " ")
     }
 
-    /// "Copied instead": the result is on the clipboard, and Copy Original stays in case the app took it late.
-    static func copiedToast(_ app: String, copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+    /// "Copied instead": the result is on the clipboard, and Copy Original stays in case the app took it late. A draft
+    /// has no original.
+    static func copiedToast(_ app: String, copy: (@MainActor () -> Bool)?) -> NoticeCenter.FeatureToast {
         .init(
-            key: replacedKey, title: copiedTitle, detail: copiedDetail(app), primary: copyOriginalAction(copy))
+            key: replacedKey, title: copiedTitle, detail: copiedDetail(app), primary: copy.map(copyOriginalAction))
     }
 
     /// "Couldn't undo in Mail" with Copy Original. `policy`: the clipboard setting stopped the paste, so the detail
     /// says which setting and `openSettings` adds Open Settings beside Copy Original; `clipboardNotRestored` adds that
-    /// the clipboard was not put back.
+    /// the clipboard was not put back. Without `copy` it was a draft: there is no original, and no action.
     static func undoFailedToast(
         _ app: String, policy: Bool = false, clipboardNotRestored: Bool = false,
-        copy: @escaping @MainActor () -> Bool, openSettings: (@MainActor () -> Bool)? = nil
+        copy: (@MainActor () -> Bool)?, openSettings: (@MainActor () -> Bool)? = nil
     ) -> NoticeCenter.FeatureToast {
         .init(
             key: replacedKey, title: undoFailedTitle(app),
-            detail: detail(policy ? undoPolicyDetail : undoFailedDetail, clipboardNotRestored), role: .warning,
-            primary: copyOriginalAction(copy),
+            detail: detail(
+                copy == nil ? undoFailedDraftDetail : policy ? undoPolicyDetail : undoFailedDetail,
+                clipboardNotRestored),
+            role: .warning, primary: copy.map(copyOriginalAction),
             secondary: policy
                 ? openSettings.map {
                     .init("Open Settings", hint: "Opens Paste from Other Apps in Privacy & Security.", perform: $0)
@@ -445,13 +512,14 @@ import SwiftUI
             primary: .init("Open Settings", hint: "Shows how to let Halo type in this app.", perform: open))
     }
 
-    private static func copyOriginalAction(_ copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast.Action
-    {
+    private static func copyOriginalAction(
+        _ copy: @escaping @MainActor () -> Bool
+    ) -> NoticeCenter.FeatureToast.Action {
         .init("Copy Original", hint: "Copies the text you had before.", perform: copy)
     }
 
-    /// Selects Halo's text in the same field, checks that it is still there, and writes the original over it.
-    /// Otherwise it changes nothing and offers Copy Original.
+    /// Selects Halo's text in the same field, checks that it is still there, and writes the original over it, or takes
+    /// a draft out again. Otherwise it changes nothing and offers Copy Original.
     private func undo(_ original: CommandOriginal) {
         let generation = generation
         let apps = dependencies.apps
@@ -479,8 +547,12 @@ import SwiftUI
                     let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
                     self?.generation == generation
                 {
-                    // The clipboard is only borrowed: the original never stays on it (audit B3).
-                    written = await apps.insert(original.text, fresh, true) { wanted.isSet }
+                    // Nothing was there before a draft. Else the clipboard is only borrowed: the original never
+                    // stays on it (audit B3).
+                    written =
+                        original.text.isEmpty
+                        ? await apps.remove(original.inserted, fresh) { wanted.isSet }
+                        : await apps.insert(original.text, fresh, true) { wanted.isSet }
                 }
                 if case .failed(.notInserted(.quitting, _))? = written?.outcome { refused = true }
                 apps.queue.leave()
@@ -544,12 +616,14 @@ import SwiftUI
     private var shownText: String? {
         switch runner.state {
         case .review(let result), .stopped(let result?): result.text
+        case .question: instruction
         default: nil
         }
     }
 
-    /// Esc, Discard, an accepted result, or the note going away: everything the panel held is dropped.
-    func close() {
+    /// Esc, Discard, an accepted result, a question that Quick Ask took, or the note going away: everything the panel held
+    /// is dropped.
+    func close(focusesNote: Bool = true) {
         guard isPresented else { return }
         presentation += 1
         acceptWanted?.clear()
@@ -560,6 +634,8 @@ import SwiftUI
         self.target = nil
         instruction = ""
         isEditing = false
+        isTyping = false
+        isTyped = false
         isApplying = false
         refusal = nil
         copied = false
@@ -568,7 +644,7 @@ import SwiftUI
         let hadKeyboard = dependencies.isPanelKey(panel)
         panel.orderOut(nil)
         // Another app takes the keyboard back by itself.
-        if hadKeyboard { target?.note?.focus() }
+        if hadKeyboard, focusesNote { target?.note?.focus() }
         // After the click or key that closed it was handled.
         Task { if !isPresented { panel.contentView = nil } }
     }
@@ -655,6 +731,7 @@ import SwiftUI
 
     func perform(_ button: CommandPanelState.Button) {
         switch button {
+        case .run: runAgain()
         case .accept: accept()
         case .copy: copyResult()
         case .retry: runAgain()
@@ -672,21 +749,24 @@ import SwiftUI
         let content: CommandPanelState.Content
         var warnings: [CommandGuard.Warning] = []
         switch runner.state {
-        case .idle: content = .working(.reading, .blocks([]))
+        case .idle: content = isTyping ? .typing : .working(.reading, .blocks([]))
         case .running(let phase, let blocks): content = .working(Self.phase(phase), .blocks(blocks))
         case .review(let result):
             content = .result(Self.body(result))
             warnings = result.warnings
         case .unchanged: content = .message(.unchanged)
+        // Quick Ask has a draft: a question it took closed the panel.
+        case .question: content = .message(.quickAskBusy)
         case .stopped(let result):
             content = .stopped(result.map(Self.body))
             warnings = result?.warnings ?? []
         case .failed(let failure): content = .message(Self.message(failure))
         }
         return CommandPanelState(
-            instruction: instruction, kind: runner.job?.kind ?? .write, content: content, warnings: warnings,
+            instruction: instruction, kind: runner.job?.kind ?? target?.kind ?? .write, content: content,
+            warnings: warnings,
             refusal: refusal, startedAt: runner.startedAt, isBusy: isApplying || runner.isChecking, copied: copied,
-            isEditing: isEditing, inNote: target?.app == nil)
+            isEditing: isEditing, source: target?.sourceName ?? .note)
     }
 
     private static func phase(_ phase: ModelRequest.Phase) -> CommandPanelState.Phase {
@@ -719,6 +799,7 @@ import SwiftUI
         case .commandTooLong: .commandTooLong
         case .unusable: .unusable
         case .modelStopped: .modelStopped
+        case .needsSelection: .needsSelection
         }
     }
 

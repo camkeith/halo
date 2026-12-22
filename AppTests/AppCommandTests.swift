@@ -8,8 +8,9 @@ import Testing
 
 @testable import Halo
 
-/// Voice commands on text selected in another app (add-voice-commands slice 2, D10): the read when a command begins,
-/// the checks before Accept and before Undo, the toasts, and that the original lives only in the Undo toast. The other
+/// Voice commands in another app (add-voice-commands slices 2 and 3, D10, D12): the read when a command begins, the
+/// checks before Accept and before Undo, the toasts, that the original lives only in the Undo toast, and with nothing
+/// selected a draft at the cursor. The other
 /// app is a fake AX field; the selection checks are the real `CommandSelection`.
 @MainActor @Suite(.timeLimit(.minutes(1)), .serialized) struct AppCommandTests {
     private typealias Fake = FakeModelService
@@ -138,6 +139,12 @@ import Testing
         /// Each insert's restore code, in order; `.none` once used up.
         var restores: [RestoreCode] = []
         var inserts: [String] = []
+        /// What Undo of a draft took out, and what each removal returns; verified by default.
+        var removes: [String] = []
+        var removals: [DictationOutcome] = []
+        /// The questions handed to Quick Ask, and whether it takes them.
+        var questions: [CommandController.Question] = []
+        var takesQuestions = true
         /// Whether each insert borrowed the clipboard (Undo) or not (Accept).
         var borrowed: [Bool] = []
         /// While set, each insert waits here until the test resumes it.
@@ -154,7 +161,10 @@ import Testing
         /// Runs once inside the next field read for Replace or Undo, as a quit that begins during that read.
         var onRead: (() -> Void)?
 
-        init(_ steps: [FakeModelService.Step], value: String = message, selected: String = selected) throws {
+        /// `asks`: Quick Ask is there, so each command is routed first and `steps` begins with its label.
+        init(
+            _ steps: [FakeModelService.Step], value: String = message, selected: String = selected, asks: Bool = false
+        ) throws {
             let service = FakeModelService(steps)
             self.service = service
             let ax = FieldAX(value: value, selected: selected)
@@ -179,7 +189,7 @@ import Testing
             let runner = CommandRunner(
                 .init(
                     service: service, model: { .ready(ModelRegistry.qwen35_9B) }, contextTokens: 16_000,
-                    sleep: { _ in try Task.checkCancellation() }))
+                    canAsk: { asks }, sleep: { _ in try Task.checkCancellation() }))
             let originals = CommandOriginal.Count()
             self.originals = originals
             let queue = queue
@@ -208,6 +218,23 @@ import Testing
                     let restore = rig.restores.isEmpty ? RestoreCode.none : rig.restores.removeFirst()
                     return .init(outcome: outcome, restore: restore, clipboardNotRestored: lost)
                 },
+                remove: { text, _, proceed in
+                    guard let rig = box.rig else { return .init(outcome: .cancelled) }
+                    #expect(queue.isBusy, "Undo writes only on its turn")
+                    if queue.refusesInsertions {
+                        return .init(outcome: .failed(.notInserted(.quitting, appName: "Mail")))
+                    }
+                    guard proceed() else {
+                        rig.stopped += 1
+                        return .init(outcome: .cancelled)
+                    }
+                    rig.removes.append(text)
+                    let outcome: DictationOutcome =
+                        rig.removals.isEmpty ? .inserted(.verified) : rig.removals.removeFirst()
+                    // One Delete takes the selection away.
+                    if case .inserted = outcome { ax.paste("") }
+                    return .init(outcome: outcome)
+                },
                 typingAllowed: { _ in box.rig?.allowed ?? false }, queue: queue,
                 frontmost: { box.rig?.front }, ownWindow: OwnWindowText(pid: 1) { nil })
             apps.sleep = { _ in await Task.yield() }
@@ -215,6 +242,11 @@ import Testing
             apps.recheck = { proof, app in
                 box.rig?.read()
                 return await recheck(proof, app)
+            }
+            let caret = apps.caret
+            apps.caret = { proof, app in
+                box.rig?.read()
+                return await caret(proof, app)
             }
             let reselect = apps.reselect
             apps.reselect = { inserted, location, proof, app in
@@ -230,6 +262,11 @@ import Testing
                         center.postToast(.init(key: CommandController.noticeKey, title: title, detail: detail))
                     },
                     openModels: {},
+                    openQuestion: { question in
+                        guard let rig = box.rig, rig.takesQuestions else { return false }
+                        rig.questions.append(question)
+                        return true
+                    },
                     copy: {
                         box.rig?.copied.append($0)
                         return true
@@ -297,7 +334,7 @@ import Testing
         await rig.give("make this friendlier")
         #expect(rig.controller.isPresented && rig.controller.target?.app != nil)
         let state = rig.controller.state
-        #expect(state.canAccept && state.title(.accept) == "Replace" && !state.inNote)
+        #expect(state.canAccept && state.title(.accept) == "Replace" && state.source == .text)
         // The source is the selection only, and nothing was written before Accept.
         #expect(rig.controller.runner.job?.source == Self.selected)
         #expect(rig.inserts.isEmpty && rig.ax.value == Self.message)
@@ -533,6 +570,275 @@ import Testing
         #expect(rig.inserts == ["Who\tWhen\nJon\tFriday"])
     }
 
+    // MARK: Drafts (slice 3)
+
+    static let draft = "Friday works for me."
+
+    /// A field with nothing selected and the cursor after the first line.
+    private static func draftRig(_ steps: [Fake.Step], asks: Bool = false) throws -> Rig {
+        let rig = try Rig(steps, asks: asks)
+        rig.ax.edit { $0.selection = 8..<8 }
+        return rig
+    }
+
+    @Test func nothingSelectedWritesADraftAtTheCursorAndUndoTakesItOut() async throws {
+        let rig = try Self.draftRig([Self.reply(Self.draft)])
+        defer { rig.close() }
+        await rig.give("write that Friday works")
+        let state = rig.controller.state
+        #expect(state.canAccept && state.title(.accept) == "Insert" && state.source == .command)
+        #expect(rig.controller.runner.job?.isDraft == true)
+        // Only the words reach the model, and none of the field's text.
+        let sent = try #require(rig.service.requests.first)
+        #expect(sent.messages.last?.content == "<instruction>write that Friday works</instruction>")
+        #expect(!sent.messages.contains { $0.content.contains("plan by friday") })
+        #expect(rig.posted.isEmpty && rig.inserts.isEmpty)
+
+        await rig.accept()
+        #expect(rig.ax.value == "Hi Jon,\n" + Self.draft + "hey can u send the plan by friday\nThanks")
+        #expect(rig.toast?.title == "Inserted in Mail" && rig.toast?.action?.verb == "Undo")
+        #expect(!rig.controller.isPresented)
+
+        try await rig.pressToast()
+        #expect(rig.ax.value == Self.message)
+        // Taken out with a key, never by pasting an empty clipboard.
+        #expect(rig.removes == [Self.draft] && rig.inserts == [Self.draft])
+        #expect(rig.said.last == "Undone" && rig.toast == nil && rig.originals.current == 0)
+    }
+
+    /// The person clicked elsewhere in the field while the draft was written: it goes where the cursor is now, and Undo
+    /// finds it there.
+    @Test func aDraftGoesWhereTheCursorIsNow() async throws {
+        let rig = try Self.draftRig([Self.reply(Self.draft)])
+        defer { rig.close() }
+        await rig.give("write that Friday works")
+        rig.ax.edit { $0.selection = 0..<0 }
+        await rig.accept()
+        #expect(rig.ax.value == Self.draft + Self.message)
+        try await rig.pressToast()
+        #expect(rig.ax.value == Self.message && rig.said.last == "Undone")
+    }
+
+    /// Spaces that were selected are not text, so the command is a draft, and Undo puts them back.
+    @Test func undoOfADraftOverSpacesPutsTheSpacesBack() async throws {
+        let rig = try Rig([Self.reply(Self.draft)], value: "Hi Jon,  thanks", selected: "  ")
+        defer { rig.close() }
+        await rig.give("write that Friday works")
+        #expect(rig.controller.runner.job?.source.isEmpty == true)
+        await rig.accept()
+        #expect(rig.ax.value == "Hi Jon," + Self.draft + "thanks")
+        try await rig.pressToast()
+        #expect(rig.ax.value == "Hi Jon,  thanks")
+        #expect(rig.removes.isEmpty && rig.borrowed == [false, true])
+    }
+
+    /// A draft never replaces text, and never lands in another field. Insert stays, because going back helps.
+    @Test func aDraftWaitsForItsField() async throws {
+        let moves: [(String, (Rig) -> Void)] = [
+            ("selected text", { $0.ax.edit { $0.selection = 0..<6 } }),
+            ("field", { $0.ax.edit { $0.focus = FieldAX.focus(ElementToken(rawValue: 11)) } }),
+            ("password", { $0.ax.edit { $0.focus = FieldAX.focus(subrole: "AXSecureTextField") } }),
+            ("app", { $0.front = FrontmostApp(pid: 9, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil) }),
+            ("permission", { $0.allowed = false }),
+        ]
+        for (name, move) in moves {
+            let rig = try Self.draftRig([Self.reply(Self.draft)])
+            defer { rig.close() }
+            await rig.give("write that Friday works")
+            move(rig)
+            await rig.accept()
+            #expect(rig.inserts.isEmpty && rig.ax.value == Self.message, "\(name)")
+            #expect(rig.controller.isPresented && rig.controller.refusal == .fieldUnavailable, "\(name)")
+            #expect(rig.controller.state.canAccept && !rig.controller.state.returnCopies, "\(name)")
+            // Back in the field, with nothing selected.
+            rig.front = Self.mail
+            rig.allowed = true
+            rig.ax.edit {
+                $0.focus = FieldAX.focus()
+                $0.selection = 8..<8
+            }
+            await rig.accept()
+            #expect(rig.inserts == [Self.draft] && !rig.controller.isPresented, "\(name)")
+        }
+    }
+
+    /// With no original there is nothing to copy: each toast that cannot offer Undo has no button, and none keeps text.
+    @Test func aDraftThatCannotBeUndoneOffersNoOriginal() async throws {
+        let unverified = try Self.draftRig([Self.reply(Self.draft)])
+        defer { unverified.close() }
+        unverified.outcomes = [.inserted(.unverified)]
+        await unverified.give("write that Friday works")
+        await unverified.accept()
+        #expect(unverified.toast?.title == "Inserted in Mail" && unverified.toast?.action == nil)
+        #expect(unverified.toast?.detail == CommandController.unverifiedDetail && unverified.originals.current == 0)
+
+        let copied = try Self.draftRig([Self.reply(Self.draft)])
+        defer { copied.close() }
+        copied.outcomes = [.failed(.copiedInstead(.couldNotType, appName: "Mail"))]
+        await copied.give("write that Friday works")
+        await copied.accept()
+        #expect(copied.toast?.title == "Copied instead" && copied.toast?.action == nil)
+        #expect(copied.originals.current == 0)
+    }
+
+    @Test func aDraftWhoseUndoFailsSaysHowToTakeItOut() async throws {
+        let rig = try Self.draftRig([Self.reply(Self.draft)])
+        defer { rig.close() }
+        await rig.give("write that Friday works")
+        await rig.accept()
+        rig.removals = [.cancelled]
+        try await rig.pressToast()
+        #expect(rig.toast?.title == "Couldn't undo in Mail" && rig.toast?.action == nil)
+        #expect(rig.toast?.detail == "Press \u{2318}Z there to take the text out.")
+        #expect(rig.originals.current == 0)
+    }
+
+    /// The person edited the draft in the app: Undo deletes nothing.
+    @Test func undoOfAnEditedDraftDeletesNothing() async throws {
+        let rig = try Self.draftRig([Self.reply(Self.draft)])
+        defer { rig.close() }
+        await rig.give("write that Friday works")
+        await rig.accept()
+        let edited = rig.ax.value.replacingOccurrences(of: "works", with: "is fine")
+        rig.ax.edit { $0.value = edited }
+        try await rig.pressToast()
+        #expect(rig.removes.isEmpty && rig.ax.value == edited)
+        #expect(rig.toast?.title == "Couldn't undo in Mail")
+    }
+
+    /// Reading a page or a message with nothing selected: there is no place for a draft, so nothing is written.
+    @Test func withNoTextFieldThereIsNoDraft() async throws {
+        let rig = try Self.draftRig([Self.reply(Self.draft)])
+        defer { rig.close() }
+        rig.ax.edit {
+            $0.focus = .focused(
+                FocusedElement(
+                    token: FieldAX.field, window: FieldAX.window, role: "AXWebArea", subrole: nil,
+                    selectedTextSettable: false, hasWebAreaAncestor: false))
+        }
+        await rig.give("write that Friday works")
+        #expect(rig.posted == [CommandController.noFieldNotice])
+        #expect(!rig.controller.isPresented && rig.service.requests.isEmpty)
+    }
+
+    /// "Make this shorter" with nothing selected: the model gives the empty reply its rules ask for, and the panel says
+    /// to select text instead of blaming the model.
+    @Test func aCommandThatNeedsASelectionSaysSo() async throws {
+        let rig = try Self.draftRig([Self.reply("")])
+        defer { rig.close() }
+        await rig.give("make this shorter")
+        #expect(rig.controller.state.content == .message(.needsSelection))
+        #expect(rig.controller.state.buttons == [.discard])
+    }
+
+    // MARK: Questions (slice 3)
+
+    @Test func aQuestionGoesToQuickAskWithTheSelectionAndThePanelCloses() async throws {
+        let rig = try Rig([Fake.reply("ASK")], asks: true)
+        defer { rig.close() }
+        await rig.give("what does this ask me to do")
+        #expect(
+            rig.questions == [
+                .init(
+                    words: "what does this ask me to do", isTyped: false, selection: Self.selected,
+                    isOwnWriting: false)
+            ])
+        #expect(!rig.controller.isPresented && rig.controller.target == nil && rig.controller.runner.job == nil)
+        #expect(rig.ax.value == Self.message && rig.inserts.isEmpty && rig.posted.isEmpty)
+        // The label came from the words alone.
+        #expect(rig.service.requests.count == 1)
+        #expect(!rig.service.requests[0].messages.contains { $0.content.contains(Self.selected) })
+    }
+
+    @Test func aQuestionWithNothingSelectedTakesNoText() async throws {
+        let rig = try Self.draftRig([Fake.reply("ASK")], asks: true)
+        defer { rig.close() }
+        await rig.give("when is the rent due")
+        #expect(rig.questions.map(\.selection) == [nil] && !rig.controller.isPresented)
+    }
+
+    /// Quick Ask holds a draft: nothing is overwritten, the panel keeps the question, Return copies it, and Retry asks
+    /// again.
+    @Test func aQuestionStaysInThePanelWhileQuickAskHoldsADraft() async throws {
+        let rig = try Rig([Fake.reply("ASK"), Fake.reply("ASK")], asks: true)
+        defer { rig.close() }
+        rig.takesQuestions = false
+        await rig.give("what does this ask me to do")
+        #expect(rig.controller.isPresented && rig.controller.state.content == .message(.quickAskBusy))
+        #expect(await eventually { rig.said.last?.contains("Quick Ask still holds a draft") == true })
+        rig.controller.pressReturn()
+        #expect(rig.copied == ["what does this ask me to do"] && rig.inserts.isEmpty)
+        rig.takesQuestions = true
+        rig.controller.perform(.retry)
+        await rig.controller.runner.settle()
+        #expect(rig.questions.count == 1 && !rig.controller.isPresented)
+    }
+
+    // MARK: Typed commands (slice 3)
+
+    /// Give a Command… reads the app in front as the gesture does, runs nothing until Return, and then does what the
+    /// same spoken words do.
+    @Test func aTypedCommandReplacesTheSelection() async throws {
+        let rig = try Rig([Fake.reply("EDIT"), Self.reply()], asks: true)
+        defer { rig.close() }
+        rig.controller.giveCommand()
+        await rig.controller.settle()
+        #expect(rig.controller.isPresented && rig.controller.state.content == .typing)
+        #expect(rig.controller.state.kind == .change && rig.controller.state.source == .text)
+        #expect(rig.ax.calls == ["focus", "selection"])
+        // Return in the empty field, or on the panel, runs nothing.
+        rig.controller.runAgain()
+        rig.controller.instruction = " "
+        rig.controller.pressReturn()
+        #expect(rig.controller.state.content == .typing && rig.service.requests.isEmpty)
+        rig.controller.instruction = "make this friendlier"
+        rig.controller.runAgain()
+        await rig.controller.runner.settle()
+        #expect(rig.controller.state.canAccept && rig.service.requests.count == 2)
+        await rig.accept()
+        #expect(rig.ax.value == "Hi Jon,\n\(Self.rewritten)\nThanks")
+    }
+
+    @Test func aTypedQuestionIsMarkedAsTyped() async throws {
+        let rig = try Self.draftRig([Fake.reply("ASK")], asks: true)
+        defer { rig.close() }
+        rig.controller.giveCommand()
+        await rig.controller.settle()
+        #expect(rig.controller.state.typingHint == "Nothing is selected, so Halo writes new text at the cursor.")
+        rig.controller.instruction = "when is the rent due"
+        rig.controller.pressReturn()
+        await rig.controller.runner.settle()
+        #expect(rig.questions.map(\.isTyped) == [true] && !rig.controller.isPresented)
+    }
+
+    /// Where a spoken command is refused, a typed one says the same and opens nothing.
+    @Test func aTypedCommandIsRefusedWhereASpokenOneIs() async throws {
+        let rig = try Rig([])
+        defer { rig.close() }
+        rig.ax.edit { $0.focus = FieldAX.focus(subrole: "AXSecureTextField") }
+        rig.controller.giveCommand()
+        await rig.controller.settle()
+        #expect(rig.posted == [CommandController.passwordNotice] && !rig.controller.isPresented)
+        #expect(!rig.ax.calls.contains("selection"))
+    }
+
+    /// Choosing the item is a new command: the last Undo goes, and Esc leaves nothing behind.
+    @Test func aTypedCommandRetiresTheLastUndoAndEscDropsIt() async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        await rig.give("make this friendlier")
+        await rig.accept()
+        #expect(rig.originals.current == 1)
+        rig.ax.edit { $0.selection = 0..<6 }
+        rig.controller.giveCommand()
+        await rig.controller.settle()
+        #expect(rig.toast == nil && rig.originals.current == 0 && rig.controller.isTyping)
+        rig.controller.instruction = "make this"
+        rig.controller.close()
+        #expect(!rig.controller.isPresented && !rig.controller.isTyping && rig.controller.instruction.isEmpty)
+        #expect(rig.controller.target == nil && rig.service.requests.count == 1)
+    }
+
     // MARK: Refusals
 
     @Test func eachRefusalIsAToastAndReadsNoText() async throws {
@@ -564,7 +870,6 @@ import Testing
                 CommandController.passwordNotice
             ),
             ("unreadable", { $0.ax.edit { $0.focus = .unreadable } }, CommandController.unreadableNotice),
-            ("nothing selected", { $0.ax.edit { $0.selection = 8..<8 } }, CommandController.emptyNotice),
         ]
         for (name, setUp, text) in cases {
             let rig = try Rig([Self.reply()])
@@ -573,7 +878,7 @@ import Testing
             await rig.give("make this friendlier")
             #expect(rig.posted == [text], "\(name)")
             #expect(!rig.controller.isPresented && rig.service.requests.isEmpty, "\(name)")
-            if name != "nothing selected" { #expect(!rig.ax.calls.contains("selection"), "\(name)") }
+            #expect(!rig.ax.calls.contains("selection"), "\(name)")
         }
     }
 
@@ -593,8 +898,7 @@ import Testing
         rig.front = FrontmostApp(pid: 1, bundleID: "io.github.camkeith.halo", name: "Halo", bundleURL: nil)
         await rig.give("make this friendlier")
         #expect(rig.posted == [CommandController.elsewhereNotice])
-        #expect(
-            CommandController.elsewhereNotice == "Voice commands work in notes and on text you select in other apps.")
+        #expect(CommandController.elsewhereNotice == "Voice commands work in notes and in other apps.")
         #expect(rig.ax.calls.isEmpty)
     }
 
@@ -1436,13 +1740,19 @@ extension AppCommandTests {
             CommandController.undoFailedToast(app, clipboardNotRestored: true, copy: yes),
             CommandController.undoFailedToast(app, policy: true, copy: yes, openSettings: yes),
             CommandController.notAllowedToast(app, open: yes),
+            CommandController.replacedToast(app, isDraft: true, undo: yes, copy: nil),
+            CommandController.replacedToast(app, isDraft: true, undo: nil, copy: nil),
+            CommandController.replacedToast(app, isDraft: true, undo: nil, verified: true, copy: nil),
+            CommandController.replacedToast(app, isDraft: true, undo: nil, clipboardNotRestored: true, copy: nil),
+            CommandController.copiedToast(app, copy: nil),
+            CommandController.undoFailedToast(app, copy: nil),
         ]
         for toast in toasts {
             #expect(NotificationToast.Layout.fits(message: toast.title, detail: toast.detail), "\(toast.title)")
         }
         for notice in [
-            CommandController.elsewhereNotice, CommandController.emptyNotice, CommandController.terminalNotice,
-            CommandController.addressBarNotice, CommandController.unreadableNotice, CommandController.passwordNotice,
+            CommandController.elsewhereNotice, CommandController.terminalNotice, CommandController.addressBarNotice,
+            CommandController.unreadableNotice, CommandController.passwordNotice, CommandController.noFieldNotice,
         ] {
             #expect(NotificationToast.Layout.fits(message: notice, detail: nil), "\(notice)")
         }

@@ -57,7 +57,8 @@ import Testing
             Self.titles(menu)
                 == [
                     "Start Dictation", "Paste Last Transcript", "Copy Last Transcript",
-                    "Teach Halo the Selected Word", "Record Meeting", "Parakeet Ultra · On this Mac",
+                    "Teach Halo the Selected Word", "Give a Command…", "Record Meeting",
+                    "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(Dictation())
         #expect(content.imageName == "halo-menubar-18")
@@ -70,7 +71,7 @@ import Testing
             Self.titles(Self.menu(dictation))
                 == [
                     "Insert Now", "Pause Dictation", "Cancel Dictation", "Paste Last Transcript",
-                    "Copy Last Transcript", "Teach Halo the Selected Word", "Record Meeting",
+                    "Copy Last Transcript", "Teach Halo the Selected Word", "Give a Command…", "Record Meeting",
                     "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(dictation)
@@ -220,6 +221,27 @@ import Testing
         let stored = Self.menu(Dictation(transcript: Self.transcript))
         #expect(stored.pasteItem.isEnabled)
         #expect(stored.copyItem.isEnabled)
+    }
+
+    /// add-voice-commands slice 3: the typed way into voice commands has no chord, follows the setting and runs.
+    @Test func giveACommandFollowsTheSetting() {
+        var given = 0
+        var on = true
+        let menu = StatusItemController.Menu()
+        menu.actions = StatusItemController.Actions(
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false }, giveCommand: { given += 1 },
+            canGiveCommand: { on })
+        menu.update(
+            layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
+            content: Content.make(Dictation()), shortcuts: .fixed())
+        menu.menu.update()
+        #expect(!menu.commandItem.isHidden && menu.commandItem.isEnabled)
+        #expect(menu.commandItem.keyEquivalent.isEmpty)
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.commandItem))
+        #expect(given == 1)
+        on = false
+        menu.menu.update()
+        #expect(!menu.commandItem.isEnabled)
     }
 
     /// add-personalization D13: the item is there with its hint and recorded chord, enabled when there is an app

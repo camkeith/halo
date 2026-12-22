@@ -29,6 +29,8 @@ import HaloUI
     let noteID: String
     let kind: CommandJob.Kind
     let source: String
+    /// Every selected word is the person's own: none came from outside Halo or from a model.
+    let isOwnWriting: Bool
     /// The selection or the caret on the screen; the panel opens beside it.
     let anchor: CGRect
     private let selection: NSRange
@@ -67,6 +69,9 @@ import HaloUI
             kind = .change
             source = selected
             selection = range
+        }
+        isOwnWriting = !view.taintRuns.contains {
+            $0.label != .firstParty && $0.start < NSMaxRange(range) && $0.end > range.location
         }
         anchor = Self.anchor(of: range, in: view)
     }

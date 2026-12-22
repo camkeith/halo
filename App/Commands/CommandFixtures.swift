@@ -77,6 +77,34 @@
                     return window(state)
                 }
             ),
+            (
+                "command-panel-typed-empty",
+                {
+                    window(
+                        CommandPanelState(instruction: "", kind: .write, content: .typing, source: .command))
+                }
+            ),
+            (
+                "command-panel-draft",
+                {
+                    window(
+                        draft(
+                            .result(
+                                .blocks([
+                                    .text("Hi Jon,\n\nFriday at 14:30 works for me. I'll bring the floor plan.")
+                                ])),
+                            warnings: [.notInSource(["14:30"])]))
+                }
+            ),
+            (
+                "command-panel-question-kept",
+                {
+                    window(
+                        CommandPanelState(
+                            instruction: "When is the rent due?", kind: .write, content: .message(.quickAskBusy),
+                            startedAt: started, source: .command))
+                }
+            ),
             ("command-panel-failed", { window(write(.message(.unusable))) }),
             ("command-panel-no-model", { window(write(.message(.noModel))) }),
             ("command-panel-too-long", { window(change("Make this shorter", .message(.tooMuchText))) }),
@@ -112,6 +140,15 @@
                 instruction: instruction, kind: .change, content: content, warnings: warnings, startedAt: started)
         }
 
+        /// Nothing selected in Mail (slice 3): new text from the command alone, with the checks naming "your command".
+        private static func draft(
+            _ content: CommandPanelState.Content, warnings: [CommandGuard.Warning] = []
+        ) -> CommandPanelState {
+            CommandPanelState(
+                instruction: "Write to Jon that Friday works and I'll bring the floor plan", kind: .write,
+                content: content, warnings: warnings, startedAt: started, source: .command)
+        }
+
         /// Text selected in Mail (slice 2): a change, with the checks naming "your text".
         private static let appDiff = CommandPanelState.Content.result(
             .difference([
@@ -124,7 +161,8 @@
 
         private static func app(_ content: CommandPanelState.Content) -> CommandPanelState {
             CommandPanelState(
-                instruction: "Make this friendlier", kind: .change, content: content, startedAt: started, inNote: false)
+                instruction: "Make this friendlier", kind: .change, content: content, startedAt: started,
+                source: .text)
         }
 
         private static func window(_ state: CommandPanelState) -> NSWindow {
