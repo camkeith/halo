@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import HaloCore
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -212,6 +213,84 @@ import Testing
         #expect(model.draft.start == Self.date(9, 12))
         #expect(model.draft.end == Self.date(9, 13))
         #expect(model.suggestion == nil)
+    }
+
+    // MARK: Keys
+
+    /// The editor in a window, with what its buttons and keys called.
+    @MainActor private final class Mounted {
+        let window: NSWindow
+        var calls: [String] = []
+
+        init(_ model: CalendarEventEditorModel) {
+            window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 380, height: 720), styleMask: [.titled], backing: .buffered,
+                defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(
+                rootView: CalendarEventEditorView(
+                    model: model, save: { [weak self] in self?.calls.append("save") },
+                    cancel: { [weak self] in self?.calls.append("cancel") }, delete: nil, useNewer: {}, keepMine: {}))
+            window.makeKeyAndOrderFront(nil)
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+
+        /// The field whose placeholder is `placeholder`, first in the window.
+        func field(_ placeholder: String) -> NSTextField? {
+            func find(_ view: NSView) -> NSTextField? {
+                if let field = view as? NSTextField, field.placeholderString == placeholder { return field }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return window.contentView.flatMap(find)
+        }
+
+        func press(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
+        }
+    }
+
+    @Test func returnInTheTitleAndCommandReturnSaveAndEscapeCancels() async throws {
+        let mounted = Mounted(editor())
+        defer { mounted.window.close() }
+        try #require(await eventually { mounted.field("New Event") != nil })
+        try #require(mounted.window.makeFirstResponder(mounted.field("New Event")))
+        try mounted.press(36, "\r")
+        try #require(await eventually { mounted.calls == ["save"] })
+        try mounted.press(36, "\r", .command)
+        try #require(await eventually { mounted.calls == ["save", "save"] })
+        try mounted.press(53, "\u{1b}")
+        #expect(await eventually { mounted.calls == ["save", "save", "cancel"] })
+    }
+
+    @Test func noKeySavesAnEventThatEndsBeforeItStarts() async throws {
+        let model = editor()
+        model.setEnd(Self.date(9, 8))
+        let mounted = Mounted(model)
+        defer { mounted.window.close() }
+        try #require(await eventually { mounted.field("New Event") != nil })
+        try #require(mounted.window.makeFirstResponder(mounted.field("New Event")))
+        try mounted.press(36, "\r")
+        try mounted.press(36, "\r", .command)
+        try mounted.press(53, "\u{1b}")
+        try #require(await eventually { !mounted.calls.isEmpty })
+        #expect(mounted.calls == ["cancel"])
+    }
+
+    @Test func returnAcceptsATypedTimeBeforeItSaves() async throws {
+        let model = editor()
+        model.draft.title = "Lunch with Jon tomorrow at noon"
+        let mounted = Mounted(model)
+        defer { mounted.window.close() }
+        try #require(await eventually { mounted.field("New Event") != nil })
+        try #require(mounted.window.makeFirstResponder(mounted.field("New Event")))
+        try mounted.press(36, "\r")
+        try #require(await eventually { model.draft.title == "Lunch with Jon" })
+        #expect(mounted.calls.isEmpty)
     }
 
     @Test func anExistingEventsTitleIsNeverReadForATime() {

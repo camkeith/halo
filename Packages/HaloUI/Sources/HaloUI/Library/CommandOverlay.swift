@@ -22,12 +22,15 @@ public struct PaletteContext: Equatable, Sendable {
     public var quickAskHint: String?
     /// True when the window draws a Timeline rail with the now line (improve-timeline D9).
     public var canScrollToNow: Bool
+    /// True while Calendar can add an event: this build may change calendars and has access (add-calendar-editing).
+    public var canAddEvents: Bool
 
     public init(
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
         availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false,
         copyLastTranscriptHint: String? = nil, askWorking: Bool = false, quickAskHint: String? = nil,
-        canScrollToNow: Bool = false, meetingOpen: Bool = false, recordMeetingHint: String? = nil
+        canScrollToNow: Bool = false, meetingOpen: Bool = false, recordMeetingHint: String? = nil,
+        canAddEvents: Bool = false
     ) {
         self.registry = registry
         self.section = section
@@ -40,6 +43,7 @@ public struct PaletteContext: Equatable, Sendable {
         self.askWorking = askWorking
         self.quickAskHint = quickAskHint
         self.canScrollToNow = canScrollToNow
+        self.canAddEvents = canAddEvents
     }
 }
 
@@ -58,6 +62,7 @@ public enum PaletteCommand: Hashable, Sendable {
     /// Calendar's Day, Week, Month and Year, by index 1 to 4 (D20).
     case calendarView(Int)
     case goToDate
+    case newEvent
     /// Scrolls the Timeline rail back to the now line (improve-timeline D9). Not "Today", which is a Lens range.
     case scrollToNow
     case openSettings
@@ -81,6 +86,7 @@ public enum PaletteCommand: Hashable, Sendable {
         case .today: "Today"
         case .calendarView(let index): ["Day", "Week", "Month", "Year"][min(max(index, 1), 4) - 1]
         case .goToDate: "Go to Date…"
+        case .newEvent: "New Event"
         case .scrollToNow: "Scroll to Now"
         case .openSettings: "Open Settings"
         case .diagnostics: "Halo Diagnostics"
@@ -107,6 +113,7 @@ public enum PaletteCommand: Hashable, Sendable {
         case .today: "T"
         case .calendarView(let index): LibraryShortcuts.calendarView(index: index).display
         case .goToDate: LibraryShortcuts.goToDate.display
+        case .newEvent: LibraryShortcuts.newEvent.display
         case .recordMeeting, .stopRecording: context.recordMeetingHint
         case .newChat: LibraryShortcuts.newAskChat.display
         case .quickAsk: context.quickAskHint
@@ -128,6 +135,7 @@ public enum PaletteCommand: Hashable, Sendable {
         if registry.shipped.contains(.folders) { commands.append(.newFolder) }
         if context.section == .calendar {
             commands += [.previousPeriod, .nextPeriod, .today] + (1...4).map(PaletteCommand.calendarView) + [.goToDate]
+            if context.canAddEvents { commands.append(.newEvent) }
         }
         if context.canScrollToNow { commands.append(.scrollToNow) }
         commands += [.openSettings, .diagnostics]

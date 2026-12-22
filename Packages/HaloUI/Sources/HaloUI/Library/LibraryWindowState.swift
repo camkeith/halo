@@ -345,6 +345,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var trash: [LibraryTrashItem]
     /// Number of Ask chats writing or waiting, supplied by the Ask owner.
     public var askWorkingCount = 0
+    /// Calendar can add an event now, supplied by the Calendar owner (add-calendar-editing 1.12).
+    public var canAddCalendarEvents = false
     /// Names in notes and meetings that could mean two people and wait in the Inbox, supplied by its owner.
     public var inboxCount = 0
     public var load: LibraryLoadState
@@ -1065,7 +1067,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             hasLastTranscript: hasLastTranscript,
             copyLastTranscriptHint: copyLastTranscriptHint, askWorking: askWorkingCount > 0,
             quickAskHint: quickAskHint, canScrollToNow: timelineShowsNow, meetingOpen: meetingOpen,
-            recordMeetingHint: recordMeetingHint)
+            recordMeetingHint: recordMeetingHint, canAddEvents: canAddCalendarEvents)
     }
 
     /// A meeting records or is paused: Record reads Stop Recording.
@@ -1085,7 +1087,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .searchLibrary: focusSearchRequest += 1
             case .showTrash: select(.section(.trash))
             case .newFolder: sheet = .newFolder(parentID: nil)
-            case .previousPeriod, .nextPeriod, .today, .calendarView, .goToDate: return .calendar(command)
+            case .previousPeriod, .nextPeriod, .today, .calendarView, .goToDate, .newEvent: return .calendar(command)
             case .scrollToNow: scrollTimelineToNow()
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics

@@ -25,6 +25,8 @@ import SwiftUI
     /// The toolbar subtitle while a query is active ("3 results", "" while the first answer is pending), nil when none
     /// is: Calendar searches its own events, so the library's count of its items would be wrong here.
     @ObservationIgnored var onSearchSubtitle: (@MainActor (String?) -> Void)?
+    /// Whether New Event can act changed; the Command-K palette lists it only then.
+    @ObservationIgnored var onCanAddEvents: (@MainActor (Bool) -> Void)?
     /// The mounted title's action, also invoked by the View menu.
     @ObservationIgnored var activatePeriodTitle: (() -> Void)?
     @ObservationIgnored var activateHiddenList: (() -> Void)?
@@ -80,6 +82,7 @@ import SwiftUI
         popovers.focusMonthPill = { [weak self] in self?.focusMonthPill($0) }
         popovers.canAddEvents = { [weak self] in self?.canAddEvents ?? false }
         popovers.newEvent = { [weak self] in self?.newEvent() }
+        popovers.newAllDayEvent = { [weak self] in self?.newEvent(at: $0, allDay: true) }
         popovers.editEvent = { [weak self] in self?.editEvent($0) }
         popovers.cancelNudge = { [weak self] in self?.cancelNudge() ?? false }
         popovers.moveEvent = { [weak self] key, minutes, days in
@@ -165,6 +168,8 @@ import SwiftUI
             invalidateSearch()
         }
         model.service.updateVisibility(sectionShown: sectionShown, windowVisible: windowVisible)
+        // Five minutes out of sight drops the overlay, and with it the unsaved event's block.
+        if visible, editor != nil { drawDraft() }
         (clock as? LibraryCalendarClock)?.setSurfaceVisible(visible)
         updateDayLedgerDisplay()
     }
@@ -423,18 +428,31 @@ import SwiftUI
         }
     }
 
+    /// A double-click on a Month day: the next half hour today, else 9 AM.
+    func newEvent(onDay day: Date) {
+        let start =
+            calendar.isDate(day, inSameDayAs: now)
+            ? CalendarWriteTimes.newEvent(at: now, calendar: calendar).start
+            : calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+        newEvent(at: start)
+    }
+
     private func newEventTimes(at date: Date?, allDay: Bool) -> (Date, Date) {
         let calendar = self.calendar
         let days = visibleDays
+        // The cursor outlives a change of period or view, where nobody sees it.
+        let cursor = model.slotCursor.flatMap { slot in
+            days.contains { calendar.isDate($0, inSameDayAs: slot) } ? slot : nil
+        }
         let today =
             days.isEmpty
             ? model.period.interval.contains(now) : days.contains { calendar.isDate($0, inSameDayAs: now) }
         let first = days.first ?? model.period.interval.start
         if allDay {
-            let day = calendar.startOfDay(for: date ?? model.slotCursor ?? (today ? now : first))
+            let day = calendar.startOfDay(for: date ?? cursor ?? (today ? now : first))
             return (day, calendar.date(byAdding: .day, value: 1, to: day) ?? day)
         }
-        if let slot = date ?? model.slotCursor {
+        if let slot = date ?? cursor {
             return (slot, slot.addingTimeInterval(Double(CalendarWriteTimes.defaultMinutes) * 60))
         }
         if today {
@@ -468,6 +486,10 @@ import SwiftUI
             editorModel.isLoadingDetail = true
             if let read = await model.service.detail(for: occurrence, presentation: nil) {
                 editorModel.loaded(notes: read.notes, alerts: read.alerts)
+            } else if model.service.access != .fullAccess {
+                guard editor === editorModel else { return }
+                closeEditor()
+                postCalendarToast(CalendarToast(title: CalendarToastCopy.failure(.accessLost, undoing: false)))
             } else {
                 editorModel.isLoadingDetail = false
                 editorModel.isGone = true
@@ -644,12 +666,25 @@ import SwiftUI
         return true
     }
 
+    var hasNudge: Bool { nudge != nil }
+
+    /// Saves the waiting presses when nobody can answer a question anymore: a move that would ask one goes back.
+    func settleNudge() async {
+        guard let nudge else { return }
+        if settings.editing, !CalendarWriter.asks(before: nudge.occurrence) {
+            await saveNudge()
+        } else {
+            _ = cancelNudge()
+        }
+    }
+
     /// The window closes or editing is turned off: write what is waiting, then take the entries out of Undo, so
-    /// Undo cannot write afterwards.
+    /// Undo cannot write afterwards. An open question is answered with Cancel.
     func finishChanges() {
+        if writer.prompt != nil { writer.answer(.cancel) }
         closeEditor()
         Task {
-            await saveNudge()
+            await settleNudge()
             await writer.flush()
             writer.clearUndo()
         }
@@ -1047,6 +1082,7 @@ import SwiftUI
             let views = CalendarViewKind.allCases
             if views.indices.contains(index - 1) { showView(views[index - 1]) }
         case .goToDate: activatePeriodTitle?()
+        case .newEvent: newEvent()
         default: break
         }
     }
@@ -1194,6 +1230,7 @@ struct CalendarSectionView: View {
         .onAppear { section.viewAppeared(mount) }
         .onDisappear { section.viewDisappeared(mount) }
         .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
+        .onChange(of: section.canAddEvents, initial: true) { _, can in section.onCanAddEvents?(can) }
         .onChange(of: section.searchSubtitle(query: query), initial: true) { _, subtitle in
             section.onSearchSubtitle?(subtitle)
         }

@@ -12,9 +12,11 @@ import Testing
         var backend: FakeCalendarBackend { harness.model.backend }
     }
 
-    private func makeFixture(available: Bool = true) async throws -> Fixture {
+    private func makeFixture(available: Bool = true, guests: Bool = false) async throws -> Fixture {
+        var event = CalendarModelHarness.event("a", title: "Standup", day: 9, hour: 10)
+        event.fields.hasAttendees = guests
         let harness = CalendarSectionHarness(
-            events: [CalendarModelHarness.event("a", title: "Standup", day: 9, hour: 10)],
+            events: [event],
             configure: { $0.editing = true })
         harness.section.isEditingAvailable = { available }
         harness.section.nudgeDelay = .seconds(3600)
@@ -83,6 +85,69 @@ import Testing
         for _ in 0..<4 { fixture.section.nudgeSelection(minutes: 15, fromKeyboard: false) }
         await fixture.section.saveNudge()
         #expect(fixture.backend.writes.count == 1)
+    }
+
+    @Test func closingTheWindowSavesAWaitingMoveAndTakesItsUndoAway() async throws {
+        let fixture = try await makeFixture()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        fixture.section.undoManager = { undo }
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        fixture.section.model.selection = .event(key)
+        fixture.section.nudgeSelection(minutes: 15, fromKeyboard: false)
+        #expect(fixture.section.hasNudge)
+        fixture.section.finishChanges()
+        try #require(await eventually { fixture.backend.writes.count == 1 })
+        try #require(await eventually { !undo.canUndo && !fixture.section.writer.hasUnfinishedWork })
+        #expect(!fixture.section.hasNudge)
+    }
+
+    @Test func closingTheWindowPutsAMoveThatWouldAskBack() async throws {
+        let fixture = try await makeFixture(guests: true)
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        let start = try #require(fixture.section.model.occurrences[key]?.start)
+        fixture.section.model.selection = .event(key)
+        fixture.section.nudgeSelection(minutes: 15, fromKeyboard: false)
+        try #require(
+            await eventually { fixture.section.model.occurrences[key]?.start == start.addingTimeInterval(900) })
+        fixture.section.finishChanges()
+        try #require(await eventually { fixture.section.model.occurrences[key]?.start == start })
+        #expect(fixture.section.writer.prompt == nil)
+        #expect(fixture.backend.writes.isEmpty)
+    }
+
+    @Test func closingTheWindowAnswersAnOpenQuestionWithCancel() async throws {
+        let fixture = try await makeFixture(guests: true)
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        fixture.section.deleteEvent(key)
+        try #require(await eventually { fixture.section.writer.prompt == .guests(deleting: true) })
+        fixture.section.finishChanges()
+        #expect(fixture.section.writer.prompt == nil)
+        try #require(await eventually { !fixture.section.writer.hasUnfinishedWork })
+        #expect(fixture.backend.writes.isEmpty)
+    }
+
+    @Test func turningEditingOffWritesTheWaitingDelete() async throws {
+        let fixture = try await makeFixture()
+        fixture.section.deleteDelay = { .seconds(3600) }
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        fixture.section.deleteEvent(key)
+        try #require(await eventually { fixture.section.writer.hasWaitingDeletes })
+        #expect(fixture.backend.writes.isEmpty)
+        fixture.section.update { $0.editing = false }
+        try #require(await eventually { fixture.backend.writes == ["remove this"] })
+    }
+
+    @Test func losingAccessWhileAnEventOpensClosesTheEditorAndSaysWhy() async throws {
+        let fixture = try await makeFixture()
+        var toasts: [String] = []
+        fixture.section.postCalendarToast = { toasts.append($0.title) }
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        fixture.harness.model.database.setAuthorization(.denied)
+        fixture.section.editEvent(key)
+        try #require(await eventually { !toasts.isEmpty })
+        #expect(toasts == ["Halo can't change your calendar anymore."])
+        #expect(fixture.section.editor == nil)
     }
 
     @Test func theKeyboardNudgeDoesNothingWhileVoiceOverRuns() async throws {

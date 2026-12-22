@@ -145,6 +145,21 @@ import Testing
         #expect(!dictations.rows.map(\.title).contains("View as Calendar"))
     }
 
+    /// New Event is listed only in Calendar and only while it can act (add-calendar-editing 1.12).
+    @Test func newEventIsOfferedOnlyWhileCalendarCanAddOne() {
+        func titles(_ section: LibrarySection, canAdd: Bool) -> [String] {
+            var window = LibraryWindowState(registry: .shipping)
+            window.select(.section(section))
+            window.canAddCalendarEvents = canAdd
+            return PaletteCommand.available(in: window.paletteContext).map(\.title)
+        }
+        #expect(titles(.calendar, canAdd: true).contains("New Event"))
+        #expect(!titles(.calendar, canAdd: false).contains("New Event"))
+        #expect(!titles(.dictations, canAdd: true).contains("New Event"))
+        var window = LibraryWindowState(registry: .shipping)
+        #expect(window.run(.command(.newEvent)) == .calendar(.newEvent))
+    }
+
     /// Scroll to Now is offered only where the rail draws the now line (improve-timeline D9); Today stays a Calendar
     /// command.
     @Test func scrollToNowFollowsTheRail() {

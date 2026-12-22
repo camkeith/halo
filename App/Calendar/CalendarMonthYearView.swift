@@ -111,6 +111,9 @@ struct CalendarMonthView: View {
         .background {
             (day.isInMonth ? HaloTokens.Color.ground : HaloTokens.Color.sunken).color
                 .onTapGesture { model.selection = nil }
+                .simultaneousGesture(
+                    TapGesture(count: 2).onEnded { section.newEvent(onDay: day.date) },
+                    including: section.canAddEvents ? .all : .subviews)
         }
         .overlay(alignment: .topLeading) {
             Rectangle().fill(HaloTokens.Color.rule.color).frame(height: 1)

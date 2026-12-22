@@ -2932,25 +2932,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let notices = self?.dictation?.settings.keepNoticesOnScreen ?? .standard
             return .seconds(notices == .standard ? 10 : 20)
         }
-        section.postCalendarToast = { [weak self] toast in
-            var action: NoticeCenter.FeatureToast.Action?
-            if let undo = toast.undo {
-                action = NoticeCenter.FeatureToast.Action(CalendarToastCopy.undo) {
-                    undo()
-                    return true
-                }
-            }
-            self?.notices?.postToast(
-                NoticeCenter.FeatureToast(
-                    key: "calendar.change", title: toast.title, detail: toast.detail, life: 10, primary: action))
-        }
-        section.retireCalendarToast = { [weak self] in self?.notices?.retireToast(key: "calendar.change") }
+        section.postCalendarToast = { [weak self] in self?.notices?.postToast($0.notice) }
+        section.retireCalendarToast = { [weak self] in self?.notices?.retireToast(key: CalendarToast.key) }
         if CalendarEditing.isAvailable, let router = section.router as? CalendarDefaultRouter {
             router.deleteEvent = { [weak section] in section?.deleteEvent($0) }
             router.editEvent = { [weak section] in section?.editEvent($0) }
             router.duplicateEvent = { [weak section] in section?.duplicateEvent($0) }
         }
-        calendarTermination = CalendarTermination(writer: section.writer)
+        calendarTermination = CalendarTermination(
+            writer: section.writer, hasPresses: { [weak section] in section?.hasNudge ?? false },
+            savePresses: { [weak section] in await section?.settleNudge() })
     }
 
     static func makeCalendarSection(
@@ -2987,6 +2978,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         section.onSearchSubtitle = { [weak library] subtitle in
             library?.state.ownerSearchSubtitles[.calendar] = subtitle
         }
+        section.onCanAddEvents = { [weak library] can in library?.state.canAddCalendarEvents = can }
         section.showNotice = { [weak library] notice in library?.state.notice = notice }
         section.commandTIsFree = CalendarChordTip.commandTIsFree(registry: library.state.registry)
         return section

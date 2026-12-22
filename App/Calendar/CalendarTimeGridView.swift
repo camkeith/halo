@@ -739,6 +739,7 @@ struct CalendarDayHeaderView: View {
                 ForEach(grid.days, id: \.self) { day in
                     dayTitle(day, calendar: calendar)
                         .frame(width: strip.columnWidth, height: Self.dayRowHeight)
+                        .overlay { addTarget(day) }
                         .offset(x: strip.x(ofColumn: strip.window.column(of: day)))
                 }
             }
@@ -746,6 +747,11 @@ struct CalendarDayHeaderView: View {
             .clipped()
             if allDay.rowCount > 0 {
                 ZStack(alignment: .topLeading) {
+                    ForEach(grid.days, id: \.self) { day in
+                        addTarget(day)
+                            .frame(width: strip.columnWidth, height: rows.total)
+                            .offset(x: strip.x(ofColumn: strip.window.column(of: day)))
+                    }
                     ForEach(allDay.segments, id: \.self) { segment in
                         allDayBar(segment, rows: rows)
                     }
@@ -782,6 +788,18 @@ struct CalendarDayHeaderView: View {
         }
         .onChange(of: strip.isMoving) { _, moving in
             if moving { hoveredAllDay = nil }
+        }
+    }
+
+    /// A double-click on a day's header or its empty all-day row adds an all-day event (add-calendar-editing 1.12).
+    /// The strip has no height in a week without all-day events, so the header is a target too.
+    @ViewBuilder private func addTarget(_ day: Date) -> some View {
+        if context.popovers.canAddEvents() {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    if !strip.isMoving { context.popovers.newAllDayEvent(day) }
+                }
+                .accessibilityHidden(true)
         }
     }
 

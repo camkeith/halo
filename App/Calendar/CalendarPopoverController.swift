@@ -325,6 +325,7 @@ extension EnvironmentValues {
     /// The section's ways into the editor (add-calendar-editing 1.12, 2.2); unset, nothing offers them.
     var canAddEvents: () -> Bool = { false }
     var newEvent: () -> Void = {}
+    var newAllDayEvent: (Date) -> Void = { _ in }
     var editEvent: (OccurrenceKey) -> Void = { _ in }
     var cancelNudge: () -> Bool = { false }
     /// VoiceOver's move actions: minutes and days.
