@@ -566,6 +566,7 @@ import Testing
         transcript_segment: id meeting_id track pass start_ms end_ms taint gated speaker_moved
         vault_recovery_confirmation: singleton envelope_digest proof
         vocabulary_tombstone: id created_at
+        writing_sign: id kind trait value source dictation_id day created_at
         """
 
     /// Every watched column alone, on a copy of its table (audit run-1): text that only grows is quiet, also after white
