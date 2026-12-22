@@ -221,14 +221,16 @@ public final class LiveShortcuts {
         $0 != .pauseDictation && $0 != .quickAsk && $0 != .markMoment
     }
 
+    /// What `suspend(_:)` turns off. Quick Ask and Mark Moment too, so their probes never read Halo's own registration
+    /// as another app's; enabling them again registers each only while its owner holds a handler.
+    static let suspended = ShortcutAction.allCases.filter { $0 != .pauseDictation }
+
     /// Disables (`true`) or re-enables (`false`) the always-on shortcuts while the onboarding
     /// Shortcuts step shows (D4). Pause stays disabled either way, as `install()`
     /// leaves it. KeyboardShortcuts keeps disabled names in memory only, so a quit or crash
     /// never leaves a shortcut off.
     public func suspend(_ on: Bool) {
-        // Quick Ask and Mark Moment too, so their probes never read Halo's own registration as another app's; enabling
-        // them again registers each only while its owner holds a handler.
-        let names = (Self.alwaysOn + [.quickAsk, .markMoment]).map(\.name)
+        let names = Self.suspended.map(\.name)
         if on {
             KeyboardShortcuts.disable(names)
         } else {

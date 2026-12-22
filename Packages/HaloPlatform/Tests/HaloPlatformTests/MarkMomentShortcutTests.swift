@@ -41,6 +41,15 @@ import Testing
         #expect(LiveShortcuts.alwaysOn.count == ShortcutAction.allCases.count - 3)
     }
 
+    /// Onboarding's Shortcuts step probes every stored chord for another app's claim, so Halo's own registrations are
+    /// off meanwhile, a recording meeting's Mark Moment included.
+    @Test func theShortcutsStepSuspendsIt() {
+        #expect(LiveShortcuts.suspended.contains(.markMoment))
+        #expect(LiveShortcuts.suspended.contains(.quickAsk))
+        #expect(Set(LiveShortcuts.suspended).isSuperset(of: LiveShortcuts.alwaysOn))
+        #expect(!LiveShortcuts.suspended.contains(.pauseDictation), "`suspend` always leaves Pause off")
+    }
+
     @Test func itsDefaultIsOptionCommandBAndNoOtherActionUsesIt() {
         let chord = SessionHotkey(keyCode: UInt32(kVK_ANSI_B), carbonModifiers: UInt32(optionKey | cmdKey))
         #expect(DictationShortcuts.defaultChords[.markMoment] == chord)
