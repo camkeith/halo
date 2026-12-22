@@ -30,7 +30,7 @@ const VIEWS: ReadonlyArray<readonly [View, string, ReactNode]> = [
   [
     'notch',
     'The notch',
-    'While you talk, the notch shows that Halo is listening, and for how long. Point at it for the dial: paste or copy your last words, change the microphone, or ask. An optional shelf keeps your recent dictations there to copy.',
+    'While you talk, the notch shows that Halo is listening, and for how long. Point at it for the dial: paste or copy your last words, record a meeting, change the microphone, or ask. While a meeting records, a gold dot stays beside it. An optional shelf keeps your recent dictations there to copy.',
   ],
   [
     'ask',
@@ -63,9 +63,9 @@ const WRITE = 600; // ms the streak runs
 /** The dial's row at rest, with the app's names and places (DialCatalog). */
 const DIAL = [
   ['mic', 'Start dictation', 'Fn'],
-  ['insert', 'Paste into Mail', '⌃⌘V'],
+  ['insert', 'Paste into Mail', '⌃⌘V Option: as spoken'],
   ['copy', 'Copy last dictation', '⌃⌘C'],
-  ['quote', 'Paste as spoken into Mail', ''],
+  ['record', 'Record meeting', '⌥⌘R'],
   ['stack', 'recent', ''],
   ['level', 'Microphone: MacBook Pro Microphone', ''],
   ['ask', 'Quick Ask', '⌃⌘K'],

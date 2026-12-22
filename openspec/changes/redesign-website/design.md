@@ -150,7 +150,7 @@ Nothing can be downloaded yet, so the page describes what Halo 0.0.2 will contai
 | Works today | Coming next |
 |---|---|
 | Dictation: hold, hands-free, toggle, pause; cleanup with Undo AI Edit | An agent that edits and uses tools, with Undo |
-| Dictionary, names on screen, learning from corrections, Teach Halo, snippets | Voice commands in other apps |
+| Dictionary, names on screen, learning from corrections, Teach Halo, snippets | |
 | History with replay, crash recovery, full-text search, open at login | |
 | Notes: Markdown, links both ways, versions, import of a folder or vault, export | |
 | Meetings: no bot, two tracks, live captions, transcript, replay | |
@@ -159,7 +159,8 @@ Nothing can be downloaded yet, so the page describes what Halo 0.0.2 will contai
 | Search by meaning, with an optional download | |
 | Meeting summaries, decisions, suggested action items and export of one meeting | |
 | Telling the speakers of a call apart, with names you type (since 0.1.0) | |
-| Chapters in a meeting, and changing a note by voice (since 0.1.0; the page does not mention them yet) | |
+| Changing text by voice in a note or another app, a style for each kind of writing, a language for each app, and a meeting at the notch (since 0.1.0) | |
+| Chapters in a meeting (since 0.1.0; the page does not mention them yet) | |
 
 The second column carries one label, "Coming next", where it is shown. `next` in `site.ts` has one switch per feature and `Soon.astro` draws the label, so shipping one is a one-word change that `site-check` enforces. "Who said it" lost its label with 0.1.0: Halo numbers the voices and you type the names, so the text says that.
 
