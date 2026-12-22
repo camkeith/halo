@@ -326,7 +326,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
-        live.loginItemFailed = sources.loginItem.setupRefused
+        live.loginItemFailed = sources.loginItem.setupRefused(status: live.loginItem)
         if let meetings = sources.meetings { live.calendar = meetings.calendarAccess() }
         refreshSpeech()
         updateMeter()

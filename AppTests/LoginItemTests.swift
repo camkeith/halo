@@ -125,9 +125,15 @@ import Testing
         service.status = .enabled
         comeBack()
         #expect(controller.loginItemRow == (.enabled, false))
-
-        // A change in General takes the place of the one on Complete, refused or not.
+        // Turned off there later: macOS refused nothing this time, so the line does not come back.
         service.status = .notRegistered
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, false))
+
+        // Refused on Complete again, a change in General takes its place, refused or not.
+        loginItem.finishSetup(choice: true)
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, true))
         controller.setOpenAtLogin(true)
         #expect(controller.loginItemRow == (.notRegistered, true))
         comeBack()

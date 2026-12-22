@@ -57,8 +57,11 @@ struct LoginItem {
     }
 
     /// macOS refused the choice made on Complete, and neither a later change in General nor Login Items has settled it.
-    var setupRefused: Bool {
+    /// `status` is what macOS reports now: once it is what was asked for, the refusal is over and forgotten, so turning
+    /// Halo off again in Login Items is not taken for one.
+    func setupRefused(status: GeneralSettingsViewState.LoginItem) -> Bool {
         guard let refused = setup.refused else { return false }
-        return GeneralSettingsViewState(loginItem: status()).openAtLogin != refused
+        if GeneralSettingsViewState(loginItem: status).openAtLogin == refused { setup.refused = nil }
+        return setup.refused != nil
     }
 }

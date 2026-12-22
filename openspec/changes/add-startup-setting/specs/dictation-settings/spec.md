@@ -28,6 +28,7 @@ The General pane SHALL show "Open Halo at login", bound to `SMAppService.mainApp
 #### Scenario: macOS refuses the choice made on Complete
 - **WHEN** the user checks "Open Halo at login" on Complete, presses Open Halo and macOS refuses
 - **THEN** Halo opens as usual, and General shows the same line and button until the user changes the toggle or Login Items reports Halo as asked
+- **AND** once Login Items has reported it, turning Halo off there again shows no such line
 
 #### Scenario: Changed in Login Items
 - **WHEN** the user turns Halo on or off in Login Items and comes back to an open Settings window
