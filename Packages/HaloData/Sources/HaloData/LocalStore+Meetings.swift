@@ -905,38 +905,24 @@ extension LocalStore {
             }
         }
         // A stopped meeting whose track could not be salvaged at its finish (a file step or the commit failed too)
-        // keeps that recording with no frame count; nothing journals at open, so salvage it now. A `done` meeting
-        // whose track came back is `processing` again, so its final pass runs with that track before the audio
-        // window can take it; any other state stays.
+        // keeps that recording with no frame count; nothing journals at open, so salvage it now.
         let leftover = try await read { db in
             try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT r.id, r.subject_id, r.relative_path, r.wrapped_file_key FROM recording r
+                    SELECT r.id, r.relative_path, r.wrapped_file_key FROM recording r
                     JOIN meeting m ON r.subject_kind = 'meeting' AND m.id = r.subject_id
                     WHERE r.frame_count = 0 AND m.state NOT IN ('recording', 'paused')
                     """
-            ).map { row -> (meetingID: String, track: InterruptedTrack) in
-                (
-                    row["subject_id"],
-                    InterruptedTrack(
-                        recordingID: row["id"], relativePath: row["relative_path"],
-                        wrappedKey: row["wrapped_file_key"])
-                )
+            ).map { row in
+                InterruptedTrack(
+                    recordingID: row["id"], relativePath: row["relative_path"], wrappedKey: row["wrapped_file_key"])
             }
         }
         if let audioKey {
-            for (meetingID, track) in leftover {
+            for track in leftover {
                 do {
                     try await recoverTrack(track, audioKey: audioKey)
-                    try await durableWrite { db in
-                        try db.execute(
-                            sql: """
-                                UPDATE meeting SET state = 'processing' WHERE id = ? AND state = 'done'
-                                  AND EXISTS (SELECT 1 FROM recording WHERE id = ? AND frame_count > 0)
-                                """,
-                            arguments: [meetingID, track.recordingID])
-                    }
                 } catch {
                     let reason = (error as? StoreError)?.reason ?? "other"
                     HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
@@ -1012,7 +998,9 @@ extension LocalStore {
     }
 
     /// Keeps a track's complete frames and moves the file to `Audio/`. A missing or empty journal leaves no
-    /// recording; a corrupt one stays as it is with no frame count.
+    /// recording; a corrupt one stays as it is with no frame count. A `done` meeting whose track came back is
+    /// `processing` again in the same commit, so its final pass runs with that track before the audio window can take
+    /// it and before anything takes the audio for transcribed; any other state stays.
     private func recoverTrack(_ track: InterruptedTrack, audioKey: Data) async throws {
         let recordingID = track.recordingID
         let finished = "Audio/\(recordingID).haloaudio"
@@ -1059,6 +1047,11 @@ extension LocalStore {
             try db.execute(
                 sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
                 arguments: [frameCount, bytes, finished, recordingID])
+            try db.execute(
+                sql: """
+                    UPDATE meeting SET state = 'processing' WHERE state = 'done'
+                      AND id = (SELECT subject_id FROM recording WHERE id = ? AND subject_kind = 'meeting')
+                    """, arguments: [recordingID])
         }
     }
 

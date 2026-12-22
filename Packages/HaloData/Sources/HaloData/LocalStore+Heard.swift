@@ -186,7 +186,8 @@ extension LocalStore {
         guard let audioKey else { throw StoreError.notOpen }
         guard let span = Self.milliseconds(covering: samples) else { throw StoreError.invalidAudio }
         let key = Self.journalKey(meetingID: id, track: .me)
-        // A piece whose finish could not move its file, or one a stop cut off, is finished first.
+        // A piece whose finish could not move its file, or one a stop cut off, is finished first. A pass skipped it if
+        // the conversation is `done`, so it is `processing` again (`recoverTrack`).
         for recording in try await heardRecordings(id: id)
         where recording.frames == 0 && recording.id != openJournals[key]?.recordingID {
             try await salvageTrack(recordingID: recording.id, relativePath: recording.path)

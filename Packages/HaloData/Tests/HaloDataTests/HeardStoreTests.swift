@@ -41,6 +41,33 @@ import Testing
         try await store.withDatabase { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM heard_zero_pending") ?? -1 }
     }
 
+    /// The library as a finish that could not move the piece's file leaves it: no frame count, so a pass skips the piece.
+    private func unfinish(_ piece: String, _ fixture: StoreFixture, _ store: LocalStore) async throws {
+        try FileManager.default.moveItem(
+            at: fixture.root.appending(path: "Audio/\(piece).haloaudio"),
+            to: fixture.root.appending(path: "Staging/\(piece).haloaudio"))
+        try await store.withWrite { db in
+            try db.execute(
+                sql: "UPDATE recording SET frame_count = 0, relative_path = ? WHERE id = ?",
+                arguments: ["Staging/\(piece).haloaudio", piece])
+        }
+    }
+
+    /// An ended conversation of 2 s and, 10 s in, 3 s more, whose pass wrote `words` and skipped the second piece.
+    private func skippedPiece(
+        _ fixture: StoreFixture, _ store: LocalStore, words: [(start: Int, end: Int, text: String)]
+    ) async throws -> String {
+        let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+        try await heardPiece(store, id, samples: sineSamples(2 * 16_000))
+        try await heardPiece(store, id, at: 10, samples: rampSamples(3 * 16_000))
+        try await store.finishHeard(id: id, endedAt: Date())
+        try await unfinish(try #require(try await store.meeting(id: id)?.recordings.last?.id), fixture, store)
+        try await heardWords(store, id, words)
+        let record = try #require(try await store.meeting(id: id))
+        #expect(record.state == .done && record.recordings.map(\.frameCount) == [2, 0])
+        return id
+    }
+
     // MARK: A conversation
 
     @Test func twoPiecesWithAGapBecomeOneMixedConversation() async throws {
@@ -397,17 +424,85 @@ import Testing
             let input = rampSamples(2 * 16_000)
             try await heardPiece(store, id, samples: input)
             let piece = try #require(try await store.meeting(id: id)?.recordings.first?.id)
-            try FileManager.default.moveItem(
-                at: fixture.root.appending(path: "Audio/\(piece).haloaudio"),
-                to: fixture.root.appending(path: "Staging/\(piece).haloaudio"))
-            try await store.withWrite { db in
-                try db.execute(
-                    sql: "UPDATE recording SET frame_count = 0, relative_path = ?",
-                    arguments: ["Staging/\(piece).haloaudio"])
-            }
+            try await unfinish(piece, fixture, store)
             try await store.zeroHeard(id: id, samples: 0..<16_000)
             #expect(try await audio(store, id) == [silenced(input, 0..<16_000)])
         }
+    }
+
+    /// The pass skipped a piece and wrote `done`. A zero that brings the piece back makes the conversation wait for a
+    /// pass again, wherever the range is, so nothing discards audio that no pass has read.
+    @Test func aZeroThatBringsBackASkippedPieceLeavesItForAPass() async throws {
+        try await withStore { fixture, store in
+            let id = try await skippedPiece(fixture, store, words: [])
+            #expect(try await store.discardHeard(id: id) == false)
+            try await store.zeroHeard(id: id, samples: 0..<16_000)
+            let record = try #require(try await store.meeting(id: id))
+            #expect(record.state == .processing && record.recordings.map(\.frameCount) == [2, 3])
+            #expect(try await store.discardHeard(id: id) == false)
+            #expect(try await audio(store, id).last == pcm16(rampSamples(3 * 16_000)))
+            #expect(try await store.meetingIDs(in: [.processing]) == [id])
+
+            // The pass read all of it and found nothing. A zero with no piece to bring back changes no state.
+            try await heardWords(store, id, [])
+            try await store.zeroHeard(id: id, samples: 0..<16_000)
+            #expect(try await store.meeting(id: id)?.state == .done)
+            #expect(try await store.discardHeard(id: id))
+            #expect(recordingFiles(fixture).isEmpty)
+        }
+    }
+
+    /// The same piece after the next open, with no zero, with one, and with one that a crash cut off at each step.
+    @Test(arguments: [(false, nil), (true, nil), (true, .marked), (true, .resealed)] as [(Bool, HeardZeroStep?)])
+    func aSkippedPieceWaitsForAPassAfterTheNextOpen(zero: Bool, crash: HeardZeroStep?) async throws {
+        try await withStore { fixture, store in
+            let id = try await skippedPiece(fixture, store, words: [(1_200, 1_900, "huckleberry")])
+            let left = StoreFixture()
+            defer { left.remove() }
+            @Sendable func copy() throws {
+                try FileManager.default.createDirectory(
+                    at: left.root.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: fixture.root, to: left.root)
+            }
+            await store.setHeardZeroStep { if $0 == crash { try copy() } }
+            if zero { try await store.zeroHeard(id: id, samples: 0..<8_000) }
+            if crash == nil { try copy() }
+
+            let reopened = LocalStore(root: left.root, keys: fixture.keys)
+            try await reopened.open()
+            let record = try #require(try await reopened.meeting(id: id))
+            #expect(record.state == .processing && record.recordings.map(\.frameCount) == [2, 3])
+            #expect(try await reopened.meetingSegments(id: id).map(\.text) == ["huckleberry"])
+            await reopened.close()
+        }
+    }
+
+    /// The frame count and the state are one commit: with the piece back and the state still `done`, no later open
+    /// would look at it again.
+    @Test func aSkippedPieceNeverComesBackWithoutItsPass() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        var store = fixture.store()
+        try await store.open()
+        let id = try await skippedPiece(fixture, store, words: [])
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TRIGGER no_pass BEFORE UPDATE OF state ON meeting WHEN NEW.state = 'processing'
+                      BEGIN SELECT RAISE(ABORT, 'full'); END;
+                    """)
+        }
+        await store.close()
+        store = fixture.store()
+        try await store.open()
+        #expect(try await store.meeting(id: id)?.recordings.map(\.frameCount) == [2, 0])
+        try await store.withWrite { try $0.execute(sql: "DROP TRIGGER no_pass") }
+        await store.close()
+        store = fixture.store()
+        try await store.open()
+        let record = try #require(try await store.meeting(id: id))
+        #expect(record.state == .processing && record.recordings.map(\.frameCount) == [2, 3])
+        await store.close()
     }
 
     @Test func aZeroWorksInTrashAndIgnoresWhatIsGone() async throws {
@@ -608,14 +703,7 @@ import Testing
             // A pass skips a piece whose finish could not move its file, and the next open brings the piece back.
             let skipped = try await finishedHeard(store)
             let piece = try #require(try await store.meeting(id: skipped)?.recordings.first?.id)
-            try FileManager.default.moveItem(
-                at: fixture.root.appending(path: "Audio/\(piece).haloaudio"),
-                to: fixture.root.appending(path: "Staging/\(piece).haloaudio"))
-            try await store.withWrite { db in
-                try db.execute(
-                    sql: "UPDATE recording SET frame_count = 0, relative_path = ? WHERE id = ?",
-                    arguments: ["Staging/\(piece).haloaudio", piece])
-            }
+            try await unfinish(piece, fixture, store)
             try await heardWords(store, skipped, [])
             for (id, state) in [(waiting, MeetingState.processing), (failed, .failed), (skipped, .done)] {
                 #expect(try await store.meeting(id: id)?.state == state)
