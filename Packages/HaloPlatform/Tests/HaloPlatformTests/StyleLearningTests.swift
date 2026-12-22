@@ -115,6 +115,9 @@ struct StyleLearningTests {
         #expect(signs(Self.slack, "On my way") == nil)
         #expect(signs("com.apple.Notes", "On my way.") == nil)
         #expect(signs(nil, "On my way.") == nil)
+        settings.enabled = false
+        #expect(signs(Self.slack, "On my way.") == nil)
+        settings.enabled = true
         settings.add(Self.slack)
         #expect(signs(Self.slack, "On my way.") == nil)
     }

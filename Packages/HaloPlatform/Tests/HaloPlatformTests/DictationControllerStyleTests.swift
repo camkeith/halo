@@ -67,6 +67,50 @@ struct DictationControllerStyleTests {
         #expect(!rig.controller.insertionTiming.insertedText.hasPrefix("."))
     }
 
+    /// The focus moves to another app while the model works on a dictation that would put a period back: the words are
+    /// cleaned again for that app and go there without it.
+    @Test func aTargetThatMovesDuringCleanupGetsNoPeriod() async {
+        await dictate("Cameron is late.", before: "Hi ")
+        rig.cleanup.answer(.hang)
+        let second = Task { await dictate("Be there at five.", before: "Hi Cameron is late") }
+        #expect(await eventually { rig.cleanup.hungCount == 1 })
+        rig.frontmost = DictationRig.mail
+        rig.cleanup.answer(.failure(.modelNotReady))
+        rig.cleanup.releaseHung()
+        await second.value
+        #expect(rig.controller.lastOutcome == .inserted(.verified))
+        #expect(rig.controller.insertionTiming.insertedText == "Be there at five.")
+    }
+
+    /// Words that went into Halo's own window came last, so the place in the other app is forgotten.
+    @Test(arguments: [false, true])
+    func wordsInHalosOwnWindowForgetThePlace(composer usesComposer: Bool) async {
+        await dictate("Cameron is late.", before: "Hi ")
+        let note = FakeOwnTarget()
+        let composer = DictationControllerInProcessTests.FakeComposer()
+        if usesComposer {
+            rig.controller.inProcessTarget = composer.provider
+        } else {
+            rig.inserter.ownTarget = { note }
+        }
+        rig.speech.setDefaultText("See the note.")
+        let settled = rig.controller.lastOutcomeDate
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        // The composer takes no clipboard snapshot, so it schedules one sleep less.
+        #expect(await eventually { rig.clock.sleepers == (usesComposer ? 2 : 3) })
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        #expect(await eventually { rig.controller.lastOutcomeDate != settled })
+        rig.advance(.seconds(2))
+        #expect((usesComposer ? composer.words : note.inserted).count == 1)
+
+        rig.controller.inProcessTarget = nil
+        rig.inserter.ownTarget = { nil }
+        await dictate("Be there at five.", before: "Hi Cameron is late")
+        #expect(!rig.controller.insertionTiming.insertedText.hasPrefix("."))
+    }
+
     /// A look at another app in between does not lose the place.
     @Test func theMemoOutlivesALookAtAnotherApp() async {
         await dictate("Cameron is late.", before: "Hi ")

@@ -164,6 +164,9 @@ struct DictationLanguagesTests {
         #expect(settings.languages == [.es, .en])
         settings.restore(change)
         #expect(settings.languages == [.en, .es])
+        // A language the owner does not dictate in changes nothing.
+        settings.choose(.fr, for: nil)
+        #expect(settings.languages == [.en, .es])
     }
 
     @Test func theNextLanguageGoesRound() {
