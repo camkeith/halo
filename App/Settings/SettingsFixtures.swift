@@ -53,6 +53,9 @@
                 state: meetings, actions: MeetingsSettingsActions(),
                 recorder: {
                     AnyView(FixtureRecorder(text: SettingsInputs.shortcutText(.recordMeeting, lookup: shortcuts)))
+                },
+                markRecorder: {
+                    AnyView(FixtureRecorder(text: SettingsInputs.shortcutText(.markMoment, lookup: shortcuts)))
                 })
             // A check's track is drawn frozen at its first frame (add-model-self-test D15).
             let notesPane = NotesSettingsView(
@@ -800,6 +803,7 @@
             .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
             .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
             .recordMeeting: MenuKeyEquivalent(keyEquivalent: "r", modifierMask: [.option, .command]),
+            .markMoment: MenuKeyEquivalent(keyEquivalent: "b", modifierMask: [.option, .command]),
         ])
 
         /// The defaults with Show Halo Controls (⌃⇧⌘N) and Hide While Presenting (⌃⇧⌘H) bound, as they ship.

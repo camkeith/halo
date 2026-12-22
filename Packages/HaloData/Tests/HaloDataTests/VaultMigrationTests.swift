@@ -58,6 +58,7 @@ import Testing
             "v43-learned-sources",
             "v44-agent-memory",
             "v46-meeting-speakers",
+            "v52-meeting-marks",
         ]
         for pass in 1...2 {
             let store = fixture.store()

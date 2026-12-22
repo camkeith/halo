@@ -112,6 +112,10 @@ When a summary that Halo started by itself is stored, Halo SHALL post one toast 
 - **WHEN** a summary is written while another app is frontmost
 - **THEN** the toast shows and Open shows the meeting
 
+#### Scenario: Summary finishes while the person is away
+- **WHEN** the toast showed and closed while nobody used the Mac
+- **THEN** it shows once more when the person is back, and its Open works
+
 #### Scenario: Summary asked for
 - **WHEN** the user chose Summarize Again
 - **THEN** no toast shows
@@ -124,7 +128,7 @@ Every floating bar state, every property of the bar's model and every status men
 - **THEN** the parity test fails and names the item
 
 ### Requirement: Live captions card
-When Show live captions is on and a meeting is open, Halo SHALL show the latest words of each side in one card under the notch or beside the bar. Each row SHALL carry the speaker's name. Words of the call that the microphone picked up from the speakers SHALL NOT show as the person's own. The card SHALL never take focus or clicks, SHALL be off by default, and SHALL follow the hidden, presenting and locked rules.
+When Show live captions is on and a meeting is open, Halo SHALL show the latest words of each side in one card under the notch or beside the bar. Each row SHALL carry the speaker's name, and the rows SHALL NOT swap while both sides talk. Words of the call that the microphone picked up from the speakers SHALL NOT show as the person's own. The card SHALL never take focus or clicks, SHALL be off by default, and SHALL follow the hidden, presenting and locked rules.
 
 #### Scenario: Captions at the notch
 - **WHEN** captions are on and the other side speaks
@@ -133,6 +137,14 @@ When Show live captions is on and a meeting is open, Halo SHALL show the latest 
 #### Scenario: Call on speakers
 - **WHEN** the call plays through the speakers and the microphone hears it
 - **THEN** the card shows those words once, under "Others"
+
+#### Scenario: Echo confirmed first
+- **WHEN** the call plays through the speakers and the microphone's copy of its words is confirmed before the call's own
+- **THEN** the card never shows them as the person's
+
+#### Scenario: Both sides talk
+- **WHEN** both sides talk at the same time for several seconds
+- **THEN** each keeps its row
 
 #### Scenario: Captions off
 - **WHEN** captions are off
@@ -154,7 +166,11 @@ While a meeting records, Mark Moment SHALL store the current time of the recordi
 
 #### Scenario: Mark and find
 - **WHEN** the user marks a moment at 12:04 and opens the meeting after it ended
-- **THEN** the final transcript shows "Marked 0:12:04" before the words said then
+- **THEN** the final transcript shows "Marked 12:04" before the words said then
+
+#### Scenario: Press right before Stop
+- **WHEN** the user marks a moment and stops the meeting at once
+- **THEN** the mark is stored
 
 #### Scenario: Deleted meeting
 - **WHEN** a meeting is erased from Trash

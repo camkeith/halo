@@ -155,11 +155,15 @@ Slot 4 is Record Meeting (`record.circle`, the recorded chord). While a call is 
 - **It is retired** when the call ends, a meeting starts or Not now is chosen.
 - **One change the owner can notice:** while Halo is hidden for an hour the offer waits with every other toast, instead of showing on the bar. The status menu's "Record Zoom call" is still there. Hide means hide, and one rule for all notices is simpler than an exception.
 - The notice center announces the toast, so `MeetingAnnouncer` no longer announces the offer. The announcement keeps its words ("Record from the Halo menu or press Option-Command-R."), so `FeatureToast` gets one optional field, `announcement`.
+- Record and Not now carry the call they were posted for (process and app name). Record checks it again when its task runs, so a call that ends in between starts nothing, and a kept Zoom button never records or silences the Teams call that replaced it.
+- With the card gone, `MeetingNotice.status`, `showsRecordingDot` and `accessibilityLabel` go too, and the presenting hint's one text is the toast's.
 - A toast action answers at once with true or false. Record checks that the same call is still offered, starts the work in a `Task` as the stop toast's Resume does, and returns true.
 
 ### D11. Summary ready
 
 `MeetingSummarizer` gains `onWritten: ((String) -> Void)?`, called after a summary that Halo started by itself is stored. A summary the person asked for does not call it: they are looking at it. The toast is "Meeting summary ready" with Open, P2, info, key `meeting.summary`, with no meeting title in it. A newer one replaces an older one. It is not posted while that meeting's page shows in the key main window, and is retired when the meeting is opened or moved to Trash. `MeetingCoordinator.meetingTrashed(_:)` is the one place every move of a meeting to Trash goes through (its page and the stop toast); Delete Now and Empty Trash erase only meetings already in Trash.
+
+As built: the coordinator owns the toast's meeting (`summaryWritten(_:)`, `meetingSeen(_:)`) beside the recovery toast's. A meeting page tells it when it is on screen and whether its window is key, so nothing in the library window changed. A summary finished after a relaunch posts too: Halo started it by itself. A summary often finishes while nobody is at the Mac; the queue already shows such a P2 notice again on return, but the notice center had dropped a feature toast's buttons by then, so the second showing was empty. `NoticeQueue.containsFeatureNotice` now counts a notice that waits for the return.
 
 ### D12. The parity test is the rule's teeth
 
@@ -169,17 +173,22 @@ Slot 4 is Record Meeting (`record.circle`, the recorded chord). While a call is 
 - A table of the stored property names of `FloatingBarModel`, read with `Mirror`, each with its notch form or a reason. Other plans add to the bar with a property, not a state (`command-mode` a command flag, `styles-languages` a language code), and the `switch` alone would not see them.
 - A table from every status menu item title to a `DialControlID`, "in More", or `.excluded("reason")`. No single state shows every title (Pause and Resume share an item), so the test applies the idle, dictating, recording, paused and offered states in turn and checks every item, hidden ones included.
 
+As built, the test also checks that a row naming a dial control or More is true (some dial has the control under the same words, More has the row), and that its own comparison names a missing row. "Give a Command…" comes with `voice-ask-styles`, which adds its row.
+
 `always-on` adds its state to `IslandHost.shapeState` after the meeting states and before the rest state, and to this test. If a meeting and always-on are both active, the meeting draws.
 
 ### D13. One captions card for both surfaces
 
 One non-activating, click-through panel shows the last words of each side. It hangs 8 pt under the notch, or sits beside the bar (below it when there is room, otherwise above). One view for both surfaces means they cannot differ, and neither the notch shape nor the bar's size changes.
 
-- Content: at most two rows, one per speaker, the latest speaker last. Each row is the speaker's name and at most two lines of text. Me is ink, Others is ink-2. The name is always written, so color is not the only sign.
+- Content: at most two rows, one per speaker, the side whose turn began last at the bottom, so both talking at once does not swap the rows every second. Each row is the speaker's name and at most the last two lines of what they said, in SF Pro 14/20 as in the transcript (DESIGN.md: a person's words are SF Pro, the machine's New York; the plan first said New York). Me is ink, Others is ink-2. The name is always written, so color is not the only sign.
 - Source: `MeetingRecorderEvent.captions`, which already arrives about once a second per track, confirmed and tentative words.
-- **The call heard through the speakers must not read as "Me".** `LiveTranscriptSegment.gated` does not say this: it marks words taken from voice-detected windows, and those are real words. Use `BleedDetector`, which `MeetingCoordinator.store` already runs: leave out a Me segment whose verdict is `bleed`, and leave out tentative Me words while the sound plays through speakers, since only confirmed words are checked.
+- **The call heard through the speakers must not read as "Me".** `LiveTranscriptSegment.gated` does not say this: it marks words taken from voice-detected windows, and those are real words. Use `BleedDetector`, which `MeetingCoordinator.store` already runs: leave out a Me segment whose verdict is `bleed`, and leave out tentative Me words while the sound plays through speakers, since only confirmed words are checked. **The verdict can come too early:** the two tracks are confirmed on their own, so the microphone's copy can arrive before the call's words it repeats. While the call plays through speakers, Me's confirmed words therefore wait 3 s for the call's and are checked once more (`BleedDetector.repeatsCall`) before the card gets them.
 - The other side's name is the meeting's own ("Others", or what the person renamed it to), as on its page.
 - A language without live captions shows the sentence the meeting page already uses (`MeetingViewState.liveCaptionsUnavailable`).
+- Before the first words, and after the card was hidden (it keeps none), it says "The next words show here."
+- The panel's level is 24, one under the bar and the toasts (25) and under the notch (27), and the placement stays out of the corner of the display where a background toast shows. A toast inside Halo's own key window sits at that window's level, so a card beside the bar can cover it where the two meet; accepted.
+- The meeting's language, label and In person switch are read once when the card shows and again after one of them changed, not on every caption.
 - Off by default, remembered in `meetings.showLiveCaptions`. Switched in the dial, the status menu and Settings › Meetings.
 - While off or not visible, no text is collected for the card and nothing is drawn. The text lives in memory, is cleared on stop, and is never logged or announced. VoiceOver can read the card; the meeting page keeps "Read latest caption".
 - The card is drawn under the dial, so an open dial covers it.
@@ -191,9 +200,11 @@ Table `meeting_mark`: `id`, `meeting_id` (cascade), `at_ms`, `created_at`. No la
 
 - A mark can be made only while the meeting records, not while it is paused. One within 2 s of the last is ignored (a double press).
 - A press shows the toast "Moment marked" with Undo (P1, info, the catalog's 6 s for a toast with an action).
-- The transcript shows "Marked 0:12:04" before the first segment that ends after the mark. Nothing is snapped or rewritten, so a final transcript that replaces the live one keeps the marks in the right place. `MeetingSegmentInput` has only a start, so it gains `endMilliseconds`. Rejected: moving the mark back to where the turn began (the brief's MG-12). Placing it before the segment being spoken gives the same reading without changing a stored time.
+- The stored time is the press itself on the recording's clock, not the last second already saved, which can lie up to 1.5 s behind and put the mark one line early. The write stands in line with the meeting's other writes, so a press right after Resume or right before Stop is kept.
+- **Marks are not in the change journal** (an exception to "every write is journaled"): a mark is a time without words, History would have nothing to show, and Undo on the toast and Edit › Undo on the page cover it. When agent tools can write to meetings, the mark writers need an entry in their coverage test ("not yet").
+- The transcript shows "Marked 12:04" (the row times' own format; the plan first said "0:12:04") before the first segment that ends after the mark. A gap that had not begun yet stays after it. Nothing is snapped or rewritten, so a final transcript that replaces the live one keeps the marks in the right place. `MeetingSegmentInput` has only a start, so it gains `endMilliseconds`. Rejected: moving the mark back to where the turn began (the brief's MG-12). Placing it before the segment being spoken gives the same reading without changing a stored time.
 - Remove is on the row; Edit › Undo puts it back.
-- Option-Command-B is already reserved for this in `LibraryShortcuts` ("Bookmark Moment"). Other apps use it too, so it is registered only while a meeting records, through the pattern of `QuickAskRegistration` (install and remove one `KeyboardShortcuts` handler). `pauseDictation` is no model for it: that chord belongs to the dictation's session keys.
+- Option-Command-B is already reserved for this in `LibraryShortcuts` ("Bookmark Moment"). Other apps use it too, so it is registered only while a meeting records, through the pattern of `QuickAskRegistration` (install and remove one `KeyboardShortcuts` handler, `MarkMomentShortcut`). It goes the moment Stop is chosen, not when the save is done. `pauseDictation` is no model for it: that chord belongs to the dictation's session keys.
 - The symbol is `flag`, not `bookmark`: `feature/add-agent-memory` uses `bookmark` for Remember… on the same transcript rows.
 
 ### D15. Accessibility and motion
@@ -224,7 +235,7 @@ Slices 1 to 4 revert as code. Slice 5's table can stay empty.
 
 `../BUILD-ORDER.md` joins the 15 plans. Where it changed this one:
 
-- **Place.** slices 1, 2: wave 2, branch `feature/notch-meeting`; slices 3, 4, 5: wave 4, branch `feature/notch-offers`, migration `v47-meeting-marks`.
+- **Place.** slices 1, 2: wave 2, branch `feature/notch-meeting`; slices 3, 4, 5: wave 4, branch `feature/notch-offers`, migration `v47-meeting-marks`, written as `v52-meeting-marks` because other branches took v47 to v51 meanwhile; the lead may renumber it at the merge.
 - **`endMilliseconds` is built once,** by `replay` slice 1. Slice 5 uses it (5.4).
 - **Marks are markers of `replay`'s transcript text view,** or rows between segments; they add no second way to draw a line.
 - **The parity test is built here.** Changes that land later add their own entry: `styles-languages` (2.6) and `always-on` (5.5, 8.2).

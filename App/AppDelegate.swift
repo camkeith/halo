@@ -144,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var meetings: MeetingCoordinator?
     private lazy var meetingSettings = MeetingSettings(defaults: .standard)
     private var meetingRecovery: MeetingRecovery?
+    private var meetingCaptions: MeetingCaptionsController?
+    private var markMomentShortcut: MarkMomentShortcut?
     private var callDetector: CallDetector?
     private var outputRoute: OutputRouteObserver?
     private var meetingTasks: [Task<Void, Never>] = []
@@ -1186,6 +1188,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         floatingBar?.attach(meetings: coordinator)
         // The notch draws the meeting when it is Halo's surface (add-notch-meetings D4, D6).
         island?.attach(meetings: coordinator)
+        // The live captions card hangs under the notch or beside the bar, whichever draws the meeting (D13).
+        let captions = MeetingCaptionsController(
+            .init(
+                coordinator: coordinator,
+                place: { [weak self] in
+                    guard let self, let bar = floatingBar else { return nil }
+                    return MeetingCaptionsController.place(
+                        presentation: bar.presentation, meetingOnNotch: bar.meetingOnNotch,
+                        metrics: island?.host.snapshot.metrics, bar: bar.shownFrame)
+                },
+                meeting: { id in try? await store.meeting(id: id) },
+                languageSupport: { [weak self] language in
+                    MeetingPageModel.languageSupport(language, status: self?.speechStatus)
+                }))
+        meetingCaptions = captions
+        // Option-Command-B is Halo's only while a meeting records, so other apps keep it the rest of the time (D14).
+        let mark = MarkMomentShortcut(registration: DictationShortcuts.live.markMomentRegistration) {
+            [weak coordinator] in coordinator?.markMoment()
+        }
+        markMomentShortcut = mark
+        coordinator.onCanMark = { [weak mark] in mark?.setRecording($0) }
+        floatingBar?.onSync = { [weak captions] in captions?.refresh() }
         libraryModel.host.recordMeeting = { [weak self] stop in self?.recordOrStopMeeting(stop: stop) }
         libraryModel.meetingPages = MeetingPageContext(
             store: store, coordinator: coordinator,
@@ -1195,7 +1219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             echoModel: { [weak self] in MeetingModelRows.echo(coordinator: self?.resourceCoordinator) },
             downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
             openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
-            onChanged: { [weak self] in Task { await self?.libraryModel.reload() } },
+            onChanged: { [weak self] in
+                self?.meetingCaptions?.detailsChanged()
+                Task { await self?.libraryModel.reload() }
+            },
             playback: playback,
             speakerModel: { [weak self] in MeetingModelRows.speakers(coordinator: self?.resourceCoordinator) },
             downloadSpeakerModel: { [weak self] in
@@ -1203,7 +1230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             summaries: startSummaries(store, coordinator: coordinator))
         coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
-        // Meeting outcomes are toasts (#116); the bar keeps only the call offer.
+        // Every meeting notice is a toast (#116, add-notch-meetings D10).
         coordinator.onToast = { [weak self] _, toast in self?.notices?.postToast(toast) ?? false }
         coordinator.onRetireToast = { [weak self] key in self?.notices?.retireToast(key: key) }
         coordinator.onTrashedMeeting = { [weak self] id, changeSet in
@@ -1250,6 +1277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, service: llmClient, model: { languageModels.summaryModel },
                 isRecording: { [weak coordinator] in coordinator?.currentMeetingID != nil }, settings: meetingSettings))
         coordinator.onTranscript = { [weak summarizer] id in Task { await summarizer?.transcriptWritten(id) } }
+        summarizer.onWritten = { [weak coordinator] id in coordinator?.summaryWritten(id) }
         return MeetingSummaries(
             summarizer: summarizer,
             editor: MeetingSummaryEditor(
@@ -1271,6 +1299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = meetings.activity
             _ = meetings.elapsedMilliseconds
             _ = meetings.offer
+            _ = meetings.showsLiveCaptions
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.updateDictationStatus()
@@ -1323,6 +1352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Open Meeting, Open note and the notices' Open: the main window on that meeting (D16).
     private func openMeeting(_ id: String) {
+        meetings?.meetingSeen(id)
         showMainWindow()
         libraryModel.showMeeting(id)
     }
@@ -2150,6 +2180,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 self?.applyLibraryInputs()
                             })
                     },
+                    markRecorder: { [weak self] in
+                        AnyView(
+                            InAppShortcuts.recorder(.markMoment) { [weak self] in
+                                self?.updateDictationStatus()
+                                self?.island?.shortcutsChanged()
+                            })
+                    },
                     models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
                     download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) },
                     summaryNote: { [weak self] in
@@ -2382,7 +2419,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             resumeMeeting: { [weak self] in self?.meetingCommand { await $0.resume() } },
             recordOfferedCall: { [weak self] pid, appName in
                 self?.meetingCommand { await $0.recordOffer(pid: pid, appName: appName) }
-            })
+            },
+            showCaptions: { [weak self] on in self?.meetings?.showsLiveCaptions = on },
+            markMoment: { [weak self] in self?.meetings?.markMoment() })
         statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
         let tools = makeNotchTools(wiring, actions: actions, keeps: keeps)
@@ -2696,7 +2735,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             meeting: meetings.map {
                 StatusItemController.Meeting(
                     activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name,
-                    offerPID: $0.offer?.pid)
+                    offerPID: $0.offer?.pid, captionsOn: $0.showsLiveCaptions)
             })
     }
 
