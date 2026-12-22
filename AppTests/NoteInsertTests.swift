@@ -303,6 +303,11 @@ import Testing
         #expect(view.selectedRange().location == (view.string as NSString).length)
     }
 
+    /// One pass of the main run loop. `run(until:)` may not be called from an async function itself.
+    private static func passRunLoop() {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+    }
+
     /// The spec's "Image from a slash command", and a cancelled panel that changes nothing.
     @Test(arguments: [true, false])
     func imageFromSlash(chooses: Bool) async throws {
@@ -319,7 +324,7 @@ import Testing
         // Return is a later event than the typing, and only the run loop closes the typing's undo group, so the
         // test drives one pass here as the app does between two keystrokes (product audit 4). The embed that lands
         // inside the typing's own pass is `EmbedPlacementTests.slashImageInTheTypingsPass`.
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        Self.passRunLoop()
         let typed = view.string
         let before = rig.undo.undoActionName
         view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
