@@ -657,7 +657,7 @@ Targets are for an M4-class Mac on AC unless stated; "measured" cites the eviden
 
 The initial Notes Vault offers one-shot Markdown imports and explicit local exports. Import marks eligible text third-party until the owner trusts that reviewed batch. Clipping-derived text and attachments retain their provenance. Forget removes Halo’s imported copies, including later edits. Independently kept exports and older backups can retain those copies.
 
-The first Obsidian export includes current notes and supported attachments, with an explicit option for retained Git history. Export Everything includes the supported logical tables, the displayed dictation text and explicit corrections, and inert Canvas and Base payloads with their original relative names. Ask and meeting exports require their own producers. The recovery key must be verified before a persistent Notes write or import. An ordinary reissue keeps existing database and attachment keys, and older backups still require their original recovery key.
+The first Obsidian export includes current notes and supported attachments. The option for retained Git history is built and stays withheld until its dictation run passes (add-notes-vault O5). Export Everything includes the supported logical tables, the displayed dictation text and explicit corrections, and inert Canvas and Base payloads with their original relative names. Ask and meeting exports require their own producers. The recovery key must be verified before a persistent Notes write or import. An ordinary reissue keeps existing database and attachment keys, and older backups still require their original recovery key.
 
 ---
 

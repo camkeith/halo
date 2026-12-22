@@ -271,4 +271,13 @@ report keychainNames "$(
         | grep -v '^Packages/HaloData/Sources/HaloData/ShippingKeychainReader\.swift:'
 )"
 
+# 22. The vault sends nothing out (add-notes-vault D1, O7): App/Vault makes no request and opens no address, app or
+#     link. Showing the owner's own export in Finder (activateFileViewerSelecting) stays allowed. An outbound
+#     action consults the shared Offline policy first and gets a named exception here in the same change.
+report noVaultOutbound "$(
+    grep -rnE --include='*.swift' \
+        'URLSession|URLRequest|import[[:space:]]+Network([.[:space:]]|$)|NWConnection|NSWorkspace[^/]*\.open|openURL|(^|[^A-Za-z])Link\(' \
+        App/Vault
+)"
+
 exit $failed
