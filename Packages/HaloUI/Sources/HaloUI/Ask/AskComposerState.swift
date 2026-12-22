@@ -375,6 +375,7 @@ public enum AskComposerMetrics {
     public static let fieldInset: CGFloat = 16
     public static let fieldToRow: CGFloat = 4
     public static let controlGap: CGFloat = 4
+    public static let outlinedControlGap: CGFloat = 8
     public static let micToSend: CGFloat = 8
     public static let lookInMinWidth: CGFloat = 96
     /// The narrowest composer whose control row still fits.
