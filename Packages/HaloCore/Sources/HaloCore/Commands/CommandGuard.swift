@@ -43,7 +43,7 @@ public enum CommandGuard {
 
     /// The processor time one check may use, in seconds, whatever else the Mac is doing. On an M4 Max 44,000 characters
     /// of prose, about the longest note a command takes, need under one, and as many of codes, brackets or table rows
-    /// up to five; text made to be slow to read needs more (build note 80).
+    /// up to five; text made to be slow to read needs more (build note 102).
     static let timeLimit = 10.0
     /// The check going on now; nil outside a check.
     @TaskLocal private static var limits: Limits?
@@ -357,7 +357,7 @@ public enum CommandGuard {
     ///
     /// An address, a code with separators and a chain of names can begin at every character or word of a long run, and
     /// reading on from each to the run's end took 89 s for 10,000 underscores. So each is tried only where no earlier
-    /// place in the same run was tried with the same ending (build note 80); what they find is the same.
+    /// place in the same run was tried with the same ending (build note 102); what they find is the same.
     private static let facts: NSRegularExpression = {
         let word = #"\p{Lu}(?:['’]\p{Lu})?[[\p{L}\p{M}]--[\p{Ll}]]*+\p{Ll}[\p{L}\p{M}]*(?:-\p{L}[\p{L}\p{M}]*)*"#
         let addressCharacter = #"[\#(wordCharacter)[._%+\-]]"#

@@ -4,7 +4,7 @@ import Testing
 @testable import HaloCore
 
 /// The guard reads a long text once, ends when its command does, and refuses what it cannot finish (add-voice-commands
-/// build note 80). What it says about a text is what it said before it learned that.
+/// build note 102). What it says about a text is what it said before it learned that.
 struct CommandGuardTimeTests {
     /// Runs what takes seconds on a thread of its own. Swift's shared pool has as many threads as the Mac has cores, and
     /// a check that holds one keeps every other test waiting.

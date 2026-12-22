@@ -19,6 +19,7 @@ Hold Fn, speak, and let go. Halo types the words where your cursor is. It leaves
 
 - **It learns your words.** Correct a name once, or read a few sentences aloud to teach it several.
 - **Nothing gets lost.** With no text field in front of you, the words wait in your library. Undo any of Halo’s edits there.
+- **Change text by voice.** Select text in a note or in any app, hold Fn with Control and say “make this friendlier”. Halo shows the result first, replaces your selection only when you press Return, and offers Undo.
 - **93.7% word accuracy** on 10,276 short public English recordings, before cleanup. That is 100 minus the word error rate of 6.33%. Your voice, room and microphone will differ. [How it was measured](docs/benchmarks/methodology.md)
 
 <!-- Task 8.3: screenshot, shot 2. -->

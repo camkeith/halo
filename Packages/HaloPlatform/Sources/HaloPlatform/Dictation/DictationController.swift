@@ -226,12 +226,15 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// The one observable dictation state (D10).
     public private(set) var state = DictationState.idle
-    /// How the last session ended or a Paste Last write was rejected. Remains readable after `state` returns to idle.
+    /// How the last session ended or a Paste Last write was rejected (by the clipboard, or by a quit that was then
+    /// cancelled). Remains readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
     @ObservationIgnored public private(set) var lastOutcomeSessionID: UUID?
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
-    /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts.
+    /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts, and the latest Paste
+    /// Last a quit kept from writing, once the quit was cancelled (no session settles either, so the App posts their
+    /// notice from this).
     public private(set) var pasteboardRejectionID: UUID?
     /// The most recent transcript (D9); in memory only.
     public private(set) var lastTranscript: LastTranscript?
@@ -338,6 +341,8 @@ public struct InputEnvironment: Sendable, Equatable {
         var mode: DictationMode
         let language: DictationLanguage
         let keyMachTime: UInt64
+        /// `InsertionQueue.quitsCancelled` at key-down: a quit cancelled since leaves Halo in front (notes audit 2).
+        var quitsAtStart = 0
         var targetRead: Task<InsertionTarget?, Never>?
         /// The cleaned transcript, for the done line's cleanup codes.
         var cleaned: CleanedTranscript?
@@ -754,20 +759,66 @@ public struct InputEnvironment: Sendable, Equatable {
             return
         }
         guard let app = frontmost() else { return }
+        let quits = inserter.queue.quitsCancelled
         insertionTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             defer { pendingPastes[id] = nil }
             guard permit.open.withLock({ $0 }) else { return }
+            // A quit cancelled since the press leaves Halo in front (a cancel is a click in its alert): words for
+            // another app never go into Halo's field or get its paste chord, and say so instead (notes audit 2).
+            let quitting = DictationFailure.notInserted(.quitting, appName: app.name)
+            if keptOutOfHalo(app, since: quits) { return await rejectKeptOut(quitting, permit: permit) }
             if inserter.insertInProcess(text) != nil { return }
+            // One job on the insertion queue: after a voice command's write and its restore, never during them
+            // (add-voice-commands round 2). The target is read once its turn comes.
+            await inserter.queue.enter(.pasteLast)
+            guard permit.open.withLock({ $0 }) else {
+                inserter.queue.leave()
+                return
+            }
+            if keptOutOfHalo(app, since: quits) {
+                inserter.queue.leave()
+                return await rejectKeptOut(quitting, permit: permit)
+            }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility,
                 ownWindow: inserter.ownWindow)
+            if keptOutOfHalo(app, since: quits) {
+                inserter.queue.leave()
+                return await rejectKeptOut(quitting, permit: permit)
+            }
             let result = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
-            guard case .failed(let failure) = result.outcome, case .notInserted(.pasteboardRejected, _) = failure
-            else { return }
-            showRejection(failure)
+            inserter.queue.leave()
+            guard case .failed(let failure) = result.outcome else { return }
+            switch failure {
+            case .notInserted(.pasteboardRejected, _): showRejection(failure)
+            case .notInserted(.quitting, _):
+                // Refused during Halo's quit: it says so only if the quit is cancelled, as a dictation does, after it
+                // left the queue (notes audit 1).
+                await inserter.queue.waitForQuitCancel()
+                guard permit.open.withLock({ $0 }) else { return }
+                showRejection(failure)
+            default: return
+            }
         }
+    }
+
+    /// A Paste Last pressed in `app`, another app, that waited through a quit cancelled since `quits`, with Halo in
+    /// front or its own field focused now (notes audit 2).
+    private func keptOutOfHalo(_ app: FrontmostApp, since quits: Int) -> Bool {
+        let own = inserter.ownWindow.pid
+        return inserter.queue.quitsCancelled != quits && app.pid != own
+            && (inserter.ownTarget() != nil || frontmost()?.pid == own)
+    }
+
+    /// Says that a Paste Last was kept out of Halo, called once out of the queue. While another quit drains, it waits
+    /// for that quit's answer first, as a refused job does, so a quit that goes on shows nothing; words deleted
+    /// meanwhile, or during the target read, show nothing either (notes audit 3, N4).
+    private func rejectKeptOut(_ failure: DictationFailure, permit: PastePermit) async {
+        if inserter.queue.refusesInsertions { await inserter.queue.waitForQuitCancel() }
+        guard permit.open.withLock({ $0 }) else { return }
+        showRejection(failure)
     }
 
     /// Revoke in-memory words and pending explicit pastes only for rows the user actually deleted.
@@ -796,8 +847,9 @@ public struct InputEnvironment: Sendable, Equatable {
         return true
     }
 
-    /// Shows a rejected clipboard write from Paste Last or Copy Last. No session owns this outcome; an identical
-    /// retry is still a fresh attempt with a new rejection ID.
+    /// Shows a rejected clipboard write from Paste Last or Copy Last, or a Paste Last a quit kept from writing, once the
+    /// quit was cancelled. No session owns this outcome; an identical retry is still a fresh attempt with a new rejection
+    /// ID.
     private func showRejection(_ failure: DictationFailure) {
         recordOutcome(.failed(failure), session: nil)
         show(.failed(failure))
@@ -1063,6 +1115,7 @@ public struct InputEnvironment: Sendable, Equatable {
         let session = Session(
             number: number, mode: mode, language: settings.language,
             keyMachTime: pendingKeyMachTime ?? mach_absolute_time())
+        session.quitsAtStart = inserter.queue.quitsCancelled
         sessions[number] = session
         onBackgroundWorkSignal?(keyDownSignal(for: session))
         HaloLog.app.notice(
@@ -1349,6 +1402,10 @@ public struct InputEnvironment: Sendable, Equatable {
         if session.isCommand { return await deliverCommand(session, result: result) }
         var insertion: InsertionResult?
         var outcome: DictationOutcome
+        // Whether this dictation holds the insertion queue; it lets go after its insertion, restore included.
+        var queued = false
+        // Kept out of Halo after a cancelled quit (notes audit 2).
+        var keptOut = false
         switch result {
         case .failure(let failure):
             // A password field at either read keeps no audio to transcribe later (fix-secure-field-history D1).
@@ -1386,6 +1443,20 @@ public struct InputEnvironment: Sendable, Equatable {
                 let inProcess = inserting && composer == nil && session.composer == nil && inserter.ownTarget() != nil
                 let released = await releaseTarget(start: start)
                 var now = inserting && !inProcess && composer == nil && session.composer == nil ? released : nil
+                // A quit cancelled since key-down leaves Halo in front, since a cancel is a click in its alert. Words
+                // for another app never go into Halo's own field or get its paste chord then: they end
+                // `notInserted(.quitting)`, kept for Paste Last, and are not cleaned for Halo. Checked here, at each
+                // read again below and once more before the write (notes audit 2).
+                let own = inserter.ownWindow.pid
+                func haloInFront() -> Bool {
+                    inserter.queue.quitsCancelled != session.quitsAtStart && startApp?.pid != own
+                        && (composer != nil || inProcess || now?.app.pid == own || frontmost()?.pid == own)
+                }
+                var intoHalo = inserting && haloInFront()
+                if intoHalo {
+                    composer = nil
+                    now = nil
+                }
                 // A password field at key release, at this read or at key-down refuses the words before anything
                 // sees them, and wins over the hands-free focus rule and a late Esc. The key-down read counts too: it
                 // can return after release, when the machine no longer cancels for it (fix-secure-field-history D1,
@@ -1407,9 +1478,30 @@ public struct InputEnvironment: Sendable, Equatable {
                     // refuses the words, whether or not Esc came meanwhile (D1).
                     var refusal: DictationOutcome?
                     let asked = session.cleaned.map(Self.askedTheModel) ?? false
-                    if asked, let field = inProcessTarget?() {
+                    // Words for another app go on the insertion queue, one writer of the clipboard at a time
+                    // (add-voice-commands round 2). With nothing ahead the dictation takes it at once, with no await;
+                    // behind a voice command or Paste Last it waits its turn, then reads its target again below as
+                    // after a model request: a password field refuses, the hands-free focus rule applies, and
+                    // push-to-talk cleans again for a new app.
+                    var waited = false
+                    if now != nil {
+                        queued = true
+                        if !inserter.queue.tryEnter(.dictation) {
+                            waited = true
+                            await waitForTurn()
+                        }
+                    }
+                    let reread = asked || waited
+                    // Refused during Halo's quit (the insert below ends `notInserted(.quitting)`): the target is still
+                    // read again, so a password field refuses the words and history never gets them, but they are not
+                    // cleaned again or moved to another field, Halo's own composer included (rounds 5 to 7). The
+                    // refusal is read where it is used: the quit's cap can lift it during the target read below.
+                    if reread, let field = inProcessTarget?() {
                         // The focus moved into Halo's own field during the request (add-ask D13).
-                        if now != nil, !session.cancelled {
+                        if now != nil, !session.cancelled, !inserter.queue.refusesInsertions, haloInFront() {
+                            now = nil
+                            intoHalo = true
+                        } else if now != nil, !session.cancelled, !inserter.queue.refusesInsertions {
                             now = nil
                             composer = field
                             if session.mode == .pushToTalk {
@@ -1422,13 +1514,17 @@ public struct InputEnvironment: Sendable, Equatable {
                                 }
                             }
                         }
-                    } else if asked, released != nil || composer != nil, let app = frontmost() ?? start?.app {
+                    } else if reread, released != nil || composer != nil, let app = frontmost() ?? start?.app {
                         let fresh = await InsertionTarget.capture(
                             app: app, readFocus: typingAllowed(app), accessibility: accessibility,
                             ownWindow: inserter.ownWindow)
                         if fresh.isSecure {
                             refusal = refuseSecure(session, fresh)
-                        } else if now != nil, !session.cancelled, let before = released,
+                        } else if now != nil, !session.cancelled, !inserter.queue.refusesInsertions, haloInFront() {
+                            now = nil
+                            intoHalo = true
+                        } else if now != nil, !session.cancelled, !inserter.queue.refusesInsertions,
+                            let before = released,
                             fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token
                         {
                             now = fresh
@@ -1450,7 +1546,13 @@ public struct InputEnvironment: Sendable, Equatable {
                     // In Halo's own window the words go where the focus is when they are written, not to the target
                     // read above, so its focus is checked once more. Nothing suspends between this and that write
                     // (D14). Words for the Ask composer get the same check: its focus can move to the Exa key field.
-                    if refusal == nil, composer != nil || inProcess || now?.app.pid == inserter.ownWindow.pid,
+                    if !intoHalo, inserting, !session.cancelled, haloInFront() {
+                        intoHalo = true
+                        composer = nil
+                        now = nil
+                    }
+                    if refusal == nil, !intoHalo,
+                        composer != nil || inProcess || now?.app.pid == inserter.ownWindow.pid,
                         case .focused(let element) = inserter.ownWindow.focus(), element.isSecure
                     {
                         refusal = refuseSecure(session, now)
@@ -1473,6 +1575,9 @@ public struct InputEnvironment: Sendable, Equatable {
                             keep(personalized, language: transcript.language, session: session, cancelled: false)
                             if let holding {
                                 outcome = .failed(.notInserted(holding, appName: startApp?.name))
+                            } else if intoHalo {
+                                outcome = .failed(.notInserted(.quitting, appName: startApp?.name))
+                                keptOut = true
                             } else if inProcess, session.mode != .pushToTalk, start?.hasTextField == true,
                                 start?.app.pid != inserter.ownWindow.pid
                             {
@@ -1533,6 +1638,17 @@ public struct InputEnvironment: Sendable, Equatable {
                 }
             }
         }
+        if queued { inserter.queue.leave() }
+        // Refused by the inserter during Halo's quit: the words wait for Paste Last, and the dictation settles only if
+        // the quit is cancelled. A quit that goes on ends Halo with it still waiting, so its notice never shows (notes
+        // audit 1). One kept out of Halo after a cancelled quit settles at once, unless another quit is draining now:
+        // then it waits for that quit's answer the same way. It is never let through while refusing, since the composer
+        // and in-process routes would write into Halo (notes audit 3).
+        if case .failed(.notInserted(.quitting, _))? = insertion?.outcome {
+            await inserter.queue.waitForQuitCancel()
+        } else if keptOut, inserter.queue.refusesInsertions {
+            await inserter.queue.waitForQuitCancel()
+        }
         if insertion == nil { session.snapshot?.cancel() }
         // A late Esc must not relabel an insertion that already landed. A cancel that never wrote,
         // including one that arrived inside the AX or paste call, still flags the kept transcript.
@@ -1592,6 +1708,16 @@ public struct InputEnvironment: Sendable, Equatable {
         }
         feed(.settled(session.number, outcome))
         logDone(session, outcome: outcome, insertion: nil)
+    }
+
+    /// Waits for the jobs ahead on the insertion queue (a voice command's write, Paste Last), then holds it. Logs codes
+    /// and milliseconds only.
+    private func waitForTurn() async {
+        let started = clock.now
+        await inserter.queue.enter(.dictation)
+        let waited = clock.now - started
+        let milliseconds = waited.components.seconds * 1000 + waited.components.attoseconds / 1_000_000_000_000_000
+        HaloLog.app.notice("dictation insert waited reason=queue ms=\(milliseconds, privacy: .public)")
     }
 
     /// Refuses a dictation whose target is a password field (fix-secure-field-history D1): history gets `discarded`,
@@ -1982,8 +2108,10 @@ public struct InputEnvironment: Sendable, Equatable {
         lastOutcome = outcome
         lastOutcomeDate = Date()
         lastOutcomeSessionID = session
-        if case .failed(.notInserted(.pasteboardRejected, _)) = outcome {
-            pasteboardRejectionID = UUID()
+        switch outcome {
+        case .failed(.notInserted(.pasteboardRejected, _)): pasteboardRejectionID = UUID()
+        case .failed(.notInserted(.quitting, _)) where session == nil: pasteboardRejectionID = UUID()
+        default: break
         }
     }
 

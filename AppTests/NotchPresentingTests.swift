@@ -729,7 +729,7 @@ import Testing
     }
 
     /// A newer command began while an older one was still being recognized, and the older one heard nothing. It is no
-    /// dictation either, so the last dictation keeps its hallmark and its notices (add-voice-commands build note 80).
+    /// dictation either, so the last dictation keeps its hallmark and its notices (add-voice-commands build note 102).
     @Test func anOlderCommandThatFailsAfterANewerOneBeganIsNoDictation() async throws {
         let (gate, open) = AsyncStream.makeStream(of: Void.self)
         var speech = ScriptedSpeech([.success("Synthetic words"), .success(""), .success("make a table")]).transcriber
