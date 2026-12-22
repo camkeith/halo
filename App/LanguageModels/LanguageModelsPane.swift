@@ -155,7 +155,9 @@ struct LanguageModelFacts {
             lab: entry.flatMap(lab), nextMainName: spec.id == mainID ? nextMainName(removing: spec.id) : nil,
             refusal: refusals[spec.id].flatMap(Self.refusalWords),
             memoryBytes: entry.map { FitEstimator.resident(geometry: $0.geometry, context: FitEstimator.notesContext) },
-            stagedBytes: stagedBytes[spec.id] ?? 0)
+            stagedBytes: stagedBytes[spec.id] ?? 0,
+            // Every model in the registry teaches Qwen's tool dialect (add-agent-tools, "Decided after the audits").
+            answersOnly: AgentOffer.isEnabled && AgentOffer.answersOnly(spec.id, hasDialect: true))
     }
 
     /// Measured here wins; else the catalog's lab figure or geometry; nil for a model the catalog does not know.

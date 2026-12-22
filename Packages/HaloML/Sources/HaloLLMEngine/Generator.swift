@@ -12,9 +12,11 @@ public protocol StepRunner: AnyObject {
     func prepare(_ tokens: ArraySlice<Int>) throws -> Bool
     /// Feeds prompt tokens into the cache and evaluates it (one prefill step).
     func prefill(_ tokens: ArraySlice<Int>) throws
-    /// Feeds one token and returns the next one (one decode step).
+    /// Feeds one token and returns the next one (one decode step). After the first call, `token` must be the one the
+    /// last call returned, and only `restore` may lead back to `prefill`: the step that feeds it may be built already.
+    /// It must not submit work for a later step.
     func decode(after token: Int) throws -> Int
-    /// A copy of the state so far, or nil when the runner cannot make one.
+    /// A copy of the state so far, or nil when the runner cannot make one, as after a `decode`.
     func checkpoint() throws -> (any RunnerCheckpoint)?
     /// Starts a new runner from a copy that a runner of the same model made. The copy can be used again.
     func restore(_ checkpoint: any RunnerCheckpoint) throws

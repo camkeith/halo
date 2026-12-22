@@ -21,6 +21,10 @@ import Testing
             ("capturingDial", .capturingDial, 320, 106),
             ("hub3", .hub(rows: 3), 320, 264),
             ("hub3WithoutWords", .hub(rows: 3, withText: false), 320, 198),
+            ("meeting", .meeting, 331, 32),
+            ("meetingSettled", .meetingSettled, 235, 32),
+            ("meetingCapture", .meetingCapture(hovered: false), 331, 32),
+            ("meetingCaptureHovered", .meetingCapture(hovered: true), 331, 40),
         ]
     }
 
@@ -62,6 +66,10 @@ import Testing
             (.shortDial, [72.5, 47.5, 23.5]),
             (.capturingDial, [72.5, 47.5, 23.5]),
             (.hub(rows: 3), [72.5, 47.5, 23.5]),
+            (.meeting, [78, 53, 29]),
+            (.meetingSettled, [30, 5, 0]),
+            (.meetingCapture(hovered: false), [78, 53, 29]),
+            (.meetingCapture(hovered: true), [78, 53, 29]),
             (.rest, [0, 0, 0]),
         ]
         for (state, covers) in expected {
@@ -80,6 +88,25 @@ import Testing
         #expect(NotchLayout.coveredBands(.aware(notice: false), gapL: 49, gapR: 49, metrics: metrics).isEmpty)
         #expect(NotchLayout.coveredBands(.dial(withText: true), gapL: 0, gapR: 0, metrics: metrics).isEmpty)
         #expect(NotchLayout.coveredBands(.notice(width: 320), gapL: 0, gapR: 0, metrics: metrics).isEmpty)
+    }
+
+    /// D1, D2: the full meeting form reaches 78 pt past each side of the housing, the settled dot 30, and neither is
+    /// expanded, so both get covered bands and click-through.
+    @Test func meetingShapesReachPastTheHousing() {
+        #expect(NotchLayout.extent(.meeting, metrics: metrics) == 78)
+        #expect(NotchLayout.extent(.meetingSettled, metrics: metrics) == 30)
+        #expect(NotchLayout.extent(.meetingCapture(hovered: false), metrics: metrics) == 78)
+        #expect(NotchLayout.extent(.meetingCapture(hovered: true), metrics: metrics) == 78)
+        for state in [NotchShapeState.meeting, .meetingSettled, .meetingCapture(hovered: false)] {
+            #expect(!state.isExpanded, "\(state)")
+            let shape = NotchLayout.target(state, metrics: metrics)
+            #expect(shape.w + shape.e < NotchLayout.sideLimit(metrics: metrics), "\(state) within the side limit")
+            #expect(NotchLayout.coveredBands(state, gapL: 0, gapR: 0, metrics: metrics).count == 2, "\(state)")
+        }
+        // The command wing a voice command uses is the meeting width, so a command inside a meeting fits.
+        #expect(
+            NotchLayout.target(.compactCapture(hovered: false, command: true), metrics: metrics)
+                == NotchLayout.target(.meetingCapture(hovered: false), metrics: metrics))
     }
 
     @Test func noticeWidth() {

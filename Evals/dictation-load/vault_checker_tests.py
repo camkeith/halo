@@ -142,6 +142,49 @@ def check(g0):
                 row["work"]["retired"] = 0
         reject("no verified stale retirement", slow)
 
+        def reject_plan(test_plan, label, data):
+            try:
+                g0.vault_measurements(test_plan, data)
+            except ValueError:
+                return
+            raise AssertionError("accepted " + label)
+
+        # One registry ID carries three separately gated modes. A leg that advanced another mode's counters is
+        # rejected even when every other field matches, so no mode can pool a pass from its neighbours.
+        pack_modes = [name for (condition, name) in g0.VAULT_MODES if condition == "vault-pack"]
+        if len(pack_modes) != 3:
+            raise AssertionError("expected three vault-pack modes")
+        for name in pack_modes:
+            pack_plan = dict(plan, load="vault-pack", mode=name)
+            for other in pack_modes:
+                if other == name:
+                    continue
+                pooled = observations(pack_plan, g0.VAULT_MODES["vault-pack", other])
+                reject_plan(pack_plan, f"{other} work scored as {name}", pooled)
+            reject_plan(pack_plan, f"import work scored as {name}",
+                        observations(pack_plan, g0.VAULT_MODES["vault-import", "import"]))
+
+        # Packing runs only on AC power while the Mac is idle, so a run that never recorded that check cannot pass
+        # even with pack bytes, and the check has to be its own counter.
+        history_plan = dict(plan, load="vault-pack", mode="history")
+        history_counters = g0.VAULT_MODES["vault-pack", "history"]
+        if "acIdleChecks" not in history_counters:
+            raise AssertionError("history mode must gate on acIdleChecks")
+        if g0.vault_measurements(history_plan, observations(history_plan, history_counters))["failed"]:
+            raise AssertionError("rejected valid synthetic history")
+        denied = observations(history_plan, history_counters)
+        for row in denied:
+            if row["work"]:
+                row["work"]["acIdleChecks"] = 0
+        reject_plan(history_plan, "packing with no AC and idle check", denied)
+        # One leg that packed without recording the check fails too, even though the run's total stays positive.
+        single = observations(history_plan, history_counters)
+        single[1]["work"]["acIdleChecks"] = 0
+        reject_plan(history_plan, "one pack leg with no AC and idle check", single)
+        for condition, name in [("vault-pack", "fresh"), ("vault-pack", "managed")]:
+            if "acIdleChecks" in g0.VAULT_MODES[condition, name]:
+                raise AssertionError(f"{name} must not require packing admission")
+
         # The point ratio is 1.0, but enough pairs get slower to fail its upper bound.
         if g0.bootstrap_upper([200] * 200, [200] * 101 + [240] * 99) <= 1.05:
             raise AssertionError("bootstrap confidence limit missed")

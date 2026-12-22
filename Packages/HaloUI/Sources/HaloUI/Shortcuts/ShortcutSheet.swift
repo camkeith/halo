@@ -1,3 +1,4 @@
+import HaloCore
 import SwiftUI
 
 /// The one description of the user's shortcuts (add-onboarding-shortcuts D10), read by the onboarding step, the
@@ -5,6 +6,11 @@ import SwiftUI
 /// plain values: the instructed key (D20), the key behavior, Fn + Space, and each recorded chord as the menu draws
 /// it, so a cap shows the character of the current keyboard layout.
 public struct ShortcutSheet: Sendable, Equatable {
+    /// When "Give a command" works: in a note, and on text selected in another app outside the store edition, which
+    /// has no Accessibility API (add-voice-commands slice 2).
+    static let commandCondition =
+        HaloEdition.isAppStore ? "While you hold, in a note" : "While you hold, in a note or on selected text"
+
     public struct Row: Sendable, Equatable, Identifiable {
         /// `hold`, `lock` or `cancel`, a `ShortcutAction` raw value for a recorded shortcut, or `window.<meaning>`.
         public let id: String
@@ -88,7 +94,7 @@ public struct ShortcutSheet: Sendable, Equatable {
         if commands, !reservedByVoiceOver {
             rows.append(
                 Row(
-                    id: "command", label: "Give a command", condition: "While you hold, in a note",
+                    id: "command", label: "Give a command", condition: Self.commandCondition,
                     caps: [KeyCap.command(key: key)]))
         }
         if let toggle {

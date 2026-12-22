@@ -4,7 +4,8 @@ import QuartzCore
 
 /// Dictation capture as the island shows it (improve-notch-island D11, O4). Writing and Ready are the floating
 /// bar's renditions; a dictation that ends without Ready goes back to rest, and its notice is `NoticeQueue`'s.
-/// Meeting and always-on stay on the floating bar.
+/// A meeting is not a capture state here: the renderer draws it at the notch from `MeetingPresence`
+/// (add-notch-meetings D1, D4).
 public enum IslandCapture: Sendable, Equatable {
     case rest
     case warming

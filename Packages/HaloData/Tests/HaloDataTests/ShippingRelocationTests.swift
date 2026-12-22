@@ -1133,6 +1133,8 @@ import Testing
                 try await store.insertNote(title: "Unconfirmed", body: "fixture", createdAt: Date())
             }
             try envelope.write(to: recovery, options: .atomic)
+            // The write takes its mode from the process's umask, which other stores change while they open.
+            guard chmod(recovery.path, 0o600) == 0 else { throw StoreError.fileSystem }
             let secret = try #require(await keys.recoverySecret())
             try await store.confirmVaultRecovery(key: RecoverySecret.text(from: secret))
             let note = try await store.insertNote(title: "Admitted writer", body: "fixture", createdAt: Date())

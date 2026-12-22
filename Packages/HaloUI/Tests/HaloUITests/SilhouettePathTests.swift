@@ -36,6 +36,9 @@ import Testing
             ("compactNotice", .compactNotice(hovered: false)), ("compactNoticeHovered", .compactNotice(hovered: true)),
             ("notice320", .notice(width: 320)), ("notice400", .notice(width: 400)), ("dial", .dial(withText: true)),
             ("shortDial", .shortDial), ("capturingDial", .capturingDial), ("hub3", .hub(rows: 3)),
+            ("meeting", .meeting), ("meetingSettled", .meetingSettled),
+            ("meetingCapture", .meetingCapture(hovered: false)),
+            ("meetingCaptureHovered", .meetingCapture(hovered: true)),
         ]
         var result = states.map { ($0.0, NotchLayout.target($0.1, metrics: metrics)) }
         result += [

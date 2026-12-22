@@ -33,6 +33,17 @@ import Testing
         speech: SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [.en]),
         checkedAt: Date(timeIntervalSince1970: 1_796_220_000))
 
+    /// From macOS 27 without Allow, the clipboard row says what Halo cannot do and names the setting (voice commands
+    /// round 2, note 6); before 27, or with Allow, it says nothing more.
+    @Test func theClipboardRowNamesTheSettingOnlyWhenItLimitsHalo() {
+        let line = DiagnosticsInputs.clipboardConsequence(osVersion: "27.3", access: .default)
+        #expect(line?.contains("Paste from Other Apps") == true)
+        #expect(line?.contains("undo a voice command") == true)
+        #expect(DiagnosticsInputs.clipboardConsequence(osVersion: "27.3", access: .ask) != nil)
+        #expect(DiagnosticsInputs.clipboardConsequence(osVersion: "27.3", access: .alwaysAllow) == nil)
+        #expect(DiagnosticsInputs.clipboardConsequence(osVersion: "26.1", access: .default) == nil)
+    }
+
     @Test func reportHasCodesAndNoPaths() {
         let text = DiagnosticsInputs.reportText(Self.inputs)
         #expect(text.hasPrefix("Halo Diagnostics"))

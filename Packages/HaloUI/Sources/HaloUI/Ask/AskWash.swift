@@ -17,6 +17,14 @@ enum AskWash {
         if focused { return overlayFocus }
         return hovering ? overlayHover : 0
     }
+
+    /// Over a card raised on a `surface` panel (`askCardOnPanel`) the control draws no wash: a wash lies over the
+    /// label, and on `sunken` the `ink` wash takes ink-3 and gold-ink below 4.5:1. The card blends its own fill under
+    /// the label toward `surface` by this step instead (`askCardBackground`), which only raises the text's contrast.
+    static func cardStep(hovering: Bool, focused: Bool, pressed: Bool) -> Double {
+        if pressed || focused { return 1 }
+        return hovering ? hover : 0
+    }
 }
 
 /// An AppKit button that draws the wash itself and no focus ring. Subclasses that draw nothing lie over a SwiftUI
@@ -26,6 +34,15 @@ enum AskWash {
     var washRadius: CGFloat? = HaloTokens.Radius.lg { didSet { needsLayout = true } }
     /// False where the SwiftUI label under the button already fills on hover.
     var washesHover = true { didSet { updateWash() } }
+    /// True over a whole Ask card raised on a `surface` panel: no wash; `cardStepChanged` gets `AskWash.cardStep`.
+    var washesTowardPanel = false { didSet { if washesTowardPanel != oldValue { updateWash() } } }
+    /// Receives the card's fill step while `washesTowardPanel`, only when it changes.
+    var cardStepChanged: ((Double) -> Void)?
+    private var reportedStep = 0.0
+    /// Receives keyboard focus of a control over a whole card, in any host, only when it changes, so the card draws
+    /// Increase Contrast's 2 pt focused edge (`askCardBackground(focused:)`).
+    var cardFocusChanged: ((Bool) -> Void)?
+    private var reportedFocus = false
 
     private let wash = CALayer()
     private var washArea: NSTrackingArea?
@@ -49,8 +66,21 @@ enum AskWash {
     private var isFocused: Bool { window != nil && window?.firstResponder === self }
 
     private func updateWash() {
-        let opacity = AskWash.overlayOpacity(
-            hovering: hovering && washesHover && isEnabled, focused: isFocused, pressed: tracking && isEnabled)
+        let state = (hovering: hovering && washesHover && isEnabled, focused: isFocused, pressed: tracking && isEnabled)
+        let step =
+            washesTowardPanel
+            ? AskWash.cardStep(hovering: state.hovering, focused: state.focused, pressed: state.pressed) : 0
+        if step != reportedStep {
+            reportedStep = step
+            cardStepChanged?(step)
+        }
+        if state.focused != reportedFocus {
+            reportedFocus = state.focused
+            cardFocusChanged?(state.focused)
+        }
+        let opacity =
+            washesTowardPanel
+            ? 0 : AskWash.overlayOpacity(hovering: state.hovering, focused: state.focused, pressed: state.pressed)
         let workspace = NSWorkspace.shared
         CATransaction.begin()
         CATransaction.setAnimationDuration(

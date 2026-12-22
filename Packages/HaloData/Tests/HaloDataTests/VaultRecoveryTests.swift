@@ -233,4 +233,71 @@ import Testing
         try other.write(to: fixture.recoveryURL)
         #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithoutPendingKey)
     }
+
+    /// Task 3.5's remaining integration half: the gate sits at the import transaction, and Forget and Delete keep
+    /// working on the same unlocked, unconfirmed library (D5, O1).
+    @Test func anUnconfirmedLibraryRefusesAReviewedImportWhileForgetAndDeleteStayAvailable() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let time = try storeInstant("2026-03-01T10:00:00Z")
+        let earlier = fixture.store()
+        try await earlier.open()
+        await earlier.setNoteIndexer(FakeNoteIndexer())
+        try await earlier.beginVaultImport(sourceID: "earlier", at: time)
+        for id in ["imported-one", "imported-two"] {
+            try await earlier.importVaultNote(
+                VaultImportNote(
+                    sourceID: "earlier", entryID: "entry-" + id, noteID: id, title: id, body: "earlier body",
+                    folders: [], clipping: false, occurrences: []), at: time)
+        }
+        let asset = VaultSourceAsset(
+            id: UUID(), sourceID: "earlier", entryID: "board", originalRelativeName: "Board.canvas", kind: .canvas)
+        try await earlier.importVaultSourceAsset(asset, bytes: Data("{}".utf8))
+        try await earlier.finishVaultImport(sourceID: "earlier")
+        let spare = try await earlier.createNote(title: "Spare", body: "delete me", at: time)
+        await earlier.close()
+
+        let store = LocalStore(root: fixture.root, keys: fixture.keys, requiresNotesRecovery: true)
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithPendingKey)
+
+        // A fully reviewed batch, with one occurrence already bound to a committed note.
+        let body = "See [[imported-one]]."
+        let reviewed = VaultImportNote(
+            sourceID: "reviewed", entryID: "entry", noteID: "reviewed-note", title: "Reviewed", body: body,
+            folders: ["Trips"], clipping: false,
+            occurrences: [
+                .init(
+                    targetRange: (body as NSString).range(of: "imported-one"), targetNoteID: "imported-one")
+            ])
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.beginVaultImport(sourceID: "reviewed", at: time)
+        }
+        await #expect(throws: StoreError.recoveryRequired) {
+            try await store.importVaultNote(reviewed, at: time)
+        }
+        #expect(try await store.vaultImportStatuses().map(\.sourceID) == ["earlier"])
+        #expect(try await store.noteBody(id: "reviewed-note") == nil)
+        #expect(try await store.folders().isEmpty)
+
+        // Forget the earlier source, with its opaque asset, and delete an unrelated note.
+        let preview = try #require(try await store.vaultForgetPreview(sourceID: "earlier"))
+        #expect(preview.noteCount == 2)
+        let result = try await store.forgetVaultSource(confirming: preview)
+        #expect(result == .forgotten(noteIDs: ["imported-one", "imported-two"], cleanupPending: false))
+        #expect(try await store.vaultSourceAssetBytes(id: asset.id) == nil)
+        try await store.trashNote(id: spare, at: time)
+        try await store.deleteTrashedNoteNow(id: spare)
+        #expect(try await store.noteRecord(id: spare) == nil)
+
+        // None of that confirmed anything, and the pending key is still the way in.
+        #expect(try await store.vaultRecoveryStatus() == .unconfirmedWithPendingKey)
+        let key = try #require(try await store.pendingVaultRecoveryKey())
+        try await store.confirmVaultRecovery(key: key)
+        try await store.beginVaultImport(sourceID: "reviewed", at: time)
+        try await store.importVaultNote(reviewed, at: time)
+        #expect(try await store.noteBody(id: "reviewed-note") == body)
+        await store.close()
+    }
 }

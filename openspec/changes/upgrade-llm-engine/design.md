@@ -20,7 +20,7 @@ Both packages are MIT. swift-syntax (603.0.2, build only) and swift-transformers
 
 - `prepareCheckpoint` replaces the direct `sanitize` call. It may throw, and it returns the quantization settings to apply. Tensors in a namespace the model excludes are skipped.
 - `newCache` may throw, so making a step runner may too.
-- `model.prepare()` runs after the weights are in place. For the Qwen models it joins the linear-attention input projections into one matrix product. It runs on MLX's CPU device, so a load still submits no GPU work; the separate projections become views of the joined storage, so memory stays the same.
+- `model.prepare()` runs after the weights are in place. For the Qwen models it joins the linear-attention input projections into one matrix product. It runs on MLX's CPU device, so joining them submits no GPU work (mapping the weights does: speed-up-answers, build note 3.3); the separate projections become views of the joined storage, so memory stays the same.
 - `ToolCallFormat.infer` is gone. The gate and the bench take the dialect from the model's chat template, which is the XML dialect the old call returned for every tier default. The new `.qwen35` format also accepts JSON and could have raised a score by itself.
 
 ### D3. Lookup tables stay in the file

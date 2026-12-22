@@ -291,7 +291,7 @@ enum AskViewInputs {
             let readable =
                 reply?.state.isFinal == true ? session.readAloud.reply(versionID: version.id, blocks: completed) : nil
             let reading = session.readAloud.readingVersionID == version.id
-            let input = AskReplyInput(
+            var input = AskReplyInput(
                 versionID: version.id,
                 completed: completed,
                 open: blocks.open, sources: sources, result: result,
@@ -308,6 +308,7 @@ enum AskViewInputs {
                 webSources: web?.citations.map {
                     .init(title: $0.title, provider: $0.provider, host: $0.url?.host)
                 } ?? [])
+            (input.changes, input.changesNote) = session.changeCards(for: version)
             let memory = session.memoryCard(for: version)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo",
@@ -319,7 +320,7 @@ enum AskViewInputs {
                         reply: input, appearance: appearance,
                         recover: { recovery in
                             switch recovery {
-                            case .retry, .tryAgain: Task { await session.retry(version.id) }
+                            case .retry, .tryAgain: Task { await session.retryAsking(version.id) }
                             case .useSmaller:
                                 let smaller: ModelSpec.ID? = session.smallerModel(than: reply?.modelID)?.id
                                 if let smaller { Task { await session.retry(version.id, using: smaller) } }
@@ -344,7 +345,7 @@ enum AskViewInputs {
                         presentMenu: session.presentReplyMenu,
                         perform: { action in
                             switch action {
-                            case .retry: Task { await session.retry(version.id) }
+                            case .retry: Task { await session.retryAsking(version.id) }
                             case .readAloud:
                                 if let readable, isShowingChat(), !hasWebAnswer || isShowingWeb() {
                                     session.readReply(
@@ -385,7 +386,8 @@ enum AskViewInputs {
                             _ = session.openWebCitation(
                                 index, url: url, from: version, in: transcript.thread.id,
                                 revealing: transcript.requestedRevealID)
-                        })
+                        },
+                        change: { action in Task { await session.performChange(action, for: version) } })
                     if let memory {
                         AskMemoryCardView(
                             card: memory, appearance: appearance,
