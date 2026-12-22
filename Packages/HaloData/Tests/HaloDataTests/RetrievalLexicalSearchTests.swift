@@ -238,7 +238,8 @@ import Testing
             var random = SeededGenerator(seed: seed)
             let words = ["budget", "gasket", "roof", "promise", "promised", "promises", "tile", "tile", "drain"]
             for index in 0..<40 {
-                let body = (0..<Int.random(in: 1...12, using: &random)).map { _ in words.randomElement(using: &random)! }
+                let body = (0..<Int.random(in: 1...12, using: &random)).map { _ in words.randomElement(using: &random)!
+                }
                 _ = try await store.createNote(
                     title: "Note \(index)", body: body.joined(separator: " "),
                     folderID: Int.random(in: 0..<Int(seed + 1), using: &random) == 0 ? folder : nil,

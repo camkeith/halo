@@ -39,7 +39,8 @@ extension LocalStore {
                 for item in evidence {
                     guard let source = RetrievalEval.sources[item.kind],
                         try Bool.fetchOne(
-                            db, sql: "SELECT 1 FROM \(source.table) WHERE id = ? AND \(source.live)", arguments: [item.id])
+                            db, sql: "SELECT 1 FROM \(source.table) WHERE id = ? AND \(source.live)",
+                            arguments: [item.id])
                             == true
                     else { throw StoreError.invalidQuery }
                     try db.execute(

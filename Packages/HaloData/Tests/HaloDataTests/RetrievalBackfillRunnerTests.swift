@@ -22,8 +22,9 @@ import Testing
     }
 
     /// The word index writes to the library, and a save must not wait behind a write that macOS holds back.
-    @Test(arguments: [(.background, .utility), (.utility, .utility), (.userInitiated, .userInitiated)]
-        as [(TaskPriority, TaskPriority)])
+    @Test(
+        arguments: [(.background, .utility), (.utility, .utility), (.userInitiated, .userInitiated)]
+            as [(TaskPriority, TaskPriority)])
     func theWordIndexIsNeverWrittenAtBackgroundPriority(owner: TaskPriority, step: TaskPriority) async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
