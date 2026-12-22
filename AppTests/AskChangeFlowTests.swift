@@ -215,7 +215,8 @@ import Testing
             let proposal = AgentProposal(
                 change: change, since: try await store.journalPosition(), hasReadOutsideText: true)
             try await store.saveStep(
-                step, state: .proposed, itemKind: "note", itemID: note, arguments: try proposal.encoded(), at: .now)
+                step, state: .proposed, itemKind: "note", itemID: note, arguments: try proposal.encoded(),
+                at: Date.now.addingTimeInterval(60))
             cards.append(step.id)
         }
         var spoken: [String] = []

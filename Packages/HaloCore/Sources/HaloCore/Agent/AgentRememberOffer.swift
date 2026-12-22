@@ -12,10 +12,12 @@ public struct AgentRememberOffer: Codable, Equatable, Sendable {
 
     public var range: Range<Int> { start..<max(start, end) }
 
-    /// The step's `arguments`, or nil for ones that do not fit the message any more.
-    public init?(arguments: String?, in message: String) {
+    /// The step's `arguments`, or nil for ones that do not fit the message any more. A forgotten message loses its words
+    /// and their marks, so no part of what stands there instead is the owner's.
+    public init?(arguments: String?, in message: AskInput) {
         guard let arguments, let read = try? JSONDecoder().decode(Self.self, from: Data(arguments.utf8)),
-            read.start >= 0, read.start < read.end, read.end <= message.utf16.count
+            read.start >= 0, read.start < read.end, read.end <= message.text.utf16.count,
+            message.origins.areOwn(in: read.start..<read.end)
         else { return nil }
         self = read
     }

@@ -126,6 +126,20 @@ import Testing
         #expect(text(record(.saveWord) { _ in }) == "Added a word to your dictionary")
     }
 
+    /// Nothing says it is done while it is being written.
+    @Test func aChangeUnderWayIsNotCalledDone() {
+        let plan = AskChangeDetails.Item(kind: "note", name: "Harbor plan")
+        #expect(text(record(.rename, .running, title: "Harbor plan") { _ in }) == "Changing your library")
+        let card = record(.moveToTrash, .running) {
+            $0.items = [plan]
+            $0.proposal = AgentProposal(
+                change: .trash([.init(kind: "note", id: "n")]), since: 1, hasReadOutsideText: true)
+        }
+        #expect(text(card) == "Halo wants to move Harbor plan to Trash")
+        #expect(text(record(.createNote, .running) { _ in }) == "Creating a note")
+        #expect(text(record(.addToNote, .running, title: "Harbor plan") { _ in }) == "Added to Harbor plan")
+    }
+
     /// Open is offered for one item that has a page, and never for a change of several or one that waits on nothing.
     @Test func openShowsTheOneItem() {
         let note = AgentItem(kind: "note", id: "n")

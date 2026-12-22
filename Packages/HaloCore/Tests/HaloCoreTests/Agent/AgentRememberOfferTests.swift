@@ -21,7 +21,7 @@ import Testing
         #expect((message.text as NSString).substring(with: NSRange(offer.range)) == "I moved to Boston 🚚 in May")
         // The step keeps the place and none of the words.
         let stored = try offer.encoded()
-        #expect(!stored.contains("Boston") && AgentRememberOffer(arguments: stored, in: message.text) == offer)
+        #expect(!stored.contains("Boston") && AgentRememberOffer(arguments: stored, in: message) == offer)
     }
 
     @Test func otherWordsGiveNoCard() {
@@ -57,9 +57,13 @@ import Testing
 
     @Test func storedPlacesThatDoNotFitAreNil() {
         for arguments in [nil, "", "{}", #"{"start":3,"end":3}"#, #"{"start":-1,"end":2}"#, #"{"start":0,"end":99}"#] {
-            #expect(AgentRememberOffer(arguments: arguments, in: "I like tea") == nil, "\(arguments ?? "nil")")
+            #expect(
+                AgentRememberOffer(arguments: arguments, in: Self.input("I like tea")) == nil, "\(arguments ?? "nil")")
         }
-        #expect(AgentRememberOffer(arguments: #"{"start":0,"end":10}"#, in: "I like tea") != nil)
+        let stored = #"{"start":0,"end":10}"#
+        #expect(AgentRememberOffer(arguments: stored, in: Self.input("I like tea")) != nil)
+        // The message was forgotten: other text without marks stands there, and no card shows a part of it.
+        #expect(AgentRememberOffer(arguments: stored, in: AskInput("[forgotten]")) == nil)
     }
 
     @Test func theCardSaysWhyItAsks() throws {

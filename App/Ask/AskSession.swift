@@ -1357,7 +1357,7 @@ extension AskSession {
         let message = AskInput(version.text, origins: version.origins)
         let plan =
             AskMemory.plan(for: version)
-            ?? AgentRememberOffer(arguments: offer, in: version.text)?.plan(in: message)
+            ?? AgentRememberOffer(arguments: offer, in: message)?.plan(in: message)
         memoryPlans[version.id] = (hash, offer, plan)
         return plan
     }

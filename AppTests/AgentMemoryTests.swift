@@ -166,15 +166,6 @@ import Testing
         #expect(try await ask.store.memories().isEmpty)
     }
 
-    @Test func forgettingTheMessageEmptiesTheCard() async throws {
-        let ask = try await Rig([.calls([Self.offer("I moved to Boston")]), .text("Noted.")])
-        defer { ask.end() }
-        try await ask.send("I moved to Boston in May")
-        let version = try #require(ask.last)
-        #expect(try await ask.store.eraseRefusedMessage(versionID: version.id) as Any? != nil)
-        #expect(try await ask.steps().allSatisfy { $0.arguments == nil })
-    }
-
     // MARK: Support
 
     private static func call(_ name: String, _ arguments: [String: String]) -> LLMToolCall {

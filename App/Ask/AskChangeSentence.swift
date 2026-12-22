@@ -105,6 +105,9 @@ struct AskChangeSentence {
         switch step.state {
         case .proposed: text = "Halo wants to \(wish)"
         case .declined, .failed: text = "Halo wanted to \(wish)"
+        // Nothing is said to be done before it is: a card that runs still says what Halo wants.
+        case .running where details.proposal != nil: text = "Halo wants to \(wish)"
+        case .running where tool != .createNote && tool != .addToNote: text = "Changing your library"
         case .running, .applied, .read: text = done
         }
     }

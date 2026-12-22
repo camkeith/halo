@@ -295,8 +295,10 @@ import Testing
     private func toolRunner(_ rig: NotesRig, _ service: any AskStreamingService, removals: Int? = nil) -> AskRunner {
         let writer = AgentWriter(store: rig.store, notes: rig.coordinator, now: { rig.instant })
         let all: Set<ModelSpec.ID> = [model.id]
+        // The early prompt names the same day as the question.
+        let today = rig.instant
         return AskRunner(
-            store: rig.store, service: service, tier: .gigabytes16, promptRemovals: { removals },
+            store: rig.store, service: service, tier: .gigabytes16, now: { today }, promptRemovals: { removals },
             agent: .init(
                 changesLibrary: { true },
                 write: { tool, arguments, turn, run in
