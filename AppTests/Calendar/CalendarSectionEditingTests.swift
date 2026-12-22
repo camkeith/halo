@@ -150,6 +150,39 @@ import Testing
         #expect(fixture.section.editor == nil)
     }
 
+    @Test func anEventDeletedElsewhereIsNotMadeAgainAndLeavesOnlyClose() async throws {
+        let fixture = try await makeFixture()
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        fixture.section.editEvent(key)
+        try #require(await eventually { fixture.section.editor?.isLoadingDetail == false })
+        let editor = try #require(fixture.section.editor)
+        editor.draft.title = "Mine"
+        fixture.harness.model.database.remove(itemID: "a")
+        fixture.section.saveEditor()
+        try #require(await eventually { editor.isGone })
+        #expect(fixture.section.editor === editor)
+        #expect(!editor.canSave)
+        #expect(fixture.backend.writes.isEmpty)
+    }
+
+    @Test func aDuplicateIsAnUnsavedEventWithoutTheRepeat() async throws {
+        let fixture = try await makeFixture()
+        let key = try #require(fixture.section.model.occurrences.keys.first)
+        fixture.harness.model.database.update(itemID: "a") {
+            $0.notes = "Bring the file"
+            $0.fields.hasNotes = true
+        }
+        fixture.section.duplicateEvent(key)
+        try #require(await eventually { fixture.section.editor != nil })
+        let draft = try #require(fixture.section.editor).draft
+        #expect(fixture.section.editor?.isNew == true)
+        #expect(draft.title == "Standup")
+        #expect(draft.notes == "Bring the file")
+        #expect(draft.recurrence == nil)
+        #expect(fixture.backend.writes.isEmpty)
+        fixture.section.closeEditor()
+    }
+
     @Test func theKeyboardNudgeDoesNothingWhileVoiceOverRuns() async throws {
         let fixture = try await makeFixture()
         fixture.section.isVoiceOverRunning = { true }

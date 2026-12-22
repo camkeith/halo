@@ -595,13 +595,12 @@ struct CalendarWriterEnvironment {
     /// `undo` runs once the matching menu entry is gone, so the two never both run.
     private func post(_ title: String, detail: String? = nil, token: UndoToken? = nil, undo: (() -> Void)? = nil) {
         toastToken = token
-        let action = token.flatMap { token in
-            undo.map { undo in
-                { [weak self] in
-                    self?.toastToken = nil
-                    self?.removeUndo(token)
-                    undo()
-                }
+        var action: (() -> Void)?
+        if let token, let undo {
+            action = { [weak self] in
+                self?.toastToken = nil
+                self?.removeUndo(token)
+                undo()
             }
         }
         environment.postToast(CalendarToast(title: title, detail: detail, undo: action))
