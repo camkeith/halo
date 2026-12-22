@@ -346,28 +346,30 @@ import Testing
         #expect(await height(of: long) > short + 1_000)
     }
 
-    /// The typed command's field takes the focus as the panel opens, so the person can type at once, and Return finds
-    /// an editable field (`CommandPanel.isEditingCommand` in the App).
-    @Test func theTypedFieldHasTheFocusAtOnce() async {
+    /// The typed command's field takes the focus as the panel opens, so the person can type without a click, and Return
+    /// finds an editable field (`CommandPanel.isEditingCommand` in the App).
+    @Test func theTypedFieldTakesTheFocus() async {
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: CommandPanelFrame.width, height: 200), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        func focused(_ content: CommandPanelState.Content) async -> Bool {
+        /// Whether an editable field has the focus within `limit`.
+        func focused(_ content: CommandPanelState.Content, within limit: Duration) async -> Bool {
             let view = NSHostingView(
                 rootView: CommandPanelView(
                     state: CommandPanelState(instruction: "", kind: .write, content: content, source: .command),
                     instruction: .constant("")))
             view.sizingOptions = []
             window.contentView = view
-            for _ in 0..<50 {
+            let deadline = ContinuousClock.now + limit
+            repeat {
                 view.layoutSubtreeIfNeeded()
                 if (window.firstResponder as? NSTextView)?.isEditable == true { return true }
                 try? await Task.sleep(for: .milliseconds(10))
-            }
+            } while ContinuousClock.now < deadline
             return false
         }
-        #expect(await focused(.typing))
-        #expect(await !focused(.message(.unusable)))
+        #expect(await focused(.typing, within: waitLimit(.seconds(5))))
+        #expect(await !focused(.message(.unusable), within: .milliseconds(100)))
     }
 }

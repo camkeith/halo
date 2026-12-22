@@ -199,6 +199,14 @@ final class World: AccessibilityClient {
         .empty
     }
     func selectedText(token: ElementToken) async -> String? { nil }
+    /// The units right before the caret that `selected` counts.
+    func selection(token: ElementToken) async -> SelectionRead? {
+        let state = snapshot
+        guard state.readable, let caret = state.value.caret, caret >= state.selected else { return nil }
+        let units = Array(state.value.value.utf16)[(caret - state.selected)..<caret]
+        return SelectionRead(
+            text: String(decoding: units, as: UTF16.self), range: (caret - state.selected)..<caret, bounds: nil)
+    }
 
     private func applyEvents(_ state: inout State, now: Duration) {
         if case .late(let delay) = state.keyLanding, let text = state.latePending,

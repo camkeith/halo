@@ -276,8 +276,9 @@ public final class TextInserter {
     /// Takes `text` out of another app again, for a voice command's Undo of a draft (add-voice-commands slice 3): the
     /// caller has just selected it there (`CommandSelection.reselect`), and one press of the Delete key removes the
     /// selection. The clipboard is not used, because pasting nothing leaves most fields as they are. Nothing is sent
-    /// when the field does not end its selection with `text`, where Halo may not type, or once `proceed` is false; the
-    /// outcome is then `cancelled`, as it is when the field still reads as before a second after the key. `inserted`
+    /// when the selection right before the key is not exactly `text` (with nothing selected the key would take one
+    /// character), where Halo may not type, or once `proceed` is false; the outcome is then `cancelled`, as it is when
+    /// the field still reads as before a second after the key. `inserted`
     /// means that the field changed: verified when it reads exactly as it did without `text`. The caller holds `queue`.
     public func removeSelected(
         _ text: String, from target: InsertionTarget, proceed: @escaping @Sendable () -> Bool = { true }
@@ -296,7 +297,8 @@ public final class TextInserter {
         }
         _ = await poster.waitForModifierRelease(proceed: proceed)
         guard proceed(), let before = await accessibility.readBack(token: token),
-            let expected = Self.without(text, in: before), proceed(),
+            let expected = Self.without(text, in: before),
+            await accessibility.selection(token: token)?.text == text, proceed(),
             await poster.pressDelete(to: target.app.pid, proceed: proceed)
         else { return result }
         result.dispatchedAt = clock.now

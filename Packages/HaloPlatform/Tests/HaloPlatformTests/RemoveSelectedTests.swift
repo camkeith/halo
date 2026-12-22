@@ -61,6 +61,15 @@ import Testing
         #expect(world.snapshot.events.isEmpty)
     }
 
+    /// The person clicked behind the draft before the key: nothing is selected any more, and Delete would take one
+    /// character of the draft. Part of it selected is not the draft either.
+    @Test(arguments: [0, 5]) func nothingIsSentWhenTheSelectionIsGone(selected: Int) async {
+        world.update { $0.selected = selected }
+        let result = await inserter().removeSelected(Self.draft, from: fakeTarget(.native))
+        #expect(result.outcome == .cancelled && world.snapshot.events.isEmpty)
+        #expect(world.snapshot.value.value == "Hi " + Self.draft + " Jon")
+    }
+
     @Test func nothingIsSentWhereHaloMayNotType() async {
         #expect(
             await inserter(scope: .notGranted).removeSelected(Self.draft, from: fakeTarget(.native)).outcome
