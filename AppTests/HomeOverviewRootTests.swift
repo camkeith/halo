@@ -98,7 +98,7 @@ import Testing
         let start = clip.bounds.minY
         clip.scroll(to: NSPoint(x: 0, y: start + 37))
         clip.enclosingScrollView?.reflectScrolledClipView(clip)
-        try await wait("the offset to be kept") { library.homeOverviewScroll != 0 }
+        try await wait("the offset to be kept") { abs(library.homeOverviewScroll - 37) <= 1 }
         let place = clip.bounds.minY
         #expect(place > start + 1)
 
@@ -121,9 +121,56 @@ import Testing
         #expect(abs(try #require(page()).bounds.minY - place) <= 1)
     }
 
-    private func host(_ view: some View) -> NSWindow {
+    /// The due items arrive after a rebuilt page appears; until then it is too short to reach its place.
+    @Test func aRebuiltPageWaitsForItsDueItemsBeforeItScrolls() async throws {
+        let temporary = try await TemporaryStore()
+        defer { try? FileManager.default.removeItem(at: temporary.support) }
+        let store = temporary.store
+        let meeting = try await store.finishedMeeting(at: Self.date, turns: [(.me, "I will send the budget")])
+        let input = try #require(try await store.meetingSummaryInput(id: meeting))
+        try await store.saveMeetingSummary(
+            .init(
+                template: "general", modelID: "m", milliseconds: 1, droppedLines: 0,
+                lines: (1...5).map {
+                    .init(kind: .action, text: "Send budget \($0)", segmentIDs: [input.segments[0].id])
+                }),
+            for: input, at: Self.date)
+        let editor = MeetingSummaryEditor(store: store, undoManager: { nil })
+        for line in try #require(try await store.meetingSummary(meetingID: meeting)).lines {
+            await editor.apply(.add(ids: [line.id]))
+            await editor.apply(.setDueDay(id: line.id, "2020-01-02"))
+        }
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        func page() -> NSWindow {
+            host(
+                HomeOverviewRoot(library: library, store: store, editor: editor, calendar: nil, fix: { _ in }),
+                height: 260)
+        }
+        func clip(_ window: NSWindow) -> NSClipView? {
+            guard let content = window.contentView else { return nil }
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? NSScrollView }.first?.contentView
+        }
+        func room(_ window: NSWindow) -> CGFloat {
+            clip(window).map { ($0.documentView?.frame.height ?? 0) - $0.bounds.height } ?? 0
+        }
+        let first = page()
+        try await wait("the due rows") { room(first) > 200 }
+        let scrolled = try #require(clip(first))
+        let place = room(first) - 5
+        scrolled.scroll(to: NSPoint(x: 0, y: place))
+        scrolled.enclosingScrollView?.reflectScrolledClipView(scrolled)
+        try await wait("the offset to be kept") { abs(library.homeOverviewScroll - place) <= 1 }
+        first.close()
+
+        let second = page()
+        defer { second.close() }
+        try await wait("the page at its place") { clip(second).map { abs($0.bounds.minY - place) <= 1 } ?? false }
+    }
+
+    private func host(_ view: some View, height: CGFloat = 900) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: -4_000, y: -4_000, width: 720, height: 900), styleMask: [.titled],
+            contentRect: NSRect(x: -4_000, y: -4_000, width: 720, height: height), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)

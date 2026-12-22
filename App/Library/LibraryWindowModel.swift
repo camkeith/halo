@@ -93,7 +93,8 @@ final class LibraryWindowModel {
     /// is true where the recording should play from there, as Action items asks; Home's Overview opens the line
     /// silently, because a click on Home must not start a recording aloud (add-home-dashboard D4).
     @ObservationIgnored var meetingCitation: (meetingID: String, anchor: MeetingSummaryAnchor, plays: Bool)?
-    /// The Overview's scroll offset, kept across a rebuild of its root so Back returns to the same place (D4).
+    /// How far the Overview is scrolled from its top, kept across a rebuild of its root so Back returns to the same
+    /// place (add-home-dashboard D4).
     @ObservationIgnored var homeOverviewScroll: CGFloat = 0
     @ObservationIgnored var askRunner: AskRunner?
     /// Adds items close in meaning under the word results; nil without search by meaning.

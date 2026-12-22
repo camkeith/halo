@@ -16,13 +16,14 @@ struct HomeOverviewRoot: View {
     /// Carries out a Needs attention row's button, from the same effects the notices use.
     let fix: @MainActor (AttentionItem.Fix) -> Void
 
-    @State private var actions: [ActionItemsViewState.Row] = []
+    /// Nil until the store first answers, so the page goes back to its place only once its rows are there.
+    @State private var actions: [ActionItemsViewState.Row]?
 
     var body: some View {
         HomeOverviewView(
             state: Binding(get: { library.state }, set: { library.state = $0 }),
             overview: library.state.homeOverview(
-                liveMeeting: liveMeeting, actions: actions, hasCalendarLine: calendarNowNext != nil),
+                liveMeeting: liveMeeting, actions: actions ?? [], hasCalendarLine: calendarNowNext != nil),
             actions: library.makeActions(),
             perform: HomeOverviewActions(
                 openMeeting: { id in library.state.open(.item(.meeting, id)) },
@@ -43,7 +44,7 @@ struct HomeOverviewRoot: View {
                 hideYesterday: { library.hideHomeYesterday() }),
             calendarLine: calendarNowNext
         )
-        .homeOverviewScroll(library)
+        .modifier(HomeOverviewScroll(library: library, ready: actions != nil))
         .task {
             calendar?.setHomeShown(true)
             await stream()
@@ -53,7 +54,10 @@ struct HomeOverviewRoot: View {
 
     /// Only while Overview is on screen: the stream ends with the view (D4).
     private func stream() async {
-        guard let store else { return }
+        guard let store else {
+            actions = []
+            return
+        }
         do {
             for try await next in try await store.observeActionItems() {
                 actions = next.map(ActionItemsRow.make)
@@ -109,29 +113,29 @@ enum ActionItemsRow {
     }
 }
 
-extension View {
-    /// Keeps the Overview's scroll offset in the window model, not in the view, so Back returns to the same place
-    /// even when SwiftUI rebuilt the root (add-home-dashboard D4).
-    func homeOverviewScroll(_ library: LibraryWindowModel) -> some View {
-        modifier(HomeOverviewScroll(library: library))
-    }
-}
-
+/// Keeps the Overview's scroll offset in the window model, not in the view, so Back returns to the same place even
+/// when SwiftUI rebuilt the root (add-home-dashboard D4). The offset is measured from the page's top, under the
+/// toolbar, which is what `scrollTo(y:)` takes.
 private struct HomeOverviewScroll: ViewModifier {
     let library: LibraryWindowModel
+    /// The page has its rows: before that it can be too short to reach the kept place.
+    let ready: Bool
     @State private var position = ScrollPosition()
+    /// A new page reports an offset of 0 before it appears, which must not replace the kept place.
+    @State private var restored = false
 
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self) {
-                $0.contentOffset.y
+                $0.contentOffset.y + $0.contentInsets.top
             } action: { _, offset in
-                library.homeOverviewScroll = offset
+                if restored { library.homeOverviewScroll = offset }
             }
-            .onAppear {
-                guard library.homeOverviewScroll > 0 else { return }
-                position.scrollTo(y: library.homeOverviewScroll)
+            .onChange(of: ready, initial: true) {
+                guard ready, !restored else { return }
+                if library.homeOverviewScroll > 0 { position.scrollTo(y: library.homeOverviewScroll) }
+                restored = true
             }
     }
 }
