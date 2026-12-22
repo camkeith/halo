@@ -12,18 +12,30 @@ When Write short titles is on and the main language model is already loaded, Hal
 - **THEN** its row shows those words and Halo writes no title
 
 ### Requirement: Titles use the item's own words
-A title SHALL have at least one content word, and every content word, name and number in it SHALL be in the dictation. A refused title SHALL NOT be shown or asked for again. Titles SHALL NOT be used by Ask, the graph, search by meaning or exports.
+A title SHALL have at least one content word, and every word in it SHALL be in the dictation, except a short list of connecting words such as "the" and "for". A title SHALL be refused when a sentence of the dictation holds all its content words and says the opposite. A refused title SHALL NOT be shown or asked for again. Titles SHALL NOT be used by Ask, the graph, search by meaning or exports.
 
 #### Scenario: A name that was not said
 - **WHEN** the model's title holds a name that is not in the dictation
 - **THEN** the row stays as it was
 
+#### Scenario: The opposite of what was said
+- **WHEN** Cameron dictates that there is no dentist appointment on Thursday and the model writes "Dentist appointment on Thursday"
+- **THEN** the row stays as it was
+
 ### Requirement: Titles can be removed and turned off
-A person SHALL be able to remove one title, with Undo, and Halo SHALL NOT write another for that dictation. Undo SHALL NOT bring a title back after the words changed. Turning off Write short titles SHALL stop the writing and remove the titles Halo wrote.
+Write short titles SHALL be off until the person turns it on, and Reset Settings SHALL turn it off again. A person SHALL be able to remove one title, with Undo, and Halo SHALL NOT write another for that dictation. Undo SHALL NOT bring a title back after the words changed, or while Write short titles is off. Turning off Write short titles SHALL stop the writing and remove the titles Halo wrote.
 
 #### Scenario: Turning it off
 - **WHEN** Cameron turns off Write short titles
 - **THEN** Dictations shows the words again
+
+#### Scenario: A new library
+- **WHEN** Cameron has never changed Write short titles and a language model is loaded
+- **THEN** Halo writes no titles
+
+#### Scenario: Undo with the setting off
+- **WHEN** Cameron removes a title, turns off Write short titles and chooses Edit › Undo
+- **THEN** the title does not come back
 
 ### Requirement: Titles go with their dictations
 A title SHALL be erased when its dictation is deleted or its words change, and no copy SHALL be kept in the change history.

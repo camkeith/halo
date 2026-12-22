@@ -118,6 +118,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var hasModel: @MainActor () -> Bool
         var set: @MainActor (Bool) -> Void
         var openModels: @MainActor () -> Void
+
+        /// The General pane's title rows.
+        func fill(_ state: inout GeneralSettingsViewState) {
+            state.writeShortTitles = settings.writesTitles
+            state.hasLanguageModel = hasModel()
+        }
     }
 
     /// What Settings › Meetings reads and does.
@@ -773,14 +779,12 @@ private struct GeneralHost: View {
     let actions: GeneralSettingsActions
 
     var body: some View {
-        GeneralSettingsView(
-            state: GeneralSettingsViewState(
-                loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
-                menuBarIconHidden: StatusItemPlacement.current.hidden,
-                notices: Self.notices(settings), updates: updates?.settingsState,
-                writeShortTitles: titles?.settings.writesTitles ?? true,
-                hasLanguageModel: titles?.hasModel() ?? true),
-            actions: actions)
+        var state = GeneralSettingsViewState(
+            loginItem: live.loginItem, loginItemFailed: live.loginItemFailed,
+            menuBarIconHidden: StatusItemPlacement.current.hidden,
+            notices: Self.notices(settings), updates: updates?.settingsState)
+        titles?.fill(&state)
+        return GeneralSettingsView(state: state, actions: actions)
     }
 
     /// The Notices rows from the stored settings (improve-notch-island D20).

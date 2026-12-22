@@ -11,7 +11,7 @@ TEST_RUNNER_HALO_TITLE_EVAL=mlx-community/Qwen3.5-4B-MLX-4bit \
 
 The report is `build/eval/titles-<model name>.json`.
 
-Release gate, not yet run on any model:
+Release gate, not yet run on any model. Until it passes, Write short titles stays off by default:
 
 1. At least 90% of titles pass the check, and no pair from one day has the same title (the test asserts both).
 2. A reviewer finds at least 95% of shown titles true to their item.

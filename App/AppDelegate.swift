@@ -1393,6 +1393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
+                writesTitles: { [settings = titleSettings] in settings.writesTitles },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 dictationsDeleted: { [weak self] ids in
                     AppDelegate.revokeDeletedDictations(
@@ -2167,13 +2168,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()
-                    self?.setWritesTitles(true)
+                    let titles = self?.titleSettings
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
                             personalization: dictation.personalization, history: history,
                             player: self?.player, shortcuts: { DictationShortcuts.live.resetToDefaults() },
-                            notes: notes, meetingPlayback: self?.meetingPlayback)
+                            notes: notes, meetingPlayback: self?.meetingPlayback, titles: titles)
+                        await self?.titles?.settingChanged()
                         self?.settingsDidReset(history: history)
                     }
                 },
@@ -2255,12 +2257,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// notes (add-notes-editor D21) and dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16). The remembered playback speeds go back to 1× (add-transcript-player
-    /// D2). Always-on's choices stay as they are, since a reset could lengthen what it keeps (add-always-on D4).
+    /// D2), and Write short titles goes back to its default (add-item-titles). Always-on's choices stay as they are,
+    /// since a reset could lengthen what it keeps (add-always-on D4).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
         history: HistorySettingsModel, player: TranscriptPlayer?,
-        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil, meetingPlayback: MeetingPlaybackController? = nil
+        shortcuts: @MainActor () -> Void, notes: NotesSettings? = nil,
+        meetingPlayback: MeetingPlaybackController? = nil, titles: TitleSettings? = nil
     ) async {
+        titles?.reset()
         player?.resetSpeeds()
         meetingPlayback?.resetSpeed()
         dictation.resetDictation()
