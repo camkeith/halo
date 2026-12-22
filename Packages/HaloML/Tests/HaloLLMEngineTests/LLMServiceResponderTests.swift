@@ -134,7 +134,9 @@ import Testing
         let proxy = try #require(connection.remoteObjectProxy as? any HaloLLMServiceXPC)
         proxy.setDictationGuard(held: false, sequence: 0)
         _ = await harness.manager.activate(ActivateRequest(spec: spec4B))
-        var request = LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4)
+        // Long enough to keep a whole step.
+        var request = LLMRequest(
+            role: .agent, messages: userMessage(String(repeating: "a", count: 1_200)), maxTokens: 4)
         request.removals = 0
         let data = try request.jsonData()
         _ = await withCheckedContinuation { continuation in

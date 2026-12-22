@@ -81,6 +81,7 @@ import Testing
         #expect(Self.problem("create_note", #"{"title":"A"}"#) == "missing required argument text")
         #expect(Self.problem("open_item", #"{"item":3,"id":"x"}"#) == "unexpected argument id")
         #expect(Self.problem("open_item", #"{"item":"three"}"#) == "argument item is not a valid integer")
+        #expect(Self.problem("open_item", #"{"item":1.5}"#) == "argument item is not a valid integer")
         #expect(Self.problem("search_library", #"{"words":4}"#) == "argument words is not a valid string")
         #expect(
             Self.problem("list_items", #"{"kind":"tasks"}"#)

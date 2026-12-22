@@ -378,6 +378,33 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         return passed(next.id) ? .preparing : .unsuitable(next)
     }
 
+    /// The model voice commands use: the main model once it passed its check (add-voice-commands D4). The verdict on
+    /// summaries does not count here, because the person reads every result before it changes anything.
+    var commandModel: MeetingSummaryModel {
+        if let id = mainModelID, quickChecks[id]?.passed == true, let spec = specs.first(where: { $0.id == id }) {
+            return .ready(spec)
+        }
+        return pendingMainModelID == nil ? .missing : .preparing
+    }
+
+    /// The model `commandModel` names or waits for: the main model once ready, else the one on its way; nil when none
+    /// is. Write commands run only on some models (`CommandJob.writesAvailable(modelID:)`).
+    var commandModelID: ModelSpec.ID? {
+        if case .ready(let spec) = commandModel { return spec.id }
+        return pendingMainModelID
+    }
+
+    /// Runs the check a command waits for at once, as `askModel` does for a question. False when no model is on its way.
+    func prepareCommandModel() async throws -> Bool {
+        guard let id = pendingMainModelID else { return false }
+        return try await waitForAskModel(id)
+    }
+
+    private var pendingMainModelID: ModelSpec.ID? {
+        let pending = ModelRegistry.languageModels.map(\.id).filter { askReadiness($0) == .pending }
+        return pending.first { $0 == selectedModelID } ?? pending.first { $0 == tierDefaultID } ?? pending.first
+    }
+
     /// The models that may write summaries and that Halo offers on this Mac; nil when their fit is unknown.
     var summaryChoices: [ModelSpec]? {
         guard let memory = probes.memoryBytes else { return nil }

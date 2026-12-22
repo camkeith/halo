@@ -37,7 +37,7 @@ public enum SessionKeyRoute: Sendable, Equatable {
 public enum SessionKeys {
     /// The keys that must be registered for `snapshot`, a pure function of the machine state
     /// (D4 invariants): Space only while the key is Fn, Fn is held in a push-to-talk session
-    /// it started, the chord is not held and Fn+Space is on; Esc only while a session is
+    /// it started, the chord is not held, it is no voice command and Fn+Space is on; Esc only while a session is
     /// listening, paused or finalizing; pause only while a locked session is listening or
     /// paused; nothing when no session exists.
     ///
@@ -52,7 +52,7 @@ public enum SessionKeys {
         guard let active = snapshot.active else { return keys }
         if active.mode != .pushToTalk { keys.insert(.pause) }
         if key == .fn, keySpace, snapshot.keyHeld, !chordHeld, active.mode == .pushToTalk, !active.isPaused,
-            !active.startedByChord
+            !active.startedByChord, !active.isCommand
         {
             keys.insert(.space)
         }

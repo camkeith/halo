@@ -340,10 +340,13 @@ private final class GuardState: Sendable {
         publishGuard()
     }
 
-    /// A dictation session settled at `instant` (after insertion and its read-back).
-    public func settled(session: UUID, at instant: ContinuousClock.Instant) {
+    /// A dictation session settled at `instant` (after insertion and its read-back). A voice command passes a
+    /// `holdOver` of zero, so the model can start on its words at once (add-voice-commands D3).
+    public func settled(
+        session: UUID, at instant: ContinuousClock.Instant, holdOver: Duration = DictationGuard.holdOver
+    ) {
         let release = guardState.machine.withLock {
-            $0.settled(session: session, at: instant)
+            $0.settled(session: session, at: instant, holdOver: holdOver)
             return $0.releaseTime
         }
         publishGuard()

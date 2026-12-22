@@ -1,7 +1,7 @@
 """Runs and compares the language model latency bench (`make llm-latency`).
 
-usage: /usr/bin/python3 -I Evals/llm-gate/latency.py run SERVICE --model ID --lock FILE [--repeats N] [--out FILE]
-       /usr/bin/python3 -I Evals/llm-gate/latency.py compare A B --model ID --lock FILE [--blocks N] [--repeats N] [--out FILE]
+usage: /usr/bin/python3 -I Evals/llm-gate/latency.py run SERVICE --model ID --lock FILE [--repeats N] [--out FILE] [--no-keep]
+       /usr/bin/python3 -I Evals/llm-gate/latency.py compare A B --model ID --lock FILE [--blocks N] [--repeats N] [--out FILE] [--no-keep]
        /usr/bin/python3 -I Evals/llm-gate/latency.py report FILE
 
 SERVICE, A and B are optimized Debug `HaloLLM` executables, each inside its own copy of `HaloLLM.xpc` (copy the
@@ -9,6 +9,9 @@ whole bundle: the executable needs the files beside it). `run` prints medians fo
 blocks, pairs each A with the B beside it, repeat by repeat, and prints the median and the range of B's change. The
 lock is an flock on FILE, the same lock `lockf -k FILE` takes, held for one run or one block. Do not wrap this script
 in `lockf` on the same file: it would wait for itself. `report` prints a saved file again. Standard library only.
+
+`--no-keep` runs SERVICE, or B only in `compare`, with `-HaloGateNoKeep`: its ttft scenarios keep no prompt state.
+`compare BRANCH BRANCH --no-keep` measures what keeping costs; a build without the option ignores it.
 """
 from __future__ import annotations
 
@@ -33,9 +36,9 @@ def locked(path):
         yield
 
 
-def bench(service, label, run, args):
+def bench(service, label, run, args, no_keep=False):
     command = [service, "-HaloGateLatency", args.model, "-HaloGateRepeats", str(args.repeats),
-               "-HaloGateFixtures", str(FIXTURES)]
+               "-HaloGateFixtures", str(FIXTURES)] + (["-HaloGateNoKeep"] if no_keep else [])
     output = subprocess.run(command, stdout=subprocess.PIPE, check=True, text=True).stdout
     return [dict(json.loads(line), build=label, run=run) for line in output.splitlines()]
 
@@ -116,6 +119,7 @@ def main():
         command.add_argument("--lock", required=True)
         command.add_argument("--repeats", type=int, default=5 if name == "run" else 2)
         command.add_argument("--out")
+        command.add_argument("--no-keep", action="store_true")
         if name == "compare":
             command.add_argument("--blocks", type=int, default=3)
     commands.add_parser("report").add_argument("file")
@@ -125,14 +129,15 @@ def main():
         lines = [json.loads(line) for line in Path(args.file).read_text().splitlines()]
     elif args.command == "run":
         with locked(args.lock):
-            lines = bench(args.service, "A", 0, args)
+            lines = bench(args.service, "A", 0, args, args.no_keep)
         save(lines, args.out)
     else:
         lines = []
         for block in range(args.blocks):
             with locked(args.lock):
                 for offset, label in enumerate("ABBA"):
-                    lines += bench(args.a if label == "A" else args.b, label, block * 4 + offset, args)
+                    lines += bench(args.a if label == "A" else args.b, label, block * 4 + offset, args,
+                                   label == "B" and args.no_keep)
             save(lines, args.out)
             print(f"block {block + 1}/{args.blocks} done", file=sys.stderr)
     report(lines)

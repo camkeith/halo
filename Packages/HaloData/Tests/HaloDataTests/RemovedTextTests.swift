@@ -185,9 +185,34 @@ import Testing
                 _ = try await store.editMeetingSummaryLine(id: line.id, .text("In March"), at: f.start)
             }
             let action = try #require(summary.lines.last)
+            try await f.raises("dismiss an action item") {
+                _ = try await store.editMeetingSummaryLine(id: action.id, .status(.dismissed), at: f.start)
+            }
             try await f.raises("remove a summary line") {
                 _ = try await store.editMeetingSummaryLine(id: action.id, .remove, at: f.start)
             }
+            try await store.replaceSegments(
+                meetingID: id, track: .others, with: [.init(startMs: 700, endMs: 900, text: "Yes", speaker: 0)],
+                engine: "ultra", ms: 1)
+            let speaker = try #require(try await store.meetingSpeakers(id: id).first)
+            // A label counts at every change, also one that keeps the old name as its beginning.
+            try await f.raises("name a speaker") {
+                _ = try await store.nameMeetingSpeakers(meetingID: id, names: [speaker.id: "Jon"], at: f.start)
+            }
+            try await f.raises("rename a speaker, keeping the old name") {
+                _ = try await store.nameMeetingSpeakers(meetingID: id, names: [speaker.id: "Jonas"], at: f.start)
+            }
+            try await f.raises("rename a speaker") {
+                _ = try await store.nameMeetingSpeakers(meetingID: id, names: [speaker.id: "Cameron"], at: f.start)
+            }
+            try await f.raises("name the other side") {
+                _ = try await store.renameOthersSpeaker(id: id, label: "Jon", at: f.start)
+            }
+            try await f.raises("rename the other side, keeping the old name") {
+                _ = try await store.renameOthersSpeaker(id: id, label: "Jonas", at: f.start)
+            }
+            try await f.raises("in person") { _ = try await store.setInPerson(id: id, true, at: f.start) }
+            try await f.raises("not in person") { _ = try await store.setInPerson(id: id, false, at: f.start) }
             try await f.raises("another final pass") {
                 try await store.replaceSegments(
                     meetingID: id, track: .me, with: [.init(startMs: 100, endMs: 600, text: "We agreed on May")],
@@ -526,18 +551,18 @@ import Testing
         graph_work: kind source_id revision generation cursor block_id priority
         learn_candidate: id count first_seen_at last_seen_at dismissed
         learned_source: object_kind object_id dictation_id forgotten_at
-        meeting: id created_at started_at ended_at state in_person calendar_series_key occurrence_date \
+        meeting: id created_at started_at ended_at state calendar_series_key occurrence_date \
           others_captured auto_stop_reason language duration_ms final_engine final_ms final_stopped_ms \
           retrieval_revision compares_voices
-        meeting_speaker: id meeting_id track ordinal is_owner named_by
         meeting_calendar_proof: meeting_id grant_id revision source_id calendar_id item_id original
         meeting_purge_pending: relative_path
         meeting_redaction_span: meeting_id start_ms end_ms
         meeting_span: id meeting_id track start_ms end_ms reason
+        meeting_speaker: id meeting_id track ordinal named_by
         meeting_summary: id meeting_id created_at template model_id model_ms transcript_key \
           redaction_generation dropped_lines
         meeting_summary_evidence: line_id ordinal block_id
-        meeting_summary_line: id summary_id kind position due_day status taint touched written_in
+        meeting_summary_line: id summary_id kind position due_day taint touched written_in
         memory: id memory_id kind made taint valid_from from_precision from_zone valid_to to_precision to_zone \
           recorded_at replace_answered
         memory_source: version_id ordinal kind source_id revision block_id start_utf16 end_utf16 observed_at taint
@@ -579,6 +604,65 @@ import Testing
         vocabulary_tombstone: id created_at
         """
 
+    /// Every watched column alone, on a copy of its table (audit run-1): text that only grows is quiet, also after white
+    /// space at its end; text that shrinks, changes or goes, and a row deleted for any one of its word columns, count.
+    /// A label column counts at every change. A hide counts when set, changed and set back to NULL.
+    @Test func everyWatchedColumnCountsAlone() throws {
+        let queue = try DatabaseQueue()
+        let removed = RemovedText()
+        try queue.writeWithoutTransaction { db in
+            for (table, columns) in RemovedText.tables {
+                let names = Set(columns.words + columns.hides + (columns.settled == nil ? [] : ["state"]))
+                try db.execute(sql: "CREATE TABLE \(table) (\(names.sorted().joined(separator: ", ")))")
+            }
+            try removed.watch(db)
+        }
+        func expect(_ label: String, _ sql: String, raises: Bool) throws {
+            let before = removed.count
+            try queue.write { db in try db.execute(sql: sql) }
+            #expect(removed.count == before + (raises ? 1 : 0), "\(label)")
+        }
+        for (table, columns) in RemovedText.tables {
+            let (state, done) = columns.settled == nil ? ("", "") : (", state", ", 'done'")
+            for word in columns.words {
+                // Only a lost word counts, unless the column is a label.
+                let label = columns.hides.contains(word)
+                let name = "\(table).\(word)"
+                try queue.write { db in
+                    try db.execute(sql: "DELETE FROM \(table)")
+                    try db.execute(sql: "INSERT INTO \(table) (\(word)\(state)) VALUES ('abc  '\(done))")
+                }
+                try expect(
+                    "\(name) grows after white space", "UPDATE \(table) SET \(word) = 'abc\nmore'", raises: label)
+                try expect("\(name) grows", "UPDATE \(table) SET \(word) = 'abc\nmore words'", raises: label)
+                try expect("\(name) shrinks", "UPDATE \(table) SET \(word) = 'abc'", raises: true)
+                try expect("\(name) changes case", "UPDATE \(table) SET \(word) = 'ABC'", raises: true)
+                try expect("\(name) goes", "UPDATE \(table) SET \(word) = NULL", raises: true)
+                try expect("\(name) comes", "UPDATE \(table) SET \(word) = 'x'", raises: label)
+                try expect("\(name) row deleted", "DELETE FROM \(table)", raises: true)
+                if columns.settled != nil {
+                    try queue.write { db in
+                        try db.execute(sql: "INSERT INTO \(table) (\(word), state) VALUES ('abc', 'writing')")
+                    }
+                    try expect("\(name) draft shrinks", "UPDATE \(table) SET \(word) = 'a'", raises: label)
+                    try expect("\(name) draft deleted", "DELETE FROM \(table)", raises: true)
+                }
+            }
+            for hide in columns.hides where !columns.words.contains(hide) {
+                let name = "\(table).\(hide)"
+                try queue.write { db in
+                    try db.execute(sql: "DELETE FROM \(table)")
+                    try db.execute(sql: "INSERT INTO \(table) (\(hide)) VALUES (NULL)")
+                }
+                try expect("\(name) set", "UPDATE \(table) SET \(hide) = 1", raises: true)
+                try expect("\(name) same", "UPDATE \(table) SET \(hide) = 1", raises: false)
+                try expect("\(name) changed", "UPDATE \(table) SET \(hide) = 2", raises: true)
+                try expect("\(name) back to NULL", "UPDATE \(table) SET \(hide) = NULL", raises: true)
+                try expect("\(name) row without words deleted", "DELETE FROM \(table)", raises: false)
+            }
+        }
+    }
+
     /// A new table or column fails here until it is watched or named above.
     @Test func everyColumnIsSorted() async throws {
         var sorted: [String: Set<String>] = [:]
@@ -610,20 +694,28 @@ import Testing
         }
     }
 
-    /// The triggers do not fire for a row that REPLACE removes.
+    /// The triggers do not fire for a row that REPLACE removes: a statement, a conflict clause of a table or column in a
+    /// migration, or GRDB's conflict policies.
     @Test func theStoreNeverReplacesARow() throws {
+        let replaces =
+            #"(?i)\bOR\s+REPLACE\b|\bREPLACE\s+INTO\b|\bON\s+CONFLICT\s+REPLACE\b|"#
+            + #"(onConflict|insert|update|conflictResolution):\s*\.replace\b|ConflictResolution\s*\.\s*replace\b"#
+        for sample in [
+            "INSERT OR REPLACE INTO t", "replace into t", "id TEXT PRIMARY KEY ON CONFLICT REPLACE",
+            "UNIQUE (a, b) on conflict replace", "onConflict: .replace", "PersistenceConflictPolicy(insert: .replace)",
+            "Database.ConflictResolution.replace",
+        ] {
+            #expect(sample.range(of: replaces, options: .regularExpression) != nil, "\(sample)")
+        }
         let sources = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Sources/HaloData")
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         var read = 0
         for case let file as URL in files where ["swift", "sql"].contains(file.pathExtension) {
+            let comment = file.pathExtension == "sql" ? "--" : "//"
             let text = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
-                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-            #expect(
-                text.range(
-                    of: #"(?i)\bOR\s+REPLACE\b|\bREPLACE\s+INTO\b|onConflict:\s*\.replace"#, options: .regularExpression
-                )
-                    == nil, "\(file.lastPathComponent)")
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix(comment) }.joined(separator: "\n")
+            #expect(text.range(of: replaces, options: .regularExpression) == nil, "\(file.lastPathComponent)")
             read += 1
         }
         #expect(read > 50)
@@ -722,12 +814,12 @@ import Testing
         let meeting = try await f.meeting("\(word) agreed with Jon Harbor")
         _ = try await f.summary(of: meeting, with: word)
         try await store.addSpan(meetingID: meeting, MeetingSpan(track: .me, startMs: 0, endMs: 50, reason: .rebuild))
-        try await store.replaceSegments(
-            meetingID: meeting, track: .others,
-            with: [.init(startMs: 700, endMs: 1_200, text: "\(word) on the call", speaker: 0)], engine: "ultra", ms: 1)
-        let speaker = try #require(try await store.meetingSpeakers(id: meeting).first?.id)
-        _ = try await store.nameMeetingSpeakers(meetingID: meeting, names: [speaker: "Jon \(word)"], at: start)
         let other = try await f.meeting("\(word) secret")
+        try await store.replaceSegments(
+            meetingID: other, track: .others, with: [.init(startMs: 700, endMs: 900, text: "Yes", speaker: 0)],
+            engine: "ultra", ms: 1)
+        let speaker = try #require(try await store.meetingSpeakers(id: other).first)
+        try await store.nameMeetingSpeakers(meetingID: other, names: [speaker.id: "\(word) Jon"], at: start)
         let segment = try #require(try await store.meetingSegments(id: other).first)
         try await store.redactMeetingSegment(meetingID: other, segmentID: segment.id)
         try await look()

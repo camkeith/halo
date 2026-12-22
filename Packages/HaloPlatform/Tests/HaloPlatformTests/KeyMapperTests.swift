@@ -224,4 +224,119 @@ struct KeyMapperTests {
         #expect(
             mapper.map(flags(Self.rightCommand, Self.rightCommandFlags, 2)) == .input(.keyDown(at: 2, chord: false)))
     }
+
+    // MARK: Voice commands (add-voice-commands D1)
+
+    private static let controlFlags = CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | 0x1)
+    private static let rightControlFlags = CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | 0x2000)
+    private static let rightControl = CGKeyCode(kVK_RightControl)
+    private static let command = CGKeyCode(kVK_Command)
+    private static let chordFlags: CGEventFlags = [controlFlags, leftOptionFlags]
+
+    private func commandMapper(_ key: DictationKey, controlOption: Bool = false, voiceOver: Bool = false) -> KeyMapper {
+        var mapper = KeyMapper(key: key, controlOption: controlOption, voiceOverRunning: voiceOver)
+        mapper.commandsEnabled = true
+        return mapper
+    }
+
+    @Test(arguments: [
+        (DictationKey.fn, fn, CGEventFlags.maskSecondaryFn), (.rightOption, rightOption, rightOptionFlags),
+        (.rightCommand, rightCommand, rightCommandFlags),
+    ])
+    func controlMakesAHoldACommand(_ key: DictationKey, _ code: CGKeyCode, _ bits: CGEventFlags) {
+        for (control, controlBits) in [(Self.control, Self.controlFlags), (Self.rightControl, Self.rightControlFlags)] {
+            var second = commandMapper(key)
+            #expect(second.map(flags(code, bits, 1)) == .input(.keyDown(at: 1, chord: false)))
+            #expect(!second.commandHeld)
+            #expect(second.map(flags(control, bits.union(controlBits), 2)) == .input(.commandJoined(at: 2)))
+            // Letting Control go, and pressing it again, changes nothing while the key is held.
+            #expect(second.map(flags(control, bits, 3)) == .none)
+            #expect(second.commandHeld)
+            #expect(second.map(flags(control, bits.union(controlBits), 4)) == .none)
+            #expect(second.map(flags(code, controlBits, 5)) == .input(.keyUp(at: 5)))
+            #expect(!second.commandHeld)
+
+            var first = commandMapper(key)
+            #expect(first.map(flags(control, controlBits, 1)) == .none)
+            #expect(!first.commandHeld)
+            #expect(first.map(flags(code, bits.union(controlBits), 2)) == .input(.keyDown(at: 2, chord: false)))
+            #expect(first.commandHeld)
+        }
+    }
+
+    /// Control is already down in the chord, so Command is the key that makes it a command.
+    @Test(arguments: [DictationKey.controlOption, .fn])
+    func commandMakesTheChordACommand(_ key: DictationKey) {
+        var mapper = commandMapper(key, controlOption: true)
+        _ = mapper.map(flags(Self.control, Self.controlFlags, 1))
+        #expect(mapper.map(flags(Self.leftOption, Self.chordFlags, 2)) == .input(.keyDown(at: 2, chord: true)))
+        #expect(!mapper.commandHeld)
+        let all = Self.chordFlags.union(.maskCommand)
+        #expect(mapper.map(flags(Self.command, all, 3)) == .input(.commandJoined(at: 3)))
+
+        var first = commandMapper(key, controlOption: true)
+        _ = first.map(flags(Self.command, .maskCommand, 1))
+        _ = first.map(flags(Self.control, Self.controlFlags.union(.maskCommand), 2))
+        #expect(first.map(flags(Self.leftOption, all, 3)) == .input(.keyDown(at: 3, chord: true)))
+        #expect(first.commandHeld)
+    }
+
+    /// Right Option starts the hold, so Control adds a command even with the Control and Option chord on.
+    @Test func rightOptionAndControlIsACommandNotTheChord() {
+        var mapper = commandMapper(.rightOption, controlOption: true)
+        #expect(mapper.map(flags(Self.rightOption, Self.rightOptionFlags, 1)) == .input(.keyDown(at: 1, chord: false)))
+        let both = Self.rightOptionFlags.union(Self.controlFlags)
+        #expect(mapper.map(flags(Self.control, both, 2)) == .input(.commandJoined(at: 2)))
+
+        var first = commandMapper(.rightOption, controlOption: true)
+        _ = first.map(flags(Self.control, Self.controlFlags, 1))
+        #expect(first.map(flags(Self.rightOption, both, 2)) == .input(.keyDown(at: 2, chord: false)))
+        #expect(first.commandHeld)
+    }
+
+    /// Control and Option are VoiceOver's keys: the chord and Right Option with Control stay free, Fn does not clash.
+    @Test func voiceOverKeepsItsModifier() {
+        var option = commandMapper(.rightOption, voiceOver: true)
+        _ = option.map(flags(Self.rightOption, Self.rightOptionFlags, 1))
+        #expect(option.map(flags(Self.control, Self.rightOptionFlags.union(Self.controlFlags), 2)) == .none)
+        #expect(!option.commandHeld)
+
+        var chord = commandMapper(.controlOption, voiceOver: true)
+        _ = chord.map(flags(Self.control, Self.controlFlags, 1))
+        #expect(chord.map(flags(Self.leftOption, Self.chordFlags, 2)) == .none)
+
+        var fn = commandMapper(.fn, voiceOver: true)
+        _ = fn.map(flags(Self.fn, .maskSecondaryFn, 1))
+        #expect(
+            fn.map(flags(Self.control, Self.controlFlags.union(.maskSecondaryFn), 2))
+                == .input(.commandJoined(at: 2)))
+    }
+
+    @Test func withCommandsOffControlDoesNothing() {
+        var mapper = KeyMapper()
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 1))
+        #expect(mapper.map(flags(Self.control, Self.controlFlags.union(.maskSecondaryFn), 2)) == .none)
+        #expect(!mapper.commandHeld)
+        #expect(mapper.map(down(Self.space, 3)) == .none)
+    }
+
+    @Test func spaceIsAnotherKeyOnlyDuringACommand() {
+        var mapper = commandMapper(.fn)
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 1))
+        #expect(mapper.map(down(Self.space, 2)) == .none)
+        _ = mapper.map(flags(Self.control, Self.controlFlags.union(.maskSecondaryFn), 3))
+        #expect(mapper.map(down(Self.space, 4)) == .input(.otherKey(at: 4)))
+        _ = mapper.map(flags(Self.control, .maskSecondaryFn, 5))
+        #expect(mapper.map(down(Self.space, 6)) == .input(.otherKey(at: 6)))
+    }
+
+    @Test func aReconciledReleaseForgetsTheCommand() {
+        var mapper = commandMapper(.fn)
+        _ = mapper.map(flags(Self.fn, Self.controlFlags.union(.maskSecondaryFn), 1))
+        #expect(mapper.commandHeld)
+        #expect(mapper.reconcile(flags: .maskControl, at: 2) == [.keyUp(at: 2)])
+        #expect(!mapper.commandHeld)
+        #expect(mapper.map(flags(Self.fn, .maskSecondaryFn, 3)) == .input(.keyDown(at: 3, chord: false)))
+        #expect(!mapper.commandHeld)
+    }
 }

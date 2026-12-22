@@ -135,8 +135,9 @@ public actor LLMServiceClient {
         }
     }
 
-    /// One way, over a live connection only: with no connection nothing is running to cancel. The service ignores an
-    /// id it has not received, so a generation still waiting for its connection to answer is cancelled here.
+    /// One way, over a live connection only: with no connection nothing is running to cancel. A generation still
+    /// waiting for its connection to answer is cancelled here; the service keeps a cancel for an id that reaches it
+    /// first for 30 s (`ModelManager.earlyCancelLifetime`).
     public func cancel(requestID: UUID) {
         if waitingGenerations[requestID] != nil {
             waitingGenerations[requestID] = true
@@ -267,6 +268,9 @@ public actor LLMServiceClient {
         _ send: (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Value {
         let reply: LLMReply<Value>
+        // A generation whose caller stopped before it reached this actor sends nothing: its cancel may have found no
+        // connection to go out on.
+        if generationID != nil, Task.isCancelled { throw LLMServiceError.cancelled }
         let active = activeTransport()
         do {
             if authenticated, answeredTransportID != active.id {
@@ -280,7 +284,9 @@ public actor LLMServiceClient {
                     service.ping { @Sendable _ in finish(.success(true)) }
                 }
                 answeredTransportID = active.id
-                if let generationID, waitingGenerations[generationID] == true { throw LLMServiceError.cancelled }
+                if let generationID, waitingGenerations[generationID] == true || Task.isCancelled {
+                    throw LLMServiceError.cancelled
+                }
             }
             reply = try await XPCConnection.call(
                 on: active.connection, authenticated: authenticated, as: (any HaloLLMServiceXPC).self

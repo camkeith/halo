@@ -123,6 +123,16 @@ struct DictationSettingsTests {
         #expect(settings.keySpace)
     }
 
+    @Test func voiceCommandsAreOnUntilTurnedOffAndResetTurnsThemOn() {
+        let first = settings()
+        #expect(first.commands)
+        first.commands = false
+        #expect(!settings().commands)
+        first.resetDictation()
+        #expect(first.commands)
+        #expect(settings().commands)
+    }
+
     @Test func roundTripThroughTheSuite() {
         let first = settings()
         first.language = .de
