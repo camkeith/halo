@@ -470,15 +470,28 @@ A heading made from a paragraph of several lines SHALL join its lines with space
 - **THEN** the text reads `> Before you ship`, `>` and `> Run the tests`, which parse as one quote holding two paragraphs
 
 ### Requirement: Nested code and HTML stay as written
-Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would rewrite a line of raw HTML at any depth or a line of code inside a quote, callout or list, so a callout that holds either keeps every line.
+Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would rewrite a line of raw HTML at any depth, a line of code inside a quote, callout or list, or a line of indented code at the top level, so a callout that holds either keeps every line.
 
 #### Scenario: Code in a callout stays as written
 - **GIVEN** the callout `> [!tip]` holding a fenced code block
 - **WHEN** the caret is on its head line and the owner opens Format
 - **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps code in a quote, callout or list as you wrote it, so it doesn't change this block.", and Heading 1 changes nothing
 
+### Requirement: Lines Halo cannot move evenly stay as written
+Turn Into and Format's block items SHALL be off, with their reason in their help, wherever the change would move a line whose whitespace before its content holds a tab, because a tab's width is its distance to the next tab stop, and on a list item inside a quote or callout that has lines nested in it, which Halo reads as a quote line.
+
+#### Scenario: A tab under an item stays as written
+- **GIVEN** the item `- a` with a fenced code block under it indented with two spaces and a tab
+- **WHEN** the caret is on `- a` and the owner opens Format
+- **THEN** the block kind items and Turn Into are disabled and their help names the code, or the tab when no code or HTML is there: "Halo keeps lines indented with a tab as you wrote them, so it doesn't change this block."
+
+#### Scenario: A list item in a quote with lines under it
+- **GIVEN** the quote `> - item`, `>` and `>       code`
+- **WHEN** the caret is on `> - item` and the owner opens Format
+- **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps the lines under a list item in a quote as you wrote them, so it doesn't change this block.", and Heading 1 changes nothing
+
 ### Requirement: Block changes keep their parse
-Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, Return on an empty item or quote line) SHALL rewrite only line markers, fences, the blank lines that stop a neighbor from absorbing the edited lines or being changed by them, one level of indent of the nested lines of an item that leaves its list, and, where a requirement here says so, the line breaks it joins, so the result parses as the intended blocks.
+Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, Return on an empty item or quote line) SHALL rewrite only line markers, fences, the blank lines that stop a neighbor from absorbing the edited lines or being changed by them, the indent of an item's nested lines (one level out when it leaves its list, else by the width its new marker adds or takes), and, where a requirement here says so, the line breaks it joins, so the result parses as the intended blocks.
 
 #### Scenario: Middle item to body text
 - **WHEN** the caret is in `- b` of the list `- a`, `- b`, `- c` and the owner chooses Turn Into › Body Text
@@ -487,6 +500,10 @@ Every change of a line's marker (Turn Into, Format, Backspace, forward Delete, R
 #### Scenario: Middle item with a child to body text
 - **WHEN** the caret is in `- b` of the list `- a`, `- b`, `  - b1`, `- c` and the owner chooses Turn Into › Body Text
 - **THEN** the text reads `- a`, a blank line, `b`, a blank line, `- b1` and `- c`, and it parses as a list, a paragraph and a list of two items
+
+#### Scenario: Numbered List on an item with a child
+- **WHEN** the caret is in `- a` of `- a`, `  - b` and the owner chooses Turn Into › Numbered List
+- **THEN** the text reads `1. a` and `   - b`, which parse as one numbered item holding a bulleted list, and over both lines it reads `1. a` and `   1. b`, which parse as one numbered item holding a numbered list, because a list kind numbers each depth from one of its own so the nested item still interrupts the line above it
 
 #### Scenario: Heading under a paragraph to body text
 - **WHEN** the caret is in `## Plans` directly under the line `Intro` and the owner chooses Turn Into › Body Text
