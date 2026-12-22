@@ -452,12 +452,13 @@ site-build:
 site-preview: site-build
 	cd website && $(ASTRO) preview --host 127.0.0.1 --port 8787
 
-# Tokens, build, types and Scripts/site-check.py over website/dist; every step runs, the target fails if any did (D40).
+# Tokens, build, types, the Node tests and Scripts/site-check.py over website/dist; every step runs, the target fails if any did (D40).
 site-check:
 	@status=0; \
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(MAKE) --no-print-directory site-build || status=1; \
 	(cd website && $(ASTRO) check --minimumFailingSeverity hint) || status=1; \
+	(cd website && node --test tests/*.test.mjs) || status=1; \
 	SITE_URL=$(SITE_URL) $(PYTHON) -I Scripts/site-check.py || status=1; \
 	exit $$status
 
