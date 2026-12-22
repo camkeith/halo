@@ -453,6 +453,22 @@ import Testing
         #expect(session.view.string == body && !rig.controller.isPresented)
     }
 
+    /// The panel had the keyboard. After a question it is Quick Ask's; after Esc it goes back to the note.
+    @Test(arguments: [true, false]) func onlyAQuestionKeepsTheKeyboardFromTheNote(isQuestion: Bool) async throws {
+        let rig = try await Rig(
+            [Fake.reply(isQuestion ? "ASK" : "EDIT"), Fake.reply("<rewrite>Jon pays it.</rewrite>")], asks: true)
+        defer { rig.notes.close() }
+        let session = try await rig.open("Jon pays the rent.", select: NSRange(location: 0, length: 18))
+        rig.say("who pays the rent")
+        rig.isPanelKey = true
+        rig.notes.window.makeFirstResponder(nil)
+        await rig.controller.runner.settle()
+        #expect(rig.questions.count == (isQuestion ? 1 : 0))
+        if !isQuestion { rig.controller.close() }
+        #expect(!rig.controller.isPresented)
+        #expect((rig.notes.window.firstResponder === session.view) == !isQuestion)
+    }
+
     /// Edit › Give a Command… in a note: an empty field beside the note, then what the same spoken words do.
     @Test func aTypedCommandWorksInANote() async throws {
         let rig = try await Rig([Fake.reply("EDIT"), Fake.reply("<rewrite>We meet Friday.</rewrite>")], asks: true)
