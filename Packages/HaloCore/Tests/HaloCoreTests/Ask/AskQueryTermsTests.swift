@@ -336,7 +336,8 @@ import Testing
         "what is the plan for the gutter on Friday",
         "what gutter work is planned after Friday", "what gutter work is due from today to tomorrow",
         "what will Jon do about the gutter on Friday", "what gutter work is left to do on Monday",
-        "what did Jon promise about the gutter for Friday",
+        "what did Jon promise about the gutter for Friday", "what did Jon say about the gutter work due on Friday",
+        "was the gutter work due Friday finished",
         // "1:1" looks like more of the date, as in "Monday 12/7".
         "what did Jon say about the gutter before yesterday's 1:1 with Cameron",
     ])
@@ -354,11 +355,13 @@ import Testing
             ("gutter by yesterday", nil, "2026-12-07"), ("gutter before December 1", nil, "2026-12-01"),
             ("gutter since Monday and before yesterday's call", "2026-11-30", "2026-12-07"),
             ("gutter from November 8 until December 1", "2026-11-08", "2026-12-02"),
+            ("gutter plans since Monday", "2026-11-30", "2026-12-08"),
         ] as [(String, String?, String)])
     func aTimeThatIsOverStaysARange(question: String, afterDay: String?, beforeDay: String) {
         let query = parse(question)
         #expect(query.afterDay == afterDay && query.beforeDay == beforeDay, "\(question)")
-        #expect(query.terms.map(\.text) == ["gutter"] || question.contains("call"), "\(question)")
+        let topic = ["gutter"] + ["call", "plans"].filter { question.contains($0) }
+        #expect(query.terms.map(\.text) == topic, "\(question)")
     }
 
     /// The same end in a question with nothing else to search for: what is still to do is not in the weeks before.

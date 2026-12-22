@@ -317,7 +317,7 @@ public enum AskQueryTerms {
     private static let topicLeads: Set<String> = ["on", "for", "from", "regarding", "concerning"]
     private static let planWords: Set<String> = ["plan", "planned", "planning", "plans", "due"]
     private static let comingWords: Set<String> = ["must", "shall", "should", "will"]
-    private static let pastWords: Set<String> = ["did", "was", "were", "had", "said"]
+    private static let pastWords: Set<String> = ["did", "was", "were", "had", "said", "since"]
     private static let ownerWords: Set<String> = ["i", "im", "ive", "my", "our", "we", "weve"]
     private static let newsWords: Set<String> = [
         "happened", "happening", "highlights", "new", "overview", "update", "updates",
@@ -410,7 +410,9 @@ public enum AskQueryTerms {
     private static func isUncertain(_ time: Time, now: Date, calendar: Calendar) -> Bool {
         let (words, dates) = (time.words, time.dates)
         guard let first = dates.first, let last = dates.last else { return false }
-        if asksAhead(time) || dates.contains(where: { $0.isBare && words[..<$0.place.lowerBound].last == "for" }) {
+        if asksAhead(time)
+            || dates.contains(where: { $0.isBare && ["for", "due"].contains(words[..<$0.place.lowerBound].last) })
+        {
             return true
         }
         guard [.through, .before].contains(last.reach) || first.reach == .start,
