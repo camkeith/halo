@@ -271,6 +271,8 @@ import Testing
             ("cobalt through last month", nil, "2026-12-01"),
             ("cobalt older than last month", nil, "2026-11-01"),
             ("cobalt prior to last month", nil, "2026-11-01"),
+            ("cobalt earlier than last month", nil, "2026-11-01"),
+            ("cobalt on March 8, 2026 and later", "2026-03-08", "2026-12-08"),
         ] as [(String, String?, String)])
     func aRealRangeNarrowsASearch(question: String, afterDay: String?, beforeDay: String) {
         let query = parse(question)
@@ -284,6 +286,18 @@ import Testing
             "starting", "prior", "older", "onwards",
         ]
         #expect(!query.terms.contains { timeWords.contains($0.text) }, "\(question)")
+    }
+
+    /// A date in the topic is not the time. It stays a word to search for, and then no range is read, because that range
+    /// would drop the word.
+    @Test(arguments: [
+        "what did Jon say since Monday about the March 8 invoice", "cobalt since Monday about the March 8 invoice",
+        "what did Jon say about the March 8 invoice since Monday", "the March 8 cobalt invoice since last month",
+    ])
+    func aDateInTheTopicStaysASearchWord(question: String) {
+        let query = parse(question)
+        #expect(query.range == nil && query.searchesEveryDate, "\(question)")
+        #expect(Set(query.terms.map(\.text)).isSuperset(of: ["march", "invoice"]), "\(question)")
     }
 
     @Test func aDayFollowedByOtherWordsIsStillThatDay() {
