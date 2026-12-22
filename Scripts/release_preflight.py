@@ -299,7 +299,8 @@ def xcode_command(project, derived, cache):
             "-clonedSourcePackagesDirPath", str(cache), "-onlyUsePackageVersionsFromResolvedFile",
             "-disableAutomaticPackageResolution", "-skipPackageUpdates", "-packageAuthorizationProvider", "netrc",
             "ARCHS=arm64", "CODE_SIGNING_ALLOWED=NO", "COMPILER_INDEX_STORE_ENABLE=NO",
-            "OTHER_SWIFT_FLAGS=$(inherited) -DHALO_DISTRIBUTION -disable-sandbox"]
+            "OTHER_SWIFT_FLAGS=$(inherited) -DHALO_DISTRIBUTION -disable-sandbox",
+            "GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1"]
 
 
 def stage_source(commit, destination):

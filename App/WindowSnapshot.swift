@@ -666,6 +666,7 @@
             ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
             ("ask-settings-memory", { S.askMemoryWindow() }),
             ("ask-settings-memory-delete-all", { S.askMemoryWindow(going: true) }),
+            ("ask-settings-changes-off", { S.askChangesOffWindow() }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-search", { S.modelsSearchWindow(nil) }),
@@ -1013,6 +1014,58 @@
             ("island-ask-working-ring", { AskFixtures.ringWindow(count: 2, writing: true) }),
             ("island-ask-waiting-ring", { AskFixtures.ringWindow(count: 1, writing: false) }),
             ("island-ask-working-ring-reduce-motion", { AskFixtures.ringWindow(count: 3, writing: false) }),
+            // add-voice-commands slice 2: a command on text selected in another app.
+            (
+                "notification-toast-command-replaced",
+                { featureToastWindow(CommandController.replacedToast("Mail", undo: { true }, copy: { true })) }
+            ),
+            (
+                "notification-toast-command-unverified",
+                { featureToastWindow(CommandController.replacedToast("Mail", undo: nil, copy: { true })) }
+            ),
+            (
+                "notification-toast-command-no-range",
+                {
+                    featureToastWindow(
+                        CommandController.replacedToast("Mail", undo: nil, verified: true, copy: { true }))
+                }
+            ),
+            (
+                "notification-toast-command-replaced-clipboard",
+                {
+                    featureToastWindow(
+                        CommandController.replacedToast(
+                            "Mail", undo: { true }, clipboardNotRestored: true, copy: { true }))
+                }
+            ),
+            (
+                "notification-toast-command-undone-clipboard",
+                { featureToastWindow(CommandController.undoneToast("Mail")) }
+            ),
+            (
+                "notification-toast-command-copied",
+                { featureToastWindow(CommandController.copiedToast("Mail", copy: { true })) }
+            ),
+            (
+                "notification-toast-command-undo-failed",
+                { featureToastWindow(CommandController.undoFailedToast("Mail", copy: { true })) }
+            ),
+            (
+                "notification-toast-command-undo-failed-policy",
+                {
+                    featureToastWindow(
+                        CommandController.undoFailedToast(
+                            "Mail", policy: true, copy: { true }, openSettings: { true }))
+                }
+            ),
+            (
+                "notification-toast-command-not-allowed",
+                { featureToastWindow(CommandController.notAllowedToast("Mail") { true }) }
+            ),
+            ("notification-toast-command-terminal", { commandNoticeWindow(CommandController.terminalNotice) }),
+            ("notification-toast-command-address-bar", { commandNoticeWindow(CommandController.addressBarNotice) }),
+            ("notification-toast-command-empty", { commandNoticeWindow(CommandController.emptyNotice) }),
+            ("notification-toast-command-elsewhere", { commandNoticeWindow(CommandController.elsewhereNotice) }),
             ("notification-toast-model-damaged", { featureToastWindow(damagedToast(offline: false)) }),
             ("notification-toast-model-damaged-offline", { featureToastWindow(damagedToast(offline: true)) }),
             (
@@ -1183,6 +1236,11 @@
         /// Parakeet Ultra failed its SHA-256 at launch, with and without Offline (add-model-self-test D17).
         private static func damagedToast(offline: Bool) -> NoticeCenter.FeatureToast? {
             DamagedModels.toast(for: [ModelRegistry.parakeetUltra.id], offline: offline)
+        }
+
+        /// A command's plain notice, as `AppDelegate.installCommands` posts it.
+        private static func commandNoticeWindow(_ title: String) -> NSWindow {
+            featureToastWindow(.init(key: CommandController.noticeKey, title: title))
         }
 
         private static func featureToastWindow(_ feature: NoticeCenter.FeatureToast?) -> NSWindow {

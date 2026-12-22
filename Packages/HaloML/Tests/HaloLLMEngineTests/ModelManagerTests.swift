@@ -410,6 +410,13 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         draft.expectedModelID = spec4B.id
         draft.removals = 0
         _ = try await h.manager.generate(draft)
+        // Nor does one that names no model, nor any request that carries no count or is not a question.
+        draft.id = UUID()
+        draft.expectedModelID = nil
+        _ = try await h.manager.generate(draft)
+        _ = try await prefilled(h, 1_200, removals: nil)
+        _ = try await prefilled(h, 1_200, role: .rewrite)
+        _ = try await prefilled(h, 1_200, role: .notes)
         let clears = h.cacheClears.all.count
         clock.advance(by: .seconds(1))
         await eventually { h.cacheClears.all.count == clears + 1 }
@@ -468,6 +475,39 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await !manager.keepsNothing)
         clock.advance(by: .seconds(61))
         await eventually { await manager.keepsNothing }
+    }
+
+    /// A question from before a removal can end long after one from after it. It leaves nothing, so what the newer one
+    /// left still goes five minutes after that one ended (audit ask-engine 1, note 1).
+    @Test func aQuestionFromBeforeARemovalLeavesTheFiveMinutes() async throws {
+        let clock = ManualClock()
+        let h = try await ready(clock: clock)
+        let manager = h.manager
+        func question(_ letter: Character, removals: Int) -> LLMRequest {
+            var request = Self.ask(String(repeating: letter, count: 1_200), maxTokens: 4)
+            request.removals = removals
+            return request
+        }
+        // Dictation holds the old question right after it began to read, so it has the count from before the removal.
+        await h.gate.setGuard(held: true, sequence: 1)
+        let (old, new) = (question("a", removals: 0), question("b", removals: 1))
+        let running = Task { try await manager.generate(old) }
+        await eventually { await h.gate.waiterCount == 1 }
+        await manager.textRemoved(count: 1)
+        await h.gate.setGuard(held: false, sequence: 2)
+        #expect(try await running.value.text == "OK")
+        #expect(await manager.keepsNothing)
+        #expect(clock.sleeperCount == 0)
+
+        #expect(try await manager.generate(new).text == "OK")
+        #expect(await !manager.keepsNothing)
+        await eventually { clock.sleeperCount == 1 }
+        clock.advance(by: .seconds(299))
+        // Another one with the old count ends now, one second before the five minutes do.
+        #expect(try await manager.generate(question("c", removals: 0)).text == "OK")
+        #expect(await !manager.keepsNothing)
+        clock.advance(by: .seconds(1))
+        await eventually("an old question held what is kept") { await manager.keepsNothing }
     }
 
     /// Text that was removed is gone from what is kept, and a prompt that had read it leaves nothing.

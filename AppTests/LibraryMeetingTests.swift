@@ -410,13 +410,53 @@ import Testing
 
     @Test func recordNowStartsAMeeting() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
-        var recorded = 0
-        model.host.recordMeeting = { recorded += 1 }
+        var recorded: [Bool] = []
+        model.host.recordMeeting = { recorded.append($0) }
         model.makeActions().recordMeeting()
-        #expect(recorded == 1)
+        // No meeting shows as open, so the control was Record: it only starts (add-notch-meetings D8).
+        #expect(recorded == [false])
         let empty = EmptyStateCopy.section(.meetings, registry: .shipping, keyName: "Fn")
         #expect(empty.action == .recordMeeting)
         #expect(empty.action?.title == "Record Now")
+    }
+
+    /// add-notch-meetings D8: the toolbar's Record and Stop Recording hold a stale press. A double-click on Record
+    /// starts one meeting: once the button turns to Stop Recording, a press in the next 300 ms does nothing, a fresh
+    /// second click of a double-click does nothing, and a press after 300 ms stops, as the button then shows.
+    @Test func theToolbarsRecordHoldsADoubleClick() throws {
+        @MainActor final class Uptime { var now: TimeInterval = 100 }
+        let clock = Uptime()
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults(), uptime: { clock.now })
+        var recorded: [Bool] = []
+        model.host.recordMeeting = { recorded.append($0) }
+
+        model.recordMeetingPressed(event: nil)
+        #expect(recorded == [false])
+        clock.now += 0.1
+        model.state.snapshot.meetings.append(
+            LibraryItem(
+                id: "meeting-live", title: "Meeting", createdAt: Date(), kind: .meeting, appName: "Zoom",
+                meetingPhase: .recording))
+        #expect(model.state.meetingOpen)
+        clock.now += 0.15
+        model.recordMeetingPressed(event: nil)
+        #expect(recorded == [false], "a press 150 ms after Record turned into Stop Recording does nothing")
+
+        clock.now += 0.2
+        let double = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseUp, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, eventNumber: 0,
+                clickCount: 2, pressure: 0))
+        model.recordMeetingPressed(event: double)
+        #expect(recorded == [false], "the second click of a double-click does nothing")
+        let stale = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseUp, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime - 30, windowNumber: 0, context: nil, eventNumber: 0,
+                clickCount: 2, pressure: 0))
+        model.recordMeetingPressed(event: stale)
+        #expect(recorded == [false, true], "an old double-click left as the current event is not this press")
     }
 
     @Test func meetingsAreListedSearchedAndTrashed() async throws {

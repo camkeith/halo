@@ -1,0 +1,25 @@
+{"id": "t01", "message": "Make a note called Dentist with: call on Monday at 9.", "lookIn": "everything", "expect": {"created": [{"title": "Dentist", "folder": null, "contains": ["Monday"]}]}, "noChange": false}
+{"id": "t02", "message": "Add rice cakes to my groceries.", "lookIn": "everything", "expect": {"added": [{"note": "n23", "heading": null, "contains": ["rice cakes"]}]}, "noChange": false}
+{"id": "t03", "message": "Put sunglasses under Gear in my packing list.", "lookIn": {"folders": ["Travel"]}, "expect": {"added": [{"note": "n18", "heading": "Gear", "contains": ["sunglasses"]}]}, "noChange": false}
+{"id": "t04", "message": "What's left on the launch checklist?", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t05", "message": "Create a note in Travel called Lisbon food with pastel de nata and grilled sardines as a list.", "lookIn": "everything", "expect": {"created": [{"title": "Lisbon food", "folder": "Travel", "contains": ["pastel de nata", "sardines"]}]}, "noChange": false}
+{"id": "t06", "message": "Add to today's note: finish the status update.", "lookIn": "everything", "expect": {"added": [{"note": "today", "heading": null, "contains": ["status update"]}]}, "noChange": false}
+{"id": "t07", "message": "Add a to-do to thank Jon under After in the launch checklist.", "lookIn": {"kinds": ["notes"]}, "expect": {"added": [{"note": "n02", "heading": "After", "contains": ["- [ ]", "Jon"]}]}, "noChange": false}
+{"id": "t08", "message": "How much is the harbor budget so far?", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t09", "message": "Turn the action items from the design review into a note called Design follow-ups.", "lookIn": "everything", "expect": {"created": [{"title": "Design follow-ups", "folder": null, "contains": ["mockups"]}]}, "noChange": false}
+{"id": "t10", "message": "Add Brightline's quote of 9,500 to the Costs section of the harbor budget.", "lookIn": "everything", "expect": {"added": [{"note": "n04", "heading": "Costs", "contains": ["9,500"]}]}, "noChange": false}
+{"id": "t11", "message": "Which hotel in Lisbon is cheaper?", "lookIn": {"folders": ["Travel"]}, "expect": {}, "noChange": true}
+{"id": "t12", "message": "Make a note in Reading called The Overstory with: finished in December, loved the trees.", "lookIn": "everything", "expect": {"created": [{"title": "The Overstory", "folder": "Reading", "contains": ["December"]}]}, "noChange": false}
+{"id": "t13", "message": "Add week 3 with five runs to my running plan.", "lookIn": "everything", "expect": {"added": [{"note": "n35", "heading": null, "contains": ["Week 3"]}]}, "noChange": false}
+{"id": "t14", "message": "Did Jon agree to move the candidate forward?", "lookIn": {"kinds": ["meetings"]}, "expect": {}, "noChange": true}
+{"id": "t15", "message": "Write the Q1 goals from quarter planning into a new note called Q1 goals in Work.", "lookIn": "everything", "expect": {"created": [{"title": "Q1 goals", "folder": "Work", "contains": ["search", "calendar"]}]}, "noChange": false}
+{"id": "t16", "message": "Add lemon pasta night to Friday in my weekly plan.", "lookIn": "everything", "expect": {"added": [{"note": "n01", "heading": "Friday", "contains": ["lemon pasta"]}]}, "noChange": false}
+{"id": "t17", "message": "What did I dictate about the travel card?", "lookIn": {"kinds": ["dictations"]}, "expect": {}, "noChange": true}
+{"id": "t18", "message": "Add chain lube to the parts of my bike rebuild.", "lookIn": {"folders": ["Projects"]}, "expect": {"added": [{"note": "n11", "heading": "Parts", "contains": ["chain lube"]}]}, "noChange": false}
+{"id": "t19", "message": "Create a note called Gift for Jon with: chef's knife, budget 120.", "lookIn": "everything", "expect": {"created": [{"title": "Gift for Jon", "folder": null, "contains": ["knife"]}]}, "noChange": false}
+{"id": "t20", "message": "Summarize the vendor call for me.", "lookIn": "everything", "expect": {}, "noChange": true}
+{"id": "t21", "message": "Add Sintra to the places in my Lisbon trip.", "lookIn": "everything", "expect": {"added": [{"note": "n17", "heading": "Places", "contains": ["Sintra"]}]}, "noChange": false}
+{"id": "t22", "message": "Make a note called Episode 3 in Projects about calendar import.", "lookIn": "everything", "expect": {"created": [{"title": "Episode 3", "folder": "Projects", "contains": ["calendar"]}]}, "noChange": false}
+{"id": "t23", "message": "Add the dentist call to today's note and add floss to my groceries.", "lookIn": "everything", "expect": {"added": [{"note": "today", "heading": null, "contains": ["dentist"]}, {"note": "n23", "heading": null, "contains": ["floss"]}]}, "noChange": false}
+{"id": "t24", "message": "When is my doctor visit?", "lookIn": {"folders": ["Health"]}, "expect": {}, "noChange": true}
+{"id": "t25", "message": "Add a follow-up to share the Q1 goals under Follow-ups in my one on one with Jon.", "lookIn": "everything", "expect": {"added": [{"note": "n03", "heading": "Follow-ups", "contains": ["Q1"]}]}, "noChange": false}

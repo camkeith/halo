@@ -84,6 +84,55 @@ An agent commit MUST fail, and MUST write nothing, if it labels an inserted or r
 - **WHEN** the owner commits an insertion and labels that insertion third-party
 - **THEN** the inserted characters are third-party and the previous characters keep their labels
 
+### Requirement: Editor saves keep the editor's labels
+An owner's save from the note editor MUST store the labels the editor sends for the text it shows. It MUST raise every character of a line the save left whole (lines compared whole, a line break aside) to at least that character's previous label. It MUST NOT fail because of a label. In place of the owner rules of "Commits cannot launder unchanged taint", inside a line the save changed the editor's labels MUST stand. Agent commits and every other owner commit MUST follow those rules.
+
+#### Scenario: Editor save beside a deleted pasted line
+- **WHEN** the owner deletes a pasted third-party list line beside a list line they typed that starts with the same characters, and the editor sends no labels
+- **THEN** the save succeeds and the owner's line is first-party
+
+#### Scenario: Editor save cannot clear a line it left whole
+- **WHEN** an editor save sends no label for a tainted line it did not change
+- **THEN** the save succeeds and that line keeps its label
+
+#### Scenario: Blank lines do not stand in for a whole line
+- **WHEN** an editor save that sends no label for a tainted line it did not change also adds, removes or moves blank lines around it
+- **THEN** that line keeps its label
+
+#### Scenario: Letters the owner retypes are the owner's
+- **WHEN** the owner types different letters over part of a line Halo wrote and the editor sends Halo's label only on the letters it kept
+- **THEN** the typed letters are first-party and the kept letters keep Halo's label
+
+### Requirement: The raise pairs lines in order
+The raise MUST pair lines in order. A line with text that the save left whole with the labels it had is a kept line and MUST pair first, and a line left over MUST NOT pair by its words alone across a kept line, so a labelled line the save moved past a kept line without its labels keeps the labels the editor sent. A blank line and a line the save edited are not kept lines and do not separate.
+
+#### Scenario: A labelled line typed again elsewhere in one save
+- **WHEN** in one editor save the owner deletes a labelled line and types its words on another line, with a line with text that the save kept between the two places
+- **THEN** the save succeeds and the typed line is first-party
+
+#### Scenario: A labelled line typed again where it stood
+- **WHEN** in one editor save the owner deletes a labelled line and types its words in its place, between the same two kept lines
+- **THEN** the save succeeds and the typed line keeps the label, as it cannot be told from letters typed over the line
+
+#### Scenario: Only a blank or an edited line between the two places
+- **WHEN** in one editor save the owner deletes a labelled line and types its words on another line, and every line between the two places is blank or was edited in that save
+- **THEN** the save succeeds and the typed line keeps the label, as it does in its place
+
+#### Scenario: A labelled line moved past a repeated line without its labels
+- **WHEN** an editor save moves a labelled line past a repeated line with text and sends no label for the moved line
+- **THEN** the save succeeds and the moved line is stored with the labels the editor sent
+
+### Requirement: Editor saves return the labels they keep
+An owner's editor save that the raise leaves equal to the note MUST succeed, write nothing and return the note's current version. Every editor save MUST return the labels it stored, and the editor MUST show them, so a label the raise kept is in the editor's next save.
+
+#### Scenario: The same letters typed over a pasted line
+- **WHEN** the owner selects a pasted line, types the same letters over it, and the editor saves with no other change
+- **THEN** the save succeeds and writes nothing, and the editor shows the line as pasted again
+
+#### Scenario: A kept label stays through the next edit
+- **WHEN** an editor save sends no label for a pasted line it left whole, and the owner then types inside that line
+- **THEN** the next save keeps the pasted label on the letters the owner did not type
+
 ### Requirement: Undo carries taint onto the merged text
 Undo MUST assign taint on the merged body from the text that remains. Characters that stay from the current body MUST keep the current version's labels. Characters restored from the earlier version MUST take that earlier version's labels.
 

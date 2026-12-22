@@ -13,6 +13,12 @@ final class VaultRecovery {
 
     @ObservationIgnored private var verification: Task<Bool, Never>?
 
+    #if DEBUG
+        /// Only `LibraryFixtures.openLockedVault` sets this, for the `library-vault-locked` snapshot entry. It
+        /// never changes a shipping sheet: `make snapshots` is Debug and its fixture holds no recovery material.
+        static var allowsSnapshotCapture = false
+    #endif
+
     init(store: LocalStore) {
         self.store = store
     }
@@ -45,7 +51,15 @@ final class VaultRecovery {
         sheet.titlebarAppearsTransparent = true
         sheet.isRestorable = false
         sheet.isReleasedWhenClosed = false
-        sheet.sharingType = .none
+        // A recovery key is never in a screen capture, so the live sheet is not shareable. ScreenCaptureKit still
+        // lists such a window for its own process and then leaves it out of the image without an error, so a snapshot
+        // would show the library with no sheet. The Debug fixture's sheet, an empty form over a store that was never
+        // opened, is shareable instead, as the floating bar's and the notch's fixtures are.
+        #if DEBUG
+            sheet.sharingType = Self.allowsSnapshotCapture ? .readOnly : .none
+        #else
+            sheet.sharingType = .none
+        #endif
         let root = VaultRecoverySheet(recovery: self, locked: unlock) { [weak parent, weak sheet] verified in
             guard let parent, let sheet, sheet.sheetParent === parent else { return }
             parent.endSheet(sheet, returnCode: verified ? .OK : .cancel)

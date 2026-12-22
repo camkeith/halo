@@ -844,12 +844,24 @@ COMPONENT_USES = {
         "textColor": ("text", "ink-3", "ground", "surface"), "hallmarkColor": ("text", "gold-ink", "ground", "surface"),
     },
     "preview-card": {
-        "backgroundColor": ("text-fill", "surface"), "increaseContrastBorderColor": ("nontext", "border", "surface"),
+        "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
     },
-    "preview-card-hover": {"backgroundColor": ("text-fill", "sunken")},
+    "preview-card-hover": {
+        "backgroundColor": ("text-fill", "sunken"), "panelBackgroundColor": ("text-fill", "surface"),
+    },
+    # Ask's cards (add-agent-tools D14; preview and cite cards take the same): `surface` on ground; on the Quick Ask
+    # panel, `sunken` with no edge at rest (the fill step carries the shape; Increase Contrast's `border` edge is the
+    # only edge, 2 pt with keyboard focus), stepping back to `surface` on hover.
+    "ask-card": {
+        "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
+    },
     "cite-card": {
-        "backgroundColor": ("text-fill", "surface"),
-        "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
+        "backgroundColor": ("text-fill", "surface"), "panelBackgroundColor": ("text-fill", "sunken"),
+        "panelHoverBackgroundColor": ("text-fill", "surface"),
+        "increaseContrastBorderColor": ("nontext", "border", "surface", "sunken"),
+        "numberColor": ("text", "gold-ink", "surface", "sunken"), "timeColor": ("text", "ink-3", "surface", "sunken"),
     },
     # A sheet over a page (the Speakers sheet): raised fill, a decorative hairline, and the Increase Contrast edge
     # measured against the sheet and the page around it.
@@ -895,6 +907,7 @@ FILL_TEXT = {
     "quick-ask-panel": ("ink", "ink-2", "ink-3"),
     "preview-card": ("ink", "ink-2", "ink-3"),
     "preview-card-hover": ("ink", "ink-2", "ink-3"),
+    "ask-card": ("ink", "ink-2", "ink-3"),
     "cite-card": ("ink", "ink-3", "gold-ink"),
     "sheet": ("ink", "ink-2", "ink-3", "warning"),
     "graph-time-strip": ("ink", "ink-2", "ink-3"),

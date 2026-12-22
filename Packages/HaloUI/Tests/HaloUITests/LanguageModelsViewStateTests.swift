@@ -206,6 +206,21 @@ import Testing
         #expect(S.caption == "Language models run on this Mac. Ask uses them to answer from your library.")
     }
 
+    /// A model that Ask's tools cannot change the library with says so after its speed (add-agent-tools D17).
+    @Test func answersOnlyFollowsTheSpeed() {
+        var models = three(small: .ready)
+        models[0].main = true
+        models[0].answersOnly = true
+        let alone = S.make(I(offerEnabled: true, memory: .budget(9_000_000_000), models: models, pickID: small))
+        #expect(alone.rows[0].status == "Answers only")
+        models[0].speed = .here(12.4)
+        let timed = S.make(I(offerEnabled: true, memory: .budget(9_000_000_000), models: models, pickID: small))
+        #expect(timed.rows[0].status == "12 s per answer here · Answers only")
+        models[0].phase = .verifying
+        let checking = S.make(I(offerEnabled: true, memory: .budget(9_000_000_000), models: models, pickID: small))
+        #expect(checking.rows[0].status == S.checkingSHA)
+    }
+
     // MARK: Speed
 
     @Test func speedSaysHereOrEstimateAndNeverTokensPerSecond() {

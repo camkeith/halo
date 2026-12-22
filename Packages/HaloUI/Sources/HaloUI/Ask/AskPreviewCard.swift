@@ -151,6 +151,11 @@ public struct AskPreviewCard: View {
     let appearance: AskAppearance
     let actions: AskCardActions
     @State private var hovering = false
+    /// The anchored control's step on a panel, where it draws no wash (`AskWash.cardStep`).
+    @State private var controlStep = 0.0
+    /// The anchored control's keyboard focus, for Increase Contrast's focused edge.
+    @State private var controlFocused = false
+    @Environment(\.askCardOnPanel) private var onPanel
     @FocusState private var focused: Focus?
 
     @AccessibilityFocusState private var accessibilityFocus: Focus?
@@ -178,7 +183,8 @@ public struct AskPreviewCard: View {
                 cardFace.accessibilityHidden(true).overlay {
                     AskPressControl(
                         label: card.accessibilityLabel, activateFrom: { preview(card.id, $0) },
-                        hint: "Opens a preview", radius: HaloTokens.Radius.xl
+                        hint: "Opens a preview", radius: HaloTokens.Radius.xl, cardStep: { controlStep = $0 },
+                        cardFocus: { controlFocused = $0 }
                     )
                     .help(tooltip)
                 }
@@ -204,7 +210,12 @@ public struct AskPreviewCard: View {
     private var cardFace: some View {
         content
             .frame(width: card.size.width, height: card.size.height, alignment: .leading)
-            .background(background)
+            // A soft step on hover, the full step with keyboard focus (D41): toward `sunken` on ground, back toward
+            // `surface` on a panel. Increase Contrast's edge is drawn inside, so a clipping strip never cuts it.
+            .askCardBackground(
+                appearance, step: max(focused == .body ? 1 : hovering ? AskWash.hover : 0, controlStep),
+                focused: focused == .body || controlFocused
+            )
             .contentShape(RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
     }
 
@@ -249,19 +260,6 @@ public struct AskPreviewCard: View {
 
     private var tooltip: String {
         card.kind == .pasted ? (card.firstLine ?? "Pasted text") : card.name
-    }
-
-    private var background: some View {
-        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl)
-        return shape.fill(HaloTokens.Color.surface.color)
-            // A soft step toward `sunken` on hover, the full step with keyboard focus (D41).
-            .overlay(shape.fill(HaloTokens.Color.sunken.color.opacity(focused == .body ? 1 : hovering ? 0.6 : 0)))
-            .overlay {
-                // Drawn inside, so a clipping strip never cuts it.
-                if appearance.increaseContrast {
-                    shape.strokeBorder(AskAppearance.borderHC.color, lineWidth: focused == .body ? 2 : 1)
-                }
-            }
     }
 
     @ViewBuilder private var content: some View {
@@ -309,7 +307,7 @@ public struct AskPreviewCard: View {
     private func thumbnail(size: CGFloat, radius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         return ZStack {
-            shape.fill(HaloTokens.Color.sunken.color)
+            shape.fill(AskCardBackground.well(onPanel: onPanel).color)
             if let image = card.thumbnail {
                 Image(nsImage: image)
                     .resizable()
