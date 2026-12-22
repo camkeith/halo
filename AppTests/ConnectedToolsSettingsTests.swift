@@ -7,7 +7,8 @@ import Testing
 @testable import Halo
 
 /// Adding, choosing and removing connected tools (add-agent-tools D11, tasks 5.2, 5.4 and 5.7).
-@MainActor @Suite struct ConnectedToolsSettingsTests {
+/// Every case opens an encrypted library. Side by side they would take the whole Mac from tests that measure time.
+@MainActor @Suite(.serialized) struct ConnectedToolsSettingsTests {
     private func with(_ body: @MainActor (MCPFixture) async throws -> Void) async throws {
         let fixture = try await MCPFixture()
         do {

@@ -7,7 +7,8 @@ import Testing
 @testable import Halo
 
 /// One call to a connected tool, from the model's words to the card (add-agent-tools D11, task 5.5).
-@MainActor @Suite struct AgentConnectedCallTests {
+/// Every case opens an encrypted library. Side by side they would take the whole Mac from tests that measure time.
+@MainActor @Suite(.serialized) struct AgentConnectedCallTests {
     private static let call = LLMToolCall(name: "create_issue", arguments: #"{"title":"Harbor plan"}"#)
     private static let sent = #"{"name":"create_issue","arguments":{"title":"Harbor plan"}}"#
 

@@ -10,7 +10,7 @@
 
     /// Signing in with the browser, over made-up servers and a stand-in for the browser (add-agent-tools D12, task 6.1).
     /// Only the callback uses a socket, and that is 127.0.0.1.
-    @MainActor @Suite(.timeLimit(.minutes(2))) struct MCPSignInTests {
+    @MainActor @Suite(.timeLimit(.minutes(2)), .serialized) struct MCPSignInTests {
         /// Answers by host and path.
         private nonisolated final class Web: URLProtocol, @unchecked Sendable {
             struct Answer: Sendable {
