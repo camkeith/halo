@@ -22,7 +22,7 @@ import HaloUI
         }
     }
 
-    /// The parts of the source that came from outside, as UTF-16 offsets into it (D8).
+    /// The parts of `source` that came from outside, as UTF-16 offsets into it.
     var outside: [Range<Int>] {
         switch self {
         case .note(let note): note.outside

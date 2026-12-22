@@ -452,21 +452,6 @@ import Testing
         #expect(rig.copied == [Self.selected] && rig.inserts.count == 1)
     }
 
-    /// A selection in a browser is outside text in full; in any other app it is the person's own, and a draft has none
-    /// (slice 1's build note 63).
-    @Test func onlyABrowsersSelectionIsOutsideText() {
-        func outside(_ bundleID: String, _ text: String) -> [Range<Int>] {
-            let app = FrontmostApp(pid: 9, bundleID: bundleID, name: nil, bundleURL: nil)
-            let target = InsertionTarget(app: app, appClass: .web, focus: FieldAX.focus())
-            return AppCommandTarget(
-                proof: .init(target: target, text: text, range: nil, bounds: nil), anchor: .zero
-            ).outside
-        }
-        #expect(outside("com.apple.Safari", "caf\u{E9} \u{1F600}") == [0..<7])
-        #expect(outside("com.apple.mail", "Hello").isEmpty)
-        #expect(outside("com.apple.Safari", " ").isEmpty)
-    }
-
     // MARK: Accept that cannot replace
 
     @Test func aMovedSelectionChangesNothingAndLeavesCopy() async throws {
@@ -606,6 +591,7 @@ import Testing
         // Only the words reach the model, and none of the field's text.
         let sent = try #require(rig.service.requests.first)
         #expect(sent.messages[1].content == "<instruction>write that Friday works</instruction>")
+        #expect(rig.controller.runner.job?.outside.isEmpty == true)
         #expect(!sent.messages.contains { $0.content.contains("plan by friday") })
         #expect(rig.posted.isEmpty && rig.inserts.isEmpty)
 
@@ -852,6 +838,25 @@ import Testing
         rig.controller.close()
         #expect(!rig.controller.isPresented && !rig.controller.isTyping && rig.controller.instruction.isEmpty)
         #expect(rig.controller.target == nil && rig.service.requests.count == 1)
+    }
+
+    /// A browser's selection may be a web page's text, so all of it is outside text; another app's is the person's
+    /// own (add-voice-commands task 2.3).
+    @Test(arguments: [false, true]) func onlyABrowsersSelectionIsOutsideText(browser: Bool) async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        if browser {
+            rig.front = FrontmostApp(pid: 4_003, bundleID: "com.apple.Safari", name: "Safari", bundleURL: nil)
+            rig.ax.edit {
+                $0.focus = .focused(
+                    FocusedElement(
+                        token: FieldAX.field, window: FieldAX.window, role: "AXTextArea", subrole: nil,
+                        selectedTextSettable: true, hasWebAreaAncestor: true))
+            }
+        }
+        await rig.give("make this friendlier")
+        let job = try #require(rig.controller.runner.job)
+        #expect(job.outside == (browser ? [0..<job.source.utf16.count] : []))
     }
 
     // MARK: Refusals

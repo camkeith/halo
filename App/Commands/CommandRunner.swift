@@ -242,10 +242,10 @@ import Observation
             // A draft has only its words, so the empty reply that its rules ask for means that they change text.
             case .rejected(.empty) where job.isDraft: return .needsSelection
             case .rejected: return .unusable
-            case .withheld(let text):
-                return .withheld(
-                    Result(text: text, blocks: CommandBlocks.split(text, finished: true), difference: nil, warnings: [])
-                )
+            case .withheld(var text):
+                if plainText { text = CommandPlainText.make(text, source: job.source) }
+                let blocks = CommandBlocks.split(text, finished: true)
+                return .withheld(Result(text: text, blocks: blocks, difference: nil, warnings: []))
             case .unchanged: return .unchanged
             case .review(var text, let warnings):
                 if plainText { text = CommandPlainText.make(text, source: job.source) }

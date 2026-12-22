@@ -205,7 +205,7 @@ struct AuditQueueAttackTests {
     }
 
     /// The same with the setting changed meanwhile: the borrowed original must still not stay on the clipboard, and the
-    /// result must say the clipboard was not put back (build note 74).
+    /// result must say the clipboard was not put back (build note 95).
     @Test func auditABorrowStoppedAfterItsPromiseWithThePolicyChangedClearsTheOriginal() async {
         let (result, clip) = await borrowedStop(flipsPolicy: true)
         #expect(result.outcome == .cancelled)
