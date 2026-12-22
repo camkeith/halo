@@ -118,7 +118,7 @@ Only the model downloads you already chose. After you first choose to download m
 Offline in Settings › Privacy pauses managed model downloads: it prevents them from starting, pauses active downloads and keeps the files already downloaded. It also cancels outstanding Ask web searches and stops remote images in notes from loading. After you turn Offline off, choose Resume or Download to continue a download, or approve a new public query in Ask to search. The network connections this build makes are the ones above.
 ### Files and text you take out
 
-**Export as Obsidian Vault** writes plaintext Markdown notes and supported attachments to a folder you choose. It writes the current text of each note and no earlier versions.
+**Export as Obsidian Vault** writes plaintext Markdown notes and supported attachments to a folder you choose. Git history is off until you select it. Selecting it adds retained versions, which may contain text you deleted from the current note.
 
 **Export Everything** writes a versioned plaintext JSONL bundle with notes, retained versions, their organization and links, supported attachments, dictionary entries, snippets, and the displayed dictation text and any explicit corrections. Canvas and Base files are included as inert payloads with their original relative names for manual restoration. Audio, meetings, Ask chats, people, companies and the Graph stay in the library.
 

@@ -60,7 +60,7 @@ One line per feature. Details, decisions and open tasks are in the change's `des
 - **Partly exists:** the release pipeline; the signed Distribution lane, the update feed and the storage move wait for the owner (`openspec/changes/add-release-pipeline`)
 - **Exists:** the notch membrane (`openspec/changes/add-notch-membrane`)
 - **Exists:** dictation field groups (`openspec/changes/group-dictations-by-field`)
-- **Exists:** the Notes Vault: Markdown import and plaintext export; Git history is built and not offered (`VaultHistoryOffer`) until its `make g0` run passes (`openspec/changes/add-notes-vault`)
+- **Exists:** the Notes Vault: Markdown import, plaintext export and optional Git history (`openspec/changes/add-notes-vault`)
 - **Exists:** People, Companies, Graph and Inbox (`openspec/changes/add-knowledge-graph`, `openspec/changes/add-graph-view`)
 - **Partly exists:** the sandboxed store edition; the physical hotkey, the paste and the upload are not proven (`openspec/changes/add-macos-testflight`)
 - **Partly exists:** search by meaning; Corpus R, the G0 run, `search_memory` and images are open (`openspec/changes/add-context-retrieval`)
@@ -175,7 +175,7 @@ Dependency rules (enforced by `make lint` where noted):
 - The store edition (`HALO_APP_STORE`): code that must not be linked there sits behind `#if HALO_APP_STORE`; every other difference reads `HaloEdition.isAppStore` (`HaloCore`). A project setting does not reach local packages, so build it only through the Makefile's `store-*` targets. `Scripts/store-check.sh` fails on any Accessibility symbol or name, and lint guard 10 allows the one session-wide event post in `KeyPoster.swift` only under that condition. New copy that mentions typing into fields, reading the screen or Accessibility needs a store wording and a case in the `StoreEdition*` tests. Both editions may carry one bundle id, so every login keychain service name goes through `HaloEdition.keychainService` (lint guard 21, `keychainNames`). An undocumented key or notification name stays behind `#if !HALO_APP_STORE` and joins the list in `store-check.sh`.
 - Only `Packages/HaloPlatform/Sources/HaloPlatform/Meeting/SystemAudioTap.swift` calls `AudioHardwareCreateProcessTap(` or `AudioHardwareCreateAggregateDevice(`, comments included (lint guard 17, `tapConfinement`).
 - The meeting sources stay offline (lint guard 18, `meetingOffline`): no `URLSession`, `import Network`, `NWConnection` or `ModelHub` in `HaloPlatform/Meeting/`, `HaloPlatform/AlwaysOn/`, `App/Meetings/`, `HaloSpeechEngine/Meeting*.swift`, `VoiceGate.swift` or `EchoRemoval.swift`, and nothing in `Packages/HaloML/Sources` calls `VadManager()`, `VadManager(config:modelDirectory:)` or `DownloadUtils` (FluidAudio loaders that can download).
-- The vault sends nothing out (lint guard 22, `noVaultOutbound`): no request, no network import and no opened address, app or link in `App/Vault/`. Showing an export in Finder is the one exception.
+- The vault sends nothing out (lint guard 22, `noVaultOutbound`): no request, no network or WebKit import, no read from an address, and no opened address, app, link, share sheet or process in `App/Vault/`. `NSWorkspace` is named only to show an export in Finder and to hear the Mac wake.
 - Each package has its own `Packages/<name>/CLAUDE.md` with its public types, rules and build commands (required by `make docs-check`; see section 10).
 
 ## 5. Build, test and check
