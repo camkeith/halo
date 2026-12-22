@@ -143,6 +143,15 @@ import Testing
         #expect(await eventually { harness.section.subtitle == "No events this week" })
     }
 
+    /// The service holds a read one step before its events are drawn. The first words are the count, never "No
+    /// events" for that step.
+    @Test func theSubtitlesFirstWordsCountTheEvents() async {
+        let harness = CalendarSectionHarness(events: [CalendarModelHarness.event("review", day: 8, hour: 10)])
+        let deadline = ContinuousClock.now + .seconds(20)
+        while harness.section.subtitle.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(harness.section.subtitle == "1 event this week")
+    }
+
     @Test(arguments: [CalendarViewKind.month, .year])
     func theSubtitleCountsFloatingEventsOnTheirDisplayDate(view: CalendarViewKind) async {
         // Use a display zone that shifts January 1 at midnight backwards, or December 31 at night forwards,
