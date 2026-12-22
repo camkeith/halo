@@ -44,7 +44,7 @@ struct CalendarWriterEnvironment {
     /// 10 seconds, or 20 when notices stay longer (D9). The writer's own clock, never the toast's life.
     var deleteDelay: () -> Duration = { .seconds(10) }
     var displayZone: () -> TimeZone = { .current }
-    var forgetRecordIntent: (OccurrenceKey) async -> Void = { _ in }
+    var forgetRecordIntent: @MainActor (OccurrenceKey) async -> Void = { _ in }
     var postToast: (CalendarToast) -> Void
     var retireToast: () -> Void = {}
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }

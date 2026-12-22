@@ -6,14 +6,14 @@ import AppKit
 @MainActor final class CalendarTermination {
     private let writer: CalendarWriter
     private let hasPresses: () -> Bool
-    private let savePresses: () async -> Void
+    private let savePresses: @MainActor () async -> Void
     private let limit: Duration
     private let sleep: @Sendable (Duration) async throws -> Void
     private var replies: [(Bool) -> Void] = []
 
     init(
         writer: CalendarWriter, hasPresses: @escaping () -> Bool = { false },
-        savePresses: @escaping () async -> Void = {}, limit: Duration = .seconds(2),
+        savePresses: @escaping @MainActor () async -> Void = {}, limit: Duration = .seconds(2),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.writer = writer
