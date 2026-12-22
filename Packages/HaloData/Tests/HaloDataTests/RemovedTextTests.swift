@@ -379,7 +379,7 @@ import Testing
     // MARK: Who hears of it
 
     /// The model service is told of every rise. One that was busy hears the newest count, not a list.
-    @Test func aListenerHearsTheCountOfEveryCommitThatRemovedText() async throws {
+    @Test(.timeLimit(.minutes(2))) func aListenerHearsTheCountOfEveryCommitThatRemovedText() async throws {
         try await withFixture { f in
             let kept = try await f.note()
             let gone = try await f.note(title: "Pier")
@@ -398,7 +398,7 @@ import Testing
 
     /// Two threads can raise the count at once, a commit and a switch in Settings. A listener that ended on the older
     /// of the two would tell the service a count that a question from before the newer one also carries.
-    @Test func aListenerEndsOnTheNewestCountWhenManyRaiseIt() async {
+    @Test(.timeLimit(.minutes(2))) func aListenerEndsOnTheNewestCountWhenManyRaiseIt() async {
         let removed = RemovedText()
         for round in 1...50 {
             var counts = removed.counts.makeAsyncIterator()

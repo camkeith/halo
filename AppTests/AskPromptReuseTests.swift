@@ -208,6 +208,26 @@ import Testing
         #expect(await eventually { await rig.service.kept.isEmpty })
     }
 
+    /// Stop takes no text away from a question without web results, so what was kept stays for the next question.
+    @Test func stoppingAQuestionWithoutWebResultsKeepsTheWarmStart() async throws {
+        let rig = try await Rig()
+        defer { rig.remove() }
+        let runner = rig.runner()
+        try await rig.ask("And when?", on: runner)
+        let before = rig.removed.count
+        await rig.service.hold(promptsWith: "plum")
+        let chat = try await rig.send("What about plum?", on: runner)
+        #expect(await eventually { await rig.service.isHolding })
+        await runner.stop(chatID: chat)
+        await rig.service.release()
+        #expect(await eventually { await rig.service.finished == 2 })
+        #expect(rig.removed.count == before)
+        #expect(await !rig.service.kept.isEmpty)
+
+        try await rig.ask("And where?", on: runner)
+        #expect(await rig.service.starts.last??.isEmpty == false)
+    }
+
     // MARK: Support
 
     private func eventually(_ predicate: () async -> Bool) async -> Bool {
