@@ -5,7 +5,7 @@
 NVIDIA's computer-use toolkit NOCA follows five safety rules. Two of them show gaps in Halo's agent ([report 18](../../../docs/research/18-frontier-options.md#two-gaps-this-found)):
 
 - **After a crash, look, never repeat.** `add-agent-tools` will let Ask send requests to connected tools such as Linear. Its step table has no state for "sent, outcome unknown". If Halo quits while a request is on its way, a call that came from a card returns with its Allow button, so a second press sends it twice. A call that ran without asking disappears, and nothing shows that text left the Mac. Both were reproduced on the library's real schema.
-- **"Done" needs evidence.** Small models sometimes say they did something they did not do. Today one sentence in the prompt asks them not to.
+- **"Done" needs evidence.** Small models sometimes say they did something they did not do. All that `add-agent-tools` has against it is one sentence in the prompt and one bar in a test.
 
 Neither can harm anyone yet: connected tools and Ask's write tools are switched off. This change closes both gaps before they are switched on.
 
@@ -31,7 +31,7 @@ Two slices, each with its own migration. Slice 1 comes in two parts: the store f
 | D8, the step table; D11, "Halo does not know whether it worked" | The states and the column that D11 needs to survive a quit |
 | 5.5, the call while Halo runs: card, wait, Stop, no second send | The store calls that 5.5 makes: when the card appears, before the request, after it, and when the card is closed unsent |
 | 5.6, the card's look and its fixtures | Building that card from the stored row, and two more fixtures |
-| 5.8, the text of the Privacy Policy for connected tools | Two sentences more in it |
+| 5.8, the text of the Privacy Policy for connected tools | Three sentences more in it |
 | 2.4, Do It and Not Now on a library card | Not touched. A connected card gets a call of its own, `declineCall` |
 | D17, at most 1 false claim in 60 tasks | Stays the bar. The line helps the person, not the score |
 

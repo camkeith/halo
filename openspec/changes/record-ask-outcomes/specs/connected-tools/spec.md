@@ -7,7 +7,7 @@ Before a request with the arguments of a connected call leaves the Mac, Halo SHA
 
 #### Scenario: The disk is full
 - **WHEN** the owner presses Allow Once and the record cannot be saved
-- **THEN** nothing is sent and the card says "Nothing was sent."
+- **THEN** nothing is sent, and the card at once says "Not sent." and has no Allow button
 
 #### Scenario: A source is erased before the call leaves
 - **WHEN** a dictation, a chat, a note or a meeting that the answer has read is erased, or the meeting is moved to Trash, before Allow Once is pressed
@@ -33,7 +33,7 @@ After a quit or a crash, a call that may have left SHALL stay under its answer w
 - **THEN** at the next start the card says "Not sent." and has no Allow button
 
 ### Requirement: A call that was not sent says so
-When the owner presses Don't Allow or Stop, when 5 minutes pass without an answer, or when Offline is turned on while the card waits, Halo SHALL close the card once and for good with "Not sent." The card SHALL keep the server's name and address as they were and SHALL NOT keep the arguments. This SHALL hold after a restart and after the server was removed.
+When the owner presses Don't Allow or Stop, when 5 minutes pass without an answer, when Offline is turned on while the card waits, or when an allowed call cannot be recorded, Halo SHALL close the card once and for good with "Not sent." The card SHALL keep the server's name and address as they were and SHALL NOT keep the arguments. This SHALL hold after a restart, after the server was removed and in a branched chat.
 
 #### Scenario: Don't Allow, then the server is removed
 - **WHEN** the owner presses Don't Allow, removes the server and opens the chat after a restart

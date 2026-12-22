@@ -27,7 +27,7 @@ Read against `develop` 52ee18610, `feature/agent-notes` 837a42399 (its migration
 | `refused` | The server answered with an error | `refused` |
 | `unknown` | It left, or may have, and no answer came | `unknown` |
 | `failed` | It was allowed and never left | `failed` |
-| `declined` | The card was closed unsent: Don't Allow, Stop, 5 minutes without an answer, or Offline while it waited | `declined` |
+| `declined` | The card was closed unsent: Don't Allow, Stop, 5 minutes without an answer, Offline while it waited, or a call that could not be recorded | `declined` |
 
 The names are those of the card, except `sending`: `running` in the table belongs to library writes. While a step is `running`, two triggers let the answer live although a note it read is being changed (tools D7). A connected call must not have that effect, so it never uses `running`, `beginStep` or `endStep`. `settle` stays as it is.
 
@@ -38,13 +38,15 @@ The names are those of the card, except `sending`: `running` in the table belong
 | The card appears | `saveStep`, now also with `destination` | `proposed` |
 | Allow, or a call that needs no card | `beginCall` | `sending` |
 | The server answered, answered with an error, did not answer, or was never reached | `endCall` | `sent`, `refused`, `unknown`, `failed` |
-| Don't Allow, Stop or 5 minutes. Also Offline, a changed tool or a removed server while the card waits | `declineCall` | `declined` |
+| Don't Allow, Stop or 5 minutes. Also Offline, a changed tool or a removed server while the card waits, and a `beginCall` that threw | `declineCall` | `declined` |
 | The next launch | `markInterruptedReplies` | `sending` becomes `unknown`, a waiting connected card `declined` |
 
 - **`saveStep`** throws `invalidChat` when it gets a server without a destination, or a destination without a server. So every connected card can be drawn from its row in every state, also when the server is gone.
-- **`beginCall(step, serverID, destination, arguments, at)`** inserts a row as `sending`, or turns a `proposed` card into `sending` only if it still is `proposed`. A second press throws `conflict`. It throws `invalidChat` when the answer is gone or erased, or when something it read is gone (D3). It returns the row, and the request is made from that row, so what is sent is what the card showed. If it throws, nothing is sent and the card says "Nothing was sent."
+- **`beginCall(step, serverID, destination, arguments, at)`** inserts a row as `sending`, or turns a `proposed` card into `sending` only if it still is `proposed`. A second press throws `conflict`. It throws `invalidChat` when the answer is gone or erased, or when something it read is gone (D3). It returns the row, and the request is made from that row, so what is sent is what the card showed. If it throws, nothing is sent, and the runner calls `declineCall`, so the card says "Not sent." A call that needed no card then has no row and no card.
 - **`endCall(id, outcome)`** turns `sending` into `sent`, `refused`, `unknown` or `failed`, once. It also works on an answer that was erased meanwhile, because the outcome is still true.
 - **`declineCall(id)`** turns a `proposed` row with a server into `declined` and clears its arguments, once, and returns whether it did. Allow and the 5 minutes can come at the same moment: the first one wins, and the other changes nothing. Library cards are not its business.
+
+**When nothing can be saved,** for example on a full disk, `declineCall` or `endCall` fails too, and the row stays as it was. So the card is drawn as waiting or running only while its answer is still at that call. Once the answer has gone on, `proposed` is drawn as `declined`, without its arguments, and `sending` as `unknown`, which is what the next launch makes of them. The first is always true, because only `beginCall` lets a request go.
 
 `beginCall` commits with `durableWrite` (`synchronous = FULL`), as a dictation does when it starts. An ordinary commit can be lost when the power fails, and then a request would have left without a trace. `endCall` is an ordinary write: if it is lost, the row still says `sending`, and the next launch makes it `unknown`, which is true.
 
@@ -87,7 +89,7 @@ Where the arguments are gone, the card of a `sent`, `refused` or `unknown` call 
 
 - **Who writes it.** `registerAskMeetingInputs`, before the model sees the text. The runner and `AgentReader` already hand it every passage. Today it passes over dictations, chats and each note without `indexedCitation`.
 - **The version comes with the words.** `askNoteText` already reads the version's id in the same transaction as the body. It travels in `AskSourceRecord`, in memory only, like `indexedCitation`. So an edit while Ask waits for its model cannot put the wrong version on the list.
-- **A number the answer already has is listed too.** `AgentReader.search` registers only new numbers. A note that changed in between can come back with new words under its old number.
+- **A number the answer already has is listed too.** Today `AgentReader.search` registers only new numbers, but a note that changed in between can come back with new words under its old one. Old numbers are handed over apart from the new ones, and for them only the lists are written: `ask_reply_item_input`, and for a passage from the index its chunk in `ask_reply_retrieval_input`. The citation stays as it was first registered. To register the number again would throw `conflict`, and the answer would end as failed, in three ordinary cases: a second passage of the same meeting, which gets the number of the first; a note that Halo itself has added to and that the index has read again; and a note that was renamed meanwhile. If the chunk is gone by then, the answer ends, as it does today for a new number.
 - **A follow-up question** copies the rows of the earlier answers in its prompt, as it does for meetings and memories, but leaves out items that no longer exist and meetings in Trash. Otherwise a chat with one expired dictation could never send again.
 - **Five triggers.** Four act when a dictation, a chat, a note or a note's version is deleted, and clear the arguments of every step of an answer that lists it. They also decline a waiting library card, which would otherwise keep the words of an uncited dictation in the same way. The fifth acts when a meeting is moved to Trash, and touches only connected calls: a library step can be the one that moves it.
 - **Erased between reading and sending.** An answer that found a note or a meeting through the index ends when that is erased. Any other goes on, and could still send the words after the trigger has run. So `beginCall`, and `saveStep` when it stores arguments, throw `invalidChat` when a listed item is gone. For a connected call, a meeting in Trash counts as gone. The price: after Ask itself has moved a meeting it read to Trash, the same answer can send nothing more. The next question can.
@@ -96,7 +98,7 @@ Where the arguments are gone, the card of a `sent`, `refused` or `unknown` call 
 
 **What this does not reach.** The answer's own words stay when a dictation, or a note it read outside the index, is erased, or when a meeting it read there is moved to Trash. That is so today, and a later call can send them from there. An answer from before the migration listed only what it cited. The name of a folder or a tag stays in a sent text after the folder or tag is deleted.
 
-**A branched chat** gets a copy of finished calls with their arguments, because its answer shows the same card. The answer's list is copied too, so an erasure reaches both. A `sending` row is copied as `unknown`: the copied answer is a stopped one, the request may have left, and D4 must hold in the new chat as well.
+**A branched chat** gets a copy of every call, because its answer shows the same cards: `destination` for every row, and `arguments` only for `sent`, `refused`, `unknown` and `sending`. The answer's list is copied too, so an erasure reaches both. A waiting card is copied as `declined`, as today. A `sending` row is copied as `unknown`: the copied answer is a stopped one, the request may have left, and D4 must hold in the new chat as well.
 
 **The smaller version,** if the owner does not want the text kept or the tests of tasks 1.4 and 1.4a cannot be met: `endCall` and the launch rule clear `arguments`. The card shows the text until the chat is closed, and later "Halo does not keep what was sent." State and destination stay. The table and its triggers are then left out, which is why the migration is not merged before task 1.4a has passed (D7). A call that ran without asking could no longer be looked up later, and after a crash the owner would have to check the server without knowing what was sent.
 
@@ -185,6 +187,8 @@ END;
 - A dictation that was read and sent but not cited: before the change its words stayed after it was erased. With the change the arguments were cleared, and state and destination stayed. The same held for a follow-up question, a branched copy, another chat, and the title of a note Halo had changed. Another answer's call was left alone.
 - A note and a meeting that were read outside the index and not cited. With an earlier draft of this change, which listed neither, the arguments stayed after the note was deleted for good and after the meeting was moved to Trash. With the SQL above both were cleared. So were they when the version that was read left History, also from a follow-up question and a branched copy. Put Back brought nothing back.
 - An indexed note, found by its title only and so without a binding: cleared by Delete Now.
+- A note of which only the title was read: cleared by Delete Now. The removal of a version left the text. The title was still in the library then.
+- An indexed note that Halo added to during the answer, indexed again and found under its old number: without the new chunk on the list, the text stayed when that version left History. With it the text was cleared. The citation was not touched.
 - A meeting moved to Trash declined a waiting connected card, and left a waiting and a running library card alone.
 - A note or a meeting outside the index that was gone before the call was found by the check of `beginCall`, although the answer itself went on. The next question in that chat was not blocked.
 - Editing a note outside the index and moving it to Trash while the answer was being written left the text. Deleting it for good then cleared it. The same edit of a note that was found through the index cleared it at once.
