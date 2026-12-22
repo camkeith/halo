@@ -16,7 +16,7 @@ Every keyframe uses the same number of points (17 across the top and the two bot
 
 ### D3. Stills do not change
 
-The CSS stills keep `inset(...)`: they are flat, and they are what shows without JavaScript and under Reduce Motion. The track's first and last keyframes are flat, so hydration does not jump.
+The CSS stills keep `inset(...)`: they are flat, and they are what shows without JavaScript and under Reduce Motion. The track's first and last keyframes are flat, so hydration does not jump. A still segment inside a track (the release drain, Ready) carries no curve of its own, so it keeps the timeline's ease-out.
 
 ### D4. Numbers from the tokens
 
@@ -24,5 +24,5 @@ The CSS stills keep `inset(...)`: they are flat, and they are what shows without
 
 ## Risks
 
-- **Keyframe count.** A 3 s listening script is at most 180 keyframes of 19 points. If the features page's main-thread time grows measurably, sample at 30 steps per second; the interpolation hides the difference at these sizes.
+- **Keyframe count.** The 2.94 s dictation track has 218 keyframes of 19 points: one for each 60 Hz sample that laps, plus the scripted points. If the features page's main-thread time grows measurably, sample at 30 steps per second; the interpolation hides the difference at these sizes.
 - **Minified units.** The CSS minifier rewrites `30ms` as `.03s`; the existing unit-aware reader handles it.
