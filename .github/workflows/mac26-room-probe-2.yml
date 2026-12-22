@@ -1,0 +1,38 @@
+# Temporary: where the page goes in one chapter test on macOS 26. This branch is never merged.
+name: macOS 26 room probe 2
+
+on:
+  push:
+    branches: [probe/mac26-room-2]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      HALO_TIMING_SLACK: 1000
+      HALO_SKIP_CAPTURE_TESTS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo xcode-select -s "$DEVELOPER_DIR"
+      - run: sed -i '' 's/\.treatAllWarnings(as: \.error)//' Packages/*/Package.swift
+      - run: swift build --package-path Packages/HaloUI --build-tests
+      - run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          PROBE_SHOTS="$RUNNER_TEMP/shots" swift test --package-path Packages/HaloUI --skip-build --filter 'probeRoom'
+      - run: swift test --package-path Packages/HaloUI --skip-build --filter 'candidateRoom'
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 2
+      - run: swift test --package-path Packages/HaloUI --skip-build --skip 'probeRoom' --skip 'candidateRoom'
+        if: always()

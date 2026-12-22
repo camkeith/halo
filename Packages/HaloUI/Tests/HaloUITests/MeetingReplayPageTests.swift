@@ -335,6 +335,149 @@ extension MeetingReplayReaderTests {
         }
     }
 
+    /// Written by the probe workflow, never committed to the fix branch.
+    private static func probeAX(_ on: Bool) {
+        let app = NSApplication.shared
+        if on { app.setValue(true, forKey: "accessibilityEnabled") }
+        app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: on))
+        if !on { app.setValue(false, forKey: "accessibilityEnabled") }
+    }
+
+    private static func probeWalk(_ element: NSObject, _ depth: Int = 0) -> [NSObject] {
+        let children = depth < 40 ? value(element, "accessibilityChildren") as? [Any] ?? [] : []
+        return [element] + children.compactMap { $0 as? NSObject }.flatMap { probeWalk($0, depth + 1) }
+    }
+
+    @Test(arguments: [false, true], ["none", "flags", "walk", "walkonly", "kept", "keptwalk"])
+    func probeRoom(_ opensWithRoom: Bool, _ way: String) async throws {
+        let kept = way.hasPrefix("kept")
+        if kept { Self.probeAX(true) }
+        defer { if kept { Self.probeAX(false) } }
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: opensWithRoom, driven: true)
+        defer { page.window.close() }
+        var shot = 0
+        func say(_ what: String) {
+            let line = page.texts.filter { $0.string.hasPrefix("Segment 50 ") }.map { view -> String in
+                var up: NSView? = view
+                while let next = up, !next.isHidden { up = next.superview }
+                let hidden = up.map { "\(type(of: $0))" } ?? "no"
+                return "\(view.convert(view.bounds, to: page.scroll).minY) hidden=\(hidden) window=\(view.window != nil)"
+            }
+            let shown = page.texts.filter { !$0.isHiddenOrHasHiddenAncestor }
+                .map { (Int($0.string.split(separator: " ")[1]) ?? -1, $0.convert($0.bounds, to: page.scroll).minY) }
+                .sorted { $0.0 < $1.0 }
+            let onPage = shown.filter { $0.1 > -40 && $0.1 < page.bottom }
+            let first = onPage.first ?? (-1, -1)
+            let last = onPage.last ?? (-1, -1)
+            let focus = page.window.firstResponder.map { "\(type(of: $0))" } ?? "nil"
+            let height = page.scroll.documentView?.frame.height ?? -1
+            var fields: [String] = ["PROBE \(opensWithRoom) \(way) \(what):"]
+            fields.append("y=\(page.y) top=\(page.scroll.contentInsets.top) height=\(height)")
+            fields.append("scrolls=\(Self.all(NSScrollView.self, in: page.host).count) texts=\(page.texts.count)")
+            fields.append("line50=\(line) shown=\(shown.first?.0 ?? -1)...\(shown.last?.0 ?? -1)")
+            fields.append("onPage=\(first.0)@\(first.1)...\(last.0)@\(last.1)")
+            fields.append("following=\(page.reader.isFollowing) focus=\(focus)")
+            print(fields.joined(separator: " "))
+        }
+        func picture(_ what: String) {
+            guard let dir = ProcessInfo.processInfo.environment["PROBE_SHOTS"],
+                let rep = page.host.bitmapImageRepForCachingDisplay(in: page.host.bounds)
+            else { return }
+            page.host.cacheDisplay(in: page.host.bounds, to: rep)
+            shot += 1
+            let name = "\(opensWithRoom)-\(way)-\(shot)-\(what).png"
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: dir).appending(path: name))
+        }
+        func titles(_ elements: [NSObject]) -> Int {
+            elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
+        }
+        try #require(try await page.reach(50))
+        say("reached")
+        page.reader.userScrolled()
+        try #require(try await Self.holdsStill(page))
+        say("still")
+        if way == "keptwalk" {
+            print("PROBE \(opensWithRoom) \(way) elements \(Self.probeWalk(page.host).count)")
+            say("walked first")
+            page.host.layoutSubtreeIfNeeded()
+            say("walked first and a layout")
+        }
+        picture("still")
+        let strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter)
+        for (turn, room) in [!opensWithRoom, opensWithRoom, false].enumerated() {
+            page.host.rootView = Page.view(segments, reader: page.reader, tab: .transcript, chapters: strip, room: room)
+            say("\(turn) replaced")
+            page.host.layoutSubtreeIfNeeded()
+            say("\(turn) laid out")
+            for step in 0..<6 {
+                try await Task.sleep(for: .milliseconds(50))
+                page.host.layoutSubtreeIfNeeded()
+                if step % 2 == 1 { say("\(turn) after \((step + 1) * 50) ms") }
+            }
+            picture("\(turn)-replaced")
+            switch way {
+            case "flags", "walk":
+                Self.probeAX(true)
+                say("\(turn) flags on")
+                page.host.layoutSubtreeIfNeeded()
+                say("\(turn) flags on and a layout")
+                if way == "walk" {
+                    let elements = Self.probeWalk(page.host)
+                    say("\(turn) walked, elements=\(elements.count) titles=\(titles(elements))")
+                }
+                Self.probeAX(false)
+                say("\(turn) flags off")
+            case "walkonly", "kept", "keptwalk":
+                if way != "kept" {
+                    let elements = Self.probeWalk(page.host)
+                    say("\(turn) walked, elements=\(elements.count) titles=\(titles(elements))")
+                }
+            default: break
+            }
+            page.host.layoutSubtreeIfNeeded()
+            say("\(turn) end and a layout")
+            try await Task.sleep(for: .milliseconds(100))
+            page.host.layoutSubtreeIfNeeded()
+            say("\(turn) end after 100 ms")
+            picture("\(turn)-end")
+        }
+        // Does it come back by itself, and does Jump to Playing bring it back?
+        try await page.play(for: 0.5)
+        say("played on")
+        page.reader.jumpToPlaying()
+        let back = try await page.frames(200) {
+            page.tick(0.001)
+            return page.shows(50) || page.shows(51)
+        }
+        say("jumped back=\(back)")
+        picture("jumped")
+    }
+
+    /// The same test with the accessibility walk only at the end.
+    @Test(arguments: [false, true]) func candidateRoom(_ opensWithRoom: Bool) async throws {
+        let segments = Self.call(300)
+        let page = try Page(segments, tab: .transcript, room: opensWithRoom, driven: true)
+        defer { page.window.close() }
+        try #require(try await page.reach(50))
+        page.reader.userScrolled()
+        try #require(try await Self.holdsStill(page))
+        let before = try #require(Self.place(of: 50, in: page))
+        let strip = MeetingChapterStrip(hasChapters: true, current: Self.chapter)
+        for room in [!opensWithRoom, opensWithRoom, false] {
+            page.host.rootView = Page.view(segments, reader: page.reader, tab: .transcript, chapters: strip, room: room)
+            page.host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            page.host.layoutSubtreeIfNeeded()
+            let after = try #require(Self.place(of: 50, in: page))
+            #expect(abs(after - before) < 1, "line 50 moved from \(before) to \(after) with room \(room)")
+        }
+        let titles = Self.assisted(page.host) { elements in
+            elements.count { (Self.value($0, "accessibilityLabel") as? String) == "Thermal" }
+        }
+        #expect(titles > 0)
+    }
+
     enum Finish: CaseIterable, Sendable { case following, cited, top }
 
     /// The final pass finishes on an open page and the room comes: a followed line and a cited line keep their place
