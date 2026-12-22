@@ -98,6 +98,7 @@ import protocol SwiftUI.View
         let list = state(.home, snapshot).list(
             lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(list.map(\.details) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
+        #expect(list.map(\.shortDetails) == list.map(\.details), "only the fineness has a short form")
     }
 
     /// Home words a dictation's fineness exactly as the Dictations list does: only below 1000, only without a
@@ -121,6 +122,10 @@ import protocol SwiftUI.View
                     audioMilliseconds: 9_000, fineness: fineness)
             ], selection: nil, detail: nil, clock: clock)
         #expect(listed.sections[0].rows[0].ledger == home.rows[0].ledger)
+        // The List's Details column has a form that never cuts the words.
+        let row = state(.home, snapshot).list(
+            lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)[0]
+        #expect(row.details == "TextEdit · 0:09 · 96% your words" && row.shortDetails == "TextEdit · 0:09 · 96%")
         var hidden = state(.home, snapshot)
         hidden.showFineness = false
         let quiet = hidden.rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
