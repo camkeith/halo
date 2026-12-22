@@ -120,6 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
     private var calendarSection: CalendarSection?
+    private var calendarTermination: CalendarTermination?
+    /// The calendar's one EventKit owner, shared by every feature that reads or writes it (add-calendar-editing 1.8a).
+    /// Lazy, so a launch into onboarding and a test host never touch EventKit.
+    private lazy var calendarStore = CalendarStore(backend: EventKitBackend())
     /// The notes preferences (add-notes-editor D16, D17, D19).
     private lazy var notesSettings = NotesSettings(defaults: .standard, history: historySettings)
     /// Holds background notes work while a dictation runs (D22).
@@ -220,6 +224,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if NotchFixtures.runIfRequested() { return }
                 // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
                 if PermissionProbe.runIfRequested() { return }
+                // Debug calendar write probe: a person's check on a throwaway calendar, then exits
+                // (add-calendar-editing 1.1).
+                if CalendarWriteProbe.runIfRequested() { return }
                 // Debug self-test probe (`-HaloSelfTestProbe <absolute file>`): checks every installed model, writes
                 // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
                 if SelfTestProbe.runIfRequested() { return }
@@ -1829,16 +1836,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Waits for Ask's replies (add-ask D57), then for note writes (add-notes-editor D7), before Halo quits. Ask goes
     /// first, so it still sees the quit's Apple event and never stalls a logout on its alert.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let notes = noteTermination
         if let askQuit {
             let reply = askQuit.request { quit in
-                guard quit, let notes else { return sender.reply(toApplicationShouldTerminate: quit) }
-                _ = notes.request { sender.reply(toApplicationShouldTerminate: $0) }
+                guard quit else { return sender.reply(toApplicationShouldTerminate: false) }
+                if self.terminateAfterAsk(sender) == .terminateNow { sender.reply(toApplicationShouldTerminate: true) }
             }
             if reply != .terminateNow { return reply }
         }
-        guard let notes else { return .terminateNow }
-        return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
+        return terminateAfterAsk(sender)
+    }
+
+    /// Waiting calendar deletes are written (add-calendar-editing D9), then notes.
+    private func terminateAfterAsk(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let notes = noteTermination
+        let saveNotes = { () -> NSApplication.TerminateReply in
+            guard let notes else { return .terminateNow }
+            return notes.request { sender.reply(toApplicationShouldTerminate: $0) }
+        }
+        guard let calendarTermination else { return saveNotes() }
+        let reply = calendarTermination.request { _ in
+            if saveNotes() == .terminateNow { sender.reply(toApplicationShouldTerminate: true) }
+        }
+        return reply == .terminateNow ? saveNotes() : reply
     }
 
     #if DEBUG && HALO_APP_STORE
@@ -2086,6 +2105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()
+                    self?.calendarSection?.update { $0.editing = false }
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
@@ -2781,13 +2801,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeCalendarSection() -> CalendarSection {
         if let calendarSection { return calendarSection }
         let section = Self.makeCalendarSection(
-            library: libraryModel, service: CalendarService(store: CalendarStore(backend: EventKitBackend())),
+            library: libraryModel, service: CalendarService(store: calendarStore),
             settingsStore: CalendarSettingsStore(defaults: .standard),
             clock: LibraryCalendarClock(library: libraryModel),
             baseCalendar: .autoupdatingCurrent, localStore: localStore, history: history,
             dictationState: { [weak self] in self?.dictation?.controller.state ?? .idle })
+        wireCalendarChanges(section)
         calendarSection = section
         return section
+    }
+
+    /// Undo, toasts, the delete wait and quitting for calendar changes (add-calendar-editing D9, D12, D13).
+    private func wireCalendarChanges(_ section: CalendarSection) {
+        section.undoManager = { [weak self] in self?.libraryModel.undoManager() }
+        section.deleteDelay = { [weak self] in
+            let notices = self?.dictation?.settings.keepNoticesOnScreen ?? .standard
+            return .seconds(notices == .standard ? 10 : 20)
+        }
+        section.postCalendarToast = { [weak self] toast in
+            var action: NoticeCenter.FeatureToast.Action?
+            if let undo = toast.undo {
+                action = NoticeCenter.FeatureToast.Action(CalendarToastCopy.undo) {
+                    undo()
+                    return true
+                }
+            }
+            self?.notices?.postToast(
+                NoticeCenter.FeatureToast(
+                    key: "calendar.change", title: toast.title, detail: toast.detail, life: 10, primary: action))
+        }
+        section.retireCalendarToast = { [weak self] in self?.notices?.retireToast(key: "calendar.change") }
+        if CalendarEditing.isAvailable {
+            (section.router as? CalendarDefaultRouter)?.deleteEvent = { [weak section] key in
+                section?.deleteEvent(key)
+            }
+        }
+        calendarTermination = CalendarTermination(writer: section.writer)
     }
 
     static func makeCalendarSection(

@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// A key chord as an `NSMenuItem` stores it: the key equivalent (lower case for letters) and the modifiers.
 public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
@@ -194,7 +195,10 @@ public enum LibraryShortcuts {
             ] {
                 add(KeyChord(arrow, [.control, .option]), "Move Event \(name)", calendarEditing, .reserved)
             }
-            add(KeyChord(KeyChord.deleteKey, []), "Delete Event", calendarEditing, .reserved, .view)
+            add(
+                KeyChord(KeyChord.deleteKey, []), "Delete Event", calendarEditing,
+                // Bound in the views; offered only in a build that may change calendars.
+                CalendarEditing.isAvailable ? .bound : .reserved, .view)
         }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)

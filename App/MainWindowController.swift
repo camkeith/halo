@@ -684,6 +684,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Timeline's minute clock. Open notes save (add-notes-editor D7).
     func windowWillClose(_ notification: Notification) {
         calendar?.setWindowVisible(false)
+        // Waiting deletes are written and their Undo goes, because the window outlives its close.
+        calendar?.finishChanges()
         ask?.endCopyPresentation()
         isOpen = false
         dictations?.stopPlayback()
