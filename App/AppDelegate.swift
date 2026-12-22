@@ -2883,10 +2883,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     key: "calendar.change", title: toast.title, detail: toast.detail, life: 10, primary: action))
         }
         section.retireCalendarToast = { [weak self] in self?.notices?.retireToast(key: "calendar.change") }
-        if CalendarEditing.isAvailable {
-            (section.router as? CalendarDefaultRouter)?.deleteEvent = { [weak section] key in
-                section?.deleteEvent(key)
-            }
+        if CalendarEditing.isAvailable, let router = section.router as? CalendarDefaultRouter {
+            router.deleteEvent = { [weak section] in section?.deleteEvent($0) }
+            router.editEvent = { [weak section] in section?.editEvent($0) }
+            router.duplicateEvent = { [weak section] in section?.duplicateEvent($0) }
         }
         calendarTermination = CalendarTermination(writer: section.writer)
     }

@@ -106,6 +106,15 @@ public enum LibraryShortcuts {
     /// Selection for Find does not hold the chord here.
     public static let correctDictation = KeyChord("e", .command)
     public static let calendarGetInfo = KeyChord("i", .command)
+    public static let newEvent = KeyChord("n", [.shift, .option, .command])
+    public static let duplicateEvent = KeyChord("d", .command)
+    /// Earlier, later, a day back, a day on (add-calendar-editing D18).
+    public static let eventNudges: [(KeyChord, String)] = [
+        (KeyChord(KeyChord.upArrow, [.control, .option]), "Earlier"),
+        (KeyChord(KeyChord.downArrow, [.control, .option]), "Later"),
+        (KeyChord(KeyChord.leftArrow, [.control, .option]), "a Day Back"),
+        (KeyChord(KeyChord.rightArrow, [.control, .option]), "a Day On"),
+    ]
     public static let previousPeriod = KeyChord(KeyChord.leftArrow, .command)
     public static let nextPeriod = KeyChord(KeyChord.rightArrow, .command)
     /// ⌃⌘, beside the ⌃⌘ digits that choose a view: ⌥⌘← and ⌥⌘→ are the transcript player's skips (add-transcript-player D13).
@@ -187,18 +196,14 @@ public enum LibraryShortcuts {
             }
             // Calendar's write chords, kept free for the change that edits events (D20). New Event takes
             // Shift-Option-Command-N because Ask's New Chat binds Option-Command-N.
-            add(KeyChord("n", [.shift, .option, .command]), "New Event", calendarEditing, .reserved)
-            add(KeyChord("d", .command), "Duplicate Event", calendarEditing, .reserved)
-            for (arrow, name) in [
-                (KeyChord.upArrow, "Earlier"), (KeyChord.downArrow, "Later"), (KeyChord.leftArrow, "a Day Back"),
-                (KeyChord.rightArrow, "a Day On"),
-            ] {
-                add(KeyChord(arrow, [.control, .option]), "Move Event \(name)", calendarEditing, .reserved)
+            // Offered only in a build that may change calendars; reserved otherwise.
+            let editing: ShortcutEntry.Status = CalendarEditing.isAvailable ? .bound : .reserved
+            add(newEvent, "New Event", calendarEditing, editing)
+            add(duplicateEvent, "Duplicate Event", calendarEditing, editing)
+            for (chord, name) in eventNudges {
+                add(chord, "Move Event \(name)", calendarEditing, editing)
             }
-            add(
-                KeyChord(KeyChord.deleteKey, []), "Delete Event", calendarEditing,
-                // Bound in the views; offered only in a build that may change calendars.
-                CalendarEditing.isAvailable ? .bound : .reserved, .view)
+            add(KeyChord(KeyChord.deleteKey, []), "Delete Event", calendarEditing, editing, .view)
         }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)

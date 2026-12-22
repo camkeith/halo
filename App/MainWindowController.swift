@@ -317,6 +317,29 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         calendarForMenuActions?.performEventMenuAction(command)
     }
 
+    // Calendar changes (add-calendar-editing). Off while a text field has focus, whose keys these also are.
+    var canAddCalendarEvent: Bool { calendarForMenuActions?.canAddEvents == true && !(window.firstResponder is NSText) }
+
+    var canChangeCalendarEvent: Bool {
+        calendarForMenuActions?.changeableSelection != nil && !(window.firstResponder is NSText)
+    }
+
+    func newCalendarEvent() {
+        calendarForMenuActions?.newEvent()
+    }
+
+    func duplicateCalendarEvent() {
+        guard let section = calendarForMenuActions, let event = section.changeableSelection else { return }
+        section.duplicateEvent(event.key)
+    }
+
+    /// 0 to 3: earlier, later, a day back, a day on.
+    func nudgeCalendarEvent(_ direction: Int) {
+        guard canChangeCalendarEvent else { return }
+        calendarForMenuActions?.nudgeSelection(
+            minutes: direction < 2 ? (direction == 0 ? -15 : 15) : 0, days: direction < 2 ? 0 : direction == 2 ? -1 : 1)
+    }
+
     func refreshCalendars() {
         calendar?.model.service.refreshCommand()
     }

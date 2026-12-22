@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import HaloUI
 import Observation
 
@@ -458,13 +459,50 @@ private nonisolated final class CalendarEventMenu: NSMenu, NSMenuDelegate, NSMen
         self.controller = controller
         super.init(title: "Event")
         delegate = self
+        // Only in a build that may change calendars, so the shortcut table and the menus always agree.
+        if CalendarEditing.isAvailable { addEditingItems() }
+    }
+
+    @MainActor private func addEditingItems() {
+        var rows: [(String, Selector, KeyChord, Int)] = [
+            ("New Event", #selector(newEvent(_:)), LibraryShortcuts.newEvent, 0),
+            ("Duplicate", #selector(duplicateEvent(_:)), LibraryShortcuts.duplicateEvent, 0),
+        ]
+        for (index, nudge) in LibraryShortcuts.eventNudges.enumerated() {
+            rows.append(("Move \(nudge.1)", #selector(moveEvent(_:)), nudge.0, index))
+        }
+        for (title, action, chord, tag) in rows {
+            var modifiers: NSEvent.ModifierFlags = []
+            if chord.modifiers.contains(.control) { modifiers.insert(.control) }
+            if chord.modifiers.contains(.option) { modifiers.insert(.option) }
+            if chord.modifiers.contains(.shift) { modifiers.insert(.shift) }
+            if chord.modifiers.contains(.command) { modifiers.insert(.command) }
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: chord.key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+            item.tag = tag
+            addItem(item)
+        }
+    }
+
+    @MainActor @objc private func newEvent(_ sender: Any?) {
+        controller()?.newCalendarEvent()
+    }
+
+    @MainActor @objc private func duplicateEvent(_ sender: Any?) {
+        controller()?.duplicateCalendarEvent()
+    }
+
+    @MainActor @objc private func moveEvent(_ sender: NSMenuItem) {
+        controller()?.nudgeCalendarEvent(sender.tag)
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
         for item in items where item.action == #selector(performEventAction(_:)) { removeItem(item) }
-        for action in controller()?.calendarEventMenuActions ?? [] {
+        // Duplicate has its own item above, with its chord.
+        for action in controller()?.calendarEventMenuActions ?? [] where action.command != .duplicateEvent {
             let item = NSMenuItem(
                 title: action.command.title, action: #selector(performEventAction(_:)), keyEquivalent: "")
             item.target = self
@@ -477,6 +515,10 @@ private nonisolated final class CalendarEventMenu: NSMenu, NSMenuDelegate, NSMen
     @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(performEventAction(_:)) {
             return controller()?.calendarEventMenuActions.contains { $0.command.rawValue == menuItem.tag } == true
+        }
+        if menuItem.action == #selector(newEvent(_:)) { return controller()?.canAddCalendarEvent == true }
+        if menuItem.action == #selector(duplicateEvent(_:)) || menuItem.action == #selector(moveEvent(_:)) {
+            return controller()?.canChangeCalendarEvent == true
         }
         return controller()?.canGetCalendarInfo == true
     }
