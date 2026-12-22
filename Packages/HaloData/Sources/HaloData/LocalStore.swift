@@ -40,12 +40,17 @@ private enum ClassAProbe {
     }
 }
 
-public enum SearchScope: String, Sendable {
+public enum SearchScope: String, Sendable, CaseIterable {
     case dictation
     case meeting
+    /// A conversation Always-on heard (add-always-on D8): the `meeting` rows of that origin, which `meeting` leaves out.
+    case heard
     case note
     /// Ask chats (add-ask D14). A hit is the conversation; `SearchHit.versionID` names the matching message.
     case chat
+
+    /// What `type:` takes.
+    var typeName: String { self == .heard ? "conversation" : rawValue }
 }
 
 public enum SubjectKind: String, Sendable {
@@ -100,7 +105,7 @@ public struct LibraryRow: Equatable, Sendable {
     }
 }
 
-/// One note, meeting, chat or dictation in Trash. Halo erases it 30 days after `trashedAt`, the retention rule
+/// One note, meeting, conversation, chat or dictation in Trash. Halo erases it 30 days after `trashedAt`, the retention rule
 /// `runRetention` applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it unless its
 /// audio window erases it first (add-meeting-capture D6). A dictation keeps its audio, encrypted, until then, or
 /// earlier when its own retention window (`expiresAt`) ends first: retention expiry skips Trash
@@ -108,8 +113,8 @@ public struct LibraryRow: Equatable, Sendable {
 public struct TrashRow: Equatable, Sendable {
     public let id: String
     public let kind: TrashKind
-    /// Display text: a note's title or Note, a meeting's title or Meeting, a chat's title or Chat, a dictation's
-    /// preview (empty before it is transcribed).
+    /// Display text: a note's title or Note, a meeting's title or Meeting, a conversation's title or Conversation, a
+    /// chat's title or Chat, a dictation's preview (empty before it is transcribed).
     public let title: String
     public let trashedAt: Date
     public let eraseAt: Date
@@ -704,7 +709,7 @@ public actor LocalStore {
         }
         let handlers = derivedHandlers
         return try await exclusiveWithGraphWithdrawal(when: kind == .note || kind == .meeting) {
-            if kind == .meeting {
+            if kind == .meeting || kind == .heard {
                 try await self.invalidateMeetingPlayback(
                     sql: "SELECT id FROM meeting WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
             }
@@ -717,7 +722,7 @@ public actor LocalStore {
                     else { return false }
                     try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
                     return true
-                case .meeting:
+                case .meeting, .heard:
                     guard
                         try String.fetchOne(db, sql: "SELECT trashed_at FROM meeting WHERE id = ?", arguments: [id])
                             != nil
@@ -733,7 +738,7 @@ public actor LocalStore {
             guard deleted else { return false }
             await onErase?()
             try await self.requireFullTruncate()
-            if kind == .meeting { try await self.finishMeetingPurgesAfterTruncate() }
+            if kind == .meeting || kind == .heard { try await self.finishMeetingPurgesAfterTruncate() }
             // A purged note's attachment files go at once (add-notes-editor D12); Ask's files are never candidates.
             if kind == .note { try await self.sweepAttachmentFiles() }
             return true
@@ -745,7 +750,8 @@ public actor LocalStore {
         try await deleteTrashedItem(id: id, kind: .note)
     }
 
-    /// Trashed notes, meetings, chats and dictations, newest trash first. An empty title is Note, Meeting or Chat.
+    /// Trashed notes, meetings, conversations, chats and dictations, newest trash first. An empty title is Note,
+    /// Meeting, Conversation or Chat.
     /// A dictation's title is its preview (empty before it is transcribed) and its `eraseAt` is the earlier of the
     /// purge and its own expiry. No body, transcript or message is read.
     public func trashRows() async throws -> [TrashRow] {
@@ -770,8 +776,9 @@ public actor LocalStore {
                         FROM note
                         WHERE trashed_at IS NOT NULL
                         UNION ALL
-                        SELECT id, 'meeting' AS kind, trashed_at, heard_expires_at AS expires_at,
-                          CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
+                        SELECT id, origin AS kind, trashed_at, heard_expires_at AS expires_at,
+                          CASE WHEN title IS NOT NULL AND trim(title) != '' THEN title
+                            WHEN origin = 'heard' THEN 'Conversation' ELSE 'Meeting' END AS title
                         FROM meeting
                         WHERE trashed_at IS NOT NULL
                         UNION ALL
@@ -1681,6 +1688,11 @@ public actor LocalStore {
         }
     }
 
+    /// The origin of the `meeting` rows a scope lists. A literal from the enum, so it can stand in SQL text.
+    static func origin(_ scope: SearchScope) -> String {
+        (scope == .heard ? MeetingOrigin.heard : .meeting).rawValue
+    }
+
     func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
         guard pool != nil else { throw StoreError.notOpen }
         if scope == .chat, !includesAsk { return [] }
@@ -1693,18 +1705,19 @@ public actor LocalStore {
                 JOIN dictation_fts ON dictation.rowid = dictation_fts.rowid
                 WHERE dictation_fts MATCH ? AND dictation.trashed_at IS NULL
                 """
-        case .meeting:
+        case .meeting, .heard:
+            let origin = Self.origin(scope)
             // The one meeting search path (add-meeting-capture D6): titles, or transcript text from the final pass,
             // or from live captions while that track has no final pass. Trashed meetings are hidden.
             sql = """
                 SELECT meeting.id FROM meeting
                 JOIN meeting_fts ON meeting.rowid = meeting_fts.rowid
-                WHERE meeting_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = 'meeting'
+                WHERE meeting_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = '\(origin)'
                 UNION
                 SELECT segment.meeting_id FROM transcript_segment AS segment
                 JOIN transcript_fts ON segment.rowid = transcript_fts.rowid
                 JOIN meeting ON meeting.id = segment.meeting_id
-                WHERE transcript_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = 'meeting'
+                WHERE transcript_fts MATCH ? AND meeting.trashed_at IS NULL AND meeting.origin = '\(origin)'
                   AND (
                     segment.pass = 'final'
                     OR NOT EXISTS (
@@ -1811,13 +1824,14 @@ public actor LocalStore {
                 WHERE state != 'recording' AND trashed_at IS NULL
                 ORDER BY created_at DESC, created_at_fraction DESC, id DESC
                 """
-        case .meeting:
+        case .meeting, .heard:
             sql = """
                 SELECT id, created_at,
-                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title,
+                  CASE WHEN title IS NULL OR trim(title) = '' THEN '\(scope == .heard ? "Conversation" : "Meeting")'
+                    ELSE title END AS title,
                   source_app, duration_ms, state, in_person
                 FROM meeting
-                WHERE trashed_at IS NULL AND origin = 'meeting'
+                WHERE trashed_at IS NULL AND origin = '\(Self.origin(scope))'
                 ORDER BY created_at DESC, id DESC
                 """
         case .note:
@@ -1863,7 +1877,7 @@ public actor LocalStore {
                             outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1))
                     continue
                 }
-                if scope == .meeting {
+                if scope == .meeting || scope == .heard {
                     let state: String = row["state"]
                     let inPerson: Int = row["in_person"]
                     items.append(

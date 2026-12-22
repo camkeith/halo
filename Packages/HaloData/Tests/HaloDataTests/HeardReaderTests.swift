@@ -282,11 +282,22 @@ import Testing
         let places = try await store.memoryForgetQuestion(id: memory).alsoIn
         #expect(Set(places.map(\.id)).isSuperset(of: ids))
 
-        for id in ids { try await store.trashMeeting(id: id, at: f.start) }
-        #expect(Set(try await store.trashRows().map(\.id)) == Set(ids))
+        let rows = try await store.libraryRows(.heard)
+        #expect(Set(rows.map(\.id)) == Set(ids) && rows.allSatisfy { $0.title == "Conversation" })
+        #expect(rows.allSatisfy { $0.audioMilliseconds == 1_000 && $0.meetingState == .done && $0.inPerson })
+        #expect(try await store.libraryRows(.meeting).isEmpty)
+
+        let meeting = try await finishedMeeting(store, at: f.start)
+        for id in ids + [meeting] { try await store.trashMeeting(id: id, at: f.start) }
+        #expect(try await store.libraryRows(.heard).isEmpty)
+        let trash = try await store.trashRows()
+        #expect(Set(trash.filter { $0.kind == .heard }.map(\.id)) == Set(ids))
+        #expect(trash.filter { $0.kind == .meeting }.map(\.id) == [meeting] && trash.count == 5)
+        #expect(Set(trash.map(\.title)) == ["Conversation", "Meeting"])
+        #expect(try await store.deleteTrashedItem(id: meeting, kind: .meeting))
         _ = try await store.restoreMeeting(id: ids[0], at: f.start)
-        #expect(try await store.deleteTrashedItem(id: ids[0], kind: .meeting) == false)
-        #expect(try await store.deleteTrashedItem(id: ids[1], kind: .meeting))
+        #expect(try await store.deleteTrashedItem(id: ids[0], kind: .heard) == false)
+        #expect(try await store.deleteTrashedItem(id: ids[1], kind: .heard))
         #expect(try await store.meeting(id: ids[1]) == nil)
         try await store.trashMeeting(id: ids[0], at: f.start.addingTimeInterval(86_400))
         try await store.runRetention(at: f.start.addingTimeInterval(StoreTime.retentionSeconds))

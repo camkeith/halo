@@ -160,9 +160,9 @@ Rule: a conversation appears only where this table says so. `M` means add `origi
 | `actionItems()`, `observeActionItems()`, `MeetingSummaryJournal`, the other functions of `LocalStore+MeetingSummary` | - | they need a summary, and a conversation never gets one; the test asserts the list stays empty |
 | `TranscriptBlocks`, `ChangeSet` message titles, `meetingTitle(id:)`, `LocalStore+Ask` citation checks | - | by id |
 | `calendarLinks`, `linkMeetingCalendar`, `MeetingCalendarProof` | M | |
-| `meetingsWithoutSummary`, `MeetingSummarizer.transcriptWritten` | M | no automatic summary, no action items |
+| `meetingsWithoutSummary`, `MeetingSummarizer.transcriptWritten` | M | no automatic summary, no action items. `meetingsWithoutSummary` still lists conversations after 1a, because another change owned its file that night: the summarizer drops them and the database refuses the row. Add the condition there when the file is free |
 | `seedGraphMeetingWork`, `GraphWorkPriority.raise` (both overloads), `GraphNameSuggestions`, `GraphMeetingMentions`, `GraphInbox`, `GraphTimeline`, `GraphNeighbors`, `LocalStore+Graph` line 396 | M | conversations never reach the graph |
-| `RetrievalMeetingProjection.read` and `isCurrent`, `RetrievalLexicalSearch`, `LocalStore+SemanticIndex`, `AskRetrievalBindings`, `LocalStore+Ask` 417, `AskRetriever` | M | slice 5 opens these |
+| `RetrievalMeetingProjection.read` and `isCurrent`, `RetrievalLexicalSearch`, `LocalStore+SemanticIndex`, `AskRetrievalBindings`, `LocalStore+Ask` 417, `AskRetriever` | M | slice 5 opens these. `askMeetingTranscript(id:)` (the `LocalStore+Ask` one) has no condition of its own after 1a, for the same reason as the row above; it is asked only for hits, and no search Ask runs returns a conversation (`AppTests/HeardReaderTests`) |
 | `meeting(id:)`, segments, playback, redaction, `MeetingJournal`, `MeetingPostPass` | - | by id |
 | Calendar's Halo items, Home's meeting count, note insert picker (`NoteInsertSource`), the Inbox | M | read through library rows, so the new kind keeps them out; check each `switch` over `ItemKind` |
 | `completeRetrievalSources`, `SemanticUnit.read`, `finishGraphNameScan`, `MeetingCalendarProof.recordedMeetingIDs` | M | found by the second grep on 2026-12-21; none was named above |
@@ -297,7 +297,8 @@ Adopted while building, with the reason and what would change each.
 9. **`heardCount` answers one number,** the conversations that lose words or audio, because the question names one number and one setting changes at a time.
 10. **`hasHeard` leaves out Trash.** The sidebar's list would be empty when every conversation is there, and Trash shows them.
 11. **`applyHeardRetention` is the one way in for the settings** (the build plan also calls it `purgeHeard(olderThan:)`): it takes both windows, sweeps once, and returns the counts for the log line in D11.
-12. **Recovery announces meetings before it transcribes conversations.** The passes run one at a time and conversations come last, so the notice would otherwise wait for hours of them.
+12. **The kind exists and shows nowhere.** `ItemKind.heard`, `SearchScope.heard`, `TrashKind.heard` and `LibrarySection.heard` are in the code, the section is left out of `LibrarySectionRegistry.shipping`, and Home's kinds leave conversations out even when it ships. So no list, search, hint, palette row or Trash row shows one. `type:` takes "conversation", never the code's word "heard". Task 5.8 ships the section, reads the rows into the snapshot, and gives Move to Trash and Delete Immediately an arm of their own (both leave a conversation alone today, as they do a meeting). The rail mark is the plain square until D13's bar.
+13. **Recovery announces meetings before it transcribes conversations.** The passes run one at a time and conversations come last, so the notice would otherwise wait for hours of them.
 
 ## Risks
 

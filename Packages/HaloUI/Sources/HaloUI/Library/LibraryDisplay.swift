@@ -339,7 +339,7 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 title: "No notes yet", sentence: "Notes you write stay on this Mac, encrypted, with their history.",
                 action: .newNote)
         case .trash:
-            let kinds = [ItemKind.note, .meeting, .chat, .dictation].filter(registry.visibleKinds.contains)
+            let kinds = [ItemKind.note, .meeting, .chat, .dictation, .heard].filter(registry.visibleKinds.contains)
             let names = kinds.isEmpty ? "Notes" : list(kinds.map(\.plural))
             return EmptyStateCopy(
                 title: "Trash is empty",

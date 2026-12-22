@@ -41,15 +41,20 @@ import Testing
         return (temporary, heard, meeting)
     }
 
-    /// Until slice 1b gives conversations their own list, no list of the window shows one, Home and search included.
+    /// Until slice 1b gives conversations their own list, no list of the window shows one, search and Trash included.
     @Test func theLibraryWindowShowsOnlyTheMeeting() async throws {
-        let (temporary, _, meeting) = try await library()
+        let (temporary, heard, meeting) = try await library()
         defer { temporary.remove() }
         let model = LibraryWindowModel(store: temporary.store, defaults: LibraryTestStore.defaults())
         await model.storeOpened()
         #expect(model.state.snapshot.meetings.map(\.id) == [meeting])
         model.state.lens.query = Self.word
         #expect(await eventually { model.state.search?.groups.flatMap(\.rows).map(\.itemID) == [meeting] })
+        for id in [heard, meeting] { try await temporary.store.trashMeeting(id: id, at: now) }
+        await model.reload()
+        #expect(model.state.trashRows.map(\.itemID) == [meeting])
+        #expect(LibraryWindowModel.scope(.heard) == .heard)
+        #expect(!LibraryWindowModel.scopes(LibrarySectionRegistry.shipping.visibleKinds).contains(.heard))
     }
 
     @Test func aNoteIsOfferedOnlyTheMeeting() async throws {

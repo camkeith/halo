@@ -43,7 +43,7 @@ public struct SearchGroup: Equatable, Sendable {
     }
 }
 
-/// Hits grouped by kind (notes, meetings, dictations; kinds with no hit are left out) and the problem sentences.
+/// Hits grouped by kind (`SearchQuery.orderedKinds`; kinds with no hit are left out) and the problem sentences.
 public struct SearchResults: Equatable, Sendable {
     public static let unreadableProblem = "Search couldn't read that query."
     /// The search was cancelled before it ran its statements. Draw nothing from it.
@@ -101,18 +101,25 @@ enum LibrarySearch {
         return "coalesce(nullif(substr(trim(\(line), \(spaces)), 1, 120), ''), 'Dictation')"
     }
 
+    /// The table a kind's rows are in. Meetings and conversations share one.
+    private static func table(_ kind: SearchScope) -> String {
+        kind == .heard ? SearchScope.meeting.rawValue : kind.rawValue
+    }
+
     /// The hit statement and the statement that counts every match, for one kind.
     static func statements(
         kind: SearchScope, plan: SearchQuery.Plan, range: DateInterval?, calendar: Calendar, limit: Int
     ) -> (hits: Statement, count: Statement) {
         if kind == .chat { return chatStatements(plan: plan, range: range, calendar: calendar, limit: limit) }
-        let table = kind.rawValue
+        let table = table(kind)
         let fts = "\(table)_fts"
         let title: String
         switch kind {
         case .dictation: title = previewSQL(table)
-        case .meeting:
-            title = "CASE WHEN meeting.title IS NULL OR trim(meeting.title) = '' THEN 'Meeting' ELSE meeting.title END"
+        case .meeting, .heard:
+            let untitled = kind == .heard ? "Conversation" : "Meeting"
+            title =
+                "CASE WHEN meeting.title IS NULL OR trim(meeting.title) = '' THEN '\(untitled)' ELSE meeting.title END"
         case .note:
             title =
                 "CASE WHEN \(table).title IS NULL OR trim(\(table).title) = '' THEN 'Note' ELSE "
@@ -122,7 +129,7 @@ enum LibrarySearch {
         }
         let (from, clauses, arguments) = sourcePredicates(kind: kind, plan: plan, range: range, calendar: calendar)
         let wherePart = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
-        let meetings = kind == .meeting
+        let meetings = table == "meeting"
         let ranked = plan.match != nil && !meetings
         var excerpt = ranked ? "snippet(\(fts), -1, char(57344), char(57345), '…', 40)" : "NULL"
         var excerptArguments: [(any DatabaseValueConvertible)?] = []
@@ -187,13 +194,13 @@ enum LibrarySearch {
         kind: SearchScope, plan: SearchQuery.Plan, range: DateInterval?, calendar: Calendar,
         finalMeetingsOnly: Bool = false
     ) -> (from: String, clauses: [String], arguments: [(any DatabaseValueConvertible)?]) {
-        let table = kind.rawValue
+        let table = table(kind)
         let fts = "\(table)_fts"
         var clauses: [String] = []
         var arguments: [(any DatabaseValueConvertible)?] = []
         // A meeting matches on its title or on its spoken words (add-meeting-capture D6), so its text test is a set
         // of meeting ids rather than one FTS table in FROM.
-        let meetings = kind == .meeting
+        let meetings = table == "meeting"
         if let match = plan.match {
             if meetings {
                 let (clause, values) = meetingMatch(match, finalOnly: finalMeetingsOnly)
@@ -208,7 +215,7 @@ enum LibrarySearch {
         if kind == .note { clauses.append("note.trashed_at IS NULL AND note.is_template = 0") }
         if meetings {
             // What Always-on heard is a `meeting` row too, and is no meeting to anyone who looks for one (add-always-on D8).
-            clauses.append("meeting.trashed_at IS NULL AND meeting.origin = 'meeting'")
+            clauses.append("meeting.trashed_at IS NULL AND meeting.origin = '\(LocalStore.origin(kind))'")
             if finalMeetingsOnly { clauses.append("meeting.state = 'done'") }
         }
         // A dictation still recording has no text yet (add-dictation-history D2).
@@ -263,7 +270,7 @@ enum LibrarySearch {
     private static func filterSQL(_ filter: SearchQuery.Filter, kind: SearchScope, calendar: Calendar)
         -> (String, [(any DatabaseValueConvertible)?])?
     {
-        let table = kind.rawValue
+        let table = table(kind)
         let not = filter.negated ? "NOT " : ""
         switch filter.kind {
         case .type:

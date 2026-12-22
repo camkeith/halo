@@ -31,6 +31,57 @@ import Testing
         Set(results.groups.flatMap(\.hits).map(\.id))
     }
 
+    /// add-always-on 2.5: conversations are a kind of their own. `type:conversation` finds them, `type:meeting` and a
+    /// search that never names them do not, and a build that hides them neither finds nor names them.
+    @Test func conversationsAreFoundOnlyAsConversations() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let meeting = try await finishedMeeting(store, at: december(3), title: "Greengage supplier")
+        let heard = try await finishedHeard(store, at: december(4), words: "greengage jam")
+        let named = try await finishedHeard(store, at: december(5))
+        _ = try await store.renameMeeting(id: named, title: "Greengage talk", at: december(5))
+        let trashed = try await finishedHeard(store, at: december(6), words: "greengage tart")
+        try await store.trashMeeting(id: trashed, at: december(6))
+
+        let later = Self.all.union([.heard, .chat])
+        for text in ["greengage", "type:meeting greengage", "type:meeting", "has:audio", "file:greengage"] {
+            #expect(ids(try await search(store, text)) == [meeting], "\(text)")
+        }
+        #expect(ids(try await search(store, "type:meeting greengage", visible: later)) == [meeting])
+        #expect(ids(try await search(store, "greengage", visible: later)) == [meeting, heard, named])
+        for text in ["type:conversation", "type:conversations greengage", "type:Conversation has:audio"] {
+            #expect(ids(try await search(store, text, visible: later)) == [heard, named], "\(text)")
+        }
+        #expect(ids(try await search(store, "-type:conversation greengage", visible: later)) == [meeting])
+        #expect(ids(try await search(store, "file:greengage type:conversation", visible: later)) == [named])
+        #expect(ids(try await search(store, "content:greengage type:conversation", visible: later)).isEmpty)
+        #expect(ids(try await search(store, "type:conversation -jam", visible: later)) == [named])
+        #expect(ids(try await search(store, "type:conversation before:2026-12-05", visible: later)) == [heard])
+        #expect(try await store.search(.heard, query: "greengage").sorted() == [heard, named].sorted())
+        #expect(try await store.search(.meeting, query: "greengage") == [meeting])
+
+        let found = try await search(store, "type:conversation greengage", visible: later)
+        #expect(found.groups.map(\.kind) == [.heard] && found.groups.first?.total == 2)
+        #expect(found.groups.first?.hits.map(\.title) == ["Greengage talk", "Conversation"])
+        #expect(found.groups.first?.hits.last?.excerpt?.contains("jam") == true)
+        let mixed = try await search(store, "greengage", visible: later)
+        #expect(mixed.groups.map(\.kind) == [.meeting, .heard])
+
+        // The build that hides them says nothing about them, and the store's own name for them is not a value.
+        let hidden = try await search(store, "type:conversation")
+        #expect(hidden.isEmpty && hidden.problems == ["type: takes note, meeting or dictation."])
+        #expect(
+            SearchQuery.parse("type:heard", visibleKinds: later).problems == [
+                "type: takes note, meeting, dictation, conversation or chat."
+            ])
+        #expect(!SearchQuery.hints(visibleKinds: Self.all).joined().contains("conversation"))
+        #expect(SearchQuery.hints(visibleKinds: [.heard, .chat]).contains("type:conversation"))
+        #expect(SearchQuery.hints(visibleKinds: [.heard]).contains("has:audio"))
+        await store.close()
+    }
+
     /// Meetings match by title or by what was said, a `file:` query by title alone, and a trashed meeting never
     /// (add-meeting-capture task 10.6).
     @Test func meetingsMatchTheirSpokenWords() async throws {

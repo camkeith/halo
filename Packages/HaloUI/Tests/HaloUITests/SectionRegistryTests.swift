@@ -12,7 +12,7 @@ import Testing
         #expect(
             LibrarySection.allCases == [
                 .home, .calendar, .ask, .notes, .meetings, .dictations, .people, .graph, .actionItems, .inbox,
-                .memory, .folders, .tags, .trash, .sources,
+                .memory, .heard, .folders, .tags, .trash, .sources,
             ])
         #expect(!LibrarySection.allCases.map(\.title).contains("Timeline"))
     }
@@ -71,6 +71,47 @@ import Testing
         #expect(LibrarySection.ask.itemKind == chat)
         #expect(LibrarySectionRegistry.shipping.kinds(in: .ask).map(\.rawValue) == ["chat"])
         #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.note, .meeting, .dictation])
+    }
+
+    /// add-always-on 2.5: the kind exists for the store and shows nowhere in this build. The second registry ships the
+    /// section, so each line can fail.
+    @Test func conversationsAreInNoListUntilTheirSectionShips() {
+        let shipping = LibrarySectionRegistry.shipping
+        let later = LibrarySectionRegistry(shipped: shipping.shipped.union([.heard]))
+        #expect(ItemKind.heard.section == .heard && LibrarySection.heard.itemKind == .heard)
+        #expect(!shipping.visibleKinds.contains(.heard) && later.visibleKinds.contains(.heard))
+        #expect(!shipping.visibleSections.contains(.heard))
+        #expect(later.visibleSections(in: .library).first == .heard)
+        #expect(shipping.kinds(in: .heard).isEmpty && later.kinds(in: .heard) == [.heard])
+        for section in LibrarySection.allCases where section != .heard {
+            #expect(!shipping.kinds(in: section).contains(.heard) && !later.kinds(in: section).contains(.heard))
+        }
+        // No ⌘ digit moves when it ships.
+        for digit in 1...9 { #expect(shipping.section(forDigit: digit) == later.section(forDigit: digit)) }
+        func says(_ registry: LibrarySectionRegistry, _ words: [String]) -> Bool {
+            let palette = CommandOverlayState(
+                mode: .palette,
+                context: PaletteContext(registry: registry, section: .home, mode: .list, hasLastTranscript: true),
+                catalog: OverlayCatalog(snapshot: .empty, registry: registry))
+            let text =
+                palette.rows.map(\.title) + KindSelection.options(registry: registry).map(\.title)
+                + LibraryShortcuts.table(registry: registry).map(\.meaning)
+                + LibrarySection.allCases.filter { registry.shipped.contains($0) }
+                .map { EmptyStateCopy.section($0, registry: registry, keyName: "Fn").sentence }
+                + [EmptyStateCopy.unavailable(registry: registry).sentence]
+            return text.contains { line in words.contains { line.localizedCaseInsensitiveContains($0) } }
+        }
+        #expect(!says(shipping, ["conversation", "always-on", "heard"]))
+        #expect(says(later, ["conversation", "always-on"]) && !says(later, ["heard"]))
+    }
+
+    @Test func aConversationHasItsOwnWords() {
+        #expect(ItemKind.heard.singular == "conversation" && ItemKind.heard.plural == "conversations")
+        #expect(ItemKind.heard.title == "Conversation" && ItemKind.heard.count(2) == "2 conversations")
+        #expect(ItemKind.dictation.plural == "dictations" && ItemKind.word.singular == "word")
+        #expect(LibrarySection.heard.title == "Always-on" && LibrarySection.heard.systemImage == "ear")
+        #expect(LibrarySection.heard.group == .library)
+        #expect(!ItemKind.heard.isTrashOnly && ItemKind.heard.usesPutBack)
     }
 
     @Test func trashVisibilityFollowsThePassedCount() {
