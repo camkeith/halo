@@ -358,22 +358,11 @@ import Testing
         if byMeaning { try await datedConcepts.index(fixture.store) }
         let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
         for question in [
-            "budget from March 8, 2026, until now", "budget from March 8, 2026 up to now",
-            "budget on March 8, 2026 or later", "budget from March 8, 2026 until today",
-            "budget from last month until now", "budget since the beginning of last month", "budget up to last month",
-            "our last month in the flat", "budget since Monday", "budget from Monday to Friday",
-            "budget from March 8, 2026 until now", "budget from March 8, 2026 to March 12", "budget since last month",
-            "budget until March 12", "budget between March 8 and March 12", "budget before last month",
-            "budget since March", "budget from December 20, 2025 to January 5, 2026",
-            "budget on March 8, 2026 and later", "budget on March 8, 2026 and after",
-            "budget from March 8, 2026 and March 9", "budget from March 8, 2026 \u{2014} March 12",
-            "budget from March 8, 2026 \u{2192} March 12", "budget between last month and now",
-            "budget through last month", "budget by last month", "budget not last month", "budget except last month",
-            "budget older than last month", "budget earlier than last month", "budget prior to last month",
-            "budget since yesterday", "budget before yesterday", "budget since last week",
-            "what have we decided about the budget since the meeting on March 8, 2026",
-            "what is the budget after the call on March 8, 2026", "how has the budget moved since we met on Monday",
-            "what is the budget in March", "what is the budget apart from yesterday",
+            "our last month in the flat", "budget on March 8, 2026 and after",
+            "budget from March 8, 2026 to March 12", "budget from March 8, 2026 and March 9",
+            "budget from March 8, 2026 \u{2014} March 12", "budget from March 8, 2026 \u{2192} March 12",
+            "budget not last month", "budget except last month", "what is the budget in March",
+            "what is the budget apart from yesterday",
         ] {
             let result = try await retriever.retrieve(
                 question, scope: dictations, now: try at(12, 18), calendar: calendar)
@@ -384,6 +373,135 @@ import Testing
             "what did I say about the budget in the last month", scope: dictations, now: try at(12, 18),
             calendar: calendar)
         #expect(recent.passages.map(\.text) == ["The budget rose to 950 this week."])
+    }
+
+    /// A time with ends that Halo can read narrows the search to its days, and the line names them (D12). A time with
+    /// nothing about the topic still looks at other dates.
+    @Test(arguments: [false, true]) func aRealRangeReadsItsDays(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let retriever = AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil)
+        let march = "The budget is now 900."
+        let december = "The budget rose to 950 this week."
+        // December 18 is a Friday.
+        for (question, texts, first, last) in [
+            ("budget from March 8, 2026, until now", [march, december], "2026-03-08", "2026-12-18"),
+            ("budget from March 8, 2026 up to now", [march, december], "2026-03-08", "2026-12-18"),
+            ("budget from March 8, 2026 until today", [march, december], "2026-03-08", "2026-12-18"),
+            ("budget on March 8, 2026 or later", [march, december], "2026-03-08", "2026-12-18"),
+            ("budget since March", [march, december], "2026-03-01", "2026-12-18"),
+            (
+                "what have we decided about the budget since the meeting on March 8, 2026", [march, december],
+                "2026-03-08", "2026-12-18"
+            ),
+            ("what is the budget after the call on March 8, 2026", [march, december], "2026-03-08", "2026-12-18"),
+            ("budget between March 8 and March 12", [march], "2026-03-08", "2026-03-12"),
+            ("budget from March 8 to March 12", [march], "2026-03-08", "2026-03-12"),
+            ("budget until March 12", [march], nil, "2026-03-12"),
+            ("budget up to last month", [march], nil, "2026-11-30"),
+            ("budget through last month", [march], nil, "2026-11-30"),
+            ("budget by last month", [march], nil, "2026-11-30"),
+            ("budget before last month", [march], nil, "2026-10-31"),
+            ("budget older than last month", [march], nil, "2026-10-31"),
+            ("budget prior to last month", [march], nil, "2026-10-31"),
+            ("budget before yesterday", [march, december], nil, "2026-12-16"),
+            ("budget since last month", [december], "2026-11-01", "2026-12-18"),
+            ("budget from last month until now", [december], "2026-11-01", "2026-12-18"),
+            ("budget between last month and now", [december], "2026-11-01", "2026-12-18"),
+            ("budget since the beginning of last month", [december], "2026-11-01", "2026-12-18"),
+            ("budget since last week", [december], "2026-12-06", "2026-12-18"),
+            ("budget since Monday", [december], "2026-12-14", "2026-12-18"),
+            ("budget from Monday to Friday", [december], "2026-12-14", "2026-12-18"),
+            ("how has the budget moved since we met on Monday", [december], "2026-12-14", "2026-12-18"),
+        ] as [(String, [String], String?, String?)] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == Set(texts), "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: first, last: last), "\(question)")
+            #expect(result.datesNote.isEmpty, "\(question)")
+        }
+        for question in ["budget since yesterday", "budget from December 20, 2025 to January 5, 2026"] {
+            let result = try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == [march, december], "\(question)")
+            #expect(result.evidence.dates?.widened == true, "\(question)")
+        }
+    }
+
+    /// Halo cannot tell a wrong date from a right one. When the asked days hold the word, the answer comes from them and
+    /// the line names them, so the owner sees where Halo looked. Another day's words never pass for theirs.
+    @Test(arguments: [false, true]) func aWrongDateThatHoldsTheWordStaysOnThatDate(byMeaning: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        if byMeaning { try await datedConcepts.index(fixture.store) }
+        let result = try await AskRetriever(store: fixture.store, embedder: byMeaning ? datedConcepts : nil).retrieve(
+            "did the budget rise to 950 on March 11, 2026", scope: dictations, now: try at(12, 18), calendar: calendar,
+            locale: Locale(identifier: "en_US"))
+        #expect(result.passages.map(\.text) == ["The budget is now 900."])
+        #expect(result.evidenceLine == "Looked in your dictations from March 11, 2026 · 1 passage in 1 dictation")
+        #expect(result.datesNote.isEmpty)
+    }
+
+    /// Off until it is scored: with no word matched at any date, the newest of the asked time are shown and called that.
+    @Test func theNewestOfTheAskedTimeAreShownWhenNothingMatched() async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        for number in 0..<14 {
+            try await fixture.store.insertDictation(
+                rawText: "Remark \(number).", cleanedText: nil, bundleID: nil,
+                createdAt: try at(12, 17).addingTimeInterval(Double(number)))
+        }
+        func ask(_ question: String, on: Bool) async throws -> AskRetriever.Result {
+            var retriever = AskRetriever(store: fixture.store)
+            retriever.trials.newestWhenUnmatched = on
+            return try await retriever.retrieve(
+                question, scope: dictations, now: try at(12, 18), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
+        }
+        let off = try await ask("zeppelin on March 11, 2026", on: false)
+        #expect(off.passages.isEmpty && off.evidence.dates?.widened == true)
+
+        let day = try await ask("zeppelin on March 11, 2026", on: true)
+        #expect(day.passages.map(\.text) == ["The budget is now 900."] && day.sources.map(\.number) == [1])
+        #expect(
+            day.evidenceLine
+                == "Nothing in your dictations matched, from March 11, 2026 or at any other date. "
+                + "Showing the newest from that time · 1 passage in 1 dictation")
+        #expect(day.datesNote == AskPrompt.unmatchedText("from March 11, 2026"))
+        let busy = try await ask("zeppelin yesterday", on: true)
+        #expect(busy.passages.count == 12 && busy.passages.first?.text == "Remark 13.")
+        #expect(busy.evidenceLine.hasSuffix(" · the newest 12 passages in 12 of 14 dictations"))
+        #expect(busy.datesNote == AskPrompt.unmatchedText("from December 17, 2026"))
+
+        // Nothing in the asked time, a match elsewhere, or no time at all: as without the rule.
+        for question in [
+            "zeppelin on March 8, 2026", "budget on March 8, 2026", "zeppelin", "budget on March 11, 2026",
+        ] {
+            let (with, without) = (try await ask(question, on: true), try await ask(question, on: false))
+            #expect(with.evidenceLine == without.evidenceLine && with.datesNote == without.datesNote, "\(question)")
+            #expect(with.passages == without.passages, "\(question)")
+        }
+    }
+
+    /// Off until it is scored: each passage names its whole day, whichever search found it.
+    @Test(arguments: [false, true]) func aPassageCanNameItsWholeDay(on: Bool) async throws {
+        let fixture = try await datedStore()
+        defer { fixture.remove() }
+        _ = try await fixture.store.createNote(title: "Plan", body: "The budget is final.", at: try at(12, 17))
+        try await datedConcepts.index(fixture.store)
+        var retriever = AskRetriever(store: fixture.store, embedder: datedConcepts)
+        retriever.trials.fullDates = on
+        let result = try await retriever.retrieve(
+            "budget", scope: AskScope(shipped: [.notes, .dictations]), now: try at(12, 18), calendar: calendar,
+            locale: Locale(identifier: "en_US"))
+        let sources = Set(result.passages.map { $0.source.replacing("\u{202F}", with: " ") })
+        let whole: Set = [
+            "Plan · Thursday, December 17, 2026, 10:00 AM", "Dictation · Tuesday, December 15, 2026, 10:00 AM",
+            "Dictation · Wednesday, March 11, 2026, 10:00 AM",
+        ]
+        let short: Set = ["Plan · Thu 10:00 AM", "Dictation · Tue 10:00 AM", "Dictation · Mar 11, 10:00 AM"]
+        #expect(sources == (on ? whole : short))
     }
 
     /// The dates are the whole question, so the answer covers the whole time and the line names it.
@@ -538,12 +656,18 @@ import Testing
         #expect(cut.passages.count == 12 && cut.evidence.dates?.newestOnly == true)
         #expect(cut.passages.contains { $0.text.contains("Paint the fence.") })
         #expect(cut.passages.contains { $0.text == "Remark 11." } && !cut.passages.contains { $0.text == "Remark 0." })
+        // The note waits for the word index, so Halo cannot count yet.
         #expect(cut.evidenceLine.hasSuffix(" · the newest 12 passages in 12 items, not everything"))
         #expect(cut.datesNote == AskPrompt.newestOnlyText)
         let new = try await ask("What's new?", AskScope(shipped: [.notes, .dictations]))
         #expect(new.evidenceLine.hasSuffix(" · the newest 12 passages in 12 items, not everything"))
         #expect(new.datesNote == AskPrompt.newestOnlyText)
         #expect(new.passages.contains { $0.text.contains("Paint the fence.") })
+        try await indexWordsForTests(fixture.store)
+        let counted = try await ask("what did I say since Monday", AskScope(shipped: [.notes, .dictations]))
+        #expect(counted.evidence.dates?.total == 13)
+        #expect(counted.evidenceLine.hasSuffix(" · the newest 12 passages in 12 of 13 items"))
+        #expect(counted.evidence.dates.flatMap { AskSearchedDates(stored: $0.stored) } == counted.evidence.dates)
     }
 
     /// Reading every date has neither words nor a first day, and still reads the owner's messages in other chats.

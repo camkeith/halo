@@ -25,6 +25,8 @@ nonisolated struct AskRetriever: Sendable {
     var embedder: (any PassageEmbedder)?
     /// Memory is on: a request to remember is not evidence beside the memory it made (add-agent-memory D5).
     var remembers = false
+    /// Rules that are off until they are scored.
+    var trials = RetrievalTrials()
     /// Covers loading the model. Past it, Ask answers from word search.
     private static let meaningDeadline: Duration = .milliseconds(1_500)
     private var passageLimit: Int { tier == .gigabytes48 ? 16 : 12 }
@@ -75,6 +77,7 @@ nonisolated struct AskRetriever: Sendable {
         let byMeaning = query.snapshot == nil && !query.includesEarlierVersions && !query.terms.isEmpty
         async let vector = byMeaning ? embedder?.queryVector(question, within: Self.meaningDeadline) : nil
         var items: Set<Item> = []
+        let asked = query
         result.evidence.dates = AskSearchedDates(query, calendar: calendar)
         while true {
             // The newest dictations of a time, up to `limit` passages. Nil once there are no more.
@@ -123,8 +126,14 @@ nonisolated struct AskRetriever: Sendable {
             if query.dateOnly {
                 let more = result.leftOut || moreDictations != nil
                 result.evidence.dates?.newestOnly = more
+                if more, let range = query.range {
+                    result.evidence.dates?.total = try await store.evidenceItems(
+                        in: range, query: indexedQuery(query, scope: scope),
+                        dictations: kinds.contains(.dictations), chats: scope.kinds.contains(.chats),
+                        excluding: conversationID)
+                }
             }
-            if let vector = await vector, let space = embedder?.space {
+            if result.evidence.dates?.unmatched != true, let vector = await vector, let space = embedder?.space {
                 func near(_ query: AskQuery, limit: Int) async throws -> [SemanticHit] {
                     let request =
                         indexedQuery(query, scope: scope)
@@ -156,9 +165,23 @@ nonisolated struct AskRetriever: Sendable {
                 items = Set(result.sources.compactMap { Item(source: $0) })
             }
             // Halo may have misread the dates, and a wrong date must not hide the answer: look once more without them.
-            guard result.passages.isEmpty, query.range != nil, query.snapshot == nil, !query.terms.isEmpty
-            else { break }
-            query = query.withoutDates
+            guard result.passages.isEmpty, query.snapshot == nil, !query.terms.isEmpty else { break }
+            if query.range != nil {
+                query = query.withoutDates
+                result.evidence.dates?.widened = true
+            } else if trials.newestWhenUnmatched, asked.range != nil {
+                query = asked
+                query.terms = []
+                result.leftOut = false
+                result.evidence.dates?.widened = false
+                result.evidence.dates?.unmatched = true
+            } else {
+                break
+            }
+        }
+        // Nothing was in the asked time either, so nothing is shown from it.
+        if result.passages.isEmpty, result.evidence.dates?.unmatched == true {
+            result.evidence.dates?.unmatched = false
             result.evidence.dates?.widened = true
         }
         if let dates = result.evidence.dates, dates.widened, !result.passages.isEmpty {
@@ -168,6 +191,9 @@ nonisolated struct AskRetriever: Sendable {
             result.datesNote = AskPrompt.weakDatesText(dates.label(calendar: calendar, locale: locale))
         }
         if result.evidence.dates?.newestOnly == true { result.datesNote = AskPrompt.newestOnlyText }
+        if let dates = result.evidence.dates, dates.unmatched {
+            result.datesNote = AskPrompt.unmatchedText(dates.label(calendar: calendar, locale: locale))
+        }
         result.evidence.passages = result.passages.count
         result.evidence.items = items.count
         result.evidenceLine = AskPassages.evidenceLine(
@@ -257,7 +283,7 @@ nonisolated struct AskRetriever: Sendable {
                 found = indexedEvidence(excerpt, time: time, now: now)
             } else {
                 found = (
-                    .init(source: "Dictation · \(time.time(hit.date, now: now))", text: hit.text),
+                    .init(source: "Dictation · \(written(hit.date, time: time, now: now))", text: hit.text),
                     AskSourceRecord(
                         number: 0, kind: hit.kind.rawValue, itemID: hit.id, spanStart: hit.range.lowerBound,
                         spanEnd: hit.range.upperBound, excerpt: hit.text, title: "Dictation", itemDate: hit.date)
@@ -337,10 +363,15 @@ nonisolated struct AskRetriever: Sendable {
         let source = excerpt.askSource(number: number)
         let dateLabel =
             source.earlierVersionDate.map { "Earlier version, \(time.long($0))" }
-            ?? time.time(excerpt.observedAt, now: now)
+            ?? written(excerpt.observedAt, time: time, now: now)
         return (
             .init(source: "\(label) · \(dateLabel)\(Self.suffix(excerpt.taintWithTitle))", text: excerpt.text), source
         )
+    }
+
+    /// When a passage was written or said, as the prompt names it.
+    private func written(_ date: Date, time: AskTimeFormat, now: Date) -> String {
+        trials.fullDates ? time.passage(date) : time.time(date, now: now)
     }
 
     private static func suffix(_ taint: TaintLabel) -> String {
@@ -362,7 +393,9 @@ nonisolated struct AskRetriever: Sendable {
             if case .at(let date) = query.snapshot { .asOf(date) } else {
                 query.includesEarlierVersions ? .includeEarlier : .current
             }
-        return RetrievalLexicalQuery(query: query, notes: notes, meetings: meetings, history: history)
+        return RetrievalLexicalQuery(
+            query: query, notes: notes, meetings: meetings, history: history,
+            statistics: trials.scopedStatistics ? .scope : .library)
     }
 
     private func appendIndexed(
@@ -456,7 +489,8 @@ nonisolated struct AskRetriever: Sendable {
                 items.insert(Item(kind: hit.kind, id: hit.id))
                 result.passages.append(
                     .init(
-                        source: "\(label) · \(time.time(hit.createdAt, now: now))\(Self.suffix(taint(window.range)))",
+                        source:
+                            "\(label) · \(written(hit.createdAt, time: time, now: now))\(Self.suffix(taint(window.range)))",
                         text: window.text))
                 result.sources.append(
                     AskSourceRecord(

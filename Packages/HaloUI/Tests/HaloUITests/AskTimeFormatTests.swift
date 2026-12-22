@@ -52,6 +52,19 @@ import Testing
         #expect(Self.plain(us.time(sent, now: now)) == "Dec 7, 2:02 PM")
     }
 
+    /// However near it is, the day, the month and the year are all there, in the locale's order and hour cycle.
+    @Test func aPassageNamesItsWholeDay() {
+        #expect(Self.plain(us.passage(sent)) == "Monday, December 7, 2026, 2:02 PM")
+        #expect(Self.plain(us.passage(Self.date(10, 10, 0))) == "Thursday, December 10, 2026, 10:00 AM")
+        let british = Self.plain(gb.passage(sent))
+        #expect(british.hasPrefix("Monday") && british.contains("7 December 2026") && british.hasSuffix("14:02"))
+        // The day is the one in the Mac's own time zone.
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let format = AskTimeFormat(locale: Locale(identifier: "en_US"), calendar: tokyo)
+        #expect(Self.plain(format.passage(sent)) == "Tuesday, December 8, 2026, 7:02 AM")
+    }
+
     @Test func tooltipsSpellTheFullTime() {
         #expect(Self.plain(us.sentTooltip(sent)) == "Sent Monday, December 7, 2026 at 2:02:11 PM")
         let finished = Self.date(7, 14, 2, 13)

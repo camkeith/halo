@@ -120,6 +120,27 @@ import Testing
             line(1, newest)
                 == "Looked in your dictations from March 8, 2026 · the newest 1 passage in 1 dictation, not everything")
         #expect(AskSearchedDates(stored: newest.stored) == newest)
+        func busy(_ total: Int?, _ passages: Int, _ items: Int, _ kinds: [AskScope.Kind]) -> String {
+            var dates = newest
+            dates.total = total
+            return AskPassages.evidenceLine(
+                kinds: kinds, passages: passages, items: items, dates: dates,
+                calendar: Calendar(identifier: .gregorian), locale: Locale(identifier: "en_US"))
+        }
+        #expect(
+            busy(1_140, 12, 11, [.dictations])
+                == "Looked in your dictations from March 8, 2026 · the newest 12 passages in 11 of 1,140 dictations")
+        #expect(
+            busy(2, 1, 1, [.dictations, .notes])
+                == "Looked in your notes and your dictations from March 8, 2026 · the newest 1 passage in 1 of 2 items")
+        // A count that is not larger than what is shown would contradict the line, so it is left out.
+        #expect(busy(11, 12, 11, [.dictations]).hasSuffix("the newest 12 passages in 11 dictations, not everything"))
+        let nothing = AskSearchedDates(first: "2026-03-08", last: "2026-03-08", unmatched: true)
+        #expect(
+            line(2, nothing)
+                == "Nothing in your dictations matched, from March 8, 2026 or at any other date. "
+                + "Showing the newest from that time · 2 passages in 2 dictations")
+        #expect(line(0, nothing) == "Nothing in your dictations from March 8, 2026 matched.")
         var japanese = Calendar(identifier: .japanese)
         japanese.timeZone = .gmt
         let march = AskQueryTerms.parse(
@@ -131,7 +152,27 @@ import Testing
         let month = line(0, AskSearchedDates(first: "2026-11-01", last: "2026-11-30"))
         #expect(month.contains("November 1") && month.contains("30, 2026"))
         #expect(AskSearchedDates(stored: day.stored) == day && AskSearchedDates(stored: other.stored) == other)
-        #expect(AskSearchedDates(stored: "2026-03-08") == nil)
+        for (dates, stored) in [
+            (
+                AskSearchedDates(first: nil, last: "2026-03-08", newestOnly: true, total: 1_140),
+                "/2026-03-08/newest/1140"
+            ),
+            (AskSearchedDates(first: nil, last: nil, unmatched: true), "//unmatched"),
+            (AskSearchedDates(first: nil, last: nil, newestOnly: true, unmatched: true), "//unmatched/newest"),
+            (
+                AskSearchedDates(first: nil, last: nil, newestOnly: true, unmatched: true, total: 3),
+                "//unmatched/newest/3"
+            ),
+            (AskSearchedDates(first: nil, last: nil, weak: true), "//weak"),
+        ] {
+            #expect(dates.stored == stored && AskSearchedDates(stored: stored) == dates, "\(stored)")
+        }
+        for broken in [
+            "2026-03-08", "", "//", "//newest/", "//newest/0", "//newest/-3", "//newest/many", "//newest/3/4",
+            "//other/newest", "//weak/3", "//later", "//unmatched/3", "//newest/unmatched",
+        ] {
+            #expect(AskSearchedDates(stored: broken) == nil, "\(broken)")
+        }
         #expect(AskPassages.noWordsLine == "No words to search for in that question.")
     }
 }

@@ -5,11 +5,35 @@ import Testing
 
 @testable import Halo
 
+/// One way to find the passages of an answer: `words` or `hybrid`, with rules that are off by default after a plus, as in
+/// `words+fullDates`.
+struct AnswerArm: Equatable {
+    var name: String
+    var byMeaning: Bool
+    var trials: RetrievalTrials
+
+    init?(_ name: String) {
+        let parts = name.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        guard ["words", "hybrid"].contains(parts[0]), let trials = RetrievalTrials(names: Array(parts.dropFirst()))
+        else { return nil }
+        (self.name, byMeaning, self.trials) = (name, parts[0] == "hybrid", trials)
+    }
+
+    /// Nil when any name is unknown, so a mistyped rule cannot be measured as if it were on.
+    static func list(_ names: String) -> [AnswerArm]? {
+        let names = names.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        let arms = names.compactMap(AnswerArm.init)
+        return arms.count == names.count && Set(names).count == names.count ? arms : nil
+    }
+}
+
 /// What an installed language model answers through Ask's own retrieval, prompt and citation rules, with word search
 /// alone and with search by meaning (add-context-retrieval D13). Opt in with `TEST_RUNNER_HALO_ANSWER_EVAL=<directory>`,
 /// the directory `RetrievalQualityTests` uses; never in CI. It reads the model store, fills a temporary library and
 /// appends to `<directory>/answers-<set>-<model>.jsonl`, skipping what is there, so it can run in short turns. Take the
-/// GPU lock first. The first run only adds texts to embed.
+/// GPU lock first. When an arm searches by meaning, the first run only adds texts to embed; arms of words alone
+/// (`HALO_ANSWER_ARMS=words,words+fullDates`) need no search model and score at once. `HALO_ANSWER_QUESTIONS=dates` asks
+/// the questions about dates only.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["HALO_ANSWER_EVAL"] != nil))
 struct AskAnswerEvalTests {
     private struct Answer: Codable {
@@ -36,26 +60,32 @@ struct AskAnswerEvalTests {
         var questions: [RetrievalCorpus.Question] = try RetrievalCorpus.rows(
             heldOut ? "Evals/retrieval/heldout/questions.jsonl" : "Evals/retrieval/questions.jsonl")
         questions += try RetrievalCorpus.rows("Evals/retrieval/answers/unanswerable-\(set).jsonl")
-        if !heldOut { questions += try RetrievalCorpus.rows("Evals/retrieval/answers/dates.jsonl") }
+        let dated: [RetrievalCorpus.Question] = try RetrievalCorpus.rows("Evals/retrieval/answers/dates.jsonl")
+        if !heldOut { questions += dated }
+        if Self.environment["HALO_ANSWER_QUESTIONS"] == "dates" { questions = dated }
+        let arms = try #require(
+            AnswerArm.list(Self.environment["HALO_ANSWER_ARMS"] ?? "words,hybrid"), "Unknown arm or rule")
         // A run may end early, and made-up answers matter most.
         questions =
             questions.filter { $0.stratum == "unanswerable" } + questions.filter { $0.stratum != "unanswerable" }
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         try await RetrievalCorpus.fill(fixture.store, heldOut: heldOut)
+        try await indexWordsForTests(fixture.store)
         let embedder = try RecordedEmbedder(directory: directory, floor: SemanticSearch.space.floor)
-        try await indexForTests(fixture.store, embedder)
-        for question in questions { _ = try await embedder.embed([question.prompt], purpose: .query) }
-        let missing = embedder.unembedded
-        guard missing.isEmpty else {
-            try JSONEncoder().encode(missing).write(to: directory.appending(path: "texts.json"))
-            print("retrieval texts=\(missing.count)")
-            return
+        if arms.contains(where: \.byMeaning) {
+            try await indexForTests(fixture.store, embedder)
+            for question in questions { _ = try await embedder.embed([question.prompt], purpose: .query) }
+            let missing = embedder.unembedded
+            guard missing.isEmpty else {
+                try JSONEncoder().encode(missing).write(to: directory.appending(path: "texts.json"))
+                print("retrieval texts=\(missing.count)")
+                return
+            }
         }
 
         let name = try #require(Self.environment["HALO_ANSWER_MODEL"])
         let model = try #require(ModelRegistry.languageModels.first { $0.id == name })
-        let arms = (Self.environment["HALO_ANSWER_ARMS"] ?? "words,hybrid").split(separator: ",").map(String.init)
         let output = directory.appending(path: "answers-\(set)-\(name.split(separator: "/").last ?? "").jsonl")
         var done =
             try (try? String(contentsOf: output, encoding: .utf8))?.split(separator: "\n").map {
@@ -75,9 +105,10 @@ struct AskAnswerEvalTests {
         // The arms take turns going first, so neither always runs on the warmer or busier Mac.
         for (index, question) in questions.enumerated() {
             for arm in index.isMultiple(of: 2) ? arms : arms.reversed()
-            where !done.contains(where: { $0.id == question.id && $0.arm == arm }) {
+            where !done.contains(where: { $0.id == question.id && $0.arm == arm.name }) {
                 guard ContinuousClock.now < deadline else { return }
-                let retriever = AskRetriever(store: fixture.store, embedder: arm == "words" ? nil : embedder)
+                let retriever = AskRetriever(
+                    store: fixture.store, embedder: arm.byMeaning ? embedder : nil, trials: arm.trials)
                 let result = try await retriever.retrieve(
                     question.prompt, scope: scope, now: RetrievalCorpus.now, calendar: RetrievalCorpus.calendar,
                     locale: locale)
@@ -94,7 +125,7 @@ struct AskAnswerEvalTests {
                 request.expectedModelID = model.id
                 let reply = try await service.generateStreaming(request) { _ in }
                 let answer = Answer(
-                    id: question.id, stratum: question.stratum, arm: arm, reply: reply.text,
+                    id: question.id, stratum: question.stratum, arm: arm.name, reply: reply.text,
                     finish: reply.finish.rawValue, passages: numbers.count,
                     answerRank: question.quote.flatMap { quote in
                         result.passages.firstIndex { $0.text.contains(quote) }.map { $0 + 1 }

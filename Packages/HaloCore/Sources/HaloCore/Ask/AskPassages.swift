@@ -39,15 +39,22 @@ public struct AskSearchedDates: Equatable, Sendable {
     public var newestOnly: Bool
     /// The matches from those days were weak, so closer ones from other dates are beside them.
     public var weak: Bool
+    /// No word matched at any date, so the passages are the newest of those days, whatever they say.
+    public var unmatched: Bool
+    /// How many items the time holds, beside `newestOnly`. Nil when Halo cannot say yet.
+    public var total: Int?
 
     public init(
-        first: String?, last: String?, widened: Bool = false, newestOnly: Bool = false, weak: Bool = false
+        first: String?, last: String?, widened: Bool = false, newestOnly: Bool = false, weak: Bool = false,
+        unmatched: Bool = false, total: Int? = nil
     ) {
         self.first = first
         self.last = last
         self.widened = widened
         self.newestOnly = newestOnly
         self.weak = weak
+        self.unmatched = unmatched
+        self.total = total
     }
 
     public init?(_ query: AskQuery, calendar: Calendar) {
@@ -63,19 +70,42 @@ public struct AskSearchedDates: Equatable, Sendable {
     }
 
     /// "2026-03-08/2026-03-08", with nothing for an open end, then "/other" after the second search,
-    /// "/newest" when there was more, or "/weak" with closer ones from other dates.
+    /// "/weak" with closer ones from other dates, or "/unmatched" when no word matched. "/newest" says that there was
+    /// more, and the number after it how many items: "2026-03-08/2026-03-08/newest/1140".
     public init?(stored: String) {
         let parts = stored.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2 || (parts.count == 3 && ["other", "newest", "weak"].contains(parts[2])) else {
-            return nil
+        guard parts.count >= 2 else { return nil }
+        self.init(first: parts[0].isEmpty ? nil : parts[0], last: parts[1].isEmpty ? nil : parts[1])
+        var rest = parts.dropFirst(2)
+        switch rest.first {
+        case "other": widened = true
+        case "weak": weak = true
+        case "unmatched": unmatched = true
+        default: break
         }
-        self.init(
-            first: parts[0].isEmpty ? nil : parts[0], last: parts[1].isEmpty ? nil : parts[1],
-            widened: parts.last == "other", newestOnly: parts.last == "newest", weak: parts.last == "weak")
+        if widened || weak || unmatched { rest = rest.dropFirst() }
+        if !widened, !weak, rest.first == "newest" {
+            newestOnly = true
+            rest = rest.dropFirst()
+            if let count = rest.first.flatMap({ Int($0) }), count > 0 {
+                total = count
+                rest = rest.dropFirst()
+            }
+        }
+        guard rest.isEmpty else { return nil }
     }
 
     public var stored: String {
-        "\(first ?? "")/\(last ?? "")" + (widened ? "/other" : newestOnly ? "/newest" : weak ? "/weak" : "")
+        var parts = [first ?? "", last ?? ""]
+        if widened {
+            parts.append("other")
+        } else if weak {
+            parts.append("weak")
+        } else {
+            if unmatched { parts.append("unmatched") }
+            if newestOnly { parts += ["newest"] + (total.map { [String($0)] } ?? []) }
+        }
+        return parts.joined(separator: "/")
     }
 
     /// "from March 8, 2026", with the first and last day of a longer time, "up to March 8, 2026" or "at every date".
@@ -226,19 +256,25 @@ public enum AskPassages {
             }
             return "Nothing in \(dated) matched."
         }
-        let noun: String
-        if ordered.count == 1 {
-            noun = items == 1 ? String(ordered[0].noun.dropLast()) : ordered[0].noun
-        } else {
-            noun = items == 1 ? "item" : "items"
+        func noun(_ count: Int) -> String {
+            guard ordered.count == 1 else { return count == 1 ? "item" : "items" }
+            return count == 1 ? String(ordered[0].noun.dropLast()) : ordered[0].noun
         }
         let looked =
             dates?.widened == true
             ? "Nothing in \(dated) matched. Looked at other dates"
             : dates?.weak == true
-                ? "Only weak matches in \(dated). Included other dates" : "Looked in \(dated)"
-        let found = "\(passages) \(passages == 1 ? "passage" : "passages") in \(items) \(noun)"
-        return dates?.newestOnly == true ? "\(looked) · the newest \(found), not everything" : "\(looked) · \(found)"
+                ? "Only weak matches in \(dated). Included other dates"
+                : dates?.unmatched == true
+                    ? "Nothing in \(place) matched, \(label ?? "") or at any other date. Showing the newest from that time"
+                    : "Looked in \(dated)"
+        let found = "\(passages) \(passages == 1 ? "passage" : "passages") in \(items)"
+        guard dates?.newestOnly == true else { return "\(looked) · \(found) \(noun(items))" }
+        // "The newest 12 passages in 12 of 1,140 dictations". A count that is not larger would contradict the line.
+        guard let total = dates?.total, total > items else {
+            return "\(looked) · the newest \(found) \(noun(items)), not everything"
+        }
+        return "\(looked) · the newest \(found) of \(total.formatted(.number.locale(locale))) \(noun(total))"
     }
 
     // MARK: - Cutting

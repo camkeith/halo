@@ -198,7 +198,8 @@ actor AskRunner: AskQuitWork {
 
     init(
         store: LocalStore, service: any AskStreamingService, tier: HardwareTier,
-        embedder: (any PassageEmbedder)? = nil, webSearch: AskWebSearch? = nil,
+        embedder: (any PassageEmbedder)? = nil, trials: RetrievalTrials = RetrievalTrials(),
+        webSearch: AskWebSearch? = nil,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
         memory: MemorySwitch = MemorySwitch(),
@@ -208,7 +209,7 @@ actor AskRunner: AskQuitWork {
         self.store = store
         self.service = service
         self.webSearch = webSearch
-        retriever = AskRetriever(store: store, tier: tier, embedder: embedder)
+        retriever = AskRetriever(store: store, tier: tier, embedder: embedder, trials: trials)
         admission = AskAdmission(tier: tier)
         self.now = now
         self.beforeSavingReply = beforeSavingReply

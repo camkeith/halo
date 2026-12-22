@@ -29,6 +29,13 @@ public struct AskTimeFormat: Sendable {
         return "\(day), \(date.formatted(style(.dateTime.hour().minute())))"
     }
 
+    /// The time of a passage in the prompt: "Monday, December 7, 2026, 2:02 PM". A small model read "Thu 10:00 AM" as
+    /// the wrong Thursday, so a passage can name its day in full (add-context-retrieval D12).
+    public func passage(_ date: Date) -> String {
+        let day = date.formatted(style(Date.FormatStyle(date: .complete, time: .omitted)))
+        return "\(day), \(date.formatted(style(.dateTime.hour().minute())))"
+    }
+
     /// The full date and time: "Monday, December 7, 2026 at 2:02:11 PM".
     public func long(_ date: Date) -> String {
         date.formatted(style(Date.FormatStyle(date: .complete, time: .standard)))

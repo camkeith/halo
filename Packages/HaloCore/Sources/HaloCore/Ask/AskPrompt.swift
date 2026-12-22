@@ -125,6 +125,13 @@ public enum AskPrompt {
     public static let newestOnlyText =
         "\nThe passages are only the newest from that time, and there is more. Say so first."
 
+    /// Added to the system text when no word of the question matched at any date and the passages are only the newest
+    /// from the question's dates.
+    public static func unmatchedText(_ dates: String) -> String {
+        "\nNo word of the question matched at any date. The passages are only the newest \(dates) and may be about "
+            + "something else. Say first that nothing matched, and use a passage only if it answers the question."
+    }
+
     /// Builds the messages within `contextTokens`: the oldest turns go first, then passages from the end, then
     /// attachment chunks from the end.
     public static func build(
