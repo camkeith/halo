@@ -2865,7 +2865,7 @@ public actor LocalStore {
     }
 
     /// A write outside `write`'s transaction: `write`'s hook cannot mark its change sets as an Ask step's, so it throws
-    /// `invalidChat` while a step is open (lint guard 22 keeps every such write here).
+    /// `invalidChat` while a step is open (lint guard 24 keeps every such write here).
     func writeWithoutStep<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
         guard let pool else { throw StoreError.notOpen }
         if let step = Self.stepWrite, !step.isClosed { throw StoreError.invalidChat }

@@ -271,7 +271,7 @@ report keychainNames "$(
         | grep -v '^Packages/HaloData/Sources/HaloData/ShippingKeychainReader\.swift:'
 )"
 
-# 22. The step of a tool call is set in one place (add-agent-tools D7, lint guard stepWriteConfinement): the task-local
+# 24. The step of a tool call is set in one place (add-agent-tools D7, lint guard stepWriteConfinement): the task-local
 #     `stepWrite` is named only where it is declared and set (AskStep.swift) and where the write hook reads it
 #     (LocalStore.swift), so no other write can mark itself as Halo's. A write outside `write`'s transaction cannot be
 #     marked, so the library's pool writes only in `write` (the hook itself), `writeWithoutStep` (its
