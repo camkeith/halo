@@ -1,11 +1,11 @@
 import Foundation
 import HaloCore
-import HaloData
 import HaloPlatform
 import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 /// What the app's own readers of meetings do with a conversation Always-on heard (add-always-on D8, the table in
 /// design.md). The store's readers are in HaloDataTests' `HeardReaderTests`. A change that adds a reader adds its row
