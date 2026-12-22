@@ -51,21 +51,18 @@ import Testing
         #expect(VaultExportSelection.everything.folderName == "Halo Export")
     }
 
-    /// O5: Git history packing has no passing dictation run yet, so the shipping panel offers no checkbox and says
-    /// nothing about history. With the offer on, it starts clear and the preview names the earlier text (O3).
-    @Test func gitHistoryIsNotOfferedUntilItsRunPasses() throws {
-        #expect(!VaultHistoryOffer.isEnabled)
-        let shipping = VaultExportPanel.confirmation(for: .markdown)
-        #expect(shipping.history == nil && shipping.alert.accessoryView == nil)
-        #expect(!shipping.alert.informativeText.contains("Git"))
-
-        let offered = VaultExportPanel.confirmation(for: .markdown, offersHistory: true)
-        let checkbox = try #require(offered.history)
-        #expect(offered.alert.accessoryView === checkbox)
+    /// O3 and O5: the Obsidian export offers Git history, as 0.0.2 did. The checkbox starts clear, and the preview names
+    /// the earlier text that history can expose. Export Everything has no such choice.
+    @Test func obsidianExportOffersGitHistoryAndStartsClear() throws {
+        let vault = VaultExportPanel.confirmation(for: .markdown)
+        let checkbox = try #require(vault.history)
+        #expect(vault.alert.accessoryView === checkbox)
         #expect(checkbox.title == "Include history as a git repository")
-        #expect(checkbox.state == .off)
-        #expect(offered.alert.informativeText.contains("Git history can also expose earlier text"))
-        #expect(VaultExportPanel.confirmation(for: .jsonl, offersHistory: true).history == nil)
+        #expect(checkbox.isEnabled && checkbox.state == .off)
+        #expect(
+            vault.alert.informativeText.contains(
+                "Including Git history can also expose earlier text that is still retained in Halo."))
+        #expect(VaultExportPanel.confirmation(for: .jsonl).history == nil)
     }
 
     /// The recovery sheet stays out of screen captures. Only the snapshot fixture, an empty form over a store that was

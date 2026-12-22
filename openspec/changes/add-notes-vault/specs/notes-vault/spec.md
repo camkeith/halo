@@ -17,6 +17,11 @@ Halo SHALL import owner-selected Obsidian vaults and Markdown folders, including
 - **AND** an unresolved or tied occurrence is reported and remains unresolved through reindex, restore, reopen, retry and rename unless the owner edits it; a pending occurrence resolves only to its intended committed ID, with no fallback to titles, aliases, Trash or attachment names
 - **AND** two path-qualified occurrences with the same basename can resolve independently, with syntax-specific edits and all unrelated bytes unchanged
 
+#### Scenario: Web links and linked images
+- **WHEN** an accepted note contains web or mail links, a remote image, or an image that is itself a link
+- **THEN** the note imports with those addresses unchanged, never fetched and not counted as unresolved links
+- **AND** a linked image keeps both its picture and its destination
+
 #### Scenario: Apple Notes attachments and unsupported content
 - **GIVEN** an Apple Notes Markdown export beside its attachment folder, alongside supported note properties, unknown YAML and Obsidian plugin content
 - **WHEN** the owner imports the selected folder
@@ -127,15 +132,10 @@ Halo SHALL write a current Markdown vault snapshot and referenced eligible attac
 
 ### Requirement: Optional portable Git history
 
-When explicitly selected, Halo SHALL export eligible retained note history as a separate bare Git repository with one version 2 pack and an idx v2. The writer SHALL run without installed Git, a working tree, checkout index, configured remote or Git subprocess, and SHALL exclude purged and removed content. Halo SHALL offer that selection only in a build whose history packing has passed its paired dictation run (Lead decisions 2026-12-21, O5).
-
-#### Scenario: History packing has not passed its dictation run
-- **WHEN** the owner opens the Obsidian export sheet in a build whose history packing has no passing paired run
-- **THEN** the sheet shows no history choice and its preview does not mention Git
-- **AND** the export writes the current notes and no Git repository
+When explicitly selected, Halo SHALL export eligible retained note history as a separate bare Git repository with one version 2 pack and an idx v2. The writer SHALL run without installed Git, a working tree, checkout index, configured remote or Git subprocess, and SHALL exclude purged and removed content. The Obsidian export sheet SHALL offer that selection, clear by default (Lead decisions 2026-12-21, O5).
 
 #### Scenario: History off and history on
-- **WHEN** the owner first opens the export sheet in a build that offers history
+- **WHEN** the owner first opens the export sheet
 - **THEN** history is unchecked and no Git repository is written unless selected
 - **AND** selecting it discloses old text may be present, emits only retained eligible versions, and a clone of HEAD matches the current vault projection
 
@@ -155,7 +155,12 @@ Halo SHALL export owner-authored logical tables as documented, versioned UTF-8 J
 
 ### Requirement: Exchange does not slow dictation
 
-Import, indexing and export SHALL use bounded cancellable work off the main and hotkey paths, parking on the shared dictation guard. Git packing SHALL run only on AC and idle, never during capture. Each path SHALL pass its paired G0 gate before release. A path merged without a passing run SHALL be withheld from the owner, unless design.md records the shared, already measured path it runs on and keeps its own run on the release list (Lead decisions 2026-12-21, O5).
+Import, indexing and export SHALL use bounded cancellable work off the main and hotkey paths, parking on the shared dictation guard. Git packing SHALL run only on AC and idle, never during capture. Each path SHALL have its own paired G0 run. A path that a release offers SHALL stay offered while its run is open or failing, unless the lead decides otherwise in writing (Lead decisions 2026-12-21, O5).
+
+#### Scenario: A released path has no passing run
+- **WHEN** a path that a release offers has no passing paired run
+- **THEN** the path stays offered and tasks.md lists its run for the lead
+- **AND** a failing run is answered by making that path's work yield sooner
 
 #### Scenario: Dictation during vault work
 - **GIVEN** an exchange job is exercising its real synthetic file or store path

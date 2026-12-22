@@ -1,6 +1,7 @@
 /// The Bring in Apple Notes copy (D9). Both routes are local work the owner does in another app, so Halo names no
-/// address and dispatches nothing: until the shared Offline policy exists, Vault has no outbound action at all
-/// (D1, O7). Keeping the copy here as a value lets `VaultOutboundPolicyTests` check that it stays local text.
+/// address and dispatches nothing: the vault has no outbound action, and one that is added consults the shared
+/// Offline policy (`ModelEgressPolicy`) first (D1, O7). Keeping the copy here as a value lets
+/// `VaultOutboundPolicyTests` check that it stays local text.
 enum VaultAppleNotesHelp {
     static let title = "Bring in Apple Notes"
 
