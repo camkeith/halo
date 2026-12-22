@@ -86,13 +86,16 @@ import Testing
                 }))
     }
 
-    @discardableResult private func dictate(_ store: LocalStore, _ raw: String = words, hoursAgo: Double = 0.1)
+    @discardableResult private func dictate(
+        _ store: LocalStore, _ raw: String = TitleCoordinatorTests.words, hoursAgo: Double = 0.1
+    )
         async throws -> String
     {
         let id = UUID()
         try await store.beginDictationJournal(
             id: id, createdAt: Self.now.addingTimeInterval(-hoursAgo * 3_600), language: "en", mode: "pushToTalk",
             appName: "Notes", bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+        try await store.appendJournal(id: id, samples: historySamples(16_000))
         try await store.finishDictationJournal(
             id: id,
             text: DictationTextFields(
