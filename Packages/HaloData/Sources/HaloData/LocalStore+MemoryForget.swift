@@ -626,7 +626,10 @@ struct MemoryMentions {
         let tokens = wholeNumbers(MemoryPhrases.tokens(words))
         func names(at place: Int) -> Set<String> {
             guard tokens.indices.contains(place) else { return [] }
-            return dates.contains(tokens[place]) ? Self.names(of: tokens[place], dateNames) : [tokens[place]]
+            guard dates.contains(tokens[place]) else { return [tokens[place]] }
+            // Not those that are also other words: "We sat 2 hours" and "I saw Jan 2 days ago" have no other day.
+            return Self.names(of: tokens[place], dateNames)
+                .subtracting(AskQueryTerms.wordsLikeWeekdays.union(["jan"])).union([tokens[place]])
         }
         return tokens.indices.filter { isNumber(tokens[$0]) }.map { place in
             let isYear = place > 1 && isNumber(tokens[place - 1]) && dates.contains(tokens[place - 2])

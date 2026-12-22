@@ -39,6 +39,16 @@ import Testing
         ("I got sober on 3/14/2025", "Cameron got sober in June 2025."),
         // The 8 is not a day of March.
         ("I got sober on March 14 2025", "Cameron got sober in March, and 8 of us came."),
+        // "Sat" and "Jan" are also other words, so a number after them is no other day.
+        ("Cameron was diagnosed on January 6 2025", "I saw Jan 2 weeks ago, after Cameron was diagnosed."),
+        (
+            "Cameron was diagnosed on Saturday 14 March 2025",
+            "We sat 2 hours in the clinic before Cameron was diagnosed."
+        ),
+        ("My flight is on Saturday 14 March", "We sat 3 rows behind on the flight in March."),
+        ("I relapsed on Saturday 14 March", "We sat 3 hours in the car. Cameron relapsed in March."),
+        // A month after the year starts another sentence.
+        ("I have been sober since March 2025", "Cameron was sober in 2025. June 3 was hard."),
     ])
     func whatMayTellTheSameDateIsClose(_ words: String, _ told: String) {
         #expect(isClose(words, told))

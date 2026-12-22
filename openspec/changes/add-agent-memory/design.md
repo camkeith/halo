@@ -421,7 +421,7 @@ A similar memory is named with its current sentence. When that only comes close,
 
 **A month or a weekday that is also a word.** "Cameron is dating April" needs April, by the rule of D5 for a person named like a month. "Mon", "Wed", "Sat" and "Sun" are days only right after a word such as "on".
 
-Limits: a date in another form is not the same ("12/20" and "December 20", "3/14/2025" and "3/14/25", "yesterday" and its day), except that a text with the memory's year as a number is found ("2025-03-14"). "Mon", "Wed", "Sat" and "Sun" in a text are not named for "Monday" and the others, because they are also words. A month that ends a sentence right before a number reads as its month ("I met Jon in June. 2025 was when I got sober").
+Limits: a date in another form is not the same ("3/14" and "03/14", "3/14/2025" and "3/14/25", "yesterday" and its day, and "December 20" for a memory with "12/20"), except that a text with the memory's year or its day as a number is found ("2025-03-14", and "12/20" for a memory with "December 20"). A number written together with its unit is another word ("82 kg" and "82kg", "10am" and "10 am"). Beside one main word, a memory with two years needs both of them. "Mon", "Wed", "Sat" and "Sun" in a text are not named for "Monday" and the others, because they are also words. A month that ends a sentence right before a number reads as its month ("I met Jon in June. 2025 was when I got sober").
 
 The words of a memory are looked for without accents, as every text is read, so "café" and "cafe" are one word here too. In a script without spaces, such as Chinese, a whole sentence is one main word, so only the exact words are found there.
 
