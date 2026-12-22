@@ -64,6 +64,44 @@ import Testing
         #expect(!detector.addMe(Self.segment(1_050, 2_050, "Sounds good.")).bleed)
     }
 
+    /// One word heard differently breaks up to three trigrams, so a call sentence of five to seven words shares too few
+    /// for `isBleed`: the card also compares the words in order. The transcript's rule and the gate stay as they are.
+    @Test(arguments: 5...9) func aSentenceHeardALittleDifferentlyIsAnEcho(words: Int) {
+        let call = (0..<words).map { "word\($0)" }
+        var detector = BleedDetector(route: .speakers)
+        detector.addOthers(Self.segment(1_000, 3_000, call.joined(separator: " ")))
+        for position in call.indices {
+            var heard = call
+            heard[position] = "other"
+            let echo = Self.segment(1_060, 3_060, heard.joined(separator: " "))
+            #expect(detector.mayRepeatCall(echo), "word \(position) of \(words)")
+            heard.remove(at: position)
+            #expect(detector.mayRepeatCall(Self.segment(1_060, 3_060, heard.joined(separator: " "))) || words == 5)
+        }
+    }
+
+    /// From 60% of the words in the call's order on, a line counts as the call's; fewer, or the same words in another
+    /// order, are the person's own, and so is everything said more than 3 s away.
+    @Test func enoughWordsInTheCallsOrderAreAnEcho() {
+        var detector = BleedDetector(route: .speakers)
+        detector.addOthers(Self.segment(1_000, 2_000, "Can we ship"))
+        detector.addOthers(Self.segment(2_100, 4_000, "the budget on Friday, Jon?"))
+        func echo(_ text: String, _ start: Int = 1_500) -> Bool {
+            detector.mayRepeatCall(Self.segment(start, start + 2_000, text))
+        }
+        #expect(echo("we skip the budget Friday"), "4 of 5, over two of the call's sentences")
+        #expect(echo("we skip a budget Friday"), "3 of 5")
+        #expect(!echo("we skip a budget Monday"), "2 of 5")
+        #expect(!echo("Friday budget the ship we"), "the same words backwards")
+        #expect(!echo("we skip the budget Friday", 7_001))
+        #expect(
+            !BleedDetector.isBleed(
+                Self.segment(1_500, 3_500, "we skip the budget Friday"),
+                others: [
+                    Self.segment(2_100, 4_000, "the budget on Friday, Jon?")
+                ]))
+    }
+
     @Test func headphonesNeverGate() {
         var detector = BleedDetector(route: .headphones)
         detector.addOthers(Self.segment(10_000, 14_000, Self.heard))
