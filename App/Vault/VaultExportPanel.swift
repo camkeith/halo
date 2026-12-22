@@ -66,30 +66,43 @@ import HaloData
         }
     }
 
+    /// What each export writes, in the owner's words. `VaultSurfaceTests` reads these, so the preview the owner
+    /// agrees to is the one under test (O3, O6).
+    static let historyCheckboxTitle = "Include history as a git repository"
+
+    static func title(for kind: VaultExportKind) -> String {
+        kind == .markdown ? "Export as Obsidian Vault" : "Export Everything"
+    }
+
+    static func scopeText(for kind: VaultExportKind) -> String {
+        if kind == .markdown {
+            return
+                "Halo will write plaintext Markdown notes and supported attachments. Including Git history can also expose earlier text that is still retained in Halo."
+        }
+        return
+            "Halo will write a plaintext JSONL bundle with notes, retained versions, attachments, dictionary entries, snippets, and the dictation text you see, including corrections. Canvas and Base files keep their exact bytes in inert files, and the bundle includes their original names. \(MemoryOffer.isEnabled ? "Audio, meetings, Ask chats, and memories" : "Audio, meetings, and Ask chats") stay in Halo."
+    }
+
+    static func noticeText(for kind: VaultExportKind) -> String {
+        scopeText(for: kind)
+            + "\n\nHalo writes temporary plaintext files in this folder. An interruption can leave hidden copies. "
+            + "Spotlight, backups, and sync services can copy or index this export. "
+            + "Replacing this export or deleting notes in Halo won’t erase other copies."
+    }
+
     private func confirm(_ kind: VaultExportKind, in window: NSWindow) async -> VaultExportSelection? {
         let alert = NSAlert()
-        let scope: String
         let history: NSButton?
+        alert.messageText = Self.title(for: kind)
         if kind == .markdown {
-            alert.messageText = "Export as Obsidian Vault"
-            scope =
-                "Halo will write plaintext Markdown notes and supported attachments. Including Git history can also expose earlier text that is still retained in Halo."
-            let checkbox = NSButton(
-                checkboxWithTitle: "Include history as a git repository", target: nil, action: nil)
+            let checkbox = NSButton(checkboxWithTitle: Self.historyCheckboxTitle, target: nil, action: nil)
             checkbox.state = .off
             alert.accessoryView = checkbox
             history = checkbox
         } else {
-            alert.messageText = "Export Everything"
-            scope =
-                "Halo will write a plaintext JSONL bundle with notes, retained versions, attachments, dictionary entries, snippets, and the dictation text you see, including corrections. Canvas and Base files keep their exact bytes in inert files, and the bundle includes their original names. \(MemoryOffer.isEnabled ? "Audio, meetings, Ask chats, and memories" : "Audio, meetings, and Ask chats") stay in Halo."
             history = nil
         }
-        alert.informativeText =
-            scope
-            + "\n\nHalo writes temporary plaintext files in this folder. An interruption can leave hidden copies. "
-            + "Spotlight, backups, and sync services can copy or index this export. "
-            + "Replacing this export or deleting notes in Halo won’t erase other copies."
+        alert.informativeText = Self.noticeText(for: kind)
         alert.addButton(withTitle: "Choose Destination…")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
