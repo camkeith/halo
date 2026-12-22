@@ -79,7 +79,8 @@ import Testing
         #expect(alert.messageText == "Halo couldn't save your notes.")
         #expect(alert.buttons.map(\.title) == ["Try Again", "Cancel", "Quit Without Saving"])
         #expect(alert.buttons.map(\.keyEquivalent) == ["\r", "\u{1b}", ""])
-        #expect(alert.buttons.map(\.hasDestructiveAction) == [false, false, true])
+        // The system draws a destructive alert button red on red, under 4.5:1 (#119).
+        #expect(alert.buttons.allSatisfy { !$0.hasDestructiveAction })
 
         var replies: [Bool] = []
         var choices: [NoteTermination.Choice] = [.retry, .cancel, .discard]

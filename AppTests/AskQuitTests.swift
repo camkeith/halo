@@ -47,7 +47,8 @@ import Testing
         #expect(replies == [false, true])
         #expect(titles == [["Cancel", "Quit Anyway"], ["Cancel", "Quit Anyway"]])
         let alert = AskQuit.makeSaveFailedAlert()
-        #expect(alert.buttons.last?.hasDestructiveAction == true)
+        // The system draws a destructive alert button red on red, under 4.5:1 (#119).
+        #expect(alert.buttons.allSatisfy { !$0.hasDestructiveAction })
         #expect(alert.buttons.last?.keyEquivalent == "")
     }
 

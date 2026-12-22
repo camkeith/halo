@@ -63,9 +63,8 @@ import AppKit
         alert.informativeText = "If you quit without saving, your unsaved edits will be lost."
         alert.addButton(withTitle: "Try Again").keyEquivalent = "\r"
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        let discard = alert.addButton(withTitle: "Quit Without Saving")
-        discard.keyEquivalent = ""
-        discard.hasDestructiveAction = true
+        // Not `hasDestructiveAction`: the system draws it red on red, 2.43:1 in light (#119).
+        alert.addButton(withTitle: "Quit Without Saving").keyEquivalent = ""
         return alert
     }
 

@@ -70,9 +70,8 @@ nonisolated protocol AskQuitWork: Sendable {
             "If you quit now, the reply’s unsaved text is lost. To try again, choose Cancel, open the chat and choose "
             + "Save Reply."
         alert.addButton(withTitle: "Cancel")
-        let quit = alert.addButton(withTitle: "Quit Anyway")
-        quit.keyEquivalent = ""
-        quit.hasDestructiveAction = true
+        // Not `hasDestructiveAction`: the system draws it red on red, 2.43:1 in light (#119).
+        alert.addButton(withTitle: "Quit Anyway").keyEquivalent = ""
         return alert
     }
 
