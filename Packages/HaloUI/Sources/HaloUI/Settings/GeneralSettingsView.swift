@@ -72,7 +72,7 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public var loginItem: LoginItem
     /// macOS refused the last change to the login item (add-startup-setting D4).
     public var loginItemFailed: Bool
-    /// Write short titles (add-notes-ai D19), on by default.
+    /// Write short titles (add-notes-ai D19), off by default.
     public var writeShortTitles: Bool
     /// A language model is installed and ready, so titles can actually be written.
     public var hasLanguageModel: Bool
@@ -83,7 +83,7 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
 
     public init(
         loginItem: LoginItem, loginItemFailed: Bool = false, menuBarIconHidden: Bool = false,
-        notices: Notices = Notices(), updates: Updates? = nil, writeShortTitles: Bool = true,
+        notices: Notices = Notices(), updates: Updates? = nil, writeShortTitles: Bool = false,
         hasLanguageModel: Bool = true
     ) {
         self.loginItem = loginItem
@@ -107,7 +107,7 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public static let titlesTitle = "Titles"
     public static let writeShortTitlesTitle = "Write short titles"
     public static let writeShortTitlesFootnote =
-        "Written on this Mac by the language model in Models."
+        "Written on this Mac, only while a language model from Models is already in memory."
     public static let writeShortTitlesNeedsModel = "Needs a language model."
     public static let openModelsTitle = "Models\u{2026}"
 
