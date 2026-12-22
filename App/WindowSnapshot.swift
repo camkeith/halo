@@ -55,8 +55,14 @@
         private static var calendarWindows: [Entry] {
             typealias C = CalendarSectionSnapshot
             typealias O = CalendarSectionSnapshot.Options
+            /// Photographed once its events are drawn, unless the entry shows a calendar that has none to draw.
             func section(_ name: String, _ options: O = O()) -> Entry {
-                Entry(name: name, make: { C.window(options) })
+                let hasEvents =
+                    options.authorization == .fullAccess && !options.failsFetch && options.stallsFetch == 0
+                    && !options.events.isEmpty
+                return Entry(
+                    name: name, make: { C.window(options) }, afterShow: hasEvents ? C.apply { _ in } : nil,
+                    opensChild: false)
             }
             func popover(
                 _ name: String, _ options: O = O(),
