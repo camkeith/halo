@@ -533,6 +533,25 @@ import Testing
         #expect(rig.inserts == ["Who\tWhen\nJon\tFriday"])
     }
 
+    /// A browser's selection may be a web page's text, so all of it is outside text; another app's is the person's
+    /// own (add-voice-commands task 2.3).
+    @Test(arguments: [false, true]) func onlyABrowsersSelectionIsOutsideText(browser: Bool) async throws {
+        let rig = try Rig([Self.reply()])
+        defer { rig.close() }
+        if browser {
+            rig.front = FrontmostApp(pid: 4_003, bundleID: "com.apple.Safari", name: "Safari", bundleURL: nil)
+            rig.ax.edit {
+                $0.focus = .focused(
+                    FocusedElement(
+                        token: FieldAX.field, window: FieldAX.window, role: "AXTextArea", subrole: nil,
+                        selectedTextSettable: true, hasWebAreaAncestor: true))
+            }
+        }
+        await rig.give("make this friendlier")
+        let job = try #require(rig.controller.runner.job)
+        #expect(job.outside == (browser ? [0..<job.source.utf16.count] : []))
+    }
+
     // MARK: Refusals
 
     @Test func eachRefusalIsAToastAndReadsNoText() async throws {

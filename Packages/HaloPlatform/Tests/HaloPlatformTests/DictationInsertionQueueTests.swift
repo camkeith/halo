@@ -333,6 +333,47 @@ struct DictationInsertionQueueTests {
         #expect(await eventually { !queue.isBusy })
     }
 
+    /// A second Paste Last meant for Notes waits for the first; once the quit is cancelled and a note of Halo's own
+    /// has the focus, it is not written into that note either (audit 1 follow-up: the first check on its turn).
+    @Test func aSecondPasteLastThatWaitedThroughACancelledQuitStaysOutOfHalosNote() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { !queue.isBusy })
+        let events = rig.world.snapshot.events.count
+        let note = FakeOwnTarget()
+        holdTheQueue()
+        controller.pasteLast()
+        controller.pasteLast()
+        #expect(await eventually { queue.queued == 1 })
+        queue.quitCancelled()
+        rig.frontmost = DictationRig.halo
+        rig.inserter.ownTarget = { note }
+        queue.leave()
+        #expect(await eventually { controller.pendingPasteCount == 0 && !queue.isBusy })
+        #expect(note.inserted.isEmpty, "written into Halo's note: \(note.inserted)")
+        #expect(rig.world.snapshot.events.count == events)
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+    }
+
+    /// A quit is cancelled while the dictation waits for its context read, after every earlier check of who is in
+    /// front: the last one before the write still keeps the words out of Halo (audit 1 follow-up).
+    @Test func aQuitCancelledDuringTheContextReadKeepsTheWordsOutOfHalo() async {
+        rig.ax.setCaretContext(CaretContext(before: "Hi ", after: "", elementToken: ""))
+        rig.ax.holdContext()
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.ax.contextReadsWaiting == 1 })
+        #expect(await eventually { rig.ax.targetReads >= 2 })
+        for _ in 0..<50 { await Task.yield() }
+        queue.quitCancelled()
+        rig.frontmost = DictationRig.halo
+        rig.ax.releaseContext()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.quitting, appName: "Notes")) })
+        #expect(rig.world.snapshot.events.isEmpty)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
     /// The same when the quit is cancelled during Paste Last's target read: checked again before the write.
     @Test func aQuitCancelledDuringPasteLastsReadKeepsItOutOfHalo() async {
         controller.startListening()

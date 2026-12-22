@@ -15,9 +15,11 @@ struct AuditQuitAttackTests {
     @MainActor final class RecordingPasteboard: PasteboardWriting {
         let inner: FakePasteboard
         var restored: [Int] = []
+        /// When it answers true the clipboard setting has turned off; read at the check itself, so no task races it.
+        var settingTurnedOff: (() -> Bool)?
         init(world: World) { inner = FakePasteboard(world: world) }
         var accessBehavior: PasteboardAccess {
-            get { inner.accessBehavior }
+            get { settingTurnedOff?() == true ? .ask : inner.accessBehavior }
             set { inner.accessBehavior = newValue }
         }
         var changeCount: Int { inner.changeCount }
@@ -133,13 +135,8 @@ struct AuditQuitAttackTests {
         let writer = inserter(
             world, pasteboard: pasteboard, snapshotter: SequenceSnapshotter(world: world, laterTooLarge: false),
             major: 27)
-        // The flag is read on the main actor between the poll and the check: flip the setting there.
-        let flipper = Task { @MainActor in
-            while !flip.withLock({ $0 }) { await Task.yield() }
-            pasteboard.accessBehavior = .ask
-        }
+        pasteboard.settingTurnedOff = { flip.withLock { $0 } }
         let result = await writer.insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
-        _ = await flipper.value
         #expect(result.outcome == .cancelled)
         #expect(result.restore == .skippedPolicy)
         #expect(world.snapshot.clip == .userCopy)
