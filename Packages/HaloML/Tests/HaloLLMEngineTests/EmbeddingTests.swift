@@ -283,6 +283,23 @@ import Testing
         _ = await check.result
     }
 
+    /// A question's search never waits for memory, so what the last answer left must not turn it into word search. With
+    /// room for both, the kept states stay for the question itself.
+    @Test(arguments: [true, false]) func theSearchModelTakesTheKeptMemoryOnlyWhenItNeedsIt(fits: Bool) async throws {
+        let h = try await Harness()
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        var ask = LLMRequest(role: .agent, messages: userMessage(String(repeating: "a", count: 1_200)), maxTokens: 4)
+        ask.removals = 0
+        _ = try await h.manager.generate(ask)
+        #expect(await !h.manager.keepsNothing)
+        if !fits {
+            h.memory.free.withLock { $0 = 0 }
+            h.onCacheClear.run.withLock { $0 = { [memory = h.memory] in memory.free.withLock { $0 = 1 << 40 } } }
+        }
+        #expect(try await h.manager.embed(request(["q"], .query)).vectors(count: 1)?.count == 1)
+        #expect(await h.manager.keepsNothing == !fits)
+    }
+
     /// Word search answers at once instead of after a wait for memory that a question cannot use.
     @Test func aQuestionDoesNotWaitForMemory() async throws {
         let clock = ManualClock()

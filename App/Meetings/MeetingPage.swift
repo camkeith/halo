@@ -80,6 +80,20 @@ extension LocalStore: MeetingPageStore {}
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// The language picked after the transcript was written, until Redo Final Transcript runs.
     @ObservationIgnored private var redoLanguage: DictationLanguage?
+    /// What the chapters were last made from, and what they were (add-meeting-replay D6). `apply` runs on every
+    /// snapshot, action and tick, so chapters are made again only when these change.
+    @ObservationIgnored private var chapterInputs: ChapterInputs?
+    @ObservationIgnored private var madeChapters: (chapters: [MeetingChapter], marks: [PlayerMark]) = ([], [])
+    /// Whether the summary observation has given its first value, ended or never started. `summaryRecord` is nil
+    /// until then on every open, so the first-words chapters wait for it (add-meeting-replay task 4.2).
+    @ObservationIgnored private var summaryRead = false
+
+    private struct ChapterInputs: Equatable {
+        var summary: MeetingSummaryRecord?
+        var durationMilliseconds: Int
+        /// The shown lines of a finished meeting once its summary was read; nil otherwise.
+        var turns: [MeetingChapters.Turn]?
+    }
 
     init(id: String, context: MeetingPageContext) {
         self.id = id
@@ -141,6 +155,9 @@ extension LocalStore: MeetingPageStore {}
         observation = nil
         summaryObservation?.cancel()
         summaryObservation = nil
+        // Read again on the next start, so a summary written meanwhile never shows first-words chapters first.
+        summaryRead = false
+        summaryRecord = nil
         loop?.cancel()
         loop = nil
         playback?.detach(owner: playbackOwner)
@@ -149,14 +166,22 @@ extension LocalStore: MeetingPageStore {}
     private func observeSummary(_ store: LocalStore) {
         let id = id
         summaryObservation = Task { [weak self] in
-            guard let updates = try? await store.observeMeetingSummary(id) else { return }
+            guard let updates = try? await store.observeMeetingSummary(id) else {
+                self?.summaryRead = true
+                self?.updateChapters()
+                return
+            }
             do {
                 for try await record in updates {
                     guard !Task.isCancelled else { return }
                     self?.summaryRecord = record
+                    self?.summaryRead = true
+                    self?.updateChapters()
                 }
             } catch {
                 self?.summaryRecord = nil
+                self?.summaryRead = true
+                self?.updateChapters()
             }
         }
     }
@@ -214,7 +239,26 @@ extension LocalStore: MeetingPageStore {}
                 snapshot?.record, segments: snapshot?.segments ?? [],
                 shown: Set((input?.shownSegments ?? []).map(\.id)), owner: playbackOwner, store: store)
         }
+        // After `present`: every path that clears the player leads to a new `apply`.
+        updateChapters()
         if mounted, needsTicks { startTicks() }
+    }
+
+    /// Gives the player this meeting's chapters and ticks: the summary's topics, or else the first words said at each
+    /// turn of a finished meeting. Nothing is stored, no model runs and nothing is logged.
+    private func updateChapters() {
+        guard mounted, let playback else { return }
+        // Without summaries (or a store that has them) there is nothing to wait for.
+        let read = summaryRead || context.summaries == nil || !(context.store is LocalStore)
+        let inputs = ChapterInputs(
+            summary: summaryRecord, durationMilliseconds: input?.durationMilliseconds ?? 0,
+            turns: read && input?.phase == .done ? input.map(MeetingChapterMapping.turns) : nil)
+        if inputs != chapterInputs {
+            chapterInputs = inputs
+            madeChapters = MeetingChapterMapping.make(
+                inputs.summary, turns: inputs.turns, durationMilliseconds: inputs.durationMilliseconds)
+        }
+        playback.setChapters(madeChapters.chapters, marks: madeChapters.marks, owner: playbackOwner)
     }
 
     var actions: MeetingViewActions {

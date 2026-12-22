@@ -643,7 +643,12 @@ While VoiceOver runs, the Keyboard Shortcuts sheet SHALL mark every menu chord i
 
 #### Scenario: Heading chord with Control and Option as the dictation key
 - **WHEN** the dictation key is Control and Option and the owner presses ⌃⌥⌘1 in a note, ⌘ first or ⌃ and ⌥ first
-- **THEN** the line becomes Heading 1; with ⌘ first no dictation starts, and with ⌃ and ⌥ first the session that may start is discarded as ⌘ joins within the minimum hold: nothing is inserted or journaled and no lock follows
+- **THEN** the line becomes Heading 1; with voice commands off and ⌘ first no dictation starts, and with ⌃ and ⌥ first the session that may start is discarded as ⌘ joins within the minimum hold: nothing is inserted or journaled and no lock follows
+
+#### Scenario: Heading chord with voice commands on
+- **GIVEN** voice commands are on, whose key with ⌃ and ⌥ is ⌘
+- **WHEN** the dictation key is Control and Option and the owner presses ⌃⌥⌘1 in a note
+- **THEN** the line becomes Heading 1, the digit ends the command that may have started, and nothing is inserted or journaled
 
 #### Scenario: Shift tap during a Control and Option dictation
 - **WHEN** the owner holds ⌃⌥ to dictate and taps ⇧ three seconds in

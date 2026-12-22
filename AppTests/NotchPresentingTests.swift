@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import HaloCore
 import HaloPlatform
 import HaloUI
@@ -714,6 +715,54 @@ import Testing
         }
     }
 
+    /// A voice command leaves the last dictation's hallmark, words and outcome on the notch, and only a failed one
+    /// says why (add-voice-commands D2).
+    @Test func aVoiceCommandLeavesNoTraceOnTheNotch() async throws {
+        let fixture = BarFixture(
+            speech: ScriptedSpeech([.success("Synthetic words"), .success("make a table"), .success("")]).transcriber,
+            noTextField: true)
+        let controller = fixture.dictation
+        let presentation = IslandLiveLink.PresentationSource(
+            host: fixture.host, metrics: .thisMac, surface: .floatingBar)
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(), presentationSource: presentation, read: { .normalWindow })
+        defer {
+            link.host.setScreenSuppressed(true)
+            fixture.stop()
+        }
+        link.start()
+        controller.startListening()
+        controller.startFromMenu()
+        controller.stop()
+        try #require(await eventually { link.host.snapshot.hallmark != nil })
+        let dictation = try #require(controller.lastOutcomeSessionID)
+        let hallmark = link.host.snapshot.hallmark
+        let posted = fixture.noticeAnnouncements.count
+
+        func command() async throws {
+            fixture.keys.hold([.maskSecondaryFn, .maskControl])
+            try #require(await eventually { controller.isCommand })
+            try await Task.sleep(for: .milliseconds(350))
+            fixture.keys.hold([])
+        }
+
+        var words: [String] = []
+        controller.onCommand = { words.append($0.words) }
+        try await command()
+        try #require(await eventually { words == ["make a table"] && !controller.isCommand })
+        link.shortcutsChanged()
+        #expect(link.host.snapshot.hallmark == hallmark)
+        #expect(link.host.snapshot.lastTranscript?.sessionID == dictation)
+        #expect(controller.lastOutcomeSessionID == dictation)
+        #expect(fixture.noticeAnnouncements.count == posted)
+
+        try await command()
+        try #require(await eventually { fixture.notices.queue.visible?.notice.row == .d12 })
+        link.shortcutsChanged()
+        #expect(link.host.snapshot.hallmark == hallmark)
+        #expect(controller.lastOutcomeSessionID == dictation)
+    }
+
     /// A dictation refused at a password field never becomes the last transcript, so the dial has no words of it, and
     /// the dictation before it stays pasteable (fix-secure-field-history D4).
     @Test func passwordFieldWordsNeverReachTheDial() async throws {
@@ -1125,6 +1174,27 @@ import Testing
         }
     }
 
+    /// Fn and the modifiers held with it, for the gestures that need real key events.
+    private final class HeldKeys: KeyEventSource {
+        let events: AsyncStream<KeyEvent>
+        private let continuation: AsyncStream<KeyEvent>.Continuation
+        private let flags = Mutex(CGEventFlags())
+
+        init() { (events, continuation) = AsyncStream.makeStream(of: KeyEvent.self) }
+
+        func hold(_ flags: CGEventFlags) {
+            self.flags.withLock { $0 = flags }
+            continuation.yield(
+                .flags(keyCode: CGKeyCode(kVK_Function), flags: flags, machTime: mach_absolute_time()))
+        }
+
+        func start() throws {}
+        func stop() {}
+        func startKeyTap() {}
+        func stopKeyTap() {}
+        func currentFlags() -> CGEventFlags { flags.withLock { $0 } }
+    }
+
     @MainActor private final class BarFixture {
         let bar: FloatingBarController
         let host: IslandHost
@@ -1132,6 +1202,7 @@ import Testing
         let dictation: DictationController
         let capture = OnboardingModelTests.FakeCapture()
         let sessionKeys = FixtureSessionKeys()
+        let keys = HeldKeys()
         let canvas = FakeNotchCanvas()
         let pointer = NotchTestPointer()
         private let pasteboard = NSPasteboard.withUniqueName()
@@ -1182,7 +1253,7 @@ import Testing
             if let ownTarget { inserter.ownTarget = { ownTarget } }
             dictation = DictationController(
                 .init(
-                    source: OnboardingModelTests.FakeKeySource(),
+                    source: keys,
                     hotkeys: { press in
                         sessionKeys.onPress = press
                         return sessionKeys

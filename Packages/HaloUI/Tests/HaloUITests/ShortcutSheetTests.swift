@@ -53,6 +53,27 @@ import Testing
         #expect(rows[1].id == "lock")
     }
 
+    /// Absent unless voice commands are on and VoiceOver leaves their keys (add-voice-commands D13).
+    @Test func theCommandRowNamesTheKeyAndControl() {
+        func command(
+            _ key: DictationSettingsViewState.Key, reserved: Bool = false, commands: Bool = true
+        ) -> ShortcutSheet.Row? {
+            let rows = ShortcutSheet.make(
+                key: key, behavior: .hold, keySpace: true, toggle: nil, pause: pause, paste: paste, copy: copy,
+                windowRows: table, reservedByVoiceOver: reserved, commands: commands
+            ).dictation
+            #expect(rows[1].id == "lock")
+            #expect(rows.firstIndex { $0.id == "command" } ?? 2 == 2)
+            return rows.first { $0.id == "command" }
+        }
+        #expect(labels(command(.fn)) == [["fn", "control"]])
+        #expect(labels(command(.rightOption)) == [["right option", "control"]])
+        #expect(labels(command(.rightCommand)) == [["right command", "control"]])
+        #expect(labels(command(.controlOption)) == [["control", "option", "command"]])
+        #expect(command(.fn)?.label == "Give a command")
+        #expect(command(.controlOption, reserved: true) == nil && command(.fn, commands: false) == nil)
+    }
+
     @Test func clearedShortcutReadsNotSet() {
         let row = sheet(copy: .some(nil)).dictation.first { $0.id == "copyLastTranscript" }
         #expect(row?.notSet == true)
