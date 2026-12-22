@@ -270,7 +270,7 @@ struct IslandFullScreenState {
             for await signal in controller.signals() {
                 guard let self else { return }
                 if case .settled(let session, let outcome, let milliseconds, let engine, let cleanup) = signal {
-                    if outcome == .command || session == controller.lastCommandID {
+                    if outcome == .command || controller.commandIDs.contains(session) {
                         self.commandEnded(outcome)
                         continue
                     }

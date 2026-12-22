@@ -288,8 +288,9 @@ public struct InputEnvironment: Sendable, Equatable {
     /// The session being presented is a voice command (add-voice-commands D14).
     public private(set) var isCommand = false
 
-    /// The latest session that became a command, so what follows a settled session can tell it from a dictation.
-    @ObservationIgnored public private(set) var lastCommandID: UUID?
+    /// Every session that became a command since Halo started, so what follows a settled session can tell it from a
+    /// dictation. A newer command can begin before an older one settles, so the latest alone is not enough.
+    @ObservationIgnored public private(set) var commandIDs: Set<UUID> = []
 
     /// A hold became a voice command, while its keys are still down; the app reads what the command is about here.
     @ObservationIgnored public var onCommandBegan: (@MainActor (UUID) -> Void)?
@@ -1119,7 +1120,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func beginCommand(_ number: SessionNumber) {
         guard let session = sessions[number] else { return }
         session.isCommand = true
-        lastCommandID = session.id
+        commandIDs.insert(session.id)
         historyEnded(session, keepingAudio: false)
         session.snapshotTimer?.cancel()
         session.snapshot?.cancel()

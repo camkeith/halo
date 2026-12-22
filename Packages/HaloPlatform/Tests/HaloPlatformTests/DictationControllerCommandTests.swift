@@ -189,6 +189,24 @@ struct DictationControllerCommandTests {
         #expect(!calls.events.contains(.began))
     }
 
+    /// A second command begins while the first is still being recognized: both are known as commands when the first
+    /// one ends, so nobody takes it for a dictation.
+    @Test func anOlderCommandIsStillKnownAfterANewerOneBegan() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setText("  ", forSession: 1)
+        rig.speech.holdFinish()
+        await command()
+        #expect(await eventually { rig.speech.count("finishStart") == 1 })
+        await begin()
+        #expect(await eventually { calls.events.count(where: { $0 == .began }) == 2 })
+        rig.speech.releaseFinish()
+        #expect(await eventually { calls.events.last == .ended(.failed(.nothingHeard)) })
+        #expect(await eventually { log.settled.count == 1 })
+        #expect(controller.commandIDs.count == 2)
+        #expect(log.settled.allSatisfy { controller.commandIDs.contains($0.id) })
+        rig.escape()
+    }
+
     @Test func turnedOffControlHasNoEffect() async {
         rig.settings.commands = false
         rig.controlDown()
