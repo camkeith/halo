@@ -316,6 +316,10 @@ import Testing
         rig.controller.window.makeFirstResponder(view)
         view.setSelectedRange(NSRange(location: 7, length: 0))
         for character in "/image" { view.insertText(String(character), replacementRange: view.selectedRange()) }
+        // Return is a later event than the typing, and only the run loop closes the typing's undo group, so the
+        // test drives one pass here as the app does between two keystrokes (product audit 4). The embed that lands
+        // inside the typing's own pass is `EmbedPlacementTests.slashImageInTheTypingsPass`.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         let typed = view.string
         let before = rig.undo.undoActionName
         view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
