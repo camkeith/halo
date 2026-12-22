@@ -861,7 +861,7 @@ Dictation › Notch holds the hover or click preference, trackpad feedback and r
 
 Planned additions, in the changes that build them: bar position, a model browser and Get Models, Privacy rows for network tools and for export and delete, and Advanced rows for fineness and ReadingStyle.
 
-The Always-on pane, built and not shown yet, has its own Recording, Paused and Off states: a switch, one state line (Resume only when the person paused it), the two shortcuts, the two keep times and Delete All Conversations…. Home's Timeline and Calendar share a selected interval with Graph and Ask. A source detail identifies what Halo kept and why a gap exists. [Capture and time views](docs/research/15-always-on-timeline.md).
+The Always-on pane, built and not shown yet, has its own Recording, Paused and Off states: a switch, one state line (Resume only when the person paused it or Halo quit unexpectedly), the two shortcuts, the two keep times and Delete All Conversations…. Home's Timeline and Calendar share a selected interval with Graph and Ask. A source detail identifies what Halo kept and why a gap exists. [Capture and time views](docs/research/15-always-on-timeline.md).
 
 The proposed Ask composer chip switches models for one conversation. Settings chooses the starting model for new conversations. [Model selection](docs/research/16-model-selection.md).
 

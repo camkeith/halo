@@ -271,12 +271,17 @@ report keychainNames "$(
         | grep -v '^Packages/HaloData/Sources/HaloData/ShippingKeychainReader\.swift:'
 )"
 
-# 22. Only a person starts Always-on (add-always-on D5; the lead gives the number at the merge). Its turn-on, its
-#     consent record, its recorder and voice detector and the standing microphone role stay in App/AlwaysOn, the app
-#     delegate that wires it and the Settings pane's model. Ask, the agent, Command Mode, App Intents and launch
-#     arguments may name none of them. HaloPlatform defines them and tests drive them. Each file is matched whole, so
-#     a call that swift-format wraps is still found.
-STARTS='\b(?:turnOn|toggle)\(\s*from:|\bAlwaysOn(?:Controller|Wiring|Recorder|SpeechDetector)\s*(?:\.init\s*)?\(|\brole:\s*\.standing\b|\.(?:markRunning|recordConsent)\('
+# 23. Only a person starts Always-on (add-always-on D5; 22 belongs to add-notes-vault). Its turn-on and Resume, its
+#     consent record, its recorder and voice detector, the standing microphone role and the two shortcut actions stay
+#     in App/AlwaysOn, the app delegate that wires it and the Settings pane's model. Ask, the agent, Command Mode, App
+#     Intents and launch arguments may name none of them, called or passed on as a function, and no App file runs a
+#     recorded shortcut's handler itself. HaloPlatform defines them and tests drive them. Each file is matched whole,
+#     so a call that swift-format wraps is still found.
+STARTS='\b(?:turnOn|toggle|togglePause|resume)\s*\(\s*from:|\bcontroller(?:\(\))?[?!]?\s*\.turnOn\b'
+STARTS+='|\bAlwaysOn(?:Controller|Wiring|Recorder|SpeechDetector)\b|\brole:\s*\.standing\b'
+STARTS+='|\.(?:markRunning|recordConsent)\b|\bsetOn\s*\(\s*true\b'
+STARTS+='|\bhandlers[?!]?\s*\.(?:handle|alwaysOn)\b'
+STARTS+='|\b(?:handle|alwaysOn|shortcutPressed)\s*\(\s*(?:ShortcutAction)?\.(?:toggle|pause)AlwaysOn\b'
 report alwaysOnStart "$(STARTS="$STARTS" find App Services Packages/*/Sources -name .build -prune -o -name '*.swift' -type f \
     ! -path 'App/AlwaysOn/*' ! -path App/AppDelegate.swift ! -path App/Settings/AlwaysOnSettingsModel.swift \
     ! -path 'Packages/HaloPlatform/Sources/*' \
