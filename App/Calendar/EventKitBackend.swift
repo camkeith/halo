@@ -432,6 +432,28 @@ extension EventKitBackend: CalendarWriteBackend {
             } catch {
                 report["error"] = "\((error as NSError).code)"
             }
+            // (h) Halo's own create, change and Undo. A field EventKit reads back differently from what was saved
+            // would make the compare before Undo refuse with "changed in another app" (D7).
+            for (name, draft) in probeDrafts(calendarID: target.calendarIdentifier, day: day) {
+                do {
+                    let record = try create(draft)
+                    if let event = (record as? EventKitRecord)?.event { made.append(event) }
+                    let saved = readBack(record)
+                    report["h.\(name).readsBackDifferently"] = Self.differing(draft, saved)
+                    var moved = saved
+                    moved.title = "Halo probe changed"
+                    moved.start = calendar.date(byAdding: .day, value: 1, to: saved.start) ?? saved.start
+                    moved.end = calendar.date(byAdding: .day, value: 1, to: saved.end) ?? saved.end
+                    let change = CalendarEventChange(from: saved, to: moved)
+                    let span: CalendarSpan = draft.recurrence == nil ? .this : .future
+                    try apply(change, to: record, span: span)
+                    report["h.\(name).changeReadsBackDifferently"] = Self.differing(moved, readBack(record))
+                    try apply(change.inverse, to: record, span: span)
+                    report["h.\(name).undoLeavesDifferent"] = Self.differing(saved, readBack(record))
+                } catch {
+                    report["h.\(name).error"] = error.reason.rawValue
+                }
+            }
             var removeFailures = 0
             for event in made.reversed() where event.refresh() {
                 do {
@@ -442,6 +464,40 @@ extension EventKitBackend: CalendarWriteBackend {
             }
             report["cleanup.removeFailures"] = "\(removeFailures)"
             return report
+        }
+
+        /// One draft of each kind the editor makes, with dates as they are stored.
+        private func probeDrafts(calendarID: String, day: (Int, Int) -> Date) -> [(String, CalendarEventDraft)] {
+            func draft(_ start: Date, _ end: Date, allDay: Bool = false, zone: TimeZone? = nil) -> CalendarEventDraft {
+                CalendarEventDraft(
+                    title: "Halo probe", calendarID: calendarID, start: start, end: end, isAllDay: allDay,
+                    timeZone: zone, location: "Halo probe", url: URL(string: "https://example.com/halo"),
+                    notes: "Halo probe", alerts: [.relative(allDay ? -54_000 : -900)])
+            }
+            var weekly = draft(day(48, 9), day(48, 10), zone: .current)
+            weekly.recurrence = CalendarRepeatChoice.weekly.recurrence(end: .afterCount(3))
+            return [
+                ("timed", draft(day(40, 9), day(40, 10), zone: .current)),
+                ("floating", draft(day(41, 9), day(41, 10))),
+                ("allDay", draft(day(42, 0), day(43, 0), allDay: true)),
+                ("twoDays", draft(day(44, 0), day(46, 0), allDay: true)),
+                ("weekly", weekly),
+            ]
+        }
+
+        private func readBack(_ record: any CalendarEventRecord) -> CalendarEventDraft {
+            _ = record.refresh()
+            let now = CalendarEventMapper.occurrence(
+                record.fields, calendar: nil, participants: nil, notes: nil, fetchZone: .current)
+            let detail = CalendarEventMapper.detail(
+                key: now.key, participants: nil, notes: record.notes(), alarms: record.alarms())
+            return CalendarEventDraft(occurrence: now, detail: detail)
+        }
+
+        /// Field names only, never a value.
+        private static func differing(_ from: CalendarEventDraft, _ to: CalendarEventDraft) -> String {
+            let fields = CalendarEventChange(from: from, to: to).changedFields.map(\.rawValue).sorted()
+            return fields.isEmpty ? "none" : fields.joined(separator: ",")
         }
     }
 #endif

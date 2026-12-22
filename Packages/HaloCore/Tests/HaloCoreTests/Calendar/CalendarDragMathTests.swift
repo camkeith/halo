@@ -113,6 +113,14 @@ import Testing
         #expect(moved.end == Self.date(2, 5, 15, 0))
     }
 
+    @Test func minutesDoNotMoveAnAllDayEvent() {
+        let first = Self.date(3, 13, 0)
+        let draft = Self.draft(
+            from: first, to: CalendarTimeRules.addingDays(1, to: first, in: Self.calendar)!, allDay: true)
+        #expect(CalendarDragMath.move(draft, byMinutes: 15, calendar: Self.calendar) == draft)
+        #expect(CalendarDragMath.move(draft, byMinutes: -15, calendar: Self.calendar) == draft)
+    }
+
     @Test func movingAnAllDayEventToADateMovesWholeDays() {
         let first = Self.calendar.startOfDay(for: Self.date(2, 3, 12))
         let draft = Self.draft(

@@ -67,6 +67,7 @@ struct CalendarEventEditorView: View {
             }
             row("All-day") {
                 Toggle("All-day", isOn: Binding(get: { model.draft.isAllDay }, set: { model.setAllDay($0) }))
+                    .toggleStyle(HaloCheckboxStyle())
                     .labelsHidden()
             }
             row("Starts") {
@@ -114,6 +115,15 @@ struct CalendarEventEditorView: View {
                     ProgressView().controlSize(.small).accessibilityLabel("Loading notes")
                 } else {
                     TextEditor(text: Binding(get: { model.draft.notes ?? "" }, set: { model.draft.notes = $0 }))
+                        .scrollContentBackground(.hidden)
+                        .padding(HaloTokens.Spacing.xs)
+                        .background(
+                            HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                                .strokeBorder(HaloTokens.Color.border.color, lineWidth: 1)
+                        )
                         .frame(height: 64)
                         .accessibilityLabel("Notes")
                 }
@@ -209,11 +219,9 @@ struct CalendarEventEditorView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            if let problem = model.problemText {
-                Text(problem).foregroundStyle(HaloTokens.Color.error.color)
-            }
+            if let problem = model.problemText { notice(problem) }
             if model.conflict != nil {
-                Text("This event changed in another app.")
+                notice("This event changed in another app.")
                 HStack(spacing: HaloTokens.Spacing.sm) {
                     Button("Use Newer Version", action: useNewer).buttonStyle(HaloButtonStyle(.secondary))
                     Button("Keep Mine", action: keepMine).buttonStyle(HaloButtonStyle(.secondary))
@@ -238,6 +246,14 @@ struct CalendarEventEditorView: View {
                     .disabled(!model.canSave)
             }
         }
+    }
+
+    private func notice(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
+            StatusGlyph(.attention)
+            Text(text)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func submit() {

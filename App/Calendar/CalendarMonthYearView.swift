@@ -180,6 +180,7 @@ private struct CalendarMonthPill: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open(fromPointer: false) }
         .accessibilityAction(named: Text("Show Event Details")) { open(fromPointer: false) }
+        .modifier(CalendarChangeActions(event: occurrence, model: model, popovers: section.popovers))
         .onDisappear {
             if section.monthPills[pill.key]?[day]?.anchor === anchor {
                 section.monthPills[pill.key]?[day] = nil

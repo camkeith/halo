@@ -1379,6 +1379,29 @@ private struct CalendarOverflowView: View {
     }
 }
 
+/// What a pointer or a chord can do to an event, for VoiceOver (add-calendar-editing D18), on timed blocks, all-day bars
+/// and Month pills; nothing when it cannot be changed.
+struct CalendarChangeActions: ViewModifier {
+    let event: CalendarOccurrence
+    let model: CalendarModel
+    let popovers: CalendarPopoverCoordinator
+
+    func body(content: Content) -> some View {
+        content.accessibilityActions {
+            if popovers.canAddEvents(), event.readOnlyReason == nil {
+                Button("Edit Event") { popovers.editEvent(event.key) }
+                Button("Delete Event") { popovers.performBlockAction(.deleteEvent, for: event.key, in: model) }
+                if !event.isAllDay {
+                    Button("Move Earlier") { popovers.moveEvent(event.key, -15, 0) }
+                    Button("Move Later") { popovers.moveEvent(event.key, 15, 0) }
+                }
+                Button("Move a Day Back") { popovers.moveEvent(event.key, 0, -1) }
+                Button("Move a Day On") { popovers.moveEvent(event.key, 0, 1) }
+            }
+        }
+    }
+}
+
 struct CalendarTimedEventInteraction: ViewModifier {
     let model: CalendarModel
     let event: CalendarOccurrence
@@ -1417,7 +1440,7 @@ struct CalendarTimedEventInteraction: ViewModifier {
                     .exclusively(before: TapGesture().onEnded { activate(target, fromPointer: true) })
             )
             .accessibilityAction(named: Text("Show Event Details")) { activate(target, openDayDetail: true) }
-            .accessibilityActions { changeActions }
+            .modifier(CalendarChangeActions(event: event, model: model, popovers: popovers))
             .onAppear { popovers.registerWeekAnchor(anchor, for: event.key) }
             .onChange(of: model.openPopover == target, initial: true) { _, shown in
                 if shown { followMove() }
@@ -1443,18 +1466,6 @@ struct CalendarTimedEventInteraction: ViewModifier {
                 }
                 popovers.dismissWeekEvent(event.key, at: anchor.view, in: model)
             }
-    }
-
-    /// What a pointer or a chord can do to the block, for VoiceOver (D18); nothing when it cannot be changed.
-    @ViewBuilder private var changeActions: some View {
-        if popovers.canAddEvents(), event.readOnlyReason == nil {
-            Button("Edit Event") { popovers.editEvent(event.key) }
-            Button("Delete Event") { popovers.performBlockAction(.deleteEvent, for: event.key, in: model) }
-            Button("Move Earlier") { popovers.moveEvent(event.key, -15, 0) }
-            Button("Move Later") { popovers.moveEvent(event.key, 15, 0) }
-            Button("Move a Day Back") { popovers.moveEvent(event.key, 0, -1) }
-            Button("Move a Day On") { popovers.moveEvent(event.key, 0, 1) }
-        }
     }
 
     private func followMove() {

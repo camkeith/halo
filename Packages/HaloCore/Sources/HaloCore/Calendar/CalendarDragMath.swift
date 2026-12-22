@@ -34,10 +34,12 @@ public enum CalendarDragMath {
     }
 
     /// Moves a draft by whole minutes and whole calendar days, keeping its length. Days are calendar days, so 9:00
-    /// stays 9:00 across a clock change (rule c), and an all-day event keeps its number of days.
+    /// stays 9:00 across a clock change (rule c), and an all-day event keeps its number of days and ignores minutes,
+    /// which would store it on two days.
     public static func move(_ draft: CalendarEventDraft, byMinutes minutes: Int = 0, days: Int = 0, calendar: Calendar)
         -> CalendarEventDraft
     {
+        let minutes = draft.isAllDay ? 0 : minutes
         guard minutes != 0 || days != 0 else { return draft }
         var moved = draft
         let start = shift(draft.start, byMinutes: minutes, days: days, calendar: calendar)

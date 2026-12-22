@@ -840,6 +840,7 @@ struct CalendarDayHeaderView: View {
                 size: CGSize(width: width, height: barHeight),
                 titleSize: HaloTokens.Typography.callout.size, increaseContrast: context.increaseContrast
             )
+            .modifier(CalendarChangeActions(event: occurrence, model: context.model, popovers: context.popovers))
             .overlay(alignment: .topLeading) {
                 let lastColumn = segment.firstColumn + segment.columnCount - 1
                 let barX = strip.x(ofColumn: strip.window.column(of: day)) + 1

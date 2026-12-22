@@ -2,10 +2,12 @@ import SwiftUI
 
 /// The checkbox of Halo's sheets. The system's empty box has no edge on `ground`, so this one draws it: `border` is at
 /// least 3:1 on every ground in light and dark. VoiceOver and Full Keyboard Access get the system's checkbox.
-struct HaloCheckboxStyle: ToggleStyle {
+public struct HaloCheckboxStyle: ToggleStyle {
     static let side: CGFloat = 14
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         Box(configuration: configuration)
     }
 
