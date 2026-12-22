@@ -26,3 +26,25 @@ public enum CalendarLogLine {
         "calendar strip settle days=\(days) ms=\(milliseconds)"
     }
 }
+
+extension CalendarLogLine {
+    /// What a write did, as a code (add-calendar-editing D22). Never a title, place, note, link or person.
+    public enum Action: String, Sendable, CaseIterable {
+        case add, change, move, delete, undo, redo
+    }
+
+    /// Why a write did nothing, as a code.
+    public enum Failure: String, Sendable, CaseIterable {
+        case notAllowed, accessLost, gone, ambiguous, readOnly, changedElsewhere, invalidDates, refused, unsupported
+    }
+
+    /// One finished write: what it did and how long the store took.
+    public static func write(action: Action, milliseconds: Int) -> String {
+        "calendar write action=\(action.rawValue) ms=\(milliseconds)"
+    }
+
+    /// A write that changed nothing, with its reason code.
+    public static func writeFailed(action: Action, reason: Failure) -> String {
+        "calendar write failed action=\(action.rawValue) reason=\(reason.rawValue)"
+    }
+}

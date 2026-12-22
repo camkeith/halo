@@ -14,6 +14,11 @@ import Testing
         #expect(CalendarLogLine.access(.restricted) == "calendar access state=restricted")
         #expect(CalendarLogLine.popoverDetail(milliseconds: 12) == "calendar popover detail ms=12")
         #expect(CalendarLogLine.stripSettle(days: 3, milliseconds: 280) == "calendar strip settle days=3 ms=280")
+        #expect(
+            CalendarLogLine.write(action: .move, milliseconds: 18) == "calendar write action=move ms=18")
+        #expect(
+            CalendarLogLine.writeFailed(action: .delete, reason: .changedElsewhere)
+                == "calendar write failed action=delete reason=changedElsewhere")
     }
 
     @Test func theLoggerHasTheCalendarCategory() {
@@ -29,7 +34,7 @@ import Testing
             .appending(path: "Sources/HaloCore/Calendar/CalendarLogLine.swift")
         let text = try String(contentsOf: source, encoding: .utf8)
         let signatures = text.split(separator: "\n").filter { $0.contains("static func ") }
-        #expect(signatures.count == 5)
+        #expect(signatures.count == 7)
         for signature in signatures {
             let parameters = signature[signature.firstIndex(of: "(")!..<signature.lastIndex(of: ")")!]
             for banned in ["String", "Substring", "StringProtocol", "Character", "URL", "Any"] {
