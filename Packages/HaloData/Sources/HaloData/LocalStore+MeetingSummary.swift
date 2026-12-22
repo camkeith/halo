@@ -146,6 +146,15 @@ extension LocalStore {
     /// Changes one line through the journal. Nil when nothing changed. Any change to a suggestion adds it.
     @discardableResult
     public func editMeetingSummaryLine(id: String, _ edit: MeetingSummaryEdit, at time: Date) async throws -> String? {
+        try await editMeetingSummaryLine(id: id, edit, words: .firstParty, at: time)
+    }
+
+    /// The same for Ask, with the label of the words it writes (add-agent-tools D7). The line takes it when it is higher
+    /// than its own, and keeps it after an Undo, as it keeps the label of its meeting.
+    @discardableResult
+    public func editMeetingSummaryLine(
+        id: String, _ edit: MeetingSummaryEdit, words: TaintLabel, at time: Date
+    ) async throws -> String? {
         let key: String
         let changes: [(field: String, value: String?)]
         switch edit {
@@ -169,7 +178,8 @@ extension LocalStore {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in
-                try MeetingSummaryJournal.edit(db, line: id, changes: changes, key: key, createdAt: stamp)
+                try MeetingSummaryJournal.edit(
+                    db, line: id, changes: changes, words: words, key: key, createdAt: stamp)
             }
         }
     }

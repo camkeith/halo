@@ -11,7 +11,8 @@ enum MeetingSummaryJournal {
     private static let lineFields: Set<String> = ["text", "owner", "due_phrase", "due_day", "status", "removed"]
 
     static func edit(
-        _ db: Database, line id: String, changes: [(field: String, value: String?)], key: String, createdAt: String
+        _ db: Database, line id: String, changes: [(field: String, value: String?)], words: TaintLabel, key: String,
+        createdAt: String
     ) throws -> String? {
         let meeting = try owner(db, line: id)
         let isSuggestion = try lineValue(db, id: id, field: "status") == suggested
@@ -29,6 +30,13 @@ enum MeetingSummaryJournal {
             written.append(("status", suggested, ActionItemStatus.open.rawValue))
         }
         try db.execute(sql: "UPDATE meeting_summary_line SET touched=1 WHERE id=?", arguments: [id])
+        if words != .firstParty {
+            try db.execute(
+                sql: """
+                    UPDATE meeting_summary_line SET taint=?1
+                    WHERE id=?2 AND (taint='first-party' OR (taint='mixed' AND ?1='third-party'))
+                    """, arguments: [words.rawValue, id])
+        }
         let isAdded = isSuggestion && written.last?.after != ActionItemStatus.dismissed.rawValue
         return try insert(
             db, meeting: meeting, key: isAdded ? "meeting.addAction" : key, createdAt: createdAt, kind: lineKind,

@@ -287,9 +287,14 @@ extension AgentWriter {
             }
         case .actionItem(let line, _, let fields):
             try await notes.agentStep(step, notes: [], check: check) {
-                if let text = fields.text { try await store.editMeetingSummaryLine(id: line, .text(text), at: now()) }
+                // Its text and owner are read again as a row of `list_items`, so they raise the line's label.
+                if let text = fields.text {
+                    try await store.editMeetingSummaryLine(id: line, .text(text), words: label, at: now())
+                }
                 if let owner = fields.owner {
-                    try await store.editMeetingSummaryLine(id: line, .owner(owner.isEmpty ? nil : owner), at: now())
+                    try await store.editMeetingSummaryLine(
+                        id: line, .owner(owner.isEmpty ? nil : owner), words: owner.isEmpty ? .firstParty : name(owner),
+                        at: now())
                 }
                 if let day = fields.dueDay {
                     try await store.editMeetingSummaryLine(id: line, .dueDay(day.isEmpty ? nil : day), at: now())
