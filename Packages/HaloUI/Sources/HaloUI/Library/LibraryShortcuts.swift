@@ -271,8 +271,8 @@ public enum LibraryShortcuts {
         add(NoteShortcuts.codeBlock, "Code Block", live, notes)
         add(NoteShortcuts.table, "Table", live, notes)
         if registry.showsNoteActions {
-            add(KeyChord(KeyChord.tab, []), "Indent a list item or next table cell", live, .bound, .view)
-            add(KeyChord(KeyChord.tab, .shift), "Outdent a list item or previous table cell", live, .bound, .view)
+            add(KeyChord(KeyChord.tab, []), "Indent a list item", live, .bound, .view)
+            add(KeyChord(KeyChord.tab, .shift), "Outdent a list item", live, .bound, .view)
             if !registry.visibleSections.contains(.calendar) {
                 add(KeyChord(KeyChord.deleteKey, []), LiveEditingKeys.backspace.capitalizedFirst, live, .bound, .view)
             }
@@ -327,14 +327,10 @@ public enum LibraryShortcuts {
         add(KeyChord(KeyChord.rightArrow, []), "Next Day", owner, .bound, .view)
         let inNotes = registry.showsNoteActions
         add(
-            KeyChord(KeyChord.returnKey, []), inNotes ? "Open, or a new list item or table row in a note" : "Open",
-            owner, .bound, .view)
-        add(
-            KeyChord(KeyChord.escape, []), inNotes ? "Close the Palette, or leave a table cell" : "Close the Palette",
-            owner, .bound, .view)
-        add(
-            KeyChord(KeyChord.space, []), inNotes ? "Quick Look, or check a selected checkbox in a note" : "Quick Look",
-            owner, .reserved, .view)
+            KeyChord(KeyChord.returnKey, []), inNotes ? "Open, or a new list item in a note" : "Open", owner, .bound,
+            .view)
+        add(KeyChord(KeyChord.escape, []), "Close the Palette", owner, .bound, .view)
+        add(KeyChord(KeyChord.space, []), "Quick Look", owner, .reserved, .view)
         return rows
     }
 
@@ -357,7 +353,7 @@ public enum LibraryShortcuts {
 /// The editor keys add-notes-live-editing adds to the table (D15).
 enum LiveEditingKeys {
     static let owner = "add-notes-live-editing"
-    static let backspace = "end a list item or heading at its start in a note"
+    static let backspace = "end an empty list item in a note"
 }
 
 extension String {

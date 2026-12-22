@@ -203,7 +203,7 @@ import Testing
         let shipping = LibraryShortcuts.table(registry: .shipping)
         #expect(
             shipping.filter { $0.chord == KeyChord(KeyChord.deleteKey, []) }.map(\.meaning) == [
-                "Delete Event, or end a list item or heading at its start in a note"
+                "Delete Event, or end an empty list item in a note"
             ])
     }
 

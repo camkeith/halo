@@ -192,6 +192,53 @@ import Testing
         #expect(beeps == 1)
     }
 
+    /// The way out of a nested numbered list: Return on the empty middle item, then typing. The next item nests in it.
+    @Test func returnOnAnEmptyMiddleNumberedItem() {
+        let harness = EditorHarness(text: "1. a\n   1. b\n   2. \n   3. d")
+        let view = harness.textView
+        view.setSelectedRange(NSRange(location: 19, length: 0))
+        press(returnKey, in: view)
+        type("c", into: view)
+        #expect(view.string == "1. a\n   1. b\n2. c\n   1. d")
+        let items = HaloMarkdown.parse(view.string).blocks.filter {
+            if case .listItem = $0.kind { true } else { false }
+        }
+        #expect(items.map(\.depth) == [1, 2, 1, 2])
+    }
+
+    /// Return and Backspace on an empty item let the lines nested in it out one level, as one Undo.
+    @Test func anEmptyItemLetsItsLinesOut() throws {
+        for key in [returnKey, backspace] {
+            let harness = EditorHarness(text: "- a\n- \n\t- b")
+            let view = harness.textView
+            view.setSelectedRange(NSRange(location: 6, length: 0))
+            press(key, in: view)
+            harness.endEvent()
+            #expect(view.string == "- a\n\n\n\n- b")
+            #expect(view.selectedRange() == NSRange(location: 5, length: 0))
+            try #require(view.undoManager).undo()
+            #expect(view.string == "- a\n- \n\t- b")
+        }
+    }
+
+    /// Over code whose tabs cannot move out, Return beeps and Backspace deletes one character, so the marker can go.
+    @Test func anEmptyItemOverCodeThatCannotMove() throws {
+        let note = "1. a\n   1. \n\t\t```\n\t\t\tx\n\t\t```"
+        let harness = EditorHarness(text: note)
+        let view = harness.textView
+        var beeps = 0
+        view.beepHook = { beeps += 1 }
+        view.setSelectedRange(NSRange(location: 11, length: 0))
+        press(returnKey, in: view)
+        harness.endEvent()
+        #expect(view.string == note)
+        #expect(beeps == 1)
+        #expect(try #require(view.undoManager).canUndo == false)
+        press(backspace, in: view)
+        #expect(view.string == note.replacingOccurrences(of: "1. \n", with: "1.\n"))
+        #expect(beeps == 1)
+    }
+
     @Test func notInCode() {
         let harness = EditorHarness(text: "```\n- item\n```")
         let view = harness.textView

@@ -96,7 +96,7 @@ extension HaloTextView {
             return "Halo keeps the lines under an item in a quote or list as you wrote them, "
                 + "so it doesn't change this block."
         case .linesBelow?:
-            return "The lines below would read differently after this change. Outdent them or add a blank line first."
+            return "The lines below would read differently after this change. Outdent them first."
         case nil: return nil
         }
     }
@@ -177,7 +177,7 @@ extension HaloTextView {
         switch selector {
         case #selector(insertNewline(_:)):
             guard let edit = BlockEdits.returnKey(in: text, selection: selection) else { return false }
-            return replace(edit.replacements, selecting: edit.selection, actionName: nil)
+            return applyKey(edit.change.isEmpty ? .refuse : .edit(edit), name: nil)
         case #selector(insertTab(_:)):
             return applyKey(BlockEdits.indent(in: text, selection: selection), name: nil)
         case #selector(insertBacktab(_:)):
@@ -190,7 +190,8 @@ extension HaloTextView {
         }
     }
 
-    /// Makes a key's edit, or beeps and changes nothing when there is nowhere to indent or outdent to.
+    /// Makes a key's edit, or beeps and changes nothing when there is nowhere to indent or outdent to, or when code
+    /// under the item would read differently.
     private func applyKey(_ result: BlockEdits.KeyResult, name: String?) -> Bool {
         switch result {
         case .edit(let edit):

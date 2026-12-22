@@ -261,8 +261,8 @@ import Testing
         }
     }
 
-    /// Keys inside the editor extend the meanings of existing rows; Tab and Shift-Tab are new rows, and ⌫ extends
-    /// Calendar's row when Calendar ships and is its own row otherwise.
+    /// Keys inside the editor extend the meanings of existing rows, with what they do today; Tab and Shift-Tab are new
+    /// rows, and ⌫ extends Calendar's row when Calendar ships and is its own row otherwise.
     @Test func editorKeysExtendTheirRows() {
         func meaning(_ chord: KeyChord, in table: [ShortcutEntry]) -> String? {
             table.first { $0.chord == chord }?.meaning
@@ -275,11 +275,11 @@ import Testing
         let delete = KeyChord(KeyChord.deleteKey, [])
         let send = KeyChord(KeyChord.returnKey, .command)
         for table in [shipping, fixture] {
-            #expect(meaning(returnKey, in: table) == "Open, or a new list item or table row in a note")
-            #expect(meaning(space, in: table) == "Quick Look, or check a selected checkbox in a note")
-            #expect(meaning(escape, in: table) == "Close the Palette, or leave a table cell")
-            #expect(meaning(tab, in: table) == "Indent a list item or next table cell")
-            #expect(meaning(shiftTab, in: table) == "Outdent a list item or previous table cell")
+            #expect(meaning(returnKey, in: table) == "Open, or a new list item in a note")
+            #expect(meaning(space, in: table) == "Quick Look")
+            #expect(meaning(escape, in: table) == "Close the Palette")
+            #expect(meaning(tab, in: table) == "Indent a list item")
+            #expect(meaning(shiftTab, in: table) == "Outdent a list item")
             #expect(meaning(send, in: table) == "Send Now, or follow a link in a note")
             for chord in [tab, shiftTab] {
                 let row = table.first { $0.chord == chord }
@@ -288,11 +288,11 @@ import Testing
         }
         // Shipping has Calendar: ⌫ is its reserved row with the note meaning added.
         let calendarDelete = shipping.first { $0.chord == delete }
-        #expect(calendarDelete?.meaning == "Delete Event, or end a list item or heading at its start in a note")
+        #expect(calendarDelete?.meaning == "Delete Event, or end an empty list item in a note")
         #expect(calendarDelete?.owner == "add-calendar-editing" && calendarDelete?.status == .reserved)
         // The fixture has no Calendar: ⌫ is the editor's own bound row.
         let noteDelete = fixture.first { $0.chord == delete }
-        #expect(noteDelete?.meaning == "End a list item or heading at its start in a note")
+        #expect(noteDelete?.meaning == "End an empty list item in a note")
         #expect(noteDelete?.owner == "add-notes-live-editing" && noteDelete?.status == .bound)
         #expect(noteDelete?.scope == .view)
         // Without Notes nothing changes.

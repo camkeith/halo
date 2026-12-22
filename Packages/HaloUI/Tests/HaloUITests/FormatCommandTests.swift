@@ -339,7 +339,7 @@ import Testing
                 if let why = item.toolTip {
                     #expect(
                         why == "The lines below would read differently after this change. "
-                            + "Outdent them or add a blank line first.")
+                            + "Outdent them first.")
                 }
                 return on ? nil : component.menuTitle
             }
@@ -358,6 +358,37 @@ import Testing
         #expect(off().isEmpty)
         view.formatHeading1(nil)
         #expect(view.string == "- a\n# b\n- c\n\nPlans")
+    }
+
+    /// On an empty line a block item writes the kind's marker there, as in 0.0.2, as one Undo named for it.
+    @Test func blockItemsActOnAnEmptyLine() throws {
+        let cases: [(note: String, caret: Int, action: Selector, after: String, caretAfter: Int, name: String)] = [
+            ("", 0, #selector(HaloTextView.formatHeading1(_:)), "# ", 2, "Heading 1"),
+            ("", 0, #selector(HaloTextView.formatChecklist(_:)), "- [ ] ", 6, "Checklist"),
+            ("Intro\n\n", 7, #selector(HaloTextView.formatHeading1(_:)), "Intro\n\n# ", 9, "Heading 1"),
+            ("Intro\n\nNext", 6, #selector(HaloTextView.formatHeading2(_:)), "Intro\n\n## \n\nNext", 10, "Heading 2"),
+            (
+                "Intro\n\nNext", 6, #selector(HaloTextView.formatChecklist(_:)), "Intro\n\n- [ ] \n\nNext", 13,
+                "Checklist"
+            ),
+            ("- a\n", 4, #selector(HaloTextView.formatChecklist(_:)), "- a\n- [ ] ", 10, "Checklist"),
+            ("Intro\n\n", 7, #selector(HaloTextView.formatQuote(_:)), "Intro\n\n> \n\n", 9, "Quote"),
+            ("> ", 2, #selector(HaloTextView.formatBodyText(_:)), "", 0, "Body Text"),
+        ]
+        for (note, caret, action, after, caretAfter, name) in cases {
+            let harness = EditorHarness(text: note)
+            let view = harness.textView
+            let undo = try #require(view.undoManager)
+            view.setSelectedRange(NSRange(location: caret, length: 0))
+            #expect(view.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: "")), "\(name)")
+            view.perform(action, with: nil)
+            harness.endEvent()
+            #expect(view.string == after, "\(name) in \(note.debugDescription)")
+            #expect(view.selectedRange() == NSRange(location: caretAfter, length: 0), "\(name)")
+            #expect(undo.undoActionName == name)
+            undo.undo()
+            #expect(view.string == note, "\(name)")
+        }
     }
 
     /// In the Reading view Insert, Format and Turn Into say to switch to Source.
