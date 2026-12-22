@@ -455,6 +455,21 @@ The Format menu and a Turn Into submenu of the context menu SHALL change the sel
 - **WHEN** the caret is in a raw HTML block, at the top level or inside a quote, callout or list, and the owner opens Format
 - **THEN** the block kind items and Turn Into are disabled, and their help reads "Halo keeps HTML as you wrote it, so it doesn't change this block."
 
+### Requirement: Block kinds on an empty line
+On an empty line outside every block, a block kind in Turn Into and Format SHALL write the kind's empty block where Insert puts it, with the caret in it. A quote line with no words SHALL become the kind as a line with words does, and a callout with no words SHALL become the kind's empty block. No kind SHALL be on and do nothing there, except Body Text on an empty line that stands apart already.
+
+#### Scenario: Heading on an empty line
+- **WHEN** the caret is on the last, empty line of `Intro`, a blank line and an empty line, and the owner chooses Format › Heading 1
+- **THEN** the text reads `Intro`, a blank line and `# ` with the caret after it, and one Undo restores the empty line
+
+#### Scenario: Checklist under a list
+- **WHEN** the caret is on the empty line right under `- a` and the owner chooses Format › Checklist
+- **THEN** the text reads `- a` and `- [ ] `, one list, with the caret in the new item
+
+#### Scenario: An empty callout to a heading
+- **WHEN** the caret is on the head line of `> [!note]`, `> ` and the owner chooses Turn Into › Heading 1
+- **THEN** the text reads `# ` with the caret after it
+
 ### Requirement: Kind changes keep the words
 A heading made from a paragraph of several lines SHALL join its lines with spaces, dropping any hard line break markup at their ends, and a heading that becomes body text SHALL be a paragraph of its own.
 
@@ -504,16 +519,21 @@ Turn Into and Format's block items SHALL be off, with their reason in their help
 - **THEN** the block kind items and Turn Into are disabled, their help reads "Halo keeps the lines under an item in a quote or list as you wrote them, so it doesn't change this block.", and Heading 1 changes nothing
 
 #### Scenario: Checklist over lines indented with a tab
-- **WHEN** the caret is on `- a` above a nested item indented with a tab and the owner chooses Format › Checklist
-- **THEN** the line reads `- [ ] a` and the nested item is unchanged, because the box moves no line
+- **WHEN** the caret is on `- a` above a nested item, or above code, indented with tabs and the owner chooses Format › Checklist
+- **THEN** the line reads `- [ ] a` and the lines under it are unchanged, because the box moves no line
 
 ### Requirement: Lines below keep their reading
-A block kind in Turn Into and Format SHALL be off, with its reason in its help, wherever it would make a line below the changed lines read as code or as part of another block, and SHALL leave the kinds that would not on. A heading, quote, callout or code block is written at the line's start and ends the list around it, so it meets this most.
+A block kind in Turn Into and Format SHALL be off, with its reason in its help, wherever it would make a line below the changed lines read as code or as part of another block, or, but for Code Block, a changed line read as code, and SHALL leave the kinds that would not on. A heading, quote, callout or code block is written at the line's start and ends the list around it, so it meets this most.
 
 #### Scenario: Heading on a deeply nested item
 - **GIVEN** the list `- a`, `    - b`, `    - c`, its nested items indented four spaces or a tab
 - **WHEN** the caret is on "b" and the owner opens Format
-- **THEN** Heading 1 to 3, Quote, Callout and Code Block are disabled, their help reads "The lines below would read differently after this change. Outdent them or add a blank line first.", and Body Text and the list kinds still act
+- **THEN** Heading 1 to 3, Quote, Callout and Code Block are disabled, their help reads "The lines below would read differently after this change. Outdent them first.", and Body Text and the list kinds still act
+
+#### Scenario: Body Text on an item nested with a tab in a quote
+- **GIVEN** the quote `> - a`, `> ` with a tab and `- b`
+- **WHEN** the caret is on "b" and the owner opens Format
+- **THEN** Body Text and Quote are disabled with their reason, because without the `> ` the tab would make "- b" code
 
 #### Scenario: Heading on an item nested two spaces
 - **WHEN** the caret is on "b" of `- a`, `  - b`, `  - c` and the owner chooses Heading 1
@@ -562,7 +582,7 @@ In a list item, Return SHALL start the next item with the same marker, the next 
 - **THEN** a plain line break is inserted and no marker is added
 
 ### Requirement: List keys in lists indented with tabs
-Tab, Shift-Tab, and Return and Backspace on an empty item SHALL act in a list indented with tabs as in one indented with spaces, writing the new indent as spaces where a tab left in it would run to another stop. Where that would change code or raw HTML under the item, the key SHALL beep and change nothing, the list's numbers included.
+Tab, Shift-Tab, and Return and Backspace on an empty item SHALL act in a list indented with tabs as in one indented with spaces, writing the new indent as spaces where a tab left in it would run to another stop. Where that would change code or raw HTML under the item, the key SHALL beep and change nothing, the list's numbers included, except Backspace on an empty item, which SHALL delete one character.
 
 #### Scenario: Shift-Tab on a tab-indented item
 - **WHEN** the caret is in "b" of `1. a`, a tab and `1. b`, a tab and `2. c`, `2. d` and the owner presses Shift-Tab
@@ -572,11 +592,22 @@ Tab, Shift-Tab, and Return and Backspace on an empty item SHALL act in a list in
 - **WHEN** the caret is on an empty item indented with a tab under `- a` and the owner presses Return twice
 - **THEN** the first Return outdents the empty item to `- ` and the second ends the list
 
+### Requirement: An empty item lets its nested lines out
+Return or Backspace that ends an empty item SHALL move the lines nested in it out one level in the same edit, so they read as they did, outside the item. In a quote or callout Return SHALL do the same.
+
+#### Scenario: Return on an empty item with a nested item
+- **WHEN** the caret is on the empty item of `- a`, `- `, `  - b`, `- c` and the owner presses Return
+- **THEN** the text reads `- a`, a blank line, the caret's empty line, a blank line, `- b` and `- c`, and "b" is no longer inside "a"
+
 ### Requirement: Tab with nowhere to indent
-Tab on a list item with no earlier sibling to nest under, and Shift-Tab on a top-level item, SHALL change nothing and register no Undo.
+Tab on a list item with no earlier sibling to nest under, and Shift-Tab on a top-level item, SHALL change nothing and register no Undo. An item above another block at the same indent, such as a heading or a quote, SHALL NOT count as an earlier sibling.
 
 #### Scenario: Tab on the first item
 - **WHEN** the caret is in the first item of `- a`, `- b` and the owner presses Tab
+- **THEN** the note's text is unchanged and no Undo is registered
+
+#### Scenario: Tab on an item under a heading
+- **WHEN** the caret is in "b" of `- a`, `# Plans`, `- b` and the owner presses Tab
 - **THEN** the note's text is unchanged and no Undo is registered
 
 ### Requirement: Numbered lists renumber
@@ -590,6 +621,17 @@ When a list key adds, removes, indents or outdents an item of a numbered list th
 - **GIVEN** Live Preview shows the list `1. a`, `2. b`, `3. c` with the caret before "b"
 - **WHEN** the owner presses Backspace
 - **THEN** the text reads `1. a`, a blank line, `b`, a blank line and `3. c`, and "b" parses as a paragraph
+
+### Requirement: Numbers under a moved item
+The later items of a nested numbered list that come to nest in an item moved out by Shift-Tab, or by Return or Backspace on an empty item, SHALL count from 1, or on from that item's own nested items, and SHALL stay nested in it. An item whose number grows a digit SHALL keep its nested lines.
+
+#### Scenario: Shift-Tab on a middle nested item
+- **WHEN** the caret is in "c" of `1. a`, `   1. b`, `   2. c`, `   3. d` and the owner presses Shift-Tab
+- **THEN** the text reads `1. a`, `   1. b`, `2. c`, `   1. d`, and "d" is an item nested in "c"
+
+#### Scenario: Nine becomes ten
+- **WHEN** the caret is at the end of `8. a` above `9. b` and its nested `   - x`, and the owner presses Return
+- **THEN** the last lines read `10. b` and `    - x`, and "x" is still nested in "b"
 
 ### Requirement: Removing a numbered list's first item
 An item that leaves a numbered list at its start SHALL be a removal: the later items SHALL be renumbered from its number when they counted up by one, and a blank line SHALL separate the new paragraph from the list.
