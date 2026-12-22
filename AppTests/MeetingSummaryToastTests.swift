@@ -178,10 +178,10 @@ import Testing
             let parts = start.duration(to: clock.now).components
             return 10 + Double(parts.seconds) + Double(parts.attoseconds) / 1e18
         }
-        var lastInput: TimeInterval = 0
+        let lastInput = MeetingBox<TimeInterval>(0)
         let center = NoticeCenter(
             .init(
-                clock: now, announce: { _ in }, idleSeconds: { now() - lastInput },
+                clock: now, announce: { _ in }, idleSeconds: { now() - lastInput.value },
                 sleep: { try await clock.sleep(for: $0) }, defaults: LibraryTestStore.defaults()))
         let toast = NoticeCenterTests.FakeToast()
         center.toast = toast
@@ -193,7 +193,7 @@ import Testing
         try #require(await eventually { clock.sleepers == 2 })
         clock.advance(by: .seconds(6))
         try #require(await eventually { toast.shown == nil })
-        lastInput = now() + 1
+        lastInput.set(now() + 1)
         var again: NoticeQueue.Shown?
         for _ in 0..<4 where again == nil {
             _ = await eventually { clock.sleepers > 0 }
