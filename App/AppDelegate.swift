@@ -100,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var libraryModel: LibraryWindowModel = makeLibraryModel()
     /// The dictation history windows and fineness line (add-dictation-history D5).
     private let historySettings = DictationHistorySettings(defaults: .standard)
+    private let titleSettings = TitleSettings(defaults: .standard)
+    private var titles: TitleCoordinator?
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
         settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
@@ -1617,6 +1619,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         attachDictationRecovery(recovery)
         Task { await recovery.run() }
+        startTitles(store, history: history)
+    }
+
+    /// Short titles for settled dictations over the one language model service (add-notes-ai D15, D16).
+    private func startTitles(_ store: LocalStore, history: DictationHistory) {
+        guard let llmClient, let resourceCoordinator else { return }
+        let coordinator = TitleCoordinator(
+            .init(
+                store: store, service: llmClient, isEnabled: { [settings = titleSettings] in settings.writesTitles },
+                isRecording: { [weak self] in
+                    switch self?.meetings?.activity {
+                    case .recording, .paused: true
+                    case .idle, .processing, nil: false
+                    }
+                },
+                isGuardHeld: { resourceCoordinator.isGuardHeld },
+                changed: { id in
+                    await history.post(id.map { DictationHistoryChange.changed(id: $0) } ?? .reloaded)
+                }))
+        titles = coordinator
+        coordinator.start(history)
+    }
+
+    /// Settings › General › Write short titles (add-notes-ai D19). A closed library removes the titles when it opens.
+    private func setWritesTitles(_ on: Bool) {
+        titleSettings.set(on)
+        Task { await titles?.settingChanged() }
     }
 
     func attachDictationRecovery(_ recovery: DictationRecovery) {
@@ -2086,6 +2115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self, notes = notesSettings] in
                     self?.resetAskSettings()
+                    self?.setWritesTitles(true)
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
@@ -2120,7 +2150,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
                         }
                     }),
-                showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
+                showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") },
+                titles: SettingsWindowController.TitlesSection(
+                    settings: titleSettings,
+                    hasModel: { [weak self] in self?.languageModels?.installedIDs.isEmpty == false },
+                    set: { [weak self] on in self?.setWritesTitles(on) },
+                    openModels: { [weak self] in self?.showSettings(tab: "Models") })))
     }
 
     /// Reset Settings for Ask: the Quick Ask timeout, Keep chats, the model and web search. Chats stay.

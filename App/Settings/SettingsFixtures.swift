@@ -162,6 +162,15 @@
             return window
         }
 
+        /// General with no language model for Write short titles (add-notes-ai D19).
+        static func generalTitlesWithoutModelWindow() -> NSWindow {
+            let general = GeneralSettingsViewState(loginItem: .enabled, hasLanguageModel: false)
+            let window = SettingsFixtures.window(dictation, general: general)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            scrollToEnd(window)
+            return window
+        }
+
         /// General in a Distribution build with feed settings: the Updates rows, online or Offline (D6).
         static func generalUpdatesWindow(offline: Bool) -> NSWindow {
             let window = SettingsFixtures.window(dictation, updates: .init(automatic: !offline, offline: offline))

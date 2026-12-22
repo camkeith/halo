@@ -100,6 +100,10 @@ Tests (Swift Testing) in `Tests/HaloUITests/`: `LiveMarkTests`, `OnboardingLiveM
 
 `GeneralSettingsViewState.Updates` (`automatic`, `offline`) adds the General pane's Updates section only in a build that can update (add-release-pipeline D6): the automatic-checks toggle, Check Now (disabled while Offline, with the Offline line), the "leaves this Mac" cartouche naming github.com and the disclosure. `UpdateCopy` (`Sources/HaloUI/Settings/UpdateCopy.swift`) holds that copy and the first-contact alert's and menu item's, so all three say the same thing; counsel approves the final wording (OD4, OD7).
 
+## Short titles (add-item-titles)
+
+`DictationRowInput.writtenTitle` and `DictationDetailInput.writtenTitle` show Halo's title: the row leads with it and keeps the words in its caption, the detail heads with it over "Title written on this Mac", and the row menu gains Remove Halo's Title. Lists use SF Pro, never the serif. `GeneralSettingsViewState.writeShortTitles` and `hasLanguageModel` draw Settings › General › Titles.
+
 ## Ask (add-ask)
 
 - `Ask/`: the landing, thread, chat list, composer (field, controls, card strip, Look in menu, pasted text editor), message and reply rows, citation popover, preview card and `AskAppearance`; inputs are plain values mapped by the app (`AskViewInputs`), since HaloUI has no package dependency. `Settings/AskSettingsView` is Settings › Ask (Model or Get Model…, shortcut rows, Start a new chat after, Keep chats with the storage line and the retention question, Delete All Chats…, the web search section).
