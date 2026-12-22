@@ -198,6 +198,8 @@ public actor LocalStore {
     private let requiresRelocationWriterLease: Bool
     private let requiresNotesRecovery: Bool
     private let createsDictationJournal: Bool
+    /// Counts the commits that removed text Ask may have read (speed-up-answers D6).
+    public nonisolated let removedText: RemovedText
     private var relocationWriterLease: ShippingLibraryLease?
     /// True while this store holds the library's writer lease, so it is the library's only writer.
     var holdsWriterLease: Bool { relocationWriterLease != nil }
@@ -307,6 +309,7 @@ public actor LocalStore {
         root: URL, keys: (any KeyStore)?, migrationTarget: String?, includesAsk: Bool = true,
         requiresRelocationWriterLease: Bool = false,
         requiresNotesRecovery: Bool = false, createsDictationJournal: Bool = false,
+        removedText: RemovedText = .shared,
         beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in },
         beforeAskDeleteCheckpoint: @escaping @Sendable () throws -> Void = {}
     ) {
@@ -319,6 +322,7 @@ public actor LocalStore {
         self.requiresRelocationWriterLease = requiresRelocationWriterLease
         self.requiresNotesRecovery = requiresNotesRecovery
         self.createsDictationJournal = createsDictationJournal
+        self.removedText = removedText
     }
 
     static func openCommitted(
@@ -2217,6 +2221,7 @@ public actor LocalStore {
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
+        try await pool?.writeWithoutTransaction { [removedText] db in try removedText.watch(db) }
         try await write { db in
             try NoteTitles.fillMissingKeys(db)
         }
