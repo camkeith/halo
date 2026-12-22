@@ -5,8 +5,8 @@ import Foundation
 public struct AddModelInput: Sendable, Equatable {
     /// Why nothing can be shown or downloaded. Every case has its own sentence in `AddModelViewState.words`.
     public enum Problem: Sendable, Equatable {
-        case notARepository, notFound, needsAccount, notAnMLXModel, unverifiableFiles, ownCode, notForChat
-        case contextTooSmall, unknownMemory, rateLimited, offline, unreachable, unreadable
+        case notARepository, notFound, needsAccount, notAnMLXModel, missingWeights, unverifiableFiles, ownCode
+        case notForChat, contextTooSmall, unknownMemory, rateLimited, offline, unreachable, unreadable
         case unsupportedType(String)
         /// It has a row already: one someone added, or one of Halo's own.
         case alreadyAdded(name: String)
@@ -245,6 +245,7 @@ public struct AddModelViewState: Sendable, Equatable {
             "Halo couldn't find a public model with that name. Check the spelling. It may also be private, renamed or removed."
         case .needsAccount: "This model needs a Hugging Face account. Halo doesn't sign in."
         case .notAnMLXModel: "Halo needs an MLX model with safetensors files. Look for an MLX version."
+        case .missingWeights: "This model names weight files that aren't there. Look for another version of it."
         case .unsupportedType(let type):
             isPlainType(type) ? "Halo can't run \(type) models yet." : "Halo can't run this kind of model yet."
         case .unverifiableFiles: "Halo can't check this model's files, so it won't download it."

@@ -127,11 +127,33 @@ import Testing
         }
     }
 
+    /// Popular MLX builds of picture models keep the index of the model they were made from (seen live on 2026-12-22),
+    /// so the reason is the file list, not the format.
     @Test func aWeightTheIndexNamesMustBeThere() async throws {
         let hub = FakeHub()
         hub.serve("model.safetensors.index.json", #"{"weight_map":{"a":"model-00001-of-00002.safetensors"}}"#)
-        await #expect(throws: ModelReviewRefusal.notAnMLXModel) {
+        await #expect(throws: ModelReviewRefusal.missingWeights) {
             try await hub.review.inspect(repository: hub.repository)
+        }
+    }
+
+    @Test func anEmptyWeightFileIsRefused() async throws {
+        let hub = FakeHub()
+        hub.siblings["model.safetensors"] = .init(size: 0, lfs: FakeHub.fileDigest)
+        await #expect(throws: ModelReviewRefusal.unverifiableFiles) {
+            try await hub.review.inspect(repository: hub.repository)
+        }
+    }
+
+    @Test(arguments: [4_096, 4_097]) func boundsTheFileList(count: Int) async throws {
+        let hub = FakeHub()
+        for index in hub.siblings.count..<count { hub.siblings["extra/\(index).txt"] = .init(size: 1) }
+        if count == 4_096 {
+            _ = try await hub.review.inspect(repository: hub.repository)
+        } else {
+            await #expect(throws: ModelReviewRefusal.unverifiableFiles) {
+                try await hub.review.inspect(repository: hub.repository)
+            }
         }
     }
 
@@ -379,7 +401,20 @@ import Testing
 
     // MARK: What leaves the Mac
 
-    /// Over the real transport: https to one host, no cookie, no account, a fixed language, and no automatic redirect.
+    /// URLSession offers a redirect to its delegate, which refuses it: the caller sees the status and the address, and
+    /// nothing is asked of the other host.
+    @Test func theTransportFollowsNoRedirectByItself() async throws {
+        RedirectingStub.requests.withLock { $0.removeAll() }
+        let transport = HubMetadataHTTP(protocolClasses: [RedirectingStub.self])
+        let asked = try #require(URL(string: "https://huggingface.co/api/models/example-labs/Example"))
+        let response = try await transport.fetch(asked, maximumBytes: 1_024)
+        #expect(response.status == 307)
+        #expect(response.location == RedirectingStub.target)
+        #expect(response.body.isEmpty)
+        #expect(RedirectingStub.requests.withLock { $0 } == [asked])
+    }
+
+    /// Over the real transport: https to one host, no cookie, no account and a fixed language.
     @Test func theRequestsCarryNothingAboutThePerson() async throws {
         let review = ModelReview(
             egress: ModelEgressPolicy(isOffline: false), protocolClasses: [ReviewHTTPStub.self])
@@ -563,5 +598,33 @@ private final class ReviewHTTPStub: URLProtocol, @unchecked Sendable {
             if !body.isEmpty { sent.client?.urlProtocol(sent, didLoad: body) }
             sent.client?.urlProtocolDidFinishLoading(sent)
         }
+    }
+}
+
+/// Answers every address on huggingface.co with a redirect to another host, reported the way URLSession's own loader
+/// reports one, and any other address with a body.
+private final class RedirectingStub: URLProtocol, @unchecked Sendable {
+    static let requests = Mutex<[URL]>([])
+    static let target = "https://elsewhere.invalid/x"
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let target = URL(string: Self.target) else { return }
+        Self.requests.withLock { $0.append(url) }
+        let redirects = url.host == "huggingface.co"
+        guard
+            let response = HTTPURLResponse(
+                url: url, statusCode: redirects ? 307 : 200, httpVersion: "HTTP/1.1",
+                headerFields: redirects ? ["Location": Self.target] : [:])
+        else { return }
+        if redirects {
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+        }
+        // A refused redirect ends with its own response; a followed one has moved on to the next address by now.
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

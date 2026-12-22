@@ -87,6 +87,7 @@ import Testing
         ),
         (.needsAccount, "This model needs a Hugging Face account. Halo doesn't sign in."),
         (.notAnMLXModel, "Halo needs an MLX model with safetensors files. Look for an MLX version."),
+        (.missingWeights, "This model names weight files that aren't there. Look for another version of it."),
         (.unsupportedType("zebra_2"), "Halo can't run zebra_2 models yet."),
         (.unverifiableFiles, "Halo can't check this model's files, so it won't download it."),
         (.ownCode, "This model needs its own code to run. Halo doesn't run code from a model."),

@@ -329,7 +329,8 @@ import Testing
     @Test func everyReasonReachesItsSentence() {
         let pairs: [(ModelReviewRefusal, AddModelInput.Problem)] = [
             (.notARepository, .notARepository), (.notFound, .notFound), (.needsAccount, .needsAccount),
-            (.notAnMLXModel, .notAnMLXModel), (.unsupportedType("x"), .unsupportedType("x")),
+            (.notAnMLXModel, .notAnMLXModel), (.missingWeights, .missingWeights),
+            (.unsupportedType("x"), .unsupportedType("x")),
             (.unverifiableFiles, .unverifiableFiles), (.ownCode, .ownCode), (.notForChat, .notForChat),
             (.contextTooSmall, .contextTooSmall), (.unknownMemory, .unknownMemory), (.rateLimited, .rateLimited),
             (.offline, .offline), (.unreachable, .unreachable), (.unreadable, .unreadable),

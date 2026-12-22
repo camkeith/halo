@@ -291,6 +291,12 @@ import Testing
         #expect(AddedModel.isWellFormed(spec) == wellFormed)
     }
 
+    @Test(arguments: [1_024, 1_025]) func boundsTheFileList(count: Int) {
+        let digest = String(repeating: "4", count: 64)
+        let extra = (Self.spec().files.count..<count).map { ModelFile(path: "extra/\($0)", size: 1, sha256: digest) }
+        #expect(AddedModel.isWellFormed(Self.spec(extraFiles: extra)) == (count == 1_024))
+    }
+
     @Test func checksTheRepositoryTheRevisionAndTheID() {
         func spec(id: String? = nil, repo: String = "example-labs/Example", revision: String? = nil) -> ModelSpec {
             let revision = revision ?? Self.commit
@@ -336,8 +342,13 @@ import Testing
         let huge = good1.replacingOccurrences(
             of: #""kvBytesPerToken":32768"#, with: #""kvBytesPerToken":9223372036854775807"#)
         #expect(huge != good1)
+        // A record whose weights are not its files' would be sized as another model.
+        let small = good1.replacingOccurrences(
+            of: #""textWeightBytes":3034300695"#, with: #""textWeightBytes":1"#
+        ).replacingOccurrences(of: #""decodeBytesPerToken":3034300695"#, with: #""decodeBytesPerToken":1"#)
+        #expect(small != good1)
         let twice = good1.replacingOccurrences(of: "Example-9B", with: "example-9b")
-        let saved = "[{\"spec\":7},\(escaping),\(huge),\(good1),null,\(twice),\(good2)]"
+        let saved = "[{\"spec\":7},\(escaping),\(huge),\(small),\(good1),null,\(twice),\(good2)]"
         #expect(AddedModel.records(from: Data(saved.utf8)) == [good, other])
         #expect(AddedModel.records(from: Data("not json".utf8)).isEmpty)
     }

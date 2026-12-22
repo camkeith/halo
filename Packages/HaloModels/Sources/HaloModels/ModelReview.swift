@@ -249,7 +249,8 @@ public struct ModelReview: Sendable {
             names = [singleWeightFile]
         }
         return try names.sorted().map { name in
-            guard let entry = siblings[name] else { throw ModelReviewRefusal.notAnMLXModel }
+            // Converters often keep the original model's index, so this can be an MLX model all the same.
+            guard let entry = siblings[name] else { throw ModelReviewRefusal.missingWeights }
             guard let digest = entry.lfsSHA256, entry.size > 0 else { throw ModelReviewRefusal.unverifiableFiles }
             return ModelFile(path: name, size: entry.size, sha256: digest)
         }

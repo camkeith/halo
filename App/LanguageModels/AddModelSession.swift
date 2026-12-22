@@ -280,6 +280,7 @@ import Observation
         case .notFound: .notFound
         case .needsAccount: .needsAccount
         case .notAnMLXModel: .notAnMLXModel
+        case .missingWeights: .missingWeights
         case .unsupportedType(let type): .unsupportedType(type)
         case .unverifiableFiles: .unverifiableFiles
         case .ownCode: .ownCode

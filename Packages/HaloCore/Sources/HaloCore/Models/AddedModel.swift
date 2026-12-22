@@ -9,9 +9,10 @@ public enum ModelReviewRefusal: Error, Equatable, Sendable {
     case notFound
     /// 403, private, or gated: Halo does not sign in.
     case needsAccount
-    /// No safetensors weights Halo can take, a file the index names is missing, no `tokenizer.json`, or
-    /// `quantization_config` without `quantization`.
+    /// No safetensors weights Halo can take, no `tokenizer.json`, or `quantization_config` without `quantization`.
     case notAnMLXModel
+    /// The weight index names a file the repository does not have.
+    case missingWeights
     /// A `model_type` the engine does not register.
     case unsupportedType(String)
     /// A weight file without a SHA-256, or a malformed file list.
@@ -47,6 +48,7 @@ public enum ModelReviewRefusal: Error, Equatable, Sendable {
         case .notFound: "notFound"
         case .needsAccount: "needsAccount"
         case .notAnMLXModel: "notAnMLXModel"
+        case .missingWeights: "missingWeights"
         case .unsupportedType: "unsupportedType"
         case .unverifiableFiles: "unverifiableFiles"
         case .ownCode: "ownCode"
