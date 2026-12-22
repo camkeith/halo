@@ -240,6 +240,22 @@ When an answer has read text that is not first-party, Ask SHALL run a change tha
 - **WHEN** the name of a note occurs only in text the owner pasted
 - **THEN** it does not count as named by the owner
 
+### Requirement: The model reads only what a person can see
+
+No message, earlier turn, passage, file, web excerpt, memory, item name or tool result that reaches the model SHALL hold a character that a person does not see, with tools on or off, except those that a script or an emoji needs. They SHALL go before the text is cut or escaped. The library's text, the source card and the citation keep them. A tool that looks for words, a heading or a folder the model names SHALL find them although the item holds such characters.
+
+#### Scenario: Hidden orders on a page
+- **WHEN** a web page, a file or a note holds words written in tag characters
+- **THEN** the model does not get them, and the source card shows the item's own text
+
+#### Scenario: A tag split by a hidden character
+- **WHEN** a note holds a closing tag of the prompt with a zero-width space in it
+- **THEN** the tag is escaped as one without it is
+
+#### Scenario: An edit across a soft hyphen
+- **WHEN** Ask replaces a passage of a note, and a soft hyphen stands inside it and others around it
+- **THEN** only the passage changes, and the soft hyphens around it stay
+
 ### Requirement: Calls and tools hold no control tokens
 
 Before every chat render the service SHALL replace the model's control marks in the tool names, argument names and argument values of earlier calls, and in the names, descriptions and schemas of the offered tools, at any depth, as it does in message text. A name or value that becomes a mark only with the `>` that a template writes behind it SHALL count as a mark. Text that the model wrote as a call and Halo could not read SHALL NOT be sent back.
