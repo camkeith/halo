@@ -352,6 +352,12 @@ def check_own_rules() -> None:
         format_measured("/terms/rows/0/falseAlarmsPerThousandWords", 0.25) == "0.25",
         format_measured("/terms/rows/0/snapP50Milliseconds", 2.4) == "2.4",
         format_measured("/terms/dictionary/size", 1000) == "1,000",
+        missing_terms({}, set()) == [],
+        "/terms/measured" in missing_terms({"terms": {}}, set()),
+        "/terms/mac/chip" in missing_terms({"terms": {}}, {"/measured", "/mac/chip"}),
+        missing_terms({"terms": {}}, set(TERMS_POINTERS)) == [],
+        missing_terms({"terms": {"rows": [{"drawnFalseAlarms": 7}]}}, set(TERMS_POINTERS))
+        == ["/terms/rows/0/drawnFalseAlarms"],
     ]
     for number, good in enumerate(cases, 1):
         if not good:
@@ -1086,6 +1092,29 @@ def check_next() -> None:
             fail(index, 1, f'"{feature}" is not in a standard build yet and the page does not label it')
 
 
+# The dictionary table is its own run (add-dictionary-recall-bench D5), so its date, Mac, models and drawn count
+# are shown from the terms block, never borrowed from the word error run.
+TERMS_POINTERS = tuple(
+    f"/terms/{name}"
+    for name in ("measured", "mac/model", "mac/chip", "mac/memoryGB", "mac/macOS", "mac/macOSBuild", "mac/power",
+                 "models/speech/repo", "models/speech/revision", "models/boost/repo", "models/boost/revision",
+                 "dictionary/drawn")
+)
+
+
+def missing_terms(results: dict, shown: set[str]) -> list[str]:
+    """The pointers How Halo is measured must show for a measured dictionary table and does not."""
+    terms = results.get("terms")
+    if terms is None:
+        return []
+    alarms = [
+        f"/terms/rows/{i}/drawnFalseAlarms"
+        for i, row in enumerate(terms.get("rows", []))
+        if row.get("drawnFalseAlarms")
+    ]
+    return [pointer for pointer in (*TERMS_POINTERS, *alarms) if pointer not in shown]
+
+
 def check_benchmarks() -> None:
     """Rules (a) to (h) of add-asr-benchmarks D12 over the built features and benchmarks pages."""
     index, bench, served = DIST / "index.html", DIST / BENCH_PAGE, DIST / "benchmarks" / "results.json"
@@ -1123,6 +1152,8 @@ def check_benchmarks() -> None:
             fail(index, 1, f"the Benchmarks section does not show the {label} {value!r}")
         if not isinstance(value, str) or value not in whole:
             fail(bench, 1, f"How Halo is measured does not show the {label} {value!r}")
+    for pointer in missing_terms(results, {pointer for pointer, _, _ in method.measured}):
+        fail(bench, 1, f"How Halo is measured does not show {pointer} beside the dictionary table")
     for phrase in BENCH_PHRASES:
         if phrase not in section:
             fail(index, 1, f'the Benchmarks section does not say "{phrase}"')

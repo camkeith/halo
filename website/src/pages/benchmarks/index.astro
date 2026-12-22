@@ -53,7 +53,7 @@ const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) =
       </nav>
       <div class="legal-body">
         <h2 id="results">Results</h2>
-        <p>Measured on <span data-measured="/mac/chip">{show('/mac/chip')}</span> on <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>. Every figure below is read from the results file at the end of this page.</p>
+        <p>{terms.length > 0 ? 'The word error figures were measured' : 'Measured'} on <span data-measured="/mac/chip">{show('/mac/chip')}</span> on <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>.{terms.length > 0 && ' The dictionary table is a separate run, with its own date and Mac beside it.'} Every figure below is read from the results file at the end of this page.</p>
 
         <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-sets">
           <table class="bench-table">
@@ -171,7 +171,7 @@ const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) =
           </div>
         )}
 
-        {terms.length === 0 && <p>The dictionary of saved words has its protocol below and no figure yet: this page shows its table once that measurement has been made on an idle Mac.</p>}
+        {terms.length === 0 && <p>The dictionary of saved words has its protocol below and no figure yet: this page shows its table once that measurement has been made.</p>}
 
         {terms.length > 0 && results.terms && (
           <Fragment>
@@ -198,13 +198,39 @@ const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) =
                 </tbody>
               </table>
             </div>
-            <p>Each clip is scored against one saved dictionary of <span data-measured="/terms/dictionary/size">{show('/terms/dictionary/size')}</span> terms: <span data-measured="/terms/dictionary/names">{show('/terms/dictionary/names')}</span> are the real names these calls use, and the rest are two-word terms drawn from the words of those names to make up the length; none of them counts as a name anyone said. Halo sends at most <span data-measured="/terms/rows/0/boostedTerms">{show('/terms/rows/0/boostedTerms')}</span> of them to the speech model, which is why a dictionary whose words have never been used helps less than the same dictionary after use. A published figure elsewhere uses a similar protocol, not the same terms, so it is not compared here.</p>
+            <p>Each clip is scored against one saved dictionary of <span data-measured="/terms/dictionary/size">{show('/terms/dictionary/size')}</span> terms: <span data-measured="/terms/dictionary/names">{show('/terms/dictionary/names')}</span> are the real names these calls use, and the other <span data-measured="/terms/dictionary/drawn">{show('/terms/dictionary/drawn')}</span> are two-word terms drawn from the words of those names to make up the length; none of them counts as a name anyone said. Halo sends at most <span data-measured="/terms/rows/0/boostedTerms">{show('/terms/rows/0/boostedTerms')}</span> of them to the speech model, chosen by what has been used, so the two rows can send it different terms. A published figure elsewhere uses a similar protocol, not the same terms, so it is not compared here.</p>
+            {results.terms.rows.map((row, i) => row.drawnFalseAlarms > 0 && (
+              <p>{rowNames[row.row] ?? row.row}: drawn terms were also written where nobody said them, <span data-measured={`/terms/rows/${i}/drawnFalseAlarms`}>{show(`/terms/rows/${i}/drawnFalseAlarms`)}</span> in all. The wrong-name column does not count these.</p>
+            ))}
+            <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-terms-run">
+              <table class="bench-table bench-run">
+                <caption id="cap-terms-run">The dictionary run</caption>
+                <tbody>
+                  <tr>
+                    <th scope="row">Measured</th>
+                    <td><time datetime={results.terms.measured} data-measured="/terms/measured">{show('/terms/measured')}</time></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Mac</th>
+                    <td><span data-measured="/terms/mac/model">{show('/terms/mac/model')}</span>, <span data-measured="/terms/mac/chip">{show('/terms/mac/chip')}</span>, <span data-measured="/terms/mac/memoryGB">{show('/terms/mac/memoryGB')}</span> GB, macOS <span data-measured="/terms/mac/macOS">{show('/terms/mac/macOS')}</span> (<span data-measured="/terms/mac/macOSBuild">{show('/terms/mac/macOSBuild')}</span>), <span data-measured="/terms/mac/power">{show('/terms/mac/power')}</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Speech model</th>
+                    <td><code data-measured="/terms/models/speech/repo">{show('/terms/models/speech/repo')}</code> at revision <code data-measured="/terms/models/speech/revision">{show('/terms/models/speech/revision')}</code></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Boosting model</th>
+                    <td><code data-measured="/terms/models/boost/repo">{show('/terms/models/boost/repo')}</code> at revision <code data-measured="/terms/models/boost/revision">{show('/terms/models/boost/revision')}</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </Fragment>
         )}
 
         <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-run">
           <table class="bench-table bench-run">
-            <caption id="cap-run">The run</caption>
+            <caption id="cap-run">{terms.length > 0 ? 'The word error run' : 'The run'}</caption>
             <tbody>
               <tr>
                 <th scope="row">Mac</th>
