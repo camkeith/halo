@@ -14,6 +14,19 @@ import Testing
         #expect(!usage.contains("stays on this Mac"))
     }
 
+    /// The switch and the legal text go in together (add-calendar-editing L1): a build that can change a calendar says
+    /// so, and one that cannot does not.
+    @Test func thePolicyAndTermsDescribeCalendarChangesExactlyWhenThisBuildCanMakeThem() throws {
+        let folder = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "docs/legal")
+        let policy = try String(contentsOf: folder.appending(path: "privacy.md"), encoding: .utf8)
+        let terms = try String(contentsOf: folder.appending(path: "terms.md"), encoding: .utf8)
+        #expect(policy.contains("- **Calendar changes.**") == CalendarEditing.isAvailable)
+        #expect(
+            policy.contains("nothing from your calendar leaves your Mac through Halo") == !CalendarEditing.isAvailable)
+        #expect(terms.contains("Halo saves the events you add, change or delete") == CalendarEditing.isAvailable)
+    }
+
     @Test func hiddenSearchDoesNotKeepEventDataPastTheCalendarCacheDeadline() async throws {
         let clock = TestClock()
         let (section, _) = makeSection(clock: clock, marker: "CalendarPrivacySearchSentinel")

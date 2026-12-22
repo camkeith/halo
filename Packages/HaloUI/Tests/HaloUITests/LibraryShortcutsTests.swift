@@ -1,3 +1,4 @@
+import HaloCore
 import Testing
 
 @testable import HaloUI
@@ -89,10 +90,10 @@ import Testing
             #expect(row?.scope == .menu, "\(chord)")
             #expect(chord.display == display)
         }
-        // The write chords wait for add-calendar-editing (D20), and no row claims Control-Command-G.
+        // The write chords are bound only in a build that may change calendars, and no row claims Control-Command-G.
         let editing = shipping.filter { $0.owner == "add-calendar-editing" }
         #expect(editing.map(\.chord.display) == ["⌥⇧⌘N", "⌘D", "⌃⌥↑", "⌃⌥↓", "⌃⌥←", "⌃⌥→", "⌫"])
-        #expect(editing.allSatisfy { $0.status == .reserved })
+        #expect(editing.allSatisfy { $0.status == (CalendarEditing.isAvailable ? .bound : .reserved) })
         #expect(!shipping.contains { $0.chord == KeyChord("g", [.control, .command]) })
         let withoutCalendar = LibraryShortcuts.table(registry: LibrarySectionRegistry(shipped: [.home, .dictations]))
         let period = withoutCalendar.first { $0.chord == KeyChord(KeyChord.leftArrow, .command) }

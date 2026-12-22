@@ -6,6 +6,13 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarEventMenuTests {
+    /// The Event menu without the items that change events, which only a build that may change calendars has
+    /// (add-calendar-editing). `ShortcutCollisionTests` checks those.
+    private func titles(of menu: NSMenu) -> [String] {
+        let changes = ["New Event", "Duplicate"] + LibraryShortcuts.eventNudges.map { "Move \($0.1)" }
+        return menu.items.map(\.title).filter { !CalendarEditing.isAvailable || !changes.contains($0) }
+    }
+
     @Test func eventMenuJoinsTheOpenEventBeforeTheSelection() async throws {
         let fixture = Fixture()
         defer { fixture.close() }
@@ -84,7 +91,7 @@ import Testing
         model.selection = .event(selected)
 
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items.map(\.title) == ["Get Info", "Join Call", "Copy Link", "Open in Calendar"])
+        #expect(titles(of: menu) == ["Get Info", "Join Call", "Copy Link", "Open in Calendar"])
         try invoke("Copy Link", help: "Copies the link", in: menu)
         try #require(
             await eventually { fixture.pasteboard.string(forType: .string) == Fixture.openLink.absoluteString })
@@ -114,14 +121,14 @@ import Testing
         fixture.workspace.handlers = [:]
         fixture.workspace.apps = [:]
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items.map(\.title) == ["Get Info", "Copy Link"])
+        #expect(titles(of: menu) == ["Get Info", "Copy Link"])
         #expect(try fixture.contextMenu(for: view)?.items.map(\.title) == ["Copy Link"])
 
         let end = FakeCalendar.date(9, 12)
         fixture.clock.tick(to: end)
         try #require(await eventually { fixture.section.now == end })
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items.map(\.title) == ["Get Info"])
+        #expect(titles(of: menu) == ["Get Info"])
         #expect(try fixture.contextMenu(for: view) == nil)
     }
 
@@ -149,7 +156,7 @@ import Testing
         model.selection = .halo(.dictation, other)
 
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items.map(\.title) == ["Get Info", "Open in Dictations", "Copy"])
+        #expect(titles(of: menu) == ["Get Info", "Open in Dictations", "Copy"])
         try invoke("Copy", in: menu)
         try #require(await eventually { fixture.pasteboard.string(forType: .string) == "Clean words" })
         try invoke("Open in Dictations", help: "Opens in Dictations", in: menu)
@@ -211,7 +218,7 @@ import Testing
                 modifierFlags: controlClick ? [.control] : [], timestamp: 0, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         let menu = try #require(target.menu(for: event))
-        #expect(menu.items.map(\.title) == ["Go to Today", "Go to Date…"])
+        #expect(titles(of: menu) == ["Go to Today", "Go to Date…"])
         #expect(model.selection == nil)
         #expect(model.openPopover == nil)
         #expect(model.slotCursor == FakeCalendar.date(10, 11, 30))
