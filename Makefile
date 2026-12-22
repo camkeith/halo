@@ -9,6 +9,12 @@ SCHEME ?= Halo
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
+# SwiftPM defines no NDEBUG for C targets, so without this the app that ships runs MLX's debug checks, one over every
+# pointer of a command buffer at each operation (speed-up-answers D9). Debug keeps them, unless NDEBUG=1 asks for a build
+# to measure.
+NDEBUG ?=
+NDEBUG_SETTING = 'GCC_PREPROCESSOR_DEFINITIONS=$$(inherited) NDEBUG=1'
+NDEBUG_FLAG = $(if $(filter-out Debug,$(CONFIG))$(NDEBUG),$(NDEBUG_SETTING))
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
 	-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
@@ -68,7 +74,7 @@ clean:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py clean "$(CONFIG)" "$(DERIVED)"
 
 build test test-tsan:
-	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
+	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) $(NDEBUG_FLAG)
 
 # macOS 26 tests what Xcode 27 builds (xcode-27-canary.yml): no Xcode that compiles the pinned MLX packages is on
 # GitHub's macOS 26 image. The first target builds every test of the Halo scheme; the second runs them, building
@@ -202,7 +208,8 @@ release-lane-archive:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-archive Distribution "$(LANE_DERIVED)" -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(LANE_DERIVED)" \
 		-archivePath "$(LANE_ARCHIVE)" -packageAuthorizationProvider netrc \
-		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' $(NDEBUG_SETTING) \
+		ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 
 # Fresh unsigned layout product for the current clean commit, with no launch or promotion.
 release-lane-evidence:
@@ -210,7 +217,8 @@ release-lane-evidence:
 
 # Unlike build, this never invokes the development signing identity lookup.
 release-lane-build:
-	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) $(NDEBUG_FLAG) \
+		-packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every registry language model installed in Halo's store, or under
@@ -222,10 +230,10 @@ CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
 LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
 catalog:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(MAKE) --no-print-directory build NDEBUG=1 BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
 	lockf -k $(LOCK) $(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
 		$(if $(MODELS),-HaloGateModels "$(MODELS)") \
-		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
+		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug NDEBUG=1 $(CATALOG_BUILD_SETTINGS)'
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
 
 # Maintainers only, never in CI: the same optimized Debug build, then the service's latency bench on one installed
@@ -235,7 +243,7 @@ MODEL ?= mlx-community/Qwen3.5-4B-MLX-4bit
 REPEATS ?= 5
 llm-latency:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: the latency bench is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(MAKE) --no-print-directory build NDEBUG=1 BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
 	@mkdir -p build/llm-latency
 	$(PYTHON) -I Evals/llm-gate/latency.py run $(LLM_SERVICE) --model $(MODEL) --repeats $(REPEATS) \
 		--lock $(LOCK) --out build/llm-latency/$(notdir $(MODEL)).jsonl
@@ -533,7 +541,7 @@ store-check:
 
 store-archive:
 	$(PYTHON) -I -B Scripts/prepare-mlx-build.py store-archive AppStore "$(DERIVED)" $(STORE_FLAGS) \
-		-configuration AppStore -archivePath "$(STORE_ARCHIVE)"
+		$(NDEBUG_SETTING) -configuration AppStore -archivePath "$(STORE_ARCHIVE)"
 	Scripts/store-check.sh "$(STORE_ARCHIVE)/Products/Applications/Halo.app"
 
 # Lead only: a Release build, its smoke checks (ad hoc, before signing), then Developer ID signing, notarization and

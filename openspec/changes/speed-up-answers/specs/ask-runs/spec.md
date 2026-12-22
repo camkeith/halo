@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Ask loads its model when a draft starts
-When a draft in Ask or Quick Ask goes from empty to not empty, Halo SHALL ask the language model service to load the model the next reply would use. It SHALL not do so when no model is ready or while a meeting is recording. The early load SHALL not wait for memory and SHALL not unload another model: it loads at once or fails. A failure SHALL not be shown. This SHALL not change an existing selection; when the service has none yet, the model it loads becomes the selected one, as the question itself would make it.
+When a draft in Ask or Quick Ask goes from empty to not empty, Halo SHALL ask the language model service to load the model the next reply would use. It SHALL not do so when no model is ready or while a meeting is recording. The early load SHALL not wait for memory, and it SHALL not start when the model fits only without another one: it loads at once or fails. (Another app can take memory between that check and the load; then the search model may go, as it may for a question.) A failure SHALL not be shown. This SHALL not change an existing selection; when the service has none yet, the model it loads becomes the selected one, as the question itself would make it.
 
 #### Scenario: First question of the day
 - **WHEN** Cameron types the first character in Ask and the model is not in memory
@@ -19,7 +19,7 @@ When a draft in Ask or Quick Ask goes from empty to not empty, Halo SHALL ask th
 
 #### Scenario: The search model is in memory
 - **WHEN** the model would fit only without the search model
-- **THEN** typing unloads nothing, and the question does what it does today
+- **THEN** the early load does not start, and the question does what it does today
 
 #### Scenario: Dictation into the composer
 - **WHEN** the dictation key is held while the early load runs

@@ -48,7 +48,7 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         let (feed, _) = Self.feed(rig)
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let id = try #require(rig.coordinator.currentMeetingID)
         // The consent reminder is a toast (#116); the bar goes straight to meeting mode.
         #expect(rig.toasts.map(\.key) == ["meeting.consentReminder"])
@@ -62,14 +62,21 @@ import Testing
             #expect(state.elapsed == TimeInterval(rig.coordinator.elapsedMilliseconds) / 1_000)
         }
 
-        feed.togglePause()
+        feed.pause()
         #expect(await eventually { rig.coordinator.activity == .paused(id) })
+        // Pause again, as a double-click's second click: it stays paused.
+        feed.pause()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(rig.coordinator.activity == .paused(id))
         guard case .meeting(.paused) = feed.choice(dictationIdle: true, hideState: .shown) else {
             Issue.record("expected paused meeting mode")
             return
         }
-        feed.togglePause()
+        feed.resume()
         #expect(await eventually { rig.coordinator.activity == .recording(id) })
+        feed.resume()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(rig.coordinator.activity == .recording(id))
         feed.stop()
         #expect(await eventually { rig.coordinator.activity != .recording(id) })
         #expect(feed.choice(dictationIdle: true, hideState: .shown) == .dictation)
@@ -83,7 +90,7 @@ import Testing
         let (feed, _) = Self.feed(rig)
         var opened: [String] = []
         rig.coordinator.onOpenMeeting = { opened.append($0) }
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let id = try #require(rig.coordinator.currentMeetingID)
         feed.openMeeting()
         #expect(opened == [id])
@@ -133,6 +140,60 @@ import Testing
             Self.choice(.recording("m1"), notice: .offer(appName: "Zoom"), hide: .hiddenWhilePresenting) == .hidden)
         // With no meeting open, presenting leaves the bar to dictation's own rules.
         #expect(Self.choice(.idle, hide: .hiddenWhilePresenting) == .dictation)
+    }
+
+    // MARK: The notch as the meeting's surface (add-notch-meetings D6)
+
+    /// What the bar shows for an open meeting while the renderer's environment is `env`: nothing when the screen is
+    /// unavailable, otherwise the choice with the renderer's `meetingOnNotch`.
+    private static func barShows(
+        _ activity: MeetingActivity, env: NotchEnvironment, notice: MeetingNotice? = nil
+    ) -> Choice? {
+        guard env.bar != .screenUnavailable else { return nil }
+        return Choice.make(
+            dictationIdle: true, activity: activity, elapsedMilliseconds: 0, level: -24, notice: notice,
+            hideState: env.hide, onNotch: env.meetingOnNotch)
+    }
+
+    @Test(arguments: [
+        (CaptureHideState.shown, false), (.hiddenForOneHour, false), (.hiddenUntilNextLaunch, false),
+        (.hiddenWhilePresenting, false), (.shown, true),
+    ])
+    func theNotchIsTheSurfaceTheBarStaysOut(hide: CaptureHideState, locked: Bool) {
+        for statusItemHidden in [false, true] {
+            let env = NotchEnvironment(
+                surface: .island, hide: hide, locked: locked, statusItemHidden: statusItemHidden, capturing: false)
+            for activity in [MeetingActivity.recording("m1"), .paused("m1")] {
+                let shown = Self.barShows(activity, env: env)
+                if case .meeting? = shown { Issue.record("the bar drew the meeting: \(hide) locked=\(locked)") }
+            }
+        }
+    }
+
+    @Test func theBarKeepsTheMeetingWhenItIsTheSurface() {
+        let env = NotchEnvironment(
+            surface: .floatingBar, hide: .shown, locked: false, statusItemHidden: false, capturing: false)
+        #expect(!env.meetingOnNotch)
+        #expect(Self.barShows(.recording("m1"), env: env) == .meeting(.recording(elapsed: 0, level: -24)))
+        let hidden = NotchEnvironment(
+            surface: .floatingBar, hide: .hiddenForOneHour, locked: false, statusItemHidden: false, capturing: false)
+        #expect(Self.barShows(.paused("m1"), env: hidden) == .meeting(.paused(elapsed: 0)))
+    }
+
+    /// Slice 3 moves the offer to a toast and removes this test.
+    @Test func theNotchIsTheSurfaceTheCallOfferStillShowsOnTheBar() {
+        let offer = MeetingNotice.offer(appName: "Zoom")
+        for hide in [CaptureHideState.shown, .hiddenForOneHour] {
+            let env = NotchEnvironment(
+                surface: .island, hide: hide, locked: false, statusItemHidden: false, capturing: false)
+            #expect(env.meetingOnNotch)
+            #expect(Self.barShows(.idle, env: env, notice: offer) == .notice(offer))
+            #expect(Self.barShows(.recording("m1"), env: env, notice: offer) == .notice(offer))
+        }
+        #expect(
+            Choice.make(
+                dictationIdle: true, activity: .idle, elapsedMilliseconds: 0, level: -24, notice: nil,
+                hideState: .shown, onNotch: true) == .dictation)
     }
 
     // MARK: Offer timing and visibility
@@ -296,7 +357,7 @@ import Testing
         let rig = try await MeetingRig()
         defer { rig.remove() }
         let (feed, _) = Self.feed(rig)
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         #expect(feed.notice == nil)
         #expect(await rig.choose(.copyMessage, on: "meeting.consentReminder"))
         #expect(

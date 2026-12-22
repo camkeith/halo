@@ -187,7 +187,10 @@
                 return
             }
             var landedAt: ContinuousClock.Instant?
+            // One writer at a time, as a live dictation (add-voice-commands round 3).
+            await dictation.inserter.queue.enter(.dictation)
             let result = await dictation.inserter.insert(words, into: target) { _ in landedAt = .now }
+            dictation.inserter.queue.leave()
             let end = landedAt.map { milliseconds(finishStart.duration(to: $0)) }
             log(DictationController.codes(result.outcome), result, end)
         }

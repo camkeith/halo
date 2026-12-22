@@ -19,22 +19,33 @@ nonisolated enum MemoryOffer {
     let isOffered: Bool
     @ObservationIgnored private let models: Set<String>?
     @ObservationIgnored private let used = Mutex(true)
+    @ObservationIgnored private let removedText: RemovedText
 
     /// `models` nil is every model, for tests.
-    init(isOffered: Bool = MemoryOffer.isEnabled, models: Set<String>? = MemoryOffer.models) {
+    init(
+        isOffered: Bool = MemoryOffer.isEnabled, models: Set<String>? = MemoryOffer.models,
+        removedText: RemovedText = .shared
+    ) {
         self.isOffered = isOffered
         self.models = models
+        self.removedText = removedText
     }
 
     convenience init(booleanLiteral value: Bool) { self.init(isOffered: value, models: nil) }
 
-    /// The owner's choice.
+    /// The owner's choice. Off also takes memories out of what the model service keeps of earlier prompts, though the
+    /// library loses nothing (speed-up-answers D6). The count rises after the change, so no prompt with the new count
+    /// has read Memory.
     var isUsed: Bool {
         get {
             access(keyPath: \.isUsed)
             return used.withLock { $0 }
         }
-        set { withMutation(keyPath: \.isUsed) { used.withLock { $0 = newValue } } }
+        set {
+            let wasOn = isOn
+            withMutation(keyPath: \.isUsed) { used.withLock { $0 = newValue } }
+            if wasOn, !isOn { removedText.raise() }
+        }
     }
 
     /// Ask may save what it is asked to remember.

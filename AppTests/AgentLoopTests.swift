@@ -287,8 +287,8 @@ import Testing
         #expect(await service.requests.count == 3)
     }
 
-    /// Prompt reuse is off in this build, so typing only loads the model, as before.
-    @Test func withoutReuseOrToolsOnlyTheModelLoads() async throws {
+    /// The app gives no count for the early prompt, so typing only loads the model, as before.
+    @Test func withoutACountOrToolsOnlyTheModelLoads() async throws {
         let rig = try await NotesRig()
         defer { rig.files.remove() }
         let service = ScriptedModel([])

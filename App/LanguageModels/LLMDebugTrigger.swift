@@ -2,6 +2,7 @@
     import AppKit
     import HaloCore
     import HaloModels
+    import HaloPlatform
 
     /// Debug only: drives the language model service from launch arguments, never from `UserDefaults`
     /// (add-llm-service D18, D20). Logs carry ids, milliseconds, rates and byte counts only; the prompt and the
@@ -58,14 +59,14 @@
                 } else {
                     fail("no installed model")
                 }
-                NSApp.terminate(nil)
+                Relaunch.terminate()
             } else if value("-HaloLLMDemo") == "preemption" {
                 if let spec {
                     await runPreemptionDemo(spec: spec, pressure: pressure, client: client)
                 } else {
                     fail("no installed model")
                 }
-                NSApp.terminate(nil)
+                Relaunch.terminate()
             } else if let condition = value("-HaloLLMLoad") {
                 await runLoad(condition, spec: spec, installed: installed, client: client)
             }
