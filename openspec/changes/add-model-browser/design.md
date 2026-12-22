@@ -86,7 +86,8 @@ Refusals, each with its own sentence:
 | Not a `publisher/model` name | Enter a name like publisher/model. |
 | 401, 404 or a redirect | Halo couldn't find a public model with that name. Check the spelling. It may also be private, renamed or removed. |
 | 403, or marked private or gated | This model needs a Hugging Face account. Halo doesn't sign in. |
-| No weights as above, a weight file the index names is missing, or no `tokenizer.json` | Halo needs an MLX model with safetensors files. Look for an MLX version. |
+| No weights as above, or no `tokenizer.json` | Halo needs an MLX model with safetensors files. Look for an MLX version. |
+| The weight index names a file the repository does not have (L12) | This model names weight files that aren't there. Look for another version of it. |
 | `quantization_config` present without `quantization` | same sentence |
 | `model_type` not in `SupportedModelTypes` | Halo can't run <type> models yet. |
 | A weight file without SHA-256, or a malformed list | Halo can't check this model's files, so it won't download it. |
@@ -96,7 +97,7 @@ Refusals, each with its own sentence:
 | Layer or head counts missing | Halo can't tell how much memory this model needs. |
 | Over the memory budget (D5) | Needs 24.1 GB of memory; Halo can use 20.8 GB. |
 | 429 | Hugging Face is limiting requests. Try again later. |
-| Offline | Halo is offline. Turn Offline off in Settings › Privacy to add a model. |
+| Offline | Halo is Offline. Turn off Offline in Settings > Privacy to add a model. |
 
 Why 401 means "couldn't find": without an account, Hugging Face answers 401 for a name that does not exist as well as for a private model, so a typing error would otherwise ask for an account. Task 1.3 confirms it.
 
@@ -136,7 +137,7 @@ Added models are appended to `specs` after Halo's. `MainModelSelection.resolve` 
 
 An added model always has a row, whatever its phase. A download that was cancelled leaves **Download** and **Remove...** on it. Halo's own recommended download row still shows while only added models are listed.
 
-Removing an added model deletes its files, its record and its check and test results, after the existing confirmation. The text adds "It also leaves your list. You can add it again."; without files on the Mac, that is the whole text. There is no Undo: the confirmation says what goes, and adding it again restores it. Delete Downloaded Models in Advanced removes added models the same way.
+Removing an added model deletes its files, its record and its check and test results, after the existing confirmation. The text adds "It leaves your list. You can add it again."; without files on the Mac, that is the whole text. There is no Undo: the confirmation says what goes, and adding it again restores it. Delete Downloaded Models in Advanced removes added models the same way.
 
 ### D8. A model that crashes the service is stopped after two tries
 
@@ -219,15 +220,22 @@ Stage B fails a chat template that drops tools. Many models people will look for
 Slices 1 and 2 were built while `ask-engine` and `agent-notes` held the engine contract, `LanguageModelCoordinator` and Ask. Each choice below says what would change it.
 
 - **L1. Added models have their own owner.** `AddedModels` keeps the list, registers it with `ResourceCoordinator` and runs the checks. It is not in `LanguageModelCoordinator.specs`, because that list decides the main model and Ask's choices, and neither the service nor Ask takes a model the registry does not name yet. So no added model can become the main model by itself, and none is offered as one. When 1.6, 1.9, 1.14 and 1.15 are in, the coordinator reads the list and the row gets Use as Main Model....
-- **L2. The offer is on, and says what it cannot do yet.** Add a Model... shows, and both the pane and the review say "Ask, voice commands and meeting summaries can't use added models yet." before any download. `AddModelOffer.isEnabled` turns the offer off in one place; rows that exist stay, so a model can always be removed. Turn it off if a release would go out before the tasks of L1, and then take the model search sentences out of the legal texts too, because they describe the build.
+- **L2. The offer is on, and says what it cannot do yet.** Add a Model... shows, and both the pane and the review say "Ask, voice commands and meeting summaries can't use added models yet." before any download. `AddModelOffer.isEnabled` turns the offer off in one place; rows that exist stay, so a model can always be removed. Turn it off if a release would go out before the tasks of L1, and then take the model search sentences out of the legal texts, Settings › Privacy, the website's Privacy section and `docs/features.md` too, because they describe the build.
 - **L3. A crash is a dropped connection.** D8 counts process ids, which needs the contract. A check that ends `cancelled`, a connection that is gone a second later, and a last exit other than memory pressure say the same: the service writes its last exit only for memory pressure. If another call has already opened a new connection, the crash is missed and the next one counts. `processID` replaces this when 1.6 lands.
 - **L4. A check that lacks memory does not hold the others.** The app keeps the bytes the service asked for and asks again only when that much is free, looking every 30 seconds. More than the graphics working set, with the 1 GB margin, is a failed check with both figures.
 - **L5. Three live repositories were read on 2026-12-21** (task 1.3). A name that does not exist answers 401; a gated model answers 200 with `gated: "manual"`; an old name answers 307 to the new one; a settings file answers one 307 to a cache address on huggingface.co. All four are as D4 expected. A search also returns picture models and models of other formats that carry the `mlx` tag; the review refuses them.
 - **L6. A stranger's numbers are bounded.** Counts in `config.json`, file sizes, paths and the license text are checked before they are multiplied, joined or shown. A count no model has reads as "can't tell how much memory", a path that is not one plain file inside the install directory as "can't check this model's files".
-- **L7. The popular Gemma 3 builds with pictures are refused.** Their `text_config` states no head counts, so Halo cannot size them (D4). Reading the engine's defaults for that type would change it.
+- **L7. The popular Gemma 3 builds with pictures are refused.** First for their weight index (L12). A build with a current index is refused next, because its `text_config` states no head counts and Halo cannot size it (D4). Reading the engine's defaults for that type would change the second.
 - **L8. Two more reasons.** "Couldn't reach Hugging Face. Check your connection and try again." for no connection, and "Halo couldn't read Hugging Face's answer. Try again later." for a reply Halo does not understand. D4 had neither.
 - **L9. Too large is a review, not a refusal.** The page shows what the model is with both figures and no Download, so a person learns which size to look for.
 - **L10. An added model says who published it.** The row begins "Added by you from example-labs", because two publishers often use the same model name.
+
+After the audit of 2026-12-22:
+
+- **L11. A plus in the Hub's next link is a space.** Hugging Face writes its `Link` header with form encoding, so the words someone searched for come back as `qwen+coder`, and a literal plus as `%2B`. Read any other way, the cursor check refused every search of two or more words that has a second page. A link that still does not match the query ends the search, as before.
+- **L12. A stale weight index has its own sentence.** 8 of the 60 most downloaded mlx-community picture models keep the index of the model they were made from, and it names files the repository does not have. They are MLX models, so "Look for an MLX version" was wrong advice. Halo still refuses them: with several weight files and a wrong index it would have to guess which belong together. Taking `model.safetensors`, or one complete numbered set, would change it, after a load on the GPU.
+- **L13. The download notice of a language model says "<name> is downloaded."** It said that the model is ready and that dictation runs on this Mac, before the check had run and about a model dictation never uses. This covers Halo's own language models too.
+- **L14. A model Halo comes to offer leaves the list.** At the same revision both rows would share one folder, and removing either would delete the other's files. The record is dropped at launch and the files belong to Halo's own row. At another revision both rows stay, because their folders differ.
 
 ## Review
 

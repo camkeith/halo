@@ -24,6 +24,10 @@ Halo SHALL resolve a repository to one commit and, at that commit, read its file
 - **WHEN** the repository has an unsupported model type, needs its own code, is private or gated, has no chat template, or lacks a checksum for a weight file
 - **THEN** Halo says which of these it is, offers no download and has fetched no weight file
 
+#### Scenario: Weight files that are not there
+- **WHEN** the repository's weight index names a file the repository does not have
+- **THEN** Halo says so, asks for another version of the model and offers no download
+
 #### Scenario: A name that does not exist
 - **WHEN** Hugging Face answers that there is no such model, or answers 401
 - **THEN** Halo says it couldn't find a public model with that name and asks the person to check the spelling
