@@ -27,7 +27,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check memory-check bench-publish bench-latency design-contrast-check \
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check brain-check corpus-s-nightly retrieval-eval-local retrieval-eval-add memory-check bench-publish bench-latency design-contrast-check \
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
@@ -315,6 +315,37 @@ bench-check:
 # Offline retrieval evaluator and deterministic synthetic corpus checks.
 brain-check:
 	$(PYTHON) -I -B -m unittest discover -s Evals/brain
+
+# Gates G1 and G2 on the synthetic Corpus S: Ask's own retrieval against the frozen plain hybrid ranking, answered by the
+# installed models for 16 and 32 GB, with the installed search model (add-context-retrieval O11). It takes the GPU for
+# hours, so only a person or the switched-off nightly workflow starts it. Exit 1 when a gate fails.
+corpus-s-nightly:
+	rm -rf build/corpus-s
+	@status=0; for model in Qwen3.5-4B-MLX-4bit Qwen3.5-9B-4bit; do \
+		TEST_RUNNER_HALO_CORPUS_S="$(CURDIR)/build/corpus-s/$$model" \
+			TEST_RUNNER_HALO_CORPUS_S_MODEL="mlx-community/$$model" \
+			$(PYTHON) -I -B Scripts/prepare-mlx-build.py test "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) \
+			SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloAppTests/CorpusSEvalTests || exit 2; \
+		$(PYTHON) -E -s -B Evals/brain/paired.py --baseline "build/corpus-s/$$model/baseline.jsonl" \
+			--candidate "build/corpus-s/$$model/candidate.jsonl" || status=1; \
+	done; exit $$status
+
+# Gate G3 on the owner's own questions and library (Corpus R), on this Mac only. The questions and each place stay in the
+# encrypted library; the file holds counts. Quit Halo first. Both refuse in CI, and so does the app before it opens anything.
+retrieval-eval-local:
+	@if [ -n "$(CI)$(GITHUB_ACTIONS)" ]; then echo "error: this reads the owner's library, never in CI" >&2; exit 2; fi
+	@$(MAKE) --no-print-directory build < /dev/null
+	rm -rf build/retrieval-eval && mkdir -p build/retrieval-eval
+	open -W -n $(APP) --stdout "$(CURDIR)/build/retrieval-eval/run.log" \
+		--args -HaloRetrievalEval "$(CURDIR)/build/retrieval-eval/scores.json"
+	@cat build/retrieval-eval/run.log build/retrieval-eval/scores.json
+
+# Keeps questions from standard input, one a line: {"question": "...", "evidence": ["note:Kitchen plan"]}. Evidence is an
+# item's whole title, its id, or words that only it holds, after note:, meeting: or dictation:.
+retrieval-eval-add:
+	@if [ -n "$(CI)$(GITHUB_ACTIONS)" ]; then echo "error: this reads the owner's library, never in CI" >&2; exit 2; fi
+	@$(MAKE) --no-print-directory build < /dev/null
+	"$(APP)/Contents/MacOS/Halo" -HaloRetrievalEvalAdd YES
 
 # The memory questions' checker, scorer and gate simulation on invented replies; no network, no model (add-agent-memory D9).
 memory-check:

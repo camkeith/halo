@@ -8,7 +8,7 @@ Find local evidence by wording, meaning and time while preserving the owner's sc
 
 ### Requirement: Scoped evidence
 
-Ask, Quick Ask and read-only `search_memory` SHALL combine lexical and semantic matches for eligible current evidence, preserve source provenance, restrict both searches to the selected scope and return bounded pages of dated passages. Each passage SHALL identify its speaker or note path when available and carry a citation ID bound to the returned source, version and span.
+Ask, Quick Ask and the agent's read-only library search SHALL combine lexical and semantic matches for eligible current evidence, preserve source provenance, restrict both searches to the selected scope and return a bounded number of dated passages. Each passage SHALL identify its speaker or note path when available and carry a citation ID bound to the returned source, version and span.
 
 #### Scenario: Paraphrase inside a folder
 
@@ -26,9 +26,29 @@ Ask, Quick Ask and read-only `search_memory` SHALL combine lexical and semantic 
 - **WHEN** a summary combines owner text with an imported third-party instruction
 - **THEN** the retrieved evidence carries the maximum source taint and cannot authorize an action or provide a trusted destination
 
+### Requirement: Search by the agent
+
+The agent's library search SHALL use the same retrieval as Ask, read a time from its words, number each source for one reply and refuse a kind outside the question's scope. Arguments of its own for a start, an end, a limit and a page are not required.
+
+#### Scenario: Kind outside the scope
+
+- **WHEN** Look In holds only notes and the agent searches meetings
+- **THEN** the search is refused and returns no passage
+
 ### Requirement: Time of evidence
 
 Halo SHALL resolve time expressions using the local calendar and clock, intersect the requested window with scope, use the section's first-written time or the relevant transcript turn time and drop recency weighting within a window.
+
+#### Scenario: Real range
+
+- **WHEN** the owner asks on Friday what was said about the budget since Monday
+- **THEN** only evidence from Monday until Friday is eligible, and the evidence line names those days
+- **AND** when none of it matches, Halo looks at other dates and says so
+
+#### Scenario: Busy time
+
+- **WHEN** a question asks for a whole time that holds 1,140 items and 12 passages fit
+- **THEN** the evidence line says that these are the newest 12 of 1,140
 
 #### Scenario: Section written later
 
@@ -48,6 +68,11 @@ Halo SHALL retrieve text unique to retained earlier versions through lexical sea
 ### Requirement: Local indexing and fallback
 
 Halo SHALL resume interrupted indexing of existing sources, preserve local full-text retrieval during backfill, use verified compatible models under the shared Offline policy and keep all source text and vectors on device.
+
+#### Scenario: Film without input
+
+- **WHEN** another app keeps the display on and nobody has touched the Mac for a minute
+- **THEN** indexing waits, and no app's name is read or logged
 
 #### Scenario: Interrupted model change
 
@@ -83,12 +108,26 @@ Retrieval SHALL yield to live dictation from key-down through one second after v
 
 ### Requirement: Reproducible private evaluation
 
-Nightly workflows SHALL use only synthetic Corpus S. Corpus R SHALL run exclusively through a local owner-invoked target with encrypted records and per-question results, and aggregate-only output. Each default-on retrieval addition SHALL pass the paired quality gates in the design.
+Nightly workflows SHALL use only synthetic Corpus S. Corpus R SHALL run exclusively through a local owner-invoked target with encrypted records and per-question results, and aggregate-only output. A stored question SHALL hold no words copied from a source and SHALL be erased with any item it asks about.
 
 #### Scenario: Workflow attempts real evaluation
 
 - **WHEN** a workflow invokes the real-corpus target or selects real inputs indirectly
 - **THEN** lint rejects the workflow and the real runner refuses execution in CI before opening a store
+
+#### Scenario: Evidence erased
+
+- **WHEN** the owner deletes, redacts or forgets an item that a stored question asks about
+- **THEN** the question and its results are gone from every table and page
+
+### Requirement: Rules are scored before they are on
+
+Before a release, each default-on retrieval addition SHALL pass the paired quality gates in the design, or the release notes SHALL name the gate that has not run. A new rule that changes what a model answers from SHALL stay off until it has been scored.
+
+#### Scenario: Unscored rule
+
+- **WHEN** a rule that writes whole dates into the prompt ships before its answers were scored
+- **THEN** Ask's prompt is the same as before, and the evaluation can turn the rule on by name
 
 #### Scenario: Incomplete experiment
 

@@ -232,6 +232,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     isG0Run = true
                     return
                 }
+                // Debug retrieval score on the owner's own questions: writes counts and exits (add-context-retrieval O2).
+                if RetrievalEvalRunner.runIfRequested() { return }
                 // Debug Meeting audio probe: runs the tap self-probe, writes its verdict to JSON and exits (add-meeting-capture D3).
                 if TapProbeLaunch.runIfRequested() { return }
             #endif
@@ -483,7 +485,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let configuredSearch = makeWebSearch?(policy)
         let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
         let runner = AskRunner(
-            store: store, service: service, tier: tier, embedder: embedder, webSearch: webSearch,
+            store: store, service: service, tier: tier, embedder: embedder,
+            trials: RetrievalTrials(defaults: defaults), webSearch: webSearch,
             memory: settings.memory,
             replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) },
             replyFailed: { [weak notices] chatID in notices?.failed(chatID: chatID) })
@@ -758,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch meetings?.activity {
                 case .recording, .paused: return false
                 case .idle, .processing, nil:
-                    return VaultExchange.historyPowerAndIdleReady()
+                    return VaultExchange.isOnACPower() && IdleCheck.isIdle()
                 }
             },
             mayRunForOwner: { [weak self] in
