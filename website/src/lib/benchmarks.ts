@@ -33,6 +33,37 @@ export interface LatencyFixture {
   target: string;
 }
 
+// The dictionary-recall benchmark (add-dictionary-recall-bench D5): one dictionary of 1,000 saved terms over the
+// 100 contextual Earnings-22 clips, for a cold and a warm use history.
+export interface TermsRow {
+  row: string;
+  boostedTerms: number;
+  hardFound: number;
+  hardRecall: number;
+  easyKept: number;
+  easyRetention: number;
+  falseAlarms: number;
+  falseAlarmsPerThousandWords: number;
+  drawnFalseAlarms: number;
+  snapP50Milliseconds: number | null;
+}
+
+export interface Terms {
+  protocol: string;
+  measured: string;
+  mac: { model: string; chip: string; memoryGB: number; macOS: string; macOSBuild: string; power: string };
+  dataset: { source: string; revision: string; license: string; attribution: string; split: string; clips: number };
+  models: Record<string, { repo: string; revision: string }>;
+  dictionary: { size: number; names: number; drawn: number; seed: number; digest: string };
+  spokenNames: number;
+  hardTerms: number;
+  easyTerms: number;
+  distractorNames: number;
+  drawnTerms: number;
+  referenceWords: number;
+  rows: TermsRow[];
+}
+
 export interface Results {
   measured: string;
   mac: { model: string; chip: string; memoryGB: number; macOS: string; macOSBuild: string; power: string };
@@ -44,6 +75,7 @@ export interface Results {
   sets: BenchSet[];
   reference: { name: string; version: string; retrieved: string; model: string; sets: Record<string, number | null> };
   latency?: LatencyFixture[];
+  terms?: Terms;
   timingDeferred?: boolean;
 }
 
@@ -70,14 +102,18 @@ function grouped(value: number): string {
 }
 
 // The one formatting rule: word error rates and published scores as a percent with two decimals,
-// hours with one decimal, RTFx with one, load averages with two, text as it is, and every other
-// number as an integer with thousands separators.
+// recall and retention as a percent with one, hours with one decimal, RTFx with one, false alarms
+// per 1,000 words with two, milliseconds with one, load averages with two, text as it is, and every
+// other number as an integer with thousands separators.
 export function format(pointer: string, value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value !== 'number') throw new Error(`docs/benchmarks/results.json: ${pointer} is not a number or text`);
   const key = pointer.slice(pointer.lastIndexOf('/') + 1);
   if (key.startsWith('wer') || pointer.startsWith('/reference/sets/')) return `${value.toFixed(2)}%`;
+  if (key.endsWith('Recall') || key.endsWith('Retention')) return `${value.toFixed(1)}%`;
   if (key === 'hours' || key === 'rtfx') return value.toFixed(1);
+  if (key === 'falseAlarmsPerThousandWords') return value.toFixed(2);
+  if (key.endsWith('Milliseconds')) return value.toFixed(1);
   if (pointer.includes('/loadAverage/')) return value.toFixed(2);
   return grouped(value);
 }

@@ -22,17 +22,22 @@ actor PersonalizationStore {
         var prepareBoosting: @Sendable (Bool) async -> Void
         /// A promotion of pairs seen in the same field: what to show, and the change set its Undo reverses (D12).
         var learned: @MainActor @Sendable (_ term: String, _ alias: String?, _ changeSetID: String) -> Void
+        /// The habits of writing style as the library now has them, and whether a new one is worth a notice: only when
+        /// the owner's own edit made it (add-writing-styles-and-languages D8).
+        var habits: @MainActor @Sendable (_ habits: StyleHabits, _ announces: Bool) -> Void
         var log: @Sendable (String) -> Void
 
         init(
             publish: @escaping @MainActor @Sendable (Published) -> Void,
             prepareBoosting: @escaping @Sendable (Bool) async -> Void,
             learned: @escaping @MainActor @Sendable (String, String?, String) -> Void = { _, _, _ in },
+            habits: @escaping @MainActor @Sendable (StyleHabits, Bool) -> Void = { _, _ in },
             log: @escaping @Sendable (String) -> Void = { HaloLog.store.notice("\($0, privacy: .public)") }
         ) {
             self.publish = publish
             self.prepareBoosting = prepareBoosting
             self.learned = learned
+            self.habits = habits
             self.log = log
         }
     }
@@ -206,12 +211,69 @@ actor PersonalizationStore {
         return id
     }
 
+    // MARK: Writing style (add-writing-styles-and-languages D8, D9)
+
+    /// Stores one dictation's signs and publishes what they add up to. A dictation that was deleted meanwhile teaches
+    /// nothing.
+    func styleSigns(
+        _ signs: [StyleSign], kind: WritingKind, source: WritingSignSource, from origin: LearnedOrigin,
+        at time: Date = Date()
+    ) async {
+        do {
+            let added = try await backend.recordWritingSigns(signs, kind: kind, source: source, from: origin, at: time)
+            guard added > 0 else { return }
+            hooks.log(PersonalizationLogLine.styleSigns(added: added))
+            await refreshHabits(announces: true)
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.style, reason: DictationHistory.reason(error)))
+        }
+    }
+
+    /// What a correction of `dictationID` now says about style, in place of what an earlier one said; none when it was
+    /// undone or changes no punctuation or capitals.
+    func correctionStyle(_ signs: [StyleSign], kind: WritingKind, of dictationID: String) async {
+        do {
+            try await backend.removeCorrectionSigns(dictationID: dictationID)
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.style, reason: DictationHistory.reason(error)))
+            return
+        }
+        if signs.isEmpty {
+            await refreshHabits(announces: false)
+        } else {
+            await styleSigns(signs, kind: kind, source: .correction, from: .dictation(dictationID))
+        }
+    }
+
+    /// Forgets the signs of a kind, or of one trait: Undo of a habit and Restore Defaults.
+    func forgetStyle(_ kind: WritingKind, trait: StyleTrait? = nil) async {
+        do {
+            try await backend.clearWritingSigns(kind: kind, trait: trait)
+            await refreshHabits(announces: false)
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.style, reason: DictationHistory.reason(error)))
+        }
+    }
+
+    /// Reads the habits the stored signs add up to: at library open, after signs change, and after a dictation leaves
+    /// or comes back.
+    func refreshHabits(announces: Bool) async {
+        do {
+            let habits = StyleHabits(signs: try await backend.writingSigns())
+            await hooks.habits(habits, announces)
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.style, reason: DictationHistory.reason(error)))
+        }
+    }
+
     /// Follows dictation history: a dictation deleted or put back may have taken or returned the words it taught
     /// (add-small-requests D2). Ends with the stream.
     func follow(_ changes: AsyncStream<DictationHistoryChange>) async {
         for await change in changes {
             switch change {
-            case .removed, .deletedAll, .reloaded: await rebuild()
+            case .removed, .deletedAll, .reloaded:
+                await rebuild()
+                await refreshHabits(announces: false)
             case .changed, .transcribing, .recoveredNotice, .notSaved: break
             }
         }

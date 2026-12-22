@@ -96,8 +96,8 @@ import Testing
                 "renameGraphIdentity", "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity",
                 "trashGraphIdentity",
                 "removeWorksAt", "endWorksAt", "replaceWorksAt", "bindIdentity", "editWord", "editSnippet",
-                "setStarred", "dismissCandidate",
-                "clearLearned", "teach", "teachWords", "addCandidateAsWord", "setCorrectedText", "nameNoteVersion",
+                "setStarred", "dismissCandidate", "clearLearned", "clearWritingSigns", "teach", "teachWords",
+                "addCandidateAsWord", "setCorrectedText", "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",
                 "linkMeetingCalendar", "branchConversationWithUndo",
             ], .notYet)
@@ -114,7 +114,7 @@ import Testing
                 "insertDictation", "markUntranscribed", "retryDictation", "setDictationOutcome", "setDictationText",
                 "dictationAudioCount", "dictationCount", "readFrames", "readSamples", "readSampleBuffer",
                 "readMeetingPlaybackFrames", "writeRecording", "learn", "learnInField", "recordCandidate",
-                "recordUse", "recordSnippetUse",
+                "recordUse", "recordSnippetUse", "recordWritingSigns", "removeCorrectionSigns",
                 // Meeting capture and processing.
                 "beginMeetingJournal", "finishMeetingJournal", "insertMeeting", "insertLiveSegments", "replaceSegments",
                 "addSpan", "commitFinalTranscript", "markFinalDone", "markFinalFailed", "setMeetingState",
