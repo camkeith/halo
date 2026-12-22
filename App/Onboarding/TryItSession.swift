@@ -46,10 +46,10 @@ struct TryItCleanup {
         return languages.first { $0.language.rawValue == code }?.language ?? .en
     }
 
-    /// Reads and writes `dictation.language`, so the choice here is the dictation language (add-dictation D12).
+    /// Reads and writes `dictation.language`, so the choice here is the main dictation language (add-dictation D12).
     var language: DictationLanguage {
-        get { settings.language }
-        set { settings.language = newValue }
+        get { settings.mainLanguage }
+        set { settings.setMainLanguage(newValue) }
     }
     /// The fastest measured test in this process, in seconds, for the Complete step.
     private(set) var fastest: Double?

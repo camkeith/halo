@@ -33,6 +33,8 @@ final class DictationWiring {
     let commonWords: SpellCheckerCommonWords
     /// The Teach Halo shortcut's action, set by the app once Teach Halo is wired (add-personalization D13).
     var teachHalo: @MainActor () -> Void = {}
+    /// The Switch language shortcut's action, set with the Language menus (add-writing-styles-and-languages D7).
+    var switchLanguage: @MainActor () -> Void = {}
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
@@ -84,8 +86,9 @@ final class DictationWiring {
         self.personalization = personalization
         let commonWords = SpellCheckerCommonWords()
         self.commonWords = commonWords
-        let vocabulary = PersonalizationSnapshot(commonWords: commonWords, language: { settings.language })
+        let vocabulary = PersonalizationSnapshot(commonWords: commonWords, language: { settings.mainLanguage })
         self.vocabulary = vocabulary
+        cleanupSettings.onStyleSigns = { id, kind, signs in vocabulary.styleSigns(signs, kind: kind, from: id) }
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
         self.accessibility = accessibility
@@ -131,9 +134,16 @@ final class DictationWiring {
                 learned: { id, pairs in vocabulary.learned(pairs, from: id) },
                 termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
+        // The app whose remembered language a dictation started now uses: the same one the controller aims at
+        // (add-writing-styles-and-languages D7).
+        settings.frontApp = { [weak self] in self?.dictationApp?.bundleID }
 
         shortcuts.handlers.dictation = { [weak self] action in
-            if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
+            switch action {
+            case .teachHalo: self?.teachHalo()
+            case .switchLanguage: self?.switchLanguage()
+            default: self?.controller.shortcutPressed(action)
+            }
         }
         // Open Today goes to the App, not the dictation controller (add-notes-editor D16).
         shortcuts.handlers.openToday = { [weak self] in self?.openToday() }
@@ -183,6 +193,9 @@ final class DictationWiring {
         observeMicrophoneSetting()
         observeLearning()
     }
+
+    /// The app a dictation started now goes to: Halo while its composer has the focus, else the one in front.
+    var dictationApp: FrontmostApp? { controller.inProcessTarget?()?.app ?? FrontmostApp.current() }
 
     /// History's Retry and recovery clean with the controller's settings and cleaner (add-dictation-cleanup D11).
     var retryCleanup: DictationRetryCleanup {

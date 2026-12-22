@@ -110,6 +110,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var meetings: MeetingsSources? = nil
         /// Opens the Keyboard Shortcuts window in front of Settings (add-onboarding-shortcuts D12).
         var showKeyboardShortcuts: @MainActor () -> Void = {}
+        /// The learned habits of writing style, for Undo and Restore Defaults in a kind's sheet
+        /// (add-writing-styles-and-languages D8); nil before the notices exist, and in tests that do not need them.
+        var styleNotice: @MainActor () -> StyleNotice? = { nil }
     }
 
     /// What Settings › Meetings reads and does.
@@ -214,8 +217,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// How often the meter samples the capture's level.
     private static let meterInterval: Duration = .milliseconds(33)
+    static let dictationPane = "Dictation"
     /// The pane that draws the meter.
-    static let meterPane = "Dictation"
+    static let meterPane = dictationPane
 
     init(sources: Sources) {
         self.sources = sources
@@ -225,7 +229,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         dictionary = DictionaryPaneModel(
             environment: DictionaryPaneModel.Environment(
                 store: sources.personalStore, commonWords: sources.commonWords,
-                language: { sources.settings.language },
+                language: { sources.settings.mainLanguage },
                 boosting: {
                     DictionaryPaneModel.boosting(
                         readiness: coordinator?.readiness[boosting], service: sources.speech()?.boosting)
@@ -292,6 +296,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     var selectedLanguageModel: ModelSpec.ID? { live.selectedLanguageModel }
 
+    /// Dictation, scrolled to one of its sections (Edit Languages…, the language toast's Open) or with a kind's Writing
+    /// style sheet open (add-writing-styles-and-languages D7, D8).
+    func showDictation(section: String, style: WritingKind? = nil) {
+        live.dictationOpening = SettingsLive.DictationOpening(
+            section: section, style: style, request: (live.dictationOpening?.request ?? 0) + 1)
+        show(tab: Self.dictationPane)
+    }
+
     /// Help › Acknowledgements: About, scrolled to its Acknowledgements section.
     func showAcknowledgements() {
         show(tab: "About")
@@ -345,6 +357,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         snippets.discardImport()
         isKey = false
         live.selectedLanguageModel = nil
+        live.dictationOpening = nil
         updateMeter()
         speechTask?.cancel()
         speechTask = nil
@@ -470,8 +483,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             setCommands: { settings.commands = $0 },
             openModels: { [weak self] in self?.show(tab: "Models") },
             setLanguage: { id in
-                if let language = DictationLanguage(rawValue: id) { settings.language = language }
+                if let language = DictationLanguage(rawValue: id) { settings.setMainLanguage(language) }
             },
+            addLanguage: { id in
+                if let language = DictationLanguage(rawValue: id) { settings.addLanguage(language) }
+            },
+            removeLanguage: { id in
+                if let language = DictationLanguage(rawValue: id) { settings.removeLanguage(language) }
+            },
+            setAppLanguage: { app, id in
+                if let language = DictationLanguage(rawValue: id) { settings.choose(language, for: app) }
+            },
+            forgetAppLanguage: { settings.forgetLanguage(of: $0) },
             setMicrophone: { [weak self] uid in self?.choose(microphone: uid) },
             status: { [weak self] action in self?.perform(action) },
             openKeyboardSettings: { [weak self] in self?.sources.openPane(.keyboard) },
@@ -483,10 +506,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             setTrackpadFeedback: { settings.trackpadFeedback = $0 },
             setShowRecentDictations: { settings.showRecentDictations = $0 },
             setCleanupEnabled: { cleanup.enabled = $0 },
-            setCleanupStyle: { style in cleanup.style = CleanupStyle(rawValue: style.rawValue) ?? .standard },
+            setWritingPreset: { kind, preset in cleanup.setPreset(preset, for: kind) },
+            setWritingFinalPeriod: { kind, period in cleanup.setFinalPeriod(period, for: kind) },
+            setWritingLowercase: { kind, lowercase in cleanup.setLowercase(lowercase, for: kind) },
+            addAppToKind: { [weak self] kind in self?.chooseApp { cleanup.move($0, to: kind) } },
+            removeAppFromKind: { _, id in cleanup.removeApp(id) },
+            restoreKind: { [styles = sources.styleNotice] kind in
+                if let notice = styles() { notice.restoreDefaults(kind) } else { cleanup.restoreDefaults(for: kind) }
+            },
+            undoLearnedStyle: { [styles = sources.styleNotice] kind, trait in styles()?.undo(kind, trait) },
             setCleanupLists: { cleanup.lists = $0 },
             setCleanupMatchContext: { cleanup.matchContext = $0 },
-            addRulesOnlyApp: { [weak self] in self?.chooseRulesOnlyApp() },
+            addRulesOnlyApp: { [weak self] in self?.chooseApp { cleanup.add($0) } },
             removeRulesOnlyApp: { cleanup.remove($0) },
             restoreRulesOnlyDefaults: { cleanup.restoreDefaultRulesOnly() },
             downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) },
@@ -496,20 +527,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             showAllShortcuts: { [weak self] in self?.sources.showKeyboardShortcuts() })
     }
 
-    /// "Add App…": a file panel limited to applications, starting in /Applications, as a sheet on the window. The
-    /// chosen bundle's id joins the rules-only list.
-    private func chooseRulesOnlyApp() {
-        guard let window else { return }
+    /// "Add App…": a file panel limited to applications, starting in /Applications, as a sheet on the window, or on the
+    /// Writing style sheet while that is open. `add` gets the chosen bundle's id.
+    private func chooseApp(_ add: @escaping @MainActor @Sendable (String) -> Void) {
+        guard let window = window?.attachedSheet ?? window else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.directoryURL = URL(filePath: "/Applications")
         panel.prompt = "Add"
-        let cleanup = sources.cleanup
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return }
-            MainActor.assumeIsolated { cleanup.add(id) }
+            MainActor.assumeIsolated { add(id) }
         }
     }
 
@@ -701,6 +731,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var loginItemFailed = false
     var level = MicrophoneCapture.floor
     var selectedLanguageModel: ModelSpec.ID?
+    /// Where Dictation opens next; each request draws the pane anew, so it scrolls or opens its sheet again.
+    struct DictationOpening: Equatable {
+        var section: String
+        var style: WritingKind?
+        var request: Int
+    }
+    var dictationOpening: DictationOpening?
     /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
     var acknowledgementsRequest = 0
     /// Advanced's Copy Report just copied the report.
@@ -810,7 +847,10 @@ private struct DictationHost: View {
         var state = SettingsInputs.makeState(inputs)
         state.alsoAddToToday = sources.notes.dictationToToday
         return DictationSettingsView(
-            state: state, actions: actions, recorder: sources.recorder, appIcon: SettingsInputs.appIcon)
+            state: state, actions: actions, recorder: sources.recorder, appIcon: SettingsInputs.appIcon,
+            scrollTarget: live.dictationOpening?.section, openingStyle: live.dictationOpening?.style
+        )
+        .id(live.dictationOpening?.request ?? 0)
     }
 }
 

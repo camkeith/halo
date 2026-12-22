@@ -1254,6 +1254,7 @@ extension DictationsStore {
             if !pairs.isEmpty, let changeSet = try? await personal.learnCorrection(pairs, from: id) {
                 learned = Learned(dictationID: id, changeSetID: changeSet, pairs: pairs)
             }
+            await learnStyle(of: found, corrected: corrected)
         }
         let taught = learned?.changeSetID
         let previous = found.correctedText
@@ -1261,6 +1262,7 @@ extension DictationsStore {
             actionName: "Correction",
             undo: { model in
                 await model.setCorrection(id: id, text: previous, shown: before)
+                await model.learnStyle(of: found, corrected: previous ?? found.cleanedText)
                 if let taught {
                     if model.learned?.changeSetID == taught { model.learned = nil }
                     await model.environment.personalization()?.undo(taught)
@@ -1269,6 +1271,24 @@ extension DictationsStore {
             redo: { model in await model.setCorrection(id: id, text: corrected, shown: corrected) })
         await history?.post(.changed(id: id))
         await refresh(id: id)
+    }
+
+    /// What the correction says about punctuation and capitals in that kind of writing
+    /// (add-writing-styles-and-languages D8): codes, read against the text as Halo cleaned it. The latest text of the
+    /// dictation counts, so an Undo of the correction takes back what it said.
+    private func learnStyle(of found: DictationRecord, corrected: String) async {
+        // Raw words carry the speech engine's punctuation, and a snippet's text is the owner's own.
+        guard let settings = cleanup?.settings, let personal = environment.personalization(),
+            found.cleanupModel != nil, !found.aiEditUndone,
+            !found.replacements.contains(where: { $0.kind == .snippet })
+        else { return }
+        let signs =
+            environment.learnFromCorrections()
+            ? settings.correctionSigns(
+                bundleID: found.bundleID, cleaned: found.cleanedText, corrected: corrected,
+                language: Self.language(found.language))?.signs : nil
+        await personal.correctionStyle(
+            signs ?? [], kind: settings.writingKind(bundleID: found.bundleID), of: found.id)
     }
 
     /// Edit › Undo and Redo of Correct…: stores `text` (nil for no correction) and follows `shown` with Paste Last
