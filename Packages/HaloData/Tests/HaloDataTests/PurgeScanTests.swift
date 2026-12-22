@@ -871,3 +871,42 @@ extension PurgeScanTests {
                 lines: [.init(kind: .action, text: task, owner: owner, segmentIDs: [cited])]), for: input, at: time)
     }
 }
+
+extension PurgeScanTests {
+    /// add-graph-view O5: a pinned position is a coordinate the journal keeps for Undo. Erasing the node must
+    /// leave no layout row, no `change_field` payload and no coordinate text in any column or decrypted page.
+    @Test func anErasedNodeLeavesNoPinnedCoordinate() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let note = try await store.createNote(title: "Rail", body: "Plan", at: now)
+        let key = NoteGraph.noteKey(note)
+        // A coordinate that cannot occur by chance, so the page scan is meaningful.
+        let x = 764_321.5
+        let y = -912_845.25
+        let presentation = try #require(await store.graphPresentationFence.presentationID)
+        let access = GraphLayoutAccess(
+            scope: GraphEvidenceScope(notes: .all, meetings: .all), time: .during(nil),
+            generation: try await store.vaultExportGeneration(), presentationID: presentation)
+        let pin = try await store.setGraphPin(
+            .web, position: GraphLayoutPosition(id: key, x: x, y: y, pinned: true), access: access, at: now)
+        let tokens = ["764321.5", "-912845.25"]
+        #expect(try await textHit(store, token: tokens[0]) != nil, "the journal keeps the pinned coordinate")
+
+        try await store.deleteNoteNow(id: note)
+        #expect(try await store.undoChangeSet(id: pin.changeSetID, at: now).state == .tombstone)
+        let rows = try await store.withDatabase { db in
+            try Int.fetchOne(
+                db,
+                sql: """
+                    SELECT (SELECT COUNT(*) FROM graph_layout)
+                      + (SELECT COUNT(*) FROM change_field WHERE object_kind = 'graphPin')
+                    """) ?? -1
+        }
+        #expect(rows == 0)
+        #expect(try await !tokensRemain(store, tokens))
+    }
+}
