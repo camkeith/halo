@@ -18,7 +18,7 @@ struct CalendarSettingsPane: View {
             } footer: {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     Text(
-                        "Halo reads your calendar while Calendar is open. "
+                        "Halo reads your calendar while Calendar or Home's Overview is open. "
                             + "Event details stay in memory and are never saved by Halo."
                     )
                     Text(

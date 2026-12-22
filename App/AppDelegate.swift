@@ -2590,6 +2590,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             && needsAttention(
                 report: report, readiness: readiness, skipped: progress.skipped,
                 downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.attentionOrder)
+        // Home lists every cause from the same rule, with the listener and the failed checks the toasts leave out
+        // (add-home-dashboard D10). This runs under observation, so the list follows a grant or a check changing;
+        // the status menu's own row is built when that menu opens, where a list would be stale.
+        libraryModel.setAttention(
+            progress.completed
+                ? attentionItems(
+                    report: report, readiness: readiness, skipped: progress.skipped,
+                    downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.attentionOrder,
+                    listener: dictation.controller.listener,
+                    failedChecks: Set(selfTests?.checks.filter { $0.value.isFailed }.map(\.key) ?? []))
+                : [])
         notices.health(
             NoticeMapping.Health(report: report, listener: dictation.controller.listener, skipped: progress.skipped),
             needsAttention: attention)
@@ -2731,10 +2742,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             calendarSource: { [weak self] in self?.vaultGraphSources?.calendarReadAccess },
             contactsSource: { [weak self] in self?.vaultGraphSources?.contactsReadAccess },
+            attentionFix: { [weak self] in self?.applyAttentionFix($0) },
             homeShown: { [weak self] in self?.offerRecoveryOnHome() },
             needsRecovery: { [weak self] in self?.needsLibraryRecovery == true },
             enterRecovery: { [weak self] in Task { await self?.verifyVaultRecovery() } },
             savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
+    }
+
+    /// A Needs attention row's button on Home (add-home-dashboard D10): the same effects the notice actions use.
+    private func applyAttentionFix(_ fix: AttentionItem.Fix) {
+        switch fix {
+        case .openPane(let pane): pane.open()
+        case .openModels: showSettings(tab: "Models")
+        case .quitAndReopen: Relaunch.quitAndReopen()
+        }
     }
 
     /// Every new status, whoever read it, reaches the notch here; the status menu follows through `observeDictation`.

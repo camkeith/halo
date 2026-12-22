@@ -35,6 +35,8 @@ Write Markdown notes with links, tags and version history, or bring in an Obsidi
 
 <!-- Task 8.3: screenshots, shots 4 and 5. -->
 
+Home opens on an overview: what is on now, what needs you, what is due, and how today is going.
+
 [Everything Halo does, and what is planned](docs/features.md)
 
 ## Private by design
