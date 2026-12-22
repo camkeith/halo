@@ -44,6 +44,7 @@ nonisolated final class MCPTestRecords: MCPCallRecords {
         var rows: [MCPCallRecord] = []
         var refusesBegin = false
         var refusesEnd = false
+        var beginning: @Sendable () async -> Void = {}
     }
 
     private let state = Mutex(State())
@@ -52,6 +53,8 @@ nonisolated final class MCPTestRecords: MCPCallRecords {
     var states: [MCPCallRecord.State] { rows.map(\.state) }
     func refuseBegin(_ value: Bool) { state.withLock { $0.refusesBegin = value } }
     func refuseEnd(_ value: Bool) { state.withLock { $0.refusesEnd = value } }
+    /// Runs while a call is being recorded.
+    func whileBeginning(_ body: @escaping @Sendable () async -> Void) { state.withLock { $0.beginning = body } }
 
     func propose(_ call: MCPCallRecord) async throws {
         state.withLock { state in
@@ -62,7 +65,8 @@ nonisolated final class MCPTestRecords: MCPCallRecords {
     }
 
     func begin(_ call: MCPCallRecord) async throws -> MCPCallRecord {
-        try state.withLock { state in
+        await state.withLock { $0.beginning }()
+        return try state.withLock { state in
             if state.refusesBegin { throw Refused() }
             var row = call
             row.state = .sending

@@ -190,6 +190,22 @@ import Testing
         }
     }
 
+    /// The owner allows a call, then turns Offline on and off again before Halo has connected. What was allowed is over.
+    @Test func offlineForAMomentBeforeHaloConnectsEndsTheCall() async throws {
+        try await with(.always) { fixture, _ in
+            let network = fixture.network
+            fixture.records.whileBeginning {
+                await MainActor.run {
+                    network.setOffline(true)
+                    network.setOffline(false)
+                }
+            }
+            let outcome = try await run(fixture)
+            #expect(outcome.card?.state == .failed && outcome.card?.status == "Nothing was sent.")
+            #expect(fixture.server.calls.isEmpty && fixture.records.states == [.failed])
+        }
+    }
+
     @Test func aDroppedConnectionIsUnknownAndTheNextCallConnectsAgain() async throws {
         try await with(.always) { fixture, _ in
             fixture.server.fails(.dropped)

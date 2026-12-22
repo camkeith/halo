@@ -110,8 +110,11 @@ struct ConnectedToolsSection: View {
                     Button("Remove…") { removing = row }
                 }
                 .fixedSize()
+                .accessibilityLabel("Options for \(row.name)")
                 if !row.tools.isEmpty {
                     Button(open.contains(row.id) ? "Hide Tools" : "Show Tools") { toggle(row.id) }
+                        .accessibilityLabel(
+                            open.contains(row.id) ? "Hide the tools of \(row.name)" : "Show the tools of \(row.name)")
                 }
             }
         } label: {

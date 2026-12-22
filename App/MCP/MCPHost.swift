@@ -160,6 +160,8 @@ import Observation
         // Settings may have changed while the card waited, and connecting compares the tools with what the owner saw.
         // What they allowed must still be what is called.
         func check() throws { do { _ = try self.current(seen) } catch { throw Withdrawn(error: error) } }
+        // Offline ends what was allowed before it, also when it is off again by the time the server is connected.
+        let permit = tools.egress.permit()
         do {
             try check()
             try Task.checkCancellation()
@@ -182,6 +184,7 @@ import Observation
         do {
             let result = try await tools.use(seen.serverID) { connection in
                 try check()
+                guard (try? tools.egress.check(permit)) != nil else { throw MCPFailure.offline }
                 return try await connection.call(name: seen.name, arguments: arguments)
             }
             card.state = result.isError ? .refused : .sent
