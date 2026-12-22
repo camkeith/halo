@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import HaloUI
 import Testing
 
@@ -194,13 +195,15 @@ import Testing
             S.controlOptionFootnote
                 == "For keyboards without Fn. Off while VoiceOver runs, because VoiceOver uses these keys.")
         #expect(S.keySpaceTitle == "Fn + Space locks hands-free")
+        let place = HaloEdition.isAppStore ? "In a note" : "In a note or on text you select in any app"
         #expect(
-            fn.commandsFootnote == "In a note, hold Fn and Control, say what to do, then let go. "
-                + "For example: make a table from this note. Halo shows the result before it changes anything.")
+            fn.commandsFootnote == "\(place), hold Fn and Control, say what to do, then let go. "
+                + "For example: make a table from this note. Halo shows the result before it changes anything."
+                + (HaloEdition.isAppStore ? " In this edition voice commands work in Halo's notes." : ""))
         let chord = S(key: .controlOption).commandsFootnote
-        #expect(chord.hasPrefix("In a note, hold Control, Option and Command, say"))
+        #expect(chord.hasPrefix("\(place), hold Control, Option and Command, say"))
         #expect(chord.hasSuffix("Off while VoiceOver runs, because VoiceOver uses these keys."))
-        #expect(S(key: .rightCommand).commandsFootnote.hasPrefix("In a note, hold Right Command and Control, say"))
+        #expect(S(key: .rightCommand).commandsFootnote.hasPrefix("\(place), hold Right Command and Control, say"))
         #expect(
             S.Shortcut.allCases.map(\.title) == [
                 "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",

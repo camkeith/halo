@@ -4,7 +4,7 @@ Read `design.md` first. Branch from `develop` once `feature/engine-qwen4` has me
 
 Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only the four files in design D1.
 
-**Slices 1 and 2 were built on `feature/models-add` on 2026-12-21, before `agent-notes` merged; `ask-engine` merged while they were being finished.** Everything that needs the engine contract, the coordinator's model list or the Ask surface stays unticked and says so. Adding, checking, listing and removing a model work without it; design.md, "Lead decisions 2026-12-21", says how. The offer is off until something can use an added model (L2, task 1.29).
+**Slices 1 and 2 were built on `feature/models-add` on 2026-12-21, before `agent-notes` merged; `ask-engine` merged while they were being finished.** Everything that needs the engine contract, the coordinator's model list or the Ask surface stays unticked and says so. Adding, checking, listing and removing a model work without it; design.md, "Lead decisions 2026-12-21", says how. The offer is off until something can use an added model (L2, task 1.29). `agent-notes` is on develop since 2026-12-22, so the tasks that say they wait for it can be built.
 
 ## 1. Slice: add a model by name
 

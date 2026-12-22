@@ -264,6 +264,11 @@
                             }, keep: { true }) : nil))
         }
 
+        /// Let Ask change your library, off (add-agent-tools D17). Drawn as it will look once Ask has tools.
+        static func askChangesOffWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none, changesLibrary: .constant(false)))
+        }
+
         private final class FixtureCredentials: AskWebCredentialStore {
             let saved: Bool
             init(saved: Bool) { self.saved = saved }
@@ -277,7 +282,7 @@
             choices: [AskSettingsView.ModelChoice], web: AskWebProviderSettings.Provider, shortcut: Bool = false,
             refused: Bool = false, keep: AskSettingsView.KeepChats = .forever,
             question: AskSettingsView.RetentionQuestion? = nil, confirmsDeleteAll: Bool = false,
-            usesMemory: Binding<Bool>? = nil, memories: DeletionExtra? = nil
+            usesMemory: Binding<Bool>? = nil, memories: DeletionExtra? = nil, changesLibrary: Binding<Bool>? = nil
         ) -> AskSettingsView {
             let suite = "halo-fixture-ask-web-\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -301,7 +306,8 @@
                 keepChats: .constant(keep), retentionQuestion: question,
                 storage: AskSettingsHost.storageLine(312_000_000), shortcut: shortcutRows,
                 webSearchSection: AnyView(AskWebProviderSettingsSection(settings: provider)), getModel: {},
-                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll, usesMemory: usesMemory, memories: memories)
+                deleteAll: { _ in }, confirmsDeleteAll: confirmsDeleteAll, usesMemory: usesMemory, memories: memories,
+                changesLibrary: changesLibrary)
         }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(6, language: language, scrollTo: offset)

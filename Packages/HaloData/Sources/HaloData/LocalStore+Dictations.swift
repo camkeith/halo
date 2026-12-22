@@ -1140,9 +1140,8 @@ extension LocalStore {
     /// Commits with `synchronous = FULL`, so the commit is flushed with `F_FULLFSYNC`, then restores `NORMAL`.
     /// `synchronous` cannot change inside a transaction, so the transaction is opened here.
     func durableWrite<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
-        guard let pool else { throw StoreError.notOpen }
         let record = recordsSynchronous
-        let result = try await pool.writeWithoutTransaction { db -> (value: T, levels: [Int]) in
+        let result = try await writeWithoutStep { db -> (value: T, levels: [Int]) in
             var levels: [Int] = []
             var value: T?
             try db.execute(sql: "PRAGMA synchronous = FULL")

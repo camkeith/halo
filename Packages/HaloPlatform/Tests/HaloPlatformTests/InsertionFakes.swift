@@ -25,6 +25,8 @@ enum Clip: Sendable, Equatable {
     case plain(String)
     case userCopy
     case restored
+    /// Emptied: a restore of no items, or one the pasteboard refused after it cleared.
+    case cleared
 }
 
 /// How the fake target reacts to an AX write or to keyed text.
@@ -35,6 +37,8 @@ enum Landing: Sendable {
     case ignores
     /// Something else appears.
     case wrong
+    /// A slow app: the text appears at the caret only at the first read this long after the chord.
+    case late(Duration)
 }
 
 /// One posted event as the fake target saw it.
@@ -57,6 +61,8 @@ final class World: AccessibilityClient {
         var writeLanding = Landing.lands
         var keyLanding = Landing.lands
         var axWrites = 0
+        /// AX read-backs of the element, to see that a cancelled insertion does not poll faster.
+        var readBacks = 0
         var clip = Clip.user
         var changeCount = 10
         var served = false
@@ -68,11 +74,15 @@ final class World: AccessibilityClient {
         var targetReadAt: Duration?
         var restoresWhenTargetRead: Int?
         var chordAt: Duration?
+        /// The first typed key, for a typed insertion that lands `.late`.
+        var typedAt: Duration?
         var copyAtFirstRead = false
         var heldPolls = 0
         var flagCalls = 0
         var flagCallsAtFirstPost: Int?
         var onModifierPoll: (@Sendable () -> Void)?
+        /// Keyed text a `late` target has not shown yet.
+        var latePending: String?
     }
 
     private struct WriteHold: Sendable {
@@ -112,6 +122,7 @@ final class World: AccessibilityClient {
                 update { state in
                     if state.flagCallsAtFirstPost == nil { state.flagCallsAtFirstPost = state.flagCalls }
                     if posted.down, posted.keyCode == 9 { state.chordAt = now }
+                    if posted.down, posted.keyCode == 0, state.typedAt == nil { state.typedAt = now }
                     state.events.append(posted)
                 }
             })
@@ -158,7 +169,7 @@ final class World: AccessibilityClient {
             state.axWrites += 1
             switch state.writeLanding {
             case .lands: Self.insert(text, into: &state.value)
-            case .ignores: break
+            case .ignores, .late: break
             case .wrong: Self.insert("zz", into: &state.value)
             }
         }
@@ -168,6 +179,7 @@ final class World: AccessibilityClient {
     func readBack(token: ElementToken) async -> TextState? {
         let now = clock.now
         return update { state in
+            state.readBacks += 1
             applyEvents(&state, now: now)
             if state.copyAtFirstRead, state.events.contains(where: { $0.keyCode == 9 }) {
                 state.copyAtFirstRead = false
@@ -185,6 +197,12 @@ final class World: AccessibilityClient {
     func selectedText(token: ElementToken) async -> String? { nil }
 
     private func applyEvents(_ state: inout State, now: Duration) {
+        if case .late(let delay) = state.keyLanding, let text = state.latePending,
+            let chord = state.chordAt ?? state.typedAt, now - chord >= delay
+        {
+            state.latePending = nil
+            Self.insert(text, into: &state.value)
+        }
         let pending = state.events.dropFirst(state.applied)
         guard !pending.isEmpty else { return }
         state.applied = state.events.count
@@ -205,6 +223,7 @@ final class World: AccessibilityClient {
         case .lands: Self.insert(text, into: &state.value)
         case .ignores: break
         case .wrong: Self.insert("zz", into: &state.value)
+        case .late: state.latePending = text
         }
     }
 
@@ -222,6 +241,8 @@ final class FakePasteboard: PasteboardWriting {
     let world: World
     var accessBehavior: PasteboardAccess = .default
     var rejectsPlainWrites = false
+    /// The pasteboard clears, then refuses the restored items.
+    var rejectsRestore = false
 
     init(world: World) { self.world = world }
 
@@ -237,13 +258,14 @@ final class FakePasteboard: PasteboardWriting {
 
     func restore(_ snapshot: ClipboardSnapshot) -> Bool {
         let now = world.clock.now
+        let rejects = rejectsRestore
         world.update { state in
             state.restores += 1
             state.restoredAt = now
-            state.clip = .restored
+            state.clip = snapshot.items.isEmpty || rejects ? .cleared : .restored
             state.changeCount += 1
         }
-        return true
+        return !rejects
     }
 
     private func write(_ clip: Clip) -> Int {

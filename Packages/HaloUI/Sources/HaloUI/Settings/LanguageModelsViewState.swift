@@ -101,13 +101,16 @@ public struct LanguageModelsInput: Sendable, Equatable {
         public var memoryBytes: Int64?
         /// Bytes a stopped download keeps in staging while the model reads as not downloaded (after Cancel).
         public var stagedBytes: Int64
+        /// Ask's tools cannot change the library with it (add-agent-tools D17): its template has no tool dialect, or
+        /// it did not pass the bars for changes.
+        public var answersOnly: Bool
 
         public init(
             id: String, name: String, bytes: Int64, revision: String, hallmark: String, phase: Phase,
             main: Bool = false, resident: Bool = false, quickCheck: QuickCheck = .notRun, activity: Activity = .none,
             speed: Speed? = nil, unavailableReason: String? = nil, loadSeconds: Double? = nil,
             quickCheckSeconds: Double? = nil, lab: Lab? = nil, nextMainName: String? = nil, refusal: String? = nil,
-            memoryBytes: Int64? = nil, stagedBytes: Int64 = 0
+            memoryBytes: Int64? = nil, stagedBytes: Int64 = 0, answersOnly: Bool = false
         ) {
             self.id = id
             self.name = name
@@ -128,6 +131,7 @@ public struct LanguageModelsInput: Sendable, Equatable {
             self.refusal = refusal
             self.memoryBytes = memoryBytes
             self.stagedBytes = stagedBytes
+            self.answersOnly = answersOnly
         }
     }
 
@@ -544,8 +548,13 @@ public struct LanguageModelsViewState: Sendable, Equatable {
         case .waitsForIdle: return waitsForIdle
         case .none: break
         }
-        return model.speed.map(speedWords)
+        let speed = model.speed.map(speedWords)
+        guard model.answersOnly else { return speed }
+        return [speed, answersOnly].compactMap { $0 }.joined(separator: " · ")
     }
+
+    /// The installed model's line when Ask cannot change the library with it.
+    public static let answersOnly = "Answers only"
 
     private static func actions(_ model: LanguageModelsInput.Model, input: LanguageModelsInput) -> [Action] {
         if model.unavailableReason != nil {

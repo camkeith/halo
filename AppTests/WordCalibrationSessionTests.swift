@@ -504,7 +504,7 @@ import Testing
         }
         rig.session.actions.toggleTake()
         #expect(await eventually { rig.speech.samples >= 16_000 })
-        await meeting.coordinator.toggle()
+        await meeting.coordinator.start(source: .manual)
         #expect(micsWhenEnded == [0])
         #expect(rig.capture.stops == 1)
         #expect(rig.read?.stage == .problem(.meeting))

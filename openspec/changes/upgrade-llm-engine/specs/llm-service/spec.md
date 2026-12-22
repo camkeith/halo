@@ -33,7 +33,7 @@ The loader SHALL map, and SHALL NOT read, a quantized embedding table that has m
 - **THEN** its rows equal those of the same table held in memory, and no temporary copy is written
 
 ### Requirement: Model preparation without GPU work
-The loader SHALL run the model's own preparation step on the CPU after the weights are in place, so a load submits no GPU work that a key press would wait for.
+The loader SHALL run the model's own preparation step on the CPU after the weights are in place, so that joining the projections submits no GPU work. Mapping the weights is GPU work of its own, which the requirement "Dictation comes before mapping weights" covers.
 
 #### Scenario: Joined projections
 - **WHEN** a Qwen3.5 model loads

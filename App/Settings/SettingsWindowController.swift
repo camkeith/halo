@@ -1052,7 +1052,9 @@ struct AskSettingsHost: View {
             usesMemory: settings.memory.isOffered ? $settings.usesMemory : nil,
             memories: .memories(from: "your chats", in: sources.store, isOffered: settings.memory.isOffered) {
                 try await $0.memoryLoss(fromAll: .ask)
-            }
+            },
+            // Shown once Ask has tools (add-agent-tools D17).
+            changesLibrary: AgentOffer.isEnabled ? $settings.changesLibrary : nil
         )
         .task { await refreshStorage() }
     }

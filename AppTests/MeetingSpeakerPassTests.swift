@@ -20,7 +20,7 @@ import Testing
     }
 
     private func room(_ rig: MeetingRig) async throws -> String {
-        await rig.coordinator.toggle()
+        await rig.coordinator.start(source: .manual)
         let id = try #require(rig.coordinator.currentMeetingID)
         try await speak(rig, callAudio: false)
         return id
