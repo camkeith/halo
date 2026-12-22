@@ -15,6 +15,8 @@ nonisolated protocol MeetingPageStore: Sendable {
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
     func trashMeeting(id: String, at time: Date) async throws -> String
     func nameMeetingSpeakers(meetingID: String, names: [String: String?], at time: Date) async throws -> String?
+    func removeMeetingMark(id: String) async throws
+    func restoreMeetingMark(_ mark: MeetingMark) async throws -> Bool
 }
 
 extension LocalStore: MeetingPageStore {}
@@ -62,6 +64,8 @@ extension LocalStore: MeetingPageStore {}
     /// The meeting moved to Trash from this page; its host closes.
     private(set) var deleted = false
     private(set) var summaryRecord: MeetingSummaryRecord?
+    /// The stored marks behind the page's mark rows, for Remove and its Undo (add-notch-meetings D14).
+    @ObservationIgnored private var marks: [MeetingMark] = []
     /// The last Redact did not finish; the page says so once.
     var redactFailure: RedactFailure?
     private var tooShort = false
@@ -223,7 +227,8 @@ extension LocalStore: MeetingPageStore {}
     }
 
     private func apply(_ snapshot: MeetingPlaybackSnapshot?) {
-        input = snapshot.map { makeInput($0.record, segments: $0.segments, speakers: $0.speakers) }
+        marks = snapshot?.marks ?? []
+        input = snapshot.map { makeInput($0.record, segments: $0.segments, speakers: $0.speakers, marks: $0.marks) }
         tooShort = MeetingSummaryWriter.isTooShort(
             (snapshot?.segments ?? []).map {
                 MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
@@ -252,6 +257,7 @@ extension LocalStore: MeetingPageStore {}
             nameSpeakers: { [weak self] names in self?.run { await $0.nameSpeakers(names) } },
             tellSpeakersApart: { [weak self] in self?.run { await $0.tellSpeakersApart() } },
             downloadSpeakerModel: { [weak self] in self?.context.downloadSpeakerModel() },
+            removeMark: { [weak self] id in self?.run { await $0.removeMark(id) } },
             rowAppeared: rowAppeared)
     }
 
@@ -284,6 +290,33 @@ extension LocalStore: MeetingPageStore {}
         await journal(actionName: MeetingSpeakersSheetState.undoName) { store, now in
             try await store.nameMeetingSpeakers(meetingID: self.id, names: names, at: now)
         }
+    }
+
+    /// Remove on a mark's row. A mark is a time without words, so it is not journaled: Undo puts the same mark back
+    /// (add-notch-meetings D14).
+    func removeMark(_ id: String) async {
+        if let mark = marks.first(where: { $0.id == id }) { await remove(mark) }
+    }
+
+    private func remove(_ mark: MeetingMark) async {
+        let store = context.store
+        do {
+            try await store.removeMeetingMark(id: mark.id)
+        } catch {
+            HaloLog.app.notice("meeting journal failed reason=mark")
+            return
+        }
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                // Registered while undoing, so this one is the Redo.
+                model.undoManager?.registerUndo(withTarget: model) { model in
+                    MainActor.assumeIsolated { model.run { await $0.remove(mark) } }
+                }
+                model.undoManager?.setActionName(MeetingViewState.removeMark)
+                model.run { _ in _ = try? await store.restoreMeetingMark(mark) }
+            }
+        }
+        undoManager?.setActionName(MeetingViewState.removeMark)
     }
 
     /// Tell Speakers Apart for a meeting recorded before the model or with the switch off: the owner chose it, so
@@ -482,7 +515,7 @@ extension LocalStore: MeetingPageStore {}
     // MARK: Mapping
 
     private func makeInput(
-        _ record: MeetingRecord, segments: [MeetingSegment], speakers: [MeetingSpeakerRecord]
+        _ record: MeetingRecord, segments: [MeetingSegment], speakers: [MeetingSpeakerRecord], marks: [MeetingMark]
     ) -> MeetingViewInput {
         let coordinator = context.coordinator
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
@@ -516,6 +549,7 @@ extension LocalStore: MeetingPageStore {}
                     isFinal: segment.pass == .final, speakerID: segment.speakerID)
             },
             gaps: record.spans.compactMap(Self.gap),
+            marks: marks.map { MeetingMarkInput(id: $0.id, milliseconds: $0.atMs) },
             finalEngine: record.finalEngine.flatMap(SpeechEngineID.init(rawValue:))?.displayName,
             finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio,
             audioDeletedOn: record.state == .failed ? LocalStore.failedMeetingAudioDeletion(record) : nil,
@@ -529,8 +563,11 @@ extension LocalStore: MeetingPageStore {}
     }
 
     private func option(_ language: DictationLanguage) -> MeetingLanguageOption {
-        let name = context.locale.localizedString(forLanguageCode: language.rawValue)?.capitalized ?? language.rawValue
-        return MeetingLanguageOption(id: language.rawValue, name: name)
+        MeetingLanguageOption(id: language.rawValue, name: Self.languageName(language, locale: context.locale))
+    }
+
+    static func languageName(_ language: DictationLanguage, locale: Locale) -> String {
+        locale.localizedString(forLanguageCode: language.rawValue)?.capitalized ?? language.rawValue
     }
 
     /// The spans the transcript draws: pauses, dictations and lost call audio. Route and gate spans are not gaps, and

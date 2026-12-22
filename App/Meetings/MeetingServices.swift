@@ -20,6 +20,8 @@ protocol MeetingStore: Sendable {
         meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool,
         redactionGeneration: Int) async throws
     func addSpan(meetingID: String, _ span: MeetingSpan) async throws
+    func addMeetingMark(meetingID: String, atMs: Int, at time: Date) async throws -> MeetingMark?
+    func removeMeetingMark(id: String) async throws
     func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int
     func setMeetingState(
         id: String, _ state: MeetingState, endedAt: Date?, durationMs: Int?, autoStopReason: String?) async throws

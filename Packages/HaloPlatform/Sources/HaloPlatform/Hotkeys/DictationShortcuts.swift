@@ -9,6 +9,9 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
     /// Starts or stops a meeting from anywhere (add-meeting-capture D18).
     case recordMeeting
+    /// Marks a moment of the recording (add-notch-meetings D14). Registered by `MarkMomentShortcut` only while a
+    /// meeting records, never by `install`.
+    case markMoment
     /// Adds the selected word to the dictionary (add-personalization D13).
     case teachHalo
     /// Opens today's note from any app (add-notes-editor D16).
@@ -26,6 +29,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
         case .recordMeeting: "Record meeting"
+        case .markMoment: "Mark moment"
         case .teachHalo: "Teach Halo the selected word"
         case .openToday: "Open Today"
         case .quickAsk: "Quick Ask"
@@ -63,6 +67,8 @@ public struct ShortcutHandlers {
             dictation(action)
         // Registered and handled by `QuickAskShortcut` (add-ask D12), never through `install()`.
         case .quickAsk: break
+        // Registered and handled by `MarkMomentShortcut` (add-notch-meetings D14), only while a meeting records.
+        case .markMoment: break
         case .showHaloControls: showHaloControls()
         case .hideWhilePresenting: hideWhilePresenting()
         case .undoAIEdit: undoAIEdit()
@@ -197,18 +203,32 @@ public final class LiveShortcuts {
             isEnabled: { KeyboardShortcuts.isEnabled(for: .quickAsk) })
     }
 
-    /// Every recorded shortcut except the session-only pause chord and Quick Ask, which `QuickAskShortcut`
-    /// registers only after the user agreed to it (add-ask D12).
-    private static let alwaysOn = ShortcutAction.allCases.filter { $0 != .pauseDictation && $0 != .quickAsk }
+    /// The Mark Moment chord's registration (add-notch-meetings D14): its handler is installed only by
+    /// `MarkMomentShortcut`, while a meeting records.
+    public var markMomentRegistration: MarkMomentShortcut.Registration {
+        MarkMomentShortcut.Registration(
+            register: { onPress in
+                KeyboardShortcuts.removeHandler(for: .markMoment)
+                KeyboardShortcuts.onKeyDown(for: .markMoment) { onPress() }
+            },
+            unregister: { KeyboardShortcuts.removeHandler(for: .markMoment) })
+    }
+
+    /// Every recorded shortcut except the session-only pause chord, Quick Ask, which `QuickAskShortcut` registers only
+    /// after the user agreed to it (add-ask D12), and Mark Moment, which is Halo's only while a meeting records
+    /// (add-notch-meetings D14).
+    static let alwaysOn = ShortcutAction.allCases.filter {
+        $0 != .pauseDictation && $0 != .quickAsk && $0 != .markMoment
+    }
 
     /// Disables (`true`) or re-enables (`false`) the always-on shortcuts while the onboarding
     /// Shortcuts step shows (D4). Pause stays disabled either way, as `install()`
     /// leaves it. KeyboardShortcuts keeps disabled names in memory only, so a quit or crash
     /// never leaves a shortcut off.
     public func suspend(_ on: Bool) {
-        // Quick Ask too, so its probe never reads Halo's own registration as another app's; enabling it again
-        // registers it only while `QuickAskShortcut` holds a handler.
-        let names = (Self.alwaysOn + [.quickAsk]).map(\.name)
+        // Quick Ask and Mark Moment too, so their probes never read Halo's own registration as another app's; enabling
+        // them again registers each only while its owner holds a handler.
+        let names = (Self.alwaysOn + [.quickAsk, .markMoment]).map(\.name)
         if on {
             KeyboardShortcuts.disable(names)
         } else {
@@ -321,6 +341,7 @@ extension ShortcutAction {
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
         case .recordMeeting: .recordMeeting
+        case .markMoment: .markMoment
         case .teachHalo: .teachHalo
         case .openToday: .openToday
         case .quickAsk: .quickAsk
@@ -346,6 +367,8 @@ extension ShortcutAction {
             .init(
                 carbonKeyCode: Int(DictationShortcuts.recordMeetingDefault.keyCode),
                 carbonModifiers: Int(DictationShortcuts.recordMeetingDefault.carbonModifiers))
+        // Reserved for it since add-library-views; other apps have it back whenever nothing records.
+        case .markMoment: .init(.b, modifiers: [.option, .command])
         // Stored as the name's initial so the dictation recorder refuses it; registered only once seen (add-ask D12).
         case .quickAsk: .init(.k, modifiers: [.control, .command])
         // The first candidate of improve-notch-island D20 that Halo's tables do not refuse (task 11.1):
@@ -368,6 +391,7 @@ extension KeyboardShortcuts.Name {
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
     fileprivate static let recordMeeting = Self(
         "recordMeeting", initial: ShortcutAction.recordMeeting.defaultShortcut)
+    fileprivate static let markMoment = Self("markMoment", initial: ShortcutAction.markMoment.defaultShortcut)
     fileprivate static let teachHalo = Self("teachHalo")
     fileprivate static let quickAsk = Self("quickAsk", initial: ShortcutAction.quickAsk.defaultShortcut)
     fileprivate static let showHaloControls = Self(

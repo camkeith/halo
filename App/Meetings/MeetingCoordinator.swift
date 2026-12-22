@@ -112,6 +112,9 @@ enum MeetingStartSource: Sendable, Equatable {
         var lastDiskCheck: Date
         var othersLostShown = false
         var paused = false
+        /// Me's confirmed words on speakers, waiting for the call's (`captionHoldMilliseconds`), with when they came.
+        /// Filled only while the captions card shows (add-notch-meetings D13).
+        var heldCaptions: [(segment: LiveTranscriptSegment, at: Int)] = []
 
         init(
             id: String, recorder: MeetingRecorder, captions: LiveCaptions, offsetMs: Int, inPerson: Bool,
@@ -139,6 +142,9 @@ enum MeetingStartSource: Sendable, Equatable {
     static let silenceSeconds: TimeInterval = 15 * 60
     static let resumeSeconds: TimeInterval = 120
     static let diskCheckSeconds: TimeInterval = 60
+    /// How long the captions card waits with Me's words while the call plays through the speakers. The two tracks are
+    /// confirmed on their own, so the call's words can come after their echo; by then they are here to compare with.
+    static let captionHoldMilliseconds = 3_000
     static let sleepAcknowledgeDeadline = Duration.seconds(20)
     static let refuseBelowBytes: Int64 = 1_000_000_000
     static let warnBelowBytes: Int64 = 2_000_000_000
@@ -151,8 +157,8 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Ticks handled, so tests can wait for one.
     private(set) var ticks = 0
 
-    /// Posts a notice, or the summary's toast (no notice), through `NoticeCenter.postToast`; false when no presenter
-    /// took it.
+    /// Posts a notice, or the summary's or a mark's toast (no notice), through `NoticeCenter.postToast`; false when no
+    /// presenter took it.
     @ObservationIgnored var onToast: (@MainActor (MeetingNotice?, NoticeCenter.FeatureToast) -> Bool)?
     /// Withdraws a toast by its key (`NoticeCenter.retireToast`).
     @ObservationIgnored var onRetireToast: (@MainActor (String) -> Void)?
@@ -165,6 +171,16 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
     @ObservationIgnored var onOpenSettings: (@MainActor () -> Void)?
     @ObservationIgnored var willCapture: (@MainActor () -> Void)?
+    /// The live captions card's words (add-notch-meetings D13), set only while the card shows: each update of a track,
+    /// with the words of the call that the microphone picked up left out of Me.
+    @ObservationIgnored var onCaption: (@MainActor (MeetingTrack, LiveTranscriptUpdate) -> Void)? {
+        didSet { if onCaption == nil { live?.heldCaptions = [] } }
+    }
+    /// Whether a moment can be marked now: a meeting records and is not paused. Mark Moment's chord is Halo's only then
+    /// (add-notch-meetings D14).
+    @ObservationIgnored var onCanMark: (@MainActor (Bool) -> Void)?
+    /// The recording meeting's language changed, so the card's words are in the old one.
+    @ObservationIgnored var onLanguageChanged: (@MainActor () -> Void)?
     /// A final transcript was written, so its summary can start (add-meeting-notes).
     @ObservationIgnored var onTranscript: (@MainActor (String) -> Void)?
     @ObservationIgnored let postPass: MeetingPostPass
@@ -227,12 +243,19 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// The app is quitting: the assertion goes; an open journal is recovered at the next launch.
     func applicationWillTerminate() {
+        onCanMark?(false)
         dependencies.power.release()
         dependencies.sleep.stop()
     }
 
     /// The meeting being recorded or paused.
     var currentMeetingID: String? { live?.id }
+
+    /// Show live captions while recording (add-notch-meetings D13), for the dial, the status menu and the card.
+    var showsLiveCaptions: Bool {
+        get { dependencies.settings.showLiveCaptions }
+        set { dependencies.settings.showLiveCaptions = newValue }
+    }
 
     /// The louder track's smoothed level for the bar.
     var level: Double { live?.recorder.level ?? MicrophoneCapture.floor }
@@ -301,6 +324,7 @@ enum MeetingStartSource: Sendable, Equatable {
         guard let live, !live.paused else { return }
         live.recorder.pause()
         live.paused = true
+        onCanMark?(false)
         dependencies.power.release()
         activity = .paused(live.id)
         dependencies.announcer.announce(.paused)
@@ -324,6 +348,7 @@ enum MeetingStartSource: Sendable, Equatable {
             return
         }
         live.paused = false
+        onCanMark?(true)
         live.lastSpeech = dependencies.now()
         dependencies.power.create()
         activity = .recording(live.id)
@@ -343,6 +368,7 @@ enum MeetingStartSource: Sendable, Equatable {
     private func stop(reason: MeetingStopReason, sleep: SleepStop?) async {
         guard let live else { return }
         self.live = nil
+        onCanMark?(false)
         stopping = true
         defer { stopping = false }
         let id = live.id
@@ -418,6 +444,7 @@ enum MeetingStartSource: Sendable, Equatable {
         try? await dependencies.store.setMeetingLanguage(id: id, language: language.rawValue)
         guard let live, live.id == id else { return }
         await live.captions.reopen(in: language)
+        onLanguageChanged?()
     }
 
     /// The meeting header's In person switch (D1): journaled; while recording, on stops the tap and off starts it.
@@ -674,6 +701,7 @@ enum MeetingStartSource: Sendable, Equatable {
         dependencies.power.create()
         elapsedMilliseconds = offsetMs
         activity = .recording(id)
+        onCanMark?(true)
         dependencies.announcer.announce(.started)
         HaloLog.app.notice("meeting state=recording")
         HaloLog.app.notice("meeting route=\(route.rawValue, privacy: .public)")
@@ -749,7 +777,7 @@ enum MeetingStartSource: Sendable, Equatable {
                 live.lastSpeech = dependencies.now()
                 live.anySpeech = true
             }
-            store(update.confirmed, of: track, in: live)
+            showCaptions(store(update.confirmed, of: track, in: live), update, of: track, in: live)
         case .gap(let gap):
             guard let reason = MeetingSpanReason(rawValue: gap.reason.rawValue) else { return }
             let span = MeetingSpan(
@@ -779,8 +807,12 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     /// Stores confirmed live captions (recorder timeline) on the meeting timeline and runs bleed detection (D10).
-    private func store(_ segments: [LiveTranscriptSegment], of track: MeetingTrack, in live: Live) {
-        guard !segments.isEmpty else { return }
+    /// Returns the ones the captions card may show: all but Me's that repeat the call (add-notch-meetings D13).
+    @discardableResult
+    private func store(
+        _ segments: [LiveTranscriptSegment], of track: MeetingTrack, in live: Live
+    ) -> [LiveTranscriptSegment] {
+        guard !segments.isEmpty else { return [] }
         let placed = segments.map { segment in
             LiveTranscriptSegment(
                 startMilliseconds: live.offsetMs + segment.startMilliseconds,
@@ -802,19 +834,47 @@ enum MeetingStartSource: Sendable, Equatable {
             try await store.insertLiveSegments(
                 meetingID: id, track: track, segments: drafts, onSpeakers: false, redactionGeneration: generation)
         }
-        guard !live.inPerson else { return }
+        guard !live.inPerson else { return placed }
+        var shown: [LiveTranscriptSegment] = []
         for segment in placed {
             switch track {
             case .others:
                 live.bleed.addOthers(segment)
+                shown.append(segment)
             case .me:
-                guard live.bleed.addMe(segment).turnGateOn else { continue }
+                let verdict = live.bleed.addMe(segment)
+                if !verdict.bleed { shown.append(segment) }
+                guard verdict.turnGateOn else { continue }
                 live.gateSince = segment.startMilliseconds
                 let captions = live.captions
                 Task { await captions.setGate(true) }
                 HaloLog.app.notice("meeting bleed gate=on")
             }
         }
+        return shown
+    }
+
+    /// Hands one update to the captions card (add-notch-meetings D13). While the call plays through the speakers, Me's
+    /// confirmed words wait for the call's and are checked against them once more, and Me's tentative words, which
+    /// nothing checks, stay out.
+    private func showCaptions(
+        _ confirmed: [LiveTranscriptSegment], _ update: LiveTranscriptUpdate, of track: MeetingTrack, in live: Live
+    ) {
+        // The recorder's last updates come while Stop saves: they are stored, but the card is on its way out.
+        guard let onCaption, self.live === live else { return }
+        let mayEcho = track == .me && !live.inPerson && live.speakersSince != nil
+        let now = live.milliseconds
+        if mayEcho {
+            live.heldCaptions += confirmed.map { (segment: $0, at: now) }
+        } else {
+            onCaption(
+                track, LiveTranscriptUpdate(confirmed: confirmed, volatile: update.volatile, speech: update.speech))
+        }
+        let due = live.heldCaptions.prefix { now - $0.at >= Self.captionHoldMilliseconds }
+        live.heldCaptions.removeFirst(due.count)
+        let words = due.map { $0.segment }.filter { !live.bleed.repeatsCall($0) }
+        guard mayEcho || !words.isEmpty else { return }
+        onCaption(.me, LiveTranscriptUpdate(confirmed: words, volatile: "", speech: update.speech))
     }
 
     /// Ends the open speakers and bleed-gate spans at `end`.
@@ -1023,6 +1083,40 @@ enum MeetingStartSource: Sendable, Equatable {
             onRetireToast?(MeetingToasts.recoveredKey)
         }
         meetingSeen(id)
+    }
+
+    // MARK: Mark Moment (add-notch-meetings D14)
+
+    /// Stores the time of the press on the meeting's timeline and confirms it with a toast that offers Undo. Nothing
+    /// happens while no meeting records, while it is paused, or within 2 s of another mark (a double press).
+    func markMoment() {
+        guard let live, !live.paused else { return }
+        let id = live.id
+        // The press itself, not the last second already saved.
+        let at = live.offsetMs + live.recorder.timelineMilliseconds
+        let store = dependencies.store
+        let now = dependencies.now()
+        // In line with the other writes: after the state a Start or Resume just wrote, because the store marks only a
+        // recording meeting, and before a Stop that follows at once.
+        let previous = writes
+        let work = Task {
+            await previous?.value
+            do {
+                guard let mark = try await store.addMeetingMark(meetingID: id, atMs: at, at: now) else { return }
+                HaloLog.app.notice("meeting mark ok=1")
+                _ = onToast?(nil, MeetingToasts.momentMarked { [weak self] in self?.unmark(mark) ?? false })
+            } catch {
+                HaloLog.app.notice("meeting journal failed reason=mark")
+            }
+        }
+        writes = work
+        toastWork = work
+    }
+
+    private func unmark(_ mark: MeetingMark) -> Bool {
+        let store = dependencies.store
+        toastWork = Task { try? await store.removeMeetingMark(id: mark.id) }
+        return true
     }
 
     // MARK: Summary ready (add-notch-meetings D11)

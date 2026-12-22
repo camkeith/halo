@@ -190,6 +190,9 @@ import Testing
         "Pause Meeting": .control(.pauseMeeting),
         "Resume Meeting": .control(.pauseMeeting),
         "Open Meeting": .control(.openMeeting),
+        "Mark Moment": .control(.markMoment),
+        "Show Live Captions": .control(.captions),
+        "Hide Live Captions": .control(.captions),
         "Paste Last Transcript as Spoken": .more,
         "Copy Last Transcript as Spoken": .more,
         "Undo AI Edit": .more,
@@ -256,7 +259,7 @@ import Testing
             menu(Dictation(state: .listening(.handsFree, sessionID: session), engine: .ultra)),
             menu(Dictation(state: .paused(.handsFree, sessionID: session), engine: .ultra)),
             menu(idle, Meeting(activity: .recording("m1"), elapsedMilliseconds: 754_000)),
-            menu(idle, Meeting(activity: .paused("m1"), elapsedMilliseconds: 754_000)),
+            menu(idle, Meeting(activity: .paused("m1"), elapsedMilliseconds: 754_000, captionsOn: true)),
             menu(idle, Meeting(offerAppName: "Zoom", offerPID: 900)),
         ]
     }
@@ -295,7 +298,7 @@ import Testing
                 #expect(controls.contains(id), "no dial has \(title)")
                 let titles = [false, true].flatMap { flag in
                     [
-                        DialCatalog.menuTitle(id, paused: flag, meetingOpen: flag),
+                        DialCatalog.menuTitle(id, paused: flag, meetingOpen: flag, captionsOn: flag),
                         DialCatalog.recordOfferTitle(appName: "Zoom"),
                     ]
                 }

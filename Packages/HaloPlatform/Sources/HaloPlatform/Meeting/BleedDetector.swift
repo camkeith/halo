@@ -47,6 +47,10 @@ public struct BleedDetector: Sendable {
         return Verdict(bleed: true, turnGateOn: true)
     }
 
+    /// Whether a Me segment repeats the call by what the Others track has said by now, without counting it. The two
+    /// tracks are confirmed independently, so `addMe` can come before the words it repeats (add-notch-meetings D13).
+    public func repeatsCall(_ segment: LiveTranscriptSegment) -> Bool { Self.isBleed(segment, others: others) }
+
     /// Starts a new route span; returns true when the gate was on and the app should turn it off.
     public mutating func routeChanged(to route: OutputRoute) -> Bool {
         guard route != self.route else { return false }

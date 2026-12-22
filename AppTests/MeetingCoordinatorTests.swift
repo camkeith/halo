@@ -1336,6 +1336,104 @@ import Testing
         #expect(rig.speech.snapshot.gates.isEmpty)
     }
 
+    /// What the captions card was handed, by track.
+    @MainActor private final class Captions {
+        private(set) var confirmed: [MeetingTrack: [String]] = [:]
+        private(set) var tentative: [MeetingTrack: Set<String>] = [:]
+        func hear(_ track: MeetingTrack, _ update: LiveTranscriptUpdate) {
+            confirmed[track, default: []] += update.confirmed.map(\.text)
+            if !update.volatile.isEmpty { tentative[track, default: []].insert(update.volatile) }
+        }
+    }
+
+    enum Echo: CaseIterable { case afterTheCall, beforeTheCall }
+
+    /// The captions card never shows the call as the person's own words (add-notch-meetings D13), also when the
+    /// microphone's copy is confirmed before the call's.
+    @Test(arguments: Echo.allCases) func captionsOnSpeakersLeaveTheCallOutOfMe(echo: Echo) async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        let call = "we should ship the new roadmap on friday"
+        rig.speech.script { state in
+            state.live[.others] = [
+                (echo == .afterTheCall ? 1 : 3): [
+                    LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 4_000, text: call)
+                ]
+            ]
+            state.live[.me] = [
+                2: [LiveTranscriptSegment(startMilliseconds: 500, endMilliseconds: 4_500, text: call)],
+                4: [LiveTranscriptSegment(startMilliseconds: 5_000, endMilliseconds: 7_000, text: "fine by me")],
+            ]
+            state.volatile = [.me: "we should ship", .others: "so what about"]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let id = try await startCall(rig)
+        await rig.tick(12)
+        #expect(await rig.until { captions.confirmed[.me] == ["fine by me"] })
+        #expect(captions.confirmed[.others] == [call])
+        #expect(captions.tentative == [.others: ["so what about"]], "nothing checks Me's tentative words")
+        await stopAndSettle(rig, id)
+        // The transcript still keeps every line; its page marks the echo by its own rules.
+        #expect(rig.coordinator.onCaption != nil)
+    }
+
+    /// With headphones the microphone hears no call: Me's words come at once, tentative ones included.
+    @Test func captionsOnHeadphonesKeepMyTentativeWords() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { state in
+            state.live[.me] = [2: [LiveTranscriptSegmentFixture.make("fine by me")]]
+            state.volatile = [.me: "and then"]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let id = try await startCall(rig)
+        await rig.tick(3)
+        #expect(await rig.until { captions.confirmed[.me] == ["fine by me"] })
+        #expect(captions.tentative[.me] == ["and then"])
+        await stopAndSettle(rig, id)
+    }
+
+    /// One room has no call to repeat, so every word shows, on speakers too.
+    @Test func captionsInPersonKeepEverything() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        rig.speech.script { state in
+            state.live[.me] = [2: [LiveTranscriptSegmentFixture.make("welcome everyone")]]
+            state.volatile = [.me: "so today"]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let id = try await startManual(rig)
+        await rig.tick(3)
+        #expect(await rig.until { captions.confirmed == [.me: ["welcome everyone"]] })
+        #expect(captions.tentative == [.me: ["so today"]])
+        await stopAndSettle(rig, id)
+    }
+
+    /// Turning the card off drops the words that still waited for the call, so none show when it comes back.
+    @Test func captionsTurnedOffForgetTheWaitingWords() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        rig.speech.script { state in
+            state.live[.me] = [2: [LiveTranscriptSegmentFixture.make("fine by me")]]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        #expect(await rig.until { (try? await rig.temporary.store.meetingSegments(id: id))?.isEmpty == false })
+        rig.coordinator.onCaption = nil
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        await rig.tick(6)
+        #expect(captions.confirmed[.me] ?? [] == [])
+        await stopAndSettle(rig, id)
+    }
+
     @Test func liveCaptionsAreStoredOnTheMeetingTimeline() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }

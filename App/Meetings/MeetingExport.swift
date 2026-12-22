@@ -17,6 +17,8 @@ enum MeetingExport {
         case text(String, anchors: [MeetingSummaryAnchor], bullet: Bool, done: Bool?)
         case turn(id: String, time: String, speaker: String?, text: String)
         case gap(time: String, text: String)
+        /// "Marked 12:04", which names its own time.
+        case mark(String)
     }
 
     private static func blocks(_ meeting: MeetingViewState, _ summary: MeetingSummaryViewState.Content?) -> [Block] {
@@ -52,6 +54,7 @@ enum MeetingExport {
             case .row(let row):
                 .turn(id: row.id, time: row.time, speaker: row.showsSpeaker ? row.speakerName : nil, text: row.text)
             case .gap(let gap): .gap(time: gap.time, text: gap.text)
+            case .mark(let mark): .mark(mark.text)
             }
         }
         return blocks
@@ -83,6 +86,7 @@ enum MeetingExport {
                 let name = speaker.map { "**\(MeetingSpeakerNames.isolated(escaped($0)))** " } ?? ""
                 output += "\n\(name)\(time) \(escaped(text)) ^\(blockID(id))\n"
             case .gap(let time, let text): output += "\n\(time) *\(escaped(text))*\n"
+            case .mark(let text): output += "\n*\(escaped(text))*\n"
             }
             listing = isList
         }
@@ -194,6 +198,7 @@ enum MeetingExport {
                 append(text + "\n", body, HaloTokens.Color.ink, before: speaker == nil ? 4 : 10, indent: 56)
             case .gap(let time, let text):
                 append("\(time)\t\(text)\n", mono, HaloTokens.Color.ink2, before: 6, indent: 56)
+            case .mark(let text): append("\t\(text)\n", mono, HaloTokens.Color.ink2, before: 6, indent: 56)
             }
         }
         return output

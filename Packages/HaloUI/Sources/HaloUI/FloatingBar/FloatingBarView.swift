@@ -23,7 +23,6 @@ public struct FloatingBarView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
     /// The bar's lifted tone and shadow.
     @State private var hovering: Bool
     /// Pause and Hide, which fade in after the lift.
@@ -60,9 +59,6 @@ public struct FloatingBarView: View {
         .easeOut(duration: motionReduced ? FloatingBarMotion.reduceMotion : FloatingBarMotion.pausedSettle)
     }
     private var barSize: CGSize { model.size(at: Date()) }
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
-    }
 
     public var body: some View {
         GlassEffectContainer {
@@ -267,25 +263,39 @@ public struct FloatingBarView: View {
 
     /// The rehearsal bar sits on the onboarding plate's stone, so it takes the solid plate: glass there has nothing
     /// to refract and, in the window captures, drew over the mark and the label.
-    @ViewBuilder private var plate: some View {
-        let foreground =
-            content
+    private var plate: some View {
+        content
             .padding(HaloTokens.Spacing.xs)
             .frame(width: barSize.width, height: barSize.height)
-        if reduceTransparency || rehearsal {
-            foreground.background {
+            .modifier(BarPlate(tint: tint, opaque: reduceTransparency || rehearsal, hostMaterial: hostMaterial))
+    }
+}
+
+/// The bar's surface, which the live captions card shares (add-notch-meetings D13): the stone tint on glass, or on the
+/// material the panel draws (`hostMaterial`), or opaque with an edge.
+struct BarPlate: ViewModifier {
+    let tint: ColorToken
+    let opaque: Bool
+    let hostMaterial: Bool
+
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if opaque {
+            content.background {
                 shape.fill(tint.color)
                     .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
             }
         } else if hostMaterial {
-            foreground.background { shape.fill(tint.color.opacity(0.92)) }
+            content.background { shape.fill(tint.color.opacity(0.92)) }
                 .overlay { contrastEdge }
         } else {
-            foreground
-                .glassEffect(
-                    .regular.tint(tint.color.opacity(0.92)).interactive(),
-                    in: shape
-                )
+            content
+                .glassEffect(.regular.tint(tint.color.opacity(0.92)).interactive(), in: shape)
                 .overlay { contrastEdge }
         }
     }

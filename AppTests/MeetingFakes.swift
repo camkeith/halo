@@ -38,6 +38,8 @@ final class FakeMeetingSpeech: MeetingSpeech {
         var meSpeech: [Bool]?
         /// Confirmed segments by track and the session's update number (1 based), in session milliseconds.
         var live: [MeetingTrack: [Int: [LiveTranscriptSegment]]] = [:]
+        /// Tentative words by track, sent with every live update.
+        var volatile: [MeetingTrack: String] = [:]
         /// Repass replies by track; a missing one returns one segment "final <track>".
         var repass: [MeetingTrack: Result<[LiveTranscriptSegment], MeetingPassFailure>] = [:]
     }
@@ -95,7 +97,7 @@ final class FakeMeetingSpeech: MeetingSpeech {
             let number = state.updates[sessionID] ?? 0
             let flags = track == .me ? (state.meSpeech ?? state.speech) : state.speech
             return LiveTranscriptUpdate(
-                confirmed: state.live[track]?[number] ?? [], volatile: "", speech: flags)
+                confirmed: state.live[track]?[number] ?? [], volatile: state.volatile[track] ?? "", speech: flags)
         }
     }
 
@@ -366,6 +368,12 @@ final class GatedMeetingStore: MeetingStore {
     func addSpan(meetingID: String, _ span: MeetingSpan) async throws {
         try await base.addSpan(meetingID: meetingID, span)
     }
+
+    func addMeetingMark(meetingID: String, atMs: Int, at time: Date) async throws -> MeetingMark? {
+        try await base.addMeetingMark(meetingID: meetingID, atMs: atMs, at: time)
+    }
+
+    func removeMeetingMark(id: String) async throws { try await base.removeMeetingMark(id: id) }
 
     func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws -> Int {
         if resumeFails.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }

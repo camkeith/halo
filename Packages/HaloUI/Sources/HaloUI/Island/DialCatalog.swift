@@ -16,6 +16,10 @@ public enum DialControlID: String, Sendable, CaseIterable {
     case pauseMeeting
     /// Open the meeting's page; the one meeting control that brings Halo forward (D8).
     case openMeeting
+    /// Mark this moment of the recording (add-notch-meetings D14).
+    case markMoment
+    /// Show or hide the live captions card while a meeting is open (add-notch-meetings D13).
+    case captions
 }
 
 /// What a control does when chosen. There is no do-nothing case: an id that cannot act is left out of its slot.
@@ -51,6 +55,10 @@ public enum DialAction: Sendable, Equatable {
     case pauseMeeting
     case resumeMeeting
     case openMeeting
+    /// Store the time of the press while a meeting records (D14); a second press within 2 s is the same mark.
+    case markMoment
+    /// Show or hide the live captions card, one way each, so a second click never undoes the first (D13).
+    case showCaptions(Bool)
 }
 
 /// One filled slot of the controls row: a 28 × 28 icon button (40 × 28 for the graphite primary).
@@ -186,11 +194,13 @@ public struct DialInputs: Sendable, Equatable {
         public var openDictations: String?
         /// Record Meeting's recorded chord (Option-Cmd-R by default); the only place the dial reads it.
         public var recordMeeting: String?
+        /// Mark Moment's recorded chord (Option-Cmd-B by default), Halo's only while a meeting records.
+        public var markMoment: String?
 
         public init(
             dictationKey: String? = "Fn", toggleDictation: String? = nil, pauseDictation: String? = nil,
             pasteLast: String? = nil, copyLast: String? = nil, openDictations: String? = nil,
-            recordMeeting: String? = nil
+            recordMeeting: String? = nil, markMoment: String? = nil
         ) {
             self.dictationKey = dictationKey
             self.toggleDictation = toggleDictation
@@ -199,6 +209,7 @@ public struct DialInputs: Sendable, Equatable {
             self.copyLast = copyLast
             self.openDictations = openDictations
             self.recordMeeting = recordMeeting
+            self.markMoment = markMoment
         }
     }
 
@@ -223,6 +234,8 @@ public struct DialInputs: Sendable, Equatable {
     public var quickAsk: QuickAsk?
     /// Nil while meetings are unavailable: slot 4 at rest is then empty or Paste as Spoken's alternate is all.
     public var record: Record?
+    /// The live captions card is switched on; read only by the meeting layout (add-notch-meetings D13).
+    public var captionsOn: Bool
     public var layout: Layout
     public var lastDictation: LastDictationInput?
     public var historyOn: Bool
@@ -249,10 +262,11 @@ public struct DialInputs: Sendable, Equatable {
         showRecent: Bool = false, shelfRowCount: Int = 0, hubOpen: Bool = false, speech: Speech = .ready,
         holdToTalk: Bool = true, frontmostApp: String? = nil, microphone: String? = nil,
         copyConfirmed: Bool = false, chords: Chords = Chords(), now: TimeInterval = 0, quickAsk: QuickAsk? = nil,
-        record: Record? = nil
+        record: Record? = nil, captionsOn: Bool = false
     ) {
         self.quickAsk = quickAsk
         self.record = record
+        self.captionsOn = captionsOn
         self.layout = layout
         self.lastDictation = lastDictation
         self.historyOn = historyOn
@@ -345,10 +359,18 @@ public enum DialCatalog {
                 id: .recordMeeting, symbol: "stop.fill", label: MeetingBarState.stopAccessibilityLabel,
                 chord: inputs.chords.recordMeeting, action: .stopMeeting)
             row[2] = DialSlot(id: .openMeeting, symbol: "doc.text", label: "Open meeting", action: .openMeeting)
-            // Slot 4 is Mark Moment and slot 6 live captions, in later slices; they stay empty until then.
+            // A paused meeting has no moment to mark, so its slot is empty.
+            if !paused {
+                row[3] = DialSlot(
+                    id: .markMoment, symbol: "flag", label: "Mark moment", chord: inputs.chords.markMoment,
+                    action: .markMoment)
+            }
             var start = start(inputs)
             start.primary = false
             row[4] = start
+            row[5] = DialSlot(
+                id: .captions, symbol: "captions.bubble", label: captionsLabel(on: inputs.captionsOn),
+                pressed: inputs.captionsOn, action: .showCaptions(!inputs.captionsOn))
             if let ask = inputs.quickAsk {
                 row[6] = DialSlot(
                     id: .quickAsk, symbol: "bubble.left", label: "Quick Ask", chord: ask.chord, action: .openQuickAsk)
@@ -402,9 +424,10 @@ public enum DialCatalog {
     }
 
     /// The status menu's title for a parity id (D21), or nil for the exempt chrome ids. `paused` names Resume for
-    /// dictation and meetings alike; `meetingOpen` makes Record Meeting its Stop.
+    /// dictation and meetings alike; `meetingOpen` makes Record Meeting its Stop; `captionsOn` names Hide.
     public static func menuTitle(
-        _ id: DialControlID, paused: Bool = false, aiEditUndone: Bool = false, meetingOpen: Bool = false
+        _ id: DialControlID, paused: Bool = false, aiEditUndone: Bool = false, meetingOpen: Bool = false,
+        captionsOn: Bool = false
     ) -> String? {
         switch id {
         case .start: "Start Dictation"
@@ -421,6 +444,8 @@ public enum DialCatalog {
         case .recordMeeting: meetingOpen ? "Stop Recording Meeting" : "Record Meeting"
         case .pauseMeeting: paused ? "Resume Meeting" : "Pause Meeting"
         case .openMeeting: "Open Meeting"
+        case .markMoment: "Mark Moment"
+        case .captions: captionsOn ? "Hide Live Captions" : "Show Live Captions"
         case .more, .close, .noticeAction, .statusFigure, .recent: nil
         }
     }
@@ -432,6 +457,8 @@ public enum DialCatalog {
     }
 
     // MARK: Controls
+
+    private static func captionsLabel(on: Bool) -> String { on ? "Hide live captions" : "Show live captions" }
 
     private static let more = DialSlot(id: .more, symbol: "ellipsis", label: "More", action: .showMore)
 

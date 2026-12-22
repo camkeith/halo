@@ -25,6 +25,20 @@ import Testing
         #expect(third == BleedDetector.Verdict(bleed: true, turnGateOn: false))
     }
 
+    /// The microphone's copy can be confirmed before the call's words: asked again later, the segment is known as echo,
+    /// and asking counts toward no gate (add-notch-meetings D13).
+    @Test func anEchoConfirmedBeforeTheCallIsKnownOnceTheCallArrives() {
+        var detector = BleedDetector(route: .speakers)
+        let echo = Self.segment(10_500, 14_500, "the quarterly numbers look strong")
+        let own = Self.segment(15_000, 16_000, "I will send the budget on Monday")
+        #expect(!detector.addMe(echo).bleed)
+        #expect(!detector.repeatsCall(echo))
+        detector.addOthers(Self.segment(10_000, 14_000, Self.heard))
+        #expect(detector.repeatsCall(echo) && detector.repeatsCall(echo) && detector.repeatsCall(echo))
+        #expect(!detector.repeatsCall(own))
+        #expect(!detector.gateOn)
+    }
+
     @Test func headphonesNeverGate() {
         var detector = BleedDetector(route: .headphones)
         detector.addOthers(Self.segment(10_000, 14_000, Self.heard))

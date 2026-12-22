@@ -47,7 +47,7 @@ extension NotchCanvas {
 }
 
 /// The floating bar as the renderer drives it (D7, D8). `meetingOnNotch` says the notch draws an open meeting, so
-/// the bar leaves it out (add-notch-meetings D6); it is set with no meeting open too, and never hides the call offer.
+/// the bar leaves it out (add-notch-meetings D6); it is set with no meeting open too.
 @MainActor protocol NotchBarSink: AnyObject {
     func setPresentation(_ presentation: FloatingBarStateMap.Presentation, meetingOnNotch: Bool)
 }
@@ -1563,7 +1563,8 @@ struct MenuTrackingObserver {
                     copyConfirmation = nil
                 }
             }
-        case .startMeeting, .stopMeeting, .recordOffer, .pauseMeeting, .resumeMeeting, .openMeeting:
+        case .startMeeting, .stopMeeting, .recordOffer, .pauseMeeting, .resumeMeeting, .openMeeting, .showCaptions,
+            .markMoment:
             // A click or Return from a dial drawn before a meeting started or stopped, or before the offered call
             // went away, must not act on what replaced it: Stop must never start a meeting, and nothing records in
             // the 300 ms after the controls swapped (add-notch-meetings D8, D9).
@@ -2552,7 +2553,8 @@ struct MenuTrackingObserver {
             microphone: snapshot.microphone,
             copyConfirmed: copyConfirmation.map { $0.session == snapshot.lastTranscript?.sessionID && $0.isUnexpired() }
                 ?? false,
-            chords: snapshot.chords, now: now, quickAsk: snapshot.quickAsk, record: record)
+            chords: snapshot.chords, now: now, quickAsk: snapshot.quickAsk, record: record,
+            captionsOn: meeting.captionsOn)
     }
 
     /// The last dictation as the dial reads it now (D14), for More's rows.

@@ -553,6 +553,37 @@ import Testing
         #expect(paused.contains("Stop Recording Meeting"))
     }
 
+    /// Mark Moment shows its chord only while a meeting records: the chord is Halo's only then (add-notch-meetings
+    /// D14), and a paused meeting has no moment to mark.
+    @Test func markMomentOnlyWhileRecording() {
+        let chord = MenuKeyEquivalent(keyEquivalent: "b", modifierMask: [.option, .command])
+        let chords = ShortcutLookup.fixed(menuKeys: [.markMoment: chord])
+        let recording = Self.menu(
+            Dictation(engine: .ultra), meeting: Meeting(activity: .recording("m1")), shortcuts: chords)
+        #expect(!recording.markItem.isHidden && recording.markItem.title == "Mark Moment")
+        #expect(recording.markItem.keyEquivalent == "b")
+        #expect(recording.markItem.keyEquivalentModifierMask == [.option, .command])
+        for meeting in [Meeting(activity: .paused("m1")), Meeting(), Meeting(activity: .processing("m1")), nil] {
+            let menu = Self.menu(Dictation(engine: .ultra), meeting: meeting, shortcuts: chords)
+            #expect(menu.markItem.isHidden)
+            #expect(menu.markItem.representedObject == nil)
+        }
+    }
+
+    /// The live captions card's item shows only while a meeting is open and names what it does (add-notch-meetings D13).
+    @Test func liveCaptionsItemWhileAMeetingIsOpen() {
+        for activity in [MeetingActivity.recording("m1"), .paused("m1")] {
+            let off = Self.titles(Self.menu(Dictation(engine: .ultra), meeting: Meeting(activity: activity)))
+            #expect(off.contains("Show Live Captions") && !off.contains("Hide Live Captions"))
+            let on = Self.titles(
+                Self.menu(Dictation(engine: .ultra), meeting: Meeting(activity: activity, captionsOn: true)))
+            #expect(on.contains("Hide Live Captions") && !on.contains("Show Live Captions"))
+        }
+        for meeting in [Meeting(captionsOn: true), Meeting(activity: .processing("m1")), nil] {
+            #expect(Self.menu(Dictation(engine: .ultra), meeting: meeting).captionsItem.isHidden)
+        }
+    }
+
     /// #195: the menu bar item keeps a recording indicator of its own, the meeting's timer beside the mark, from
     /// start to stop: through a dictation (which takes the capture dot and the label's lead) and while presenting.
     @Test func theMeetingTimerStaysBesideTheMarkThroughADictationAndPresenting() {
@@ -589,11 +620,15 @@ import Testing
                 return true
             }, pauseMeeting: { sent.append("pause") },
             resumeMeeting: { sent.append("resume") },
-            recordOfferedCall: { pid, app in sent.append("offer \(pid.map(String.init) ?? "-") \(app)") })
+            recordOfferedCall: { pid, app in sent.append("offer \(pid.map(String.init) ?? "-") \(app)") },
+            showCaptions: { sent.append("captions \($0)") }, markMoment: { sent.append("mark") })
         menu.update(
             layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
             content: Content.make(Dictation(), meeting: meeting), shortcuts: Self.chords)
-        for item in [menu.recordItem, menu.meetingPauseItem, menu.openMeetingItem, menu.offerItem] {
+        for item in [
+            menu.recordItem, menu.meetingPauseItem, menu.openMeetingItem, menu.offerItem, menu.markItem,
+            menu.captionsItem,
+        ] {
             _ = (item.target as? NSObject)?.perform(item.action, with: item)
         }
         return sent
@@ -602,8 +637,12 @@ import Testing
     /// add-notch-meetings D8: each meeting item acts only in the state it names, so a click on a menu drawn before
     /// the meeting changed never undoes it. Stop never starts, Pause never resumes, and the offer names its call.
     @Test func meetingItemsActOnlyInTheStateTheyName() {
-        #expect(Self.clickMeetingItems(Meeting(activity: .recording("m1"))) == ["stop", "pause", "open"])
-        #expect(Self.clickMeetingItems(Meeting(activity: .paused("m1"))) == ["stop", "resume", "open"])
+        #expect(
+            Self.clickMeetingItems(Meeting(activity: .recording("m1")))
+                == ["stop", "pause", "open", "mark", "captions true"])
+        #expect(
+            Self.clickMeetingItems(Meeting(activity: .paused("m1"), captionsOn: true))
+                == ["stop", "resume", "open", "captions false"])
         #expect(Self.clickMeetingItems(Meeting(offerAppName: "Zoom", offerPID: 900)) == ["start", "offer 900 Zoom"])
         #expect(Self.clickMeetingItems(Meeting(offerAppName: "Zoom")) == ["start", "offer - Zoom"])
         #expect(Self.clickMeetingItems(Meeting(activity: .processing("m1"))) == ["start"])

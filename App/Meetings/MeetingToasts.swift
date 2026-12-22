@@ -12,6 +12,7 @@ enum MeetingToasts {
     static let stopKey = "meeting.stop"
     static let recoveredKey = "meeting.recovered"
     static let summaryKey = "meeting.summary"
+    static let markKey = "meeting.mark"
     /// How long a stop's toast stays at the Standard setting: 8 s. It never lasts the 2 minute
     /// Resume window, or every later P1 toast (a dictation's outcome among them) would wait behind it in the one
     /// toast slot; the coordinator keeps Resume for the 2 minutes, and the meeting's page offers it.
@@ -61,6 +62,13 @@ enum MeetingToasts {
         NoticeCenter.FeatureToast(
             key: summaryKey, title: "Meeting summary ready", tier: .p2, role: .info,
             primary: .init(MeetingNoticeAction.open.rawValue, hint: openHint, perform: open))
+    }
+
+    /// Mark Moment stored a mark (add-notch-meetings D14). P1, so it confirms the press over a full-screen call too.
+    static func momentMarked(undo: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+        NoticeCenter.FeatureToast(
+            key: markKey, title: "Moment marked", tier: .p1, role: .info,
+            primary: .init("Undo", hint: "Removes the mark.", perform: undo))
     }
 
     /// Seconds on screen at the Standard setting: a stop's `stopLife`, the notice's own duration for the rest.
