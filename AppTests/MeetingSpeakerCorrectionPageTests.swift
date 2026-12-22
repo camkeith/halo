@@ -81,6 +81,17 @@ import Testing
             return await condition()
         }
 
+        /// Redo Final Transcript with the same people, hearing each line's words followed by `more`.
+        func redo(adding more: String = "") async throws {
+            let lines = try await store.meetingSegments(id: id)
+            try await store.replaceSegments(
+                meetingID: id, track: .others,
+                with: zip(lines, [0, 1, 1, 0]).map {
+                    MeetingSegmentDraft(startMs: $0.startMs, endMs: $0.endMs, text: $0.text + more, speaker: $1)
+                }, engine: "parakeetUltra", ms: 1)
+            await model.refresh()
+        }
+
         func people() async -> [String] { (await model.people(matching: "") ?? []).map(\.name) }
     }
 
@@ -137,17 +148,27 @@ import Testing
         let page = try await Page()
         defer { page.temporary.remove() }
         #expect(await page.correct(.move(lines: [page.lines[1]], to: .speaker(page.rows[0].id))))
-        let lines = try await page.store.meetingSegments(id: page.id)
-        try await page.store.replaceSegments(
-            meetingID: page.id, track: .others,
-            with: zip(lines, [0, 1, 1, 0]).map {
-                MeetingSegmentDraft(startMs: $0.startMs, endMs: $0.endMs, text: $0.text, speaker: $1)
-            }, engine: "parakeetUltra", ms: 1)
-        await page.model.refresh()
+        let before = page.lines
+        try await page.redo(adding: " Right.")
+        #expect(Set(page.lines).isDisjoint(with: before))
         #expect(page.names == ["Speaker 1", "Speaker 1", "Speaker 2", "Speaker 1"])
         page.undo.undo()
         #expect(await page.until { page.problems == [.gone] })
         #expect(page.names == ["Speaker 1", "Speaker 1", "Speaker 2", "Speaker 1"])
+    }
+
+    /// A Redo that hears every line as before writes nothing: the moved line is still that line, so its Undo holds.
+    @Test func aRedoThatChangesNothingKeepsTheUndo() async throws {
+        let page = try await Page()
+        defer { page.temporary.remove() }
+        #expect(await page.correct(.move(lines: [page.lines[1]], to: .speaker(page.rows[0].id))))
+        let before = page.lines
+        try await page.redo()
+        #expect(page.lines == before)
+        #expect(page.names == ["Speaker 1", "Speaker 1", "Speaker 2", "Speaker 1"])
+        page.undo.undo()
+        #expect(await page.until { page.names == ["Speaker 1", "Speaker 2", "Speaker 2", "Speaker 1"] })
+        #expect(page.problems.isEmpty)
     }
 
     @Test func aJoinAndASeparation() async throws {
