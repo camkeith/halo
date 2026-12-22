@@ -1,8 +1,9 @@
 import Foundation
 
-/// How a collection is drawn (design.md D4). Option-Command-1 to Option-Command-5 in this order; Board and Graph
+/// How a collection is drawn (design.md D4). Option-Command-0 to Option-Command-5 in this order; Board and Graph
 /// arrive with their own changes, so no section offers them yet.
 public enum LibraryViewMode: String, CaseIterable, Hashable, Sendable {
+    case overview
     case timeline
     case list
     case calendar
@@ -11,6 +12,7 @@ public enum LibraryViewMode: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
+        case .overview: "Overview"
         case .timeline: "Timeline"
         case .list: "List"
         case .calendar: "Calendar"
@@ -21,6 +23,7 @@ public enum LibraryViewMode: String, CaseIterable, Hashable, Sendable {
 
     public var systemImage: String {
         switch self {
+        case .overview: "square.text.square"
         case .timeline: "list.bullet.below.rectangle"
         case .list: "tablecells"
         case .calendar: "calendar"
@@ -29,23 +32,37 @@ public enum LibraryViewMode: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// The digit of the mode's Option-Command chord.
-    public var menuDigit: Int { Self.allCases.firstIndex(of: self)! + 1 }
+    /// The digit of the mode's Option-Command chord. Spelled out, not taken from `allCases`, so Overview could take
+    /// the free Option-Command-0 without moving a chord anybody already learned (add-home-dashboard D1).
+    public var menuDigit: Int {
+        switch self {
+        case .overview: 0
+        case .timeline: 1
+        case .list: 2
+        case .calendar: 3
+        case .board: 4
+        case .graph: 5
+        }
+    }
 
     /// The D4 applicability table, restricted to what this build ships. Home's and Meetings' Calendar mode retired
     /// when Calendar became its own section, which draws its own views and offers no library mode
     /// (add-calendar-views D2). The `calendar` case stays so Board and Graph keep their digits.
     public static func modes(for section: LibrarySection) -> [LibraryViewMode] {
         switch section {
-        case .home, .meetings, .notes, .dictations: [.timeline, .list]
+        case .home: [.overview, .timeline, .list]
+        case .meetings, .notes, .dictations: [.timeline, .list]
         case .calendar: []
         default: [.list]
         }
     }
 
-    /// Timeline where it applies, otherwise List.
+    /// The mode a section opens on with no stored choice: Home's Overview, else Timeline where it applies, else List
+    /// (add-home-dashboard D1).
     public static func defaultMode(for section: LibrarySection) -> LibraryViewMode {
-        modes(for: section).contains(.timeline) ? .timeline : .list
+        let modes = modes(for: section)
+        if modes.contains(.overview) { return .overview }
+        return modes.contains(.timeline) ? .timeline : .list
     }
 }
 

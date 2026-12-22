@@ -5,8 +5,9 @@ import Testing
 
 @Suite struct ViewModeTests {
     @Test func applicabilityTable() {
-        // Home's and Meetings' Calendar mode retired with the Calendar section (add-calendar-views D2).
-        #expect(LibraryViewMode.modes(for: .home) == [.timeline, .list])
+        // Home's and Meetings' Calendar mode retired with the Calendar section (add-calendar-views D2); Home gained
+        // Overview (add-home-dashboard D1).
+        #expect(LibraryViewMode.modes(for: .home) == [.overview, .timeline, .list])
         #expect(LibraryViewMode.modes(for: .notes) == [.timeline, .list])
         #expect(LibraryViewMode.modes(for: .meetings) == [.timeline, .list])
         #expect(LibraryViewMode.modes(for: .calendar).isEmpty)
@@ -18,7 +19,12 @@ import Testing
             let modes = LibraryViewMode.modes(for: section)
             #expect(!modes.contains(.board) && !modes.contains(.graph))
         }
-        #expect(LibraryViewMode.allCases.map(\.menuDigit) == [1, 2, 3, 4, 5])
+        // Only Home offers Overview.
+        for section in LibrarySection.allCases where section != .home {
+            #expect(!LibraryViewMode.modes(for: section).contains(.overview))
+        }
+        #expect(LibraryViewMode.allCases.map(\.menuDigit) == [0, 1, 2, 3, 4, 5])
+        #expect(LibraryViewMode.allCases.map(\.title).first == "Overview")
     }
 
     @Test func calendarModeIsNotOfferedAnywhere() {
@@ -31,7 +37,7 @@ import Testing
         #expect(memory.mode(for: .dictations) == .timeline)
         // A stored Calendar mode from before the section falls back to Home's default.
         defaults.set("calendar", forKey: "library.mode.home")
-        #expect(memory.mode(for: .home) == .timeline)
+        #expect(memory.mode(for: .home) == .overview)
     }
 
     @Test func trashHasASingleMode() {
@@ -41,7 +47,9 @@ import Testing
 
     @Test func defaultsAreTimelineWhereItApplies() {
         let memory = ViewModeMemory(defaults: LibraryTestSupport.defaults())
-        #expect(memory.mode(for: .home) == .timeline)
+        // Home opens on Overview with nothing stored (add-home-dashboard D1).
+        #expect(memory.mode(for: .home) == .overview)
+        #expect(LibraryViewMode.defaultMode(for: .home) == .overview)
         #expect(memory.mode(for: .dictations) == .timeline)
         #expect(memory.mode(for: .notes) == .timeline)
         #expect(memory.mode(for: .folders) == .list)
@@ -53,6 +61,9 @@ import Testing
         let memory = ViewModeMemory(defaults: defaults)
         memory.set(.list, for: .home)
         memory.set(.list, for: .dictations)
+        // Overview is remembered for Home like any other mode, and never offered elsewhere.
+        memory.set(.overview, for: .dictations)
+        #expect(memory.mode(for: .dictations) == .list)
         #expect(memory.mode(for: .home) == .list)
         #expect(memory.mode(for: .dictations) == .list)
         #expect(defaults.string(forKey: "library.mode.home") == "list")
@@ -66,7 +77,7 @@ import Testing
         defaults.set("board", forKey: "library.mode.home")
         defaults.set("nonsense", forKey: "library.mode.dictations")
         let memory = ViewModeMemory(defaults: defaults)
-        #expect(memory.mode(for: .home) == .timeline)
+        #expect(memory.mode(for: .home) == .overview)
         #expect(memory.mode(for: .dictations) == .timeline)
     }
 }
