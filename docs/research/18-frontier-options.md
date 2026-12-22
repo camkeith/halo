@@ -99,17 +99,17 @@ It does run on Macs. Two people report NOCA on Apple silicon with a Linux virtua
 
 ### Its five rules, and Halo
 
-NVIDIA's [five controls](https://research.nvidia.com/ai-security/five-controls-help-keep-computer-use-agents-within-scope), next to `add-agent-tools`:
+NVIDIA's [five controls](https://research.nvidia.com/ai-security/five-controls-help-keep-computer-use-agents-within-scope), next to `add-agent-tools`. Nothing in this table is available in Halo yet. The branches are not merged, and the switches for Ask's tools and for connected tools are off (`AgentOffer.isEnabled`, `ConnectedToolsOffer.isEnabled`).
 
-| Rule | In Halo |
-|---|---|
-| The model holds no keys and no authority | There. The app checks and runs every call, and tokens stay in the keychain |
-| An action belongs to what was seen | There. A card is bound to a version of the note: "This changed since. Ask again." |
-| After a crash, look, never repeat | There for the library. **Missing for connected tools** |
-| A yes covers one exact call | There. Allow in This Chat covers a tool, on purpose |
-| "Done" needs evidence | **Weak.** One sentence in the prompt and one bar in a test |
+| Rule | In the plan of `add-agent-tools` | State on 2026-12-21 |
+|---|---|---|
+| The model holds no keys and no authority | The app checks and runs every call. Tokens stay in the keychain | Halo's own tools: on a branch (`feature/agent-notes`). Connected calls and the keychain: planned (tasks 5.4, 5.5) |
+| An action belongs to what was seen | A card is bound to a version of the note: "This changed since. Ask again." | Planned (task 2.4) |
+| After a crash, look, never repeat | At the next start, the library's own record of changes shows what was done. **Missing for connected tools** | Library: on a branch (`feature/agent-notes`) |
+| A yes covers one exact call | Allow Once does. Allow in This Chat covers a tool, on purpose | The rule is on a branch (`feature/connected-tools`), and nothing uses it yet. Card and call: planned (tasks 5.5, 5.6) |
+| "Done" needs evidence | **Weak.** One sentence in the prompt and one bar in a test | The sentence is written, and no prompt of the app has it yet. Test: planned (task 1.24) |
 
-The fifth is softer in NOCA than it sounds: whether an observation proves the point "remains the assessor model's judgment" ([paper](https://arxiv.org/html/2612.29645)). [S] Halo can do better, because its change journal knows what was written.
+The fifth is softer in NOCA than it sounds: whether an observation proves the point "remains the assessor model's judgment" ([paper](https://arxiv.org/html/2612.29645)). [S] Halo could do better, because its change journal knows what was written.
 
 ### Two gaps this found
 
@@ -120,7 +120,7 @@ Connected tools (Linear, GitHub and others) are being built as slice 5 of `add-a
 
 Neither can happen today, because no code sends anything yet. The table also keeps the words of a call only while its card waits, although the plan promises to show them on the card afterwards. [S]
 
-[`record-ask-outcomes`](../../openspec/changes/record-ask-outcomes/proposal.md) closes these gaps and adds one line that the app writes itself, "Nothing was changed in your library.", when Ask tried a change and none was made. It also makes Halo remember which dictations and other chats an answer has read. Today it keeps only those that the answer cites, so erasing one would not reach a text that was sent. It is not urgent and holds up no other branch. It has to be in before connected tools are switched on.
+[`record-ask-outcomes`](../../openspec/changes/record-ask-outcomes/proposal.md) closes these gaps and adds one line that the app writes itself, "Nothing was changed in your library.", when Ask tried a change and none was made. It also makes Halo remember everything an answer has read. Today it keeps only the dictations and other chats that the answer cites, and it does not record a note that was found outside the search index. Erasing one of those would not reach a text that was sent. It is not urgent and holds up no other branch. It has to be in before connected tools are switched on.
 
 ### Better than screen control, for most requests
 
@@ -216,7 +216,7 @@ The four sets need about 4 GB of downloads and 2 GB of clips, and an idle Mac.
 
 ### FluidAudio 0.18.8, fewer false dictionary words
 
-Halo pins 0.18.5. [Pull request #1294](https://github.com/FluidInference/FluidAudio/pull/1294), in 0.18.8, asks for a stronger match before a dictionary word is put into the text. With eight listed words that nobody said, false insertions fell from 353 to 162 on LibriSpeech. On earnings calls, words written in the wrong place fell from 66 to 38, and 6 of 936 right ones were lost. It used the same boosting model as Halo, on older Parakeet versions. [T]
+Halo pins 0.18.5. [Pull request #1294](https://github.com/FluidInference/FluidAudio/pull/1294), in 0.18.8, asks for a stronger match before a dictionary word is put into the text. With eight listed words that nobody said, false insertions fell from 353 to 162 on LibriSpeech. On earnings calls, words written in the wrong place fell from 66 to 38, and 6 of 936 right ones were lost. It used the same boosting model as Halo, on older Parakeet versions. [T] The release is from 2026-12-20. [S] Halo waits 7 days before it uses a new one, so 27 December is the earliest date.
 
 **The test that would settle it.** A change of its own, with these runs before and after:
 
@@ -244,7 +244,7 @@ Each has a default, so nothing waits.
 | Question | Default |
 |---|---|
 | May Halo run a model with reasoning on? | Only in a future Thorough mode that the owner picks for a question. Not for Ask or notes |
-| May the encrypted library keep the words of a call to a connected tool with its chat? | Yes, until the chat or something the answer read is erased, a dictation that is not cited included. If the tests for that cannot be met, Halo forgets the words when the call ends. Connected tools stay off until the owner adds a server |
+| May the encrypted library keep the words of a call to a connected tool with its chat? | Yes, until the chat or something the answer read is erased, whether the answer cites it or not. If the tests for that cannot be met, Halo forgets the words when the call ends. Connected tools stay off until the owner adds a server |
 | May Halo ever control the owner's own apps? | No. Look again when a model that fits 48 GB solves half of an independent macOS suite |
 | May Halo offer work in a virtual machine? | Only if the test passes, off by default, with internet access off |
 | May "never takes screenshots" become "never takes pictures of your screen"? | Only together with such a feature |
