@@ -199,6 +199,11 @@ import Testing
             privacy.contains(
                 "- **A voice command, the text it read and its result:** in memory until you close its panel."))
         #expect(privacy.contains("does not save the command, its audio or a result you discard."))
+        // What Ask keeps to start the next reply sooner has its own line in the list (speed-up-answers 2.8).
+        #expect(
+            privacy.contains(
+                "- **What Ask has just read, kept to start the next reply sooner:** in memory, for up to five minutes"
+                    + " after Halo finishes with the last question it began to read."))
         // Memory is off in this build, so the Planned section names it.
         #expect(
             privacy.contains(
