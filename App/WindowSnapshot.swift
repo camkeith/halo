@@ -236,7 +236,7 @@
                     }, open: C.openHiddenList),
                 elsewhere("calendar-popover-updated-elsewhere", "dinner") {
                     $0.update(itemID: "dinner") {
-                        $0.fields.title = "Dinner with Jordan and Sam"
+                        $0.fields.title = "Dinner with Jon and Cameron"
                         $0.fields.location = "Nopa, 560 Divisadero St"
                     }
                 },
@@ -332,7 +332,7 @@
                 popover(
                     "calendar-popover-day-overflow-live", monthOverflow,
                     open: C.openOverflow(holding: "dinner") { backend in
-                        backend.update(itemID: "dinner") { $0.fields.title = "Dinner with Jordan and Sam" }
+                        backend.update(itemID: "dinner") { $0.fields.title = "Dinner with Jon and Cameron" }
                         backend.remove(itemID: "pto-alex")
                     }),
                 popover(
@@ -791,7 +791,14 @@
             ),
             ("notification-toast-meeting-others-silent", { meetingToast(.othersSilent) }),
             ("notification-toast-meeting-others-unavailable", { meetingToast(.othersUnavailable) }),
-            ("notification-toast-meeting-consent-reminder", { meetingToast(.consentReminder) }),
+            (
+                "notification-toast-meeting-consent-reminder",
+                { meetingToast(.consentReminder(tellsSpeakersApart: false)) }
+            ),
+            (
+                "notification-toast-meeting-consent-reminder-speakers",
+                { meetingToast(.consentReminder(tellsSpeakersApart: true)) }
+            ),
             ("notification-toast-meeting-recovered", { meetingToast(.recovered(count: 1)) }),
             ("notification-toast-meeting-disk-low", { meetingToast(.diskLow(freeBytes: 1_540_000_000)) }),
             ("notification-toast-meeting-disk-too-low", { meetingToast(.diskTooLow) }),
@@ -807,6 +814,20 @@
             ("meeting-failed", { M.window(.failed) }),
             ("meeting-language-note", { M.window(.languageNote) }),
             ("meeting-echo-note", { M.window(.echoNote) }),
+            ("meeting-speakers", { M.window(.speakers) }),
+            ("meeting-speakers-in-room", { M.window(.speakersInRoom) }),
+            ("meeting-speakers-sheet", { M.window(.speakers, dialog: .speakers(focus: "b")) }),
+            ("meeting-speakers-sheet-refused", { M.window(.speakers, dialog: .speakers(focus: "b", typed: "Me")) }),
+            ("meeting-speakers-sheet-no-model", { M.window(.final, dialog: .speakers(focus: nil)) }),
+            ("meeting-speakers-redo", { M.window(.speakers, dialog: .redo(.redoFinalTranscript)) }),
+            ("meeting-replay-ready", { M.replay(.ready) }),
+            ("meeting-replay-playing", { M.replay(.playing) }),
+            ("meeting-replay-jump", { M.replay(.jump) }),
+            ("meeting-replay-jump-narrow", { M.replay(.jumpNarrow) }),
+            ("meeting-replay-narrow", { M.replay(.narrow) }),
+            ("meeting-replay-words", { M.replay(.words) }),
+            ("meeting-replay-words-contrast", { M.replay(.wordsContrast) }),
+            ("meeting-replay-words-cited", { M.replay(.wordsCited) }),
             ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),
             ("meeting-rename-call-audio", { M.window(.final, dialog: .renameCallAudio) }),
             ("meeting-redact-confirmation", { MeetingSummaryFixtures.redact() }),

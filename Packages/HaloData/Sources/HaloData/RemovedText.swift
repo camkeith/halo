@@ -48,7 +48,10 @@ public final class RemovedText: Sendable {
         "dictation_previous_replacement": Columns(words: ["original", "replacement"]),
         "meeting": Columns(
             words: ["title", "source_app", "speaker_others"], hides: ["trashed_at", "redaction_generation"]),
-        "transcript_segment": Columns(words: ["text"]),
+        "transcript_segment": Columns(words: ["text"], hides: ["speaker_id"]),
+        // The name the owner typed for a speaker, and the two links that show another name in its place or none
+        // (add-meeting-speakers D8).
+        "meeting_speaker": Columns(words: ["name"], hides: ["person_id", "merged_into"]),
         "meeting_summary": Columns(words: [], hides: ["is_current"]),
         "meeting_summary_line": Columns(
             words: ["heading", "text", "machine_text", "owner", "due_phrase"], hides: ["removed", "replaced_by"]),

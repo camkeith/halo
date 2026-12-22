@@ -145,8 +145,12 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** Undo is done, and the owner's line stays
 
 #### Scenario: The owner retyped Halo's line in the same save
-- **WHEN** in one save the owner deleted the line Ask added and typed the same line elsewhere, or typed over Ask's whole line, and the save kept Ask's labels on the typed letters
+- **WHEN** in one save that is not the editor's the owner deleted the line Ask added and typed the same line elsewhere, or typed over Ask's whole line, and the save kept Ask's labels on the typed letters
 - **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner retyped Ask's line in its place in one editor save
+- **WHEN** in one editor save the owner deleted Ask's line and typed the same words in its place, between the same two lines the save kept
+- **THEN** the save succeeds, the typed line holds Ask's label, and Undo takes that line out and says "Undone"
 
 #### Scenario: Other labelled text in the note
 - **WHEN** the owner deleted the line Ask added, and the note also holds a clipping with another label than the step's or one it held before the step, another answer's line that the owner edited, or another answer's unchanged line that starts with the same characters (a list marker)
@@ -157,7 +161,7 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **THEN** nothing is taken out, the clipping stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
 
 #### Scenario: The owner's line has the words of Ask's line
-- **WHEN** Ask added a line with the same words as a line of the owner's, one the note had or one the owner typed later, and the owner deleted Ask's line in the editor
+- **WHEN** Ask added a line with the same words as a line of the owner's, one the note had, one the owner typed later, or one the owner typed in the same editor save on the other side of a line that save kept, and the owner deleted Ask's line in the editor
 - **THEN** the save succeeds, Undo is done, and the owner's line stays
 
 #### Scenario: Ask's line deleted with the other line break

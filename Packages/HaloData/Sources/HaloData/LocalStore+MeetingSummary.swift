@@ -241,11 +241,15 @@ extension LocalStore {
         let status = includingSuggested ? "" : " AND l.status<>'suggested'"
         let lines = try lines(
             db, matching: "l.kind='action'\(status) AND s.is_current=1 AND m.trashed_at IS NULL", arguments: [])
-        return lines.map { entry in
-            ActionItemRecord(
-                meetingID: entry.row["meeting_id"], meetingTitle: entry.row["title"],
+        var speakers: [String: [MeetingSpeakerRecord]] = [:]
+        return try lines.map { entry in
+            let meeting: String = entry.row["meeting_id"]
+            if speakers[meeting] == nil { speakers[meeting] = try storedMeetingSpeakers(db, id: meeting) }
+            return ActionItemRecord(
+                meetingID: meeting, meetingTitle: entry.row["title"],
                 meetingDate: (entry.row["meeting_date"] as String?).flatMap(StoreTime.date(from:)) ?? .distantPast,
-                othersLabel: entry.row["speaker_others"], line: entry.line)
+                othersLabel: entry.row["speaker_others"], inPerson: entry.row["in_person"],
+                speakers: speakers[meeting] ?? [], line: entry.line)
         }
     }
 
@@ -256,7 +260,7 @@ extension LocalStore {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT l.*,s.meeting_id,m.title,m.speaker_others,COALESCE(m.started_at,m.created_at) AS meeting_date
+                SELECT l.*,s.meeting_id,m.title,m.speaker_others,m.in_person,COALESCE(m.started_at,m.created_at) AS meeting_date
                 FROM meeting_summary_line l JOIN meeting_summary s ON s.id=l.summary_id JOIN meeting m ON m.id=s.meeting_id
                 WHERE \(shown) AND \(filter)
                 ORDER BY meeting_date DESC,m.id,l.position,l.rowid
@@ -316,15 +320,17 @@ extension LocalStore {
         let parts = try Row.fetchAll(
             db,
             sql: """
-                SELECT s.id,s.text FROM transcript_block_part p JOIN transcript_segment s ON s.id=p.segment_id
+                SELECT s.id,s.text,s.speaker_id FROM transcript_block_part p JOIN transcript_segment s ON s.id=p.segment_id
                 WHERE p.block_id=? ORDER BY p.ordinal
                 """, arguments: [blockID])
         let bytes = Data(parts.map { $0["text"] as String }.joined(separator: " ").utf8)
         let start: Int = block["byte_start"]
         let count: Int = block["byte_count"]
         let quote = parts.isEmpty || start + count > bytes.count ? nil : bytes.dropFirst(start).prefix(count)
+        let speakers = Set(parts.map { $0["speaker_id"] as String? })
         return TranscriptCitation(
             blockID: blockID, track: track, startMs: block["start_ms"], endMs: block["end_ms"],
-            segmentIDs: parts.map { $0["id"] }, quote: quote.flatMap { String(data: $0, encoding: .utf8) })
+            segmentIDs: parts.map { $0["id"] }, quote: quote.flatMap { String(data: $0, encoding: .utf8) },
+            speakerID: speakers.count == 1 ? speakers.first ?? nil : nil)
     }
 }

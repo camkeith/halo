@@ -93,8 +93,9 @@ import Testing
         add(
             [
                 "deleteFolder", "removeWords", "removeSnippets", "renameConversation", "renameMeeting",
-                "renameOthersSpeaker", "renameGraphIdentity",
-                "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity", "trashGraphIdentity",
+                "renameOthersSpeaker", "nameMeetingSpeakers",
+                "renameGraphIdentity", "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity",
+                "trashGraphIdentity",
                 "removeWorksAt", "endWorksAt", "editWord", "editSnippet", "setStarred", "dismissCandidate",
                 "clearLearned", "teachWords", "addCandidateAsWord", "setCorrectedText", "nameNoteVersion",
                 "trashAllConversations", "trashAllDictations", "setInPerson", "setMeetingLanguage",

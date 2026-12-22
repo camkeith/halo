@@ -20,7 +20,8 @@ public protocol AlwaysOnSink: Sendable {
     /// 2.2's: the range is written again as silence under a new key, and words made from it are removed.
     func zero(conversation number: Int, from start: Int, to end: Int) async throws
     /// Samples `start..<end` of conversation `number`, already zeroed by `zero`, are a `dictation` span: a late
-    /// key-down's range up to the instant its dictation settled.
+    /// key-down's range up to the instant its dictation settled. A span may repeat or overlap one sent before (a
+    /// key-down replayed to a new recorder); the store keeps their union.
     func dictation(conversation number: Int, from start: Int, to end: Int) async throws
     /// The ends come after a failed call too, so the store can close what it opened; one with nothing open is
     /// ignored.
@@ -86,12 +87,14 @@ public actor AlwaysOnRecorder {
         /// The output device's latency in seconds, read when Halo's own sound stops (D6.9).
         public var outputLatency: @Sendable () -> Double
 
-        /// With no `rewrites`, the recorder gets its own, which cannot zero after it for a later recorder.
+        /// `rewrites` is required: a recorder with its own could not zero its seconds for a signal that reaches the
+        /// owner or a later recorder. `outputLatency` should read a cached value off the recorder's actor, such as
+        /// `OutputRouteObserver.outputLatency`; the default reads Core Audio at each own-sound stop.
         public init(
             source: any MeetingMicSource, detector: any AlwaysOnDetector, sink: any AlwaysOnSink,
             timebase: MachTimebase,
             beginActivity: @escaping @Sendable () -> @Sendable () -> Void = AlwaysOnRecorder.liveActivity,
-            rewrites: AlwaysOnRewrites? = nil,
+            rewrites: AlwaysOnRewrites,
             outputLatency: @escaping @Sendable () -> Double = OutputRoute.outputLatencySeconds
         ) {
             self.source = source
@@ -99,7 +102,7 @@ public actor AlwaysOnRecorder {
             self.sink = sink
             self.timebase = timebase
             self.beginActivity = beginActivity
-            self.rewrites = rewrites ?? AlwaysOnRewrites(timebase: timebase)
+            self.rewrites = rewrites
             self.outputLatency = outputLatency
         }
     }
@@ -119,6 +122,10 @@ public actor AlwaysOnRecorder {
     static let rewriteWindow = AlwaysOnRewrites.rewriteWindow
     /// Added to the output latency after Halo's own sound stops, for the room's echo (D6.9).
     static let ownSoundPadding = 0.1
+    /// The output latency a stop's padding counts, at most.
+    static let outputLatencyLimit = 1.0
+    /// The most a recorder pads an own-sound stop: the latency limit plus the room's 100 ms (1.1 s).
+    static let ownSoundPaddingLimit = outputLatencyLimit + ownSoundPadding
     /// Closes that came before their opens, kept at most.
     static let earlyCloseLimit = 8
 
@@ -187,6 +194,8 @@ public actor AlwaysOnRecorder {
         var written: Int
         /// An open dictation span, in samples from the conversation's start.
         var span: Range<Int>?
+        /// The offset and chunk anchors of each second in `span`, to cut it at a late settle.
+        var spanSeconds: [(offset: Int, marks: [AlwaysOnClock.Mark])] = []
     }
 
     private enum MuteKind { case dictation, ownSound }
@@ -260,8 +269,14 @@ public actor AlwaysOnRecorder {
     private var dictationKey: UUID?
     /// Settles that came before their key-down (D6.10), newest last.
     private var earlySettles: [(id: UUID, at: UInt64)] = []
-    /// An own sound's padded stop that came before its start (D6.10).
-    private var earlyOwnSoundStop: UInt64?
+    /// The own-sound mutes last derived from the owner's signals (`AlwaysOnRewrites.ownSounds`): Halo's own sound
+    /// plays at an instant when the latest signal at or before it is a start, whatever order or path they came by
+    /// (D6.10).
+    private var ownSoundRuns: [Mute] = []
+    /// The owner keeps this many own-sound signals; past it the earliest is forgotten. A mute is open only while the
+    /// latest signal is a start, so forgetting the earliest never leaves one open; a signal older than every kept one
+    /// is then ignored (D6.10).
+    static let ownSoundSignalLimit = 32
 
     public init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -304,7 +319,10 @@ public actor AlwaysOnRecorder {
         endActivity = dependencies.beginActivity()
         startDetector()
         startSink()
-        if let sinkTask { writer = dependencies.rewrites.register(sink: dependencies.sink, drained: sinkTask) }
+        if let sinkTask {
+            writer = dependencies.rewrites.register(recorder: self, sink: dependencies.sink, drained: sinkTask)
+        }
+        seedOwnSounds()
         let chunks = source.timedChunks()
         consumeTask = Task { [weak self] in
             for await chunk in chunks {
@@ -314,12 +332,14 @@ public actor AlwaysOnRecorder {
         }
     }
 
-    /// Ends recording at `hostTime` (Pause, Off, quit): removes the demand, journals the open piece's last seconds up
-    /// to that instant when they follow its speech without a wait, ends the conversation, drops what waits, and
-    /// returns when every write has finished. Nothing later than `hostTime` is written, except zeros that fill the
-    /// last whole second. Seconds still in the holdback are written only with `signalsDelivered`: the owner states
-    /// that every dictation and own-sound signal from before `hostTime` already reached the recorder (one serial path
-    /// for signals and the stop, task 5.12); otherwise a key-down still on its way could not zero them.
+    /// Ends recording at `hostTime` (Pause, Off, quit): journals the open piece's last seconds up to that instant
+    /// when they follow its speech without a wait, ends the conversation, drops what waits, removes the demand, and
+    /// returns when every write has finished. The flush and the end come before the first suspension, so a signal
+    /// that comes while the input stops finds the flushed seconds in `rewrites`. Nothing later than `hostTime` is
+    /// written, except zeros that fill the last whole second. Seconds still in the holdback are written only with
+    /// `signalsDelivered`: the owner states that every dictation and own-sound signal from before `hostTime` already
+    /// reached the recorder (one serial path for signals and the stop, task 5.12); otherwise a key-down still on its
+    /// way could not zero them.
     public func stop(at hostTime: UInt64, signalsDelivered: Bool = false) async {
         guard phase == .running else {
             if phase != .finished {
@@ -330,24 +350,26 @@ public actor AlwaysOnRecorder {
             return
         }
         phase = .finished
-        let source = dependencies.source
-        await MainActor.run { source.stopInput() }
         consumeTask?.cancel()
         flushOpenPiece(cut: hostTime, includingHeld: signalsDelivered)
         finish()
+        let source = dependencies.source
+        await MainActor.run { source.stopInput() }
         await sinkTask?.value
     }
 
     /// Mutes the input for a dictation, from its key-down until it settled (D6). `hostTime` is when the owner saw
     /// `signal`: a key-down's mute starts at the earlier of it and the key-down's own instant, and a settled
     /// dictation's mute ends at it. A settle that comes before its key-down is kept, so the mute it ends still ends
-    /// (D6.10). After the recorder stopped, the signal goes to the owner's `rewrites`, which still zeroes what this
-    /// recorder wrote.
+    /// (D6.10). After the recorder stopped, the signal goes to the owner's `rewrites`, which gives it to a newer
+    /// recorder that runs, or else zeroes what this recorder wrote.
     public func dictation(_ signal: DictationSignal, at hostTime: UInt64) {
-        guard phase != .finished else {
-            dependencies.rewrites.dictation(signal, at: hostTime)
-            return
-        }
+        if !accept(signal, at: hostTime) { dependencies.rewrites.dictation(signal, at: hostTime) }
+    }
+
+    /// Applies a dictation signal unless the recorder finished; false when it did.
+    func accept(_ signal: DictationSignal, at hostTime: UInt64) -> Bool {
+        guard phase != .finished else { return false }
         switch signal {
         case .keyDown(let id, let uptimeNanoseconds):
             let start = min(clock.ticks(uptimeNanoseconds: uptimeNanoseconds), hostTime)
@@ -355,9 +377,20 @@ public actor AlwaysOnRecorder {
                 let end = max(earlySettles.remove(at: early).at, start)
                 mutes.append(Mute(kind: .dictation, start: start, end: end))
                 zeroLate(from: start, to: end, kind: .dictation, key: id)
-                return
+                return true
             }
-            guard activeDictations.insert(id).inserted, activeDictations.count == 1 else { return }
+            guard activeDictations.insert(id).inserted else { return true }
+            guard activeDictations.count == 1 else {
+                // Overlapping dictations share one mute; a key-down from earlier, on another path, moves its start.
+                if let open = mutes.lastIndex(where: { $0.kind == .dictation && $0.end == nil }),
+                    start < mutes[open].start
+                {
+                    let later = mutes[open].start
+                    mutes[open].start = start
+                    zeroLate(from: start, to: later, kind: .dictation, key: nil)
+                }
+                return true
+            }
             dictationKey = id
             mutes.append(Mute(kind: .dictation, start: start))
             zeroLate(from: start, to: nil, kind: .dictation, key: id)
@@ -365,48 +398,93 @@ public actor AlwaysOnRecorder {
             guard activeDictations.remove(id) != nil else {
                 earlySettles.append((id, hostTime))
                 if earlySettles.count > Self.earlyCloseLimit { earlySettles.removeFirst() }
-                return
+                // Its key-down may have reached an earlier recorder or the owner late: its span ends here.
+                send(dependencies.rewrites.settled(key: id, at: hostTime, caller: phase == .running ? writer : nil))
+                return true
             }
-            guard activeDictations.isEmpty else { return }
+            guard activeDictations.isEmpty else { return true }
             close(.dictation, at: hostTime)
+            cutSpans(at: hostTime)
             if let key = dictationKey {
                 dictationKey = nil
                 send(dependencies.rewrites.settled(key: key, at: hostTime, caller: writer))
             }
         }
+        return true
     }
 
     /// Mutes the input while Halo plays sound on the speakers (D6), with no span, from the instant playback started
     /// to the instant it stopped plus the output latency and 100 ms (D6.9). A stop that comes before its start is
-    /// kept and ends the mute its start opens (D6.10).
+    /// kept and ends the mute its start opens (D6.10). Before the recorder runs or after it stopped, the signal goes
+    /// to the owner's `rewrites`, which has the running recorder derive its mutes again.
     public func ownSound(playing: Bool, at hostTime: UInt64) {
-        guard phase != .finished else {
+        if !acceptOwnSound(playing: playing, at: hostTime) {
             dependencies.rewrites.ownSound(playing: playing, at: hostTime)
-            return
-        }
-        if playing {
-            let early = earlyOwnSoundStop
-            earlyOwnSoundStop = nil
-            guard !mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) else { return }
-            if let early, early > hostTime {
-                mutes.append(Mute(kind: .ownSound, start: hostTime, end: early))
-                zeroLate(from: hostTime, to: early, kind: .ownSound, key: nil)
-                return
-            }
-            mutes.append(Mute(kind: .ownSound, start: hostTime))
-            zeroLate(from: hostTime, to: nil, kind: .ownSound, key: nil)
-        } else {
-            let padding = max(0, min(dependencies.outputLatency(), 1)) + Self.ownSoundPadding
-            let end = hostTime &+ clock.ticks(seconds: padding)
-            if mutes.contains(where: { $0.kind == .ownSound && $0.end == nil }) {
-                close(.ownSound, at: end)
-            } else {
-                earlyOwnSoundStop = end
-            }
         }
     }
 
-    /// Waits until every reply and every write asked for so far was handled. Tests only.
+    /// Applies an own-sound signal while the recorder runs; false before it runs or after it finished.
+    func acceptOwnSound(playing: Bool, at hostTime: UInt64) -> Bool {
+        guard phase == .running else { return false }
+        let end = playing ? nil : hostTime &+ clock.ticks(seconds: ownSoundStopPadding())
+        applyOwnSounds(dependencies.rewrites.ownSounds(adding: .init(instant: hostTime, playing: playing, end: end)))
+        return true
+    }
+
+    /// Derives the own-sound mutes again from the owner's signals, after `AlwaysOnRewrites` took one on a stale path
+    /// or from the owner while this recorder runs; false once it finished.
+    func refreshOwnSounds() -> Bool {
+        guard phase != .finished else { return false }
+        applyOwnSounds(dependencies.rewrites.ownSounds(adding: nil))
+        return true
+    }
+
+    private func applyOwnSounds(_ signals: [AlwaysOnRewrites.OwnSoundSignal]) {
+        let runs = self.runs(of: signals)
+        let previous = ownSoundRuns
+        ownSoundRuns = runs
+        mutes.removeAll { $0.kind == .ownSound }
+        mutes.append(contentsOf: runs)
+        // A new signal ends a run no later than before, so only a run with a new start zeroes written seconds. A route
+        // change can lengthen the padding of a stop `AlwaysOnRewrites` took; seconds written in the added tail stay.
+        for run in runs where !previous.contains(where: { $0.start == run.start }) {
+            zeroLate(from: run.start, to: run.end, kind: .ownSound, key: nil)
+        }
+    }
+
+    /// The runs of the signals any recorder or the owner saw, so a recorder that starts while a sound plays mutes it
+    /// from its first second; it has written nothing, so nothing is zeroed late.
+    private func seedOwnSounds() {
+        ownSoundRuns = runs(of: dependencies.rewrites.ownSounds(adding: nil))
+        mutes.removeAll { $0.kind == .ownSound }
+        mutes.append(contentsOf: ownSoundRuns)
+    }
+
+    /// The output latency, at most 1 s, plus the room's 100 ms (D6.9).
+    private func ownSoundStopPadding() -> Double {
+        max(0, min(dependencies.outputLatency(), Self.outputLatencyLimit)) + Self.ownSoundPadding
+    }
+
+    private func runs(of signals: [AlwaysOnRewrites.OwnSoundSignal]) -> [Mute] {
+        // A run opens at a start with none open and ends at the next stop; a stop with none open ends nothing. A stop
+        // the owner took while no recorder ran has no end yet and is padded here.
+        var runs: [Mute] = []
+        var open: UInt64?
+        for signal in signals {
+            if signal.playing {
+                if open == nil { open = signal.instant }
+            } else if let start = open {
+                let end = signal.end ?? signal.instant &+ clock.ticks(seconds: ownSoundStopPadding())
+                runs.append(Mute(kind: .ownSound, start: start, end: max(end, start)))
+                open = nil
+            }
+        }
+        if let open { runs.append(Mute(kind: .ownSound, start: open)) }
+        return runs
+    }
+
+    /// Waits until every reply and every write asked for so far was handled, and, for at most 10 s, every late zero
+    /// of a stopped recorder, so a zero that never lands fails a test's check instead of hanging it. Tests only.
     func settled() async {
         if let detectorOps {
             await withCheckedContinuation { detectorOps.yield(.barrier($0)) }
@@ -417,7 +495,7 @@ public actor AlwaysOnRecorder {
             await sinkTask?.value
         }
         await stopInputTask?.value
-        await dependencies.rewrites.idle()
+        _ = await dependencies.rewrites.drain(timeout: .seconds(10))
     }
 
     // MARK: Input
@@ -666,7 +744,7 @@ public actor AlwaysOnRecorder {
                         whole += [Float](repeating: 0, count: Self.sampleRate - whole.count)
                     }
                     samples += whole
-                    note(second.dictation, at: offset, in: &open)
+                    note(second, at: offset, in: &open)
                     remember(second, at: offset, in: open)
                 }
                 open.written = through
@@ -690,7 +768,8 @@ public actor AlwaysOnRecorder {
     }
 
     /// Extends the open dictation span or starts a new one for each zeroed range of a journaled second.
-    private func note(_ ranges: [Range<Int>], at offset: Int, in open: inout Conversation) {
+    private func note(_ second: Second, at offset: Int, in open: inout Conversation) {
+        let ranges = second.dictation
         guard !ranges.isEmpty else {
             flushSpan(&open)
             return
@@ -704,13 +783,40 @@ public actor AlwaysOnRecorder {
                 open.span = span
             }
         }
+        open.spanSeconds.append((offset, marks(of: second)))
         if let last = ranges.last, last.upperBound < Self.sampleRate { flushSpan(&open) }
     }
 
     private func flushSpan(_ open: inout Conversation) {
+        open.spanSeconds = []
         guard let span = open.span else { return }
         open.span = nil
         sinkOps?.yield(.dictation(span.lowerBound, span.upperBound))
+    }
+
+    /// The dictation mute ended at `hostTime`, after seconds were zeroed under it while it was open, which happens
+    /// when the settle comes more than the holdback late: they stay zero, but the open span and the released
+    /// seconds' dictation ranges end at `hostTime`, so a span never runs past the settle. A span already sent (a
+    /// piece that ended first) keeps its end.
+    private func cutSpans(at hostTime: UInt64) {
+        if var open = conversation, let span = open.span {
+            for second in open.spanSeconds {
+                let past = clock.pastLast(before: hostTime, in: second.marks, count: Self.sampleRate)
+                guard past < Self.sampleRate else { continue }
+                let cut = second.offset + past
+                open.span = cut > span.lowerBound ? span.lowerBound..<min(span.upperBound, cut) : nil
+                if open.span == nil { open.spanSeconds = [] }
+                conversation = open
+                break
+            }
+        }
+        for (index, var second) in buffer where !second.dictation.isEmpty {
+            let past = clock.pastLast(before: hostTime, in: marks(of: second), count: second.samples.count)
+            second.dictation = second.dictation.compactMap { range in
+                range.lowerBound < past ? range.lowerBound..<min(range.upperBound, past) : nil
+            }
+            buffer[index] = second
+        }
     }
 
     /// Drops what no answer can need: before the open piece's next second, or, with no piece open, all but the
@@ -754,7 +860,7 @@ public actor AlwaysOnRecorder {
                 }
             }
             samples += second.samples
-            note(second.dictation, at: (index - open.start) * Self.sampleRate, in: &open)
+            note(second, at: (index - open.start) * Self.sampleRate, in: &open)
             remember(second, at: (index - open.start) * Self.sampleRate, in: open)
             open.written = index
             index += 1
@@ -827,6 +933,7 @@ public actor AlwaysOnRecorder {
         sinkOps = nil
         endActivity?()
         endActivity = nil
+        if let writer { dependencies.rewrites.retire(writer: writer) }
         eventContinuation.finish()
     }
 

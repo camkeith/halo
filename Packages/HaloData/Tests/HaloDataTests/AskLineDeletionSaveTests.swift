@@ -185,6 +185,74 @@ import Testing
         }
     }
 
+    /// Where the owner types Ask's words in the save that deletes Ask's line.
+    enum Retyped: String, CaseIterable, Sendable {
+        /// Above both of the owner's lines.
+        case above
+        /// Between the owner's two lines.
+        case middle
+        /// Where Ask's line was, between the same two lines as before.
+        case inPlace
+    }
+
+    /// Ask's line deleted and its words typed on another line in the same editor save (code audit round 6, B-1).
+    /// The word-only pass runs inside one gap between two lines the save kept, so it cannot follow the move: the
+    /// typed line keeps the owner's label, Undo is done, and the owner's line stays. Typed again in the same gap
+    /// (in place) the save cannot tell the line from letters typed over it, so it is raised and Undo takes it out,
+    /// the documented limit that moves lose the floor.
+    @Test(arguments: Retyped.allCases)
+    func deleteAndRetypeInOneSave(_ retyped: Retyped) async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "Intro\nOutro", at: askEpoch)
+            let step = try await askAdd(store, "Call Jon", to: note)
+            // Ask's write is "\nCall Jon" at the end, labelled from the line break (units 11..<20).
+            #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 11, end: 20, label: .mixed)])
+            let asks = 11..<20
+            switch retyped {
+            case .above:
+                try await editorEdit(store, note, [(asks, ""), (0..<0, "Call Jon\n")], at: askEpoch + 120)
+            case .middle:
+                try await editorEdit(store, note, [(asks, ""), (6..<6, "Call Jon\n")], at: askEpoch + 120)
+            case .inPlace:
+                try await editorEdit(store, note, [(asks, "\nCall Jon")], at: askEpoch + 120)
+            }
+            let expected =
+                switch retyped {
+                case .above: "Call Jon\nIntro\nOutro"
+                case .middle: "Intro\nCall Jon\nOutro"
+                case .inPlace: "Intro\nOutro\nCall Jon"
+                }
+            #expect(try await store.noteBody(id: note) == expected, "\(retyped)")
+            if retyped == .inPlace {
+                #expect(try await store.noteTaintRuns(id: note) == [TaintRun(start: 12, end: 20, label: .mixed)])
+            } else {
+                try await expectNoLabels(store, note, "\(retyped)")
+            }
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 300)
+            #expect(results.map(\.state) == [.undone], "\(retyped)")
+            #expect(
+                try await store.noteBody(id: note) == (retyped == .inPlace ? "Intro\nOutro" : expected), "\(retyped)")
+            try await expectNoLabels(store, note, "\(retyped)")
+        }
+    }
+
+    /// The same two gestures in two saves: the delete first, the words typed in the next save. Nothing is labelled,
+    /// Undo is done, and the owner's line stays.
+    @Test func deleteThenRetypeTwoSaves() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "Intro\nOutro", at: askEpoch)
+            let step = try await askAdd(store, "Call Jon", to: note)
+            try await editorEdit(store, note, [(11..<20, "")], at: askEpoch + 120)
+            try await editorEdit(store, note, [(0..<0, "Call Jon\n")], at: askEpoch + 180)
+            #expect(try await store.noteBody(id: note) == "Call Jon\nIntro\nOutro")
+            try await expectNoLabels(store, note)
+            let results = try await store.undoStep(id: step.id, at: askEpoch + 300)
+            #expect(results.map(\.state) == [.undone])
+            #expect(try await store.noteBody(id: note) == "Call Jon\nIntro\nOutro")
+            try await expectNoLabels(store, note)
+        }
+    }
+
     /// Ask's copy right under the owner's line with the same words, the owner's line typed under both: the change's
     /// own line diff finds Ask's copy by its labels, so Undo never takes the owner's line out instead.
     @Test(arguments: Deletion.allCases)

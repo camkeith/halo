@@ -489,22 +489,32 @@ import Testing
         }
     }
 
-    /// v45 on a library made before it: replies keep their text, have no label, and the v25 rules still hold.
-    @Test(.timeLimit(.minutes(2))) func v45MigratesAPopulatedLibrary() async throws {
+    /// v47 on a library made at v46, which a release may ship first: replies keep their text, have no label, the v25
+    /// rules still hold, and a named speaker stays.
+    @Test(.timeLimit(.minutes(2))) func v47MigratesAPopulatedLibrary() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
-        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v44-agent-memory")
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v46-meeting-speakers")
         try await old.open()
+        #expect(try await old.migrationIdentifiers().last == "v46-meeting-speakers")
         let note = try await old.createNote(title: "Plan", body: "lineagekestrel", at: askEpoch)
-        // v44 has no label column, so the reply is left as a quit leaves it.
+        // v46 has no label column, so the reply is left as a quit leaves it.
         let (chat, _, reply) = try await runningReply(old, "Earlier")
         try await old.updateReplyText(id: reply, text: "Kept")
+        let meeting = try await finishedMeeting(old, at: askEpoch, seconds: 2, state: .processing)
+        try await old.replaceSegments(
+            meetingID: meeting, track: .others, with: [.init(startMs: 0, endMs: 900, text: "hello", speaker: 0)],
+            engine: "ultra", ms: 1)
+        let speaker = try #require(try await old.meetingSpeakers(id: meeting).first?.id)
+        _ = try await old.nameMeetingSpeakers(meetingID: meeting, names: [speaker: "Jon"], at: askEpoch)
         while try await old.advanceRetrievalBackfill(mayProceed: { true }) != .idle {}
         await old.close()
 
         let store = fixture.store()
         try await store.open()
-        #expect(try await store.migrationIdentifiers().contains("v45-ask-steps"))
+        #expect(try await store.migrationIdentifiers().contains("v47-ask-steps"))
+        #expect(try await store.meetingSpeakers(id: meeting).map(\.name) == ["Jon"])
+        #expect(try await store.meetingSegments(id: meeting).map(\.speakerID) == [speaker])
         #expect(try await store.markInterruptedReplies(at: askEpoch) == 1)
         #expect(try await store.conversation(id: chat)?.selectedPath().first?.reply?.text == "Kept")
         let details = try #require(try await store.replyDetails(conversationID: chat).values.first)

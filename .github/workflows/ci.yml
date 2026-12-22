@@ -23,7 +23,7 @@ concurrency:
 jobs:
   build-test:
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64", "halo"]') || 'xcode-27' }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +64,8 @@ jobs:
         with:
           path: .spm
           key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      # The key hashes each package manifest too: a trait change (FluidAudio's Diarizer) leaves Package.resolved
+      # unchanged, and a restored DerivedData would keep the dependency built without it.
       # The prepared MLX packages (build/.halo-mlx) and DerivedData from the latest develop build.
       # prepare-mlx-build.py re-verifies the pinned, patched sources before every build, and
       # Xcode rebuilds whatever the checkout changed, so a restored cache only skips unchanged work.
@@ -74,9 +76,9 @@ jobs:
           path: |
             build/DerivedData
             build/.halo-mlx
-          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-${{ github.sha }}
+          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-${{ github.sha }}
           restore-keys: |
-            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-
       - run: make bootstrap
       - run: make release-fixtures-ci
       - run: make docs-check
@@ -116,7 +118,7 @@ jobs:
           path: |
             build/DerivedData
             build/.halo-mlx
-          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-${{ github.sha }}
+          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Packages/*/Package.swift', 'Scripts/patches/**') }}-${{ github.sha }}
         continue-on-error: true
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -203,6 +203,41 @@ import Testing
         }
     }
 
+    /// A speaker's typed name, and the links that show another name in its place (add-meeting-speakers D8).
+    @Test func speakers() async throws {
+        try await withFixture { f in
+            let store = f.store
+            let id = try await f.meeting()
+            try await store.replaceSegments(
+                meetingID: id, track: .others,
+                with: [
+                    .init(startMs: 700, endMs: 900, text: "Yes", speaker: 0),
+                    .init(startMs: 900, endMs: 1_200, text: "No", speaker: 1),
+                ], engine: "ultra", ms: 1)
+            let speakers = try await store.meetingSpeakers(id: id).map(\.id)
+            try #require(speakers.count == 2)
+            func name(_ name: String?) async throws {
+                _ = try await store.nameMeetingSpeakers(meetingID: id, names: [speakers[0]: name], at: f.start)
+            }
+            try await f.isQuiet("a first name") { try await name("Jon") }
+            try await f.raises("another name") { try await name("Cameron") }
+            try await f.raises("a cleared name") { try await name(nil) }
+            try await f.raises("a line of another speaker") {
+                try await store.withWrite { db in
+                    try db.execute(
+                        sql: "UPDATE transcript_segment SET speaker_id = ? WHERE text = 'No'", arguments: [speakers[0]])
+                }
+            }
+            try await f.raises("two speakers joined") {
+                try await store.withWrite { db in
+                    try db.execute(
+                        sql: "UPDATE meeting_speaker SET merged_into = ? WHERE id = ?",
+                        arguments: [speakers[0], speakers[1]])
+                }
+            }
+        }
+    }
+
     @Test func chats() async throws {
         try await withFixture { f in
             let store = f.store
@@ -493,7 +528,8 @@ import Testing
         learned_source: object_kind object_id dictation_id forgotten_at
         meeting: id created_at started_at ended_at state in_person calendar_series_key occurrence_date \
           others_captured auto_stop_reason language duration_ms final_engine final_ms final_stopped_ms \
-          retrieval_revision
+          retrieval_revision compares_voices
+        meeting_speaker: id meeting_id track ordinal is_owner named_by
         meeting_calendar_proof: meeting_id grant_id revision source_id calendar_id item_id original
         meeting_purge_pending: relative_path
         meeting_redaction_span: meeting_id start_ms end_ms
@@ -538,7 +574,7 @@ import Testing
         tag: id created_at
         transcript_block: id meeting_id track start_ms end_ms byte_start byte_count
         transcript_block_part: block_id ordinal segment_id
-        transcript_segment: id meeting_id track pass start_ms end_ms taint gated
+        transcript_segment: id meeting_id track pass start_ms end_ms taint gated speaker_moved
         vault_recovery_confirmation: singleton envelope_digest proof
         vocabulary_tombstone: id created_at
         """
@@ -686,6 +722,11 @@ import Testing
         let meeting = try await f.meeting("\(word) agreed with Jon Harbor")
         _ = try await f.summary(of: meeting, with: word)
         try await store.addSpan(meetingID: meeting, MeetingSpan(track: .me, startMs: 0, endMs: 50, reason: .rebuild))
+        try await store.replaceSegments(
+            meetingID: meeting, track: .others,
+            with: [.init(startMs: 700, endMs: 1_200, text: "\(word) on the call", speaker: 0)], engine: "ultra", ms: 1)
+        let speaker = try #require(try await store.meetingSpeakers(id: meeting).first?.id)
+        _ = try await store.nameMeetingSpeakers(meetingID: meeting, names: [speaker: "Jon \(word)"], at: start)
         let other = try await f.meeting("\(word) secret")
         let segment = try #require(try await store.meetingSegments(id: other).first)
         try await store.redactMeetingSegment(meetingID: other, segmentID: segment.id)

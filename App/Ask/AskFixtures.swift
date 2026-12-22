@@ -11,19 +11,19 @@
     @MainActor
     enum AskFixtures {
         static let now = Date(timeIntervalSince1970: 1_800_000_000)
-        private static let question = "What did I promise Dev about the release?"
+        private static let question = "What did I promise Jon about the release?"
         private static let answer: [AskBlockInput] = [
             .paragraph([
-                .text("You told Dev the release deck would be ready by Friday, with the pricing slide first "),
+                .text("You told Jon the release deck would be ready by Friday, with the pricing slide first "),
                 .anchor(1), .text("."),
             ]),
-            .bullet([.text("Send the deck to Dev on Thursday evening "), .anchor(2)]),
+            .bullet([.text("Send the deck to Jon on Thursday evening "), .anchor(2)]),
             .bullet([.text("Move the pricing slide to the front")]),
         ]
         private static let sources = [
             AskSourceInput(
                 id: 1, sourceID: "a", title: "Release planning", symbol: "waveform", time: "9:41 AM",
-                excerpt: "I promised Dev the deck by Friday."),
+                excerpt: "I promised Jon the deck by Friday."),
             AskSourceInput(
                 id: 2, sourceID: "b", title: "Evening notes about the deck and the pricing slide", symbol: "waveform",
                 time: "6:12 PM", excerpt: "Send it Thursday evening."),
@@ -48,7 +48,7 @@
                     {
                         thread(
                             reply(
-                                Array(answer.prefix(1)), open: .bullet([.text("Send the deck to Dev on")]),
+                                Array(answer.prefix(1)), open: .bullet([.text("Send the deck to Jon on")]),
                                 result: .working, line: "Looked in your dictations · 2 passages in 2 dictations"),
                             sendSlot: .stop)
                     }
@@ -166,7 +166,7 @@
                     {
                         thread(
                             reply(Array(answer.prefix(1)), result: .working), sendSlot: .stop,
-                            queued: message("And remind me what Dev asked for in return.", queued: true))
+                            queued: message("And remind me what Jon asked for in return.", queued: true))
                     }
                 ),
                 ("ask-thread-versions", { thread(reply(answer, result: generated, ordinal: 2, count: 2)) }),
@@ -205,7 +205,7 @@
                     "ask-thread-history-hint",
                     {
                         thread(
-                            reply(answer, result: generated), text: "What did Dev ask for?",
+                            reply(answer, result: generated), text: "What did Jon ask for?",
                             historyHint: "2 of 9 · this chat · Esc for draft")
                     }
                 ),
@@ -651,7 +651,7 @@
         }
 
         private static var words: AskCitationWords {
-            .init(before: "Before the call, ", cited: "Send it Thursday evening.", after: " Dev agreed.")
+            .init(before: "Before the call, ", cited: "Send it Thursday evening.", after: " Jon agreed.")
         }
 
         private static var narrowed: AskComposerState.LookIn {
@@ -691,7 +691,7 @@
             case .pasted:
                 AskCardInput(
                     id: "pasted", kind: .pasted, name: "Pasted text", typeName: "Text",
-                    firstLine: "Dev asked for the pricing slide first", wordCount: 412)
+                    firstLine: "Jon asked for the pricing slide first", wordCount: 412)
             }
         }
 
@@ -755,7 +755,7 @@
         private static func older(_ reply: AskReplyInput) -> AskReplyInput {
             var copy = reply
             copy.last = false
-            copy.completed = [.paragraph([.text("Maya owns the pricing slide "), .anchor(2), .text(".")])]
+            copy.completed = [.paragraph([.text("Jon owns the pricing slide "), .anchor(2), .text(".")])]
             return copy
         }
 
@@ -1023,7 +1023,7 @@
         }
 
         private static func pastedEditor() -> NSWindow {
-            let text = Array(repeating: "Dev asked for the pricing slide first, then the timeline.", count: 24)
+            let text = Array(repeating: "Jon asked for the pricing slide first, then the timeline.", count: 24)
                 .joined(separator: " ")
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 560, height: 480), styleMask: [.titled, .closable],

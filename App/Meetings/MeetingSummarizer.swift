@@ -249,8 +249,11 @@ enum MeetingSummaryModel: Equatable {
             MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
         }
         guard !MeetingSummaryWriter.isTooShort(turns) else { throw MeetingSummaryFailure.tooShort }
+        // Once the call audio has speakers, its renamed label could stand for just one of them, and the transcript
+        // reads "Others" for the call's unnamed lines. Slice 3 gives the model each speaker's name.
+        let separated = input.segments.contains { $0.track == .others && $0.speakerID != nil }
         let source = MeetingSummaryWriter.Source(
-            turns: turns, title: input.record.title, othersName: input.record.speakerOthers,
+            turns: turns, title: input.record.title, othersName: separated ? nil : input.record.speakerOthers,
             startedAt: input.record.startedAt ?? input.record.createdAt, language: input.record.language,
             calendar: dependencies.calendar)
         let used = UsedModel()

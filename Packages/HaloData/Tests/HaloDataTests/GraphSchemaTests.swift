@@ -47,7 +47,8 @@ import Testing
             "v41-semantic-index",
             "v43-learned-sources",
             "v44-agent-memory",
-            "v45-ask-steps",
+            "v46-meeting-speakers",
+            "v47-ask-steps",
             "v51-ask-cards",
         ]
         for pass in 0...2 {

@@ -392,9 +392,9 @@ import Testing
 
     // MARK: Migration
 
-    /// v44 to v45 on a library that the v44 code built (`AuditV44Seed` at 9fbaa4d93, `AUDIT_V44_DIR`): no row lost,
+    /// v44 to v47 on a library that the v44 code built (`AuditV44Seed` at 9fbaa4d93, `AUDIT_V44_DIR`): no row lost,
     /// the schema is sound, and the lineage rules hold for replies without a step.
-    @Test(.timeLimit(.minutes(3))) func v45KeepsEveryRowOfALibraryTheV44CodeBuilt() async throws {
+    @Test(.timeLimit(.minutes(3))) func v47KeepsEveryRowOfALibraryTheV44CodeBuilt() async throws {
         guard let dir = ProcessInfo.processInfo.environment["AUDIT_V44_DIR"] else { return }
         let support = URL(filePath: dir, directoryHint: .isDirectory)
         let seed = try JSONDecoder().decode(
@@ -412,15 +412,15 @@ import Testing
         let before = try await tableCounts(old)
         await old.close()
 
-        let store = LocalStore(root: root, keys: keys, migrationTarget: "v45-ask-steps")
+        let store = LocalStore(root: root, keys: keys, migrationTarget: "v47-ask-steps")
         try await store.open()
-        #expect(try await store.migrationIdentifiers().last == "v45-ask-steps")
+        #expect(try await store.migrationIdentifiers().last == "v47-ask-steps")
         let after = try await tableCounts(store)
         for (table, count) in before where table != "grdb_migrations" {
             #expect(after[table] == count, "rows of \(table)")
         }
-        #expect(after["grdb_migrations"] == (before["grdb_migrations"] ?? 0) + 1)
-        #expect(Set(after.keys).subtracting(before.keys) == ["ask_step"])
+        #expect(after["grdb_migrations"] == (before["grdb_migrations"] ?? 0) + 2)
+        #expect(Set(after.keys).subtracting(before.keys) == ["ask_step", "meeting_speaker"])
         let checks = try await store.withDatabase { db in
             (
                 try String.fetchAll(db, sql: "PRAGMA integrity_check"),
@@ -450,7 +450,7 @@ import Testing
         try await store.saveStep(
             AskStepWrite(replyID: settled, tool: "add_to_note"), state: .proposed, itemKind: "note", itemID: note,
             arguments: #"{"text":"auditwren"}"#, at: askEpoch + 30)
-        // The meeting reply read before v45 still ends with a Trash of its meeting, no step running.
+        // The meeting reply read before v47 still ends with a Trash of its meeting, no step running.
         try await store.trashMeeting(id: meeting, at: askEpoch + 60)
         #expect(try await replyState(store, running).erased)
         // The settled reply that read an earlier version is erased by Remove History, and its card with it.

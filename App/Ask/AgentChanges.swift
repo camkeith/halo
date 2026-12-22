@@ -125,14 +125,14 @@ extension AgentWriter {
         let step = AskStepWrite(
             id: card.id, replyID: card.replyID, tool: card.tool, author: change.map(Self.author) ?? .agent)
         let chatID = try? await store.askChatID(ofReply: card.replyID)
-        let ran = await perform(
-            change, as: step, outside: proposal?.hasReadOutsideText ?? true, isOwners: { _ in true },
-            asking: chatID
-        ) {
+        let unchanged: @MainActor () async throws -> Void = {
             guard let change, let since = proposal?.since,
                 try await !store.askItemsChanged(change.items, since: since, stepID: stepID)
             else { throw ChangedSince() }
         }
+        let ran = await perform(
+            change, as: step, outside: proposal?.hasReadOutsideText ?? true, isOwners: { _ in true },
+            asking: chatID, check: unchanged)
         switch ran.result {
         case .success: return .done
         case .failure(let error):

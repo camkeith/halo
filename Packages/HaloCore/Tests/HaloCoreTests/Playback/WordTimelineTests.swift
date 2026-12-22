@@ -220,10 +220,15 @@ import Testing
         let shownWords = spoken.enumerated().map { index, word in index % 10 == 3 ? "edited\(index)" : word.text }
         let shown = shownWords.joined(separator: " ")
         _ = WordTimeline(shownText: "warm up", words: Self.timed("warm up"), language: .en)
-        let elapsed = measure {
+        // This thread's own processor time, the best of three: suites running beside it stretch the wall clock, not
+        // the work, and the work is what this bounds.
+        let work = (0..<3).map { _ in
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             let timeline = WordTimeline(shownText: shown, words: spoken, language: .en)
+            let end = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             #expect(timeline.isUsable)
-        }
-        #expect(elapsed < timingBudget(.milliseconds(20)))
+            return Duration.nanoseconds(Int64(end - start))
+        }.min()!
+        #expect(work < timingBudget(.milliseconds(20)))
     }
 }

@@ -10,8 +10,10 @@ struct MeetingReplayBar: View {
         Group {
             if let state = playback.state {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                    TranscriptPlayerRow(state: state, actions: playback.actions, source: playback)
-                        .frame(height: TranscriptPlayerView.meetingHeight)
+                    TranscriptPlayerRow(
+                        state: state, actions: playback.actions, source: playback, onFrame: playback.frame
+                    )
+                    .frame(height: TranscriptPlayerView.meetingHeight)
                     HStack(spacing: HaloTokens.Spacing.md) {
                         Button {
                             playback.skip(by: -15)
@@ -51,7 +53,10 @@ struct MeetingReplayBar: View {
                             .padding(HaloTokens.Spacing.lg)
                             .frame(width: 230)
                         }
+                        JumpToPlayingButton(replay: playback.reader)
                     }
+                    // The button's height, so the page stays where it is when the button comes.
+                    .frame(height: 22)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .disabled(!playback.ready)

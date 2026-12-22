@@ -132,6 +132,14 @@ enum TaintRuns {
     /// way). The editor can label typed text as the owner's, but a save never lowers the label of a line it did not
     /// change (Mark as My Writing does that), and it never fails for a label. Letters typed over a labelled line that
     /// leave it as it was keep the label, since the line is whole.
+    ///
+    /// Two passes. Lines equal in text and in the labels they carry pair first, so of two lines with the same words
+    /// the one the editor sends with the owner's labels is the owner's. The second pass pairs the lines left by
+    /// their words alone, and only inside one gap between two consecutive first-pass pairs, never across one: a line
+    /// whose words equal a line the save deleted somewhere else is not that line, so the owner's typed line keeps
+    /// its own label (code audit round 6, B-1). A line of Halo's the owner deletes and types again between the same
+    /// two kept lines is still raised, as the save cannot tell it from letters typed over the line in place.
+    /// The cost: a move the editor sends without its labels loses the floor, which the live editor never does.
     static func editorStored(
         previousBody: String, previousRuns: [TaintRun], nextBody: String, sent: [TaintRun]
     ) throws -> [TaintRun] {
@@ -155,12 +163,22 @@ enum TaintRuns {
         let same = keptPairs(
             old: zip(oldText, oldLines.map { Array(previousLabels[$0]) }).map(LabelledLine.init),
             new: zip(newText, newLines.map { Array(labels[$0]) }).map(LabelledLine.init))
-        let sameOld = Set(same.map(\.old))
-        let sameNew = Set(same.map(\.new))
-        let restOld = oldLines.indices.filter { !sameOld.contains($0) }
-        let restNew = newLines.indices.filter { !sameNew.contains($0) }
-        let kept = keptPairs(old: restOld.map { oldText[$0] }, new: restNew.map { newText[$0] }).map {
-            (restOld[$0.old], restNew[$0.new])
+        // The word-only pass runs inside one gap between two consecutive first-pass pairs at a time, never across
+        // one, so it cannot follow a move: a line the owner typed somewhere else in the same save never takes the
+        // label of a line the save deleted (code audit round 6, B-1).
+        var kept: [(old: Int, new: Int)] = []
+        var oldCursor = 0
+        var newCursor = 0
+        for gap in 0...same.count {
+            let oldEnd = gap < same.count ? same[gap].old : oldLines.count
+            let newEnd = gap < same.count ? same[gap].new : newLines.count
+            let gapOld = Array(oldCursor..<oldEnd)
+            let gapNew = Array(newCursor..<newEnd)
+            kept += keptPairs(old: gapOld.map { oldText[$0] }, new: gapNew.map { newText[$0] }).map {
+                (old: gapOld[$0.old], new: gapNew[$0.new])
+            }
+            oldCursor = oldEnd + 1
+            newCursor = newEnd + 1
         }
         for (old, new) in kept {
             for offset in 0..<newLines[new].count {

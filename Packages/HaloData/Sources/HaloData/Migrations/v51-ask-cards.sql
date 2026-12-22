@@ -1,4 +1,4 @@
--- Two of v45's triggers again, for the tools that move items to Trash and edit notes (add-agent-tools 2.10, 2.11).
+-- Two of v47's triggers again, for the tools that move items to Trash and edit notes (add-agent-tools 2.10, 2.11).
 
 -- A card that moves a meeting to Trash which its own answer cited: the citation loses its words, and the card finishes.
 -- An erasure still closes it: Redact and a purge raise `meeting_inputs_erased` (`ask_step_reply_erased`), and a purge
