@@ -551,8 +551,8 @@ struct MemoryMentions {
     /// Two main words or more say the memory together, and its date is not needed: a text that says the rest says it.
     /// One main word alone, such as "sober", says too little, and would name half the library. With a date it says enough,
     /// so then it counts beside any one of the memory's date words, because another text can tell the same day with only
-    /// a part of it: "on Tuesday", "in March". It also counts beside the memory's numbers. So only a memory with one main
-    /// word and neither a date nor a number has no way here, and is found by its exact words alone.
+    /// a part of it: "on Tuesday", "in March". It also counts beside the memory's numbers, when one has three characters or
+    /// more. A memory with one main word and none of these has no way here, and is found by its exact words alone.
     private static func ways(_ words: String) -> [Way] {
         let main = AskQueryTerms.mainTerms(words, calendar: .current)
         let all = main.words + main.dates
