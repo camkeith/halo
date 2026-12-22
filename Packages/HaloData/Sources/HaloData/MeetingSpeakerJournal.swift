@@ -73,19 +73,21 @@ enum MeetingSpeakerJournal {
     // MARK: Corrections (slice 2)
 
     /// Links the speaker to a person, or clears the link when `person` is nil. `person` is the row's `entity.id`,
-    /// already resolved through People's own merges by the store. A typed name goes in the same set, so one Undo puts
-    /// it back. Refuses a speaker of another meeting, a meeting in Trash and a speaker marked as the owner.
+    /// already resolved through People's own merges by the store. A typed name and the owner's mark go in the same set,
+    /// so one Undo puts them back. Refuses a speaker of another meeting and a meeting in Trash.
     static func link(
         _ db: Database, meeting: String, speaker: String, person: String?, createdAt: String
     ) throws -> String? {
         let row = try speakerRow(db, speaker: speaker, meeting: meeting)
-        guard (row["is_owner"] as Bool) == false else { throw StoreError.invalidJournal }
         let current: String? = row["person_id"]
         let typed: String? = row["name"]
         guard current != person || (person != nil && typed != nil) else { return nil }
         var edits: [Edit] = []
         if person != nil, typed != nil {
             edits.append(Edit(kind: speakerKind, object: speaker, field: .name, before: typed, after: nil))
+        }
+        if person != nil, row["is_owner"] as Bool {
+            edits.append(Edit(kind: speakerKind, object: speaker, field: .isMe, before: flag, after: nil))
         }
         edits.append(Edit(kind: speakerKind, object: speaker, field: .person, before: current, after: person))
         try write(db, edits)
@@ -94,12 +96,16 @@ enum MeetingSpeakerJournal {
 
     /// Marks the speaker as the owner, or takes the mark off. A meeting has one owner, so a mark on another speaker
     /// moves here in the same set, as does one on a speaker that is joined into another and no longer shows. A typed
-    /// name or a link goes in the same set.
+    /// name or a link goes in the same set. Only the microphone in a meeting in person can hold the owner among others
+    /// (D5), so a mark on any other track is refused; taking one off never is.
     static func setIsMe(
         _ db: Database, meeting: String, speaker: String, _ isMe: Bool, createdAt: String
     ) throws -> String? {
         let row = try speakerRow(db, speaker: speaker, meeting: meeting)
         guard (row["is_owner"] as Bool) != isMe else { return nil }
+        guard !isMe || (row["in_person"] as Bool && (row["track"] as String) == MeetingTrack.me.rawValue) else {
+            throw StoreError.invalidJournal
+        }
         var edits: [Edit] = []
         if isMe {
             let marked = try String.fetchAll(
@@ -343,7 +349,7 @@ enum MeetingSpeakerJournal {
             let row = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT s.track,s.name,s.person_id,s.is_owner,s.merged_into FROM meeting_speaker s
+                    SELECT s.track,s.name,s.person_id,s.is_owner,s.merged_into,m.in_person FROM meeting_speaker s
                     JOIN meeting m ON m.id=s.meeting_id
                     WHERE s.id=? AND s.meeting_id=? AND m.trashed_at IS NULL
                     """, arguments: [speaker, meeting])

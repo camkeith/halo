@@ -108,6 +108,26 @@ import Testing
         }
     }
 
+    /// A merge that was taken back is not followed, also when the person it had folded in is in Trash.
+    @Test func aMergeTakenBackInPeopleIsNotFollowed() async throws {
+        try await store { store in
+            let meeting = try await separated(store, lines: [(0, 1_000, "a", 0)])
+            let jon = try await store.createGraphIdentity(kind: .person, displayName: "Jon", at: start).identity
+            let cameron = try await store.createGraphIdentity(kind: .person, displayName: "Cameron", at: start).identity
+            try await store.linkMeetingSpeaker(
+                meetingID: meeting.id, speakerID: meeting.speakers[0], person: jon.id, at: start)
+            let merge = try await store.mergeGraphIdentity(jon, into: cameron, at: start)
+            #expect(try await names(store, meeting.id) == ["Cameron"])
+            let undone = try await store.undoChangeSet(id: merge, at: start.addingTimeInterval(1))
+            #expect(undone.state == .undone)
+            #expect(try await names(store, meeting.id) == ["Jon"])
+            let again = try #require(try await store.ownerGraphIdentity(id: jon.id))
+            _ = try await store.trashGraphIdentity(
+                id: again.id, expectedRevision: again.revision, at: start.addingTimeInterval(2))
+            #expect(try await names(store, meeting.id) == [nil])
+        }
+    }
+
     @Test func aTrashedPersonLeavesSpeakerNumberAndComesBackWithRestore() async throws {
         try await store { store in
             let meeting = try await separated(store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)])
@@ -188,14 +208,42 @@ import Testing
             #expect(try await names(store, meeting.id) == [nil, "Me"])
             #expect(try await store.undoChangeSet(moved).state == .undone)
             #expect(try await names(store, meeting.id) == ["Me", nil])
-            // A linked person cannot stay beside the mark either.
-            await #expect(throws: StoreError.invalidJournal) {
+            // The person menu lists People on that row too: the link takes the mark off, and one Undo puts it back.
+            let person = try await store.createGraphIdentity(kind: .person, displayName: "Cameron", at: start).identity
+            let link = try #require(
                 try await store.linkMeetingSpeaker(
-                    meetingID: meeting.id, speakerID: meeting.speakers[0], person: "entity:missing", at: start)
-            }
+                    meetingID: meeting.id, speakerID: meeting.speakers[0], person: person.id, at: start))
+            #expect(try await names(store, meeting.id) == ["Cameron", nil])
+            #expect(try await store.meetingSpeakers(id: meeting.id).allSatisfy { !$0.isOwner })
+            let unlinked = try await store.undoChangeSet(link)
+            #expect(unlinked.state == .undone && unlinked.keptFields.isEmpty)
+            #expect(try await names(store, meeting.id) == ["Me", nil])
             #expect(try await store.undoChangeSet(set).state == .undone)
             #expect(try await names(store, meeting.id) == ["Jon", nil])
             #expect(try await store.meetingSpeakers(id: meeting.id).first?.namedBy == .owner)
+        }
+    }
+
+    /// The owner's own voice is the microphone's: in a call nobody else is Me, and in a room only that track's people.
+    @Test func meIsRefusedOutsideTheRoom() async throws {
+        try await store { store in
+            for (track, inPerson) in [(MeetingTrack.others, false), (.others, true), (.me, false)] {
+                let meeting = try await separated(
+                    store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1)], track: track, inPerson: inPerson)
+                await #expect(throws: StoreError.invalidJournal, "\(track) \(inPerson)") {
+                    try await store.setMeetingSpeakerIsMe(
+                        meetingID: meeting.id, speakerID: meeting.speakers[0], true, at: start)
+                }
+                #expect(try await names(store, meeting.id) == [nil, nil])
+            }
+            // A mark made before the meeting became a call can still be taken off.
+            let room = try await separated(store, lines: [(0, 1_000, "a", 0)], track: .me, inPerson: true)
+            try await store.setMeetingSpeakerIsMe(meetingID: room.id, speakerID: room.speakers[0], true, at: start)
+            try await store.setInPerson(id: room.id, false, at: start)
+            let off = try await store.setMeetingSpeakerIsMe(
+                meetingID: room.id, speakerID: room.speakers[0], false, at: start)
+            #expect(off != nil)
+            #expect(try await names(store, room.id) == [nil])
         }
     }
 
@@ -313,19 +361,110 @@ import Testing
         }
     }
 
+    /// A speaker without lines of its own is free for New Speaker only while nothing else hangs on it: one that others
+    /// are joined into still names their lines, and one that is joined shows its target's name.
+    @Test(arguments: [false, true])
+    func aNewSpeakerNeverTakesOneThatIsJoined(_ emptiesTheTarget: Bool) async throws {
+        try await store { store in
+            let meeting = try await separated(
+                store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1), (2_000, 3_000, "c", 2)])
+            let lines = try await store.meetingSegments(id: meeting.id).map(\.id)
+            try await store.nameMeetingSpeakers(meetingID: meeting.id, names: [meeting.speakers[2]: "Jon"], at: start)
+            try await store.mergeMeetingSpeaker(
+                meetingID: meeting.id, speakerID: meeting.speakers[1], into: meeting.speakers[0], at: start)
+            _ = try await store.moveMeetingLines(
+                meetingID: meeting.id, segmentIDs: [lines[emptiesTheTarget ? 0 : 1]],
+                to: .speaker(meeting.speakers[2]), at: start)
+            let moved = try #require(
+                try await store.moveMeetingLines(
+                    meetingID: meeting.id, segmentIDs: [lines[2]], to: .newSpeaker, at: start))
+            #expect(!meeting.speakers.contains(moved.speakerID))
+        }
+    }
+
+    /// A joined speaker can be the target when another window joined it: the lines go to the speaker it stands for, so
+    /// a later Separate takes none of them away.
+    @Test func aMoveToAJoinedSpeakerGoesToItsTarget() async throws {
+        try await store { store in
+            let meeting = try await separated(
+                store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1), (2_000, 3_000, "c", 2)])
+            let line = try #require(try await store.meetingSegments(id: meeting.id).last).id
+            try await store.mergeMeetingSpeaker(
+                meetingID: meeting.id, speakerID: meeting.speakers[1], into: meeting.speakers[0], at: start)
+            let moved = try #require(
+                try await store.moveMeetingLines(
+                    meetingID: meeting.id, segmentIDs: [line], to: .speaker(meeting.speakers[1]), at: start))
+            #expect(moved.speakerID == meeting.speakers[0])
+            #expect(try await store.meetingSegments(id: meeting.id).last?.speakerID == meeting.speakers[0])
+        }
+    }
+
     @Test func aMoveIsRefusedForAnotherMeetingALiveLineOrTwoTracks() async throws {
         try await store { store in
-            let meeting = try await separated(store, lines: [(0, 1_000, "a", 0)])
+            // A room with speakers on both tracks and one caption no final pass has replaced.
+            let meeting = try await separated(store, lines: [(0, 1_000, "others", 0)], inPerson: true)
+            try await store.replaceSegments(
+                meetingID: meeting.id, track: .me,
+                with: [MeetingSegmentDraft(startMs: 1_000, endMs: 2_000, text: "me", speaker: 0)],
+                engine: "ultra", ms: 1)
+            try await store.insertLiveSegments(
+                meetingID: meeting.id, track: .others,
+                segments: [MeetingSegmentDraft(startMs: 2_000, endMs: 3_000, text: "live")], onSpeakers: false)
             let other = try await separated(store, lines: [(0, 1_000, "b", 0)])
             let theirs = try #require(try await store.meetingSegments(id: other.id).first).id
-            await #expect(throws: StoreError.invalidJournal) {
-                try await store.moveMeetingLines(
-                    meetingID: meeting.id, segmentIDs: [theirs], to: .newSpeaker, at: start)
+            let before = try await store.meetingSegments(id: meeting.id)
+            func line(_ text: String) throws -> String { try #require(before.first { $0.text == text }).id }
+            func speaker(_ track: MeetingTrack) async throws -> MeetingSpeakerTarget {
+                .speaker(try #require(try await store.meetingSpeakers(id: meeting.id).first { $0.track == track }).id)
             }
-            await #expect(throws: StoreError.invalidJournal) {
-                try await store.moveMeetingLines(
-                    meetingID: meeting.id, segmentIDs: ["missing"], to: .newSpeaker, at: start)
+            let (others, me) = (try await speaker(.others), try await speaker(.me))
+            let refused: [(String, [String], MeetingSpeakerTarget)] = [
+                ("another meeting", [theirs], .newSpeaker), ("no line", ["missing"], .newSpeaker),
+                ("a live line", [try line("live")], .newSpeaker), ("a live line", [try line("live")], others),
+                ("two tracks", [try line("others"), try line("me")], .newSpeaker),
+                ("two tracks", [try line("others"), try line("me")], others),
+                ("two tracks", [try line("others"), try line("me")], me),
+                ("the other track's speaker", [try line("others")], me),
+                ("the other track's speaker", [try line("me")], others),
+            ]
+            for (reason, lines, target) in refused {
+                await #expect(throws: StoreError.invalidJournal, "\(reason)") {
+                    try await store.moveMeetingLines(meetingID: meeting.id, segmentIDs: lines, to: target, at: start)
+                }
             }
+            #expect(try await store.meetingSegments(id: meeting.id) == before)
+        }
+    }
+
+    /// Redo Final Transcript often hears the same again. Then it writes nothing, so the line the owner moved is still
+    /// that line and its Undo holds. Once it writes other words, every line is new, and the Undo touches none of them.
+    @Test(arguments: [false, true])
+    func anUndoAfterARedoActsOnTheMovedLineOrOnNone(_ hearsOtherWords: Bool) async throws {
+        try await store { store in
+            let meeting = try await separated(
+                store, lines: [(0, 1_000, "a", 0), (1_000, 2_000, "b", 1), (2_000, 3_000, "c", 1)])
+            let (first, second) = (meeting.speakers[0], meeting.speakers[1])
+            let before = try await store.meetingSegments(id: meeting.id).map(\.id)
+            let moved = try #require(
+                try await store.moveMeetingLines(
+                    meetingID: meeting.id, segmentIDs: [before[1]], to: .speaker(first), at: start))
+            try await store.replaceSegments(
+                meetingID: meeting.id, track: .others,
+                with: [("a", 0), ("b", 1), ("c", 1)].enumerated().map {
+                    MeetingSegmentDraft(
+                        startMs: $0 * 1_000, endMs: ($0 + 1) * 1_000, text: $1.0 + (hearsOtherWords ? "!" : ""),
+                        speaker: $1.1)
+                }, engine: "ultra", ms: 1)
+            var after = try await store.meetingSegments(id: meeting.id)
+            #expect(after.map(\.speakerID) == [first, first, second])
+            #expect(after.map(\.speakerMoved) == [false, true, false])
+            #expect(Set(after.map(\.id)).isDisjoint(with: before) == hearsOtherWords)
+            #expect((after.map(\.id) == before) != hearsOtherWords)
+            let undone = try await store.undoChangeSet(moved.changeSet)
+            after = try await store.meetingSegments(id: meeting.id)
+            #expect(undone.state == (hearsOtherWords ? .tombstone : .undone))
+            #expect(after.map(\.speakerID) == [first, hearsOtherWords ? first : second, second])
+            #expect(after.map(\.speakerMoved) == [false, hearsOtherWords, false])
         }
     }
 

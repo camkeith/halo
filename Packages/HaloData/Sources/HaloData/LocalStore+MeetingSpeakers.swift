@@ -120,8 +120,8 @@ extension LocalStore {
 
     /// Links one speaker to a person from People, or clears the link when `person` is nil (D7). `person` is the
     /// public id `ownerGraphDirectory` gives; a record that is hidden, in Trash, of another kind or named like
-    /// one of the transcript's own labels is refused (`invalidJournal`). A typed name goes in the
-    /// same change set, so one Undo puts it back. Returns the set, or nil when nothing changed.
+    /// one of the transcript's own labels is refused (`invalidJournal`). A typed name and the Me mark go in the
+    /// same change set, so one Undo puts them back. Returns the set, or nil when nothing changed.
     @discardableResult
     public func linkMeetingSpeaker(
         meetingID: String, speakerID: String, person: String?, at time: Date
@@ -147,7 +147,8 @@ extension LocalStore {
 
     /// Marks one speaker of an in-person meeting as the owner, so its lines read "Me", or takes the mark off (D5,
     /// D15). A meeting has one owner, so a mark another speaker had moves here in the same set, and so does a name or
-    /// a link this speaker had. A speaker of another meeting is refused (`invalidJournal`).
+    /// a link this speaker had. A speaker of another meeting is refused, and so is a mark on a call
+    /// (`invalidJournal`).
     @discardableResult
     public func setMeetingSpeakerIsMe(
         meetingID: String, speakerID: String, _ isMe: Bool, at time: Date

@@ -113,6 +113,23 @@ import Testing
         }
     }
 
+    /// Two people with one name are two people: a line that moves between them reads the same and has another owner.
+    @Test func aMoveBetweenTwoPeopleWithOneNameOffersANewSummary() async throws {
+        try await withIndexedStore { store, _ in
+            let (id, speakers) = try await call(store)
+            try await store.nameMeetingSpeakers(
+                meetingID: id, names: [speakers[0]: "Jon", speakers[1]: "Jon"], at: start)
+            let input = try #require(try await store.meetingSummaryInput(id: id))
+            try await store.saveMeetingSummary(draft(input), for: input, at: start)
+            let line = try #require(input.segments.first { $0.speakerID == speakers[1] }).id
+            _ = try await store.moveMeetingLines(
+                meetingID: id, segmentIDs: [line], to: .speaker(speakers[0]), at: start)
+            let moved = try #require(try await store.meetingSummaryInput(id: id))
+            #expect(moved.turns.map(\.speakerLabel) == input.turns.map(\.speakerLabel))
+            #expect(try await store.meetingSummary(meetingID: id)?.isStale == true)
+        }
+    }
+
     /// Summaries written before Halo could tell people apart must not all turn stale: without speakers the key is the
     /// one it always was, written out here as it was then.
     @Test func withoutSpeakersTheKeyStaysAsItWas() async throws {
@@ -192,6 +209,11 @@ import Testing
             let part = try #require(found.excerpt(in: start..<(start + 27)))
             #expect(part.labelledText == "Speaker 2: budget needs a second look.")
             #expect(part.text == "budget needs a second look.")
+            // A name has no limit, a label in a passage does.
+            try await store.nameMeetingSpeakers(
+                meetingID: id, names: [speakers[0]: String(repeating: "Jon ", count: 40) + "Park"], at: self.start)
+            let long = try #require(try await passage().labelledText.split(separator: ":").first)
+            #expect(long.count == 60 && long.hasPrefix("Jon Jon "))
         }
     }
 
