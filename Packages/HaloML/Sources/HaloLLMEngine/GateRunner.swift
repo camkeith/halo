@@ -95,6 +95,7 @@
         }
 
         static func run(_ arguments: [String]) async -> Int32 {
+            if arguments.contains(LatencyBench.flag) { return await LatencyBench.run(arguments) }
             guard let arguments = Arguments(arguments) else {
                 print(
                     "gate usage: -HaloGateCatalog [-HaloGateModels <root>] [-HaloGateSpec <file>] -HaloGateFixtures <absolute path> "
@@ -217,7 +218,7 @@
             for (name, score) in [("device", askDevice), ("reference", askReference)] {
                 let failed = score.outcomes.filter { !$0.passed }.map(\.id)
                 print(
-                    "gate ask model=\(spec.id) set=\(name) passed=\(score.passed)/\(score.outcomes.count) validCalls=\(score.validCalls)/\(score.calls) failed=\(failed)"
+                    "gate ask model=\(spec.id) set=\(name) passed=\(score.passed)/\(score.outcomes.count) validCalls=\(score.validCalls)/\(score.calls) \(score.unread.line) failed=\(failed)"
                 )
             }
             let notes = turn(manager, role: .notes)

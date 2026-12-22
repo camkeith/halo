@@ -76,6 +76,9 @@ import Testing
         let content = Content.make(dictation)
         #expect(content.imageName == "halo-menubar-listening-18")
         #expect(content.accessibilityLabel == "Halo, listening")
+        let command = Dictation(
+            state: .listening(.pushToTalk, sessionID: Self.session), isCommand: true, engine: .ultra)
+        #expect(Content.make(command).accessibilityLabel == "Halo, listening for a command")
     }
 
     @Test func paused() {
