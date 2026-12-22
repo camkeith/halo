@@ -1,8 +1,8 @@
 import Foundation
 
-/// Which models Ask gives tools (add-agent-tools D17). Tools stay off until the first gate run lands (task 1.6c)
-/// and Undo keeps a line that it cannot tell from the owner's (task 1.15b); then `isEnabled` turns on and `writers`
-/// lists the model ids that passed the bars for changes.
+/// Which models Ask gives tools (add-agent-tools D17). Tools stay off until the first gate run lands (task 1.6c),
+/// Undo keeps a line that it cannot tell from the owner's (task 1.15b) and a title that Ask wrote has a label (task
+/// 1.15c); then `isEnabled` turns on and `writers` lists the model ids that passed the bars for changes.
 public enum AgentOffer {
     /// Off in this build: Ask answers as it did before tools.
     public static let isEnabled = false
