@@ -314,7 +314,8 @@ extension BlockEdits.Document {
 
     // MARK: Tab and Shift-Tab
 
-    /// The nearest item above `line` with a smaller indent, with nothing at a smaller indent between them.
+    /// The nearest item above `line` with a smaller indent, with nothing at the line's start between them but words that
+    /// carry on an item.
     func parentItem(of line: BlockScanner.Line) -> ItemMarker? {
         guard let item = itemMarker(line) else { return nil }
         var cursor = previousLine(before: line.start)
@@ -322,53 +323,35 @@ extension BlockEdits.Document {
             if !isBlank(current) {
                 let (columns, _) = units.indentation(current.start, current.end)
                 if let other = itemMarker(current), other.indentColumns < item.indentColumns { return other }
-                if columns < item.indentColumns, itemMarker(current) == nil, columns == 0 { return nil }
+                if columns == 0, !isLazyLine(current) { return nil }
             }
             cursor = previousLine(before: current.start)
         }
         return nil
     }
 
-    /// The nearest earlier item at the same indent in the same list, or nil.
+    /// The nearest earlier item at the same indent in the same list, or nil: another block at that indent ends the list,
+    /// with or without a blank line above it.
     func earlierSibling(of line: BlockScanner.Line) -> ItemMarker? {
         guard let item = itemMarker(line) else { return nil }
         var cursor = previousLine(before: line.start)
         while let current = cursor {
             if !isBlank(current) {
                 let (columns, _) = units.indentation(current.start, current.end)
-                if let other = itemMarker(current) {
+                if let other = itemMarker(current), !isThematicBreakLine(current) {
                     if other.indentColumns == item.indentColumns {
                         return other.bullet == item.bullet && other.delimiter == item.delimiter ? other : nil
                     }
                     if other.indentColumns < item.indentColumns { return nil }
                 } else if columns <= item.indentColumns {
-                    // A continuation or lazy line of an earlier item; keep looking up.
-                    if columns == 0, previousLine(before: current.start).map(isBlank) ?? true { return nil }
+                    // Words that carry on the line above leave the list open; keep looking up.
+                    let startsBlock = previousLine(before: current.start).map(isBlank) ?? true
+                    if startsBlock || !isLazyLine(current) { return nil }
                 }
             }
             cursor = previousLine(before: current.start)
         }
         return nil
-    }
-
-    /// The item's line and its nested lines: the lines after it indented past it, with the blank lines among
-    /// them.
-    func itemLines(_ line: BlockScanner.Line, indent: Int) -> [BlockScanner.Line] {
-        var result = [line]
-        var cursor = line
-        while cursor.next < units.count, cursor.next != cursor.start {
-            let next = self.line(at: cursor.next)
-            if isBlank(next) {
-                guard let after = nextNonBlankLine(from: next.next), next.next < units.count,
-                    units.indentation(after.start, after.end).columns > indent
-                else { break }
-            } else if units.indentation(next.start, next.end).columns <= indent {
-                break
-            }
-            result.append(next)
-            cursor = next
-        }
-        return result
     }
 
     func indent(at caret: Int) -> BlockEdits.KeyResult {
@@ -378,7 +361,7 @@ extension BlockEdits.Document {
         let target = contentWidth(of: sibling)
         let delta = target - item.indentColumns
         guard delta > 0 else { return .refuse }
-        let moved = itemLines(current, indent: item.indentColumns).filter { !isBlank($0) }
+        let moved = [current] + nestedLines(after: item, from: current.next)
         var numbers: [Piece] = []
         var longer = 0
         // The item now nests under its sibling: a numbered item continues a nested list directly above it at
@@ -467,7 +450,7 @@ extension BlockEdits.Document {
         let current = line(at: lineStart(containing: caret))
         guard let item = itemMarker(current), quoteContainer(current) == nil else { return .notApplicable }
         guard item.indentColumns > 0, let parent = parentItem(of: current) else { return .refuse }
-        let moved = itemLines(current, indent: item.indentColumns).filter { !isBlank($0) }
+        let moved = [current] + nestedLines(after: item, from: current.next)
         let delta = parent.indentColumns - item.indentColumns
         var numbers: [Piece] = []
         var longer = 0
@@ -483,19 +466,29 @@ extension BlockEdits.Document {
         // The parent's later lines now follow the item, so they nest in it: at its content, where they are not yet.
         var later: [BlockScanner.Line] = []
         var shift = 0
-        if let last = moved.last, let next = nextNonBlankLine(from: last.next), next.start > last.start,
-            units.indentation(next.start, next.end).columns >= contentWidth(of: parent)
-        {
+        if let last = moved.last, let next = nextLine(after: last, at: contentWidth(of: parent)) {
             let column = units.indentation(next.start, next.end).columns
             let content = contentWidth(of: item) + delta + longer
             if column < content || column > content + 3 {
                 shift = content - column
-                later = itemLines(next, indent: column - 1).filter { !isBlank($0) }
+                later = nestedLines(past: column - 1, from: next.start)
             }
             numbers += numberingLaterItems(
                 from: next, under: item, moved: moved, by: delta + longer, to: column + shift)
         }
         return moving(moved, by: delta, longer: longer, later: later, shift: shift, with: numbers, caret: caret)
+    }
+
+    /// The next line with words after `line`, words that only carry on the item left out, where it sits at `column` or
+    /// past it.
+    func nextLine(after line: BlockScanner.Line, at column: Int) -> BlockScanner.Line? {
+        var cursor = line
+        while cursor.next > cursor.start, let next = nextNonBlankLine(from: cursor.next) {
+            if units.indentation(next.start, next.end).columns >= column { return next }
+            guard isLazyLine(next) else { return nil }
+            cursor = next
+        }
+        return nil
     }
 
     /// New numbers for the list that starts at `next` and comes to nest in `item`, whose nested lines `moved` go by
@@ -508,7 +501,7 @@ extension BlockEdits.Document {
         guard let first = itemMarker(next), first.number != nil else { return [] }
         let isOwn =
             item.number != nil && first.indentColumns == item.indentColumns && first.delimiter == item.delimiter
-        guard isOwn || moved.last?.next == next.start else { return [] }
+        guard isOwn || previousLine(before: next.start).map(isBlank) == false else { return [] }
         var start = 1
         for line in moved.dropFirst().reversed() {
             let columns = units.indentation(line.start, line.end).columns + delta

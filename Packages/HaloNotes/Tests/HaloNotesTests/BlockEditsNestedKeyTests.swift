@@ -122,6 +122,37 @@ import Testing
         expect("tab", "- a\n- ‸\n\n\tb", "- a\n  - ‸\n\n      b", typed: "n", blocks: ["ul", "  li - a", "    li - n"])
     }
 
+    // MARK: Another block between two items
+
+    /// A heading, quote, rule, fence or paragraph under an item ends it, with no blank line needed, so the item after it
+    /// has nothing to nest in and Tab beeps. Nested there, "b" would be words of the quote or code.
+    @Test func tabStopsAtAnotherBlock() {
+        for marked in [
+            "- a\n# H\n- b‸", "- a\n---\n- b‸", "10. a\n> q\n11. b‸", "- a\n```\nx\n```\n- b‸", "- a\n> q\nlazy\n- b‸",
+            "- a\n  - b\n\n  words\n  - c‸", "- a\n  - b\n  # H\n  - c‸",
+        ] {
+            let (note, selection) = Marked.parse(marked)
+            #expect(BlockEdits.indent(in: note, selection: selection) == .refuse, "\(note.debugDescription)")
+        }
+    }
+
+    /// Words that only carry on an item with no indent leave it open, so Tab and Shift-Tab still act after them.
+    @Test func lazyWordsKeepTheItemOpen() {
+        expect("tab", "- a\nlazy\n- b‸", "- a\nlazy\n  - b‸", blocks: ["ul", "  li - a", "    li - b"])
+        expect("shift-tab", "- a\nlazy\n  - b‸", "- a\nlazy\n- b‸", blocks: ["ul", "  li - a", "  li - b"])
+        expect("return", "- a\nlazy\n  - ‸", "- a\nlazy\n- ‸", typed: "n", blocks: ["ul", "  li - a", "  li - n"])
+        // The items after such words are still nested in the one that moves, or come to nest in it.
+        expect(
+            "tab", "- a\n- b‸\nlazy\n  - c", "- a\n  - b‸\nlazy\n    - c",
+            blocks: ["ul", "  li - a", "    li - b", "      li - c"])
+        expect(
+            "shift-tab", "- a\n  1. b‸\nlazy\n  2. c", "- a\n1. b‸\nlazy\n   1. c",
+            blocks: ["ul", "  li - a", "ol", "  li 1. b", "    li 1. c"])
+        expect(
+            "return", "1. a\nlazy\n    - ‸\n    - c", "1. a\nlazy\n- ‸\n    - c", typed: "n",
+            blocks: ["ol", "  li 1. a", "ul", "  li - n", "    li - c"])
+    }
+
     // MARK: Numbers that grow a digit
 
     /// `9.` becoming `10.` moves its item's words one column in, so the lines nested in it move with them.

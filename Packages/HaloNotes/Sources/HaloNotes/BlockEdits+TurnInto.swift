@@ -1023,19 +1023,24 @@ extension BlockEdits.Document {
     /// The non-blank lines nested inside `item` from `start` on: lines indented past the item, with the blank lines
     /// between them and the lazy lines that continue its paragraphs without an indent passed over.
     func nestedLines(after item: ItemMarker, from start: Int) -> [BlockScanner.Line] {
+        nestedLines(past: item.indentColumns, from: start)
+    }
+
+    /// The same for the lines indented past `indent` columns.
+    func nestedLines(past indent: Int, from start: Int) -> [BlockScanner.Line] {
         var result: [BlockScanner.Line] = []
         var current = line(at: start)
         while current.start < units.count {
             if !isBlank(current) {
                 let (columns, _) = units.indentation(current.start, current.end)
-                if columns > item.indentColumns {
+                if columns > indent {
                     result.append(current)
                 } else if !isLazyLine(current) {
                     break
                 }
             } else if let next = nextNonBlankLine(from: current.next), next.start > current.start {
                 let (columns, _) = units.indentation(next.start, next.end)
-                guard columns > item.indentColumns else { break }
+                guard columns > indent else { break }
             } else {
                 break
             }
