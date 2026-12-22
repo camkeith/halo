@@ -60,11 +60,12 @@ import Testing
         #expect(self.isClose(words, told) == isClose)
     }
 
-    /// Text that no index holds, such as a call's title, is read for a quoted name too.
+    /// Text that no index holds, such as a call's title, is read for a quoted name too. Signs are no word of a text.
     @Test(arguments: [
         ("My band is \"The Who\"", "The Who, his band", true),
         ("My band is \"The Who\"", "Who has the band?", false),
         ("My band is \"!!!\"", "The band plays", false),
+        ("My band is \u{24D0}\u{24D1}\u{24D2}", "The band plays", false),
     ])
     func aShortNameIsReadWhole(_ words: String, _ told: String, _ isClose: Bool) {
         #expect(self.isClose(words, told) == isClose)
@@ -73,7 +74,7 @@ import Testing
     /// "It" and "was" say nothing, so the whole date is needed.
     @Test func aMemoryWithoutAMainWordNeedsItsWholeDate() {
         #expect(isClose("It was on Tuesday, March 14", "On March 14, a Tuesday, it was."))
-        #expect(!isClose("It was on Tuesday, March 14", "On Tuesday it was."))
+        #expect(!isClose("It was on Tuesday, March 14", "On Tuesday 14 of us came."))
     }
 
     /// Accents are gone from the names of months too, as from every text.
