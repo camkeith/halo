@@ -56,7 +56,7 @@ import Testing
         let tables = Set(try await applicationTables(store))
         for table in [
             "dictation_replacement", "dictation_previous_replacement", "dictionary_entry", "dictionary_alias",
-            "vocabulary_tombstone", "learn_candidate", "snippet",
+            "vocabulary_tombstone", "learn_candidate", "snippet", "writing_sign",
         ] {
             #expect(tables.contains(table), "the scan walks \(table)")
         }
@@ -72,6 +72,8 @@ import Testing
         let key = LocalStore.key(id)
         try await store.setCorrectedText(id: key, text: "corrected \(token)")
         try await store.retryDictation(id: key, fields: textFields("retried words"))
+        try await store.recordWritingSigns(
+            [StyleSign(trait: .finalPeriod, value: .never)], kind: .email, source: .field, from: .dictation(key))
         #expect(try await textHit(store, token: token) != nil)
 
         try await store.deleteDictation(id: key)
@@ -80,6 +82,8 @@ import Testing
         try await reopened.open()
         #expect(try await textHit(reopened, token: token) == nil)
         #expect(!contains(Data(token.utf8), in: try await decryptedPages(reopened)))
+        // Its style signs go with it, and no page keeps the dictation's id for them.
+        #expect(try await reopened.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM writing_sign") } == 0)
     }
 
     @Test func deleteNowOfAFiledAndTaggedNoteLeavesNoTokenAndNoTagRows() async throws {

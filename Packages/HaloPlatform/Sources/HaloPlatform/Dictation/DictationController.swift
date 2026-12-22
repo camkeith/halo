@@ -450,6 +450,9 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let termsAccepted: @MainActor () -> Bool
     /// The last verified insertion, in memory only and never logged (D12).
     @ObservationIgnored private var insertionRecord: InsertionRecord?
+    /// The final period Halo last left out, so a dictation that goes on in the same place puts it back. A hash and a
+    /// count, never text (add-writing-styles-and-languages D4).
+    @ObservationIgnored private var droppedPeriod: DroppedPeriodMemo?
 
     @ObservationIgnored private var registrar: SessionKeyRegistrar?
     @ObservationIgnored private var mapper = KeyMapper()
@@ -726,6 +729,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .recordMeeting: break  // handled above
         // The App's own actions (improve-notch-island D20), dispatched by `ShortcutHandlers`.
         case .showHaloControls, .hideWhilePresenting, .undoAIEdit, .openDictations: break
+        case .switchLanguage: break  // the app runs `LanguageSwitch` (add-writing-styles-and-languages D7)
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         case .openToday: break  // the App opens today's note (add-notes-editor D16)
         case .quickAsk: break  // registered and handled by `QuickAskShortcut` (add-ask D12)
@@ -1559,6 +1563,7 @@ public struct InputEnvironment: Sendable, Equatable {
                                 session.appName = frontmost()?.name
                                 insertionTiming.pasteDispatchHostTime = mach_absolute_time()
                                 insertionTiming.insertedText = text
+                                droppedPeriod = nil
                                 landed(session, outcome: inserted.outcome)
                                 insertion = inserted
                                 outcome = inserted.outcome
@@ -1577,6 +1582,7 @@ public struct InputEnvironment: Sendable, Equatable {
                                     session.appName = composer.app.name
                                     insertionTiming.pasteDispatchHostTime = dispatchTime
                                     insertionTiming.insertedText = text
+                                    droppedPeriod = nil
                                     outcome = .inserted(.verified)
                                     landed(session, outcome: outcome)
                                 } else {
@@ -1588,16 +1594,27 @@ public struct InputEnvironment: Sendable, Equatable {
                                     outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
                                 } else {
                                     session.appName = now.app.name
+                                    // The period goes back in front of what is typed only: history, Paste Last and
+                                    // the last transcript keep the text without it (D4).
+                                    let typed = session.cleaned?.periodRepaired == true ? "." + text : text
                                     insertionTiming.pasteDispatchHostTime = mach_absolute_time()
-                                    insertionTiming.insertedText = text
+                                    insertionTiming.insertedText = typed
                                     let allowed = session.insertionAllowed
                                     let inserted = await inserter.insert(
-                                        text, into: now, snapshot: session.snapshot,
+                                        typed, into: now, snapshot: session.snapshot,
                                         onLanded: { landed(session, outcome: $0) },
                                         proceed: { allowed.withLock { $0 } })
                                     insertion = inserted
                                     outcome = inserted.outcome
-                                    remember(session, words: text, target: now, outcome: inserted.outcome)
+                                    remember(session, words: typed, target: now, outcome: inserted.outcome)
+                                    if case .inserted = inserted.outcome {
+                                        droppedPeriod =
+                                            session.cleaned?.droppedFinalPeriod == true
+                                            ? now.element.flatMap {
+                                                DroppedPeriodMemo.make(
+                                                    inserted: typed, elementToken: String($0.token.rawValue))
+                                            } : nil
+                                    }
                                 }
                             } else {
                                 outcome = .failed(
@@ -1734,9 +1751,15 @@ public struct InputEnvironment: Sendable, Equatable {
         _ text: String, language: DictationLanguage, session: Session, bundleID: String?, context: CaretContext?,
         glossary: Glossary, commonWords: CommonWords
     ) async -> CleanedTranscript {
-        let cleaned = await DictationCleanup.run(
-            text: text, language: language, bundleID: bundleID, context: context, settings: cleanupSettings,
-            cleaner: cleaner, lowPower: lowPower(), clock: clock, glossary: glossary, commonWords: commonWords)
+        // Halo took the period off the text this dictation goes on from: cleanup reads it as if it were there.
+        let repaired = context.flatMap { caret in
+            droppedPeriod.flatMap { $0.repairs(context: caret, newText: text) ? $0.repaired(caret) : nil }
+        }
+        var cleaned = await DictationCleanup.run(
+            text: text, language: language, bundleID: bundleID, context: repaired ?? context,
+            settings: cleanupSettings, cleaner: cleaner, lowPower: lowPower(), clock: clock, glossary: glossary,
+            commonWords: commonWords)
+        cleaned.periodRepaired = repaired != nil
         session.cleaned = cleaned
         return cleaned
     }
@@ -1842,6 +1865,8 @@ public struct InputEnvironment: Sendable, Equatable {
     private func learn(_ session: Session, from region: String, record: InsertionRecord) {
         session.counts.learnRead = true
         guard let edited = LearnRules.locate(record: record.text, fieldRegion: region) else { return }
+        cleanupSettings.reportStyle(
+            of: record.dictationID, inserted: record.text.inserted, edited: edited, style: record.style)
         let words = SnapPass.lookupWords(record.text.inserted).union(SnapPass.lookupWords(edited))
         let answers = commonWords.answers(for: words, language: session.language)
         let pairs = LearnRules.pairs(
@@ -1865,7 +1890,9 @@ public struct InputEnvironment: Sendable, Equatable {
             Array(units[caretAt..<min(units.count, caretAt + Self.anchorLength)]), caretAt: 0)
         insertionRecord = InsertionRecord(
             dictationID: session.id, pid: target.app.pid, token: token,
-            text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now)
+            text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now,
+            style: cleanupSettings.insertedStyle(
+                session.cleaned, language: session.language, snippets: session.counts.snippets))
     }
 
     /// D8's gates: typing is allowed, not a password field, a terminal, Halo or a browser's own fields (its address
@@ -1905,6 +1932,8 @@ public struct InputEnvironment: Sendable, Equatable {
         _ session: Session, _ transcript: Transcript, bundleID: String?, context: CaretContext?
     ) async -> PersonalizedText {
         _ = await session.contextRead?.value
+        // A moved target is cleaned again, and a snippet alone is not cleaned at all: neither keeps an earlier repair.
+        session.cleaned = nil
         let signposter = HaloLog.signposter
         let interval = signposter.beginInterval("snap", id: signposter.makeSignpostID())
         let lookups =
@@ -2147,7 +2176,8 @@ public struct InputEnvironment: Sendable, Equatable {
             + " audioMs=\(audioMilliseconds) endToInsertMs=\(endToInsertMilliseconds.map(String.init) ?? "none")"
             + " pauses=\(pauses) cleanup=\(cleanup?.route.rawValue ?? "none")"
             + " cleanupReason=\(cleanup?.reason.rawValue ?? "none") cleanupTrip=\(cleanup?.trip?.rawValue ?? "none")"
-            + " cleanupMs=\(cleanup?.milliseconds.map(String.init) ?? "none") " + personalization.doneFields
+            + " cleanupMs=\(cleanup?.milliseconds.map(String.init) ?? "none") "
+            + personalization.doneFields + " " + (cleanup?.styleFields ?? "kind=none period=none")
     }
 
     /// The `outcome=` and `reason=` codes.

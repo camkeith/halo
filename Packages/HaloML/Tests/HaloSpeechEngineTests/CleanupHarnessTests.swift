@@ -96,7 +96,8 @@ struct CleanupHarnessTests {
         CleanupControl(style: style, lists: true, email: CleanupRouting.emailBundleIDs.contains(testCase.app))
     }
 
-    /// The app's path for one case with no caret context: route, pipeline with the engine, casing pass, score.
+    /// The app's path for one case with no caret context: route, pipeline with the engine, casing pass, style finish,
+    /// score.
     static func run(_ testCase: CleanupCase, style: CleanupStyle, engine: CleanupEngine) async -> CaseResult {
         let (route, reason) = decidedRoute(testCase)
         let reply = ReplyBox()
@@ -110,9 +111,14 @@ struct CleanupHarnessTests {
             reply.text.withLock { $0 = answer.text }
             return answer
         }
+        let writing =
+            WritingStyle.forced(by: style) ?? WritingStyle(preset: style, finalPeriod: .keep, lowercase: false)
         let output =
             rulesOnly(testCase)
-            ? outcome.text : CasingPass.apply(outcome.text, context: nil, language: .en, style: style)
+            ? outcome.text
+            : StyleFinisher.finish(
+                CasingPass.apply(outcome.text, context: nil, language: .en, style: style), style: writing
+            ).text
         let score = CleanupScore.score(testCase, output: output)
         let modelText = reply.text.withLock { $0 }
         let falseTrip = outcome.trip != nil && modelText.map { !CleanupScore.score(testCase, output: $0).major } == true

@@ -1,9 +1,10 @@
 import HaloCore
 import SwiftUI
 
-/// The Dictation pane's Cleanup sections (add-dictation-cleanup D10): the toggles, Style as a radio group with each
-/// option's description, the S1-mini profile line, then "Keep my wording in" with one row per installed app. A
-/// control with no effect is disabled, not hidden. System controls tinted by graphite; nothing here is gold. The app
+/// The Dictation pane's Cleanup sections (add-dictation-cleanup D10): the toggles, the S1-mini profile line, then
+/// "Keep my wording in" with one row per installed app. Style left this section for the Writing style section, which
+/// sets it per kind of writing (add-writing-styles-and-languages D6). A control with no effect is disabled, not
+/// hidden. System controls tinted by graphite; nothing here is gold. The app
 /// icons come from `appIcon`, which the App injects, so `HaloUI` reads no workspace.
 struct CleanupSettingsSection: View {
     private typealias S = CleanupRowsState
@@ -18,22 +19,6 @@ struct CleanupSettingsSection: View {
                 Text(S.enabledTitle)
                 Text(S.enabledFootnote).foregroundStyle(HaloTokens.Color.ink2.color)
             }
-            Picker(S.styleTitle, selection: binding(state.style, actions.setCleanupStyle)) {
-                ForEach(S.Style.allCases) { style in
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                        Text(style.title)
-                        // The radio group dims only its titles, so a disabled description fades by itself.
-                        Text(style.description)
-                            .haloTextStyle(HaloTokens.Typography.callout)
-                            .foregroundStyle(HaloTokens.Color.ink2.color)
-                            .opacity(state.controlsEnabled ? 1 : 0.5)
-                    }
-                    .padding(.bottom, HaloTokens.Spacing.xs)
-                    .tag(style)
-                }
-            }
-            .pickerStyle(.radioGroup)
-            .disabled(!state.controlsEnabled)
             Toggle(isOn: binding(state.lists, actions.setCleanupLists)) {
                 dimmed(Text(S.listsTitle), state.listsEnabled)
                 footnote(S.listsFootnote, state.listsEnabled)

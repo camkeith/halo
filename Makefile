@@ -333,9 +333,13 @@ bench:
 		$(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloSpeechEngineTests/AsrBenchTests
 
 # The scorer's offline selftest: normalizer and aligner parity, scoring, comparison and publish refusals on committed
-# fixtures; standard library only, no network, models or datasets (D13). CI runs it.
+# fixtures, then the dictionary-recall drawing's own checks (add-dictionary-recall-bench D1); standard library only,
+# no network, models or datasets (D13). CI runs it.
 bench-check:
-	$(PYTHON) -I Evals/asr-bench/bench.py selftest
+	@status=0; \
+	$(PYTHON) -I Evals/asr-bench/bench.py selftest || status=1; \
+	$(PYTHON) -I Evals/personalization/dictionary.py selftest || status=1; \
+	exit $$status
 
 # Offline retrieval evaluator and deterministic synthetic corpus checks.
 brain-check:
@@ -346,11 +350,12 @@ memory-check:
 	$(PYTHON) -I -B -m unittest discover -s Evals/memory
 
 # Writes docs/benchmarks/results.json from a complete default run: make bench-publish RUN=<run> [LATENCY=<file>]
-# [WER_ONLY=1] (D8).
+# [TERMS=<file>] [WER_ONLY=1] (D8; TERMS is the dictionary-recall report, add-dictionary-recall-bench D5).
 bench-publish:
-	@if [ -z "$(RUN)" ]; then echo "usage: make bench-publish RUN=<run> [LATENCY=<file>] [WER_ONLY=1]" >&2; exit 1; fi
+	@if [ -z "$(RUN)" ]; then \
+		echo "usage: make bench-publish RUN=<run> [LATENCY=<file>] [TERMS=<file>] [WER_ONLY=1]" >&2; exit 1; fi
 	$(PYTHON) -I Evals/asr-bench/bench.py publish build/bench/runs/$(RUN) $(if $(LATENCY),--latency $(LATENCY)) \
-		$(if $(WER_ONLY),--wer-only)
+		$(if $(TERMS),--terms $(TERMS)) $(if $(WER_ONLY),--wer-only)
 
 # End of speech to inserted text (add-asr-benchmarks D11): an optimized Debug build, three spoken fixtures, then per
 # fixture one LaunchServices instance of this build with the add-dictation file harness inserting into TextEdit.
@@ -497,6 +502,7 @@ personalization-eval-data:
 	@command -v uv >/dev/null || { echo "error: uv not found; install it with brew install uv" >&2; exit 1; }
 	uv run --isolated --no-project --python 3.12 --with pyarrow==26.0.1 --with huggingface_hub==2.5.0 \
 		python -I Evals/personalization/prep.py
+	$(PYTHON) -I Evals/personalization/dictionary.py build
 
 # A local self-signed identity for Debug builds, kept in its own keychain (add-dev-signing D3).
 dev-signing:
