@@ -684,7 +684,7 @@
                 readiness: [ultra.id: .ready(storeFolder), s1Mini.id: .ready(storeFolder)],
                 speech: SpeechServiceStatus(
                     engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [.en, .de]),
-                speechAnswered: true, checkedAt: checkedAt)
+                speechAnswered: true, checkedAt: checkedAt, listener: .listening)
         }
 
         /// Everything ready, just after Copy Report: the button reads "Copied" (QA DIAG-9).
