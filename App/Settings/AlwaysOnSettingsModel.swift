@@ -29,7 +29,7 @@ import Observation
     private var pending: Pending?
     private var deleteAllFailed = false
     private var countFailed = false
-    private var bytes: Int64?
+    private var bytes: Int?
 
     @ObservationIgnored private let settings: AlwaysOnSettings
     @ObservationIgnored private let controller: @MainActor () -> AlwaysOnController?
@@ -51,7 +51,7 @@ import Observation
         return AlwaysOnSettingsViewState(
             isOn: state.isOn, stateLine: line(for: state), offer: offer(for: state),
             textRetention: shownText.rawValue, audioRetention: shownAudio.rawValue,
-            spaceUsed: bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) },
+            spaceUsed: bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) },
             confirmation: pending?.question, shortenFailed: countFailed, canDeleteAll: library != nil,
             deleteAllFailed: deleteAllFailed)
     }
@@ -123,10 +123,9 @@ import Observation
     func apply() async {
         guard let library else { return }
         do {
-            let result = try await library.applyHeardRetention(
+            try await library.applyHeardWindows(
                 textSeconds: settings.textRetention.seconds, audioSeconds: settings.audioRetention.seconds,
                 at: now())
-            HaloLog.store.notice("\(AlwaysOnLogLine.retention(result), privacy: .public)")
         } catch {
             HaloLog.store.notice("\(AlwaysOnLogLine.failed(.retention), privacy: .public)")
         }
@@ -208,9 +207,9 @@ import Observation
         let now = now()
         let delete = {
             if erasing {
-                try await library.deleteAllHeardNow()
+                _ = try await library.deleteAllHeardNow()
             } else {
-                try await library.trashAllHeard(at: now)
+                _ = try await library.trashAllHeard(at: now)
             }
         }
         do {

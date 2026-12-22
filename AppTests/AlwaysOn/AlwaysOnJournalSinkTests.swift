@@ -58,7 +58,7 @@ import Testing
                 .create(id, language: "en", textExpiresAt: first.addingTimeInterval(90 * 86_400)),
                 .beginPiece(id, startOffsetMs: 0), .append(id, samples: 32_000), .finishPiece(id),
                 .beginPiece(id, startOffsetMs: 60_000), .append(id, samples: 16_000), .finishPiece(id),
-                .finish(id, durationMs: 61_000),
+                .finish(id, endedAt: first.addingTimeInterval(61)),
             ])
         let stored = try #require(rig.library.conversations[id])
         #expect(stored.startedAt == first)
@@ -93,8 +93,8 @@ import Testing
         try await rig.sink.zero(conversation: 7, from: 0, to: 10)
         #expect(
             rig.library.calls.suffix(2) == [
-                .zero("conversation-1", 100..<200), .span("conversation-1", startMs: 6, endMs: 13),
-            ], "A span must cover the whole dictation")
+                .zero("conversation-1", 100..<200), .dictation("conversation-1", 100..<200),
+            ])
         #expect(rig.library.conversations["conversation-1"]?.samples[150] == 0)
         #expect(rig.library.conversations["conversation-2"]?.samples[150] == 0.5)
     }
@@ -122,7 +122,11 @@ import Testing
         await #expect(throws: AlwaysOnTestFailure.self) { try await rig.sink.beginPiece(at: 0) }
         try await rig.sink.endPiece()
         try await rig.sink.endConversation()
-        #expect(rig.library.calls.suffix(2) == [.finishPiece("conversation-1"), .discard("conversation-1")])
+        #expect(
+            rig.library.calls.suffix(3) == [
+                .finishPiece("conversation-1"), .finish("conversation-1", endedAt: Self.start.addingTimeInterval(-5)),
+                .discard("conversation-1"),
+            ])
         #expect(rig.library.conversations.isEmpty)
         #expect(rig.ended.all.isEmpty)
     }
@@ -137,7 +141,8 @@ import Testing
         await #expect(throws: AlwaysOnTestFailure.self) { try await rig.sink.append(Self.second) }
         try await rig.sink.endPiece()
         try await rig.sink.endConversation()
-        #expect(rig.library.calls.last == .finish("conversation-1", durationMs: 1_000))
+        #expect(
+            rig.library.calls.last == .finish("conversation-1", endedAt: Self.start.addingTimeInterval(-4)))
         #expect(rig.ended.all == ["conversation-1"])
     }
 }

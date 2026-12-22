@@ -66,7 +66,7 @@ nonisolated final class AlwaysOnJournalSink: AlwaysOnSink {
         let age = Double(timebase.milliseconds(from: hostTime, to: hostNow())) / 1_000
         let started = now().addingTimeInterval(-age)
         let id = try await library.createHeard(
-            startedAt: started, language: options.language,
+            id: UUID(), startedAt: started, language: options.language,
             textExpiresAt: options.textSeconds.map(started.addingTimeInterval))
         state.withLock { state in
             state.ids[number] = id
@@ -97,17 +97,17 @@ nonisolated final class AlwaysOnJournalSink: AlwaysOnSink {
 
     func dictation(from start: Int, to end: Int) async throws {
         guard let id = state.withLock({ $0.open?.id }) else { return }
-        try await addSpan(id: id, from: start, to: end)
+        try await library.addHeardDictation(id: id, samples: start..<end)
     }
 
     func zero(conversation number: Int, from start: Int, to end: Int) async throws {
         guard let id = state.withLock({ $0.ids[number] }) else { return }
-        try await library.zeroHeardAudio(id: id, startSample: start, endSample: end)
+        try await library.zeroHeard(id: id, samples: start..<end)
     }
 
     func dictation(conversation number: Int, from start: Int, to end: Int) async throws {
         guard let id = state.withLock({ $0.ids[number] }) else { return }
-        try await addSpan(id: id, from: start, to: end)
+        try await library.addHeardDictation(id: id, samples: start..<end)
     }
 
     func endPiece() async throws {
@@ -126,19 +126,14 @@ nonisolated final class AlwaysOnJournalSink: AlwaysOnSink {
                 return state.open
             })
         else { return }
-        // The library failed before the first second.
-        guard open.end > 0 else { return try await library.discardHeard(id: open.id) }
         let milliseconds = open.end / Self.samplesPerMillisecond
         try await library.finishHeard(
-            id: open.id, endedAt: open.startedAt.addingTimeInterval(Double(milliseconds) / 1_000),
-            durationMs: milliseconds)
-        ended(open.id)
-    }
-
-    /// Rounded outward, so a span never leaves out part of a dictation.
-    private func addSpan(id: String, from start: Int, to end: Int) async throws {
-        try await library.addHeardDictationSpan(
-            id: id, startMs: start / Self.samplesPerMillisecond,
-            endMs: (end + Self.samplesPerMillisecond - 1) / Self.samplesPerMillisecond)
+            id: open.id, endedAt: open.startedAt.addingTimeInterval(Double(milliseconds) / 1_000))
+        if open.end > 0 {
+            ended(open.id)
+        } else {
+            // The library failed before the first second, so there is nothing to transcribe or keep.
+            _ = try await library.discardHeard(id: open.id)
+        }
     }
 }

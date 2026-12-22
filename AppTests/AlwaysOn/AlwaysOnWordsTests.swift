@@ -14,9 +14,6 @@ import Testing
         #expect(AlwaysOnLogLine.piece(seconds: 12) == "alwaysOn piece seconds=12")
         #expect(AlwaysOnLogLine.conversation(seconds: 90) == "alwaysOn conversation seconds=90")
         #expect(AlwaysOnLogLine.transcript(words: false) == "alwaysOn conversation words=0")
-        #expect(
-            AlwaysOnLogLine.retention(AlwaysOnRetentionResult(conversations: 2, audio: 3))
-                == "alwaysOn retention conversations=2 audio=3")
         #expect(AlwaysOnLogLine.failed(.deleteAll) == "alwaysOn failed reason=deleteAll")
         #expect(AlwaysOnLogLine.drainTimedOut == "alwaysOn drain timedOut=1")
     }

@@ -41,10 +41,6 @@ nonisolated enum AlwaysOnLogLine {
     /// A conversation's transcript was written. Whether it has any words, never how many.
     static func transcript(words: Bool) -> String { "alwaysOn conversation words=\(words ? 1 : 0)" }
 
-    static func retention(_ result: AlwaysOnRetentionResult) -> String {
-        "alwaysOn retention conversations=\(result.conversations) audio=\(result.audio)"
-    }
-
     static func failed(_ failure: Failure) -> String { "alwaysOn failed reason=\(failure.rawValue)" }
 
     /// Quit's bound passed before the store answered (D6.8, Quit).

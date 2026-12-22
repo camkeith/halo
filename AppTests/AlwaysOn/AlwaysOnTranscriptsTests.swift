@@ -75,7 +75,6 @@ import Testing
         rig.transcripts.update()
         #expect(await eventually { rig.log == ["alwaysOn conversation words=1", "alwaysOn conversation words=1"] })
         #expect(rig.passes == ["a", "b"])
-        #expect(rig.library.calls.isEmpty)
     }
 
     @Test func aConversationWithNoWordsIsDeletedWithItsAudio() async {
@@ -84,7 +83,7 @@ import Testing
         rig.library.setWordless(["television"])
         rig.transcripts.update()
         #expect(await eventually { rig.log == ["alwaysOn conversation words=0", "alwaysOn conversation words=1"] })
-        #expect(rig.library.calls == [.discard("television")])
+        #expect(rig.passes == ["television", "talk"], "The deleted conversation ran again")
     }
 
     @Test func aWaitingMeetingGoesFirst() async {
@@ -168,9 +167,9 @@ import Testing
         rig.transcripts.update()
         #expect(await eventually { rig.log == ["alwaysOn failed reason=transcript"] })
         rig.library.recover("waiting")
-        rig.library.fail("words")
+        rig.library.fail("discard")
         rig.transcripts.update()
         #expect(await eventually { rig.log.count == 2 })
-        #expect(rig.library.calls.isEmpty, "A conversation whose words are unknown was deleted")
+        #expect(rig.log.last == "alwaysOn failed reason=transcript")
     }
 }

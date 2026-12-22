@@ -14,9 +14,9 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         case create(String, language: String?, textExpiresAt: Date?)
         case beginPiece(String, startOffsetMs: Int)
         case append(String, samples: Int)
-        case span(String, startMs: Int, endMs: Int)
+        case dictation(String, Range<Int>)
         case finishPiece(String)
-        case finish(String, durationMs: Int)
+        case finish(String, endedAt: Date)
         case discard(String)
         case zero(String, Range<Int>)
         case count(textBefore: Date?, audioBefore: Date?)
@@ -45,8 +45,7 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         var waiting: [AlwaysOnWaitingConversation] = []
         var wordless: Set<String> = []
         var count = 0
-        var bytes: Int64 = 0
-        var swept = AlwaysOnRetentionResult()
+        var bytes = 0
     }
 
     private let state = Mutex(State())
@@ -73,7 +72,7 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
     func setWaiting(_ waiting: [AlwaysOnWaitingConversation]) { state.withLock { $0.waiting = waiting } }
     func setWordless(_ ids: Set<String>) { state.withLock { $0.wordless = ids } }
     func setCount(_ count: Int) { state.withLock { $0.count = count } }
-    func setBytes(_ bytes: Int64) { state.withLock { $0.bytes = bytes } }
+    func setBytes(_ bytes: Int) { state.withLock { $0.bytes = bytes } }
 
     private func enter(_ name: String, _ call: Call? = nil) async throws {
         if let call { state.withLock { $0.calls.append(call) } }
@@ -88,7 +87,8 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         if state.withLock({ $0.failing.contains(name) }) { throw AlwaysOnTestFailure() }
     }
 
-    func createHeard(startedAt: Date, language: String?, textExpiresAt: Date?) async throws -> String {
+    func createHeard(id: UUID, startedAt: Date, language: String?, textExpiresAt: Date?) async throws -> String {
+        // Named by order, so a test can say which.
         let id = state.withLock { state -> String in
             state.begun += 1
             return "conversation-\(state.begun)"
@@ -118,29 +118,33 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         }
     }
 
-    func addHeardDictationSpan(id: String, startMs: Int, endMs: Int) async throws {
-        try await enter("span", .span(id, startMs: startMs, endMs: endMs))
+    func addHeardDictation(id: String, samples: Range<Int>) async throws {
+        try await enter("dictation", .dictation(id, samples))
     }
 
     func finishHeardPiece(id: String) async throws { try await enter("finishPiece", .finishPiece(id)) }
 
-    func finishHeard(id: String, endedAt: Date, durationMs: Int) async throws {
-        try await enter("finish", .finish(id, durationMs: durationMs))
+    func finishHeard(id: String, endedAt: Date) async throws {
+        try await enter("finish", .finish(id, endedAt: endedAt))
         state.withLock { $0.conversations[id]?.endedAt = endedAt }
     }
 
-    func discardHeard(id: String) async throws {
+    /// As the store does: only a conversation without words goes. One no test calls wordless has words, unless
+    /// nothing was ever written to it.
+    func discardHeard(id: String) async throws -> Bool {
         try await enter("discard", .discard(id))
-        state.withLock { state in
+        return state.withLock { state in
+            guard state.wordless.contains(id) || state.conversations[id]?.samples.isEmpty == true else { return false }
             state.conversations[id] = nil
             state.waiting.removeAll { $0.id == id }
+            return true
         }
     }
 
-    func zeroHeardAudio(id: String, startSample: Int, endSample: Int) async throws {
-        try await enter("zero", .zero(id, startSample..<endSample))
+    func zeroHeard(id: String, samples: Range<Int>) async throws {
+        try await enter("zero", .zero(id, samples))
         state.withLock { state in
-            for sample in startSample..<endSample where state.conversations[id]?.samples[sample] != nil {
+            for sample in samples where state.conversations[id]?.samples[sample] != nil {
                 state.conversations[id]?.samples[sample] = 0
             }
         }
@@ -151,38 +155,34 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         return state.withLock { $0.waiting }
     }
 
-    func heardHasWords(id: String) async throws -> Bool {
-        try await enter("words")
-        return state.withLock { !$0.wordless.contains(id) }
-    }
-
     func heardCount(textBefore: Date?, audioBefore: Date?) async throws -> Int {
         try await enter("count", .count(textBefore: textBefore, audioBefore: audioBefore))
         return state.withLock { $0.count }
     }
 
-    func heardBytes() async throws -> Int64 {
+    func heardBytes() async throws -> Int {
         try await enter("bytes")
         return state.withLock { $0.bytes }
     }
 
-    func applyHeardRetention(textSeconds: TimeInterval?, audioSeconds: TimeInterval, at instant: Date)
-        async throws -> AlwaysOnRetentionResult
-    {
+    func applyHeardWindows(textSeconds: TimeInterval?, audioSeconds: TimeInterval, at instant: Date) async throws {
         try await enter("retention", .retention(textSeconds: textSeconds, audioSeconds: audioSeconds))
-        return state.withLock { $0.swept }
     }
 
-    func trashAllHeard(at instant: Date) async throws {
+    func trashAllHeard(at time: Date) async throws -> [String] {
         try await enter("trashAll", .trashAll)
-        state.withLock { state in
+        return state.withLock { state in
             for id in state.conversations.keys { state.conversations[id]?.trashed = true }
+            return Array(state.conversations.keys)
         }
     }
 
-    func deleteAllHeardNow() async throws {
+    func deleteAllHeardNow() async throws -> Int {
         try await enter("eraseAll", .eraseAll)
-        state.withLock { $0.conversations = [:] }
+        return state.withLock { state in
+            defer { state.conversations = [:] }
+            return state.conversations.count
+        }
     }
 }
 

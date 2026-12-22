@@ -98,11 +98,11 @@ import Foundation
         if !yielded { attempts[id, default: 0] += 1 }
         guard written else { return }
         do {
-            let words = try await deps.library.heardHasWords(id: id)
-            deps.log(AlwaysOnLogLine.transcript(words: words))
-            if !words { try await deps.library.discardHeard(id: id) }
+            // The library erases it only when it has no words, so nothing said in between is lost.
+            let discarded = try await deps.library.discardHeard(id: id)
+            deps.log(AlwaysOnLogLine.transcript(words: !discarded))
         } catch {
-            // It keeps its transcript; one without words is dropped with its audio window at the latest.
+            // It keeps its transcript, and its audio goes with its window at the latest.
             deps.log(AlwaysOnLogLine.failed(.transcript))
         }
     }

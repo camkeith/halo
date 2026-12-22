@@ -296,7 +296,7 @@ Taken by the builder of the controls half of slice 1b (`feature/always-on-contro
 
 **D16. Offered only when nothing it needs is missing.** `AlwaysOnOffer.missing` (App) names what this build lacks: `store` (2.1 to 2.7), `speechSession` (4.1), `visibleState` (5.4 and 5.5), `libraryPage` (5.8 and 5.9) and `auditedLegalText` (6.2). While one is left, no `AlwaysOnWiring` is made, the pane is absent, and `LiveShortcuts.withheld` keeps both chords unregistered, unshown and free for other apps. Reason: the spec's "Recording is always visible" and "Conversations have their own place" cannot hold before those parts exist, and a consent sheet that says "Halo always shows when it is recording" would be false. Each pull request that brings a part removes its line; `AlwaysOnWordsTests.alwaysOnIsOfferedOnlyWhenNothingIsMissing` changes with the last one. What would change it: nothing short of those parts.
 
-**D17. Conversations have a transcript pass of their own.** `AlwaysOnTranscripts` runs one conversation at a time over a second `MeetingPostPass`, instead of ranking conversations inside the meeting queue (D7, BUILD-ORDER decision 12). A conversation starts only while no meeting's pass runs or waits, and one that is running when a meeting's pass starts is stopped and starts again after it, so meetings always go first and two passes never run together. The meeting pass therefore needs no knowledge of `origin`: its `onFinished` starts summaries for meetings only, and imports can rank themselves behind meetings in the meeting queue without a third rule. The library is the queue (`waitingHeard()`), so an earlier run's conversations are taken up at launch. For this, `LocalStore.meetingIDs(in:)` must be `M` in D8, not `H`, so `MeetingRecovery` does not also run them. What would change it: a measured cost of restarting a stopped pass (at most 30 minutes of audio).
+**D17. Conversations have a transcript pass of their own.** `AlwaysOnTranscripts` runs one conversation at a time over a second `MeetingPostPass`, instead of ranking conversations inside the meeting queue (D7, BUILD-ORDER decision 12). A conversation starts only while no meeting's pass runs or waits, and one that is running when a meeting's pass starts is stopped and starts again after it, so meetings always go first and two passes never run together. The meeting pass therefore needs no knowledge of `origin`: its `onFinished` starts summaries for meetings only, and imports can rank themselves behind meetings in the meeting queue without a third rule. The library is the queue (`waitingHeard()`), so an earlier run's conversations are taken up at launch. `feature/always-on-heard` makes `MeetingRecovery` run conversations after the meetings instead: with both merged, take conversations out of it again, because only `AlwaysOnTranscripts` waits in Low Power Mode and deletes one without words. What would change it: a measured cost of restarting a stopped pass (at most 30 minutes of audio).
 
 **D18. What is said, and when.** One toast key (`feature.alwaysOn.state`), so a newer state replaces the older one and retires its Resume.
 - On, Off and Pause each post one toast. Turned on while something already pauses it, the On toast's detail says why it does not record yet.
@@ -305,23 +305,17 @@ Taken by the builder of the controls half of slice 1b (`feature/always-on-contro
 - Speech recognition that is only loading waits 30 s before its toast, so a launch says nothing while its models load.
 - VoiceOver hears every change of state with the feature's name ("Always-on is paused during your meeting"). A change that posted a toast is announced by the notice center instead, so nothing is said twice.
 
-**D19. The store seam.** `AlwaysOnLibrary` is what the App calls; `App/AlwaysOn/AlwaysOnLibraryStore.swift` conforms `LocalStore` to it and refuses every call until the heard store merges. The mapping to redo there:
+**D19. The store seam.** `AlwaysOnLibrary` is what the App calls; `App/AlwaysOn/AlwaysOnLibraryStore.swift` conforms `LocalStore` to it and refuses every call until the heard store merges. The protocol was matched to `LocalStore+Heard` as committed on `feature/always-on-heard` (`b56ec01ff`), so nine of its methods are the store's own: `createHeard`, `addHeardDictation`, `finishHeard`, `zeroHeard`, `discardHeard`, `heardCount`, `heardBytes`, `trashAllHeard` and `deleteAllHeardNow`. Their stubs must be deleted at the merge, since a stub left in the App would hide the store's method. Five need a body:
 
-| `AlwaysOnLibrary` | Heard store (task 2.2) or meeting journal |
+| `AlwaysOnLibrary` | Body |
 |---|---|
-| `createHeard` | `createHeard(id:startedAt:language:textExpiresAt:)` |
-| `beginHeardPiece`, `appendHeardAudio`, `finishHeardPiece` | `beginMeetingJournal`, `appendMeetingAudio`, `finishMeetingJournal` on the `me` track |
-| `addHeardDictationSpan` | `addSpan` with reason `dictation` (the store keeps the union) |
-| `finishHeard` | `setMeetingState(.processing, endedAt:durationMs:)` |
-| `discardHeard` | `discardHeard(id:)` |
-| `zeroHeardAudio` | the `zero` of D6.8, in samples of the conversation |
-| `waitingHeard` | ids of `heard` rows in `processing` or `interrupted`, oldest first, with the earliest audio expiry |
-| `heardHasWords` | any `transcript_segment` with text |
-| `heardCount`, `heardBytes` | `heardCount(textBefore:audioBefore:)`, `heardBytes()` |
-| `applyHeardRetention` | `applyHeardRetention(textSeconds:audioSeconds:at:)`, returning counts |
-| `trashAllHeard`, `deleteAllHeardNow` | `trashAllHeard(at:)`, `deleteAllHeardNow()` |
+| `beginHeardPiece` | `beginMeetingJournal(id:track:startOffsetMs:createdAt:audioExpiresAt:)` with `.me` |
+| `appendHeardAudio` | `appendMeetingAudio(id:track:samples:)` with `.me` |
+| `finishHeardPiece` | `finishMeetingJournal(id:track:)` with `.me` |
+| `applyHeardWindows` | `applyHeardRetention(textSeconds:audioSeconds:at:)`; the store writes the log line |
+| `waitingHeard` | `meetingIDs(in: [.interrupted, .processing])`, each read with `meeting(id:)`, kept when `origin == .heard` and it is not in Trash, with the earliest `audioExpiresAt` of its recordings |
 
-The start of a conversation is the wall-clock time of its first sample (the recorder begins it a few seconds later), each piece's audio window runs from its own first sample, and a conversation in which no second was written is discarded.
+The start of a conversation is the wall-clock time of its first sample (the recorder begins it a few seconds later), each piece's audio window runs from its own first sample, and a conversation in which no second was written is discarded. Open: `trashAllHeard` returns the change sets for Undo, and the pane does not offer Undo yet; Put Back in Trash works.
 
 **D20. The controller's details.**
 - The demand is dropped on the main actor before the recorder's stop is asked for, so Off, Pause, sleep and lock end the input within one audio cycle whatever the store does.
