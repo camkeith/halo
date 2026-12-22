@@ -124,7 +124,7 @@ import Observation
     @ObservationIgnored private let memory: MemorySwitch
     private var memoryChoices: [String: AskMemory.Choice] = [:]
     /// What each shown message asks for, read once for each text: erasing replaces the text of a version.
-    @ObservationIgnored private var memoryPlans: [String: (textHash: Int, plan: MemoryPlan?)] = [:]
+    @ObservationIgnored private var memoryPlans: [String: (textHash: Int, offer: String?, plan: MemoryPlan?)] = [:]
     /// Erases a refused message or dictation and the app's own copies of it. True once its words are gone.
     @ObservationIgnored var eraseMessage: ((String) async -> Bool)?
     @ObservationIgnored var eraseDictation: ((String) async -> Bool)?
@@ -134,10 +134,14 @@ import Observation
     @ObservationIgnored var useMemory: (() -> Void)?
     /// Remember… on a message and Edit… on a card; nil in Quick Ask, which has no window for the sheet.
     @ObservationIgnored var remember: ((MemoryRequest) -> Void)?
-    /// Open on a change card: the note in the Notes section (add-agent-tools D14).
-    @ObservationIgnored var openNote: ((String) -> Void)?
-    /// Undo on a change card: `NotesCoordinator.undoStep` with the step's notes.
-    @ObservationIgnored var undoStep: ((_ stepID: String, _ notes: [String]) async throws -> [UndoResult])?
+    /// Open on a change card: the item in its section (add-agent-tools D14).
+    @ObservationIgnored var openItem: ((AgentItem) -> Void)?
+    /// Undo on a change card: `NotesCoordinator.undoStep`, then what shows the change reads again.
+    @ObservationIgnored var undoStep: ((_ stepID: String) async throws -> [UndoResult])?
+    /// Do It on a waiting card: `AgentWriter.doIt`.
+    @ObservationIgnored var doIt: ((_ stepID: String) async -> AgentWriter.Answer)?
+    /// Let Ask change your library. A waiting card cannot run while it is off.
+    @ObservationIgnored var changesLibrary: () -> Bool = { true }
     /// Asks before Retry on an answer whose changes stand, as a sheet on the chat's window.
     @ObservationIgnored var confirmRetry: ((Int) async -> RetryChoice)?
     var changeChoices: [String: ChangeChoice] = [:]
@@ -1348,10 +1352,22 @@ extension AskSession {
     private func memoryPlan(for version: AskVersion) -> MemoryPlan? {
         guard memory.isOffered else { return nil }
         let hash = version.text.hashValue
-        if let known = memoryPlans[version.id], known.textHash == hash { return known.plan }
-        let plan = AskMemory.plan(for: version)
-        memoryPlans[version.id] = (hash, plan)
+        let offer = rememberOffer(for: version)?.arguments
+        if let known = memoryPlans[version.id], known.textHash == hash, known.offer == offer { return known.plan }
+        let message = AskInput(version.text, origins: version.origins)
+        let plan =
+            AskMemory.plan(for: version)
+            ?? AgentRememberOffer(arguments: offer, in: version.text)?.plan(in: message)
+        memoryPlans[version.id] = (hash, offer, plan)
         return plan
+    }
+
+    /// The step of a card that Ask offered with `offer_to_remember` (add-agent-tools D10). It stays while the card does,
+    /// after Save too, so the card can say what was saved.
+    private func rememberOffer(for version: AskVersion) -> AskStepRecord? {
+        transcript?.replies[version.id]?.steps.last {
+            $0.tool == AgentToolName.offerToRemember.rawValue && $0.state == .proposed
+        }
     }
 
     /// The card under a finished reply.
@@ -1374,7 +1390,10 @@ extension AskSession {
         guard let plan = memoryPlan(for: version), memoryChoices[version.id]?.isBusy != true else { return }
         let saved = transcript?.memories[version.id]
         switch action {
-        case .notNow: memoryChoices[version.id, default: .init()].isDismissed = true
+        case .notNow:
+            memoryChoices[version.id, default: .init()].isDismissed = true
+            // An offered card also stays closed after a restart.
+            if let offer = rememberOffer(for: version) { try? await store.closeCard(id: offer.id, as: .declined) }
         case .edit:
             guard case .card(let card) = plan else { return }
             let kind = AskMemory.kind(of: card, memoryChoices[version.id] ?? .init())

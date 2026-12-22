@@ -2,13 +2,15 @@ import Foundation
 import HaloCore
 import HaloData
 
-/// Runs Ask's write tools, `create_note` and `add_to_note`, through `NotesCoordinator` (add-agent-tools D5, D7).
+/// Runs Ask's write tools (add-agent-tools D5, D7): `create_note` and `add_to_note` here, and those that edit, organize,
+/// trash and save in `AgentChanges.swift`. What touches a note goes through `NotesCoordinator`.
 /// Each write is one step: `beginStep` first, in its own transaction, so that saving the owner's typing in an open
 /// editor does not end the answer; then the coordinator saves that typing as the owner's and writes Halo's text inside
 /// the step. A write that has started finishes: it runs in its own task, which Stop does not cancel (D3).
 @MainActor struct AgentWriter {
     let store: LocalStore
     let notes: NotesCoordinator
+    var host = AgentHost()
     var now: @MainActor () -> Date = Date.init
 
     /// What a write gave: the sentence for the model, and the step for the card when one was saved.
@@ -16,10 +18,21 @@ import HaloData
         var result: Result<String, AgentCallError>
         var stepID: String?
         var refusal: AgentLogLine.Refusal?
+        /// The step is a card that waits for the owner; nothing changed yet.
+        var waits = false
     }
 
     /// Runs one write call. `run` gives the numbers and says whether the run has read outside text.
     func write(
+        _ tool: AgentToolName, _ arguments: AgentArguments, turn: AgentTurn, run: inout AgentRun
+    ) async -> Outcome {
+        switch tool {
+        case .createNote, .addToNote: await add(tool, arguments, replyID: turn.replyID, run: &run)
+        default: await change(tool, arguments, turn: turn, run: &run)
+        }
+    }
+
+    private func add(
         _ tool: AgentToolName, _ arguments: AgentArguments, replyID: String, run: inout AgentRun
     ) async -> Outcome {
         let label: TaintLabel = run.hasReadOutsideText ? .thirdParty : .mixed
@@ -53,8 +66,7 @@ import HaloData
                 target = source.id
             }
             change = .add(noteID: noteID, text: arguments.text("text") ?? "", heading: arguments.text("heading"))
-        case .searchLibrary, .openItem, .listItems:
-            return Self.refused(.unknownTool, "\(tool.rawValue) does not change the library")
+        default: return Self.refused(.unknownTool, "\(tool.rawValue) does not add to a note")
         }
         let step = AskStepWrite(replyID: replyID, tool: tool.rawValue)
         let (store, notes, now, item) = (store, notes, now, target)
@@ -84,6 +96,8 @@ import HaloData
         case .success(let noteID):
             let title = (try? await store.noteRecord(id: noteID))?.title ?? ""
             let number = run.number(for: AgentRun.Source(kind: "note", id: noteID)).number
+            if tool == .createNote { run.didCreate(AgentItem(kind: "note", id: noteID)) }
+            await host.changed(tool, [AgentItem(kind: "note", id: noteID)])
             let done =
                 tool == .createNote
                 ? "done: created the note \(title) as item \(number)" : "done: added to \(title) (item \(number))"
@@ -119,7 +133,7 @@ import HaloData
         }
     }
 
-    private static func refused(_ reason: AgentLogLine.Refusal, _ message: String) -> Outcome {
+    static func refused(_ reason: AgentLogLine.Refusal, _ message: String) -> Outcome {
         HaloLog.llm.notice("\(AgentLogLine.refused(reason), privacy: .public)")
         return Outcome(result: .failure(AgentCallError(message)), refusal: reason)
     }
@@ -138,11 +152,12 @@ extension AskRunner.Agent {
     /// is read again at the moment of each write, so turning it off during a turn refuses the turn's next change, and
     /// a closed library refuses with nothing written.
     nonisolated static func app(
-        changes: ChangesSwitch, notes: @escaping @MainActor @Sendable () -> NotesCoordinator?
+        changes: ChangesSwitch, notes: @escaping @MainActor @Sendable () -> NotesCoordinator?,
+        host: @escaping @MainActor @Sendable () -> AgentHost = { AgentHost() }
     ) -> Self {
         Self(
             changesLibrary: { changes.isOn },
-            write: { tool, arguments, replyID, run in
+            write: { tool, arguments, turn, run in
                 await Task { @MainActor in
                     var run = run
                     guard changes.isOn else {
@@ -159,8 +174,8 @@ extension AskRunner.Agent {
                                 refusal: .other), run
                         )
                     }
-                    let outcome = await AgentWriter(store: coordinator.store, notes: coordinator)
-                        .write(tool, arguments, replyID: replyID, run: &run)
+                    let outcome = await AgentWriter(store: coordinator.store, notes: coordinator, host: host())
+                        .write(tool, arguments, turn: turn, run: &run)
                     return (outcome, run)
                 }.value
             })

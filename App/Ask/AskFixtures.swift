@@ -285,6 +285,14 @@
                 ("ask-memory-undone", { memory("Remember that Jon leads the Harbor project") }),
                 ("ask-memory-refused", { memory("Remember that my PIN is 4821", spoken: true) }),
                 ("ask-memory-health", { memory("Remember that Jon has diabetes") }),
+                (
+                    "ask-memory-offer",
+                    {
+                        memory(
+                            "I moved to the Boston office in May, so use Eastern time",
+                            offered: "I moved to the Boston office")
+                    }
+                ),
                 ("ask-memory-editor", { memoryEditor(nil) }),
                 (
                     "ask-memory-editor-health",
@@ -404,6 +412,112 @@
                     }
                 ),
                 ("ask-change-retry-question", { retryQuestion(changes: 2) }),
+                (
+                    "ask-change-waiting",
+                    {
+                        var input = changed(waitingLine, [waitingEdit()], generated: generated)
+                        input.changesShown = ["waiting"]
+                        return thread(input)
+                    }
+                ),
+                (
+                    "ask-change-waiting-bulk",
+                    {
+                        thread(
+                            changed(
+                                waitingLine,
+                                [
+                                    several(
+                                        .trashed, "Halo wants to move 9 notes to Trash", names: oldNotes, count: 9,
+                                        state: .waiting)
+                                ], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-waiting-off",
+                    {
+                        var card = waitingEdit()
+                        card.canDo = false
+                        return thread(changed(waitingLine, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-stale",
+                    {
+                        let card = AskChangeCard(
+                            id: "stale", kind: .editedNote, sentence: "Halo wanted to edit Harbor plan",
+                            state: .changedSince, canOpen: true, canUndo: false)
+                        return thread(changed(waitingLine, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-declined",
+                    {
+                        let card = several(
+                            .trashed, "Halo wanted to move 9 notes to Trash", names: [], count: 9, state: .declined)
+                        return thread(changed(waitingLine, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-renamed",
+                    {
+                        let line = "Test plan is now called Harbor plan. The two notes that link to it follow."
+                        return thread(
+                            changed(
+                                line, [single(.renamed, "Renamed Test plan to Harbor plan")], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-moved",
+                    {
+                        let moved = several(
+                            .moved, "Moved 3 notes to Harbor work", names: Array(oldNotes.prefix(3)), count: 3,
+                            state: .done)
+                        let tagged = single(.tagged, "Tagged Harbor plan with #harbor and #lights")
+                        return thread(
+                            changed("I filed and tagged your harbor notes.", [moved, tagged], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-action-item",
+                    {
+                        thread(
+                            changed(
+                                "The deck is done.",
+                                [single(.actionItem, "Marked Send the deck as done", canOpen: true)],
+                                generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-person",
+                    {
+                        thread(
+                            changed(
+                                "Jon is in People now.", [single(.person, "Added Jon Bell at Harbor Labs")],
+                                generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-word",
+                    {
+                        thread(
+                            changed(
+                                "The next dictation spells it that way.",
+                                [
+                                    single(
+                                        .word, "Added Kestrel to your dictionary, heard as Castrol", canOpen: false)
+                                ], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-snippet-waiting",
+                    {
+                        let card = AskChangeCard(
+                            id: "snippet", kind: .snippet, sentence: "Halo wants to add the snippet my address",
+                            state: .waiting, canOpen: false, canUndo: false)
+                        return thread(changed(waitingLine, [card], generated: generated))
+                    }
+                ),
                 ("ask-all-chats-states", { allChats() }),
                 ("quick-ask-empty", { quickAsk(chat: false, placeholder: nil) }),
                 (
@@ -427,6 +541,14 @@
                             reply: changed(
                                 "I put the harbor plan in a new note.", [created(.done)],
                                 generated: generated))
+                    }
+                ),
+                (
+                    "quick-ask-change-waiting",
+                    {
+                        quickAsk(
+                            chat: true, placeholder: nil,
+                            reply: changed(waitingLine, [waitingEdit()], generated: generated))
                     }
                 ),
                 (
@@ -491,6 +613,34 @@
                     DiffLine(.unchanged, "## Dock times"), DiffLine(.unchanged, "Monday 7:00"),
                     DiffLine(.added, "Wednesday 6:30, the ferry moved"),
                 ], state: state, canOpen: true, canUndo: state == .done)
+        }
+
+        private static let waitingLine = "I read the call first, so this waits for you."
+        private static let oldNotes = [
+            "Harbor plan", "Harbor lights", "Dock times", "Ferry list", "Paint colors", "Old budget",
+        ]
+
+        private static func waitingEdit() -> AskChangeCard {
+            AskChangeCard(
+                id: "waiting", kind: .editedNote, sentence: "Halo wants to edit Harbor plan",
+                difference: [
+                    DiffLine(.unchanged, "## Dock times"), DiffLine(.removed, "Monday 7:00"),
+                    DiffLine(.added, "Wednesday 6:30"),
+                ], state: .waiting, canOpen: true, canUndo: false)
+        }
+
+        private static func single(_ kind: AskChangeCard.Kind, _ sentence: String, canOpen: Bool = true)
+            -> AskChangeCard
+        {
+            AskChangeCard(id: sentence, kind: kind, sentence: sentence, state: .done, canOpen: canOpen, canUndo: true)
+        }
+
+        private static func several(
+            _ kind: AskChangeCard.Kind, _ sentence: String, names: [String], count: Int, state: AskChangeCard.State
+        ) -> AskChangeCard {
+            AskChangeCard(
+                id: sentence, kind: kind, sentence: sentence, names: names, count: count, state: state, canOpen: false,
+                canUndo: state == .done)
         }
 
         /// The Retry question as its alert draws it, in the alert's own window.
@@ -677,7 +827,8 @@
         /// much of it the owner typed, and the rest was pasted.
         private static func memory(
             _ text: String, typed: Int? = nil, saved: Bool = false, spoken: Bool = false, deleting: Bool = false,
-            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil, inQuickAsk: Bool = false
+            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil,
+            offered: String? = nil, inQuickAsk: Bool = false
         )
             -> NSWindow
         {
@@ -685,7 +836,9 @@
             let version = AskVersion(
                 turnID: "fixture", ordinal: 1, text: text, origins: origins, sentAt: .distantPast,
                 lookIn: AskScope(shipped: []))
-            guard let plan = AskMemory.plan(for: version) else { return thread(nil) }
+            let message = AskInput(text, origins: origins)
+            let offer = offered.flatMap { try? AgentRememberOffer.read($0, in: message) }
+            guard let plan = offer?.plan(in: message) ?? AskMemory.plan(for: version) else { return thread(nil) }
             let line =
                 switch plan {
                 case .save: isOn ? AskMemory.savedLine(.fact) : AskMemory.isOff
@@ -696,7 +849,14 @@
                 plan.isWholeMessage
                 ? reply([.paragraph([.text(line)])], result: .noModel, line: "No model was used")
                 : reply(
-                    [.paragraph([.text("I can't save that myself. Choose Save below to keep it.")])],
+                    [
+                        .paragraph([
+                            .text(
+                                offered == nil
+                                    ? "I can't save that myself. Choose Save below to keep it."
+                                    : "Your next meeting with Jon is at 3:00 PM Eastern time.")
+                        ])
+                    ],
                     result: AskReplyResult.generated(model: "Qwen3.5-9B-4bit", mode: "Ask"))
             var shown = answer
             shown.sources = []

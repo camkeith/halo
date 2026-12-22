@@ -164,7 +164,10 @@ actor AskRunner: AskQuitWork {
     nonisolated let webSearch: AskWebSearch?
     private let appendTurn: AppendTurn
     private let beforeSavingReply: @Sendable (ReplyWrite) async throws -> Void
-    private let memory: MemorySwitch
+    let memory: MemorySwitch
+    /// How many times text that Ask can read was removed, which every request with kept prompt state carries
+    /// (speed-up-answers D6). Nil while prompt reuse is off, as in this build: then no prompt is read early.
+    private let promptRemovals: @Sendable () async -> Int?
     private let now: @Sendable () -> Date
     private let replyCompleted: @MainActor @Sendable (String, String) -> Void
     /// A reply ended with a saved failure (not a Stop); its chat id only (add-ask D25).
@@ -195,6 +198,9 @@ actor AskRunner: AskQuitWork {
     private var meetingErasureWatch: Task<Void, Never>?
     private var meetingErasureWatchID: UUID?
     private var erasedMeetingReplies: Set<String> = []
+    /// The request of `loadEarly` that reads the shared start of the next question, and how many questions were sent.
+    private var earlyRequestID: UUID?
+    private var questionsSent = 0
     private var stoppingAll = 0
     private var admissionEpoch = UUID()
 
@@ -204,6 +210,7 @@ actor AskRunner: AskQuitWork {
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
         memory: MemorySwitch = MemorySwitch(),
+        promptRemovals: @escaping @Sendable () async -> Int? = { nil },
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
         replyFailed: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         agent: Agent? = nil
@@ -217,6 +224,7 @@ actor AskRunner: AskQuitWork {
         self.now = now
         self.beforeSavingReply = beforeSavingReply
         self.memory = memory
+        self.promptRemovals = promptRemovals
         self.replyCompleted = replyCompleted
         self.replyFailed = replyFailed
         self.appendTurn =
@@ -275,11 +283,75 @@ actor AskRunner: AskQuitWork {
 
     /// Loads the model of the next reply while the owner types (speed-up-answers D2). The question that follows reports
     /// its own errors, so any error here is dropped.
+    ///
+    /// With tools and prompt reuse on, the model then reads the start that every question of this chat's model shares:
+    /// the real system text and the tool list (add-agent-tools 2.0). It writes one token that nobody sees, and the
+    /// question goes on from there. Sending a question cancels it, so the question waits for one step at most.
     func loadEarly(_ model: Model) async {
         guard model.waitUntilReady == nil else { return }
         var request = LLMRequest(role: .agent, messages: [LLMMessage(role: .user, content: "Hello")], maxTokens: 0)
         request.expectedModelID = model.id
+        let sent = questionsSent
         _ = try? await service.streamAsk(request) { _ in }
+        guard let removals = await promptRemovals(), let early = await earlyPrompt(model, removals: removals),
+            questionsSent == sent, runs.isEmpty, earlyRequestID == nil
+        else { return }
+        earlyRequestID = early.id
+        defer { if earlyRequestID == early.id { earlyRequestID = nil } }
+        _ = try? await service.streamAsk(early) { _ in }
+    }
+
+    /// The same system message and tools as a question's that has no date and follows no change, with a short message.
+    /// Nil without tools.
+    private func earlyPrompt(_ model: Model, removals: Int) async -> LLMRequest? {
+        guard let tools = agentTools(for: model.id) else { return nil }
+        let calendar = Calendar.current
+        let sentAt = now()
+        var recalled: AskPrompt.Memory?
+        if memory.isRead(by: model.id) {
+            recalled = try? await AskMemory.recall(
+                for: "", asked: sentAt, store: store, tier: retriever.tier, calendar: calendar
+            ).memory
+            recalled?.facts = []
+            recalled?.offersCard = Self.offersCard(tools)
+        }
+        let system = AskPrompt.systemText(now: sentAt, locale: .current, timeZone: calendar.timeZone)
+        let promptTools = Self.promptTools(tools, changed: [])
+        let built =
+            if let recalled {
+                AskPrompt.build(
+                    system: system, turns: [], message: "Hello", attachments: [], passages: [], memory: recalled,
+                    tools: promptTools, contextTokens: model.contextTokens
+                ).result
+            } else {
+                AskPrompt.build(
+                    system: system, turns: [], message: "Hello", attachments: [], passages: [], tools: promptTools,
+                    contextTokens: model.contextTokens)
+            }
+        guard case .ready(let messages, _, _) = built else { return nil }
+        var request = LLMRequest(role: .agent, messages: messages, maxTokens: 1)
+        request.expectedModelID = model.id
+        request.tools = tools
+        request.removals = removals
+        return request
+    }
+
+    static func promptTools(_ tools: [LLMTool], changed: [AskPrompt.Tools.ChangedItem]) -> AskPrompt.Tools {
+        AskPrompt.Tools(
+            rules: AgentRules.text(changes: tools.contains { AgentToolName(rawValue: $0.name)?.changes == true }),
+            listTokens: AgentTools.promptTokens(tools), changed: changed)
+    }
+
+    static func offersCard(_ tools: [LLMTool]?) -> Bool {
+        tools?.contains { $0.name == AgentToolName.offerToRemember.rawValue } == true
+    }
+
+    /// A question takes the model from the early prompt.
+    private func cancelEarlyPrompt() {
+        questionsSent += 1
+        guard let id = earlyRequestID else { return }
+        earlyRequestID = nil
+        Task { [service] in await service.cancel(requestID: id) }
     }
 
     /// Starts work for a saved version unless Stop All crossed its save. One run per chat.
@@ -287,6 +359,7 @@ actor AskRunner: AskQuitWork {
         chatID: String, versionID: String, model: Model?, excerpts: [Int: String] = [:], epoch: UUID? = nil,
         webApproval: AskWebSearch.Approval? = nil, liveWeb: LiveWeb? = nil
     ) async throws {
+        cancelEarlyPrompt()
         let ticket: UUID
         if let epoch { ticket = epoch } else { ticket = try await prepareAdmission() }
         if runs[chatID]?.versionID == versionID { return }
@@ -543,8 +616,12 @@ actor AskRunner: AskQuitWork {
     }
 
     /// Stop just this chat and keep its unsent follow-up in memory. Keep admission closed until Trash commits.
-    func trashConversation(id: String, at time: Date) async throws -> String {
-        guard removals[id] == nil else { throw StoreError.invalidChat }
+    /// `asking` is the chat whose answer does it (add-agent-tools 2.3). An answer waits here for the other chat's work
+    /// to stop, so one whose own chat is being removed may not: two that trash each other would wait forever.
+    func trashConversation(id: String, askedBy asking: String? = nil, at time: Date) async throws -> String {
+        guard removals[id] == nil, asking.map({ $0 != id && removals[$0] == nil }) ?? true else {
+            throw StoreError.invalidChat
+        }
         removals[id] = .stoppingWork
         defer { removals[id] = nil }
         await stopWorkForRemoval(in: id)
@@ -917,7 +994,7 @@ actor AskRunner: AskQuitWork {
         var firstToken: Int?
         var finalText: String?
         var groundedReply: SessionWebReply?
-        /// Set when tools ran: the highest label of what the answer read (add-agent-tools D6).
+        /// Set when tools were offered: the highest label of what the answer read (add-agent-tools D6).
         var replyTaint: TaintLabel?
         let noSnapshotPassages = "I couldn’t find indexed passages for that time in the selected notes and meetings."
         let liveWeb = runs[chatID]?.liveWeb
@@ -946,6 +1023,8 @@ actor AskRunner: AskQuitWork {
                 cancelWebSearch(in: chatID, versionID: version.id)
                 finalText = try await AskMemory.reply(to: plan, version: version, isOn: memory.isOn, store: store)
                 state = .done
+                // Halo's own fixed sentence: it marks no later message as having read outside text.
+                if agent != nil { replyTaint = .firstParty }
                 break answering
             }
             let attachments = try await chunks(for: version, excerpts: run.excerpts)
@@ -988,12 +1067,8 @@ actor AskRunner: AskQuitWork {
                 // No tools beside a live web search or for an "as of" question (add-agent-tools D3).
                 let tools = liveWeb == nil && result.snapshot == nil ? agentTools(for: model.id) : nil
                 let changed = tools == nil ? [] : try await changedItems(in: earlier)
-                let promptTools = tools.map { tools in
-                    AskPrompt.Tools(
-                        rules: AgentRules.text(
-                            changes: tools.contains { AgentToolName(rawValue: $0.name)?.changes == true }),
-                        listTokens: AgentTools.promptTokens(tools), changed: changed.map(\.item))
-                }
+                let named = tools == nil ? [] : try await namedByEarlierChanges(in: earlier)
+                let promptTools = tools.map { Self.promptTools($0, changed: changed.map(\.item)) }
                 func prompt(_ passages: [AskPrompt.Passage], withTools: Bool = true) -> AskPrompt.Result {
                     AskPrompt.build(
                         system: system, turns: turns, message: version.text, attachments: result.attachments,
@@ -1005,6 +1080,7 @@ actor AskRunner: AskQuitWork {
                 ) -> AskPrompt.Remembering {
                     guard var memory else { return .init(result: prompt(passages, withTools: withTools)) }
                     memory.facts = facts
+                    memory.offersCard = withTools && Self.offersCard(tools)
                     return AskPrompt.build(
                         system: system, turns: turns, message: version.text, attachments: result.attachments,
                         passages: passages, memory: memory, tools: withTools ? promptTools : nil,
@@ -1134,18 +1210,37 @@ actor AskRunner: AskQuitWork {
                                 if let tools {
                                     let reader = AgentReader(
                                         store: store, retriever: retriever, scope: version.lookIn, replyID: replyID,
-                                        chatID: chatID, now: version.sentAt, calendar: calendar)
+                                        chatID: chatID, now: version.sentAt, calendar: calendar,
+                                        readsMemory: { [memory] in memory.isRead(by: model.id) })
+                                    let details = try await store.replyDetails(conversationID: chatID)
+                                    let asked = Self.hasOutsideText(
+                                        version, earlier: Array(earlier.dropFirst(droppedTurns)),
+                                        labels: details.mapValues(\.taint))
                                     let opened = TaintLabel.highest(
-                                        [result.taint, result.attachments.isEmpty ? .firstParty : .thirdParty])
+                                        [
+                                            result.taint, recalled?.taint ?? .firstParty,
+                                            asked || !result.attachments.isEmpty ? .thirdParty : .firstParty,
+                                        ])
                                     let agentRun = AgentRun(
                                         passages: allowedSources.sorted { $0.number < $1.number }.map(Self.agentSource),
                                         changed: changed.map(\.source), outside: opened != .firstParty)
+                                    let turn = AgentTurn(
+                                        replyID: replyID, chatID: chatID,
+                                        message: AskInput(version.text, origins: version.origins),
+                                        ownWords: AgentOwnWords(path: earlier + [version]), changedEarlier: named,
+                                        scope: version.lookIn)
                                     let ran = try await streamWithTools(
                                         request, plain: plain, tools: tools, run: agentRun, reader: reader,
-                                        chatID: chatID, replyID: replyID)
+                                        turn: turn, chatID: chatID, replyID: replyID)
                                     output = ran.output
                                     allowedSources += ran.sources
-                                    if ran.usedTools { replyTaint = .highest([opened, ran.label]) }
+                                    if ran.changedLibrary {
+                                        // A step may have moved a source to Trash or out of Look In. Its number stays
+                                        // as plain text (add-agent-tools D8).
+                                        allowedSources = try await store.askSourcesStillFound(
+                                            replyID: replyID, sources: allowedSources)
+                                    }
+                                    replyTaint = .highest([opened, ran.label])
                                 } else {
                                     output = try await stream(request, chatID: chatID, replyID: replyID)
                                 }

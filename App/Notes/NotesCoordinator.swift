@@ -302,11 +302,23 @@ import Synchronization
     /// Renames the note and rewrites every link to it in other notes and its own, keeping anchors and display text,
     /// as one change set and one Undo (D9).
     func rename(noteID: String, to newTitle: String) async throws {
+        guard let result = try await rename(noteID: noteID, to: newTitle, step: nil, check: {}) else { return }
+        registerUndo(name: "Rename", notes: result.editedIDs) { [result.setID] }
+        HaloLog.notes.notice("notes rename referrers=\(result.editedIDs.count - 1, privacy: .public)")
+    }
+
+    /// The rename itself, the owner's or a step of Ask's with the label of its new name. Nil when nothing changed.
+    private func rename(
+        noteID: String, to newTitle: String, step: (write: AskStepWrite, name: TaintLabel)?,
+        check: @MainActor () async throws -> Void
+    ) async throws -> (setID: String, editedIDs: [String])? {
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let record = try await store.noteRecord(id: noteID), record.title != title else { return }
-        try await requireRecovery()
-        // An open draft can acquire its first backlink before the index knows about it.
-        let result = try await held([noteID] + Array(sessions.keys)) {
+        guard !title.isEmpty, let record = try await store.noteRecord(id: noteID), record.title != title else {
+            return nil
+        }
+        try await requireRecovery(interactive: step == nil)
+        let added = step.map { NoteEdit.AgentWords(label: $0.name) }
+        func write() async throws -> (setID: String, editedIDs: [String])? {
             try await retryingConflict { () -> (setID: String, editedIDs: [String])? in
                 guard let target = try await store.noteRecord(id: noteID), target.title != title else { return nil }
                 let old = target.title ?? ""
@@ -321,17 +333,23 @@ import Synchronization
                     edits.append(
                         NoteEdit(
                             id: id, expectedVersionID: note.versionID, title: id == noteID ? title : note.title,
-                            body: rewritten))
+                            body: rewritten, added: added))
                 }
                 let setID = try await store.commitNotes(
-                    edits, messageKey: "renamed-note", refs: .note(id: noteID), author: .owner, at: now())
+                    edits, messageKey: "renamed-note", refs: .note(id: noteID),
+                    author: step == nil ? .owner : .agent, at: now())
                 return (setID, edits.map(\.id))
             }
         }
-        guard let result else { return }
+        // An open draft can acquire its first backlink before the index knows about it.
+        let result = try await held([noteID] + Array(sessions.keys)) {
+            try await check()
+            guard let step else { return try await write() }
+            return try await LocalStore.recordingStep(step.write) { try await write() }
+        }
+        guard let result else { return nil }
         notesChanged()
-        registerUndo(name: "Rename", notes: result.editedIDs) { [result.setID] }
-        HaloLog.notes.notice("notes rename referrers=\(result.editedIDs.count - 1, privacy: .public)")
+        return result
     }
 
     /// Appends `- <time> text` to today's note in the Mac's hour cycle ("2:02 PM" or "14:02"), creating it when
@@ -356,14 +374,67 @@ import Synchronization
         case create(title: String, text: String, folderID: String?)
         /// `noteID` nil is today's note, created when missing.
         case add(noteID: String?, text: String, heading: String?)
+        /// Replaces one passage that stands in the note exactly once.
+        case edit(noteID: String, find: String, replace: String)
+        /// `name` labels the new name in the links of other notes: the owner's when they said or approved it (D7).
+        case rename(noteID: String, to: String, name: TaintLabel)
+        /// Each path with the label of its text.
+        case tag(noteIDs: [String], add: [(path: String, name: TaintLabel)], remove: [String])
     }
 
     /// Runs one write of Ask: open editors of the note are saved first as the owner's, and only the store call (with
     /// its reread after a conflict) runs inside `step`, so it alone is marked as Halo's. The text gets `label`, never
-    /// first-party. No entry in the window's Undo menu: the card under the answer has Undo. Returns the note.
-    func agentWrite(_ change: AgentNoteChange, label: TaintLabel, step: AskStepWrite) async throws -> String {
+    /// first-party. No entry in the window's Undo menu: the card under the answer has Undo. Returns the note. `check`
+    /// runs once the typing is saved and before the step's write; what it throws stops the write.
+    func agentWrite(
+        _ change: AgentNoteChange, label: TaintLabel, step: AskStepWrite,
+        check: @MainActor () async throws -> Void = {}
+    ) async throws -> String {
         try await requireRecovery(interactive: false)
         switch change {
+        case .edit(let id, let find, let replace):
+            _ = try await held([id]) {
+                try await check()
+                return try await LocalStore.recordingStep(step) {
+                    try await retryingConflict {
+                        guard let note = try await store.noteRecord(id: id), !note.isTrashed, !note.isTemplate else {
+                            throw StoreError.invalidJournal
+                        }
+                        let edited = try AgentNoteText.replacing(find, with: replace, in: note.body)
+                        return try await store.commitNotes(
+                            [
+                                NoteEdit(
+                                    id: id, expectedVersionID: note.versionID, title: note.title, body: edited.body,
+                                    added: .init(label: label, range: edited.written))
+                            ], messageKey: "edited-note", refs: .note(id: id), author: .agent, at: now())
+                    }
+                }
+            }
+            notesChanged()
+            return id
+        case .rename(let id, let title, let name):
+            guard try await rename(noteID: id, to: title, step: (step, name), check: check) != nil else {
+                throw StoreError.invalidJournal
+            }
+            return id
+        case .tag(let ids, let add, let remove):
+            try await held(ids) {
+                try await check()
+                try await LocalStore.recordingStep(step) {
+                    for tag in add {
+                        try await agentTagEdit("tagged-notes", path: tag.path, noteIDs: ids, name: tag.name) {
+                            TagEditor.adding(path: tag.path, in: $0).text
+                        }
+                    }
+                    for path in remove {
+                        try await agentTagEdit("untagged-notes", path: path, noteIDs: ids, name: .firstParty) {
+                            TagEditor.removing(path: path, includingDescendants: false, in: $0).text
+                        }
+                    }
+                }
+            }
+            notesChanged()
+            return ids.first ?? ""
         case .create(let title, let text, let folderID):
             let runs = text.isEmpty ? nil : [TaintRun(start: 0, end: text.utf16.count, label: label)]
             let id = try await LocalStore.recordingStep(step) {
@@ -461,12 +532,52 @@ import Synchronization
         }
     }
 
-    /// Undo on a change card: holds the editors of the step's notes, undoes the step in the store and reloads them
-    /// (add-agent-tools D7). A note it created goes to Trash.
-    func undoStep(_ id: String, notes noteIDs: [String]) async throws -> [UndoResult] {
-        try await requireRecovery()
+    /// One tag of a step in every note that needs it, as one change set; none when no note does. A trashed note and a
+    /// template are not changed.
+    private func agentTagEdit(
+        _ key: String, path: String, noteIDs: [String], name: TaintLabel, edit: (String) -> String
+    ) async throws {
+        try await retryingConflict {
+            var edits: [NoteEdit] = []
+            for id in noteIDs {
+                guard let note = try await store.noteRecord(id: id), !note.isTrashed, !note.isTemplate else {
+                    throw StoreError.invalidJournal
+                }
+                let body = edit(note.body)
+                guard body != note.body else { continue }
+                edits.append(
+                    NoteEdit(
+                        id: id, expectedVersionID: note.versionID, title: note.title, body: body,
+                        added: .init(label: name)))
+            }
+            guard !edits.isEmpty else { return }
+            try await store.commitNotes(
+                edits, messageKey: key, refs: .tag(path: path, count: edits.count), author: .agent, at: now())
+        }
+    }
+
+    /// Runs a step of Ask's that changes notes without writing text, such as a move or Trash: open editors are saved
+    /// first, then `check` and `body` run, `body` inside the step.
+    func agentStep(
+        _ step: AskStepWrite, notes noteIDs: [String], check: @MainActor () async throws -> Void = {},
+        _ body: @MainActor () async throws -> Void
+    ) async throws {
+        if !noteIDs.isEmpty { try await requireRecovery(interactive: false) }
+        // Also when a later store call of the step failed: the earlier ones are in the library.
+        defer { if !noteIDs.isEmpty { notesChanged() } }
+        try await held(noteIDs) {
+            try await check()
+            try await LocalStore.recordingStep(step) { try await body() }
+        }
+    }
+
+    /// Undo on a change card: holds the editors of every note the step changed, the notes whose links followed a rename
+    /// included, undoes the step in the store and reloads them (add-agent-tools D7). A note it created goes to Trash.
+    func undoStep(_ id: String) async throws -> [UndoResult] {
+        let noteIDs = try await store.askStepItems(id: id).filter { $0.kind == "note" }.map(\.id)
+        if !noteIDs.isEmpty { try await requireRecovery() }
         let results = try await held(noteIDs) { try await store.undoStep(id: id, at: now()) }
-        notesChanged()
+        if !noteIDs.isEmpty { notesChanged() }
         return results
     }
 

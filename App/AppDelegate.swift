@@ -1007,19 +1007,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// your library is on. `AgentOffer` decides whether a model gets any of them.
     private func makeAgent(changes: ChangesSwitch) -> AskRunner.Agent {
         // The switch is read again at each write (`AgentWriterTests.changesTurnedOffBetweenTwoWritesRefuseTheSecond`).
-        .app(changes: changes, notes: { [weak self] in self?.notesCoordinator })
+        .app(
+            changes: changes, notes: { [weak self] in self?.notesCoordinator },
+            host: { [weak self] in self?.agentHost ?? AgentHost() })
     }
 
-    /// Change cards (add-agent-tools D14): Open shows the note in the main window, Undo goes through the notes so an
-    /// open editor saves first, and Retry asks first on `window`.
+    /// What the app does around a change of Ask's or its Undo (add-agent-tools 2.3, 3.3, 3.4).
+    private var agentHost: AgentHost {
+        AgentHost(
+            movedToTrash: { [weak self] items in
+                self?.libraryModel.askMovedToTrash(
+                    items.compactMap { item in ItemKind(rawValue: item.kind).map { ($0, item.id) } })
+            },
+            changed: { [weak self] tool, items in
+                guard let self else { return }
+                if items.contains(where: { $0.kind == "dictation" }) { libraryModel.host.dictationsChanged() }
+                switch tool {
+                case .saveWord: await personalizationStore?.rebuild()
+                case .savePerson: libraryModel.readNames(24)
+                // The notes coordinator reads the window again after a change of a note.
+                default: if !items.contains(where: { $0.kind == "note" }) { await libraryModel.reload() }
+                }
+            },
+            trashChat: { [weak self] id, asking, time in
+                guard let runner = self?.askRunner else { throw StoreError.notOpen }
+                _ = try await runner.trashConversation(id: id, askedBy: asking, at: time)
+            })
+    }
+
+    /// Change cards (add-agent-tools D6, D14): Open shows the item in the main window, Undo goes through the notes so
+    /// an open editor saves first, Do It runs the call the card froze, and Retry asks first on `window`.
     private func connectChanges(_ session: AskSession, window: @escaping @MainActor () -> NSWindow?) {
-        session.openNote = { [weak self] id in
-            self?.libraryModel.showNote(id)
-            self?.showMainWindow()
+        session.openItem = { [weak self] item in
+            guard let self else { return }
+            switch item.kind {
+            case "note": libraryModel.showNote(item.id)
+            case "meeting": libraryModel.showMeeting(item.id)
+            case "person":
+                libraryModel.state.select(.section(.people))
+                libraryModel.state.open(.graphIdentity(item.id))
+            default: return
+            }
+            showMainWindow()
         }
-        session.undoStep = { [weak self] id, notes in
-            guard let coordinator = self?.notesCoordinator else { throw StoreError.invalidJournal }
-            return try await coordinator.undoStep(id, notes: notes)
+        session.undoStep = { [weak self] id in
+            guard let self, let coordinator = notesCoordinator else { throw StoreError.invalidJournal }
+            let tool = try await coordinator.store.askStep(id: id).flatMap { AgentToolName(rawValue: $0.tool) }
+            let items = try await coordinator.store.askStepItems(id: id)
+            let results = try await coordinator.undoStep(id)
+            if let tool { await agentHost.changed(tool, items) }
+            return results
+        }
+        session.changesLibrary = { [weak self] in self?.askSettings?.changesLibrary ?? true }
+        session.doIt = { [weak self] id in
+            // Turned off since the card was drawn: nothing runs, and the card says why (D6).
+            guard let self, askSettings?.changesLibrary == true else {
+                return .notDone(AskChangeCard.changesOffText)
+            }
+            guard let coordinator = notesCoordinator else { return .notDone(AgentWriter.doItProblem) }
+            return await AgentWriter(store: coordinator.store, notes: coordinator, host: agentHost).doIt(id)
         }
         session.confirmRetry = { count in await AskRetryQuestion.ask(changes: count, in: window()) }
     }

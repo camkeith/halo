@@ -969,19 +969,11 @@ final class LibraryWindowModel {
     /// Move to Trash for notes and dictations together (add-trash-everywhere D2, D9). Never asks.
     private func moveNotesAndDictations(notes: [String], dictations: [String]) {
         guard !notes.isEmpty || !dictations.isEmpty else { return }
-        let rowIDs =
-            notes.map { LibraryWindowState.rowID(.note, $0) }
-            + dictations.map { LibraryWindowState.rowID(.dictation, $0) }
-        state.selection.subtract(rowIDs)
-        if let route = state.path.last, case .item(let kind, let id) = route,
-            rowIDs.contains(LibraryWindowState.rowID(kind, id))
-        {
-            state.path.removeLast()
-        }
-        let kinds = notes.map { _ in ItemKind.note } + dictations.map { _ in ItemKind.dictation }
+        let rows = notes.map { (kind: ItemKind.note, id: $0) } + dictations.map { (kind: ItemKind.dictation, id: $0) }
+        letGo(of: rows)
+        let kinds = rows.map(\.kind)
         let didTrash: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
-            let rows = Array(zip(kinds, notes + dictations)).map { (kind: $0, id: $1) }
             Task { [noticeSerial] in await sayMemoriesGoing(with: rows, on: noticeSerial) }
         }
         write("Move to Trash", onSuccess: didTrash, notice: kinds, touchesDictations: !dictations.isEmpty) {
@@ -993,6 +985,29 @@ final class LibraryWindowModel {
             }
             return sets
         }
+    }
+
+    /// The window leaves items that go to Trash: they are no longer selected, and an open page of one closes.
+    private func letGo(of rows: [(kind: ItemKind, id: String)]) {
+        let rowIDs = rows.map { LibraryWindowState.rowID($0.kind, $0.id) }
+        state.selection.subtract(rowIDs)
+        if let route = state.path.last, case .item(let kind, let id) = route,
+            rowIDs.contains(LibraryWindowState.rowID(kind, id))
+        {
+            state.path.removeLast()
+        }
+    }
+
+    /// Ask moved these to Trash (add-agent-tools 2.3). The window leaves them and says which memories go too. The Undo
+    /// is on Ask's card, so there is no Moved to Trash notice and nothing in the Undo menu.
+    func askMovedToTrash(_ rows: [(kind: ItemKind, id: String)]) {
+        letGo(of: rows)
+        for row in rows where row.kind == .chat {
+            askNotices?.chatTrashed(row.id)
+            host.chatRemoved(row.id)
+        }
+        if rows.contains(where: { $0.kind == .dictation }) { host.dictationsChanged() }
+        Task { await sayMemoriesGoing(with: rows) }
     }
 
     /// A Move to Trash the Dictations section made itself: register its Undo here and show the notice.
