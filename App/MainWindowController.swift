@@ -765,6 +765,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         window.contentViewController = hosting
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
+        window.opensWithoutEditing = true
         // NavigationSplitView does not pass the detail's ideal width on to the window, so the first-launch
         // size comes from tokens (design.md R17). Set after the content, which resizes the window to SwiftUI's
         // ideal size. The minimum size comes from MainWindowView's minimum frame: the hosting controller
