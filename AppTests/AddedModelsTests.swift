@@ -20,6 +20,7 @@ final class FakeCheckService: LanguageModelService {
         var statusFails = false
         var speedFails = false
         var held = false
+        var speedHeld = false
     }
 
     let state = Mutex(State())
@@ -59,6 +60,7 @@ final class FakeCheckService: LanguageModelService {
             return $0.speedFails
         }
         if fails { throw LLMServiceError.toolsUnsupported }
+        while state.withLock({ $0.speedHeld }) { try await Task.sleep(for: .milliseconds(1)) }
         return SpeedMeasurement(
             modelID: spec.id, chip: "Apple M4 Max", memoryGB: 48, onCharger: true, lowPower: false, loadSeconds: 2,
             loadBytesPerSecond: 1_500_000_000, prefillTokPerSec: 1_000, decodeTokPerSec: 100, spreadPercent: 2,
@@ -152,6 +154,7 @@ enum AddedModelFixture {
     private final class Machine: Sendable {
         let free = Mutex<Int64>(30_000_000_000)
         let lowPower = Mutex(false)
+        let hot = Mutex(false)
         let busy = Mutex(false)
     }
 
@@ -163,16 +166,17 @@ enum AddedModelFixture {
 
     private func make(
         gigabytes: UInt64 = 48, workingSet: UInt64 = 40_201_000_000, store: FakeModelStore? = nil,
+        offered: [ModelSpec] = ModelRegistry.languageModels,
         isBusy: @escaping @MainActor () -> Bool = { false }
     ) -> AddedModels {
         let clock = clock
         let machine = machine
         return AddedModels(
-            client: service, installs: store ?? self.store, offered: ModelRegistry.languageModels,
+            client: service, installs: store ?? self.store, offered: offered,
             probes: LanguageModelProbes(
                 memoryBytes: gigabytes * HardwareModelTiers.gibibyte, workingSetBytes: { workingSet },
                 freeBytes: { machine.free.withLock { $0 } }, lowPowerMode: { machine.lowPower.withLock { $0 } },
-                thermalSerious: { false }, pressure: { AsyncStream { $0.finish() } }),
+                thermalSerious: { machine.hot.withLock { $0 } }, pressure: { AsyncStream { $0.finish() } }),
             defaults: defaults, chipName: "Apple M4 Max", isBusy: isBusy,
             sleep: { try await clock.sleep(for: $0) })
     }
@@ -234,6 +238,20 @@ enum AddedModelFixture {
         #expect(added.add(copy) == halo.id)
         #expect(added.models == [model])
         #expect(store.calls == ["enqueue"])
+    }
+
+    /// A later Halo that offers an added model at the same revision would share its folder, so one row is left: Halo's.
+    @Test func aModelHaloNowOffersLeavesTheList() throws {
+        let model = try AddedModelFixture.make()
+        let other = try AddedModelFixture.make("example-labs/Other-4bit")
+        let before = make()
+        before.add(model)
+        before.add(other)
+        #expect(make(offered: [model.spec]).models == [other])
+        #expect(make(offered: [model.spec]).listing(model.spec.repo) == .offered(model.spec))
+        // Another revision is another folder, so that row stays and can be removed.
+        let newer = try AddedModelFixture.make(commit: "b").spec
+        #expect(make(offered: [newer]).models == [model, other])
     }
 
     @Test func aFullDiskIsSaidOnTheRow() throws {
@@ -329,6 +347,23 @@ enum AddedModelFixture {
         #expect(await eventually { added.runningCheck == nil })
         added.add(model)
         #expect(added.quickCheck(model) == nil)
+    }
+
+    @Test func aSpeedForARemovedModelIsDropped() async throws {
+        let added = make()
+        let model = try AddedModelFixture.make()
+        added.add(model)
+        service.state.withLock { $0.speedHeld = true }
+        store.finish(model)
+        added.start()
+        #expect(await eventually { added.runningCheck == .speed(model.id) })
+        await added.remove(model.id)
+        service.state.withLock { $0.speedHeld = false }
+        #expect(await eventually { added.runningCheck == nil })
+        // Added again, its speed is measured again.
+        added.add(model)
+        store.finish(model)
+        #expect(await eventually { service.calls.filter { $0.hasPrefix("speed") }.count == 2 })
     }
 
     // MARK: Checks that must end
@@ -467,6 +502,11 @@ enum AddedModelFixture {
         #expect(service.calls.isEmpty)
         #expect(try row(added).status == "Added by you from example-labs · Halo hasn't checked yet that it runs")
         machine.lowPower.withLock { $0 = false }
+        machine.hot.withLock { $0 = true }
+        clock.advance(by: AddedModels.retryInterval)
+        #expect(await eventually { clock.sleepers == 1 })
+        #expect(service.calls.isEmpty)
+        machine.hot.withLock { $0 = false }
         clock.advance(by: AddedModels.retryInterval)
         #expect(await eventually { service.quickChecks == 1 })
     }

@@ -225,10 +225,8 @@ public struct ModelsSettingsView: View {
 
     private var added: AddedModelsViewState? { addedModels.map { AddedModelsViewState.make($0.input) } }
 
-    /// The actions of the row with that id: an added model's, or one of Halo's own.
     private func rowActions(_ id: String) -> LanguageModelsActions {
-        guard let addedModels, addedModels.input.models.contains(where: { $0.id == id }) else { return languageActions }
-        return addedModels.rowActions
+        addedModels?.actions(for: id, own: languageActions) ?? languageActions
     }
 
     private var addModelPresented: Binding<Bool> {

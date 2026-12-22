@@ -98,7 +98,13 @@ extension ResourceCoordinator: AddedModelInstalls {}
         self.isBusy = isBusy
         self.sleep = sleep
         chip = LanguageModelCoordinator.chipProfile(chipName)
-        models = defaults.data(forKey: Self.modelsKey).map(AddedModel.records(from:)) ?? []
+        // A later Halo may offer a model someone added. At the same revision both would be one folder, and removing either
+        // would delete the other's files, so the row is Halo's own from then on.
+        models = (defaults.data(forKey: Self.modelsKey).map(AddedModel.records(from:)) ?? []).filter { model in
+            !offered.contains {
+                $0.revision == model.spec.revision && $0.repo.lowercased() == model.spec.repo.lowercased()
+            }
+        }
         checks = Self.load(Self.checksKey, defaults) ?? [:]
         speeds = Self.load(Self.speedsKey, defaults) ?? [:]
         crashes = Self.load(Self.crashesKey, defaults) ?? [:]

@@ -215,6 +215,12 @@ public struct AddedModelsPane: Sendable {
         self.open = open
         self.didReveal = didReveal
     }
+
+    /// The actions of the row with that id: an added model's, or Halo's own. Remove through the wrong ones deletes the
+    /// files and leaves the row.
+    func actions(for id: String, own: LanguageModelsActions) -> LanguageModelsActions {
+        input.models.contains { $0.id == id } ? rowActions : own
+    }
 }
 
 extension ModelsSettingsViewState {

@@ -186,6 +186,21 @@ import Testing
         #expect(!state([model()]).rows.isEmpty)
     }
 
+    /// The pane's Remove and Discard sheets are shared with Halo's own rows, so the id decides whose action runs.
+    @Test @MainActor func removeAndDiscardReachTheOwnerOfTheRow() {
+        @MainActor final class Calls { var seen: [String] = [] }
+        let calls = Calls()
+        let added = model()
+        let pane = AddedModelsPane(
+            input: AddedModelsInput(offersAdding: true, models: [added]),
+            rowActions: LanguageModelsActions(perform: { calls.seen.append("added \($0) \($1 == added.id)") }))
+        let own = LanguageModelsActions(perform: { calls.seen.append("own \($0) \($1)") })
+        pane.actions(for: added.id, own: own).perform(.remove, added.id)
+        pane.actions(for: added.id, own: own).perform(.discard, added.id)
+        pane.actions(for: "halo", own: own).perform(.remove, "halo")
+        #expect(calls.seen == ["added remove true", "added discard true", "own remove halo"])
+    }
+
     @Test func announcesTheStagesHalosOwnRowsDo() {
         func input(_ model: AddedModelsInput.Model) -> AddedModelsInput { .init(offersAdding: true, models: [model]) }
         let downloading = input(model(phase: .downloading(completed: 1, total: 2), check: .notRun))
