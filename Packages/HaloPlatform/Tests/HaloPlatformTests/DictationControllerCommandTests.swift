@@ -79,7 +79,8 @@ struct DictationControllerCommandTests {
         #expect(await rig.waitForIdle())
     }
 
-    /// `snapshots`: a hold that is a command only after 300 ms has begun a clipboard snapshot by then, which is dropped.
+    /// `snapshots`: the most clipboard snapshots that may have begun. A hold begins one after 300 ms, which a command
+    /// drops; when both wait out the same stall, either may come first.
     private func expectNothingWritten(value: String = "Hi ", snapshots: Int = 0) {
         let world = rig.world.snapshot
         #expect(world.value.value == value)
@@ -87,7 +88,7 @@ struct DictationControllerCommandTests {
         #expect(world.clip == .user)
         #expect(world.changeCount == 10)
         #expect(world.events.isEmpty)
-        #expect(rig.snapshotter.startCount == snapshots)
+        #expect(rig.snapshotter.startCount <= snapshots)
     }
 
     @Test func aCommandHandsOverItsWordsAndLeavesNoTrace() async {
