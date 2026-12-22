@@ -441,6 +441,7 @@ import Testing
         "activity_day": (["node_key"], "the key of a graph node"),
         "entity": (["node_key"], "the key of a graph node"),
         "semantic_passage": (["embedding"], "numbers from a passage or a dictation; nothing puts them in a prompt"),
+        "item_title": (["title"], "a title from a dictation's own words; Ask never reads it"),
     ]
 
     /// Ids, codes, times, numbers, hashes and keys. `noOtherColumnHoldsWords` looks into each.
@@ -489,6 +490,7 @@ import Testing
         entity_alias: id entity_id kind scope confirmed lineage_id
         entity_email: id entity_id lineage_id member_id source_kind taint confirmed grounding
         export_receipt: export_id phase kind proof
+        item_title: kind item_id removed model_id created_at
         folder: id parent_id created_at
         graph_alias_revision: change_id logical_revision alias_id entity_id lineage_id active
         graph_dependency: lineage_id member_id
@@ -770,6 +772,11 @@ import Testing
         try await store.setCorrectedText(id: dictation, text: "\(word) corrected")
         try await store.retryDictation(id: dictation, fields: fields("\(word) again"))
         _ = try await store.undoReplacement(dictationID: dictation, ordinal: 0, at: start)
+        // After the last change to the words: a changed word takes the title with it.
+        let source = try #require(try await store.titleSource(kind: .dictation, id: dictation))
+        #expect(
+            try await store.saveItemTitle(
+                "\(word) title", for: .dictation, id: dictation, source: source, model: "test-model", at: start))
         _ = try await store.addWord(term: "\(word) term", aliases: ["\(word) spoken"], at: start)
         _ = try await store.addSnippet(trigger: "\(word) sign", expansion: "\(word) regards", at: start)
         _ = try await store.recordCandidate(
