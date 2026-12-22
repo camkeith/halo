@@ -646,7 +646,15 @@ struct LibraryTableView: View {
             }
             if kinds.contains(.dictation) {
                 TableColumn("Details") { row in
-                    cell(row) { descriptionCell(row.details).lineLimit(1).help(row.details) }
+                    cell(row) {
+                        ViewThatFits(in: .horizontal) {
+                            descriptionCell(row.details)
+                            if row.shortDetails != row.details { descriptionCell(row.shortDetails) }
+                        }
+                        .lineLimit(1)
+                        .help(row.details)
+                        .accessibilityLabel(row.details)
+                    }
                 }
                 .width(min: 132, ideal: 160, max: 220)
             }
