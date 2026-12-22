@@ -186,7 +186,7 @@ public struct AskChangeRecord: Equatable, Sendable, Identifiable {
     public let folder: String?
     public let isTrashed: Bool
     /// The text before the step's first change and after its last. Nil when the step wrote no text or the version is
-    /// gone.
+    /// gone. A waiting card has the text it would replace and the text it would write.
     public let before: String?
     public let after: String?
     /// The owner changed the note after the step: an Undo keeps their edits.
@@ -223,10 +223,10 @@ enum AskSteps {
             let live = try step.itemKind.flatMap { kind in
                 try step.itemID.flatMap { try AskCards.live(db, AgentItem(kind: kind, id: $0)) }
             }
+            let waiting = waitingText(details)
             return AskChangeRecord(
-                step: step, title: live?.name, folder: nil, isTrashed: live?.isTrashed ?? false, before: nil,
-                after: nil,
-                editedSince: false, details: details)
+                step: step, title: live?.name, folder: nil, isTrashed: live?.isTrashed ?? false,
+                before: waiting?.before, after: waiting?.after, editedSince: false, details: details)
         }
         let note = try Row.fetchOne(
             db,
@@ -290,6 +290,16 @@ enum AskSteps {
             isTrashed: note?["trashed"] ?? false, before: forgotten || !showsText ? nil : before,
             after: forgotten || !showsText ? nil : body(fields.last?["after_version_id"]), editedSince: editedSince,
             forgotten: forgotten, details: details)
+    }
+
+    /// What Do It would write where the card's sentence has no room for it: the text of a snippet, and the new text of an
+    /// action item beside the one it has now. Without it the owner would approve words they cannot see (D6).
+    private static func waitingText(_ details: AskChangeDetails) -> (before: String, after: String)? {
+        switch details.proposal?.change {
+        case .snippet(_, let text)?: ("", text)
+        case .actionItem(_, _, let fields)?: fields.text.map { (details.items.first?.name ?? "", $0) }
+        default: nil
+        }
     }
 
     /// A waiting edit shows its lines on the note as it is now. When the passage is not there once any more, or Forget

@@ -514,8 +514,11 @@
                     {
                         let card = AskChangeCard(
                             id: "snippet", kind: .snippet, sentence: "Halo wants to add the snippet my address",
+                            difference: [DiffLine(.added, "12 Harbor Street"), DiffLine(.added, "Second floor")],
                             state: .waiting, canOpen: false, canUndo: false)
-                        return thread(changed(waitingLine, [card], generated: generated))
+                        var input = changed(waitingLine, [card], generated: generated)
+                        input.changesShown = ["snippet"]
+                        return thread(input)
                     }
                 ),
                 ("ask-all-chats-states", { allChats() }),
@@ -617,7 +620,8 @@
 
         private static let waitingLine = "I read the call first, so this waits for you."
         private static let oldNotes = [
-            "Harbor plan", "Harbor lights", "Dock times", "Ferry list", "Paint colors", "Old budget",
+            "Harbor plan", "Harbor lights", "Dock times", "Ferry list", "Paint colors", "Old budget", "Crane hours",
+            "Tide table", "Pier photos",
         ]
 
         private static func waitingEdit() -> AskChangeCard {

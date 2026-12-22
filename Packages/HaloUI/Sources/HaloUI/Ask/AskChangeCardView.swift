@@ -58,7 +58,8 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
     public var names: [String]
     /// How many items the change has in all: one that is gone has no name.
     public var count: Int
-    /// The note's lines before and after the change, for a change of text. Empty for none.
+    /// The lines before and after a change of text, and every text that Do It on a waiting card would write. Empty for
+    /// none.
     public var difference: [DiffLine]
     public var state: State
     /// The item can still be opened: it exists and is not in Trash.
@@ -78,7 +79,7 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
     public static let changedSinceText = "This changed since. Ask again."
     /// The line on a waiting card while Let Ask change your library is off.
     public static let changesOffText = "Changes are off in Settings › Ask."
-    /// How many names a card lists before "and 4 more".
+    /// How many names a card lists before "and 4 more". One that waits lists them all.
     public static let shownNames = 5
 
     public init(
@@ -123,9 +124,10 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
         }
     }
 
-    /// The names of a change to several items, at most five: "Harbor plan, Groceries and 4 more".
+    /// The names of a change to several items, at most five: "Harbor plan, Groceries and 4 more". A card that waits has
+    /// every name, because Do It would change every one of them.
     public var nameList: String? {
-        let shown = names.prefix(Self.shownNames)
+        let shown = names.prefix(state == .waiting || state == .working ? names.count : Self.shownNames)
         guard !shown.isEmpty else { return nil }
         let more = max(count, names.count) - shown.count
         return shown.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")

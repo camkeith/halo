@@ -53,15 +53,18 @@ import Testing
 
     /// A change to several items is one card with the count and the names.
     @Test func severalItemsAreNamedAndCounted() {
-        func names(_ names: [String], count: Int) -> String? {
+        func names(_ names: [String], count: Int, _ state: AskChangeCard.State = .done) -> String? {
             AskChangeCard(
-                id: "step", kind: .moved, sentence: "Moved notes", names: names, count: count, state: .done,
+                id: "step", kind: .moved, sentence: "Moved notes", names: names, count: count, state: state,
                 canOpen: false, canUndo: true
             ).nameList
         }
         #expect(names([], count: 1) == nil)
         #expect(names(["Harbor plan", "Groceries"], count: 2) == "Harbor plan, Groceries")
         #expect(names(["A", "B", "C", "D", "E", "F"], count: 6) == "A, B, C, D, E and 1 more")
+        // Do It would change every one of them, so a card that waits hides none.
+        #expect(names(["A", "B", "C", "D", "E", "F"], count: 6, .waiting) == "A, B, C, D, E, F")
+        #expect(names(["A", "B", "C", "D", "E", "F"], count: 8, .waiting) == "A, B, C, D, E, F and 2 more")
         // Two of the four are gone for good and have no name.
         #expect(names(["Harbor plan", "Groceries"], count: 4) == "Harbor plan, Groceries and 2 more")
         let moved = AskChangeCard(

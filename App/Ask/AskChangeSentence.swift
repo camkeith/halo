@@ -151,13 +151,17 @@ struct AskChangeSentence {
             parts.append(day.isEmpty ? "no due date" : "due \(date ?? day)")
         }
         let rest = parts.isEmpty ? "" : ": " + list(parts)
-        switch fields.status.flatMap(ActionItemStatus.init(rawValue:)) {
-        case .dismissed?: return ("dismiss \(target)\(rest)", "Dismissed \(target)\(rest)")
-        case let status?:
-            return ("mark \(target) as \(status.rawValue)\(rest)", "Marked \(target) as \(status.rawValue)\(rest)")
-        // A changed text is the item's name on the card already.
-        case nil: return ("change \(target)\(rest)", "Changed \(target)\(rest)")
+        // A new text is named even beside a status: a card that waits shows it only in its Changes.
+        let hasNewText = fields.text != nil
+        let what = hasNewText ? "the text of \(target)" : target
+        guard let status = fields.status.flatMap(ActionItemStatus.init(rawValue:)) else {
+            return ("change \(what)\(rest)", "Changed \(what)\(rest)")
         }
+        let isDismissed = status == .dismissed
+        let (mark, marked) = isDismissed ? ("dismiss", "dismissed") : ("mark", "marked")
+        let end = (isDismissed ? "" : " as \(status.rawValue)") + rest
+        guard hasNewText else { return ("\(mark) \(target)\(end)", "\(marked.capitalized) \(target)\(end)") }
+        return ("change \(what) and \(mark) it\(end)", "Changed \(what) and \(marked) it\(end)")
     }
 
     private static func list(_ parts: [String]) -> String {

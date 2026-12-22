@@ -103,6 +103,15 @@ import Testing
             action(.init(owner: "Jon", dueDay: "2026-12-24"), .proposed)
                 == "Halo wants to change Send the deck: owner Jon and due Thu, Dec 24")
         #expect(action(.init(owner: "", dueDay: "")) == "Changed Send the deck: no owner and no due date")
+        // A new text is named beside a status, or the card would read as one that only marks the item.
+        #expect(
+            action(.init(text: "Send the slides"), .proposed) == "Halo wants to change the text of Send the deck")
+        #expect(
+            action(.init(text: "Send the slides", owner: "Jon", status: "done"), .proposed)
+                == "Halo wants to change the text of Send the deck and mark it as done: owner Jon")
+        #expect(
+            action(.init(text: "Send the deck", status: "dismissed"))
+                == "Changed the text of Send the deck and dismissed it")
 
         func person(_ state: AskStepState = .applied, _ fill: (inout AskChangeDetails) -> Void) -> String {
             text(record(.savePerson, state, fill))
