@@ -227,6 +227,9 @@ import Testing
             #expect(Set(then.keys) == Set(words.map { $0 + " the Harbor project" }), "\(question)")
             #expect(then.values.allSatisfy { !$0.contains(unknown) }, "\(question)")
         }
+        // The call was on the day that Jon took over, so that day counts.
+        let call = try await sources("Who led the Harbor project before the call on November 2, 2026?")
+        #expect(Set(call.keys) == ["Cameron leads the Harbor project", "Jon leads the Harbor project"])
 
         try await tell("The alarm company is Sentrix", since: nil, at: day(2026, 11, 12))
         let alarm = try await sources("What was the alarm company on October 12, 2026?")

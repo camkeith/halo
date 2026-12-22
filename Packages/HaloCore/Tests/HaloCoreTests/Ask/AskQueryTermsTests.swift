@@ -258,9 +258,9 @@ import Testing
             ("cobalt from last month until now", "2026-11-01", "2026-12-08"),
             ("cobalt from last month on", "2026-11-01", "2026-12-08"),
             ("cobalt between last month and now", "2026-11-01", "2026-12-08"),
-            ("cobalt from Monday to Friday", "2026-11-30", "2026-12-05"),
+            ("cobalt from Monday until yesterday", "2026-11-30", "2026-12-07"),
             ("cobalt from 2026-03-08 to 2026-03-09", "2026-03-08", "2026-03-10"),
-            ("cobalt between March 8 and March 12", "2026-03-08", "2026-03-13"),
+            ("cobalt between November 8 and November 12", "2026-11-08", "2026-11-13"),
             ("cobalt between March 8, 2026 and March 12, 2026", "2026-03-08", "2026-03-13"),
             ("cobalt before March 8, 2026", nil, "2026-03-08"),
             ("cobalt before yesterday", nil, "2026-12-06"),
@@ -282,10 +282,164 @@ import Testing
         #expect(query.terms.contains { $0.text == "cobalt" }, "\(question)")
         // The words of the time, and the words that only say how far it reaches, are nothing to search for.
         let timeWords: Set<String> = [
-            "march", "monday", "friday", "yesterday", "today", "2026", "week", "month", "going", "forward",
+            "march", "november", "monday", "yesterday", "today", "2026", "week", "month", "going", "forward",
             "starting", "prior", "older", "onwards",
         ]
         #expect(!query.terms.contains { timeWords.contains($0.text) }, "\(question)")
+    }
+
+    /// "Before" leaves its day out only when it stands right at the date. An event of that day, or a part of it, ends
+    /// inside the day, so the day named is searched too. Now is Monday, December 7, 2026.
+    @Test(
+        arguments: [
+            ("before lunch yesterday", "2026-12-07"), ("before the call yesterday", "2026-12-07"),
+            ("before the standup today", "2026-12-08"), ("before we met yesterday", "2026-12-07"),
+            ("before noon on December 3, 2026", "2026-12-04"), ("before the call on March 8, 2026", "2026-03-09"),
+            ("until the call yesterday", "2026-12-07"),
+            ("before yesterday's call", "2026-12-07"), ("before today's meetings", "2026-12-08"),
+            ("before last week's standup", "2026-12-06"), ("before this week is over", "2026-12-08"),
+            ("before the end of this week", "2026-12-08"), ("before the end of last month", "2026-12-01"),
+            ("prior to the end of last month", "2026-12-01"),
+            ("before yesterday's 1:1 with Cameron", "2026-12-07"), ("before yesterday's 2 pm call", "2026-12-07"),
+            ("prior to today's QA", "2026-12-08"), ("before the start of yesterday's 1:1", "2026-12-07"),
+            ("before yesterday at noon", "2026-12-07"), ("before March 8, 2026 at 5 pm", "2026-03-09"),
+            // Right at the date, the day itself is out.
+            ("before yesterday", "2026-12-06"), ("before the beginning of last month", "2026-11-01"),
+            ("before the start of last week", "2026-11-29"), ("right before yesterday", "2026-12-06"),
+            ("before yesterday and why", "2026-12-06"),
+        ] as [(String, String)])
+    func anEventBesideTheDayKeepsTheDay(time: String, beforeDay: String) {
+        let query = parse("what did Jon say about the gutter \(time)")
+        #expect(query.afterDay == nil && query.beforeDay == beforeDay, "\(time)")
+        #expect(!query.searchesEveryDate, "\(time)")
+        #expect(query.terms.contains { $0.text == "gutter" }, "\(time)")
+    }
+
+    /// "Due by Friday" names the Friday to come, and Halo reads a bare weekday or a date without its year as the latest
+    /// one. A time that ends there would hide everything since, so every date is searched. So does a date without its
+    /// year when the next one is nearer.
+    @Test(arguments: [
+        "what gutter work is due by Friday", "what did Jon promise about the gutter before Friday",
+        "what did Jon say about fixing the gutter by Friday", "is the gutter done until Friday",
+        "what gutter work runs through Friday", "the gutter work up to Friday", "the gutter work prior to Friday",
+        "what did Jon say about the gutter before the meeting on Monday", "the gutter work until the call on Monday",
+        "what gutter work is due by December 20", "what did Jon say about the gutter before March 8",
+        "the gutter work until March", "the gutter work from last month until Friday",
+        "the gutter work from yesterday to Friday", "the gutter work between last month and Friday",
+        "what gutter work is due from Monday to Friday", "what gutter work is planned between Monday and Friday",
+        "what did Jon say about the gutter trip from December 10 to December 20",
+        "what did Jon say about the gutter from Thursday to Tuesday",
+        "what did Jon say about the gutter Monday to Friday",
+        "what did Jon say about the gutter trip from January 3 to January 10", "the gutter from March 8 to March 12",
+        // What is still ahead, also without an end.
+        "what gutter work is due on Monday", "what gutter work is due Friday",
+        "what is the plan for the gutter on Friday",
+        "what gutter work is planned after Friday", "what gutter work is due from today to tomorrow",
+        "what will Jon do about the gutter on Friday", "what gutter work is left to do on Monday",
+        "what did Jon promise about the gutter for Friday",
+    ])
+    func aTimeThatMayEndAheadSearchesEveryDate(question: String) {
+        let query = parse(question)
+        #expect(query.range == nil && query.searchesEveryDate, "\(question)")
+        #expect(query.terms.contains { $0.text == "gutter" }, "\(question)")
+    }
+
+    /// The words that say the day is over keep the range, and so does a date with its year.
+    @Test(
+        arguments: [
+            ("gutter before last Friday", nil, "2026-12-04"), ("gutter by last Friday", nil, "2026-12-05"),
+            ("gutter older than Friday", nil, "2026-12-04"), ("gutter until March 2026", nil, "2026-04-01"),
+            ("gutter by yesterday", nil, "2026-12-07"), ("gutter before December 1", nil, "2026-12-01"),
+            ("gutter since Monday and before yesterday's call", "2026-11-30", "2026-12-07"),
+            ("gutter from November 8 until December 1", "2026-11-08", "2026-12-02"),
+        ] as [(String, String?, String)])
+    func aTimeThatIsOverStaysARange(question: String, afterDay: String?, beforeDay: String) {
+        let query = parse(question)
+        #expect(query.afterDay == afterDay && query.beforeDay == beforeDay, "\(question)")
+        #expect(query.terms.map(\.text) == ["gutter"] || question.contains("call"), "\(question)")
+    }
+
+    /// The same end in a question with nothing else to search for: what is still to do is not in the weeks before.
+    @Test func whatIsLeftToDoByAWeekdayIsNotReadBeforeIt() {
+        for question in [
+            "what do I have to finish by Friday", "what should I finish by Friday", "what's left to finish by Friday",
+        ] {
+            let query = parse(question)
+            #expect(query.range == nil && query.searchesEveryDate, "\(question)")
+            #expect(query.terms.contains { $0.text == "finish" }, "\(question)")
+        }
+        // With no word at all to search for, the newest of every date are read.
+        for question in [
+            "what should I do by Friday", "what do I need to do by Friday", "what do I need to do on Friday",
+            "what will we do from Monday to Friday",
+        ] {
+            let query = parse(question)
+            #expect(query.dateOnly && query.searchesEveryDate && query.beforeDay == "2026-12-08", "\(question)")
+        }
+        #expect(parse("what is the plan for Friday").searchesEveryDate)
+        #expect(parse("what did Jon say about the plan on Friday").afterDay == "2026-12-04")
+        #expect(parse("who left the gutter open on Friday").afterDay == "2026-12-04")
+        // What was said or written is what is there already.
+        for question in ["what did I finish by Friday", "summarize everything by Friday", "what happened by Friday"] {
+            #expect(parse(question).dateOnly && parse(question).beforeDay == "2026-12-05", "\(question)")
+        }
+        #expect(parse("recap for Friday").afterDay == "2026-12-04")
+        #expect(parse("summarize Monday to Friday").afterDay == "2026-11-30")
+        #expect(parse("what did I do before work yesterday").beforeDay == "2026-12-07")
+    }
+
+    /// Whatever stands around it, a day that the question names is searched, unless a range word right at it leaves it
+    /// out.
+    @Test func aNamedDayIsInsideTheTime() throws {
+        let days = [
+            ("yesterday", "2026-12-06"), ("today", "2026-12-07"), ("on December 3, 2026", "2026-12-03"),
+            ("on 2026-03-08", "2026-03-08"), ("last Friday", "2026-12-04"),
+        ]
+        let words = [
+            "before", "after", "since", "until", "till", "by", "through", "up to", "prior to", "from", "at", "",
+        ]
+        for (day, name) in days {
+            for word in words {
+                for event in ["lunch", "the call", "noon", "we met", "the end of the call", "his visit", "5 pm"] {
+                    for tail in ["", " about the invoice"] {
+                        let question = "what did Jon say about the gutter \(word) \(event) \(day)\(tail)"
+                        let query = parse(question)
+                        #expect(query.afterDay ?? "" <= name, "\(question)")
+                        #expect(query.beforeDay ?? "9999" > name, "\(question)")
+                        #expect(query.range != nil || query.searchesEveryDate, "\(question)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Words such as "late" and "date" say how far a time reaches only right beside its date. Elsewhere they are the
+    /// topic, as they are beside a single day.
+    @Test(
+        arguments: [
+            ("what did I say about being late since last week", ["late"]),
+            ("what did we decide about the record since Monday", ["decide", "record"]),
+            ("did we set a date since Monday", ["set", "date"]), ("did we set a date on Monday", ["set", "date"]),
+            ("what is the best way since last month", ["best", "way"]),
+            ("what did Jon say about the past since Monday", ["jon", "past"]),
+            ("the whole roof since Monday", ["whole", "roof"]), ("the recent quote since Monday", ["recent", "quote"]),
+            ("the prior quote since Monday", ["prior", "quote"]),
+            ("the end of the lease since Monday", ["end", "lease"]),
+            ("the older roof from March 8, 2026 going forward", ["older", "roof"]),
+            // Right beside the date they belong to the time.
+            ("roof older than last month", ["roof"]), ("roof newer than last month", ["roof"]),
+            ("roof more recent than last month", ["roof"]), ("roof prior to last month", ["roof"]),
+            ("roof starting from March 8, 2026", ["roof"]), ("roof starting last month", ["roof"]),
+            ("roof from March 8, 2026 going forward", ["roof"]), ("roof from March 8, 2026 forward", ["roof"]),
+            ("roof since Monday so far", ["roof"]),
+            ("roof since late last month", ["roof"]), ("roof since the end of last month", ["roof"]),
+            ("roof since the past Monday", ["roof"]), ("roof thru yesterday", ["roof"]),
+            ("roof from March 8, 2026 all the way to March 12, 2026", ["roof"]),
+        ] as [(String, [String])])
+    func onlyTheWordsBesideTheDateAreNotSearched(question: String, terms: [String]) {
+        let query = parse(question)
+        #expect(query.range != nil, "\(question)")
+        #expect(query.terms.map(\.text) == terms, "\(question)")
     }
 
     /// A date in the topic is not the time. It stays a word to search for, and then no range is read, because that range

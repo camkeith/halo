@@ -45,6 +45,17 @@ Halo SHALL resolve time expressions using the local calendar and clock, intersec
 - **THEN** only evidence from Monday until Friday is eligible, and the evidence line names those days
 - **AND** when none of it matches, Halo looks at other dates and says so
 
+#### Scenario: Event on the named day
+
+- **WHEN** the owner asks what was said about the gutter before lunch yesterday, and older evidence also names the gutter
+- **THEN** yesterday's evidence is eligible
+
+#### Scenario: Day still to come
+
+- **WHEN** the owner asks on Monday which work is due by Friday
+- **THEN** every date is eligible, and evidence from today is not left out
+- **AND** the same holds for work due on Friday and for a trip from Wednesday to Friday
+
 #### Scenario: Busy time
 
 - **WHEN** a question asks for a whole time that holds 1,140 items and 12 passages fit
@@ -120,6 +131,11 @@ Nightly workflows SHALL use only synthetic Corpus S. Corpus R SHALL run exclusiv
 - **WHEN** the owner deletes, redacts or forgets an item that a stored question asks about
 - **THEN** the question and its results are gone from every table and page
 
+#### Scenario: Incomplete experiment
+
+- **WHEN** any paired question lacks a result for one variant
+- **THEN** the evaluation reports incomplete evidence and cannot certify the candidate
+
 ### Requirement: Rules are scored before they are on
 
 Before a release, each default-on retrieval addition SHALL pass the paired quality gates in the design, or the release notes SHALL name the gate that has not run. A new rule that changes what a model answers from SHALL stay off until it has been scored.
@@ -128,8 +144,3 @@ Before a release, each default-on retrieval addition SHALL pass the paired quali
 
 - **WHEN** a rule that writes whole dates into the prompt ships before its answers were scored
 - **THEN** Ask's prompt is the same as before, and the evaluation can turn the rule on by name
-
-#### Scenario: Incomplete experiment
-
-- **WHEN** any paired question lacks a result for one variant
-- **THEN** the evaluation reports incomplete evidence and cannot certify the candidate

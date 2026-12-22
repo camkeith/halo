@@ -362,7 +362,8 @@ import Testing
             "budget from March 8, 2026 to March 12", "budget from March 8, 2026 and March 9",
             "budget from March 8, 2026 \u{2014} March 12", "budget from March 8, 2026 \u{2192} March 12",
             "budget not last month", "budget except last month", "what is the budget in March",
-            "what is the budget apart from yesterday",
+            "what is the budget apart from yesterday", "budget until March 12", "budget by Friday",
+            "budget from March 8 to March 12", "budget from Monday to Friday", "budget for Friday",
         ] {
             let result = try await retriever.retrieve(
                 question, scope: dictations, now: try at(12, 18), calendar: calendar)
@@ -396,9 +397,10 @@ import Testing
                 "2026-03-08", "2026-12-18"
             ),
             ("what is the budget after the call on March 8, 2026", [march, december], "2026-03-08", "2026-12-18"),
-            ("budget between March 8 and March 12", [march], "2026-03-08", "2026-03-12"),
-            ("budget from March 8 to March 12", [march], "2026-03-08", "2026-03-12"),
-            ("budget until March 12", [march], nil, "2026-03-12"),
+            ("budget between March 8, 2026 and March 12, 2026", [march], "2026-03-08", "2026-03-12"),
+            ("budget from March 8, 2026 to March 12, 2026", [march], "2026-03-08", "2026-03-12"),
+            ("budget from December 14 to December 16", [december], "2026-12-14", "2026-12-16"),
+            ("budget until March 12, 2026", [march], nil, "2026-03-12"),
             ("budget up to last month", [march], nil, "2026-11-30"),
             ("budget through last month", [march], nil, "2026-11-30"),
             ("budget by last month", [march], nil, "2026-11-30"),
@@ -412,7 +414,6 @@ import Testing
             ("budget since the beginning of last month", [december], "2026-11-01", "2026-12-18"),
             ("budget since last week", [december], "2026-12-06", "2026-12-18"),
             ("budget since Monday", [december], "2026-12-14", "2026-12-18"),
-            ("budget from Monday to Friday", [december], "2026-12-14", "2026-12-18"),
             ("how has the budget moved since we met on Monday", [december], "2026-12-14", "2026-12-18"),
         ] as [(String, [String], String?, String?)] {
             let result = try await retriever.retrieve(
@@ -426,6 +427,40 @@ import Testing
                 question, scope: dictations, now: try at(12, 18), calendar: calendar)
             #expect(Set(result.passages.map(\.text)) == [march, december], "\(question)")
             #expect(result.evidence.dates?.widened == true, "\(question)")
+        }
+    }
+
+    /// The day that a question names is always searched beside older matches: with an event of that day before its date,
+    /// and when "by Friday" means the Friday to come. Now is Monday, December 7, 2026.
+    @Test(arguments: [false, true]) func theNamedDayIsNeverLeftOut(byMeaning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let old = ["Jon looked at the gutter.", "The gutter leaks again."]
+        let answer = "Jon said the gutter costs 900 and must be done by Friday."
+        for (day, text) in zip([2, 3], old) {
+            try await fixture.store.insertDictation(
+                rawText: text, cleanedText: nil, bundleID: nil, createdAt: try at(6, day))
+        }
+        let concepts = ConceptEmbedder(concepts: [["gutter"]])
+        for (question, month, day, last) in [
+            ("what did Jon say about the gutter before lunch yesterday", 12, 6, "2026-12-06"),
+            ("what did Jon say about the gutter before yesterday's call", 12, 6, "2026-12-06"),
+            ("what did Jon say about the gutter before the standup today", 12, 7, "2026-12-07"),
+            ("what did Jon say about the gutter before noon on December 3, 2026", 12, 3, "2026-12-03"),
+            ("what did Jon say about the gutter before the meeting on Monday", 11, 30, nil),
+            ("what gutter work is due by Friday", 12, 7, nil),
+            ("what did Jon promise about the gutter before Friday", 12, 7, nil),
+            ("what did Jon say about fixing the gutter by Friday", 12, 7, nil),
+            ("what did Jon say about the gutter from Wednesday to Friday", 12, 7, nil),
+        ] as [(String, Int, Int, String?)] {
+            let id = try await fixture.store.insertDictation(
+                rawText: answer, cleanedText: nil, bundleID: nil, createdAt: try at(month, day))
+            if byMeaning { try await concepts.index(fixture.store) }
+            let result = try await AskRetriever(store: fixture.store, embedder: byMeaning ? concepts : nil).retrieve(
+                question, scope: dictations, now: try at(12, 7), calendar: calendar)
+            #expect(Set(result.passages.map(\.text)) == Set(old + [answer]), "\(question)")
+            #expect(result.evidence.dates == AskSearchedDates(first: nil, last: last), "\(question)")
+            try await fixture.store.deleteDictation(id: id)
         }
     }
 
