@@ -1,5 +1,6 @@
 #if DEBUG
     import AppKit
+    import HaloCore
     import HaloUI
     import SwiftUI
 
@@ -48,20 +49,26 @@
             return backdrop
         }
 
+        /// One segment said at `start`, with the tentative words right after it.
+        private static func update(_ text: String, volatile: String = "", at start: Int) -> LiveTranscriptUpdate {
+            let segment = LiveTranscriptSegment(startMilliseconds: start, endMilliseconds: start + 2_000, text: text)
+            return LiveTranscriptUpdate(
+                confirmed: [segment], volatile: volatile, speech: [], transcribed: 0..<start + 2_000)
+        }
+
         private static func state(_ sample: Sample) -> MeetingCaptionsState {
             var tail = MeetingCaptionTail()
-            tail.apply(
-                speaker: .me, confirmed: ["I can send the budget to the team on Friday."], volatile: "", at: 1_000)
-            tail.apply(speaker: .others, confirmed: ["Good, then marketing"], volatile: "waits for the", at: 4_000)
+            tail.apply(update("I can send the budget to the team on Friday.", at: 1_000), of: .me)
+            tail.apply(update("Good, then marketing", volatile: "waits for the", at: 4_000), of: .others)
             if sample == .long {
                 let turn =
                     "We looked at the plan again this morning and most of it holds, but the launch depends on the "
                     + "contract, and the contract is late, so I would rather move the date once than twice."
-                tail.apply(speaker: .me, confirmed: [turn], volatile: "", at: 10_000)
-                tail.apply(speaker: .others, confirmed: [turn], volatile: "and Jon agrees", at: 14_000)
+                tail.apply(update(turn, at: 10_000), of: .me)
+                tail.apply(update(turn, volatile: "and Jon agrees", at: 14_000), of: .others)
             }
             return .make(
-                tail, paused: sample == .paused, inPerson: false,
+                tail, paused: sample == .paused, inPerson: false, needsCallAudio: false,
                 othersLabel: sample == .long ? "Cameron and the design team" : nil, language: "Japanese",
                 support: sample == .unavailable ? .afterMeeting : .live)
         }

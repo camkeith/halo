@@ -177,6 +177,28 @@ import Testing
         await rig.finish()
     }
 
+    /// Another answer to In person changes whose words the microphone's are, so the card starts over.
+    @Test func turningInPersonOnClearsTheWords() async throws {
+        let rig = try await Rig()
+        let id = try await rig.startCall()
+        #expect(await rig.hear())
+        rig.meetings.speech.script { $0.volatile = [:] }
+        await rig.meetings.coordinator.setInPerson(true, meetingID: id)
+        #expect(rig.controller.keptRows.isEmpty)
+        #expect(await rig.meetings.until { rig.card.state == .init(message: MeetingCaptionsState.waiting) })
+        await rig.finish()
+    }
+
+    @Test func onSpeakersWithoutTheCallsAudioItSaysWhy() async throws {
+        let rig = try await Rig()
+        rig.meetings.route = .speakers
+        rig.meetings.settings.lastProbe = .notGranted
+        _ = try await rig.startCall()
+        #expect(
+            await rig.meetings.until { rig.card.state == .init(message: MeetingCaptionsState.needsCallAudio) })
+        await rig.finish()
+    }
+
     @Test func aRenamedCallShowsItsNameAtOnce() async throws {
         let rig = try await Rig()
         let id = try await rig.startCall()

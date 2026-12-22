@@ -32,11 +32,36 @@ import Testing
         let echo = Self.segment(10_500, 14_500, "the quarterly numbers look strong")
         let own = Self.segment(15_000, 16_000, "I will send the budget on Monday")
         #expect(!detector.addMe(echo).bleed)
-        #expect(!detector.repeatsCall(echo))
+        #expect(!detector.mayRepeatCall(echo))
         detector.addOthers(Self.segment(10_000, 14_000, Self.heard))
-        #expect(detector.repeatsCall(echo) && detector.repeatsCall(echo) && detector.repeatsCall(echo))
-        #expect(!detector.repeatsCall(own))
+        #expect(detector.mayRepeatCall(echo) && detector.mayRepeatCall(echo) && detector.mayRepeatCall(echo))
+        #expect(!detector.mayRepeatCall(own))
         #expect(!detector.gateOn)
+    }
+
+    /// A few words are too short for the three shared trigrams. Over the call they cannot be told from an echo, even
+    /// when the microphone's copy was transcribed differently; after it, only the same words count as one.
+    @Test func aShortPhraseIsAnEchoWhileTheCallTalks() {
+        var detector = BleedDetector(route: .speakers)
+        detector.addOthers(Self.segment(1_000, 2_000, "Sounds good."))
+        detector.addOthers(Self.segment(20_000, 24_000, "So, let's ship on Friday then."))
+        func echo(_ start: Int, _ end: Int, _ text: String) -> Bool {
+            let segment = Self.segment(start, end, text)
+            #expect(!BleedDetector.isBleed(segment, others: [Self.segment(1_000, 2_000, "Sounds good.")]))
+            return detector.mayRepeatCall(segment)
+        }
+        #expect(echo(1_050, 2_050, "Sounds good."))
+        #expect(echo(1_050, 2_050, "Sound good!"), "heard a little differently")
+        #expect(echo(1_900, 2_500, "Yes, exactly."), "said over the call")
+        #expect(!echo(2_000, 2_600, "Yes, exactly."), "said right after it")
+        #expect(echo(3_900, 4_600, "sounds good"), "the same words, just after")
+        #expect(!echo(5_001, 5_600, "sounds good"), "the same words, more than 3 s later")
+        #expect(echo(24_100, 24_900, "ship on friday"), "part of a sentence, just after")
+        #expect(!echo(24_100, 24_900, "ship on Monday"))
+        // Enough words to compare: said over the call, they are the person's own.
+        #expect(!detector.mayRepeatCall(Self.segment(21_000, 23_000, "I will send the budget on Monday")))
+        // Asked by the card only: the transcript's own rule and the gate stay as they are.
+        #expect(!detector.addMe(Self.segment(1_050, 2_050, "Sounds good.")).bleed)
     }
 
     @Test func headphonesNeverGate() {

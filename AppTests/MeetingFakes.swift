@@ -40,6 +40,10 @@ final class FakeMeetingSpeech: MeetingSpeech {
         var live: [MeetingTrack: [Int: [LiveTranscriptSegment]]] = [:]
         /// Tentative words by track, sent with every live update.
         var volatile: [MeetingTrack: String] = [:]
+        /// What each live update calls transcribed, by track; without an entry, every second sent so far.
+        var transcribed: [MeetingTrack: Range<Int>] = [:]
+        /// The last segments of a live session that finishes, by track.
+        var liveTail: [MeetingTrack: [LiveTranscriptSegment]] = [:]
         /// Repass replies by track; a missing one returns one segment "final <track>".
         var repass: [MeetingTrack: Result<[LiveTranscriptSegment], MeetingPassFailure>] = [:]
     }
@@ -97,7 +101,8 @@ final class FakeMeetingSpeech: MeetingSpeech {
             let number = state.updates[sessionID] ?? 0
             let flags = track == .me ? (state.meSpeech ?? state.speech) : state.speech
             return LiveTranscriptUpdate(
-                confirmed: state.live[track]?[number] ?? [], volatile: state.volatile[track] ?? "", speech: flags)
+                confirmed: state.live[track]?[number] ?? [], volatile: state.volatile[track] ?? "", speech: flags,
+                transcribed: state.transcribed[track] ?? 0..<number * 1_000)
         }
     }
 
@@ -113,7 +118,8 @@ final class FakeMeetingSpeech: MeetingSpeech {
         let result: Result<[LiveTranscriptSegment], MeetingPassFailure> = state.withLock { state in
             guard let request = state.requests[sessionID] else { return .success([]) }
             state.finished.append(request)
-            guard kind == .meetingRepass, let track = request.track else { return .success([]) }
+            guard let track = request.track else { return .success([]) }
+            guard kind == .meetingRepass else { return .success(state.liveTail[track] ?? []) }
             return state.repass[track]
                 ?? .success([LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 900, text: "final \(track)")])
         }

@@ -40,6 +40,8 @@ actor MeetingSession: MeetingSessionHandling {
     private var ringStart = 0
     /// The first sample of the next window's center.
     private var center = 0
+    /// The first sample after the last window that failed: everything from here to `center` was transcribed.
+    private var transcribedFrom = 0
     private var gated = false
     private var confirmed: [LiveTranscriptSegment] = []
     private var volatile = ""
@@ -82,7 +84,10 @@ actor MeetingSession: MeetingSessionHandling {
             await decodeWindow(end: center + Self.centerSamples + Self.contextSamples, last: false)
         }
         defer { confirmed = [] }
-        return LiveTranscriptUpdate(confirmed: confirmed, volatile: volatile, speech: flags)
+        let perMillisecond = SpeechAudioFormat.sampleRate / 1_000
+        return LiveTranscriptUpdate(
+            confirmed: confirmed, volatile: volatile, speech: flags,
+            transcribed: transcribedFrom / perMillisecond..<center / perMillisecond)
     }
 
     func setGate(_ on: Bool) async {
@@ -154,6 +159,9 @@ actor MeetingSession: MeetingSessionHandling {
         } catch {
             HaloLog.speech.error(
                 "meetingLive decode failed error=\(String(describing: type(of: error)), privacy: .public)")
+            // Nothing here is known, and no later window confirms the tentative words that start here.
+            transcribedFrom = centerEnd
+            volatile = ""
         }
         decodeDuration += clock.now - began
         center = centerEnd

@@ -28,13 +28,16 @@ public struct MeetingCaptionsState: Sendable, Equatable {
 
     /// Before the first words, and again after the card was hidden: it kept none.
     public static let waiting = "The next words show here."
+    /// The call plays through the speakers and its own audio is not recorded: the microphone hears both sides, and
+    /// nothing can tell them apart.
+    public static let needsCallAudio = "On speakers, your words show only while Halo records the call's audio too."
     public static let accessibilityLabel = "Live captions"
 
     /// `othersLabel` is the meeting's name for the call audio, as on its page; `language` is the language's display
     /// name.
     public static func make(
-        _ tail: MeetingCaptionTail, paused: Bool, inPerson: Bool, othersLabel: String?, language: String,
-        support: MeetingLanguageSupport
+        _ tail: MeetingCaptionTail, paused: Bool, inPerson: Bool, needsCallAudio: Bool, othersLabel: String?,
+        language: String, support: MeetingLanguageSupport
     ) -> MeetingCaptionsState {
         typealias Page = MeetingViewState
         if paused { return .init(message: DialCatalog.meetingMetaRow(paused: true)) }
@@ -43,6 +46,7 @@ public struct MeetingCaptionsState: Sendable, Equatable {
         case .afterMeeting: return .init(message: Page.liveCaptionsUnavailable(language))
         case .none: return .init(message: Page.noEngine(language))
         }
+        if needsCallAudio { return .init(message: Self.needsCallAudio) }
         let others = othersLabel.flatMap { $0.isEmpty ? nil : $0 } ?? Page.othersLabelDefault
         let rows = tail.rows.compactMap { row -> Row? in
             switch row.speaker {

@@ -125,6 +125,7 @@ actor LiveCaptions: MeetingCaptioner {
             return carried.isEmpty ? nil : LiveTranscriptUpdate(confirmed: carried, volatile: "", speech: [])
         }
         update.confirmed = carried + update.confirmed.map { Self.shifted($0, by: base) }
+        update.transcribed = base / 16 + update.transcribed.lowerBound..<base / 16 + update.transcribed.upperBound
         return update
     }
 

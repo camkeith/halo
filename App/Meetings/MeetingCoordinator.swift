@@ -111,10 +111,15 @@ enum MeetingStartSource: Sendable, Equatable {
         var gateSince: Int?
         var lastDiskCheck: Date
         var othersLostShown = false
+        /// Meeting audio turned out not to be allowed, so the Others track holds only silence.
+        var othersSilent = false
         var paused = false
-        /// Me's confirmed words on speakers, waiting for the call's (`captionHoldMilliseconds`), with when they came.
-        /// Filled only while the captions card shows (add-notch-meetings D13).
-        var heldCaptions: [(segment: LiveTranscriptSegment, at: Int)] = []
+        /// Keeps the call that the microphone hears out of the captions card's Me row (add-notch-meetings D13). It
+        /// holds words only while the card shows.
+        var echo = CaptionEchoFilter()
+        /// The card shows no words said before this: they are in another language, or were said before the In person
+        /// switch changed whose they are.
+        var captionsFrom = 0
 
         init(
             id: String, recorder: MeetingRecorder, captions: LiveCaptions, offsetMs: Int, inPerson: Bool,
@@ -134,6 +139,15 @@ enum MeetingStartSource: Sendable, Equatable {
 
         /// Where the recording is now on the meeting timeline.
         var milliseconds: Int { offsetMs + recorder.recordedMilliseconds }
+
+        /// The call's own audio is being recorded.
+        var recordsCall: Bool { recorder.othersRecording && !othersSilent }
+
+        /// Whether the sound played through the speakers at some time from `start` to `end`.
+        func onSpeakers(from start: Int, to end: Int) -> Bool {
+            speakerRanges.contains { $0.lowerBound < end && start < $0.upperBound }
+                || speakersSince.map { $0 < end } ?? false
+        }
     }
 
     static let callEndedSeconds: TimeInterval = 10
@@ -142,9 +156,6 @@ enum MeetingStartSource: Sendable, Equatable {
     static let silenceSeconds: TimeInterval = 15 * 60
     static let resumeSeconds: TimeInterval = 120
     static let diskCheckSeconds: TimeInterval = 60
-    /// How long the captions card waits with Me's words while the call plays through the speakers. The two tracks are
-    /// confirmed on their own, so the call's words can come after their echo; by then they are here to compare with.
-    static let captionHoldMilliseconds = 3_000
     static let sleepAcknowledgeDeadline = Duration.seconds(20)
     static let refuseBelowBytes: Int64 = 1_000_000_000
     static let warnBelowBytes: Int64 = 2_000_000_000
@@ -174,13 +185,13 @@ enum MeetingStartSource: Sendable, Equatable {
     /// The live captions card's words (add-notch-meetings D13), set only while the card shows: each update of a track,
     /// with the words of the call that the microphone picked up left out of Me.
     @ObservationIgnored var onCaption: (@MainActor (MeetingTrack, LiveTranscriptUpdate) -> Void)? {
-        didSet { if onCaption == nil { live?.heldCaptions = [] } }
+        didSet { if onCaption == nil { live?.echo.clear() } }
     }
     /// Whether a moment can be marked now: a meeting records and is not paused. Mark Moment's chord is Halo's only then
     /// (add-notch-meetings D14).
     @ObservationIgnored var onCanMark: (@MainActor (Bool) -> Void)?
-    /// The recording meeting's language changed, so the card's words are in the old one.
-    @ObservationIgnored var onLanguageChanged: (@MainActor () -> Void)?
+    /// The recording meeting's language or In person switch changed: the card starts over without the words it has.
+    @ObservationIgnored var onCaptionsRestarted: (@MainActor () -> Void)?
     /// A final transcript was written, so its summary can start (add-meeting-notes).
     @ObservationIgnored var onTranscript: (@MainActor (String) -> Void)?
     @ObservationIgnored let postPass: MeetingPostPass
@@ -255,6 +266,13 @@ enum MeetingStartSource: Sendable, Equatable {
     var showsLiveCaptions: Bool {
         get { dependencies.settings.showLiveCaptions }
         set { dependencies.settings.showLiveCaptions = newValue }
+    }
+
+    /// The call plays through the speakers and Halo is not recording it, so nothing can tell the person's words from
+    /// the call's and the captions card shows none (add-notch-meetings D13).
+    var captionsNeedCallAudio: Bool {
+        guard let live else { return false }
+        return !live.inPerson && live.speakersSince != nil && !live.recordsCall
     }
 
     /// The louder track's smoothed level for the bar.
@@ -444,8 +462,14 @@ enum MeetingStartSource: Sendable, Equatable {
         try? await dependencies.store.setMeetingLanguage(id: id, language: language.rawValue)
         guard let live, live.id == id else { return }
         await live.captions.reopen(in: language)
-        live.heldCaptions = []
-        onLanguageChanged?()
+        restartCaptions(live)
+    }
+
+    /// The captions card forgets its words, and those said until now that are still being transcribed never reach it.
+    private func restartCaptions(_ live: Live) {
+        live.captionsFrom = live.offsetMs + live.recorder.timelineMilliseconds
+        live.echo.clear()
+        onCaptionsRestarted?()
     }
 
     /// The meeting header's In person switch (D1): journaled; while recording, on stops the tap and off starts it.
@@ -460,6 +484,7 @@ enum MeetingStartSource: Sendable, Equatable {
         } else if dependencies.settings.lastProbe == .granted {
             live.recorder.startOthers(dependencies.makeSystemAudio())
         }
+        restartCaptions(live)
         return change
     }
 
@@ -780,6 +805,7 @@ enum MeetingStartSource: Sendable, Equatable {
             }
             showCaptions(store(update.confirmed, of: track, in: live), update, of: track, in: live)
         case .gap(let gap):
+            if gap.track == .others, gap.reason != .paused { live.echo.callMissing(until: live.offsetMs + gap.endMs) }
             guard let reason = MeetingSpanReason(rawValue: gap.reason.rawValue) else { return }
             let span = MeetingSpan(
                 track: gap.track, startMs: live.offsetMs + gap.startMs, endMs: live.offsetMs + gap.endMs,
@@ -791,6 +817,7 @@ enum MeetingStartSource: Sendable, Equatable {
             live.othersLostShown = true
             notify(.othersUnavailable)
         case .othersSilent:
+            live.othersSilent = true
             dependencies.settings.lastProbe = .notGranted
             HaloLog.app.notice("meeting probe=notGranted")
             HaloLog.app.notice("meeting others=no")
@@ -808,11 +835,12 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     /// Stores confirmed live captions (recorder timeline) on the meeting timeline and runs bleed detection (D10).
-    /// Returns the ones the captions card may show: all but Me's that repeat the call (add-notch-meetings D13).
+    /// Returns the ones the captions card may show, and whether each may hold the call that the microphone heard: all
+    /// but Me's that are known to repeat it (add-notch-meetings D13).
     @discardableResult
     private func store(
         _ segments: [LiveTranscriptSegment], of track: MeetingTrack, in live: Live
-    ) -> [LiveTranscriptSegment] {
+    ) -> [(segment: LiveTranscriptSegment, onSpeakers: Bool)] {
         guard !segments.isEmpty else { return [] }
         let placed = segments.map { segment in
             LiveTranscriptSegment(
@@ -823,28 +851,27 @@ enum MeetingStartSource: Sendable, Equatable {
         // Captions can confirm after the route changes. Use the audio interval, not the current route.
         let generation = live.redactionGeneration
         let drafts = placed.map { segment in
-            let overlapsClosedSpan = live.speakerRanges.contains {
-                $0.lowerBound < segment.endMilliseconds && segment.startMilliseconds < $0.upperBound
-            }
-            let overlapsOpenSpan = live.speakersSince.map { $0 < segment.endMilliseconds } ?? false
-            return MeetingSegmentDraft(
-                startMs: segment.startMilliseconds, endMs: segment.endMilliseconds,
-                text: segment.text, gated: segment.gated, capturedOnSpeakers: overlapsClosedSpan || overlapsOpenSpan)
+            MeetingSegmentDraft(
+                startMs: segment.startMilliseconds, endMs: segment.endMilliseconds, text: segment.text,
+                gated: segment.gated,
+                capturedOnSpeakers: live.onSpeakers(from: segment.startMilliseconds, to: segment.endMilliseconds))
         }
         write { store in
             try await store.insertLiveSegments(
                 meetingID: id, track: track, segments: drafts, onSpeakers: false, redactionGeneration: generation)
         }
-        guard !live.inPerson else { return placed }
-        var shown: [LiveTranscriptSegment] = []
+        guard !live.inPerson else { return placed.map { ($0, false) } }
+        var shown: [(segment: LiveTranscriptSegment, onSpeakers: Bool)] = []
         for segment in placed {
+            let onSpeakers = live.onSpeakers(from: segment.startMilliseconds, to: segment.endMilliseconds)
             switch track {
             case .others:
+                live.othersSilent = false
                 live.bleed.addOthers(segment)
-                shown.append(segment)
+                shown.append((segment, onSpeakers))
             case .me:
                 let verdict = live.bleed.addMe(segment)
-                if !verdict.bleed { shown.append(segment) }
+                if !verdict.bleed { shown.append((segment, onSpeakers)) }
                 guard verdict.turnGateOn else { continue }
                 live.gateSince = segment.startMilliseconds
                 let captions = live.captions
@@ -855,34 +882,33 @@ enum MeetingStartSource: Sendable, Equatable {
         return shown
     }
 
-    /// Hands one update to the captions card (add-notch-meetings D13). While the call plays through the speakers, Me's
-    /// confirmed words wait for the call's and are checked against them once more, and Me's tentative words, which
-    /// nothing checks, stay out.
+    /// Hands one update to the captions card, with times on the meeting's timeline (add-notch-meetings D13). Me's
+    /// confirmed words come out of `CaptionEchoFilter`, which waits for the call's own words to compare them with.
     private func showCaptions(
-        _ confirmed: [LiveTranscriptSegment], _ update: LiveTranscriptUpdate, of track: MeetingTrack, in live: Live
+        _ confirmed: [(segment: LiveTranscriptSegment, onSpeakers: Bool)], _ update: LiveTranscriptUpdate,
+        of track: MeetingTrack, in live: Live
     ) {
         // The recorder's last updates come while Stop saves: they are stored, but the card is on its way out.
         guard let onCaption, self.live === live else { return }
-        let mayEcho = track == .me && !live.inPerson && live.speakersSince != nil
-        let now = live.milliseconds
-        if mayEcho { live.heldCaptions += confirmed.map { (segment: $0, at: now) } }
-        // Off the speakers nothing waits any more: the words that did go before Me's new ones, in the order said.
-        let due =
-            track == .me && !mayEcho
-            ? live.heldCaptions[...] : live.heldCaptions.prefix { now - $0.at >= Self.captionHoldMilliseconds }
-        live.heldCaptions.removeFirst(due.count)
-        let waited = due.map { $0.segment }.filter { !live.bleed.repeatsCall($0) }
-        if track == .others {
-            onCaption(
-                .others, LiveTranscriptUpdate(confirmed: confirmed, volatile: update.volatile, speech: update.speech))
-            guard !waited.isEmpty else { return }
+        let confirmed = confirmed.filter { $0.segment.startMilliseconds >= live.captionsFrom }
+        var update = update
+        update.transcribed =
+            live.offsetMs + update.transcribed.lowerBound..<live.offsetMs + update.transcribed.upperBound
+        // The tentative words were said after this.
+        let tentativeFrom = update.transcribed.upperBound
+        var hidesTentative = tentativeFrom < live.captionsFrom
+        switch track {
+        case .others:
+            live.echo.callTranscribed(update.transcribed)
+            update.confirmed = confirmed.map(\.segment)
+        case .me:
+            for line in confirmed { live.echo.add(line.segment, onSpeakers: line.onSpeakers) }
+            update.confirmed = live.echo.take(checkedBy: live.bleed, callRecording: live.recordsCall)
+            // Nothing checks Me's tentative words, so none show that the call may have spoken.
+            if !live.inPerson, live.onSpeakers(from: tentativeFrom, to: .max) { hidesTentative = true }
         }
-        let direct = track == .me && !mayEcho
-        onCaption(
-            .me,
-            LiveTranscriptUpdate(
-                confirmed: waited + (direct ? confirmed : []), volatile: direct ? update.volatile : "",
-                speech: update.speech))
+        if hidesTentative { update.volatile = "" }
+        onCaption(track, update)
     }
 
     /// Ends the open speakers and bleed-gate spans at `end`.

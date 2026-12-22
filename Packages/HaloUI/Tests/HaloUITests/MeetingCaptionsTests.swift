@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import SwiftUI
 import Testing
 
@@ -11,17 +12,24 @@ import Testing
 
     private static func tail(me: String? = nil, others: String? = nil) -> MeetingCaptionTail {
         var tail = MeetingCaptionTail()
-        if let me { tail.apply(speaker: .me, confirmed: [me], volatile: "", at: 1_000) }
-        if let others { tail.apply(speaker: .others, confirmed: [others], volatile: "", at: 2_000) }
+        if let me { tail.apply(update(me, at: 1_000), of: .me) }
+        if let others { tail.apply(update(others, at: 2_000), of: .others) }
         return tail
     }
 
+    private static func update(_ text: String, at start: Int) -> LiveTranscriptUpdate {
+        LiveTranscriptUpdate(
+            confirmed: [LiveTranscriptSegment(startMilliseconds: start, endMilliseconds: start + 500, text: text)],
+            volatile: "", speech: [])
+    }
+
     private static func state(
-        _ tail: MeetingCaptionTail, paused: Bool = false, inPerson: Bool = false, label: String? = nil,
-        support: MeetingLanguageSupport = .live
+        _ tail: MeetingCaptionTail, paused: Bool = false, inPerson: Bool = false, needsCallAudio: Bool = false,
+        label: String? = nil, support: MeetingLanguageSupport = .live
     ) -> State {
         State.make(
-            tail, paused: paused, inPerson: inPerson, othersLabel: label, language: "Japanese", support: support)
+            tail, paused: paused, inPerson: inPerson, needsCallAudio: needsCallAudio, othersLabel: label,
+            language: "Japanese", support: support)
     }
 
     // MARK: Words
@@ -51,6 +59,11 @@ import Testing
         #expect(Self.state(words, support: .none).message == MeetingViewState.noEngine("Japanese"))
         #expect(Self.state(words, support: .none).rows.isEmpty)
         #expect(Self.state(Self.tail(others: "Echo"), inPerson: true) == State(message: State.waiting))
+        // On speakers without the call's own audio no words show, not even earlier ones.
+        #expect(Self.state(words, needsCallAudio: true) == State(message: State.needsCallAudio))
+        #expect(Self.state(words, paused: true, needsCallAudio: true).message == "Recording paused")
+        #expect(
+            Self.state(words, needsCallAudio: true, support: .none).message == MeetingViewState.noEngine("Japanese"))
     }
 
     // MARK: Size
@@ -76,6 +89,22 @@ import Testing
         // A long name stays on its line.
         let label = String(repeating: "Cameron and Jon ", count: 12)
         #expect(abs(Self.height(Self.state(Self.tail(others: long), label: label)) - two) <= 1)
+    }
+
+    /// Of a text longer than two lines the card shows the end, the words said last.
+    @MainActor @Test func aLongRowShowsItsLastLines() throws {
+        func image(_ text: String) throws -> Data {
+            let state = State(rows: [.init(speaker: .me, name: "Me", text: text)])
+            let renderer = ImageRenderer(
+                content: MeetingCaptionsView(state: state, hostMaterial: true)
+                    .background(HaloTokens.Color.ground.color).environment(\.colorScheme, .light))
+            let image = try #require(renderer.cgImage)
+            return try #require(NSBitmapImageRep(cgImage: image).tiffRepresentation)
+        }
+        let shown = try image("One\nTwo\nThree\nFour")
+        #expect(try image("Six\nTen\nThree\nFour") == shown, "the lines before the last two do not show")
+        #expect(try image("One\nTwo\nThree\nNine") != shown, "the last line shows")
+        #expect(try image("One\nTwo\nEight\nFour") != shown, "and the one before it")
     }
 
     // MARK: Place

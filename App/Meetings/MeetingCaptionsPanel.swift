@@ -47,7 +47,7 @@ import SwiftUI
 
     init(_ deps: Dependencies) {
         self.deps = deps
-        deps.coordinator.onLanguageChanged = { [weak self] in self?.languageChanged() }
+        deps.coordinator.onCaptionsRestarted = { [weak self] in self?.captionsRestarted() }
         screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -104,7 +104,8 @@ import SwiftUI
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
         let paused = if case .paused = coordinator.activity { true } else { false }
         let state = MeetingCaptionsState.make(
-            tail, paused: paused, inPerson: record.inPerson, othersLabel: record.speakerOthers,
+            tail, paused: paused, inPerson: record.inPerson, needsCallAudio: coordinator.captionsNeedCallAudio,
+            othersLabel: record.speakerOthers,
             language: MeetingPageModel.languageName(language, locale: deps.locale),
             support: deps.languageSupport(language))
         guard shown?.state != state || shown?.place != place else { return }
@@ -119,15 +120,13 @@ import SwiftUI
         if let meetingID { readMeeting(meetingID, again: true) }
     }
 
-    private func languageChanged() {
+    private func captionsRestarted() {
         tail.clear()
         detailsChanged()
     }
 
     private func heard(_ track: MeetingTrack, _ update: LiveTranscriptUpdate) {
-        tail.apply(
-            speaker: track == .me ? .me : .others, confirmed: update.confirmed.map(\.text), volatile: update.volatile,
-            at: deps.coordinator.elapsedMilliseconds)
+        tail.apply(update, of: track == .me ? .me : .others)
         refresh()
     }
 

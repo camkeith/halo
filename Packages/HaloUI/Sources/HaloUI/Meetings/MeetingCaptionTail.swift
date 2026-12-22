@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// The last words of each side for the live captions card (add-notch-meetings D13): confirmed words, then the tentative
 /// ones a later update replaces. It holds words in memory only, at most `limit` characters a side, and only while the
@@ -20,17 +21,23 @@ public struct MeetingCaptionTail: Sendable, Equatable {
     /// What stays of a side that passed `limit`. Well under it, so the card's lines break anew only now and then
     /// instead of at every word.
     static let kept = 120
-    /// A side silent this long starts a new turn when it speaks again, and its row moves last. Updates come about once
-    /// a second a side, so a side that keeps talking never reaches it.
+    /// A side silent this long starts a new turn when it speaks again, and its row moves last. Measured between the
+    /// words' own times: they arrive in blocks of 11 s, so the time between two arrivals says nothing about silence.
     static let turnGapMilliseconds = 3_000
 
     private struct Side: Sendable, Equatable {
         var confirmed = ""
         var tentative = ""
+        /// When this turn began, and when its last words so far ended.
         var turnAt = 0
-        var changedAt: Int?
+        var spokeUntil: Int?
 
         var text: String { MeetingCaptionTail.joined(confirmed, tentative) }
+
+        mutating func speak(from start: Int, to end: Int) {
+            if spokeUntil.map({ start - $0 >= MeetingCaptionTail.turnGapMilliseconds }) ?? true { turnAt = start }
+            spokeUntil = end
+        }
     }
 
     private var me = Side()
@@ -38,22 +45,22 @@ public struct MeetingCaptionTail: Sendable, Equatable {
 
     public init() {}
 
-    /// One live update of one side, at `milliseconds` on the meeting's timeline. `volatile` replaces that side's
-    /// earlier tentative words.
-    public mutating func apply(speaker: MeetingSpeaker, confirmed: [String], volatile: String, at milliseconds: Int) {
+    /// One live update of one side, with times on the meeting's timeline. Its tentative words replace that side's
+    /// earlier ones; they start after the stretch transcribed so far.
+    public mutating func apply(_ update: LiveTranscriptUpdate, of speaker: MeetingSpeaker) {
         var side = speaker == .me ? me : others
-        let before = side.text
-        side.confirmed = confirmed.reduce(side.confirmed) { Self.joined($0, Self.flat($1)) }
-        side.tentative = Self.tail(Self.flat(volatile), Self.limit)
+        for segment in update.confirmed {
+            let text = Self.flat(segment.text)
+            guard !text.isEmpty else { continue }
+            side.confirmed = Self.joined(side.confirmed, text)
+            side.speak(from: segment.startMilliseconds, to: segment.endMilliseconds)
+        }
+        side.tentative = Self.tail(Self.flat(update.volatile), Self.limit)
+        if !side.tentative.isEmpty {
+            side.speak(from: update.transcribed.upperBound, to: update.transcribed.upperBound)
+        }
         if side.confirmed.count + 1 + side.tentative.count > Self.limit {
             side.confirmed = Self.tail(side.confirmed, max(0, Self.kept - side.tentative.count))
-        }
-        let spoke = side.text != before && !side.text.isEmpty
-        if spoke {
-            if side.changedAt.map({ milliseconds - $0 >= Self.turnGapMilliseconds }) ?? true {
-                side.turnAt = milliseconds
-            }
-            side.changedAt = milliseconds
         }
         if speaker == .me { me = side } else { others = side }
     }
@@ -61,8 +68,8 @@ public struct MeetingCaptionTail: Sendable, Equatable {
     /// At most one row a side, the one whose turn began last at the end. While both talk over each other the order
     /// holds, so the rows never swap back and forth.
     public var rows: [Row] {
-        let rows = [(MeetingSpeaker.me, me), (.others, others)].filter { !$0.1.text.isEmpty }
-        return rows.sorted { $0.1.turnAt < $1.1.turnAt }.map { Row(speaker: $0.0, text: $0.1.text) }
+        let rows = [Row(speaker: .me, text: me.text), Row(speaker: .others, text: others.text)]
+        return (me.turnAt <= others.turnAt ? rows : rows.reversed()).filter { !$0.text.isEmpty }
     }
 
     public mutating func clear() { self = MeetingCaptionTail() }
