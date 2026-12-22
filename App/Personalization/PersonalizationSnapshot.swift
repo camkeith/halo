@@ -48,12 +48,28 @@ import HaloPlatform
     /// just ended is in the library or its journal before the store looks for it.
     @discardableResult func learned(_ pairs: [LearnedPair], from session: UUID) -> Task<Void, Never>? {
         guard let store else { return nil }
-        let origin: LearnedOrigin =
-            notKept.contains(session) ? .notKept : .dictation(DictationHistory.key(session))
+        let origin = origin(of: session)
         return Task { [history] in
             await history?.flush()
             await store.learnedInField(pairs, from: origin)
         }
+    }
+
+    /// `CleanupSettings.onStyleSigns` (add-writing-styles-and-languages D8): what the owner made of the style of
+    /// `session`'s text, stored like the pairs above.
+    @discardableResult func styleSigns(
+        _ signs: [StyleSign], kind: WritingKind, from session: UUID
+    ) -> Task<Void, Never>? {
+        guard let store else { return nil }
+        let origin = origin(of: session)
+        return Task { [history] in
+            await history?.flush()
+            await store.styleSigns(signs, kind: kind, source: .field, from: origin)
+        }
+    }
+
+    private func origin(of session: UUID) -> LearnedOrigin {
+        notKept.contains(session) ? .notKept : .dictation(DictationHistory.key(session))
     }
 
     /// Wraps dictation history's sink so a settled dictation's replacements are counted as uses (D3), whether or

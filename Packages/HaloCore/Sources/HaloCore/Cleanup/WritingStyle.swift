@@ -117,16 +117,17 @@ public struct WritingStyle: Codable, Sendable, Equatable {
         preset == .veryCasual ? WritingStyle(preset: .veryCasual, finalPeriod: .never, lowercase: true) : nil
     }
 
-    /// The style in use for a kind: the owner's choice, else the default, field by field (D3). A Very casual preset
-    /// forces the other two fields. Slice 3 adds learned habits between the choice and the default.
-    public static func resolve(kind: WritingKind, choice: StyleChoice?) -> WritingStyle {
+    /// The style in use for a kind: the owner's choice, else a learned habit, else the default, field by field (D3). A
+    /// Very casual preset forces the other two fields, and the preset is never learned.
+    public static func resolve(kind: WritingKind, choice: StyleChoice?, habits: StyleHabits = .none) -> WritingStyle {
         let fallback = defaults(for: kind)
         let preset = choice?.preset ?? fallback.preset
         if let forced = forced(by: preset) { return forced }
         return WritingStyle(
             preset: preset,
-            finalPeriod: choice?.finalPeriod ?? fallback.finalPeriod,
-            lowercase: choice?.lowercase ?? fallback.lowercase)
+            finalPeriod: choice?.finalPeriod ?? habits.habit(kind, .finalPeriod)?.value.finalPeriod
+                ?? fallback.finalPeriod,
+            lowercase: choice?.lowercase ?? habits.habit(kind, .lowercase)?.value.lowercase ?? fallback.lowercase)
     }
 
     /// The summary Settings shows for a kind, for example "Casual, no final period".

@@ -90,12 +90,11 @@ import Testing
     }
 
     @Test func aLearnedHabitCarriesItsLine() {
-        let row = S.Row(
-            kind: .workChat,
-            learned: [S.Learned(trait: "finalPeriod", line: "Learned from 4 of your last 5 dictations")]
-        )
-        #expect(row.learned.map(\.id) == ["finalPeriod"])
-        #expect(row.learned.first?.line == "Learned from 4 of your last 5 dictations")
+        let row = S.Row(kind: .workChat, learned: [S.Learned(trait: .finalPeriod, count: 4, of: 5)])
+        #expect(row.learnedLine == "Learned from your edits")
+        #expect(row.learned(.finalPeriod)?.line == "Learned from 4 of your last 5 dictations")
+        #expect(row.learned(.lowercase) == nil)
+        #expect(S.Row(kind: .workChat).learnedLine == nil)
     }
 
     @Test func theLanguageLineSaysWhatAStyleDoes() {

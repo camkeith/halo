@@ -86,6 +86,7 @@ final class DictationWiring {
         self.commonWords = commonWords
         let vocabulary = PersonalizationSnapshot(commonWords: commonWords, language: { settings.mainLanguage })
         self.vocabulary = vocabulary
+        cleanupSettings.onStyleSigns = { id, kind, signs in vocabulary.styleSigns(signs, kind: kind, from: id) }
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
         self.accessibility = accessibility

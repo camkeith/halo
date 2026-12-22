@@ -48,6 +48,13 @@ import Observation
         didSet { defaults.set(appKinds.mapValues(\.rawValue), forKey: Key.appKinds) }
     }
 
+    /// What Halo learned from the owner's edits (D8), as the store last computed it. In memory only: the library holds
+    /// the evidence, so Reset Settings leaves it, as it leaves the dictionary.
+    public var habits = StyleHabits.none
+
+    /// Takes the signs of one dictation to the store; the App sets it.
+    @ObservationIgnored public var onStyleSigns: (@MainActor (UUID, WritingKind, [StyleSign]) -> Void)?
+
     /// Format lists, default on.
     public var lists: Bool {
         didSet { defaults.set(lists, forKey: Key.lists) }
@@ -126,11 +133,11 @@ import Observation
         return WritingKind.defaultKind(forBundleID: bundleID) ?? .other
     }
 
-    /// The style in use for a kind: the owner's choice, else the default, field by field.
+    /// The style in use for a kind: the owner's choice, else a learned habit, else the default, field by field.
     public func writingStyle(for kind: WritingKind) -> WritingStyle {
         var choice = kindStyles[kind] ?? StyleChoice()
         if kind == .other { choice.preset = style }
-        return WritingStyle.resolve(kind: kind, choice: choice)
+        return WritingStyle.resolve(kind: kind, choice: choice, habits: habits)
     }
 
     /// The style in use for the app the text goes to.

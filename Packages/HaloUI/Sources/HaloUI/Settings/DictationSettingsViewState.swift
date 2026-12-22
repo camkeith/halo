@@ -629,10 +629,12 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let learnTitle = "Learn from my corrections"
     public static let learnFootnote =
         HaloEdition.isAppStore
-        ? "Halo learns when you correct a dictation in Dictations and when you use Teach Halo. It never watches you "
-            + "type."
+        ? "Halo learns when you correct a dictation in Dictations and when you use Teach Halo. \(learnsStyle) It "
+            + "never watches you type."
         : "Halo learns when you correct a dictation in Dictations, when you use Teach Halo, and when you dictate into "
-            + "the same field again after fixing a word. It never watches you type."
+            + "the same field again after fixing a word. \(learnsStyle) It never watches you type."
+    private static let learnsStyle =
+        "It also learns whether you keep the final period and capitals in email and chats."
     public static let screenNamesTitle = "Use names on screen"
     public static let screenNamesFootnote =
         "When you start dictating, Halo reads the window title, the text around your cursor and, in Mail, Messages, "
@@ -917,10 +919,10 @@ public struct DictationSettingsActions: Sendable {
     public var addAppToKind: @MainActor @Sendable (WritingKind) -> Void
     /// A bundle id: the app goes to Everywhere else.
     public var removeAppFromKind: @MainActor @Sendable (WritingKind, String) -> Void
-    /// The kind's style and app list go back to the defaults, and its signs are cleared (slice 3).
+    /// The kind's style and app list go back to the defaults, and what Halo learned for it is forgotten.
     public var restoreKind: @MainActor @Sendable (WritingKind) -> Void
-    /// Undoes a learned habit: the earlier value becomes the owner's choice (slice 3).
-    public var undoLearnedStyle: @MainActor @Sendable (WritingKind, String) -> Void
+    /// Undoes a learned habit: the default becomes the owner's choice, and the habit is forgotten.
+    public var undoLearnedStyle: @MainActor @Sendable (WritingKind, StyleTrait) -> Void
     public var setCleanupLists: @MainActor @Sendable (Bool) -> Void
     public var setCleanupMatchContext: @MainActor @Sendable (Bool) -> Void
     /// Opens the file panel for an application.
@@ -962,7 +964,7 @@ public struct DictationSettingsActions: Sendable {
         addAppToKind: @escaping @MainActor @Sendable (WritingKind) -> Void = { _ in },
         removeAppFromKind: @escaping @MainActor @Sendable (WritingKind, String) -> Void = { _, _ in },
         restoreKind: @escaping @MainActor @Sendable (WritingKind) -> Void = { _ in },
-        undoLearnedStyle: @escaping @MainActor @Sendable (WritingKind, String) -> Void = { _, _ in },
+        undoLearnedStyle: @escaping @MainActor @Sendable (WritingKind, StyleTrait) -> Void = { _, _ in },
         setCleanupLists: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setCleanupMatchContext: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         addRulesOnlyApp: @escaping @MainActor @Sendable () -> Void = {},
@@ -1035,17 +1037,19 @@ public struct WritingStyleRowsState: Sendable, Equatable {
         public var removeLabel: String { "Remove \(name)" }
     }
 
-    /// What Halo learned for one trait of a kind, with the sentence the sheet shows under it (slice 3).
-    public struct Learned: Sendable, Equatable, Identifiable {
-        public var trait: String
-        public var line: String
+    /// What Halo learned for one trait of a kind (D8): the sheet shows the evidence under that control, with Undo.
+    public struct Learned: Sendable, Equatable {
+        public var trait: StyleTrait
+        public var count: Int
+        public var of: Int
 
-        public init(trait: String, line: String) {
+        public init(trait: StyleTrait, count: Int, of: Int) {
             self.trait = trait
-            self.line = line
+            self.count = count
+            self.of = of
         }
 
-        public var id: String { trait }
+        public var line: String { "Learned from \(count) of your last \(of) dictations" }
     }
 
     /// One kind of writing as the section lists it.
@@ -1091,6 +1095,11 @@ public struct WritingStyleRowsState: Sendable, Equatable {
             guard kind.hasApps else { return nil }
             return apps.isEmpty ? WritingStyleRowsState.noAppsLine : apps.map(\.name).joined(separator: ", ")
         }
+
+        /// The section says that a kind's style is partly learned; the sheet says what.
+        public var learnedLine: String? { learned.isEmpty ? nil : WritingStyleRowsState.learnedLine }
+
+        public func learned(_ trait: StyleTrait) -> Learned? { learned.first { $0.trait == trait } }
 
         /// Very casual sets the final period and the capitals itself, so those two rows are shown set and disabled.
         public var forcesFields: Bool { preset == .veryCasual }
@@ -1154,6 +1163,7 @@ public struct WritingStyleRowsState: Sendable, Equatable {
     public static let restoreDefaultsTitle = "Restore Defaults"
     public static let keepsWordingCaption = "Keeps your wording"
     public static let undoTitle = "Undo"
+    public static let learnedLine = "Learned from your edits"
     /// Only the editions that can read the text around the cursor can put a period back (D4).
     public static let repairFootnote =
         "Two dictations in one message are joined with a period when Match the text around the cursor is on."

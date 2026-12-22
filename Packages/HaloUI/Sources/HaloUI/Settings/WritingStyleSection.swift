@@ -20,7 +20,7 @@ struct WritingStyleSection: View {
                     dimmed(Text(row.title))
                     if let apps = row.appsLine { line(apps) }
                     line(row.summary)
-                    ForEach(row.learned) { learned in line(learned.line) }
+                    if let learned = row.learnedLine { line(learned) }
                 }
             }
             if let language = state.languageLine { line(language) }

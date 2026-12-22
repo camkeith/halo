@@ -34,10 +34,11 @@ public struct WritingStyleSheet: View {
                 Section {
                     style
                     period
+                    learned(.finalPeriod)
                     lowercase
+                    learned(.lowercase)
                 }
                 if row.kind.hasApps { apps }
-                if !row.learned.isEmpty { learned }
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
@@ -46,7 +47,7 @@ public struct WritingStyleSheet: View {
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Button(S.restoreDefaultsTitle) { actions.restoreKind(row.kind) }
-                    .disabled(!row.isCustomized)
+                    .disabled(!row.isCustomized && row.learned.isEmpty)
                 Spacer(minLength: 0)
                 Button(S.doneTitle, action: close)
                     .buttonStyle(HaloButtonStyle(.primary, size: .small))
@@ -124,15 +125,10 @@ public struct WritingStyleSheet: View {
         }
     }
 
-    private var learned: some View {
-        Section {
-            ForEach(row.learned) { habit in
-                LabeledContent {
-                    Button(S.undoTitle) { actions.undoLearnedStyle(row.kind, habit.trait) }
-                } label: {
-                    Text(habit.line).foregroundStyle(HaloTokens.Color.ink2.color)
-                }
-            }
+    /// The evidence behind a habit, under the control it set.
+    @ViewBuilder private func learned(_ trait: StyleTrait) -> some View {
+        if let habit = row.learned(trait) {
+            SettingsActionLine(text: habit.line, title: S.undoTitle) { actions.undoLearnedStyle(row.kind, trait) }
         }
     }
 }
