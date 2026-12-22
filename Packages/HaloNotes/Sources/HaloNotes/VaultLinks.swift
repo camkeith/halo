@@ -158,6 +158,8 @@ public enum VaultLinks {
         var pending: [(range: NSRange, written: String, status: VaultOccurrence.Status)] = []
         for link in HaloMarkdown.parse(text).links {
             guard include(link.targetRange), let target = resolvableTarget(link) else { continue }
+            // A misplaced link can have an empty target range, which the store cannot find a link for.
+            let place = link.targetRange.length > 0 ? link.targetRange : link.range
             switch resolve(target, link.syntax) {
             case .note(let path):
                 let title = renamed(path)
@@ -165,14 +167,12 @@ public enum VaultLinks {
                     edits.append(replacement)
                     pending.append((replacement.range, target, .resolved(title)))
                 } else {
-                    // A misplaced link can have an empty target range, which names no link to the store.
-                    let range = link.targetRange.length > 0 ? link.targetRange : link.range
-                    pending.append((range, target, .unresolved))
+                    pending.append((place, target, .unresolved))
                 }
             case .tied:
-                pending.append((link.targetRange, target, .tied))
+                pending.append((place, target, .tied))
             case .unresolved:
-                pending.append((link.targetRange, target, .unresolved))
+                pending.append((place, target, .unresolved))
             }
         }
         let change = rewriting(edits, in: text)

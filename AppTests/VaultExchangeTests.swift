@@ -209,6 +209,67 @@ import Testing
         return try #require(coordinator.sources.first).sourceID
     }
 
+    /// The real parse, review, store and exports together: a link on a later line of a paragraph keeps its target, and
+    /// only its destination changes. A link by reference has none to change, so the export counts it.
+    @Test func linksOnLaterLinesSurviveImportAndBothExports() async throws {
+        try await withVault { selected, library, store in
+            let input = selected.deletingLastPathComponent().appending(path: "Input", directoryHint: .isDirectory)
+            for folder in ["Here", "Else"] {
+                try FileManager.default.createDirectory(
+                    at: input.appending(path: folder), withIntermediateDirectories: true)
+            }
+            let link = "[b](../Else/Small.md)"
+            let page = "- [ ] do\r\n      👩🏽‍💻 \(link) end\r\n\(link)\r\n\r\n> a\\\r\n\t\(link) `[[Small]]`\r\n"
+            try Data(page.utf8).write(to: input.appending(path: "Here/Page.md"))
+            try Data("small".utf8).write(to: input.appending(path: "Else/Small.md"))
+            try await importNotes(input, protecting: library, store: store)
+
+            let imported = page.replacing("../Else/Small.md", with: "Small.md")
+            let id = try #require(try await store.noteID(forTitleKey: "page"))
+            let small = try #require(try await store.noteID(forTitleKey: "small"))
+            let reviewed = try #require(try await store.vaultReviewedLinks(noteID: id, matching: imported))
+            #expect(reviewed.occurrences.count == 3)
+            for (range, target) in reviewed.occurrences {
+                #expect((imported as NSString).substring(with: range) == "[b](Small.md)")
+                #expect(target == .note(small))
+            }
+            _ = try await store.createNote(
+                title: "Own", body: "- a\n    [b](Small.md) [b][r]\n\n[r]: Small.md\n", at: Date())
+
+            let linksLeft = Mutex(0)
+            let vault = try await VaultExchange.export(
+                .obsidian(includeHistory: true), from: store, into: selected, protecting: [library], at: Date(),
+                reportLinksLeft: { count in linksLeft.withLock { $0 = count } }, waitForWork: {}, waitForHistory: {})
+            let exported = try String(contentsOf: vault.appending(path: "Here/Page.md"), encoding: .utf8)
+            #expect(exported.hasSuffix(imported.replacing("(Small.md)", with: "(../Else/Small)")))
+            let own = try String(contentsOf: vault.appending(path: "Own.md"), encoding: .utf8)
+            #expect(own.hasSuffix("- a\n    [b](Else/Small) [b][r]\n\n[r]: Small.md\n"))
+            #expect(linksLeft.withLock { $0 } == 1)
+
+            let bundle = try await VaultExchange.export(
+                .everything, from: store, into: selected, protecting: [library], at: Date(),
+                waitForWork: {}, waitForHistory: {})
+            let rows = try Data(contentsOf: bundle.appending(path: "note-links.jsonl")).split(separator: 10)
+                .map { try #require(JSONSerialization.jsonObject(with: Data($0)) as? [String: Any]) }
+                .filter { $0["noteID"] as? String == id }
+            #expect(rows.count == 3)
+            for row in rows {
+                let start = try #require(row["start"] as? Int)
+                let end = try #require(row["end"] as? Int)
+                let range = NSRange(location: start, length: end - start)
+                #expect((imported as NSString).substring(with: range) == "[b](Small.md)")
+            }
+        }
+    }
+
+    @MainActor private func importNotes(_ input: URL, protecting library: URL, store: LocalStore) async throws {
+        let coordinator = VaultImportCoordinator(store: store, gate: NotesWorkGate())
+        await (try #require(coordinator.prepare(picked: input, protecting: [library]))).value
+        #expect(coordinator.preview?.unresolvedLinks == 0)
+        await (try #require(coordinator.start(trustingText: false, verifyRecovery: { true }))).value
+        try #require(coordinator.phase == .completed)
+    }
+
     @Test func exportEverythingPublishesOnlySupportedTablesAndPayloads() async throws {
         try await withVault { selected, library, store in
             let time = Date()

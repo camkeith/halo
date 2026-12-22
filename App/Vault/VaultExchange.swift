@@ -32,12 +32,14 @@ nonisolated enum VaultExchange {
         _ selection: VaultExportSelection, from store: LocalStore, into picked: URL,
         protecting: [URL], at time: Date, now: @escaping @Sendable () -> Date = { Date() },
         admitExchange: @escaping @Sendable () -> ContinuousClock.Instant? = { .now },
+        reportLinksLeft: @escaping @Sendable (Int) -> Void = { _ in },
         waitForWork: @escaping Wait, waitForHistory: @escaping Wait
     ) async throws -> URL {
         try await VaultWorkTrace.$exportAdmission.withValue(admitExchange) {
             try await runExport(
                 selection, from: store, into: picked, protecting: protecting, at: time, now: now,
-                admitExchange: admitExchange, waitForWork: waitForWork, waitForHistory: waitForHistory)
+                admitExchange: admitExchange, reportLinksLeft: reportLinksLeft, waitForWork: waitForWork,
+                waitForHistory: waitForHistory)
         }
     }
 
@@ -45,7 +47,8 @@ nonisolated enum VaultExchange {
         _ selection: VaultExportSelection, from store: LocalStore, into picked: URL,
         protecting: [URL], at time: Date, now: @escaping @Sendable () -> Date,
         admitExchange: @escaping @Sendable () -> ContinuousClock.Instant?,
-        waitForWork: @escaping Wait, waitForHistory: @escaping Wait
+        reportLinksLeft: @escaping @Sendable (Int) -> Void, waitForWork: @escaping Wait,
+        waitForHistory: @escaping Wait
     ) async throws -> URL {
         try await waitForWork()
         let root = try VaultRoot(picked: picked, protecting: protecting)
@@ -61,6 +64,7 @@ nonisolated enum VaultExchange {
             case .obsidian(let includeHistory):
                 let snapshot = try await VaultObsidianExport.writeCurrent(
                     from: store, into: staging.root, includeHistory: includeHistory, waitForWork: waitForWork)
+                reportLinksLeft(snapshot.linksLeftAsWritten)
                 if includeHistory {
                     try await VaultRetainedHistoryExport.write(
                         from: store, snapshot: snapshot, into: staging.root, at: time,

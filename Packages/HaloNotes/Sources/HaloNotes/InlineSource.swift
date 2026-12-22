@@ -111,7 +111,7 @@ struct InlineSource {
         }
     }
 
-    let lines: [Line]
+    private let lines: [Line]
     /// cmark's number for the first line, and the column it counts from.
     private let firstLine: Int
     private let firstColumn: Int
@@ -119,6 +119,9 @@ struct InlineSource {
     private var counted = [0]
     /// The line the walk through the block's children has reached.
     private var current = 0
+
+    /// The lines up to the end of the child that was located last.
+    var linesRead: ArraySlice<Line> { lines[...current] }
 
     init(lines: [Line], firstLine: Int, firstColumn: Int) {
         self.lines = lines

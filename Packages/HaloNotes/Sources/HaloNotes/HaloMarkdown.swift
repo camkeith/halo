@@ -389,9 +389,10 @@ private struct Parser {
     }
 
     mutating func visitCells(of row: Markup, tableStart: SourceLocation, textStart: Int) {
+        guard let number = row.range?.lowerBound.line else { return }
+        let bytes = Array(readLines.bytes(ofLine: number))
         for cell in row.children {
             guard let start = cell.range?.lowerBound else { continue }
-            let bytes = Array(readLines.bytes(ofLine: start.line))
             let cellStart = textStart + start.column - tableStart.column
             var line = InlineSource.Line(number: start.line, offset: cellStart, end: .max)
             while line.offset < bytes.count, bytes[line.offset] == 0x20 || bytes[line.offset] == 0x09 {
@@ -548,12 +549,14 @@ private struct Parser {
         var index = range.location
         if units[index] == Unit.bang { index += 1 }
         var depth = 0
+        // A bracket in code, HTML or a link inside the text does not end it.
+        var skipped = inside.sorted { ($0.location, $1.length) < ($1.location, $0.length) }[...]
         while index < range.end {
-            // A bracket in code, HTML or a link inside the text does not end it.
-            if let skipped = inside.first(where: { $0.location == index && $0.length > 0 }) {
-                index = skipped.end
-                continue
+            while let next = skipped.first, next.location <= index {
+                skipped.removeFirst()
+                if next.location == index { index = next.end }
             }
+            guard index < range.end else { break }
             let unit = units[index]
             if unit == Unit.backslash {
                 index += 2
@@ -597,12 +600,14 @@ private struct Parser {
 
     /// Where the text of the line after `end` starts, past the markers of its quotes.
     func textStart(afterLineEnd end: Int) -> Int {
-        let next = lines.line(containing: end) + 1
-        for line in inlineSource?.lines ?? [] {
-            let place = offset(SourceLocation(line: line.number, column: line.offset + 1, source: nil))
-            if lines.line(containing: place) >= next { return place }
+        let last = lines.line(containing: end)
+        var place = end + 1
+        for line in (inlineSource?.linesRead ?? []).reversed() {
+            let start = offset(SourceLocation(line: line.number, column: line.offset + 1, source: nil))
+            if lines.line(containing: start) <= last { break }
+            place = start
         }
-        return end + 1
+        return place
     }
 
     // MARK: The Halo inline pass
