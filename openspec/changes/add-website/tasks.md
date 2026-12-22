@@ -193,10 +193,58 @@ Numbered 28 so the references to sections 26 and 27 stay valid; it is done befor
 
 ## 26. Final checks and QA
 
-- [ ] 26.1 Responsive, dark, contrast, Reduce Motion and no JavaScript on `make site-preview`. Verify: the superseded tasks 9.1, 9.2 and 9.3 verify lists, with the 360, 390, 768, 1024, 1440 and 2560 sweep in light and dark (`scrollWidth === innerWidth`, the height ceilings, the nav at `scrollY = 200`), Reduce Motion (no island arms, end frames, live controls work with 120 ms opacity changes, no Replay) and JavaScript off (end frames, no live controls, no Replay).
+- [x] 26.1 Responsive, dark, contrast, Reduce Motion and no JavaScript on `make site-preview`. Verify: the superseded tasks 9.1, 9.2 and 9.3 verify lists, with the 360, 390, 768, 1024, 1440 and 2560 sweep in light and dark (`scrollWidth === innerWidth`, the height ceilings, the nav at `scrollY = 200`), Reduce Motion (no island arms, end frames, live controls work with 120 ms opacity changes, no Replay) and JavaScript off (end frames, no live controls, no Replay).
+  - Run on 2026-12-21 against `astro preview` (the port moved to 8790, another agent held 8787), through
+    the gstack browse skill's own headless Chromium 158 driven directly: the skill's Aside driver is not
+    installed on this Mac and its fallback binary cannot be built from the current gstack checkout
+    (`browse/src/file-permissions.ts` and `proxy-redact.ts` are missing), so the same Chromium it would
+    have launched was driven through Playwright.
+  - Sweep, five pages at 360, 390, 768, 1024, 1440 and 2560 in light and dark: `scrollWidth` equals
+    `innerWidth` everywhere, `document.cookie` is empty, every request goes to `127.0.0.1:8790`, and no
+    page logs a console error. Scroll heights of the features page: 14,188 px at 390 by 844 and 9,866 px
+    at 1440 by 900, inside redesign-website D2's ceilings of 14,500 and 10,500 (the 11,500 and 8,100 of
+    task 9.1 are the pre-redesign page). The nav at `scrollY = 200` is opaque at 390 and 1440 in both
+    schemes, with no hero content showing through.
+  - Reduce Motion: no island arms or plays, every plate keeps its end frame, no Replay control is
+    visible, and `document.getAnimations()` reports nothing running. The `js` and `motion` classes of
+    task 9.2 no longer exist: the inline head script was retired in the redesign, and `useDemo` reads
+    `prefers-reduced-motion` itself. A live control still works and changes state as a 120 ms crossfade
+    (`--t-view` and the rest are rewritten to `opacity, visibility` for 120 ms by the Reduce Motion
+    block).
+  - JavaScript off: every plate shows its end frame, no Replay control is in the DOM and the nav is
+    sticky and opaque.
+  - Increase Contrast: `--gold-ink` computes to `#5f390d` in light and `#e4c98c` in dark.
+  - Keyboard: 63 tab stops at 1440 px once the scenes have played, 59 at 390 and 768 px (the second
+    audit's count on 2026-12-21, at 300 ms or more per Tab; faster tabbing reaches 57 while the scenes
+    still show their start frames), in reading order, each with an accessible name, none inside an
+    `aria-hidden` element, and the focus ring is the 2 px graphite outline. Two findings, both fixed on
+    this branch and re-checked: the seven FAQ questions took no tab stop at all, because `tabindex="-1"`
+    on a `<details>` takes its `<summary>` out of the tab order in Chromium (the attribute was there so
+    an in-page link could focus the question); the question's `<summary>` is the link target now, so it
+    is reachable, Enter opens and closes it, and a link in an open answer follows it. The graph nodes
+    drew their focus ring in `ink`, the same as the chosen state; it is graphite now, like every other
+    ring.
+  - Every `figure` has a `figcaption`. There is no `aria-live` region left: task 9.3's only one was the
+    old graph readout, and redesign-website removed that demonstration.
+  - `make site-check` passes in full. Per page, all but JavaScript: 404 140,389 B; benchmarks 162,343 B;
+    index 216,692 B; privacy 228,299 B; terms 191,998 B. JavaScript, features page: 99,352 B gzip of
+    112,640 B (99,337 B before the liquid edge's still segments got their curve back).
 - [x] 26.2 Metadata and icons. Verify: the superseded task 10.1 checks on every built page (canonical and Open Graph URLs start with `SITE_URL`); `curl -s http://127.0.0.1:8787/og.png | wc -c` is non-zero; task 19.3's legal screenshots stand.
 - [x] 26.3 Full browse pass (the superseded task 14.1): every page at 360, 390, 768, 1440 and 2560, light and dark, motion on, Reduce Motion, JavaScript off where named. Verify: every request is to `127.0.0.1:8787`; `document.cookie` is empty; no CSP violation in the console on any page; record the host list, the screenshot list in `$SHOTS` and one sentence per screenshot.
-- [ ] 26.4 Design review against Touchstone by a fresh reviewer (the superseded task 14.2's checklist). Verify: the final pass lists no finding; record it.
+- [x] 26.4 Design review against Touchstone by a fresh reviewer (the superseded task 14.2's checklist). Verify: the final pass lists no finding; record it.
+  - Reviewed on 2026-12-21 against DESIGN.md, section by section at 1440 light, 1440 dark and 390
+    light, plus How Halo is measured and the 404 page. Gold appears only as the hero vessel's level, the
+    hallmarks, the citation anchors and their cited span, and the line that says a connection came from
+    a meeting: listening and provenance, nothing else. No glow, shimmer, pulse, overshoot or parallax;
+    no CSS animation is `infinite`; the hero's frame loop stops about 9 s after load and then asks for
+    no frames at all. No kicker labels. Nothing is centered inside the grid (the only `text-align:
+    center` is a button label and a calendar day number). One button style, the graphite CTA, drawn as
+    an outline on a dark ground. The bar, the notch and their marks are at the app's own size. No Apple
+    or third-party imagery (the App Store badge renders only in the `appstore` channel). The smallest
+    type is 11 px.
+  - Two findings, both fixed on this branch and re-checked: the FAQ questions were not reachable by
+    keyboard (recorded under 26.1), and the graph nodes' focus ring used `ink`, which is also the chosen
+    state, instead of graphite. Nothing else was found, so the final pass lists no finding.
 - [x] 26.5 Honesty review of the features page and the changed Privacy section by a fresh reviewer (the superseded task 14.3's checklist, plus D32's hosting paragraph against D37). Verify: the final pass lists no finding; record it.
 - [x] 26.6 Verify, in the worktree: `make lint` exits 0; `make docs-check` prints `ok docs-check`; `make site-check` prints `ok site-check`; `make infra-check` exits 0; `openspec validate add-website --strict` passes; `grep -rn "$(printf '\342\200\224')" website/src website/public website/astro.config.mjs website/package.json docs/legal infra/website Scripts/site-check.py Scripts/site-deploy.sh Scripts/install-terraform.sh .github/workflows/website.yml openspec/changes/add-website README.md CLAUDE.md DESIGN.md` finds nothing new; `git status --short` lists only paths named in proposal.md "Impact" (no `tokens.json`, `Tokens.swift` or Swift change, no `website/dist/`, `node_modules/`, `.terraform/` or state file). Tick every task above that passed and record the results under Records.
 
