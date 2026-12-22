@@ -329,3 +329,8 @@ Each package documents itself in `Packages/HaloCore/CLAUDE.md`, `Packages/HaloUI
 ## 11. Owner decisions pending
 
 Commercial license terms and contact, the contributor license agreement, the recovery key experience, a base-chip test Mac (M1 8 GB and a base 16 GB) for the nightly brain and latency gates, layer D per tier, and rewrite autonomy on 16 GB. Defaults adopted until then are listed in the synthesis, section 11.
+
+Two more, surfaced while the 0.1.0 release gates were reviewed:
+
+- Whether it is acceptable that the Developer ID certificate's organization is "Cameron Keith", so Gatekeeper and the signature attribute Halo to a person, while `LICENSE`, `LICENSING.md` and the Terms name CSK Venture Holdings, Inc. as licensor and copyright holder. 0.0.2 shipped this way, so it is not a regression and not a release blocker.
+- Whether the website ships with 0.1.0. `infra/website/` has never been applied, and `terraform apply` and `make site-deploy` are the lead's, so the download page waits on that decision. The disk image does not.

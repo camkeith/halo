@@ -138,6 +138,9 @@ import Testing
             #expect(!text.contains("switch blocks"))
             #expect(!text.contains("keep your recovery key"))
             #expect(!text.contains("only your recovery key"))
+            // Settings › Privacy verifies the recovery key, and Settings has no Always-on pane (update-legal-terms 7.6).
+            #expect(!text.contains("no recovery-key screen"))
+            #expect(!text.contains("Always-on pane"))
         }
         #expect(privacy.contains("You can verify your recovery key in Settings › Privacy."))
         #expect(privacy.contains("before the next time you save a note or import files"))
@@ -173,6 +176,12 @@ import Testing
         #expect(terms.contains("A deleted dictation, meeting, note or chat waits in Trash for up to 30 days"))
         // add-notes-editor: Offline also stops remote images in notes.
         #expect(privacy.contains("stops remote images in notes from loading"))
+        // What 0.1.0 added: marks on Ask messages, speaker names, word times (update-legal-terms 7.6).
+        #expect(privacy.contains("which parts of it you typed, which you dictated, with the dictation they came from"))
+        #expect(privacy.contains("the names you type for them, with the earlier names"))
+        #expect(privacy.contains("**When each word of a dictation or a meeting was said:**"))
+        #expect(privacy.contains("for asking questions about your library"))
+        #expect(terms.contains("a memory of what you tell Halo to remember, and an agent that acts for you are not in"))
     }
 
     @Test func legalScopeRequirementDescribesTheCurrentBuild() throws {
