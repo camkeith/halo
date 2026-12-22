@@ -290,6 +290,55 @@ The writer never approves this text: an independent auditor compares it with the
 - **Slices 1a, 1b and 2 ship in one release.** Between their merges nothing on screen can start Always-on until 1b, and 1b and 2 are one branch.
 - **A second use of the voiceprint needs a second yes.** Slice 3 uses the owner's voiceprint to decide what is recorded. The Privacy Policy promises a use "only to recognize that person", and the first consent sheet says the same. 9.7 changes both texts and asks again (`notice_version` 2) before Always-on may use it.
 
+## Lead decisions 2026-12-21
+
+Taken by the builder of the controls half of slice 1b (`feature/always-on-controls`), with the reason and what would change each.
+
+**D16. Offered only when nothing it needs is missing.** `AlwaysOnOffer.missing` (App) names what this build lacks: `store` (2.1 to 2.7), `speechSession` (4.1), `visibleState` (5.4 and 5.5), `libraryPage` (5.8 and 5.9) and `auditedLegalText` (6.2). While one is left, no `AlwaysOnWiring` is made, the pane is absent, and `LiveShortcuts.withheld` keeps both chords unregistered, unshown and free for other apps. Reason: the spec's "Recording is always visible" and "Conversations have their own place" cannot hold before those parts exist, and a consent sheet that says "Halo always shows when it is recording" would be false. Each pull request that brings a part removes its line; `AlwaysOnWordsTests.alwaysOnIsOfferedOnlyWhenNothingIsMissing` changes with the last one. What would change it: nothing short of those parts.
+
+**D17. Conversations have a transcript pass of their own.** `AlwaysOnTranscripts` runs one conversation at a time over a second `MeetingPostPass`, instead of ranking conversations inside the meeting queue (D7, BUILD-ORDER decision 12). A conversation starts only while no meeting's pass runs or waits, and one that is running when a meeting's pass starts is stopped and starts again after it, so meetings always go first and two passes never run together. The meeting pass therefore needs no knowledge of `origin`: its `onFinished` starts summaries for meetings only, and imports can rank themselves behind meetings in the meeting queue without a third rule. The library is the queue (`waitingHeard()`), so an earlier run's conversations are taken up at launch. For this, `LocalStore.meetingIDs(in:)` must be `M` in D8, not `H`, so `MeetingRecovery` does not also run them. What would change it: a measured cost of restarting a stopped pass (at most 30 minutes of audio).
+
+**D18. What is said, and when.** One toast key (`feature.alwaysOn.state`), so a newer state replaces the older one and retires its Resume.
+- On, Off and Pause each post one toast. Turned on while something already pauses it, the On toast's detail says why it does not record yet.
+- "Always-on is paused" with Resume shows only after an unexpected quit, as D10 says. A clean relaunch posts nothing.
+- The four reasons that need an answer post once each when they begin, with the reason as the detail. A failed try to go on again is not a new beginning: the microphone is told again only after it started, and speech recognition only after a piece was recorded. While the owner paused Always-on they stay silent.
+- Speech recognition that is only loading waits 30 s before its toast, so a launch says nothing while its models load.
+- VoiceOver hears every change of state with the feature's name ("Always-on is paused during your meeting"). A change that posted a toast is announced by the notice center instead, so nothing is said twice.
+
+**D19. The store seam.** `AlwaysOnLibrary` is what the App calls; `App/AlwaysOn/AlwaysOnLibraryStore.swift` conforms `LocalStore` to it and refuses every call until the heard store merges. The mapping to redo there:
+
+| `AlwaysOnLibrary` | Heard store (task 2.2) or meeting journal |
+|---|---|
+| `createHeard` | `createHeard(id:startedAt:language:textExpiresAt:)` |
+| `beginHeardPiece`, `appendHeardAudio`, `finishHeardPiece` | `beginMeetingJournal`, `appendMeetingAudio`, `finishMeetingJournal` on the `me` track |
+| `addHeardDictationSpan` | `addSpan` with reason `dictation` (the store keeps the union) |
+| `finishHeard` | `setMeetingState(.processing, endedAt:durationMs:)` |
+| `discardHeard` | `discardHeard(id:)` |
+| `zeroHeardAudio` | the `zero` of D6.8, in samples of the conversation |
+| `waitingHeard` | ids of `heard` rows in `processing` or `interrupted`, oldest first, with the earliest audio expiry |
+| `heardHasWords` | any `transcript_segment` with text |
+| `heardCount`, `heardBytes` | `heardCount(textBefore:audioBefore:)`, `heardBytes()` |
+| `applyHeardRetention` | `applyHeardRetention(textSeconds:audioSeconds:at:)`, returning counts |
+| `trashAllHeard`, `deleteAllHeardNow` | `trashAllHeard(at:)`, `deleteAllHeardNow()` |
+
+The start of a conversation is the wall-clock time of its first sample (the recorder begins it a few seconds later), each piece's audio window runs from its own first sample, and a conversation in which no second was written is discarded.
+
+**D20. The controller's details.**
+- The demand is dropped on the main actor before the recorder's stop is asked for, so Off, Pause, sleep and lock end the input within one audio cycle whatever the store does.
+- `NSWorkspace.willSleepNotification` is also taken directly, since the environment's stream reaches the main actor a turn later.
+- The environment's reasons are taken together at each change, not one change at a time, so a wake into the lock screen never records between "asleep" and "locked".
+- A microphone that cannot start is reported to the environment as lost, which then clears it by its own rule (a device change, a wake, an activation).
+- Off then On is one new try for the library and for speech recognition.
+- The Terms come first, as for dictation and meetings: without them turning on asks for them, and a stored On waits, without recording, until they are accepted.
+- The pause shortcut adds the owner's pause while something else pauses Always-on, and never lifts the wait after an unexpected quit (D4, "by click only").
+- Quit asks Always-on last, after Ask and notes, because both can cancel the quit.
+- A shorter keep window whose count cannot be read is not written, and the pane says so.
+- The consent window is a plain window, so a toast never covers its text, and closing it during the download turns nothing on.
+
+**D21. The legal text waits as a patch.** `legal-text.patch` holds D15's edits to `docs/legal/` and the byte copies in `App/Resources/Legal/`, ready for `git apply`. It is not applied: the site renders `docs/legal/` and the app bundles it, and the policy's own rule is that a feature leaves "Planned for later releases" with the change that ships it. **An independent auditor must approve the patch and the consent text (`AlwaysOnConsentText`) before `auditedLegalText` is removed.** Comparing D15 with the code added five things it did not have: the facts Always-on reads about the Mac (lock, sleep, lid, secure typing, space, battery, heat), the voice detector's download from Turn On, whether Halo last quit normally (`alwaysOn.ranCleanly`) among the stored choices, and conversations in the Trash and "remove everything" paragraphs. The dictation sentence carries the exception for a quit or a crash; task 5.13's week of use still decides whether it stays.
+
+**D22. Settings needs a wider window when the pane shows.** Task 5.7 expected every tab to fit 920 points. Measured on 2026-12-21 with `SettingsTabViewController` and the thirteen labels: at 920 the first tab starts at 56, under the zoom button that ends at 69; 950 is the first width that clears it (71), and 980 keeps about the margin the twelve tabs have today (86 against 92). `settingsWindow.width` stays 920 while the pane is hidden, since widening it now would change every Settings window for nothing; the pull request that empties `AlwaysOnOffer.missing` sets 980 in `DESIGN.md` and `tokens.json`, runs `make design`, and gives `SettingsWindowTests.everyTabIsVisibleInTheToolbar` the thirteenth pane.
+
 ## Review
 
 An independent reviewer checked this plan against the code at `3b5e97e42` on 2026-12-19 by reading only; nothing was built or run. The main design (one library, a `meeting` row with an origin) holds. These things were wrong or missing and are now corrected above, in the tasks and in the specs.
