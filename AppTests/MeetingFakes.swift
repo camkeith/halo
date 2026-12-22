@@ -33,6 +33,8 @@ final class FakeMeetingSpeech: MeetingSpeech {
         var cancelled: [UUID] = []
         /// Languages with no engine: `beginSession` throws `noEngine`.
         var noEngine: Set<DictationLanguage> = []
+        /// Tracks whose live session cannot open: `beginSession` throws.
+        var noLive: Set<MeetingTrack> = []
         /// Speech flags for every live update; Me's when set.
         var speech: [Bool] = [false]
         var meSpeech: [Bool]?
@@ -82,6 +84,9 @@ final class FakeMeetingSpeech: MeetingSpeech {
         }
         try state.withLock { state in
             if state.noEngine.contains(request.language) { throw SpeechServiceError.noEngine(request.language) }
+            if request.kind == .meetingLive, let track = request.track, state.noLive.contains(track) {
+                throw SpeechServiceError.sessionNotFound
+            }
             state.requests[request.sessionID] = request
             state.begins.append(request)
         }

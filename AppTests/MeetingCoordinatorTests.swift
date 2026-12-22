@@ -1558,6 +1558,145 @@ import Testing
         await stopAndSettle(rig, id)
     }
 
+    /// One second of the call's audio, `second` seconds after the meeting began at `start`.
+    private func hearCall(_ rig: MeetingRig, _ second: Double, from start: UInt64, discontinuity: Bool = false) {
+        rig.systems.last?.yield(
+            TimedChunk(
+                samples: [Float](repeating: 0.1, count: 16_000),
+                hostTime: start + UInt64(second * Double(MeetingRig.ticksPerSecond)), discontinuity: discontinuity))
+    }
+
+    enum ShortHole: CaseIterable { case none, lostMoment, idleTap, otherSpeakers, pauseAndResume }
+
+    /// The call's track has a short hole at about 8 s: the tap missed a moment, was idle and starts again, moved to
+    /// other speakers, or starts again after Pause. What the person said at 1 to 3 s, while the call was recorded,
+    /// still shows.
+    @Test(arguments: ShortHole.allCases) func wordsSaidBeforeAHoleInTheCallStillShow(hole: ShortHole) async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        let mine = "I will send the budget on Monday"
+        rig.speech.script { state in
+            state.live[.me] = [
+                12: [LiveTranscriptSegment(startMilliseconds: 1_000, endMilliseconds: 3_000, text: mine)]
+            ]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let start = rig.host.value
+        let id = try await startCall(rig)
+        for second in 0..<8 {
+            if hole != .idleTap || second == 0 { hearCall(rig, Double(second), from: start) }
+            await rig.tick()
+        }
+        switch hole {
+        case .none: hearCall(rig, 8, from: start)
+        case .lostMoment: hearCall(rig, 8.025, from: start, discontinuity: true)
+        case .idleTap: hearCall(rig, 8.2, from: start, discontinuity: true)
+        case .otherSpeakers:
+            rig.systems.last?.post(.rebuilt(.output))
+            hearCall(rig, 8.3, from: start, discontinuity: true)
+        case .pauseAndResume:
+            await rig.coordinator.pause()
+            rig.host.set(rig.host.value + 2 * MeetingRig.ticksPerSecond)
+            await rig.coordinator.resume()
+            hearCall(rig, 10.2, from: start, discontinuity: true)
+        }
+        #expect(await tick(rig) { captions.confirmed[.me]?.isEmpty == false }, "\(hole)")
+        #expect(captions.confirmed[.me] == [mine], "\(hole)")
+        await stopAndSettle(rig, id)
+    }
+
+    enum LongHole: CaseIterable { case otherSpeakers, stalledTap }
+
+    /// While the tap is built again, or is stalled, the call's track holds silence, also over the seconds that were
+    /// saved before the audio came back. What the call said then never shows as the person's own.
+    @Test(arguments: LongHole.allCases) func theCallInAHoleNeverShowsAsMe(hole: LongHole) async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        let mine = "I will send the budget on Monday"
+        rig.speech.script { state in
+            state.live[.me] = [
+                16: [
+                    LiveTranscriptSegment(
+                        startMilliseconds: 8_100, endMilliseconds: 8_900, text: "so the roadmap is final then"),
+                    LiveTranscriptSegment(startMilliseconds: 14_000, endMilliseconds: 15_500, text: mine),
+                ]
+            ]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let start = rig.host.value
+        let id = try await startCall(rig)
+        for second in 0..<8 {
+            hearCall(rig, Double(second), from: start)
+            await rig.tick()
+        }
+        switch hole {
+        case .otherSpeakers:
+            rig.systems.last?.post(.rebuilt(.output))
+            await rig.tick(2)
+            hearCall(rig, 9.4, from: start, discontinuity: true)
+        case .stalledTap:
+            await rig.tick(4)
+            rig.systems.last?.post(.rebuilt(.stalled))
+            await rig.tick()
+            hearCall(rig, 12.5, from: start, discontinuity: true)
+        }
+        #expect(await tick(rig) { captions.confirmed[.me]?.contains(mine) == true }, "\(hole)")
+        #expect(captions.confirmed[.me] == [mine], "\(hole)")
+        await stopAndSettle(rig, id)
+    }
+
+    /// The microphone's copy of the call's sentence has one word heard differently.
+    @Test func theCallHeardALittleDifferentlyNeverShowsAsMe() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        let (call, mine) = ("we can ship it on Friday", "I will send the budget on Monday")
+        rig.speech.script { state in
+            state.live[.others] = [
+                4: [LiveTranscriptSegment(startMilliseconds: 1_000, endMilliseconds: 3_000, text: call)]
+            ]
+            state.live[.me] = [
+                4: [
+                    LiveTranscriptSegment(
+                        startMilliseconds: 1_060, endMilliseconds: 3_060, text: "we can chip it on Friday")
+                ],
+                9: [LiveTranscriptSegment(startMilliseconds: 6_500, endMilliseconds: 8_000, text: mine)],
+            ]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let id = try await startCall(rig)
+        #expect(await tick(rig) { captions.confirmed[.me]?.contains(mine) == true })
+        #expect(captions.confirmed == [.me: [mine], .others: [call]])
+        await stopAndSettle(rig, id)
+    }
+
+    /// The call's audio is recorded, but its captions cannot open: nothing can tell the two sides apart on speakers,
+    /// and the card says why it shows no words.
+    @Test func captionsOnSpeakersNeedTheCallsCaptions() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        rig.speech.script { state in
+            state.noLive = [.others]
+            state.live[.me] = [2: [LiveTranscriptSegmentFixture.make("fine by me")]]
+        }
+        let captions = Captions()
+        rig.coordinator.onCaption = { captions.hear($0, $1) }
+        let id = try await startCall(rig)
+        await rig.tick(4)
+        #expect(!rig.coordinator.captionsNeedCallAudio, "the call's captions may still come")
+        #expect(await tick(rig) { rig.coordinator.captionsNeedCallAudio })
+        #expect(captions.confirmed[.me] ?? [] == [])
+        rig.coordinator.routeChanged(.headphones)
+        #expect(!rig.coordinator.captionsNeedCallAudio)
+        await stopAndSettle(rig, id)
+    }
+
     @Test func liveCaptionsAreStoredOnTheMeetingTimeline() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }

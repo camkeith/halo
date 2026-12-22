@@ -46,7 +46,7 @@ public struct MeetingCaptionTail: Sendable, Equatable {
     public init() {}
 
     /// One live update of one side, with times on the meeting's timeline. Its tentative words replace that side's
-    /// earlier ones; they start after the stretch transcribed so far.
+    /// earlier ones.
     public mutating func apply(_ update: LiveTranscriptUpdate, of speaker: MeetingSpeaker) {
         var side = speaker == .me ? me : others
         for segment in update.confirmed {
@@ -57,7 +57,8 @@ public struct MeetingCaptionTail: Sendable, Equatable {
         }
         side.tentative = Self.tail(Self.flat(update.volatile), Self.limit)
         if !side.tentative.isEmpty {
-            side.speak(from: update.transcribed.upperBound, to: update.transcribed.upperBound)
+            let start = update.volatileStartMilliseconds ?? update.transcribed.upperBound
+            side.speak(from: start, to: start)
         }
         if side.confirmed.count + 1 + side.tentative.count > Self.limit {
             side.confirmed = Self.tail(side.confirmed, max(0, Self.kept - side.tentative.count))

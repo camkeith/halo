@@ -114,6 +114,9 @@ enum MeetingStartSource: Sendable, Equatable {
         /// Meeting audio turned out not to be allowed, so the Others track holds only silence.
         var othersSilent = false
         var paused = false
+        /// Me's live updates since the call's last one, about one a second: many mean that the call's captions could not
+        /// open or are stuck.
+        var updatesWithoutCall = 0
         /// Keeps the call that the microphone hears out of the captions card's Me row (add-notch-meetings D13). It
         /// holds words only while the card shows.
         var echo = CaptionEchoFilter()
@@ -143,6 +146,9 @@ enum MeetingStartSource: Sendable, Equatable {
         /// The call's own audio is being recorded.
         var recordsCall: Bool { recorder.othersRecording && !othersSilent }
 
+        /// The call's own audio is recorded and transcribed.
+        var captionsCall: Bool { recordsCall && updatesWithoutCall < MeetingCoordinator.callCaptionsLateUpdates }
+
         /// Whether the sound played through the speakers at some time from `start` to `end`.
         func onSpeakers(from start: Int, to end: Int) -> Bool {
             speakerRanges.contains { $0.lowerBound < end && start < $0.upperBound }
@@ -151,6 +157,7 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     static let callEndedSeconds: TimeInterval = 10
+    static let callCaptionsLateUpdates = 15
     static let calendarGraceSeconds: TimeInterval = 120
     static let quietBeforeCalendarStopSeconds: TimeInterval = 60
     static let silenceSeconds: TimeInterval = 15 * 60
@@ -268,11 +275,11 @@ enum MeetingStartSource: Sendable, Equatable {
         set { dependencies.settings.showLiveCaptions = newValue }
     }
 
-    /// The call plays through the speakers and Halo is not recording it, so nothing can tell the person's words from
-    /// the call's and the captions card shows none (add-notch-meetings D13).
+    /// The call plays through the speakers and Halo does not record or transcribe it, so nothing can tell the person's
+    /// words from the call's and the captions card shows none (add-notch-meetings D13).
     var captionsNeedCallAudio: Bool {
         guard let live else { return false }
-        return !live.inPerson && live.speakersSince != nil && !live.recordsCall
+        return !live.inPerson && live.speakersSince != nil && !live.captionsCall
     }
 
     /// The louder track's smoothed level for the bar.
@@ -803,15 +810,18 @@ enum MeetingStartSource: Sendable, Equatable {
                 live.lastSpeech = dependencies.now()
                 live.anySpeech = true
             }
+            live.updatesWithoutCall = track == .others ? 0 : live.updatesWithoutCall + 1
             showCaptions(store(update.confirmed, of: track, in: live), update, of: track, in: live)
         case .gap(let gap):
-            if gap.track == .others, gap.reason != .paused { live.echo.callMissing(until: live.offsetMs + gap.endMs) }
             guard let reason = MeetingSpanReason(rawValue: gap.reason.rawValue) else { return }
             let span = MeetingSpan(
                 track: gap.track, startMs: live.offsetMs + gap.startMs, endMs: live.offsetMs + gap.endMs,
                 reason: reason)
             let id = live.id
             write { store in try await store.addSpan(meetingID: id, span) }
+        case .othersMissing(let samples):
+            live.echo.callMissing(
+                live.offsetMs + samples.lowerBound / 16..<live.offsetMs + (samples.upperBound + 15) / 16)
         case .othersUnavailable:
             guard !live.othersLostShown else { return }
             live.othersLostShown = true
@@ -894,6 +904,7 @@ enum MeetingStartSource: Sendable, Equatable {
         var update = update
         update.transcribed =
             live.offsetMs + update.transcribed.lowerBound..<live.offsetMs + update.transcribed.upperBound
+        update.volatileStartMilliseconds = update.volatileStartMilliseconds.map { live.offsetMs + $0 }
         // The tentative words were said after this.
         let tentativeFrom = update.transcribed.upperBound
         var hidesTentative = tentativeFrom < live.captionsFrom

@@ -9,9 +9,11 @@ import Testing
     private typealias Row = MeetingCaptionTail.Row
 
     private static func update(
-        _ confirmed: [LiveTranscriptSegment] = [], volatile: String = "", through: Int = 0
+        _ confirmed: [LiveTranscriptSegment] = [], volatile: String = "", through: Int = 0, from: Int? = nil
     ) -> LiveTranscriptUpdate {
-        LiveTranscriptUpdate(confirmed: confirmed, volatile: volatile, speech: [], transcribed: 0..<through)
+        LiveTranscriptUpdate(
+            confirmed: confirmed, volatile: volatile, speech: [], transcribed: 0..<through,
+            volatileStartMilliseconds: from)
     }
 
     private static func said(_ text: String, _ start: Int = 0, _ end: Int? = nil) -> LiveTranscriptSegment {
@@ -90,6 +92,17 @@ import Testing
         tail.apply(Self.update(through: 55_000), of: .others)
         #expect(order() == [.others, .me])
         #expect(tail.rows.first?.text == "Two still")
+    }
+
+    /// Two turns that begin within the same 2 s of tentative words stand in the order they began, whichever side's
+    /// update comes first.
+    @Test(arguments: [false, true]) func turnsThatBeginTogetherStandInTheirOrder(meFirst: Bool) {
+        var tail = MeetingCaptionTail()
+        let mine = Self.update(volatile: "I can", through: 11_000, from: 12_400)
+        let theirs = Self.update(volatile: "so who", through: 11_000, from: 11_300)
+        tail.apply(meFirst ? mine : theirs, of: meFirst ? .me : .others)
+        tail.apply(meFirst ? theirs : mine, of: meFirst ? .others : .me)
+        #expect(tail.rows.map(\.speaker) == [.others, .me])
     }
 
     @Test func longTextIsCutAtAWordAndStaysUnderTheLimit() throws {

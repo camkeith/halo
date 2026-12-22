@@ -32,7 +32,7 @@ import Testing
     private static func shown(me: Track, call: Track, seconds: Int = 120) -> [(text: String, second: Int)] {
         var bleed = BleedDetector(route: .speakers)
         var filter = CaptionEchoFilter()
-        filter.callMissing(until: call.base * 1_000)
+        filter.callMissing(0..<call.base * 1_000)
         var shown: [(text: String, second: Int)] = []
         for second in 1...seconds {
             // Me's update first, the order in which an echo can come before the words it repeats.
@@ -105,8 +105,8 @@ import Testing
         case .notRecordedYet: filter.callTranscribed(6_000..<33_000)
         case .tapRebuilt:
             filter.callTranscribed(0..<33_000)
-            filter.callMissing(until: 6_000)
-            filter.callMissing(until: 2_000)
+            filter.callMissing(5_500..<6_000)
+            filter.callMissing(9_000..<9_100)
         case .windowFailed: filter.callTranscribed(11_000..<33_000)
         case .tapGone: filter.callTranscribed(0..<33_000)
         }
@@ -118,6 +118,42 @@ import Testing
         fresh.add(Self.segment(5_000, 7_000, "I will send the budget on Monday"), onSpeakers: true)
         #expect(filter.take(checkedBy: bleed, callRecording: true).isEmpty)
         #expect(fresh.take(checkedBy: bleed, callRecording: true).count == 1)
+    }
+
+    /// A hole answers only for the words said in it: what the person said before and after it shows.
+    @Test func aHoleDropsOnlyTheLinesItOverlaps() {
+        let bleed = BleedDetector(route: .speakers)
+        var filter = CaptionEchoFilter()
+        let lines = [
+            Self.segment(1_000, 3_000, "I will send the budget"), Self.segment(7_000, 8_001, "ends in the hole"),
+            Self.segment(8_010, 8_010, "in it"), Self.segment(8_024, 9_000, "starts in it"),
+            Self.segment(8_025, 9_000, "Jon has the draft already"),
+        ]
+        for line in lines { filter.add(line, onSpeakers: true) }
+        filter.callMissing(8_000..<8_025)
+        filter.callTranscribed(0..<11_000)
+        #expect(filter.take(checkedBy: bleed, callRecording: true) == [lines[0], lines[4]])
+        // A hole is kept for as long as a line can wait.
+        filter.callMissing(100_000..<100_100)
+        filter.add(Self.segment(8_010, 8_500, "late"), onSpeakers: true)
+        #expect(filter.take(checkedBy: bleed, callRecording: true).isEmpty)
+    }
+
+    /// A window that failed, or a session that was opened again, costs only the lines it left without an answer.
+    @Test func aNewStretchKeepsTheAnswersOfTheLastOne() {
+        let bleed = BleedDetector(route: .speakers)
+        var filter = CaptionEchoFilter()
+        filter.callTranscribed(0..<0)
+        filter.callTranscribed(0..<11_000)
+        filter.callTranscribed(22_000..<22_000)
+        let lines = [
+            Self.segment(1_000, 3_000, "I will send the budget"), Self.segment(10_500, 11_500, "half answered"),
+            Self.segment(15_000, 16_000, "not answered"), Self.segment(23_000, 24_000, "Jon has the draft"),
+        ]
+        for line in lines { filter.add(line, onSpeakers: true) }
+        #expect(filter.take(checkedBy: bleed, callRecording: true) == [lines[0]])
+        filter.callTranscribed(22_000..<33_000)
+        #expect(filter.take(checkedBy: bleed, callRecording: true) == [lines[3]])
     }
 
     /// Off the speakers a line shows at once, but never before an earlier one that still waits.

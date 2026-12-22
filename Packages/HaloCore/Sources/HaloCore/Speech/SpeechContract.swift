@@ -380,14 +380,18 @@ public struct LiveTranscriptUpdate: Codable, Sendable, Equatable {
     /// Every word that starts in it was confirmed, in this reply or an earlier one, and the volatile words start after
     /// it. Empty before the first window and right after one that failed.
     public var transcribed: Range<Int>
+    /// When the first volatile word began, in session milliseconds; nil without one (add-notch-meetings D13).
+    public var volatileStartMilliseconds: Int?
 
     public init(
-        confirmed: [LiveTranscriptSegment], volatile: String, speech: [Bool], transcribed: Range<Int> = 0..<0
+        confirmed: [LiveTranscriptSegment], volatile: String, speech: [Bool], transcribed: Range<Int> = 0..<0,
+        volatileStartMilliseconds: Int? = nil
     ) {
         self.confirmed = confirmed
         self.volatile = volatile
         self.speech = speech
         self.transcribed = transcribed
+        self.volatileStartMilliseconds = volatileStartMilliseconds
     }
 }
 

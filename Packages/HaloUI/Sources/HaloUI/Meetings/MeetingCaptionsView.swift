@@ -28,9 +28,10 @@ public struct MeetingCaptionsState: Sendable, Equatable {
 
     /// Before the first words, and again after the card was hidden: it kept none.
     public static let waiting = "The next words show here."
-    /// The call plays through the speakers and its own audio is not recorded: the microphone hears both sides, and
-    /// nothing can tell them apart.
-    public static let needsCallAudio = "On speakers, your words show only while Halo records the call's audio too."
+    /// The call plays through the speakers and its own audio is not recorded, or its captions are not coming: the
+    /// microphone hears both sides, and nothing can tell them apart.
+    public static let needsCallAudio =
+        "On speakers, your words show only while Halo records and captions the call's audio too."
     public static let accessibilityLabel = "Live captions"
 
     /// `othersLabel` is the meeting's name for the call audio, as on its page; `language` is the language's display
