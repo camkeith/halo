@@ -100,6 +100,36 @@ import Testing
         try await waitUntil { !gate.isHeld }
     }
 
+    /// A voice command's rewrite starts when its words are final (add-voice-commands D3); a dictation's own second
+    /// still runs out.
+    @Test func aCommandOpensTheGateAtOnceButNeverShortensADictation() async throws {
+        let clock = TestClock()
+        let gate = NotesWorkGate(clock: clock)
+        let command = UUID()
+        func settled(_ id: UUID, _ outcome: DictationOutcome) -> DictationSignal {
+            .settled(sessionID: id, outcome: outcome, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil)
+        }
+        gate.keyDown(command)
+        gate.receive(settled(command, .command))
+        #expect(!gate.isHeld && gate.canPublishVaultWrite)
+        #expect(clock.sleepers == 0)
+
+        let dictation = UUID()
+        gate.keyDown(dictation)
+        gate.keyDown(command)
+        gate.receive(settled(dictation, .inserted(.verified)))
+        gate.receive(settled(command, .command))
+        #expect(gate.isHeld)
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { !gate.isHeld }
+
+        gate.keyDown(dictation)
+        gate.keyDown(command)
+        gate.receive(settled(command, .command))
+        #expect(gate.isHeld)
+    }
+
     @Test func aNewKeyDownBeforeTheReleaseKeepsItHeld() async throws {
         let clock = TestClock()
         let gate = NotesWorkGate(clock: clock)

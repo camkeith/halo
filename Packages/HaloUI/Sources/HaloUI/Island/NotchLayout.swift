@@ -39,7 +39,8 @@ public enum NotchShapeState: Sendable, Equatable {
     case rest
     /// The lean on a deliberate reach; with `notice` true, an unresolved P2's compact form instead.
     case aware(notice: Bool)
-    case compactCapture(hovered: Bool)
+    /// `command` widens the wings for the word Command (add-voice-commands D14).
+    case compactCapture(hovered: Bool, command: Bool = false)
     case compactNotice(hovered: Bool)
     /// An expanded notice, `width` being the measured notice width (`NotchLayout.noticeWidth`).
     case notice(width: CGFloat)
@@ -100,8 +101,10 @@ public enum NotchLayout {
                 notice
                 ? compact(Island.wingNotice, metrics.h)
                 : compact(Island.aware, min(metrics.h + 2, max(metrics.m, metrics.h)))
-        case .compactCapture(let hovered):
-            shape = compact(Island.wingCapturing, hovered ? metrics.t + Island.hoverDeepenCapture : metrics.h)
+        case .compactCapture(let hovered, let command):
+            shape = compact(
+                command ? Island.wingMeeting : Island.wingCapturing,
+                hovered ? metrics.t + Island.hoverDeepenCapture : metrics.h)
         case .compactNotice(let hovered):
             shape =
                 hovered

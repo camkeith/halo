@@ -178,7 +178,7 @@ enum LibraryOwnerViews {
         _ state: DictationsViewState, actions: DictationsActions = DictationsActions(),
         meeting: MeetingViewState? = nil, dialog: MeetingViewDialog? = nil, summary: MeetingSummaryViewState? = nil,
         tab: MeetingTab? = nil, cited: String? = nil, actionItems: ActionItemsViewState? = nil,
-        playback: MeetingPlaybackController? = nil
+        playback: MeetingPlaybackController? = nil, showsChapters: Bool = false
     ) -> @MainActor (LibraryItemRef) -> AnyView? {
         { ref in
             switch ref {
@@ -192,7 +192,8 @@ enum LibraryOwnerViews {
                     AnyView(
                         MeetingItemColumn(
                             state: $0, actions: MeetingViewActions(), playback: playback, dialog: dialog,
-                            citedSegmentID: cited, summary: summary, tab: tab))
+                            citedSegmentID: cited, summary: summary, tab: tab, showsChapters: showsChapters,
+                            chapterRoom: playback != nil))
                 }
             case .section(.actionItems):
                 actionItems.map {
@@ -370,7 +371,8 @@ private struct MeetingItemRoot: View {
                 let panel = model.input?.phase == .done ? graphInspector?() : nil
                 MeetingItemColumn(
                     state: state, actions: actions, playback: model.playback,
-                    citedSegmentID: opened?.segmentIDs.first ?? citedSegmentID, summary: model.summary
+                    citedSegmentID: opened?.segmentIDs.first ?? citedSegmentID, summary: model.summary,
+                    chapterRoom: MeetingChapterMapping.canShowChapters(model.input, hasPlayer: model.playback != nil)
                 )
                 .toolbar {
                     if panel != nil {
@@ -485,15 +487,25 @@ struct MeetingItemColumn: View {
     var citedSegmentID: String? = nil
     var summary: MeetingSummaryViewState? = nil
     var tab: MeetingTab? = nil
+    /// Opens the Chapters list at once, for the snapshot fixtures.
+    var showsChapters = false
+    /// Whether the page has the chapter strip's room; `MeetingView` takes it when the page opens with it, or when it
+    /// turns true while the page is open (the final pass finished), and keeps it.
+    var chapterRoom = false
 
     var body: some View {
+        let owned = playback.flatMap { $0.meetingID == state.id ? $0 : nil }
         MeetingView(
             state: state, actions: actions, dialog: dialog, citedSegmentID: citedSegmentID, summary: summary, tab: tab,
-            replay: playback?.meetingID == state.id ? playback?.reader : nil
+            replay: owned?.reader,
+            chapters: owned.map {
+                MeetingChapterStrip(hasChapters: !$0.shownChapters.isEmpty, current: $0.currentChapter)
+            },
+            chapterRoom: chapterRoom
         )
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let playback, playback.meetingID != nil {
-                MeetingReplayBar(playback: playback)
+                MeetingReplayBar(playback: playback, showsChapters: showsChapters)
             }
         }
     }

@@ -132,7 +132,7 @@ import Testing
         #expect(
             state.review?.lines == [
                 "Halo checks that it runs after the download. It is not one of the models Halo tested.",
-                "Ask and meeting summaries can't use added models yet.",
+                "Ask, voice commands and meeting summaries can't use added models yet.",
             ])
     }
 

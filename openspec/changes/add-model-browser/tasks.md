@@ -4,7 +4,7 @@ Read `design.md` first. Branch from `develop` once `feature/engine-qwen4` has me
 
 Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only the four files in design D1.
 
-**Slices 1 and 2 were built on `feature/models-add` on 2026-12-21, before `ask-engine` and `agent-notes` merged.** Everything that needs the engine contract, the coordinator's model list or the Ask surface stays unticked and says so. Adding, checking, listing and removing a model work without it; design.md, "Lead decisions 2026-12-21", says how.
+**Slices 1 and 2 were built on `feature/models-add` on 2026-12-21, before `agent-notes` merged; `ask-engine` merged while they were being finished.** Everything that needs the engine contract, the coordinator's model list or the Ask surface stays unticked and says so. Adding, checking, listing and removing a model work without it; design.md, "Lead decisions 2026-12-21", says how.
 
 ## 1. Slice: add a model by name
 
@@ -12,12 +12,12 @@ Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only t
 
 - [x] 1.1 Add `Models/HubRepository.swift`: `isValid(_:)`, from `OwnerModelIdentity.isValidRepository`, and `parse(_:)`, which trims spaces and also accepts a pasted `https://huggingface.co/publisher/model` link, and `name(ofModelID:)` (D3). Verify: `HubRepositoryTests` (slashes, `..`, `--`, 97 characters, a link with `/tree/main`, a link to another host; the name of an id with and without a commit).
 - [ ] 1.2 Move `KVGeometry` from `HaloML/.../MLXResidentModel.swift` to `LLM/KVGeometry.swift` as `public`, with `JSONDecoder.allowsJSON5`. Verify: its existing tests pass from HaloCore, and a Qwen3.5, a Qwen3.6 and a Qwen4 config give the same numbers as before.
-  - Waits for `ask-engine` and `agent-notes` to merge: the engine's file is theirs tonight. Until then HaloCore reads the same figure with an internal copy, `Models/ConfigGeometry.swift`, and `SupportedModelTypesTests` in HaloML holds the two together.
+  - Waits for `agent-notes` to merge: the engine's file is theirs tonight. Until then HaloCore reads the same figure with an internal copy, `Models/ConfigGeometry.swift`, and `SupportedModelTypesTests` in HaloML holds the two together.
 - [x] 1.3 Before writing the review, read three real repositories with `curl` (one Qwen, one Llama or Gemma, one by a small publisher): the `?blobs=true` reply and the headers of `resolve/<commit>/config.json`. Also read the status for a name that does not exist and for a gated model (D4 expects 401 or 404, and 200 with `gated` set). Save trimmed replies as test fixtures without people's names. Check which files are in LFS and where `resolve` redirects (D4). Verify: fixtures in `HaloModelsTests/Fixtures/hub/`, with the date and address in a README beside them.
 - [x] 1.4 Add `Models/AddedModel.swift` (D2) with `init(spec:config:addedAt:)` that computes type, geometry, mixture of experts (`num_experts`, `num_local_experts` or `n_routed_experts` over 1) and the upper-bound flag (D5), and `Models/SupportedModelTypes.swift` (D4). The id is `repo@revision` (D3). Verify: `AddedModelTests` on the fixtures. For Halo's 4B, 9B and Qwen3.6 configurations, KV bytes per token equal the catalog's, and the estimate at `notesContext` is above the catalog's by no more than 1.1 GB.
 - [x] 1.5 Add `AddedModel.review(memoryBytes:budgetBytes:) -> Fit` with cases `fits`, `upperBound`, `tooLarge(needed:budget:)`, `tooLargeForSmallMac` (D5). Verify: 8, 16, 24, 32 and 48 GB cases.
 - [ ] 1.6 Add `model: ModelSpec?` to `LLMRequest` (D6) and `processID: Int32` to `LLMServiceStatus` (D8, default 0, set from `getpid()` in `ModelManager.status`). Verify: `LLMContractTests` round trip with and without them.
-  - Waits for `ask-engine` and `agent-notes` to merge (`LLMContract.swift`). The crash limit does not need `processID`: see 1.17.
+  - Waits for `agent-notes` to merge (`LLMContract.swift`). The crash limit does not need `processID`: see 1.17.
 
 ### HaloModels
 
@@ -27,26 +27,26 @@ Old code is read with `git show 'feature/add-model-browser:<path>'`. Port only t
 ### HaloML
 
 - [ ] 1.9 `ModelManager.askModel` takes the request's model (D6). Verify: `ModelManagerTests` for an unknown id with a spec (loads), a spec with another id (`malformedSpec`), a malformed spec, and an old request without one.
-  - Waits for `ask-engine` and `agent-notes` to merge (`ModelManager.swift`).
+  - Waits for `agent-notes` to merge (`ModelManager.swift`).
 - [ ] 1.10 Test that each `SupportedModelTypes` entry is in `LLMTypeRegistry.shared`. Verify: `SupportedModelTypesTests` in `HaloLLMEngineTests`.
   - Written on 2026-12-21 (`SupportedModelTypesTests`). It is a HaloML test, so its first run is on CI; tick it when that run passed.
 - [ ] 1.11 Change `QuickCheck` (D13): no tool renders, a system message first, "Ok" and "OK." accepted. Verify: `QuickCheckTests`: a template without tools passes, one that raises on a system message fails with `templateFails`, "Okay." and "OK, sure" still fail. `make test` passes with the gate's own tool tests unchanged.
-  - Waits for `ask-engine` and `agent-notes` to merge (`QuickCheck.swift`). Until then a model whose template drops tools, Gemma 3 among them, fails its check after the download. Raise `AddedModels.checkVersion` with this change, so that such a model is checked again.
+  - Waits for `agent-notes` to merge (`QuickCheck.swift`). Until then a model whose template drops tools, Gemma 3 among them, fails its check after the download. Raise `AddedModels.checkVersion` with this change, so that such a model is checked again.
 - [ ] 1.12 The quick check fails a model that can never fit instead of waiting (D8). Verify: `ModelManagerTests` with the fake memory: above the working set it returns a failed result with both figures, loads nothing and leaves the main model resident; the 9B on a 16 GB Mac with too little free memory still waits.
-  - Waits for `ask-engine` and `agent-notes` to merge (`ModelManager.swift`). For added models the app already ends such a check: `AddedModels` compares the bytes the service asked for with the graphics working set and records a failed check with both figures.
+  - Waits for `agent-notes` to merge (`ModelManager.swift`). For added models the app already ends such a check: `AddedModels` compares the bytes the service asked for with the graphics working set and records a failed check with both figures.
 
 ### App
 
 - [ ] 1.13 Add `App/LanguageModels/AddedModels.swift`: loads and saves `llm.addedModels`, skips bad records. `LanguageModelCoordinator.specs` becomes `private(set) var` (registry, catalog, added). Add `add(_:)` (registers, saves), `isAdded(_:)`, `addedModel(_:)`. Registration stays in `init`, before anything reads the queue. Verify: `LanguageModelCoordinatorTests`: relaunch keeps the model, its paused download and its checks.
-  - Built differently: `AddedModels` owns the list, its registration in `init`, the checks and their results, and `LanguageModelCoordinator` is unchanged. Joining the coordinator's `specs` is what makes an added model selectable, so it waits for `ask-engine` and `agent-notes` to merge.
+  - Built differently: `AddedModels` owns the list, its registration in `init`, the checks and their results, and `LanguageModelCoordinator` is unchanged. Joining the coordinator's `specs` is what makes an added model selectable, so it waits for `agent-notes` to merge.
 - [ ] 1.14 Replace `ModelRegistry.languageModels` with `specs` in `qualifiedAskModels`, `hasNoAskModelFiles`, `askModelOverride`, `chooseAskModel`, `askModel` and `summaryModel`, and look names up through the coordinator in `AskSession.smallerModel`, `AskViewInputs` (three places), `AskOwnerView` and `AskRunner`'s log line. Ask's reply mark (`.generated(model:)`, with and without web) and `MeetingSummaryMapping.modelName` use `HubRepository.name(ofModelID:)`, so no commit shows and a removed model keeps its name. Leave `missingModelRecommendation`, `G0Load`, `LLMDebugTrigger` and `ModelDownloadProducers` alone. Verify: a new `AskAddedModelTests` (names in `AskViewInputs` and in a summary, also after removal; no text contains `@`), `LanguageModelCoordinatorTests`; `grep -rn "ModelRegistry.languageModels" App` shows only the four left alone, the coordinator's `init` and fixtures.
-  - Waits for `ask-engine` and `agent-notes` to merge (`App/Ask`, `MeetingSummaryMapping.swift`). `HubRepository.name(ofModelID:)` is ready for it, and the download notices use it.
+  - Waits for `agent-notes` to merge (`App/Ask`, `MeetingSummaryMapping.swift`). `HubRepository.name(ofModelID:)` is ready for it, and the download notices use it.
 - [ ] 1.15 `AskRunner.Model` carries `spec`; the request sends it, and so does `AskRunner.loadEarly(_:)` from `engine-speed`, or an added model would not load while a question is typed. Cover `AskSession.retry(_:using:)`. Verify: `AskRunnerTests` reads the request.
-  - Waits for `ask-engine` and `agent-notes` to merge. `AskRunner.loadEarly` does not exist on develop.
+  - Waits for `agent-notes` to merge. `AskRunner.loadEarly` is on develop since `ask-engine` merged.
 - [ ] 1.16 Remove an added model in two steps. `removing(_:)` runs first, as today, and also clears `ask.model` when it names the model. After `ResourceCoordinator.remove`, a new `forget(_:)` drops its record, quick checks, speeds, crash counts and refusal, only when readiness is `.missing`, so a failed deletion keeps its row. `LanguageModelActions.remove` and Delete Downloaded Models both do this. Verify: `SettingsModelRemovalTests` for both ways, a deletion that fails, and adding it again downloads it again.
   - Done for the list, the files, the results and Delete Downloaded Models (`AddedModels.remove`, `AddedModelsTests`). Clearing `ask.model` and the main model has nothing to clear until 1.14, so the task stays open.
 - [ ] 1.17 Crash limit (D8). Verify: coordinator tests with a fake service: two new process ids stop the check, also across a relaunch; two pressure exits, the same process id, and a `status()` that fails do not count.
-  - Done for added models without a process id: a check that ended, a connection that is gone and a last exit other than memory pressure is one crash (`AddedModels.countCrash`, `AddedModelsTests`). The same limit for Halo's own models waits for `ask-engine` and `agent-notes` to merge.
+  - Done for added models without a process id: a check that ended, a connection that is gone and a last exit other than memory pressure is one crash (`AddedModels.countCrash`, `AddedModelsTests`). The same limit for Halo's own models waits for `agent-notes` to merge.
 - [x] 1.18 `LanguageModelFacts` gives geometry, fit and speed for added models; an upper bound that passed the quick check reads "Runs on this Mac." (D5); a mixture of experts shows no speed before it is measured; `recordOwnerLoad` uses the added geometry. Verify: `LanguageModelsViewStateTests`.
   - Through `AddedModels.input`, which uses `LanguageModelFacts` as it is. `recordOwnerLoad` has nothing to record until an added model can be the main model.
 - [x] 1.19 Add `App/LanguageModels/AddModelSession.swift` (`@MainActor @Observable`): `idle`, `reviewing`, `ready(AddedModel, Fit)`, `refused(String)`, `offline`. It owns one task, resets when the sheet closes and observes Offline. Download calls `add`, then the existing `LanguageModelActions.perform(.download, …)`, and closes the sheet on the new row. Verify: `AddModelSessionTests`.

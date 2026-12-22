@@ -74,7 +74,7 @@ The fixtures also check canonical root separation, including case and Unicode al
 
 ## Dictation guard (add-llm-service D9)
 
-- The coordinator owns the one app-wide `DictationGuard` (synthesis D9). `AppDelegate` feeds it from `DictationController.signals()` (this package does not import `HaloPlatform`): `keyDown(session:)` holds, `settled(session:at:)` releases 1 s after settled through a main-actor timer.
+- The coordinator owns the one app-wide `DictationGuard` (synthesis D9). `AppDelegate` feeds it from `DictationController.signals()` (this package does not import `HaloPlatform`): `keyDown(session:)` holds, `settled(session:at:holdOver:)` releases 1 s after settled through a main-actor timer, or at once for a voice command (add-voice-commands D3).
 - `isGuardHeld` and `guardChanges()` (changes only, no initial value) are what background work reads; the app's `LanguageModelCoordinator` forwards them to `HaloLLM.xpc` and owns no guard of its own.
 - Every install and launch verification passes `shouldPause` to `ModelVerifier`, so hashing waits while you dictate.
 

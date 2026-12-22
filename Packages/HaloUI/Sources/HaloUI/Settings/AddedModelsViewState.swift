@@ -74,7 +74,7 @@ public struct AddedModelsViewState: Sendable, Equatable {
     public static let addTitle = "Add a Model…"
     /// Beside Add a Model...: an added model runs on this Mac, and nothing in Halo asks it yet (tasks 1.9, 1.14).
     public static let addLine = "Add another MLX model from Hugging Face. \(notUsedYet)"
-    public static let notUsedYet = "Ask and meeting summaries can't use added models yet."
+    public static let notUsedYet = "Ask, voice commands and meeting summaries can't use added models yet."
     public static let passed = "Passed Halo's quick check"
     public static let notChecked = "Halo hasn't checked yet that it runs"
     public static let checkStopped = "Halo couldn't finish checking it. Verify Now tries again."

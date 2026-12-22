@@ -100,6 +100,14 @@ struct SessionKeyRegistrarTests {
         SessionKeys.desired(for: snapshot, keySpace: true, key: .fn, chordHeld: false, dialPinned: pinned)
     }
 
+    /// Space cancels a voice command like any other key, so it is never registered for one (add-voice-commands D1).
+    @Test func aCommandRegistersOnlyEscape() {
+        var command = Self.holding
+        #expect(Self.desired(command, pinned: false) == [.space, .escape])
+        command.active?.isCommand = true
+        #expect(Self.desired(command, pinned: false) == [.escape])
+    }
+
     @Test func nothingNewIsDesiredUnlessPinned() {
         for snapshot in [Self.idle, Self.holding, Self.locked] {
             let unpinned = Self.desired(snapshot, pinned: false)
