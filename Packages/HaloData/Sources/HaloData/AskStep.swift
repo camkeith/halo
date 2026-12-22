@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import HaloCore
 import os
 
 /// Where one tool call of an answer stands (add-agent-tools D8).
@@ -193,13 +194,15 @@ public struct AskChangeRecord: Equatable, Sendable, Identifiable {
     /// Forget kept a version of the step out of Ask (`note_version.kept_from_ask`): `before` and `after` are nil, and
     /// the card says the change was forgotten instead of showing its words (add-agent-tools D14).
     public let forgotten: Bool
+    /// The names of what the change touches, and what it does to them.
+    public let details: AskChangeDetails
 
     public var id: String { step.id }
 
     /// For the App's tests and fixtures; the store builds cards itself.
     public init(
         step: AskStepRecord, title: String?, folder: String?, isTrashed: Bool, before: String?, after: String?,
-        editedSince: Bool, forgotten: Bool = false
+        editedSince: Bool, forgotten: Bool = false, details: AskChangeDetails = .init()
     ) {
         self.step = step
         self.title = title
@@ -209,14 +212,21 @@ public struct AskChangeRecord: Equatable, Sendable, Identifiable {
         self.after = after
         self.editedSince = editedSince
         self.forgotten = forgotten
+        self.details = details
     }
 }
 
 enum AskSteps {
     static func change(_ db: Database, _ step: AskStepRecord) throws -> AskChangeRecord {
+        let details = try AskCards.details(db, step)
         guard step.itemKind == "note", let noteID = step.itemID else {
+            let live = try step.itemKind.flatMap { kind in
+                try step.itemID.flatMap { try AskCards.live(db, AgentItem(kind: kind, id: $0)) }
+            }
             return AskChangeRecord(
-                step: step, title: nil, folder: nil, isTrashed: false, before: nil, after: nil, editedSince: false)
+                step: step, title: live?.name, folder: nil, isTrashed: live?.isTrashed ?? false, before: nil,
+                after: nil,
+                editedSince: false, details: details)
         }
         let note = try Row.fetchOne(
             db,
@@ -233,6 +243,16 @@ enum AskSteps {
                   AND field.field_name = 'body'
                 ORDER BY change_set.seq
                 """, arguments: [step.turnID, noteID])
+        if case .edit(_, let find, let replace)? = details.proposal?.change {
+            return try waitingEdit(db, step, note: note, noteID: noteID, find: find, replace: replace, details: details)
+        }
+        // The lines of one note say nothing of a rename, a move or a change of several notes.
+        let showsText =
+            switch AgentToolName(rawValue: step.tool) {
+            case .createNote, .addToNote, .editNote: true
+            case .tagNotes: details.items.count == 1
+            default: false
+            }
         func body(_ version: String?) -> String? {
             version.flatMap { try? SectionManifest.body(db, versionID: $0) }
         }
@@ -267,9 +287,30 @@ enum AskSteps {
                     """, arguments: [last, noteID]) ?? false
         return AskChangeRecord(
             step: step, title: note.map { ($0["title"] as String?) ?? "" }, folder: note?["folder"],
-            isTrashed: note?["trashed"] ?? false, before: forgotten ? nil : before,
-            after: forgotten ? nil : body(fields.last?["after_version_id"]), editedSince: editedSince,
-            forgotten: forgotten)
+            isTrashed: note?["trashed"] ?? false, before: forgotten || !showsText ? nil : before,
+            after: forgotten || !showsText ? nil : body(fields.last?["after_version_id"]), editedSince: editedSince,
+            forgotten: forgotten, details: details)
+    }
+
+    /// A waiting edit shows its lines on the note as it is now. When the passage is not there once any more, or Forget
+    /// kept the note's text out of Ask, there are none; Do It then finds the change.
+    private static func waitingEdit(
+        _ db: Database, _ step: AskStepRecord, note: Row?, noteID: String, find: String, replace: String,
+        details: AskChangeDetails
+    ) throws -> AskChangeRecord {
+        let current = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT note.body, COALESCE(version.kept_from_ask, 0) AS kept
+                FROM note LEFT JOIN note_version AS version ON version.id = note.current_version_id WHERE note.id = ?
+                """, arguments: [noteID])
+        let forgotten: Bool = current?["kept"] ?? false
+        let before: String? = forgotten ? nil : current?["body"]
+        let edited = before.flatMap { try? AgentNoteText.replacing(find, with: replace, in: $0).body }
+        return AskChangeRecord(
+            step: step, title: note.map { ($0["title"] as String?) ?? "" }, folder: note?["folder"],
+            isTrashed: note?["trashed"] ?? false, before: edited == nil ? nil : before, after: edited,
+            editedSince: false, forgotten: forgotten, details: details)
     }
 
     static let columns = """
@@ -336,8 +377,10 @@ enum AskSteps {
 
     /// The second half: marks the change sets the write added as the step's, and applies the step. A write that added
     /// none leaves the step as it was. A step that a trigger of the write declined makes the whole write fail, and so
-    /// does a note set that the write of Halo's step recorded as the owner's: its text would keep first-party labels.
-    /// The step's item comes only from sets of its own turn.
+    /// does a note's text or title that the write of Halo's step recorded as the owner's: it would keep first-party
+    /// labels. A move and Trash write no text, and their writers know only the owner.
+    /// The step's item comes only from sets of its own turn, and never from a property, whose id is a name of the
+    /// owner's and not a row.
     ///
     /// What keeps other writes out is the one transaction: `open`, the write and `close` run inside one `write`, so
     /// every set after `mark.before` is this write's own; another task's write (the owner's typing) commits before or
@@ -359,7 +402,8 @@ enum AskSteps {
                 sql: """
                     SELECT EXISTS (
                       SELECT 1 FROM change_set JOIN change_field ON change_field.change_set_id = change_set.id
-                      WHERE change_set.seq > ? AND change_set.author = 'owner' AND change_field.object_kind = 'note')
+                      WHERE change_set.seq > ? AND change_set.author = 'owner' AND change_field.object_kind = 'note'
+                        AND change_field.field_name IN ('body', 'title'))
                     """, arguments: [mark.before]) == true
         {
             throw StoreError.invalidJournal
@@ -378,11 +422,11 @@ enum AskSteps {
                 UPDATE ask_step SET state = 'applied', arguments = NULL,
                   item_kind = COALESCE(item_kind, (
                     SELECT object_kind FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
-                    WHERE change_set.seq > ?1 AND change_set.turn_id = ?3
+                    WHERE change_set.seq > ?1 AND change_set.turn_id = ?3 AND object_kind != 'property'
                     ORDER BY object_kind = 'note' DESC, change_set.seq LIMIT 1)),
                   item_id = COALESCE(item_id, (
                     SELECT object_id FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
-                    WHERE change_set.seq > ?1 AND change_set.turn_id = ?3
+                    WHERE change_set.seq > ?1 AND change_set.turn_id = ?3 AND object_kind != 'property'
                     ORDER BY object_kind = 'note' DESC, change_set.seq LIMIT 1))
                 WHERE id = ?2 AND state = 'running'
                 """,

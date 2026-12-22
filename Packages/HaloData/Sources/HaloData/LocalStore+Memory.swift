@@ -112,6 +112,17 @@ extension LocalStore {
         }
     }
 
+    /// Whether an open memory says exactly these words, as `saveMemory` compares them.
+    public func holdsMemory(of words: String) async throws -> Bool {
+        let key = MemoryStore.key(words)
+        return try await exclusive {
+            try await self.read { db in
+                try MemoryStore.versions(db, where: "expired_at IS NULL AND valid_to IS NULL", [])
+                    .contains { MemoryStore.key($0.words) == key }
+            }
+        }
+    }
+
     /// The sent messages that memories came from, with their copies, and the dictations that spoke them. One counts while
     /// any version of its memory does: after "It was wrong", its words must not answer again beside the corrected ones.
     public func memoryMessages() async throws -> MemoryMessages {

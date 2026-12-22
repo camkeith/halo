@@ -184,10 +184,11 @@ extension LocalStore {
         try observeLibrary { db in try Self.storedSummary(db, meeting: meetingID) }
     }
 
-    /// Every added action item of a current summary, newest meeting first. Meetings in Trash are left out.
-    public func actionItems() async throws -> [ActionItemRecord] {
+    /// Every added action item of a current summary, newest meeting first. Meetings in Trash are left out. Ask also
+    /// reads the suggested ones, which nobody added or dismissed yet.
+    public func actionItems(includingSuggested: Bool = false) async throws -> [ActionItemRecord] {
         try await exclusive {
-            try await self.read { db in try Self.storedActionItems(db) }
+            try await self.read { db in try Self.storedActionItems(db, includingSuggested: includingSuggested) }
         }
     }
 
@@ -234,10 +235,12 @@ extension LocalStore {
             lines: try lines(db, matching: "l.summary_id=?", arguments: [id]).map(\.line))
     }
 
-    private static func storedActionItems(_ db: Database) throws -> [ActionItemRecord] {
+    private static func storedActionItems(_ db: Database, includingSuggested: Bool = false) throws
+        -> [ActionItemRecord]
+    {
+        let status = includingSuggested ? "" : " AND l.status<>'suggested'"
         let lines = try lines(
-            db, matching: "l.kind='action' AND l.status<>'suggested' AND s.is_current=1 AND m.trashed_at IS NULL",
-            arguments: [])
+            db, matching: "l.kind='action'\(status) AND s.is_current=1 AND m.trashed_at IS NULL", arguments: [])
         return lines.map { entry in
             ActionItemRecord(
                 meetingID: entry.row["meeting_id"], meetingTitle: entry.row["title"],

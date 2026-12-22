@@ -55,6 +55,15 @@ extension LocalStore {
                         INSERT OR IGNORE INTO ask_reply_retrieval_input
                         SELECT ?, id FROM retrieval_chunk WHERE kind=? AND source_id=? AND valid_until IS NULL
                         """, arguments: [replyID, kind, itemID])
+                if kind == "meeting" {
+                    // Its chunks go when a step of this reply moves it to Trash. This record stays, so a later Delete
+                    // Now or Redact still finds an answer that read only its title.
+                    try db.execute(
+                        sql: """
+                            INSERT OR IGNORE INTO ask_reply_meeting_input
+                            SELECT ?, id, redaction_generation FROM meeting WHERE id=?
+                            """, arguments: [replyID, itemID])
+                }
                 return try Bool.fetchOne(
                     db,
                     sql: """

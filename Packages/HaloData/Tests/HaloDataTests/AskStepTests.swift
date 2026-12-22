@@ -264,6 +264,34 @@ import Testing
         }
     }
 
+    /// A property's object id is a name of the owner's, not a row, so it never becomes the step's item (task 2.12).
+    @Test func aPropertyIsNeverTheStepsItem() async throws {
+        try await withAskStore { store, _ in
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "edit_note")
+            try await store.beginStep(step, at: askEpoch)
+            try await LocalStore.recordingStep(step) {
+                _ = try await store.setPropertyType(name: "zanzibarkey", type: .number, at: askEpoch + 1)
+            }
+            #expect(try await store.endStep(id: step.id) == .applied)
+            let saved = try #require(try await store.steps(replyID: reply).first)
+            #expect(saved.itemKind == nil && saved.itemID == nil)
+        }
+    }
+
+    /// Moving and trashing write no text, and their writers know only the owner: Halo's step takes them (slice 2).
+    @Test func anAgentStepTakesAMoveAndTrash() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let reply = try await runningReply(store).reply
+            let step = AskStepWrite(replyID: reply, tool: "move_to_trash")
+            try await store.beginStep(step, itemKind: "note", itemID: note, at: askEpoch)
+            try await LocalStore.recordingStep(step) { try await store.trashNote(id: note, at: askEpoch + 1) }
+            #expect(try await store.endStep(id: step.id) == .applied)
+            #expect(try await changeSets(store).last?.author == "agent")
+        }
+    }
+
     /// A write that declines its own step while it writes a change set fails whole (mutant M6). The decline stands in
     /// for an erasure trigger that fires inside the write (code audit note 2: a step that trashes a meeting it cited).
     @Test func aStepDeclinedInsideAWriteWithAChangeFailsTheWrite() async throws {
@@ -476,7 +504,7 @@ import Testing
 
         let store = fixture.store()
         try await store.open()
-        #expect(try await store.migrationIdentifiers().last == "v45-ask-steps")
+        #expect(try await store.migrationIdentifiers().contains("v45-ask-steps"))
         #expect(try await store.markInterruptedReplies(at: askEpoch) == 1)
         #expect(try await store.conversation(id: chat)?.selectedPath().first?.reply?.text == "Kept")
         let details = try #require(try await store.replyDetails(conversationID: chat).values.first)
