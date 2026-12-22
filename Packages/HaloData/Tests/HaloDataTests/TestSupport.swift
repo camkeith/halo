@@ -203,9 +203,11 @@ func heardPiece(
     if finish { try await store.finishMeetingJournal(id: id, track: .me) }
 }
 
-/// What the final pass hands the store for a conversation.
+/// What the final pass hands the store for a conversation. `read` is what the pass had read, when that is not what the
+/// library holds now.
 func heardWords(
-    _ store: LocalStore, _ id: String, _ lines: [(start: Int, end: Int, text: String)], redactionGeneration: Int? = nil
+    _ store: LocalStore, _ id: String, _ lines: [(start: Int, end: Int, text: String)],
+    redactionGeneration: Int? = nil, read: [MeetingRecordingInfo]? = nil
 ) async throws {
     let transcript = MeetingTranscript(
         segments: lines.map {
@@ -213,7 +215,7 @@ func heardWords(
         }, engine: .ultra, audioMilliseconds: 1_000, decodeMilliseconds: 10)
     let current = try await store.meeting(id: id)?.redactionGeneration
     try await store.commitFinalTranscript(
-        id: id, tracks: [.me: transcript], redactionGeneration: redactionGeneration ?? current ?? 0)
+        id: id, tracks: [.me: transcript], redactionGeneration: redactionGeneration ?? current ?? 0, read: read)
 }
 
 /// A conversation that ended after `seconds`: `done` with `words` in its first second, or `processing` without.

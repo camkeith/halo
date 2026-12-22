@@ -597,6 +597,140 @@ import Testing
         }
     }
 
+    // MARK: A pass written again
+
+    /// Two pieces, "first" and "last", written whole. The first one's audio is then past its limit and the words are not.
+    private func halfExpired(_ store: LocalStore) async throws -> (id: String, before: MeetingRecord) {
+        let began = Date(timeIntervalSinceNow: -70 * 60)
+        let id = try await store.createHeard(
+            startedAt: began, language: "en", textExpiresAt: began.addingTimeInterval(90 * 86_400))
+        for minute in [0, 45] {
+            let at = began.addingTimeInterval(TimeInterval(minute * 60))
+            try await heardPiece(
+                store, id, at: minute * 60, samples: sineSamples(2 * 16_000), createdAt: at,
+                audioExpiresAt: at.addingTimeInterval(3_600))
+        }
+        try await store.finishHeard(id: id, endedAt: began.addingTimeInterval(50 * 60))
+        let before = try #require(try await store.meeting(id: id))
+        #expect(before.recordings.count == 2)
+        // Its commit sweeps the audio that is due.
+        try await heardWords(store, id, [(100, 900, "first"), (2_700_100, 2_700_900, "last")])
+        let after = try #require(try await store.meeting(id: id))
+        #expect(after.recordings.map(\.startOffsetMs) == [2_700_000] && after.state == .done)
+        #expect(try await store.meetingSegments(id: id).map(\.text) == ["first", "last"])
+        return (id, before)
+    }
+
+    /// Redo, and the pass a late zero asks for, hear only the piece that is left. The words of the other one keep their
+    /// own limit, and a conversation that has them is never discarded for a rest without words.
+    @Test(arguments: [false, true]) func aPassWrittenAgainKeepsTheWordsWhoseAudioExpired(zero: Bool) async throws {
+        try await withStore { _, store in
+            let id = try await halfExpired(store).id
+            let first = try #require(try await store.meetingSegments(id: id).first)
+            if zero {
+                let start = 2_700_000 * 16
+                try await store.zeroHeard(id: id, samples: (start + 1_600)..<(start + 3_200))
+                #expect(try await store.meetingSegments(id: id).map(\.text) == ["first"])
+            }
+            try await store.prepareFinalTranscript(id: id, language: nil)
+            try await heardWords(store, id, [(2_700_300, 2_700_900, "last again")])
+            #expect(try await store.meetingSegments(id: id).map(\.text) == ["first", "last again"])
+            #expect(try await textHit(store, token: "first") != nil)
+            try await store.prepareFinalTranscript(id: id, language: nil)
+            try await heardWords(store, id, [])
+            #expect(try await store.meetingSegments(id: id) == [first])
+            #expect(try await store.transcriptBlockParts(meetingID: id, blockID: first.id) == [first.id])
+            #expect(try await store.discardHeard(id: id) == false)
+        }
+    }
+
+    /// The audio expired after the pass had read it: its words replace the old ones there too, and none stands twice.
+    @Test func aPassThatReadThePieceBeforeItExpiredReplacesItsWords() async throws {
+        try await withStore { _, store in
+            let (id, before) = try await halfExpired(store)
+            try await heardWords(
+                store, id, [(200, 950, "first again"), (2_700_100, 2_700_900, "last again")], read: before.recordings)
+            let lines = try await store.meetingSegments(id: id).map(\.text)
+            #expect(lines == ["first again", "last again"])
+        }
+    }
+
+    /// Pieces that touch: a line that began in the expired one stays whole. A line timed a moment before the piece that
+    /// is left belongs to it, so a third pass does not repeat it.
+    @Test func aLineAcrossTwoPiecesStaysWhenTheFirstExpires() async throws {
+        try await withStore { _, store in
+            let began = Date(timeIntervalSinceNow: -3_601)
+            let id = try await store.createHeard(startedAt: began, language: "en", textExpiresAt: nil)
+            for second in [0, 2] {
+                let at = began.addingTimeInterval(TimeInterval(second))
+                try await heardPiece(
+                    store, id, at: second, samples: sineSamples(2 * 16_000), createdAt: at,
+                    audioExpiresAt: second == 0 ? at.addingTimeInterval(3_600) : nil)
+            }
+            try await store.finishHeard(id: id, endedAt: began.addingTimeInterval(4))
+            try await heardWords(store, id, [(100, 900, "one"), (1_500, 2_400, "two three"), (2_600, 3_900, "four")])
+            try await store.runRetention(at: Date())
+            #expect(try await store.meeting(id: id)?.recordings.map(\.startOffsetMs) == [2_000])
+            for _ in 0..<3 {
+                try await heardWords(store, id, [(1_920, 2_400, "three"), (2_600, 3_900, "four")])
+                #expect(try await store.meetingSegments(id: id).map(\.text) == ["one", "two three", "three", "four"])
+            }
+        }
+    }
+
+    /// What a memory was taken from is found again when a pass replaces only one of its two lines.
+    @Test func aBlockAcrossAKeptLineAndANewOneIsFoundAgain() async throws {
+        try await withStore { _, store in
+            let began = Date()
+            let limit = began.addingTimeInterval(3_600)
+            let id = try await store.createHeard(startedAt: began, language: "en", textExpiresAt: nil)
+            for second in [0, 2] {
+                try await heardPiece(
+                    store, id, at: second, samples: sineSamples(2 * 16_000), createdAt: began,
+                    audioExpiresAt: second == 0 ? limit : nil)
+            }
+            try await store.finishHeard(id: id, endedAt: began.addingTimeInterval(4))
+            try await heardWords(store, id, [(100, 3_900, "alpha beta")])
+            let block = try #require(try await store.meetingSegments(id: id).first?.id)
+            func parts() async throws -> [String] {
+                let lines = try await store.meetingSegments(id: id)
+                return try await store.transcriptBlockParts(meetingID: id, blockID: block).map { part in
+                    lines.first { $0.id == part }?.text ?? "gone"
+                }
+            }
+            try await heardWords(store, id, [(100, 1_700, "alpha"), (2_100, 3_900, "beta")])
+            #expect(try await parts() == ["alpha", "beta"])
+            try await store.runRetention(at: limit)
+            try await heardWords(store, id, [(2_150, 3_900, "beta")])
+            #expect(try await store.meetingSegments(id: id).map(\.startMs) == [100, 2_150])
+            #expect(try await parts() == ["alpha", "beta"])
+        }
+    }
+
+    /// The last piece's finish could not move its file, so the length ended before it until something brought it back.
+    @Test(arguments: [true, false]) func theLengthCoversAPieceThatCameBack(zero: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        var store = fixture.store()
+        try await store.open()
+        let id = try await store.createHeard(startedAt: Date(), language: "en", textExpiresAt: nil)
+        try await heardPiece(store, id, samples: sineSamples(2 * 16_000))
+        try await heardPiece(store, id, at: 10, samples: sineSamples(2 * 16_000))
+        try await unfinish(try #require(try await store.meeting(id: id)?.recordings.last?.id), fixture, store)
+        try await store.finishHeard(id: id, endedAt: Date())
+        try await heardWords(store, id, [])
+        #expect(try await store.meeting(id: id)?.durationMs == 2_000)
+        if zero {
+            try await store.zeroHeard(id: id, samples: 0..<8_000)
+        } else {
+            await store.close()
+            store = fixture.store()
+            try await store.open()
+        }
+        #expect(try await store.meeting(id: id)?.durationMs == 12_000)
+        await store.close()
+    }
+
     // MARK: Recovery
 
     @Test func aCutOffConversationKeepsItsSecondsAndIsNotAnnounced() async throws {

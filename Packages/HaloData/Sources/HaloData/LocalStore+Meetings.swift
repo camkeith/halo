@@ -301,9 +301,11 @@ extension LocalStore {
     }
 
     /// Publishes all decoded tracks, metadata and `done` in one durable transaction. A track without kept audio
-    /// is left alone. Only after publication can Until transcribed retention remove audio.
+    /// is left alone. Only after publication can Until transcribed retention remove audio. `recordings` is what the pass
+    /// read, by default what the library holds now: in a conversation only their words are replaced (`unheardLines`).
     public func commitFinalTranscript(
-        id: String, tracks: [MeetingTrack: MeetingTranscript], redactionGeneration: Int = 0
+        id: String, tracks: [MeetingTrack: MeetingTranscript], redactionGeneration: Int = 0,
+        read recordings: [MeetingRecordingInfo]? = nil
     ) async throws {
         let now = Date()
         let stamp = StoreTime.string(from: now)
@@ -328,7 +330,7 @@ extension LocalStore {
                     }
                     if try Self.replaceTrackSegments(
                         db, meetingID: id, track: track, drafts: drafts, engine: transcript.engine.rawValue,
-                        ms: transcript.decodeMilliseconds, redactionGeneration: redactionGeneration)
+                        ms: transcript.decodeMilliseconds, redactionGeneration: redactionGeneration, read: recordings)
                     {
                         erasedGraph = true
                     }
@@ -376,7 +378,7 @@ extension LocalStore {
 
     private static func replaceTrackSegments(
         _ db: Database, meetingID: String, track: MeetingTrack, drafts: [MeetingSegmentDraft], engine: String, ms: Int,
-        redactionGeneration: Int
+        redactionGeneration: Int, read recordings: [MeetingRecordingInfo]? = nil
     ) throws -> Bool {
         let segments = try captionsOutsideRedactions(
             db, meeting: meetingID, generation: redactionGeneration, drafts: drafts)
@@ -393,11 +395,13 @@ extension LocalStore {
             let onSpeakers = speakers.contains { $0.0 < segment.endMs && segment.startMs < $0.1 }
             return MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
         }
-        let current = try Row.fetchAll(
+        let stored = try Row.fetchAll(
             db,
             sql: """
                 SELECT * FROM transcript_segment WHERE meeting_id = ? AND track = ? ORDER BY rowid
                 """, arguments: [meetingID, track.rawValue])
+        let kept = try unheardLines(db, meetingID: meetingID, track: track, stored: stored, read: recordings)
+        let current = kept.isEmpty ? stored : stored.filter { !kept.contains($0["id"]) }
         let separates = try hasSpeakers(db)
         let ordinals =
             try separates
@@ -439,10 +443,16 @@ extension LocalStore {
                     sql: "UPDATE meeting SET retrieval_revision = retrieval_revision + 1 WHERE id = ?",
                     arguments: [meetingID])
             }
-            let blocks = try TranscriptBlocks.snapshot(db, meeting: meetingID, track: track)
+            var blocks = try TranscriptBlocks.snapshot(db, meeting: meetingID, track: track)
             try db.execute(
-                sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
-                arguments: [meetingID, track.rawValue])
+                sql: """
+                    DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?
+                      AND id NOT IN (SELECT value FROM json_each(?))
+                    """,
+                arguments: [
+                    meetingID, track.rawValue, String(decoding: try JSONEncoder().encode(kept), as: UTF8.self),
+                ])
+            if !kept.isEmpty { blocks = try TranscriptBlocks.broken(db, blocks, meeting: meetingID, track: track) }
             let added = try Self.addSpeakers(
                 db, meetingID: meetingID, track: track, assignments: assignments,
                 after: ordinals.values.max() ?? 0)
@@ -472,6 +482,26 @@ extension LocalStore {
             sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
             arguments: [engine, ms, meetingID])
         return erasedGraph
+    }
+
+    /// How long before its audio begins a pass can time a line, because the recognizer places words in steps.
+    private static let lineLeadMs = 200
+
+    /// The stored lines of a conversation that began where a pass had no audio, by id. Its audio expires piece by piece
+    /// while its words keep a longer limit of their own (add-always-on D9), so a pass written again, by Redo or after a
+    /// late zero, hears only what is left and may replace only that. Empty for a meeting, whose words it replaces whole.
+    private static func unheardLines(
+        _ db: Database, meetingID: String, track: MeetingTrack, stored: [Row], read recordings: [MeetingRecordingInfo]?
+    ) throws -> Set<String> {
+        guard !stored.isEmpty, let meeting = try storedMeeting(db, id: meetingID), meeting.origin == .heard
+        else { return [] }
+        let heard = (recordings ?? meeting.recordings).filter { $0.track == track && $0.frameCount > 0 }
+            .map { ($0.startOffsetMs - lineLeadMs)..<($0.startOffsetMs + $0.frameCount * 1_000) }
+        return Set(
+            stored.compactMap { line in
+                let start: Int = line["start_ms"]
+                return heard.contains { $0.contains(start) } ? nil : line["id"]
+            })
     }
 
     // MARK: Journaled fields
@@ -1055,6 +1085,14 @@ extension LocalStore {
                 sql: """
                     UPDATE meeting SET state = 'processing' WHERE state = 'done'
                       AND id = (SELECT subject_id FROM recording WHERE id = ? AND subject_kind = 'meeting')
+                    """, arguments: [recordingID])
+            // `finishHeard` gave an ended conversation the length its pieces reached without this one.
+            try db.execute(
+                sql: """
+                    UPDATE meeting SET duration_ms = MAX(COALESCE(meeting.duration_ms, 0), piece.end_ms)
+                    FROM (SELECT subject_id, start_offset_ms + frame_count * 1000 AS end_ms FROM recording
+                          WHERE id = ? AND subject_kind = 'meeting') AS piece
+                    WHERE meeting.id = piece.subject_id AND origin = 'heard' AND state NOT IN ('recording', 'paused')
                     """, arguments: [recordingID])
         }
     }

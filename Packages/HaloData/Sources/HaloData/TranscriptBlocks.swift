@@ -26,7 +26,7 @@ enum TranscriptBlocks {
         try Row.fetchAll(
             db,
             sql: """
-                SELECT b.id, b.start_ms, b.end_ms,
+                SELECT b.id, b.start_ms, b.end_ms, count(*) AS parts,
                   substr(CAST(group_concat(s.text, ' ' ORDER BY p.ordinal) AS BLOB),
                          b.byte_start + 1, b.byte_count) AS quote
                 FROM transcript_block b JOIN transcript_block_part p ON p.block_id = b.id
@@ -34,6 +34,27 @@ enum TranscriptBlocks {
                 WHERE b.meeting_id = ? AND b.track = ?
                 GROUP BY b.id ORDER BY b.start_ms
                 """, arguments: [meeting, track.rawValue])
+    }
+
+    /// The `blocks` that lost a line to a pass which kept some, with no part left, for `remap`. One whose lines all
+    /// stayed is left as it is.
+    static func broken(_ db: Database, _ blocks: [Row], meeting: String, track: MeetingTrack) throws -> [Row] {
+        let left = Dictionary(
+            uniqueKeysWithValues: try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT p.block_id, count(*) AS parts FROM transcript_block b
+                    JOIN transcript_block_part p ON p.block_id = b.id
+                    WHERE b.meeting_id = ? AND b.track = ? GROUP BY p.block_id
+                    """, arguments: [meeting, track.rawValue]
+            ).map { ($0["block_id"] as String, $0["parts"] as Int) })
+        return try blocks.filter { block in
+            let id: String = block["id"]
+            guard let parts = left[id] else { return true }
+            guard parts < block["parts"] as Int else { return false }
+            try db.execute(sql: "DELETE FROM transcript_block_part WHERE block_id = ?", arguments: [id])
+            return true
+        }
     }
 
     static func remap(_ db: Database, _ blocks: [Row], meeting: String, track: MeetingTrack) throws {
