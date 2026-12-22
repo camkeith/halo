@@ -94,6 +94,39 @@ import Testing
         }
     }
 
+    /// Two replies that take turns after every step, as a preempted one and the one that goes first do, write what each
+    /// writes alone: the step one of them has built waits unharmed while the other runs.
+    @Test(
+        .enabled(if: MLXCPUCompile.available, "MLX cannot compile a CPU kernel on this machine"),
+        arguments: GeneratorTests.tinyModels)
+    func repliesThatTakeTurnsWriteWhatTheyWriteAlone(type: String, config: String) async throws {
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                let model = try await Self.tiny(type, config)
+                let prompts = [[3, 17, 42, 99, 5], [61, 7, 8, 23, 11, 90, 14]]
+                func runner(_ prompt: [Int]) throws -> MLXStepRunner {
+                    let runner = try MLXStepRunner(model: model, temperature: 0)
+                    try runner.prefill(prompt.dropLast())
+                    return runner
+                }
+                let alone = try prompts.map { prompt in
+                    let runner = try runner(prompt)
+                    var tokens = [prompt[prompt.count - 1]]
+                    for step in 0..<8 { tokens.append(try runner.decode(after: tokens[step])) }
+                    return tokens
+                }
+                let runners = try prompts.map(runner)
+                var replies = prompts.map { [$0[$0.count - 1]] }
+                for step in 0..<8 {
+                    for (index, runner) in runners.enumerated() {
+                        replies[index].append(try runner.decode(after: replies[index][step]))
+                    }
+                }
+                #expect(replies == alone)
+            }
+        }
+    }
+
     /// At every boundary of a reply, the model has run exactly the steps before it: the next one is built, not
     /// submitted, so a key pressed there waits for nothing more. A stopped reply never runs the step it had built.
     @Test func noStepIsSubmittedBeforeItsBoundary() async throws {
