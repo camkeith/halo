@@ -1,0 +1,58 @@
+import AppKit
+import Carbon.HIToolbox
+import HaloPlatform
+import Testing
+
+/// Always-on's two recorded shortcuts (add-always-on D11, task 5.6). Plain values only: no test touches a
+/// `KeyboardShortcuts.Name` or `UserDefaults.standard`.
+@MainActor
+struct AlwaysOnShortcutsTests {
+    private static let controlShiftCommandO = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_O), carbonModifiers: UInt32(controlKey | shiftKey | cmdKey))
+    private static let controlShiftCommandA = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_A), carbonModifiers: UInt32(controlKey | shiftKey | cmdKey))
+
+    @Test func bothActionsExistWithTheirWords() {
+        #expect(ShortcutAction.toggleAlwaysOn.title == "Turn Always-on On or Off")
+        #expect(ShortcutAction.pauseAlwaysOn.title == "Pause or Resume Always-on")
+        #expect(ShortcutAction.allCases.contains(.toggleAlwaysOn))
+        #expect(ShortcutAction.allCases.contains(.pauseAlwaysOn))
+    }
+
+    @Test func defaultChordsAreTheD11Pair() {
+        #expect(DictationShortcuts.defaultChords[.toggleAlwaysOn] == Self.controlShiftCommandO)
+        #expect(DictationShortcuts.defaultChords[.pauseAlwaysOn] == Self.controlShiftCommandA)
+    }
+
+    /// Neither chord may collide with another Halo action's default, and neither may use Control-Option, which
+    /// VoiceOver reserves (add-onboarding-shortcuts, issue #134).
+    @Test func neitherDefaultCollidesNorUsesControlOption() throws {
+        let defaults = DictationShortcuts.defaultChords
+        for action in [ShortcutAction.toggleAlwaysOn, .pauseAlwaysOn] {
+            let chord = try #require(defaults[action])
+            var others = defaults
+            others[action] = nil
+            #expect(DictationShortcuts.refusal(for: chord, action: action, others: others) == nil, "\(action)")
+            let controlOption = UInt32(controlKey | optionKey)
+            #expect(chord.carbonModifiers & controlOption != controlOption, "\(action) uses Control-Option")
+        }
+    }
+
+    @Test func anAlwaysOnChordIsRefusedForAnotherAction() {
+        #expect(
+            DictationShortcuts.refusal(
+                for: Self.controlShiftCommandO, action: .toggleDictation,
+                others: [.toggleAlwaysOn: Self.controlShiftCommandO])
+                == "Halo already uses this shortcut for Turn Always-on On or Off.")
+    }
+
+    @Test func bothDispatchToTheAlwaysOnHandler() {
+        var calls: [String] = []
+        var handlers = ShortcutHandlers()
+        handlers.alwaysOn = { calls.append($0.rawValue) }
+        handlers.dictation = { _ in calls.append("dictation") }
+        handlers.handle(.toggleAlwaysOn)
+        handlers.handle(.pauseAlwaysOn)
+        #expect(calls == ["toggleAlwaysOn", "pauseAlwaysOn"])
+    }
+}

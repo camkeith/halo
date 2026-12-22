@@ -18,6 +18,12 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
 
     case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
 
+    /// Turns Always-on on or off from anywhere (add-always-on D11). Only a person may turn it on (D5), so the app
+    /// routes this through `AlwaysOnController.turnOn(from: .shortcut)`.
+    case toggleAlwaysOn
+    /// Pauses or resumes Always-on (D11). It never turns Always-on on.
+    case pauseAlwaysOn
+
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
         switch self {
@@ -33,6 +39,8 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .hideWhilePresenting: "Hide While Presenting"
         case .undoAIEdit: "Undo AI Edit"
         case .openDictations: "Open Dictations"
+        case .toggleAlwaysOn: "Turn Always-on On or Off"
+        case .pauseAlwaysOn: "Pause or Resume Always-on"
         }
     }
 }
@@ -53,6 +61,9 @@ public struct ShortcutHandlers {
     public var openDictations: @MainActor () -> Void = {}
     /// Opens today's note from any app (add-notes-editor D16).
     public var openToday: @MainActor () -> Void = {}
+    /// Turns Always-on on or off, and pauses or resumes it (add-always-on D11). The App routes both through
+    /// `AlwaysOnController`, the only code that may start a background recording (D5).
+    public var alwaysOn: @MainActor (ShortcutAction) -> Void = { _ in }
 
     public init() {}
 
@@ -68,6 +79,7 @@ public struct ShortcutHandlers {
         case .undoAIEdit: undoAIEdit()
         case .openDictations: openDictations()
         case .openToday: openToday()
+        case .toggleAlwaysOn, .pauseAlwaysOn: alwaysOn(action)
         }
     }
 }
@@ -328,6 +340,8 @@ extension ShortcutAction {
         case .hideWhilePresenting: .hideWhilePresenting
         case .undoAIEdit: .undoAIEdit
         case .openDictations: .openDictations
+        case .toggleAlwaysOn: .toggleAlwaysOn
+        case .pauseAlwaysOn: .pauseAlwaysOn
         }
     }
 }
@@ -353,6 +367,10 @@ extension ShortcutAction {
         case .showHaloControls: .init(.n, modifiers: [.control, .shift, .command])
         case .hideWhilePresenting: .init(.h, modifiers: [.control, .shift, .command])
         case .undoAIEdit, .openDictations: nil
+        // Always-on (add-always-on D11). Neither chord is in Halo's table today, and neither uses
+        // Control-Option, which VoiceOver reserves.
+        case .toggleAlwaysOn: .init(.o, modifiers: [.control, .shift, .command])
+        case .pauseAlwaysOn: .init(.a, modifiers: [.control, .shift, .command])
         }
     }
 }
@@ -376,4 +394,8 @@ extension KeyboardShortcuts.Name {
         "hideWhilePresenting", initial: ShortcutAction.hideWhilePresenting.defaultShortcut)
     fileprivate static let undoAIEdit = Self("undoAIEdit")
     fileprivate static let openDictations = Self("openDictations")
+    fileprivate static let toggleAlwaysOn = Self(
+        "toggleAlwaysOn", initial: ShortcutAction.toggleAlwaysOn.defaultShortcut)
+    fileprivate static let pauseAlwaysOn = Self(
+        "pauseAlwaysOn", initial: ShortcutAction.pauseAlwaysOn.defaultShortcut)
 }
