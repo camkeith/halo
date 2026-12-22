@@ -354,25 +354,67 @@ extension BlockEdits.Document {
         return nil
     }
 
+    /// The item that one at `columns` on the line at `start` comes after in the same item, or at the top level: read up
+    /// past what is nested in it, blank lines and lazy words. Nil where that item or the top level holds none above, or
+    /// words, code or another block come after its last one.
+    func lastItem(at columns: Int, before start: Int) -> ItemMarker? {
+        var last: ItemMarker?
+        var bound: Int?
+        var content = 0
+        var cursor = previousLine(before: start)
+        while let current = cursor {
+            if !isBlank(current), !isLazyLine(current) {
+                let own = units.indentation(current.start, current.end).columns
+                if let item = itemMarker(current), !isThematicBreakLine(current),
+                    contentWidth(of: item) <= bound ?? .max
+                {
+                    if contentWidth(of: item) <= columns {
+                        content = contentWidth(of: item)
+                        break
+                    }
+                    last = item
+                }
+                bound = min(bound ?? own, own)
+                if bound == 0 { break }
+            }
+            cursor = previousLine(before: current.start)
+        }
+        // Four columns past the item's content, text that looks like an item is code.
+        return last.flatMap { $0.indentColumns < content + 4 ? $0 : nil }
+    }
+
+    /// The numbers of the list that holds `item`, at its indent.
+    func listNumbers(around item: ItemMarker) -> [Int] {
+        // The scan reads a list that starts four columns deep under words as those words.
+        guard let index = blockIndex(holding: item.line.start), blocks[index].range.location == item.line.start else {
+            return [item].compactMap(\.number)
+        }
+        let list = siblings(ofItemAt: index)
+        return (list.before + list.after).compactMap(\.number)
+    }
+
+    /// The number that goes on after `item` in its list, nil for a bullet.
+    func numberAfter(_ item: ItemMarker) -> Int? {
+        item.number.map { Self.nextNumber(in: listNumbers(around: item), last: $0) }
+    }
+
     func indent(at caret: Int) -> BlockEdits.KeyResult {
         let current = line(at: lineStart(containing: caret))
         guard let item = itemMarker(current), quoteContainer(current) == nil else { return .notApplicable }
         guard let sibling = earlierSibling(of: current) else { return .refuse }
-        let target = contentWidth(of: sibling)
-        let delta = target - item.indentColumns
+        // It goes beside the items already nested there, which sit further in than the sibling's content where tabs or four
+        // spaces indent the list.
+        let nested = lastItem(at: contentWidth(of: sibling), before: current.start)
+        let delta = (nested?.indentColumns ?? contentWidth(of: sibling)) - item.indentColumns
         guard delta > 0 else { return .refuse }
         let moved = [current] + nestedLines(after: item, from: current.next)
         var numbers: [Piece] = []
         var longer = 0
-        // The item now nests under its sibling: a numbered item continues a nested list directly above it at
-        // its new indent, or starts at 1; the old list's later items close the gap.
+        // The item now nests under its sibling: a numbered item goes on from the last one nested there, or starts at 1;
+        // the old list's later items close the gap.
         if let number = item.number, let range = item.numberRange, let index = blockIndex(holding: current.start) {
-            var newNumber = 1
-            if let above = previousLine(before: current.start), let other = itemMarker(above),
-                other.indentColumns == target, let value = other.number
-            {
-                newNumber = value + 1
-            }
+            let goesOn = nested.flatMap { $0.delimiter == item.delimiter ? numberAfter($0) : nil }
+            let newNumber = goesOn ?? 1
             if newNumber != number { numbers.append(Piece(range: range, text: String(newNumber), caret: nil)) }
             longer = String(newNumber).count - range.length
             // The old list's later items, if they counted up from this one, close the gap it leaves.
@@ -383,21 +425,22 @@ extension BlockEdits.Document {
     }
 
     /// The key's edit: an item's lines `moved` by `delta` columns, those nested in it by `longer` more, which its new
-    /// number adds, and the `later` lines that come to nest in it by `shift`, with the `numbers`. Where a tab sits in an
-    /// indent, code and raw HTML must come out unchanged and one level from where they were, or the key beeps: their
-    /// lines first take the spaces in front and keep their own tabs, and are counted in columns if that fails.
+    /// number adds, and each of the `later` lines that come to nest in it by its own shift, with the `numbers`. Where a
+    /// tab sits in an indent, code and raw HTML must come out unchanged and one level from where they were, or the key
+    /// beeps: their lines first take the spaces in front and keep their own tabs, and are counted in columns if that fails.
     func moving(
-        _ moved: [BlockScanner.Line], by delta: Int, longer: Int, later: [BlockScanner.Line] = [], shift: Int = 0,
+        _ moved: [BlockScanner.Line], by delta: Int, longer: Int, later: [(line: BlockScanner.Line, shift: Int)] = [],
         with numbers: [Piece], caret: Int
     ) -> BlockEdits.KeyResult {
+        let lines = moved + later.map(\.line)
         func edit(keeping code: Set<Int>) -> BlockEdits.Edit {
             let indents =
                 moved.enumerated().map { index, line in
                     movingIndent(line, by: index == 0 ? delta : delta + longer, keepsTabs: code.contains(line.start))
-                } + later.map { movingIndent($0, by: shift, keepsTabs: code.contains($0.start)) }
+                } + later.map { movingIndent($0.line, by: $0.shift, keepsTabs: code.contains($0.line.start)) }
             return finish(merged(indents + numbers), mapping: NSRange(location: caret, length: 0))
         }
-        guard (moved + later).contains(where: hasTabbedPrefix) else { return .edit(edit(keeping: [])) }
+        guard lines.contains(where: hasTabbedPrefix) else { return .edit(edit(keeping: [])) }
         // An empty item is read with a word in it, before and after.
         let isEmpty = moved.first.flatMap(itemMarker).map { units.isBlank($0.contentStart, $0.line.end) } ?? false
         func verbatim(_ text: String, itemAt offset: Int) -> [HaloMarkdown.VerbatimBlock] {
@@ -412,11 +455,12 @@ extension BlockEdits.Document {
             }
         }
         let blocks = verbatim(text, itemAt: caret)
+        let starts = lines.map(\.start)
         var code: Set<Int> = []
         let expected = blocks.map { block in
-            let lines = lineStart(containing: block.range.location)...block.range.end
-            code.formUnion((moved + later).map(\.start).filter(lines.contains))
-            let isMoved = moved.contains { lines.contains($0.start) }
+            let range = lineStart(containing: block.range.location)...block.range.end
+            code.formUnion(starts.filter(range.contains))
+            let isMoved = moved.contains { range.contains($0.start) }
             return (block.content, block.depth + (isMoved ? delta.signum() : 0))
         }
         for made in [edit(keeping: code), edit(keeping: [])] {
@@ -458,25 +502,61 @@ extension BlockEdits.Document {
             parent.delimiter == item.delimiter, let parentIndex = blockIndex(holding: parent.line.start)
         {
             // The item follows its parent in the parent's list.
-            let newNumber = parentNumber + 1
+            let newNumber = numberAfter(parent) ?? parentNumber + 1
             if newNumber != number { numbers.append(Piece(range: range, text: String(newNumber), caret: nil)) }
             longer = String(newNumber).count - range.length
             numbers += renumber(siblings(ofItemAt: parentIndex), from: newNumber)
         }
-        // The parent's later lines now follow the item, so they nest in it: at its content, where they are not yet.
-        var later: [BlockScanner.Line] = []
-        var shift = 0
+        // The parent's later lines now follow the item, so they nest in it.
+        var later: [(line: BlockScanner.Line, shift: Int)] = []
         if let last = moved.last, let next = nextLine(after: last, at: contentWidth(of: parent)) {
-            let column = units.indentation(next.start, next.end).columns
-            let content = contentWidth(of: item) + delta + longer
-            if column < content || column > content + 3 {
-                shift = content - column
-                later = nestedLines(past: column - 1, from: next.start)
+            let nested = lastItem(at: contentWidth(of: item), before: next.start).flatMap {
+                $0.indentColumns >= contentWidth(of: item) ? $0 : nil
             }
-            numbers += numberingLaterItems(
-                from: next, under: item, moved: moved, by: delta + longer, to: column + shift)
+            let under = linesComingUnder(item, of: parent, from: next, after: nested, by: delta + longer)
+            later = under.moved
+            numbers += numberingLaterItems(under.items, from: next, under: item, after: nested)
         }
-        return moving(moved, by: delta, longer: longer, later: later, shift: shift, with: numbers, caret: caret)
+        return moving(moved, by: delta, longer: longer, later: later, with: numbers, caret: caret)
+    }
+
+    /// The lines from `next` on that were nested in `parent` and come to nest in `item`, which goes `by` columns and whose
+    /// last nested item is `nested`: those that move, with their shifts, and the items of the list they start with. An
+    /// item goes beside the nested one. Any other line right in the parent stays at its column where it nests right in the
+    /// item there, and else goes beside the item before it, or to the item's content. The lines nested in it go along.
+    func linesComingUnder(
+        _ item: ItemMarker, of parent: ItemMarker, from next: BlockScanner.Line, after nested: ItemMarker?, by: Int
+    ) -> (moved: [(line: BlockScanner.Line, shift: Int)], items: [ItemMarker]) {
+        let content = contentWidth(of: item) + by
+        var last = nested.map { (column: $0.indentColumns + by, content: contentWidth(of: $0) + by) }
+        var moved: [(line: BlockScanner.Line, shift: Int)] = []
+        var items: [ItemMarker] = []
+        var isFirstList = true
+        var shift = 0
+        // The column the lines nested in the last item right in the parent sit at.
+        var inner = Int.max
+        for line in nestedLines(past: contentWidth(of: parent) - 1, from: next.start) {
+            let columns = units.indentation(line.start, line.end).columns
+            if columns < inner, line.start == next.start || !isInsideOpenRun(line.start) {
+                let own = isThematicBreakLine(line) ? nil : itemMarker(line)
+                let end = min(last?.content ?? .max, own == nil ? .max : content + 4)
+                let goesBeside = line.start == next.start && own != nil && last != nil
+                if goesBeside || columns + shift < content || columns + shift >= end {
+                    shift = (last?.column ?? content) - columns
+                }
+                last = own.map { (columns + shift, contentWidth(of: $0) + shift) }
+                inner = own.map(contentWidth) ?? .max
+                if let own, isFirstList,
+                    items.first.map({ $0.bullet == own.bullet && $0.delimiter == own.delimiter }) ?? true
+                {
+                    items.append(own)
+                } else {
+                    isFirstList = false
+                }
+            }
+            if shift != 0 { moved.append((line, shift)) }
+        }
+        return (moved, items)
     }
 
     /// The next line with words after `line`, words that only carry on the item left out, where it sits at `column` or
@@ -491,49 +571,23 @@ extension BlockEdits.Document {
         return nil
     }
 
-    /// New numbers for the list that starts at `next` and comes to nest in `item`, whose nested lines `moved` go by
-    /// `delta` columns: on from the item's own last nested item at `column`, or from one, because a list that starts at
-    /// another number would be read as words of the item (design D3). Another list than the item's own changes only
-    /// where it would be, and a list that repeats 1 not at all.
+    /// New numbers for the list of `items` that starts at `next` and comes to nest in `item`: on from `nested`, the item's
+    /// own last nested one, or from one, because a list that starts at another number would be read as words of the item
+    /// (design D3). Another list than the item's own changes only where it would be, and a list that repeats 1 not at all.
     func numberingLaterItems(
-        from next: BlockScanner.Line, under item: ItemMarker, moved: [BlockScanner.Line], by delta: Int, to column: Int
+        _ items: [ItemMarker], from next: BlockScanner.Line, under item: ItemMarker, after nested: ItemMarker?
     ) -> [Piece] {
-        guard let first = itemMarker(next), first.number != nil else { return [] }
-        let isOwn =
-            item.number != nil && first.indentColumns == item.indentColumns && first.delimiter == item.delimiter
+        guard let first = items.first, let delimiter = first.delimiter else { return [] }
+        let isOwn = delimiter == item.delimiter
         guard isOwn || previousLine(before: next.start).map(isBlank) == false else { return [] }
-        var start = 1
-        for line in moved.dropFirst().reversed() {
-            let columns = units.indentation(line.start, line.end).columns + delta
-            if columns > column { continue }
-            if columns == column, let nested = itemMarker(line), nested.delimiter == first.delimiter,
-                let number = nested.number
-            {
-                start = number + 1
-            }
-            break
+        var numbers = (isOwn ? [item] + items : items).compactMap(\.number)
+        let repeatsOne = numbers.count > 1 && Set(numbers) == [1]
+        guard let nested, nested.delimiter == delimiter, let last = nested.number else {
+            return repeatsOne ? [] : items.enumerated().flatMap { renumbered($0.element, to: 1 + $0.offset) }
         }
-        let items = itemsOfList(from: first)
-        let numbers = (isOwn ? [item] + items : items).compactMap(\.number)
-        if numbers.count > 1, Set(numbers) == [1] { return [] }
-        return items.enumerated().flatMap { renumbered($0.element, to: start + $0.offset) }
-    }
-
-    /// `first` and the later items of its list, read line by line at its indent: lines indented past them belong to an
-    /// item. The scan reads a list that starts four columns deep under words as those words.
-    func itemsOfList(from first: ItemMarker) -> [ItemMarker] {
-        var result = [first]
-        var cursor = first.line
-        while cursor.next < units.count, cursor.next != cursor.start {
-            cursor = line(at: cursor.next)
-            let columns = units.indentation(cursor.start, cursor.end).columns
-            if isBlank(cursor) || columns > first.indentColumns { continue }
-            guard columns == first.indentColumns, let item = itemMarker(cursor), item.bullet == first.bullet,
-                item.delimiter == first.delimiter
-            else { break }
-            result.append(item)
-        }
-        return result
+        numbers = listNumbers(around: nested) + (repeatsOne ? numbers : [])
+        let start = Self.nextNumber(in: numbers, last: last)
+        return items.enumerated().flatMap { renumbered($0.element, to: start == last ? last : start + $0.offset) }
     }
 
     // MARK: Backspace

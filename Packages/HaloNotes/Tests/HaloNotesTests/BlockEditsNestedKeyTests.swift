@@ -122,6 +122,129 @@ import Testing
         expect("tab", "- a\n- ‸\n\n\tb", "- a\n  - ‸\n\n      b", typed: "n", blocks: ["ul", "  li - a", "    li - n"])
     }
 
+    // MARK: Items beside the ones that moved
+
+    /// The parent's later items come to nest in the moved item beside its own, not in the last of those, where the list
+    /// is indented by four spaces or tabs and Halo's Tab nested one by two.
+    @Test func laterItemsNestBesideTheMovedItemsOwn() {
+        let tree = ["ul", "  li - a", "  li - b", "    li - c", "    li - d", "  li - e"]
+        for (note, after) in [
+            ("- a\n    - b‸\n      - c\n    - d\n- e", "- a\n- b‸\n  - c\n  - d\n- e"),
+            ("- a\n\t- b‸\n      - c\n\t- d\n- e", "- a\n- b‸\n  - c\n  - d\n- e"),
+            ("- a\r\n\t- b‸\r\n\t  - c\r\n\t- d\r\n- e", "- a\r\n- b‸\r\n  - c\r\n  - d\r\n- e"),
+        ] {
+            expect("shift-tab", note, after, blocks: tree)
+        }
+        for key in ["return", "backspace"] {
+            expect(
+                key, "- a\n    - ‸\n      - c\n    - d\n- e", "- a\n- ‸\n  - c\n  - d\n- e", typed: "b", blocks: tree)
+            expect(
+                key, "- a\n\t- ‸\n      - c\n\t- d\n- e", "- a\n- ‸\n  - c\n  - d\n- e", typed: "b", blocks: tree)
+        }
+        // What is nested in them goes along, and so do a loose list's paragraphs and code.
+        expect(
+            "shift-tab", "- a\n    - b‸\n      - c\n        - x\n    - d\n      - y",
+            "- a\n- b‸\n  - c\n    - x\n  - d\n    - y",
+            blocks: ["ul", "  li - a", "  li - b", "    li - c", "      li - x", "    li - d", "      li - y"])
+        expect(
+            "shift-tab", "- a\n    - b‸\n      - c\n\n    more\n\n    - d\n\n          code",
+            "- a\n- b‸\n  - c\n\n  more\n\n  - d\n\n        code")
+        // Only a list still open takes them: under words of the moved item they stay where they are.
+        expect(
+            "shift-tab", "- a\n    - b‸\n      - c\n\n      more\n    - d", "- a\n- b‸\n  - c\n\n  more\n    - d",
+            blocks: ["ul", "  li - a", "  li - b", "    li - c", "    li - d"])
+        // A tab already sits beside a tab.
+        expect("shift-tab", "- a\n\t- b‸\n\t\t- c\n\t- d", "- a\n- b‸\n\t- c\n\t- d")
+    }
+
+    /// Numbers go on from the moved item's own, whichever column its list sits at, and a list that repeats one number
+    /// goes on repeating it.
+    @Test func laterNumbersGoOnFromTheMovedItemsOwn() {
+        expect(
+            "shift-tab", "1. a\n    1. b‸\n       1. x\n    2. c\n    3. d", "1. a\n2. b‸\n   1. x\n   2. c\n   3. d",
+            blocks: ["ol", "  li 1. a", "  li 2. b", "    li 1. x", "    li 2. c", "    li 3. d"])
+        expect(
+            "shift-tab", "1. a\n   1. b‸\n      1. x\n      1. y\n   2. c\n   3. d",
+            "1. a\n2. b‸\n   1. x\n   1. y\n   1. c\n   1. d")
+        expect(
+            "shift-tab", "1. a\n   1. b‸\n      1. x\n      2. y\n   1. c", "1. a\n2. b‸\n   1. x\n   2. y\n   3. c")
+        expect("shift-tab", "1. a\n   1. b‸\n      1. x\n   1. c", "1. a\n2. b‸\n   1. x\n   1. c")
+        // The parent's list repeats one number too.
+        expect("shift-tab", "1. a\n   1. b‸\n1. c", "1. a\n1. b‸\n1. c")
+        expect("return", "1. a\n   - x\n1. b\n   1. ‸", "1. a\n   - x\n1. b\n1. ‸")
+    }
+
+    /// Later lines at more than one column all stay in the moved item.
+    @Test func laterLinesAtSeveralColumnsStayNested() {
+        expect(
+            "shift-tab", "- a\n\t1. b‸\n\t- c\n  - d\n- e", "- a\n1. b‸\n\t- c\n    - d\n- e",
+            blocks: ["ul", "  li - a", "ol", "  li 1. b", "    li - c", "    li - d", "ul", "  li - e"])
+        expect(
+            "shift-tab", "9. a\n\t1. b‸\n\t2. c\n   3. d", "9. a\n10. b‸\n\t1. c\n    2. d",
+            blocks: ["ol", "  li 9. a", "  li 10. b", "    li 1. c", "    li 2. d"])
+        expect(
+            "shift-tab", "9. a\n    1. b‸\n    2. c\n\n   more", "9. a\n10. b‸\n    1. c\n\n    more",
+            blocks: ["ol", "  li 9. a", "  li 10. b", "    li 1. c"])
+    }
+
+    /// Tab puts an item at the end of the list it joins: its number goes on from the last item there, whatever that
+    /// holds, and Return goes on from it.
+    @Test func tabCountsOnInTheListItJoins() {
+        for (note, after, next) in [
+            ("1. a\n   1. b\n2. c‸", "1. a\n   1. b\n   2. c‸", "   3. "),
+            ("1. a\n   1. b\n      1. c\n2. d‸", "1. a\n   1. b\n      1. c\n   2. d‸", "   3. "),
+            ("1. a\n   1. b\n      - c\n2. d‸\n3. e", "1. a\n   1. b\n      - c\n   2. d‸\n2. e", "   3. "),
+            ("1. a\n\n   1. b\n\n2. c‸", "1. a\n\n   1. b\n\n   2. c‸", "   3. "),
+            ("1. a\n   1. b\n      more\n2. c‸", "1. a\n   1. b\n      more\n   2. c‸", "   3. "),
+            ("1. a\n   1. b\nlazy\n2. c‸", "1. a\n   1. b\nlazy\n   2. c‸", "   3. "),
+            ("1. a\n   1. b\n\n      more\n2. c‸", "1. a\n   1. b\n\n      more\n   2. c‸", "   3. "),
+            (
+                "1. a\n   1. b\n\n      ```\n      7. x\n      ```\n2. c‸",
+                "1. a\n   1. b\n\n      ```\n      7. x\n      ```\n   2. c‸", "   3. "
+            ),
+            ("1. a\r\n   1. b\r\n      1. c\r\n2. d‸", "1. a\r\n   1. b\r\n      1. c\r\n   2. d‸", "   3. "),
+            ("1) a\n   1) b\n      - c\n2) d‸", "1) a\n   1) b\n      - c\n   2) d‸", "   3) "),
+            ("1. a\n   8. b\n      - x\n2. c‸\n   - y", "1. a\n   8. b\n      - x\n   9. c‸\n      - y", "   10. "),
+            ("1. a\n   9. b\n2. c‸\n   - y", "1. a\n   9. b\n   10. c‸\n       - y", "   11. "),
+            // A list of all 1. stays one.
+            ("1. a\n   1. b\n   1. c\n1. d‸", "1. a\n   1. b\n   1. c\n   1. d‸", "   1. "),
+            (
+                "1. a\n   1. b\n      - x\n   1. c\n      - y\n1. d‸",
+                "1. a\n   1. b\n      - x\n   1. c\n      - y\n   1. d‸", "   1. "
+            ),
+            // Another list, or words of the item around it, starts one of its own.
+            ("1. a\n   1) b\n2. c‸", "1. a\n   1) b\n   1. c‸", "   2. "),
+            ("1. a\n   4. b\n\n   more\n2. c‸", "1. a\n   4. b\n\n   more\n   1. c‸", "   2. "),
+            ("1. a\n   ```\n   5. x\n   ```\n2. b‸", "1. a\n   ```\n   5. x\n   ```\n   1. b‸", "   2. "),
+            ("1. a\n\n       5. x\n2. b‸", "1. a\n\n       5. x\n   1. b‸", "   2. "),
+        ] {
+            expect("tab", note, after)
+            let (text, selection) = Marked.parse(after)
+            let edit = BlockEdits.returnKey(in: text, selection: selection)
+            let ending = note.contains("\r\n") ? "\r\n" : "\n"
+            #expect(
+                edit.map { Marked.show($0.change.text, $0.selection) }?.contains(ending + next + "‸") == true,
+                "return in \(text.debugDescription)")
+        }
+    }
+
+    /// A nested list indented with tabs or four spaces keeps its column for the item Tab puts at its end, so the next
+    /// Tab nests it in the one above.
+    @Test func tabJoinsAListAtItsColumn() {
+        for indent in ["\t", "    "] {
+            expect(
+                "tab", "1. a\n\(indent)1. b\n\(indent)\(indent)1. c\n2. d‸",
+                "1. a\n\(indent)1. b\n\(indent)\(indent)1. c\n    2. d‸",
+                blocks: ["ol", "  li 1. a", "    li 1. b", "      li 1. c", "    li 2. d"])
+            expect("tab", "- a\n\(indent)- b\n- c‸\n  - x", "- a\n\(indent)- b\n    - c‸\n      - x")
+            expect(
+                "tab", "- a\n\(indent)- b\n    - c‸", "- a\n\(indent)- b\n      - c‸",
+                blocks: ["ul", "  li - a", "    li - b", "      li - c"])
+        }
+        // Text that only looks like an item at that column does not count.
+        expect("tab", "- a\n\n      - x\n- b‸", "- a\n\n      - x\n  - b‸")
+    }
+
     // MARK: Another block between two items
 
     /// A heading, quote, rule, fence or paragraph under an item ends it, with no blank line needed, so the item after it
