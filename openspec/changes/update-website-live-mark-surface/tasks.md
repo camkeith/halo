@@ -10,6 +10,9 @@
     heights in every keyframe; a jump laps, and the greatest amplitude is 0.031 of the box, inside the
     maximum of 0.069; every polygon has 19 points; a level that only drifts never laps; the painted
     edge (the keyframes interpolated) is flat 80 ms after the last change, inside the app's 300 ms.
+  - Committed as `website/tests/meter.test.mjs` (`node --test`, run by `make site-check`), which reads
+    the numbers from `tokens.css`: held level, jump and settle, still segment, and one shape with flat
+    ends over a demo script. Each of six deliberate breaks in `meter.ts` failed at least one test.
   - A sample and the scripted point it meets can land on the same instant; the later state wins there,
     so the keyframe times always rise and Motion never sees a repeated time.
 
