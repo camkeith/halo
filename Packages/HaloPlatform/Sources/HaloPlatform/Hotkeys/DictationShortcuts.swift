@@ -133,6 +133,19 @@ public struct ShortcutLookup: Sendable {
     ) -> ShortcutLookup {
         ShortcutLookup(menuKey: { menuKeys[$0] }, chord: { chords[$0] })
     }
+
+    /// This lookup without `actions`: they read as unrecorded, so no surface shows them and no recorder refuses
+    /// their chords.
+    public func withholding(_ actions: Set<ShortcutAction>) -> ShortcutLookup {
+        ShortcutLookup(
+            menuKey: { [menuKey] in actions.contains($0) ? nil : menuKey($0) },
+            chord: { [chord] in actions.contains($0) ? nil : chord($0) })
+    }
+}
+
+extension ShortcutAction {
+    /// Always-on's two actions (add-always-on D11).
+    public static let alwaysOnActions: Set<ShortcutAction> = [.toggleAlwaysOn, .pauseAlwaysOn]
 }
 
 public enum DictationShortcuts {
@@ -187,11 +200,16 @@ public final class LiveShortcuts {
     /// the dictation controller's (improve-notch-island D20).
     public var handlers = ShortcutHandlers()
 
+    /// Actions this build does not offer: never registered with macOS, so their default chords stay free for other
+    /// apps, and absent from `lookup`. The App empties it before `install()` when it offers Always-on (add-always-on
+    /// D16).
+    public var withheld = ShortcutAction.alwaysOnActions
+
     /// Installs the always-on handlers for every action except pause (Record Meeting among them), and keeps the
     /// pause name disabled: Halo registers the pause chord itself, only during a locked session, through
     /// `SessionKeyRegistrar`.
     public func install() {
-        for action in Self.alwaysOn {
+        for action in Self.alwaysOn where !withheld.contains(action) {
             KeyboardShortcuts.onKeyDown(for: action.name) { [weak self] in self?.handlers.handle(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
@@ -237,7 +255,7 @@ public final class LiveShortcuts {
     public func conflicts(sessionHeld: Set<SessionHotkey>) -> [ShortcutAction: ShortcutConflict] {
         let probe = CarbonSessionHotkeys { _ in }
         var result: [ShortcutAction: ShortcutConflict] = [:]
-        for action in ShortcutAction.allCases {
+        for action in ShortcutAction.allCases where !withheld.contains(action) {
             guard let shortcut = KeyboardShortcuts.getShortcut(for: action.name) else { continue }
             let chord = SessionHotkey(shortcut)
             let takenBySystem = shortcut.isTakenBySystem
@@ -269,7 +287,8 @@ public final class LiveShortcuts {
                 else { return nil }
                 return MenuKeyEquivalent(keyEquivalent: key, modifierMask: shortcut.modifiers)
             },
-            chord: { action in KeyboardShortcuts.getShortcut(for: action.name).map(SessionHotkey.init) })
+            chord: { action in KeyboardShortcuts.getShortcut(for: action.name).map(SessionHotkey.init) }
+        ).withholding(withheld)
     }
 
     /// The other actions' shortcuts, for the duplicate check.

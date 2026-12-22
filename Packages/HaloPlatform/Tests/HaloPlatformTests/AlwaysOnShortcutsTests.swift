@@ -55,4 +55,24 @@ struct AlwaysOnShortcutsTests {
         handlers.handle(.pauseAlwaysOn)
         #expect(calls == ["toggleAlwaysOn", "pauseAlwaysOn"])
     }
+
+    /// A build that does not offer Always-on shows neither chord anywhere and leaves both free for another action.
+    @Test func withheldActionsReadAsUnrecorded() {
+        let menuKeys = [
+            ShortcutAction.toggleAlwaysOn: MenuKeyEquivalent(
+                keyEquivalent: "o", modifierMask: [.control, .shift, .command]),
+            .recordMeeting: MenuKeyEquivalent(keyEquivalent: "r", modifierMask: [.option, .command]),
+        ]
+        let recorded = ShortcutLookup.fixed(
+            menuKeys: menuKeys,
+            chords: [
+                .toggleAlwaysOn: Self.controlShiftCommandO, .recordMeeting: DictationShortcuts.recordMeetingDefault,
+            ])
+        let lookup = recorded.withholding(ShortcutAction.alwaysOnActions)
+        #expect(lookup.menuKey(.toggleAlwaysOn) == nil)
+        #expect(lookup.chord(.toggleAlwaysOn) == nil)
+        #expect(lookup.menuKey(.recordMeeting) == menuKeys[.recordMeeting])
+        #expect(lookup.chord(.recordMeeting) == DictationShortcuts.recordMeetingDefault)
+        #expect(ShortcutAction.alwaysOnActions == [.toggleAlwaysOn, .pauseAlwaysOn])
+    }
 }

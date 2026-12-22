@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Carbon
 import CoreAudio
@@ -273,16 +274,16 @@ import Synchronization
 }
 
 extension AlwaysOnEnvironment.Sources {
-    /// The live sources. `resolvedInput`, `microphoneAllowed` and `freeSpace` come from the app, which knows the
-    /// chosen device, the permission and the library's volume.
+    /// The live sources. `resolvedInput` and `freeSpace` come from the app, which knows the chosen device and the
+    /// library's volume.
     public static func live(
         resolvedInput: @escaping @MainActor @Sendable () -> InputDevice?,
-        microphoneAllowed: @escaping @MainActor @Sendable () -> Bool,
         freeSpace: @escaping @MainActor @Sendable () -> Int64?
     ) -> Self {
         Self(
             events: { AlwaysOnEnvironment.liveEvents() }, resolvedInput: resolvedInput,
-            microphoneAllowed: microphoneAllowed, lid: { ClamshellState.read() },
+            microphoneAllowed: { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized },
+            lid: { ClamshellState.read() },
             secureInput: { IsSecureEventInputEnabled() }, freeSpace: freeSpace,
             power: { AlwaysOnEnvironment.livePower() }, session: { AlwaysOnEnvironment.liveSession() },
             tick: { try await Task.sleep(for: .seconds(1)) })

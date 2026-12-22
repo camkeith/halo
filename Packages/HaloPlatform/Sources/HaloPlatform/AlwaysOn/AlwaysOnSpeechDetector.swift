@@ -16,14 +16,14 @@ extension SpeechServiceClient: AlwaysOnSpeech {}
 /// service lost (an interruption, a relaunch) throws on the next append, which the recorder reports as
 /// `speechUnavailable`; the service itself has no idle timeout for a session.
 ///
-/// Do not wire it into the app before task 4.1: until then the service serves an `alwaysOn` session as a dictation
-/// session, which keeps the samples and schedules a transcription. Task 4.3 checks that nothing in App/ uses it.
+/// Until task 4.1 the service serves an `alwaysOn` session as a dictation session, which keeps the samples and
+/// schedules a transcription. The App offers Always-on only once that is done (`AlwaysOnOffer.missing`, D16).
 public struct AlwaysOnSpeechDetector: AlwaysOnDetector {
     private let speech: any AlwaysOnSpeech
-    private let language: @Sendable () -> DictationLanguage
+    private let language: @Sendable () async -> DictationLanguage
 
     /// `language` is read at each `open()`, so a changed setting takes effect at the next piece.
-    public init(speech: any AlwaysOnSpeech, language: @escaping @Sendable () -> DictationLanguage) {
+    public init(speech: any AlwaysOnSpeech, language: @escaping @Sendable () async -> DictationLanguage) {
         self.speech = speech
         self.language = language
     }
@@ -32,7 +32,8 @@ public struct AlwaysOnSpeechDetector: AlwaysOnDetector {
     /// detector is missing.
     public func open() async throws -> UUID {
         let id = UUID()
-        _ = try await speech.beginSession(SpeechSessionRequest(sessionID: id, language: language(), kind: .alwaysOn))
+        let language = await language()
+        _ = try await speech.beginSession(SpeechSessionRequest(sessionID: id, language: language, kind: .alwaysOn))
         return id
     }
 
