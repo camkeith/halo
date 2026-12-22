@@ -53,6 +53,7 @@ import Testing
         ("I\u{2019}ll be sober, and we\u{2018}re glad", ["sober", "glad"], ["ill", "sober", "glad"]),
         ("I haven't smoked and couldn't've slept", ["smoked", "slept"], ["havent", "smoked", "couldntve", "slept"]),
         ("I cannot sleep and dont drink", ["sleep", "drink"], ["cannot", "sleep", "dont", "drink"]),
+        ("hes working 'til Friday", ["working"], ["hes", "working", "til"]),
         ("Jon's doctor is O'Brien", ["jon", "doctor", "brien"], ["jon", "doctor", "obrien"]),
         ("N'Dour sings", ["dour", "sings"], ["ndour", "sings"]),
     ])

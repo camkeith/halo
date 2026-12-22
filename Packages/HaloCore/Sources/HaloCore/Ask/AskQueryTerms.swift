@@ -1020,9 +1020,9 @@ public enum AskQueryTerms {
 
     /// Without those that are also a word, such as "well" and "were".
     private static let joinedContractions: Set<String> = [
-        "aint", "arent", "cannot", "cant", "couldnt", "didnt", "doesnt", "dont", "hadnt", "hasnt", "havent", "isnt",
-        "ive", "mustnt", "neednt", "shouldnt", "theyll", "theyre", "theyve", "wasnt", "werent", "weve", "wont",
-        "wouldnt", "youll", "youre", "youve",
+        "aint", "arent", "cannot", "cant", "couldnt", "didnt", "doesnt", "dont", "hadnt", "hasnt", "havent", "hes",
+        "isnt", "ive", "mustnt", "neednt", "shes", "shouldnt", "thats", "theres", "theyll", "theyre", "theyve", "til",
+        "wasnt", "werent", "weve", "whats", "wont", "wouldnt", "youll", "youre", "youve",
     ]
 
     // MARK: - Stop words
