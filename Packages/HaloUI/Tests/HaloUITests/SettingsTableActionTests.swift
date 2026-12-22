@@ -5,6 +5,15 @@ import Testing
 @testable import HaloUI
 
 @MainActor @Suite(.serialized) struct SettingsTableActionTests {
+    /// Over a scroll bar that always shows, the header ends in the table's corner view: `ground`, as the header is.
+    @Test func theHeadersCornerIsGround() throws {
+        let state = DictionarySettingsViewState(rows: [.init(id: "word", word: "Szaphir")])
+        let window = host(DictionarySettingsView(state: state, actions: .init()))
+        defer { window.close() }
+        let table = try #require(descendants(of: window.contentView).compactMap { $0 as? NSTableView }.first)
+        #expect(table.cornerView is LedgerTableCorner)
+    }
+
     @Test func dictionaryHeadersAndSuggestionsHaveNoEditAction() async throws {
         let state = DictionarySettingsViewState(
             rows: [.init(id: "word", word: "Szaphir", learned: .init(date: .now, path: nil))],
