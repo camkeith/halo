@@ -14,7 +14,8 @@ in `make test` by default, in `make build` or in CI.
 
 ## Data
 
-`make personalization-eval-data` runs `prep.py` with pinned pyarrow 26.0.1 and huggingface_hub 2.5.0. It downloads
+`make personalization-eval-data` runs `prep.py` with pinned pyarrow 26.0.1 and huggingface_hub 2.5.0, then
+`dictionary.py build` (standard library, no network). It downloads
 the dev split of `argmaxinc/contextual-earnings22` at revision `59d7f94771cc197984d8038e494c83abeff87282`
 (`data/dev-00000-of-00001.parquet`, 46,449,980 bytes), checks its SHA-256, and writes to `build/eval/earnings22-dev/`:
 
@@ -24,6 +25,8 @@ the dev split of `argmaxinc/contextual-earnings22` at revision `59d7f94771cc1979
 - `cases.json`: per clip the reference `text`, `dictionary` (the names spoken in it) and `keywords` (the whole call's
   list of names, about 20, most not spoken in the clip), the `call`, the clip's `start`, and `speakers` (who says each
   spoken name, found in Rev's transcript by the words around it; a name that cannot be placed is left out).
+
+- `dictionary.json`: the 1,000-term dictionary of the recall benchmark, resolved from the committed indexes (below).
 
 The data is Rev's Earnings-22 through argmaxinc, CC-BY-SA-4.0. It stays in `build/` (gitignored) and is never
 committed or bundled.
@@ -59,6 +62,50 @@ pass the same variable to both stages below (`TEST_RUNNER_HALO_EARNINGS_SPLIT=te
 
 Both stages skip with a message when their input files are missing, and neither touches the network. The gates were set on
 the dev split; the test split does not meet the first two (Ultra plus snap 61.9%, with more than 2 extra false alarms).
+
+## Dictionary recall with 1,000 saved terms (add-dictionary-recall-bench)
+
+How often a dictionary of a thousand saved words puts a person's own word in the transcript, how often a word the
+speech model already had right survives, and what the dictionary costs in wrong names.
+
+`dictionary.py` draws that dictionary once and resolves it for the harness. It is standard library only and never
+uses the network:
+
+```sh
+/usr/bin/python3 -I Evals/personalization/dictionary.py draw      # once per split: writes dictionary-<split>.json
+/usr/bin/python3 -I Evals/personalization/dictionary.py build     # every run: writes build/eval/.../dictionary.json
+/usr/bin/python3 -I Evals/personalization/dictionary.py selftest  # offline checks, also run by make bench-check
+```
+
+The committed `dictionary-dev.json` holds **indexes only**: no name, transcript or audio is ever committed. It names
+every term either as one index into the split's name pool (every distinct name of its keyword lists, in first
+appearance order) or as two indexes into that pool's word pool. `build` resolves them against the prepared
+`cases.json`, checks the SHA-256 of the resolved terms, and writes the terms the two stages read; prepared clips that
+rebuild other terms are refused.
+
+The dev split has 9 calls and 100 distinct names in all, so the dictionary is **100 real names and 900 drawn terms**:
+two-word terms that join words of two different names, drawn with `random.Random(0)`, never folding to a name or to
+each other and never appearing in a clip's reference text. The drawn terms make the dictionary a thousand terms long,
+which is what the 50-term boost cap, snap's cost and the risk to everyday words depend on; they are not real names,
+and every published figure names both counts (design.md D1 and D7).
+
+Both stages then score two use histories of that one dictionary:
+
+- **cold**: nothing starred, nothing used, so Halo boosts the first 50 terms of the stored order (5 real names in the
+  committed drawing).
+- **warm**: the clip's own call keywords used most recently, so Halo boosts those first.
+
+Each row is snapped with the whole 1,000-term dictionary, as a dictation is. Stage 2 reports hard-term recall (names
+Ultra alone did not write), easy-term retention (names it did) and distractor false alarms per 1,000 reference words,
+in the report's `terms` section, beside the run's Mac, loads and model pins from
+`build/eval/personalization-run.json`. To publish it next to the word error rates:
+
+```sh
+make bench-publish RUN=<run> TERMS=build/eval/personalization-report.json
+```
+
+`bench.py publish --terms` refuses anything but a whole dev-split run of 100 clips against 1,000 terms, and How Halo
+is measured draws the table only once the block exists.
 
 ## Learned spellings (add-word-calibration D16)
 
