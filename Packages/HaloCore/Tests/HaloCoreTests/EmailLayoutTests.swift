@@ -171,6 +171,13 @@ import Testing
         "Hi Jon - the deck is in.",
         "Dear",
         "Hi Jon Cameron Keith Jones Smith, the deck is in.",
+        "Hi, Jon sent the deck.",
+        "Hi, Jon can you send the deck?",
+        "Hi, there is a problem with the build.",
+        "Hi, Jon, Cameron, the deck is in.",
+        "Hi, Jon.",
+        "Good morning. Jon, the deck is in.",
+        "Hi! Team, the build is done.",
     ])
     func anUncertainGreetingStays(text: String) {
         #expect(apply(text) == text)
@@ -193,6 +200,33 @@ import Testing
     ])
     func moreGreetings(text: String, expected: String) {
         #expect(laidOut(text) == expected)
+    }
+
+    /// The engine also writes a comma after the greeting word. The name after it is greeted, never the start of the
+    /// body.
+    @Test(arguments: [
+        ("Hi, Jon, can you send the deck?", "Hi, Jon,\n\nCan you send the deck?"),
+        ("Good morning, Jon. The deck is in.", "Good morning, Jon,\n\nThe deck is in."),
+        ("Hi, Jon! The deck is in.", "Hi, Jon!\n\nThe deck is in."),
+        ("Hello, team, the deck is in.", "Hello, team,\n\nThe deck is in."),
+        ("Dear, Dr. Smith, the deck is in.", "Dear, Dr. Smith,\n\nThe deck is in."),
+        ("Hi, Jon and Cameron, the deck is in.", "Hi, Jon and Cameron,\n\nThe deck is in."),
+        ("Hi, Jon Can you look?", "Hi, Jon,\n\nCan you look?"),
+        ("Hi, I wanted to ask", "Hi,\n\nI wanted to ask"),
+        ("Hi. Jon sent the deck.", "Hi,\n\nJon sent the deck."),
+        ("Hi, Jon, the deck is in. Thanks, Jon.", "Hi, Jon,\n\nThe deck is in. Thanks, Jon."),
+    ])
+    func aCommaAfterTheGreetingWord(text: String, expected: String) {
+        #expect(laidOut(text) == expected)
+    }
+
+    @Test func aCommaAfterTheGreetingWordInLowercase() {
+        #expect(
+            apply("hi, Jon. The deck is in.", lowercase: true) == "hi, Jon,\n\nthe deck is in.")
+    }
+
+    @Test func aNameOnTheLineBelowTheGreetingStaysThere() {
+        #expect(apply("Hi,\nJon sent the deck.") == "Hi,\nJon sent the deck.")
     }
 
     @Test func theBodyStartsWithACapitalUnlessTheWordHasItsOwnCase() {
@@ -242,6 +276,8 @@ import Testing
         "The deck is in. Thanks All",
         "The deck is in. Thanks Again",
         "Hi Dr. Smith, the deck is in. Thanks, Smith.",
+        "Hi Jon can you send the deck? Thanks, Jon.",
+        "Hi, Jon can you send the deck? Thanks, Jon.",
     ])
     func notASignature(text: String) {
         #expect(!apply(text).contains("Thanks,\n"))
@@ -257,7 +293,7 @@ import Testing
     @Test func noCombinationLosesAWord() {
         let greetings = [
             "", "Hi", "Hi Jon", "Hi Jon,", "Hi Jon.", "Hi Jon!", "Dear Dr. Smith,", "Dear Dr.", "Hello,",
-            "Good morning",
+            "Good morning", "Hi, Jon", "Hi, Jon,", "Good morning, Jon.", "Hi. Jon,",
             "Hi Jon and Cameron", "HI JON,", "\"Hi Jon,\"", "Hi \u{7530}\u{4E2D},",
             "Hi \u{1F600}",
         ]
@@ -281,7 +317,7 @@ import Testing
                             "\(text.debugDescription)")
                         #expect(apply(result, lowercase: lowercase) == result, "\(text.debugDescription)")
                     }
-                    #expect(!apply(text).contains(",\n\nJon can"))
+                    #expect(!apply(text).contains(",\n\nJon can") && !apply(text).contains(",\n\nJon,"))
                 }
             }
         }

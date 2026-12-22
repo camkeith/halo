@@ -87,7 +87,9 @@ public enum EmailLayout {
         let greeting = (caretBefore?.allSatisfy(\.isWhitespace) ?? true) ? greeting(in: words, of: text) : nil
         let signOff =
             (caretAfter.map(StyleFinisher.endsTheLine) ?? true)
-            ? signOff(in: words, of: text, after: greeting?.lastWord ?? -1, greeted: greeting?.names ?? []) : nil
+            ? signOff(
+                in: words, of: text, after: greeting?.lastWord ?? -1,
+                greeted: greeting?.names ?? greetedNames(in: words)) : nil
         // The body must keep at least one word of its own.
         let bodyStart = greeting.map { $0.lastWord + 1 } ?? 0
         let bodyEnd = signOff.map { $0.firstWord - 1 } ?? words.count - 1
@@ -178,15 +180,21 @@ public enum EmailLayout {
                 // A single letter with a period is an initial, and more of the name may follow.
                 if word.core.count == 1, word.trail == "." { return nil }
             }
+            let newLine = text[word.end..<next.start].contains(where: \.isNewline)
+            let named = inPhrase && !newLine && (next.isName || next.isGroup || next.isTitle)
             switch word.trail {
             case ",":
+                // "Hi, Jon, the deck": the engine also writes a comma after the greeting word, and the name that
+                // follows still belongs to the greeting.
+                if named { continue }
                 // "Hi Jon, Cameron, the deck": a list of people, whose end Halo cannot see.
                 if !inPhrase, next.isName, next.trail == "," { return nil }
                 return Greeting(lastWord: index, names: names, needsComma: false)
-            case ".": return Greeting(lastWord: index, names: names, needsComma: true)
-            case "!": return Greeting(lastWord: index, names: names, needsComma: false)
+            case ".", "!":
+                // "Good morning. Jon, the deck": nothing says whether the name still belongs to the greeting.
+                if named, !next.trail.isEmpty { return nil }
+                return Greeting(lastWord: index, names: names, needsComma: word.trail == ".")
             case "":
-                let newLine = text[word.end..<next.start].contains(where: \.isNewline)
                 if newLine || (next.startsBody && !next.isGroup) {
                     return Greeting(lastWord: index, names: names, needsComma: true)
                 }
@@ -194,6 +202,13 @@ public enum EmailLayout {
             }
         }
         return nil
+    }
+
+    /// The names right after a greeting phrase whose end Halo cannot see ("Hi Jon can you"): it is still Jon whom the
+    /// email greets, so "Thanks, Jon." is no signature.
+    static func greetedNames(in words: [Word]) -> [String] {
+        guard let phrase = match(greetings, in: words, at: 0) else { return [] }
+        return words[phrase...].prefix(greetingLimit).prefix { $0.isName }.map(\.lower)
     }
 
     // MARK: Sign-off
