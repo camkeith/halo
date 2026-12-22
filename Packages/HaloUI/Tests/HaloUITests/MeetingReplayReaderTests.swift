@@ -406,16 +406,28 @@ import Testing
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
     }
 
-    /// Whether a line's words stand between the toolbar and the player: the page's content can run under both, and
-    /// SwiftUI can hold a second, hidden view for a line.
-    static func shows(_ index: Int, in scroll: NSScrollView) -> Bool {
+    /// The view that shows a line's words, in the scroll view; SwiftUI can hold a second, hidden one.
+    private static func words(_ index: Int, in scroll: NSScrollView) -> NSRect? {
+        all(ReadingTextView.self, in: scroll).first {
+            $0.string.hasPrefix("Segment \(index) ") && !$0.isHiddenOrHasHiddenAncestor
+        }.map { $0.convert($0.bounds, to: scroll) }
+    }
+
+    /// The scroll view between the toolbar and the player; its content can run under both.
+    private static func page(of scroll: NSScrollView) -> (top: CGFloat, bottom: CGFloat) {
         let clip = scroll.contentView.frame
-        return all(ReadingTextView.self, in: scroll).contains {
-            guard $0.string.hasPrefix("Segment \(index) "), !$0.isHiddenOrHasHiddenAncestor else { return false }
-            let line = $0.convert($0.bounds, to: scroll)
-            return line.minY >= clip.minY + scroll.contentInsets.top - 1
-                && line.maxY <= clip.maxY - scroll.contentInsets.bottom + 1
-        }
+        return (clip.minY + scroll.contentInsets.top, clip.maxY - scroll.contentInsets.bottom)
+    }
+
+    static func shows(_ index: Int, in scroll: NSScrollView) -> Bool {
+        let page = page(of: scroll)
+        return words(index, in: scroll).map { $0.minY >= page.top - 1 && $0.maxY <= page.bottom + 1 } ?? false
+    }
+
+    /// How far down the page a line's words stand, as SwiftUI counts an anchor: 0 at its top, 1 at its bottom.
+    static func place(_ index: Int, in scroll: NSScrollView) -> CGFloat? {
+        let page = page(of: scroll)
+        return words(index, in: scroll).map { ($0.minY - page.top) / (page.bottom - page.top - $0.height) }
     }
 
     /// Other suites share the main thread and can hold it for seconds, so a wait also gets its turns, not only its time.
@@ -492,7 +504,23 @@ import Testing
 
     private static let long = segments((0..<300).map { "Segment \($0) with a few more words" })
 
-    /// The page scrolls itself to the line being spoken, above the player, and goes on following; a wheel stops it.
+    /// A cited line opens in the middle of the page, also when SwiftUI has not built it yet.
+    @Test func aCitedLineOpensInTheMiddle() async throws {
+        let (window, host) = Self.host(
+            MeetingView(
+                state: Self.state(Self.long), actions: MeetingViewActions(), citedSegmentID: "s150",
+                replay: Self.reader(Self.long)
+            )
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 90) })
+        defer { window.close() }
+        let scroll = try #require(Self.all(NSScrollView.self, in: host).first)
+        #expect(try await Self.settle(host) { Self.shows(150, in: scroll) })
+        let place = try #require(Self.place(150, in: scroll))
+        #expect(abs(place - 0.5) < 0.05, "\(place)")
+    }
+
+    /// The page scrolls itself to the line being spoken, about a third down the page above the player, and goes on
+    /// following; a wheel stops it.
     @Test(arguments: [true, false])
     func thePageFollowsUntilThePersonScrolls(_ reduceMotion: Bool) async throws {
         PlayerMotion.override = reduceMotion
@@ -510,6 +538,9 @@ import Testing
                 reader.advance(to: 600.5)
                 return Self.shows(150, in: scroll)
             })
+        // Where the jump put it: the reader leaves a line alone that shows.
+        let place = try #require(Self.place(150, in: scroll))
+        #expect(abs(place - 0.33) < 0.05, "\(place)")
         #expect(reader.isFollowing)
         let wheel = try #require(
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
