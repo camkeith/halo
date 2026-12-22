@@ -14,8 +14,9 @@ import HaloLLMEngine
 MemoryPolicy.apply(memoryBytes: ProcessInfo.processInfo.physicalMemory)
 
 #if DEBUG
-    // `make catalog` runs this executable headless as Halo's gate runner (D15); Release builds have no such branch.
-    if CommandLine.arguments.contains("-HaloGateCatalog") {
+    // `make catalog` runs this executable headless as Halo's gate runner (D15), and `make llm-latency` as its latency
+    // bench; Release builds have no such branch.
+    if CommandLine.arguments.contains(where: { $0 == "-HaloGateCatalog" || $0 == "-HaloGateLatency" }) {
         GateRunner.start(CommandLine.arguments)
     }
 #endif

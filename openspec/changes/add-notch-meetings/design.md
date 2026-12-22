@@ -235,7 +235,7 @@ Slices 1 to 4 revert as code. Slice 5's table can stay empty.
 
 `../BUILD-ORDER.md` joins the 15 plans. Where it changed this one:
 
-- **Place.** slices 1, 2: wave 2, branch `feature/notch-meeting`; slices 3, 4, 5: wave 4, branch `feature/notch-offers`, migration `v47-meeting-marks`, written as `v52-meeting-marks` because other branches took v47 to v51 meanwhile; the lead may renumber it at the merge.
+- **Place.** slices 1, 2: wave 2, branch `feature/notch-meeting`; slices 3, 4, 5: wave 4, branch `feature/notch-offers`, migration `v47-meeting-marks`, now `v52-meeting-marks`: the lead gave v47 to v51 to the branches that merge before it (2026-12-21).
 - **`endMilliseconds` is built once,** by `replay` slice 1. Slice 5 uses it (5.4).
 - **Marks are markers of `replay`'s transcript text view,** or rows between segments; they add no second way to draw a line.
 - **The parity test is built here.** Changes that land later add their own entry: `styles-languages` (2.6) and `always-on` (5.5, 8.2).
