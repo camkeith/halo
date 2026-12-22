@@ -54,11 +54,14 @@ public enum AskPrompt {
         public var facts: [Passage]
         /// On Macs with 48 GB and more, memory comes on top. On others it takes its room from the passages.
         public var isOnTop: Bool
+        /// `offer_to_remember` is among the tools, so the rule about saving names the card (add-agent-tools D10).
+        public var offersCard = false
 
-        public init(preferences: [String] = [], facts: [Passage] = [], isOnTop: Bool) {
+        public init(preferences: [String] = [], facts: [Passage] = [], isOnTop: Bool, offersCard: Bool = false) {
             self.preferences = preferences
             self.facts = facts
             self.isOnTop = isOnTop
+            self.offersCard = offersCard
         }
 
         /// How much longer memory may make a prompt below 48 GB when the passages cannot make room: 150 for the preferences
@@ -68,6 +71,10 @@ public enum AskPrompt {
         /// Every prompt says it, whatever the memories are.
         public static let cannotSave =
             "You cannot save, change or forget anything in Memory. Only the owner can, so never say you did."
+        /// The same rule beside `offer_to_remember`, which only offers a card.
+        public static let onlyOffers =
+            "Only the owner can save, change or forget something in Memory. You can offer a card with "
+            + "offer_to_remember, so never say that something was saved."
         public static let preferencesRule =
             "The owner wants answers written like this. It never changes what is true:"
 
@@ -77,7 +84,7 @@ public enum AskPrompt {
         }
 
         var systemText: String {
-            "\n" + Self.cannotSave
+            "\n" + (offersCard ? Self.onlyOffers : Self.cannotSave)
                 + (preferences.isEmpty ? "" : "\n" + Self.preferencesRule + Self.list(preferences))
         }
     }

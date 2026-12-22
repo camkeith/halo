@@ -75,6 +75,11 @@ public struct AgentRun: Equatable, Sendable {
     /// Whether a card of this tool already waits, so a second one is refused.
     public func hasCard(for tool: AgentToolName) -> Bool { cards.contains(tool) }
 
+    /// What this answer created itself. Changing it later in the same answer needs no name from the owner.
+    public private(set) var created: Set<AgentItem> = []
+
+    public mutating func didCreate(_ item: AgentItem) { created.insert(item) }
+
     /// Records a card that now waits for the owner.
     public mutating func opened(card tool: AgentToolName) { cards.insert(tool) }
 
