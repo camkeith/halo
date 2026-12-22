@@ -406,11 +406,11 @@ public final class DictationDetailScrollView: NSScrollView {
     static func reading(
         _ text: String, markers: [DictationReplacementMarker] = [], size: CGFloat = 15, lineHeight: CGFloat = 22,
         lineSpacing: CGFloat = 0, paragraphGap: CGFloat = HaloTokens.Layout.paragraphGap,
-        color: ColorToken = HaloTokens.Color.ink, breaksAsText: NSParagraphStyle.LineBreakStrategy? = nil
+        color: ColorToken = HaloTokens.Color.ink, breaksAsText: Bool = false
     ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        if let breaksAsText {
-            paragraph.lineBreakStrategy = breaksAsText
+        if breaksAsText {
+            paragraph.lineBreakStrategy = .standard
             paragraph.alignment = .left
         }
         paragraph.minimumLineHeight = lineHeight

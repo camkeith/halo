@@ -148,35 +148,19 @@ extension MeetingReplayReaderTests {
         let row = MeetingRow(
             id: "a", speaker: .me, time: "0:01", speakerName: "Me", showsSpeaker: true, text: text,
             textToken: HaloTokens.Color.ink, speakerHint: nil)
-        let before = try image(
-            Text(text).haloTextStyle(HaloTokens.Typography.readingHuman).foregroundStyle(HaloTokens.Color.ink.color)
+        let before = try image(MeetingRowPlainText(row: row, cited: false))
+        let after = try image(
+            MeetingRowText(row: row, cited: false, reader: MeetingReplayReader(), menuItems: { [] })
                 .fixedSize(horizontal: false, vertical: true))
-        /// The pixels a row wrapped by `strategy` puts elsewhere than `Text` does; nil wraps as the page does.
-        func apart(_ strategy: NSParagraphStyle.LineBreakStrategy?) throws -> Int {
-            MeetingRowText.strategyOverride = strategy
-            defer { MeetingRowText.strategyOverride = nil }
-            let after = try image(
-                MeetingRowText(row: row, cited: false, reader: MeetingReplayReader(), menuItems: { [] })
-                    .fixedSize(horizontal: false, vertical: true))
-            var different = 0
-            for y in 0..<before.pixelsHigh {
-                for x in 0..<before.pixelsWide {
-                    let a = before.colorAt(x: x, y: y)?.brightnessComponent ?? 0
-                    let b = after.colorAt(x: x, y: y)?.brightnessComponent ?? 0
-                    if abs(a - b) > 0.1 { different += 1 }
-                }
+        var different = 0
+        for y in 0..<before.pixelsHigh {
+            for x in 0..<before.pixelsWide {
+                let a = before.colorAt(x: x, y: y)?.brightnessComponent ?? 0
+                let b = after.colorAt(x: x, y: y)?.brightnessComponent ?? 0
+                if abs(a - b) > 0.1 { different += 1 }
             }
-            return different
         }
-        let different = try apart(nil)
-        // Only when the rows wrap elsewhere: each strategy draws the row again.
-        let note = {
-            "at \(width): page \(different), none \((try? apart([])) ?? -1), "
-                + "pushOut \((try? apart(.pushOut)) ?? -1), "
-                + "pushOut+hangul \((try? apart([.pushOut, .hangulWordPriority])) ?? -1), "
-                + "standard \((try? apart(.standard)) ?? -1)"
-        }
-        #expect(different == 0, "\(note())")
+        #expect(different == 0)
         let dictated = DictationDetailScrollView.reading(text).attribute(.paragraphStyle, at: 0, effectiveRange: nil)
         #expect((dictated as? NSParagraphStyle)?.lineBreakStrategy == [])
     }

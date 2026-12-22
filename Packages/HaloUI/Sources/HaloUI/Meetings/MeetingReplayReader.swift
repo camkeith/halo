@@ -575,17 +575,6 @@ import Observation
     /// For tests: a size change or a step's grace still runs.
     var isHoldingForLayout: Bool { layout != nil }
 
-    /// For tests: who holds the page and where it stands, so a failure says why following did not start or stop.
-    var followState: String {
-        let clip = scrollView?.contentView
-        return "following=\(isFollowing) playing=\(isPlaying) transcript=\(showsTranscript) "
-            + "jumping=\(isJumping) tries=\(tries) walks=\(walks) "
-            + "walkedTo=\(walkedTo.map { "\($0)" } ?? "none") goal=\(goal.map { "\($0)" } ?? "none") "
-            + "layout=\(layout != nil) y=\(clip?.bounds.minY ?? -1) clip=\(clip?.frame ?? .zero) "
-            + "content=\(scrollView?.documentView?.frame.height ?? -1) "
-            + "page=\(scrollView.map { "\(visible(in: $0))" } ?? "none") rows=\(rows.count)"
-    }
-
     /// Returns after the main run loop's next layout and display, which run as it is about to wait.
     private static func layoutPass() async {
         await withCheckedContinuation { continuation in

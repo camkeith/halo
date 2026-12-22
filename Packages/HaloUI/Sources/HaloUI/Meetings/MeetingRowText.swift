@@ -1,6 +1,34 @@
 import AppKit
 import SwiftUI
 
+/// One transcript line's words until the meeting's audio is ready, or when it has none.
+struct MeetingRowPlainText: View {
+    let row: MeetingRow
+    let cited: Bool
+
+    var body: some View {
+        Text(row.text)
+            .haloTextStyle(HaloTokens.Typography.readingHuman)
+            .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.textToken.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .modifier(WrapsAsTextKit())
+    }
+}
+
+/// Keeps a `Text` wrapping where `MeetingRowText` does, so no word moves when the text view takes over. On macOS 26 a
+/// `Text` takes more Japanese and Chinese characters down to a short last line than TextKit does, and past 10,240
+/// UTF-16 units it measures without kerning, except while something reads its layout. On macOS 27 both wrap alike.
+private struct WrapsAsTextKit: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 27.0, *) {
+            content
+        } else {
+            content.onPreferenceChange(Text.LayoutKey.self) { _ in }
+        }
+    }
+}
+
 /// One transcript line's words in the text view Dictations reads with (add-meeting-replay D1), so playback can darken
 /// them. It looks and measures as the SwiftUI `Text` it replaces once the meeting's audio is ready.
 struct MeetingRowText: NSViewRepresentable {
@@ -23,22 +51,6 @@ struct MeetingRowText: NSViewRepresentable {
     /// between lines: the letters must not move when the audio becomes ready (`MeetingReplayReaderTests` compares).
     private static let lineSpacing: CGFloat = 3
     nonisolated static let firstBaseline: CGFloat = 14
-    /// Where the words wrap. SwiftUI's `Text` names no line break strategy and AppKit's own default is not the one it
-    /// uses, so the rows name it here. A row that wrapped another way would move the words when the audio becomes
-    /// ready, so `aRowMeasuresAsTheTextItReplaces` and `aRowBreaksItsLinesWhereTextDoes` measure both on the running
-    /// macOS and name what each strategy does when they disagree.
-    static var textStrategy: NSParagraphStyle.LineBreakStrategy { strategyOverride ?? systemStrategy }
-
-    /// Tests only: wrap by another strategy, to measure which one `Text` uses on this macOS.
-    static var strategyOverride: NSParagraphStyle.LineBreakStrategy?
-
-    /// `.standard` is what `Text` wraps by on macOS 27. On macOS 26 it wraps Japanese and Chinese elsewhere than
-    /// `Text` does, and keeps a short last word company as `Text` does, so there the rows name the two strategies
-    /// AppKit spells out and leave out whatever else `.standard` holds.
-    private static let systemStrategy: NSParagraphStyle.LineBreakStrategy = {
-        if #available(macOS 27.0, *) { return .standard }
-        return [.pushOut, .hangulWordPriority]
-    }()
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -68,7 +80,10 @@ struct MeetingRowText: NSViewRepresentable {
             if coordinator.text != row.text { coordinator.measured = nil }
             coordinator.text = row.text
             coordinator.color = color
-            view.textStorage?.setAttributedString(Self.attributed(row.text, color: color))
+            view.textStorage?.setAttributedString(
+                DictationDetailScrollView.reading(
+                    row.text, size: Self.style.size, lineHeight: Self.style.lineHeight - Self.lineSpacing,
+                    lineSpacing: Self.lineSpacing, paragraphGap: 0, color: color, breaksAsText: true))
             view.resetHighlight()
         }
         view.extraItems = menuItems
@@ -90,29 +105,14 @@ struct MeetingRowText: NSViewRepresentable {
         if let measured = context.coordinator.measured, measured.width == width {
             return CGSize(width: width, height: measured.height)
         }
-        guard let height = Self.height(of: view, width: width) else { return nil }
-        context.coordinator.measured = (width, height)
-        return CGSize(width: width, height: height)
-    }
-
-    /// The line's words as a row shows them. The tests pass another strategy to measure what each one wraps by.
-    static func attributed(
-        _ text: String, color: ColorToken, strategy: NSParagraphStyle.LineBreakStrategy? = textStrategy
-    ) -> NSAttributedString {
-        DictationDetailScrollView.reading(
-            text, size: style.size, lineHeight: style.lineHeight - lineSpacing, lineSpacing: lineSpacing,
-            paragraphGap: 0, color: color, breaksAsText: strategy)
-    }
-
-    /// A text view's whole text at a width, in whole lines. Nil when it has no layout manager. The tests measure the
-    /// rows through this, so they measure what the page lays out.
-    static func height(of view: ReadingTextView, width: CGFloat) -> CGFloat? {
         guard let manager = view.textLayoutManager, let container = view.textContainer else { return nil }
         container.size = CGSize(width: width, height: .greatestFiniteMagnitude)
         manager.ensureLayout(for: manager.documentRange)
         // Whole lines: the last one has its spacing too.
-        let lines = max((manager.usageBoundsForTextContainer.height / style.lineHeight).rounded(.up), 1)
-        return lines * style.lineHeight
+        let lines = max((manager.usageBoundsForTextContainer.height / Self.style.lineHeight).rounded(.up), 1)
+        let height = lines * Self.style.lineHeight
+        context.coordinator.measured = (width, height)
+        return CGSize(width: width, height: height)
     }
 }
 

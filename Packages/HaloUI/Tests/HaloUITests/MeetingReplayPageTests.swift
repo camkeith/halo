@@ -63,10 +63,11 @@ extension MeetingReplayReaderTests {
         let reader: MeetingReplayReader
         let window: KeyWindow
         let host: NSHostingView<AnyView>
-        let scroll: NSScrollView
         var seconds = 0.5
         var toggles = 0
 
+        /// The one on the page now: another root view brings its own.
+        var scroll: NSScrollView { all(NSScrollView.self, in: host)[0] }
         var y: CGFloat { scroll.contentView.bounds.minY }
         var texts: [ReadingTextView] { all(ReadingTextView.self, in: host) }
 
@@ -85,7 +86,7 @@ extension MeetingReplayReaderTests {
             window.isReleasedWhenClosed = false
             window.contentView = host
             host.layoutSubtreeIfNeeded()
-            scroll = try #require(all(NSScrollView.self, in: host).first)
+            try #require(!all(NSScrollView.self, in: host).isEmpty)
             NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
             reader.toggle = { [weak self] in self?.toggles += 1 }
             reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 0)
@@ -130,14 +131,7 @@ extension MeetingReplayReaderTests {
         /// Where the player begins.
         var bottom: CGFloat { scroll.contentView.frame.maxY - scroll.contentInsets.bottom }
 
-        /// Whether a line stands between the top and the player.
-        func shows(_ index: Int) -> Bool {
-            texts.contains {
-                guard $0.string.hasPrefix("Segment \(index) "), !$0.isHiddenOrHasHiddenAncestor else { return false }
-                let line = $0.convert($0.bounds, to: scroll)
-                return line.minY >= -1 && line.maxY <= bottom + 1
-            }
-        }
+        func shows(_ index: Int) -> Bool { MeetingReplayReaderTests.shows(index, in: scroll) }
 
         var focusIsOnThePage: Bool { window.firstResponder.map { !($0 is NSText) && $0 !== window } ?? false }
     }
@@ -393,15 +387,22 @@ extension MeetingReplayReaderTests {
         defer { page.window.close() }
         page.seek(to: 200.5, 1)
         #expect(try await page.settles { page.shows(50) })
-        try await page.play(for: 0.7)
-        let start = page.y
-        let places = Places(page.scroll.contentView)
-        let hidden = try #require(
-            page.texts.filter { !$0.isHiddenOrHasHiddenAncestor }
-                .map { (Int($0.string.split(separator: " ")[1])!, $0.convert($0.bounds, to: page.scroll).maxY) }
-                .filter { $0.1 > page.bottom + 2 }.map(\.0).min())
-        page.seek(to: Double(hidden * 4) + 0.5, 2)
-        #expect(try await page.settles { places.ys.count > 1 })
+        var start = page.y
+        var hidden = 0
+        // A busy Mac can finish the scroll before this gets its turn: then the next line's scroll is the one to stop.
+        for seek in 2..<12 {
+            try await page.play(for: 0.7)
+            start = page.y
+            let places = Places(page.scroll.contentView)
+            hidden = try #require(
+                page.texts.filter { !$0.isHiddenOrHasHiddenAncestor }
+                    .map { (Int($0.string.split(separator: " ")[1])!, $0.convert($0.bounds, to: page.scroll).maxY) }
+                    .filter { $0.1 > page.bottom + 2 }.map(\.0).min())
+            page.seek(to: Double(hidden * 4) + 0.5, seek)
+            #expect(try await page.settles { places.ys.count > 1 })
+            if !page.shows(hidden) { break }
+        }
+        try #require(!page.shows(hidden))
         let at = page.y
         if way == "wheel" {
             let wheel = try #require(
@@ -468,7 +469,8 @@ extension MeetingReplayReaderTests {
         reader.update(isAvailable: true, isEngaged: true, isPlaying: true, rate: 1, seeks: 0)
         let (window, host) = Self.host(Page.view(segments, reader: reader))
         defer { window.close() }
-        let clip = try #require(Self.all(NSScrollView.self, in: host).first).contentView
+        let scroll = try #require(Self.all(NSScrollView.self, in: host).first)
+        let clip = scroll.contentView
         for _ in 0..<40 {
             clock.now += 0.02
             reader.advance(to: 0.5)
@@ -481,20 +483,20 @@ extension MeetingReplayReaderTests {
         clock.now += late
         #expect(try await Self.settle(host) { clip.bounds.minY > before + 1_000 })
         #expect(reader.isFollowing && !reader.canJump)
-        // Once there, the next move is the person's.
-        let line = { Self.all(ReadingTextView.self, in: host).first { $0.string.hasPrefix("Segment 200 ") } }
+        // Once a frame has found the line in view, the next move is the person's. SwiftUI's jump goes where it guesses
+        // the rows above add up to, so the line can be built and still stand outside the page for a scroll or two.
         #expect(
             try await Self.settle(host) {
                 clock.now += 0.02
                 reader.advance(to: 800.5)
-                return line() != nil
+                return Self.shows(200, in: scroll)
             })
         clock.now += 1
         reader.advance(to: 800.5)
         // The lines built there are measured over the next layouts, and a move with them is theirs.
         #expect(try await Self.settle(host) { !reader.isHoldingForLayout })
         clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - 300))
-        #expect(!reader.isFollowing, "\(reader.followState)")
+        #expect(!reader.isFollowing)
     }
 
     /// A seek over thousands of lines arrives, and the page keeps no view for each line it passed.
