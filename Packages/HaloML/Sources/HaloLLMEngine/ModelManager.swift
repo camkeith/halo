@@ -92,8 +92,8 @@ public actor ModelManager {
     public static let lastExitKey = "llm.lastExit"
     /// The embedding model unloads after this long without a request.
     public static let embedderIdle: Duration = .seconds(120)
-    /// What the last Ask prompts left goes this long after a reply at the latest (speed-up-answers D6). The Privacy
-    /// Policy names this time.
+    /// What the last Ask prompts left goes this long, at the latest, after the last Ask request that began to read its
+    /// prompt with it ended (speed-up-answers D6). The Privacy Policy is to name this time (task 2.8).
     static let reuseIdle: Duration = .seconds(300)
     /// A kept state's bytes beside its attention keys and values: the linear layers' fixed state, rounded up.
     static let keptStateFixedBytes: Int64 = 64 << 20
@@ -734,8 +734,9 @@ public actor ModelManager {
         }
     }
 
-    /// Five minutes after the last reply, even while a question waits for its turn or for dictation; a prompt being
-    /// read then keeps nothing. A reply that ends sooner starts the time again.
+    /// Five minutes after the last request that began to read its prompt with `reuse` ended (a reply, or a question
+    /// stopped or failed while it read), even while a question waits for its turn or for dictation; a prompt being read
+    /// then keeps nothing. Such a request that ends sooner starts the time again.
     private func expireReuse() {
         guard !Task.isCancelled else { return }
         clearReuse()

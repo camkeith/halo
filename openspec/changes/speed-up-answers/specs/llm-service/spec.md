@@ -29,19 +29,23 @@ Every kept state and every stop SHALL lie on a whole prefill step from the start
 - **THEN** it reads the next 502 tokens in one step, as a full prefill does, and gives the same tokens
 
 ### Requirement: Kept prompt state is short-lived and in memory only
-Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the last Ask reply, at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes, and neither SHALL a question that ended before it read its prompt. Halo SHALL never write it to disk or log it.
+Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the end of the last Ask request that began to read its prompt with it (one that replied, one that was stopped while it read and one that failed there all count), at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes, and neither SHALL a question that ended before it read its prompt. Halo SHALL never write it to disk or log it.
 
 #### Scenario: Idle
-- **WHEN** five minutes pass after an Ask reply
+- **WHEN** five minutes pass after an Ask question that Halo began to read ended, and it has begun to read no other since
 - **THEN** no kept state remains and the model stays loaded
 
 #### Scenario: A question waits
-- **WHEN** a question waits, for its turn or behind a long dictation, and five minutes pass after the last reply
+- **WHEN** a question waits, for its turn or behind a long dictation, and five minutes pass after the last question that was read ended
 - **THEN** the kept state is dropped all the same; a question already being read keeps nothing, and one still waiting for its turn reads its whole prompt
 
 #### Scenario: A draft without a question
 - **WHEN** Cameron types a draft four minutes after the last reply and sends nothing
 - **THEN** the kept state is dropped one minute later
+
+#### Scenario: A question stopped while it is read
+- **WHEN** Cameron asks four minutes after the last reply and presses Stop while Halo reads the question's prompt, so no reply is written
+- **THEN** the five minutes start again when the question ends, and what is kept is dropped five minutes later
 
 #### Scenario: A question stopped before its turn
 - **WHEN** Cameron asks four minutes after the last reply and presses Stop while the question still waits for its turn
