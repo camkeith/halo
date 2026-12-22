@@ -143,6 +143,54 @@
             #expect(LLMConditionLoad.installedModel(root: empty) == nil)
         }
 
+        /// Each registered name resolves to its own load, so no condition can be measured as another one.
+        @Test func everyLoadNameResolvesToItsOwnLoad() throws {
+            let gate = NotesWorkGate()
+            for name in G0Plan.loads.subtracting(["meeting"]) {
+                let load = try #require(G0Plan.makeLoad(name, gate: gate))
+                #expect(load.name == (name == "idle" ? "control" : name))
+            }
+            #expect(G0Plan.loads.filter { $0.contains("graph") } == ["graph-layout"])
+            #expect(G0Plan.makeLoad("graph-layout", gate: gate) is GraphLayoutLoad)
+            // Without the run's gate the load would ignore dictation, which is not the shipping work.
+            #expect(G0Plan.makeLoad("graph-layout") == nil)
+            let plan = try G0Plan.read(
+                Data(Self.planJSON.replacingOccurrences(of: "\"spin\"", with: "\"graph-layout\"").utf8))
+            #expect(plan.yieldsToGate)
+            #expect(try G0Plan.read(Data(Self.planJSON.utf8)).yieldsToGate == false)
+            #expect(plan.trials.filter(\.underLoad).count == plan.trials.filter { !$0.underLoad }.count)
+            for name in ["graph", "graph-layouts", "brain-saturated"] {
+                let unknown = Self.planJSON.replacingOccurrences(of: "\"spin\"", with: "\"\(name)\"")
+                #expect(throws: G0PlanError.self) { try G0Plan.read(Data(unknown.utf8)) }
+            }
+        }
+
+        /// A digest-pinned plan is only for the loads that check the digests. `graph-layout` has no such mode yet, so
+        /// a plan that claims one, or leaves a digest out, is refused rather than run unpinned.
+        @Test func aPinnedPlanNeedsEveryDigestAndAKnownMode() throws {
+            let sha = String(repeating: "a", count: 64)
+            func text(load: String = "vault-pack", mode: String = "managed", digests: String) -> String {
+                """
+                {"version":1,"runID":"01234567-89ab-cdef-0123-456789abcdef","load":"\(load)","mode":"\(mode)",
+                 "pairs":200,"gapMilliseconds":1500,"output":"/tmp/g0/out.jsonl",
+                 "manifest":"/tmp/g0/fixtures.json",\(digests)
+                 "fixtures":["/tmp/g0/3s.wav","/tmp/g0/6.5s.wav"],"fixtureIDs":["3s","6.5s"]}
+                """
+            }
+            let complete = "\"manifestSHA256\":\"\(sha)\",\"fixtureSHA256\":[\"\(sha)\",\"\(sha)\"],"
+            #expect(try G0Plan.read(Data(text(digests: complete).utf8)).vaultMode == .managed)
+            for digests in [
+                "", "\"manifestSHA256\":\"\(sha)\",", "\"fixtureSHA256\":[\"\(sha)\",\"\(sha)\"],",
+                "\"manifestSHA256\":\"\(sha)\",\"fixtureSHA256\":[\"\(sha)\"],",
+            ] {
+                #expect(throws: G0PlanError.self) { try G0Plan.read(Data(text(digests: digests).utf8)) }
+            }
+            for mode in ["managed", "graph-layout"] {
+                let pinned = text(load: "graph-layout", mode: mode, digests: complete)
+                #expect(throws: G0PlanError.self) { try G0Plan.read(Data(pinned.utf8)) }
+            }
+        }
+
         @Test func vaultPlansRequireAnExactLoadModeAndNeverResolveToSpin() throws {
             let sha = String(repeating: "a", count: 64)
             let text = """

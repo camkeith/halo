@@ -34,7 +34,8 @@
             self.plan = plan
             let gate = NotesWorkGate()
             vaultGate = gate
-            keys = FixtureKeySource(workAdmission: plan.vaultMode == nil ? nil : gate.workAdmission)
+            keys = FixtureKeySource(
+                workAdmission: plan.vaultMode == nil && !plan.yieldsToGate ? nil : gate.workAdmission)
         }
 
         static func runIfRequested() -> Bool {
@@ -98,12 +99,19 @@
             }
 
             let controller = makeController(defaults: defaults)
+            if plan.yieldsToGate {
+                // The shipping wiring (`AppDelegate`): a press closes the gate before background work can start again.
+                controller.onBackgroundWorkSignal = { [gate = vaultGate] in gate.receive($0) }
+                controller.onBackgroundInputDrained = { [gate = vaultGate] in gate.inputDrained() }
+            }
             target.show()
             controller.startListening()
             defer { controller.stopListening() }
             var signals = controller.signals().makeAsyncIterator()
 
-            let load = G0Plan.makeLoad(plan.load, speech: speech, fixture: fixtures[0].samples) ?? IdleLoad()
+            let load =
+                G0Plan.makeLoad(plan.load, speech: speech, fixture: fixtures[0].samples, gate: vaultGate)
+                ?? IdleLoad()
             let idle = IdleLoad()
             for trial in trials {
                 let fixture = fixtures[trial.fixture]

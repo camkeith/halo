@@ -4,8 +4,8 @@
     /// What one `make g0` run does (add-dictation-cleanup design.md D13), read from the absolute path after `-HaloG0`.
     /// `fixtures` are absolute paths of 16 kHz mono WAV files, used in turn by pair; `load` names the load condition
     /// (`spin`, `meeting` for a meeting recording with live captions (add-meeting-capture D20), `notes` for the notes
-    /// index (add-notes-editor D22), or `idle` for an idle-against-idle control run); `output` is the absolute JSON
-    /// lines path.
+    /// index (add-notes-editor D22), `graph-layout` for the Graph's read and layout (add-graph-view 5.2), or `idle` for
+    /// an idle-against-idle control run); `output` is the absolute JSON lines path.
     nonisolated struct G0Plan: Codable, Equatable, Sendable {
         var fixtures: [String]
         var pairs: Int
@@ -25,6 +25,9 @@
             return G0VaultMode(rawValue: mode)
         }
 
+        /// The load parks at the work gate, so the run's dictations have to close it as the app's do.
+        var yieldsToGate: Bool { load == GraphLayoutLoad.condition }
+
         @MainActor static func read(_ data: Data) throws -> G0Plan {
             let plan = try JSONDecoder().decode(G0Plan.self, from: data)
             guard !plan.fixtures.isEmpty, plan.pairs > 0, plan.gapMilliseconds >= 0 else {
@@ -42,12 +45,15 @@
             return plan
         }
 
-        @MainActor static let loads: Set<String> = ["spin", "notes", "idle", "meeting", LLMConditionLoad.askTwoStreams]
+        @MainActor static let loads: Set<String> = [
+            "spin", "notes", "idle", "meeting", LLMConditionLoad.askTwoStreams, GraphLayoutLoad.condition,
+        ]
 
         /// The load for a plan's `load` name; nil for an unknown name, or `meeting` without a service. `meeting`
-        /// records over `speech` with `fixture` on both tracks.
+        /// records over `speech` with `fixture` on both tracks. `graph-layout` yields to `gate`, which the run's
+        /// dictations must drive.
         @MainActor static func makeLoad(
-            _ name: String, speech: (any MeetingSpeech)? = nil, fixture: [Float] = []
+            _ name: String, speech: (any MeetingSpeech)? = nil, fixture: [Float] = [], gate: NotesWorkGate? = nil
         ) -> (any G0Load)? {
             switch name {
             case "spin": SpinLoad()
@@ -55,6 +61,7 @@
             case "idle": IdleLoad(name: "control")
             case "meeting": speech.map { MeetingLoad(speech: $0, fixture: fixture) }
             case LLMConditionLoad.askTwoStreams: LLMConditionLoad(condition: LLMConditionLoad.askTwoStreams)
+            case GraphLayoutLoad.condition: gate.map { GraphLayoutLoad(gate: $0) }
             default: nil
             }
         }
