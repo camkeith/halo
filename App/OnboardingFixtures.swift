@@ -194,7 +194,8 @@
                 behavior: DictationSettingsViewState.KeyBehavior(rawValue: behavior.rawValue) ?? .hold,
                 keySpace: true, toggle: chord(.toggleDictation), pause: chord(.pauseDictation),
                 paste: chord(.pasteLastTranscript), copy: chord(.copyLastTranscript),
-                windowRows: LibraryShortcuts.table(registry: .shipping), reservedByVoiceOver: reservedByVoiceOver)
+                windowRows: LibraryShortcuts.table(registry: .shipping), reservedByVoiceOver: reservedByVoiceOver,
+                commands: true)
         }
 
         // MARK: Shortcuts step (add-onboarding-shortcuts D15)

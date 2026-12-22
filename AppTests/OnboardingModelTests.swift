@@ -392,7 +392,8 @@ import Testing
             configureDictation: (FakeDictation, DictationSettings) -> Void = { _, _ in },
             osVersion: OperatingSystemVersion = OperatingSystemVersion(
                 majorVersion: 26, minorVersion: 1, patchVersion: 0),
-            passed: [ModelSpec.ID] = [], failed: [ModelSpec.ID] = []
+            passed: [ModelSpec.ID] = [], failed: [ModelSpec.ID] = [],
+            openAtLogin: Bool = false
         ) {
             configure(system)
             capture.startError = captureError
@@ -442,7 +443,7 @@ import Testing
                 defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
                 advanceDelay: advanceDelay, staleDelay: staleDelay, meterInterval: meterInterval,
-                memoryBytes: 16 * HardwareModelTiers.gibibyte)
+                memoryBytes: 16 * HardwareModelTiers.gibibyte, openAtLogin: openAtLogin)
             selfTests.start()
             model.windowDidShow()
         }

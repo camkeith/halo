@@ -285,6 +285,21 @@ public struct InputEnvironment: Sendable, Equatable {
         return snapshot.active?.id ?? snapshot.finalizing.first
     }
 
+    /// The session being presented is a voice command (add-voice-commands D14).
+    public private(set) var isCommand = false
+
+    /// The latest session that became a command, so what follows a settled session can tell it from a dictation.
+    @ObservationIgnored public private(set) var lastCommandID: UUID?
+
+    /// A hold became a voice command, while its keys are still down; the app reads what the command is about here.
+    @ObservationIgnored public var onCommandBegan: (@MainActor (UUID) -> Void)?
+
+    /// A command's words, just before it settles as `.command`.
+    @ObservationIgnored public var onCommand: (@MainActor (CommandUtterance) -> Void)?
+
+    /// A command ended without words to run: cancelled, discarded, refused, or failed like a dictation.
+    @ObservationIgnored public var onCommandEnded: (@MainActor (UUID, DictationOutcome) -> Void)?
+
     /// Forwards the gate-open edge to a realtime-safe wake (the island's paused meter link).
     public func setGateOpenedHook(_ hook: (@Sendable () -> Void)?) {
         capture.setGateOpenedHook(hook)
@@ -375,6 +390,8 @@ public struct InputEnvironment: Sendable, Equatable {
         var readResult: ContextRead?
         /// Halo's own field at key-down (add-ask D13): no target read, context read or clipboard snapshot.
         var composer: InProcessTarget?
+        /// A voice command: its words go to `onCommand` and nowhere else (add-voice-commands D2).
+        var isCommand = false
 
         init(number: SessionNumber, mode: DictationMode, language: DictationLanguage, keyMachTime: UInt64) {
             self.number = number
@@ -801,6 +818,7 @@ public struct InputEnvironment: Sendable, Equatable {
         mapper.key = settings.key
         mapper.controlOption = settings.controlOption
         mapper.voiceOverRunning = voiceOverRunning()
+        mapper.commandsEnabled = settings.commands
         let machTime = event.machTime ?? mach_absolute_time()
         // Before mapping: inside the tap callback the session flags lag by the current event (task 3.4).
         for input in mapper.reconcile(flags: source.currentFlags(), at: machTime) { feed(input) }
@@ -811,6 +829,7 @@ public struct InputEnvironment: Sendable, Equatable {
             if case .keyDown(let time, _) = input { pendingKeyMachTime = time }
             feed(input)
             pendingKeyMachTime = nil
+            if case .keyDown(let time, _) = input, mapper.commandHeld { feed(.commandJoined(at: time)) }
         case .reconcile:
             reconcile()
         }
@@ -872,6 +891,7 @@ public struct InputEnvironment: Sendable, Equatable {
             let preferred = preferredEngine()
             Task { [transcriber] in await transcriber.prewarm(language, preferred) }
         case .beginSession(let number, let mode): beginSession(number, mode: mode)
+        case .beginCommand(let number): beginCommand(number)
         case .pauseCapture(let number):
             guard let session = sessions[number] else { return }
             capture.pauseInput()
@@ -953,6 +973,8 @@ public struct InputEnvironment: Sendable, Equatable {
         } else {
             next = shownOutcome ?? .idle
         }
+        let command = presentedSession.flatMap { sessions[$0]?.isCommand } ?? false
+        if isCommand != command { isCommand = command }
         guard next != state else {
             refreshCaptureDot()
             return
@@ -1068,6 +1090,21 @@ public struct InputEnvironment: Sendable, Equatable {
         } else {
             session.snapshot = inserter.beginSnapshot()
         }
+    }
+
+    /// The hold became a voice command (add-voice-commands D2): its journal goes at once, its words never pass the
+    /// clipboard, and a session that began in Halo's own field is shown by the bar or the island.
+    private func beginCommand(_ number: SessionNumber) {
+        guard let session = sessions[number] else { return }
+        session.isCommand = true
+        lastCommandID = session.id
+        historyEnded(session, keepingAudio: false)
+        session.snapshotTimer?.cancel()
+        session.snapshot?.cancel()
+        session.composer = nil
+        presenter = .system
+        HaloLog.app.notice("command start")
+        onCommandBegan?(session.id)
     }
 
     /// Hands each captured chunk to history as it arrives, whether or not the speech session has begun, then relays
@@ -1281,6 +1318,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// (fix-secure-field-history D1).
     private func deliver(_ session: Session, holding: HoldReason?, result: SessionResult) async {
         defer { sessions[session.number] = nil }
+        if session.isCommand { return await deliverCommand(session, result: result) }
         var insertion: InsertionResult?
         var outcome: DictationOutcome
         switch result {
@@ -1495,6 +1533,39 @@ public struct InputEnvironment: Sendable, Equatable {
         logDone(session, outcome: outcome, insertion: insertion)
     }
 
+    /// Hands a command's words to the app, spelled with the session's glossary, and settles it (add-voice-commands
+    /// D2). No cleanup, snippet, history, Last Transcript, learning or insertion. A password field at key-down or
+    /// release refuses it, and a late Esc drops the words.
+    private func deliverCommand(_ session: Session, result: SessionResult) async {
+        let secure = await session.releaseCheck?.value
+        _ = await session.contextRead?.value
+        var outcome = DictationOutcome.command
+        if session.cancelled {
+            outcome = .cancelled
+        } else if let secure {
+            outcome = refuseSecure(session, secure)
+        } else {
+            switch result {
+            case .failure(let failure):
+                outcome = .failed(failure)
+            case .transcript(let transcript):
+                session.engine = transcript.engine
+                let heard = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let answers = commonWords.answers(for: SnapPass.lookupWords(heard), language: session.language)
+                let words = SnapPass.apply(
+                    heard, glossary: session.glossary, commonWords: session.commonWords.merging(answers)
+                ).text
+                if words.isEmpty {
+                    outcome = .failed(.nothingHeard)
+                } else {
+                    onCommand?(CommandUtterance(sessionID: session.id, words: words, language: session.language))
+                }
+            }
+        }
+        feed(.settled(session.number, outcome))
+        logDone(session, outcome: outcome, insertion: nil)
+    }
+
     /// Refuses a dictation whose target is a password field (fix-secure-field-history D1): history gets `discarded`,
     /// never the words, and the last transcript stays as it was.
     private func refuseSecure(_ session: Session, _ target: InsertionTarget?) -> DictationOutcome {
@@ -1597,8 +1668,11 @@ public struct InputEnvironment: Sendable, Equatable {
             session.glossaryComplete = true
             sendVocabulary(session)
         }
-        // Halo's own text view takes the words in process with no context read (add-notes-editor D8).
-        guard let target, let element = target.element, inserter.ownTarget() == nil else { return nil }
+        // Halo's own text view takes the words in process with no context read (add-notes-editor D8). A command's
+        // words go to no field, so it reads nothing (add-voice-commands D2).
+        guard !session.isCommand, let target, let element = target.element, inserter.ownTarget() == nil else {
+            return nil
+        }
         let record = learningRecord(for: target)
         var options = contextOptions(for: target)
         guard !options.isEmpty else { return nil }
@@ -1609,6 +1683,11 @@ public struct InputEnvironment: Sendable, Equatable {
         let interval = signposter.beginInterval("contextRead", id: signposter.makeSignpostID())
         let read = await accessibility.contextRead(token: element.token, window: element.window, options: options)
         signposter.endInterval("contextRead", interval)
+        if session.isCommand {
+            // It became a command during the read: the result is dropped, and the record waits for the next dictation.
+            insertionRecord = insertionRecord ?? record
+            return nil
+        }
         session.readToken = element.token
         session.readResult = read
         if options.screenNames {
@@ -1859,12 +1938,14 @@ public struct InputEnvironment: Sendable, Equatable {
             cleanupModel: session.cleaned?.modelID)
         onBackgroundWorkSignal?(signal)
         publish(signal)
-        recordOutcome(outcome, session: session.id)
+        if session.isCommand, outcome != .command { onCommandEnded?(session.id, outcome) }
+        // A command leaves the last dictation's outcome, which Paste Last and the dial read, as it was.
+        if !session.isCommand { recordOutcome(outcome, session: session.id) }
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))
         case .failed(let failure): show(.failed(failure))
         case .cancelled: announcer.cancelled()
-        case .discarded: break
+        case .discarded, .command: break
         }
     }
 
@@ -1910,6 +1991,13 @@ public struct InputEnvironment: Sendable, Equatable {
         if let state = session.endToInsert { HaloLog.signposter.endInterval("endOfSpeechToInserted", state) }
         session.keyToAudio = nil
         session.endToInsert = nil
+        // Codes only: how long a command was says something about its words (add-voice-commands D15).
+        if session.isCommand {
+            let codes = Self.codes(outcome)
+            HaloLog.app.notice(
+                "command heard outcome=\(codes.outcome, privacy: .public) reason=\(codes.reason, privacy: .public)")
+            return
+        }
         lastPersonalization = session.counts
         let line = Self.doneLine(
             mode: session.mode, outcome: Self.codes(outcome), insertion: insertion, engine: session.engine,
@@ -1942,6 +2030,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .inserted: ("inserted", "none")
         case .cancelled: ("cancelled", "none")
         case .discarded: ("discarded", "none")
+        case .command: ("command", "none")
         case .failed(.copiedInstead(let reason, _)): ("copied", reason.rawValue)
         case .failed(.notInserted(let reason, _)): ("notInserted", reason.rawValue)
         case .failed(.microphoneUnavailable): ("failed", "microphoneUnavailable")

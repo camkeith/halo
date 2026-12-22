@@ -182,6 +182,7 @@ enum FloatingBarStateMap {
         withObservationTracking {
             _ = dictation.state
             _ = dictation.presenter
+            _ = dictation.isCommand
             sync()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
@@ -240,6 +241,7 @@ enum FloatingBarStateMap {
             levelDBFS: dictation.level,
             reduceMotion: reduceMotion,
             at: Date())
+        input.command = dictation.isCommand
         if case .finalizing = input.kind { input.gettingReady = gettingReady() }
         if input.markOnly, input.kind == .idle {
             hideImmediately()

@@ -73,6 +73,10 @@ public struct LLMRequest: Codable, Hashable, Sendable {
     /// The tools the model may call. Nil renders, reads and encodes the request as before tools existed. An empty list
     /// offers none, as in the last round of a run, and still keeps a call that the model writes out of the text.
     public var tools: [LLMTool]? = nil
+    /// How many times the app had removed text from what Ask may read when it began to read the library for this
+    /// request (speed-up-answers D6). With it, an Ask request may start from what the service kept of the last one and
+    /// leaves its own; nil uses and leaves nothing.
+    public var removals: Int? = nil
 
     public init(id: UUID = UUID(), role: ModelRole, messages: [LLMMessage], maxTokens: Int, temperature: Double = 0) {
         self.id = id
@@ -441,6 +445,9 @@ extension LLMStreamEvent: LLMJSONMessage {}
     func speedCheck(_ spec: Data, withReply reply: @escaping @Sendable (Data) -> Void)
     /// Replies `LLMReply<LLMAck>` after every model is unloaded.
     func unload(withReply reply: @escaping @Sendable (Data) -> Void)
+    /// The app removed text from what Ask may read for the `count`th time. Replies `LLMReply<LLMAck>` once nothing read
+    /// before it is kept and its memory is freed (speed-up-answers D6).
+    func textRemoved(count: Int, withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way. `level` is an `LLMPressure` raw value. Debug only: a Release service logs a code and does nothing
     /// (D18).
     func simulatePressure(level: String)

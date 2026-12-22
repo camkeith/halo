@@ -360,6 +360,9 @@ public enum IslandCaptureCopy {
     public static let writing = "Writing"
     /// Writing after 1 s while the speech model is prepared again after a macOS update (add-model-self-test D16).
     public static let gettingReady = "Writing, getting ready after the macOS update"
+    /// A voice command (add-voice-commands D14).
+    public static let listeningForCommand = "Listening for a command"
+    public static let recognizingCommand = "Recognizing your command"
 
     public static func noInput(microphone: String) -> String {
         "No microphone input from \(microphone)"

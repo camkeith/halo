@@ -38,6 +38,9 @@ public actor GPUGate {
 
     public var isHeld: Bool { held }
 
+    /// How many callers wait for the gate to open (tests).
+    var waiterCount: Int { waiters.count }
+
     /// Total time the gate has been held so far, including a hold in progress. Timers subtract it to exclude
     /// paused time.
     public var heldDuration: Duration {
