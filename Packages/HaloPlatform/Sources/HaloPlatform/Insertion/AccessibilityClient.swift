@@ -64,6 +64,32 @@ public struct TextState: Sendable, Equatable {
     }
 }
 
+/// The selected text of the focused element, read once for a voice command in another app (add-voice-commands D10).
+/// Held in memory only and never logged.
+public struct SelectionRead: Sendable, Equatable {
+    /// The most selected text a command reads, in UTF-8 bytes. When the app reports the selection's range, a longer
+    /// selection is refused before its text is read. Without a range the text is read first and then refused, so it
+    /// leaves the app but is dropped at once, never kept or shown.
+    public static let maximumBytes = 65_536
+
+    /// Empty when `isTooLong`.
+    public var text: String
+    /// The selection is over `maximumBytes`; its text was not read.
+    public var isTooLong: Bool
+    /// The selection in UTF-16 units, nil when the element has no `kAXSelectedTextRangeAttribute`.
+    public var range: Range<Int>?
+    /// The selection on the screen (`kAXBoundsForRangeParameterizedAttribute`), else the element's frame, in AX
+    /// coordinates: global, from the top left of the main display. Nil when neither could be read.
+    public var bounds: CGRect?
+
+    public init(text: String, isTooLong: Bool = false, range: Range<Int>?, bounds: CGRect?) {
+        self.text = text
+        self.isTooLong = isTooLong
+        self.range = range
+        self.bounds = bounds
+    }
+}
+
 /// The AX calls insertion makes (D8). Every call on another app runs on one dedicated queue, never on the main
 /// thread. A call on Halo's own elements runs on the main thread (`AXCallThread`, add-dictation D20), because macOS
 /// answers it in process on the calling thread. Elements stay inside the client and callers hold `ElementToken`s.
@@ -86,6 +112,19 @@ public protocol AccessibilityClient: Sendable {
     /// The element's `kAXSelectedTextAttribute`, for Teach Halo (add-personalization D13): one user-initiated read
     /// outside any dictation. Nil when the token is unknown or the attribute cannot be read.
     func selectedText(token: ElementToken) async -> String?
+    /// A voice command's one read of the selection (add-voice-commands D10): its range, its text up to
+    /// `SelectionRead.maximumBytes` and its bounds, in one job (on the main thread for Halo's own element). Nil when
+    /// the token is unknown or the selected text cannot be read.
+    func selection(token: ElementToken) async -> SelectionRead?
+    /// Sets the element's `kAXSelectedTextRangeAttribute` to `range` (UTF-16 units), for a voice command's Undo. False
+    /// when the token is unknown or the app refused it. Changes no text.
+    func select(_ range: Range<Int>, token: ElementToken) async -> Bool
+}
+
+extension AccessibilityClient {
+    /// A client that cannot read a selection, such as a fake written before voice commands.
+    public func selection(token: ElementToken) async -> SelectionRead? { nil }
+    public func select(_ range: Range<Int>, token: ElementToken) async -> Bool { false }
 }
 
 /// Where an AX call on one element runs. macOS answers a call on an element of the calling process in process, on the
@@ -153,6 +192,8 @@ struct ElementTokens<Element> {
             .empty
         }
         public func selectedText(token: ElementToken) -> String? { nil }
+        public func selection(token: ElementToken) -> SelectionRead? { nil }
+        public func select(_ range: Range<Int>, token: ElementToken) -> Bool { false }
         #if DEBUG
             public func writeToScratch(
                 _ text: String, token: ElementToken, pid: pid_t, document: DebugScratchDocument
@@ -302,7 +343,7 @@ struct ElementTokens<Element> {
             guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success,
                 let string = value as? String
             else { return nil }
-            return TextState(value: string, caret: caret(of: element))
+            return TextState(value: string, caret: caret(of: element, textLength: string.utf16.count))
         }
 
         public func readRole(pid: pid_t) {
@@ -314,6 +355,85 @@ struct ElementTokens<Element> {
             return onCallThread(pid: AXCallThread.pid(of: element)) {
                 stringAttribute(element, kAXSelectedTextAttribute)
             }
+        }
+
+        /// The range first, so a selection over the limit is never copied out of the app; then the text, then where it
+        /// is. Each call is bounded by the 0.25 s messaging timeout.
+        public func selection(token: ElementToken) -> SelectionRead? {
+            guard let element = element(for: token) else { return nil }
+            return onCallThread(pid: AXCallThread.pid(of: element)) { readSelection(of: element) }
+        }
+
+        private nonisolated func readSelection(of element: AXUIElement) -> SelectionRead? {
+            let range = selectedRange(of: element)
+            let bounds = range.flatMap { bounds(of: $0, in: element) } ?? frame(of: element)
+            // A UTF-16 unit is at least one UTF-8 byte, so a longer range is over the limit unread.
+            if let range, range.count > SelectionRead.maximumBytes {
+                return SelectionRead(text: "", isTooLong: true, range: range, bounds: bounds)
+            }
+            // Some text views answer the range but not the selected text: then the text in that range, which reads only
+            // the selection too.
+            guard
+                let text = stringAttribute(element, kAXSelectedTextAttribute)
+                    ?? range.flatMap({ string(in: $0, of: element) })
+            else { return nil }
+            guard text.utf8.count <= SelectionRead.maximumBytes else {
+                return SelectionRead(text: "", isTooLong: true, range: range, bounds: bounds)
+            }
+            return SelectionRead(text: text, range: range, bounds: bounds)
+        }
+
+        public func select(_ range: Range<Int>, token: ElementToken) -> Bool {
+            guard let element = element(for: token), range.lowerBound >= 0 else { return false }
+            var raw = CFRange(location: range.lowerBound, length: range.count)
+            guard let value = AXValueCreate(.cfRange, &raw) else { return false }
+            return onCallThread(pid: AXCallThread.pid(of: element)) {
+                AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+            }
+        }
+
+        private nonisolated func selectedRange(of element: AXUIElement) -> Range<Int>? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success
+            else { return nil }
+            return AXTextRange.range(of: value)
+        }
+
+        private nonisolated func string(in range: Range<Int>, of element: AXUIElement) -> String? {
+            var raw = CFRange(location: range.lowerBound, length: range.count)
+            guard let parameter = AXValueCreate(.cfRange, &raw) else { return nil }
+            var value: CFTypeRef?
+            guard
+                AXUIElementCopyParameterizedAttributeValue(
+                    element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value) == .success
+            else { return nil }
+            return value as? String
+        }
+
+        private nonisolated func bounds(of range: Range<Int>, in element: AXUIElement) -> CGRect? {
+            var raw = CFRange(location: range.lowerBound, length: range.count)
+            guard let parameter = AXValueCreate(.cfRange, &raw) else { return nil }
+            var value: CFTypeRef?
+            guard
+                AXUIElementCopyParameterizedAttributeValue(
+                    element, kAXBoundsForRangeParameterizedAttribute as CFString, parameter, &value) == .success
+            else { return nil }
+            return rect(value, .cgRect)
+        }
+
+        private nonisolated func frame(of element: AXUIElement) -> CGRect? {
+            var position: CFTypeRef?
+            var size: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
+                AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
+                let origin = rect(position, .cgPoint)?.origin, let extent = rect(size, .cgSize)?.size
+            else { return nil }
+            return CGRect(origin: origin, size: extent)
+        }
+
+        /// A point, size or rectangle out of an `AXValue`; nil for anything else or one that is not finite.
+        private nonisolated func rect(_ value: CFTypeRef?, _ type: AXValueType) -> CGRect? {
+            AXScreenRect.rect(of: value, type)
         }
 
         /// Runs the walker over raw elements; the walker sets the target and window timeouts back to 0 (the global
@@ -330,14 +450,12 @@ struct ElementTokens<Element> {
             }
         }
 
-        private nonisolated func caret(of element: AXUIElement) -> Int? {
+        /// The end of the selection, nil for a range the app reported wrongly or one past the end of its text.
+        private nonisolated func caret(of element: AXUIElement, textLength: Int) -> Int? {
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
-                let value, CFGetTypeID(value) == AXValueGetTypeID()
+            guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success
             else { return nil }
-            var range = CFRange()
-            guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
-            return range.location + range.length
+            return AXTextRange.range(of: value, textLength: textLength)?.upperBound
         }
 
         private nonisolated func hasWebAreaAncestor(_ element: AXUIElement) -> Bool {

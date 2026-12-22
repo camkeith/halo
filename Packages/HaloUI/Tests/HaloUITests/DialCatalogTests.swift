@@ -7,7 +7,14 @@ import Testing
 @Suite struct DialCatalogTests {
     private static let chords = DialInputs.Chords(
         dictationKey: "Fn", pauseDictation: "\u{2303}\u{21E7}Space", pasteLast: "\u{2303}\u{2318}V",
-        copyLast: "\u{2303}\u{2318}C")
+        copyLast: "\u{2303}\u{2318}C", recordMeeting: "\u{2325}\u{2318}R")
+
+    private static func meeting(paused: Bool = false, quickAsk: Bool = false) -> DialInputs {
+        DialInputs(
+            layout: .meeting(paused: paused), lastDictation: last(), showRecent: true, shelfRowCount: 3,
+            frontmostApp: "Safari", chords: chords, quickAsk: quickAsk ? DialInputs.QuickAsk(chord: nil) : nil,
+            record: DialInputs.Record())
+    }
 
     private static func last(
         _ status: LastDictationInput.Status = .pasteable(prefix: nil), cleaned: Bool = true, endedAt: TimeInterval = 0
@@ -44,6 +51,15 @@ import Testing
             }
         }
         all.append(DialInputs(layout: .writing, chords: chords))
+        for paused in [true, false] {
+            all.append(meeting(paused: paused))
+            all.append(meeting(paused: paused, quickAsk: true))
+        }
+        for offer in [nil, "Zoom"] {
+            var withRecord = rest()
+            withRecord.record = DialInputs.Record(offerAppName: offer)
+            all.append(withRecord)
+        }
         for notice in NoticeFixtures.everyNotice() {
             all.append(DialInputs(layout: .notice(notice), chords: chords))
         }
@@ -88,6 +104,11 @@ import Testing
                         } else {
                             []
                         }
+                    case .recordMeeting:
+                        [.startMeeting, .stopMeeting]
+                            + (inputs.record?.offerAppName.map { [.recordOffer(pid: nil, appName: $0)] } ?? [])
+                    case .pauseMeeting: [.pauseMeeting, .resumeMeeting]
+                    case .openMeeting: [.openMeeting]
                     case .undoAIEdit, .statusFigure: []
                     }
                 #expect(expected.contains(slot.action), "\(slot.id)")
@@ -129,10 +150,12 @@ import Testing
                 if let slot { positions[slot.id, default: []].insert(index) }
             }
         }
+        // Start moves to slot 5 in the meeting dial, where Pause is the primary; Record Meeting is slot 4 at rest
+        // and Stop recording slot 2 in the meeting dial (add-notch-meetings D8, D9).
         let expected: [DialControlID: Set<Int>] = [
-            .start: [0], .insert: [0], .paste: [1], .pause: [1], .copy: [2], .pasteSpoken: [3],
-            .dictations: [4], .recent: [4], .microphone: [5], .cancel: [6], .noticeAction: [6],
-            .more: [7], .close: [7],
+            .start: [0, 4], .insert: [0], .paste: [1], .pause: [1], .copy: [2], .recordMeeting: [1, 3],
+            .pauseMeeting: [0], .openMeeting: [2], .dictations: [4], .recent: [4], .microphone: [5], .cancel: [6],
+            .noticeAction: [6], .quickAsk: [6], .more: [7], .close: [7],
         ]
         #expect(positions == expected)
     }
@@ -148,16 +171,102 @@ import Testing
         #expect(NotchLayout.contentWidth == 296)
     }
 
-    @Test func slotFourIsPasteAsSpokenInBothHistoryModes() {
+    /// Paste as Spoken left slot 4 for Record Meeting: it is the Option-click of Paste, and Copy as Spoken the
+    /// Option-click of Copy, as in the status menu (add-notch-meetings D9).
+    @Test func asSpokenIsTheOptionClickOfPasteAndCopy() {
         for history in [true, false] {
             let changed = DialCatalog.slots(for: Self.rest(Self.last(cleaned: true), historyOn: history))
-            #expect(changed[3]?.id == .pasteSpoken)
-            #expect(changed[3]?.label == "Paste as spoken into Safari")
-            #expect(changed[3]?.alternate == .copyLastAsSpoken)
+            #expect(changed[1]?.id == .paste)
+            #expect(changed[1]?.alternate == .pasteLastAsSpoken)
+            #expect(changed[1]?.caption == "Paste into Safari \u{2303}\u{2318}V Option: as spoken")
+            #expect(changed[2]?.alternate == .copyLastAsSpoken)
+            #expect(changed[2]?.alternateHint == DialCatalog.spokenHint)
+            #expect(changed[3] == nil, "with meetings unavailable slot 4 is empty")
+            #expect(changed[1]?.action(option: true) == .pasteLastAsSpoken)
+            #expect(changed[1]?.action(option: false) == .pasteLast)
+            #expect(changed[2]?.action(option: true) == .copyLastAsSpoken)
+            // The help tag and the VoiceOver hint name the Option-click, and say where else it lives.
+            #expect(
+                changed[1]?.help
+                    == "Paste into Safari. Option-click pastes your words as spoken. Paste as Spoken is also in More.")
+            #expect(changed[2]?.alternateDescription?.hasPrefix("Option-click copies your words as spoken.") == true)
             let unchanged = DialCatalog.slots(for: Self.rest(Self.last(cleaned: false), historyOn: history))
+            #expect(unchanged[1]?.alternate == nil)
+            #expect(unchanged[1]?.caption == "Paste into Safari \u{2303}\u{2318}V")
+            #expect(unchanged[2]?.alternate == nil)
+            #expect(unchanged[1]?.action(option: true) == .pasteLast, "Option-click without a cleanup edit pastes")
+            #expect(unchanged[1]?.help == "Paste into Safari")
+            #expect(unchanged[1]?.alternateDescription == nil)
             #expect(unchanged[3] == nil)
-            #expect(unchanged[1]?.id == .paste)
         }
+        for inputs in Self.everyLayout {
+            #expect(!DialCatalog.slots(for: inputs).contains { $0?.id == .pasteSpoken })
+        }
+    }
+
+    @Test func slotFourIsRecordMeetingOnceMeetingsCanStart() {
+        var inputs = Self.rest()
+        inputs.record = DialInputs.Record()
+        let slot = DialCatalog.slots(for: inputs)[3]
+        #expect(slot?.id == .recordMeeting)
+        #expect(slot?.symbol == "record.circle")
+        #expect(slot?.label == "Record meeting")
+        #expect(slot?.caption == "Record meeting \u{2325}\u{2318}R")
+        #expect(slot?.action == .startMeeting, "Record meeting only ever starts one")
+        #expect(slot?.primary == false)
+
+        inputs.record = DialInputs.Record(offerAppName: "Zoom", offerPID: 900)
+        let offered = DialCatalog.slots(for: inputs)[3]
+        #expect(offered?.label == "Record Zoom call")
+        #expect(offered?.action == .recordOffer(pid: 900, appName: "Zoom"))
+        #expect(offered?.alternateDescription == nil)
+        #expect(offered?.help == "Record Zoom call")
+        #expect(offered?.chord == nil, "the chord starts a plain meeting, not the offered call")
+        #expect(DialCatalog.recordOfferTitle(appName: "Zoom") == "Record Zoom call")
+
+        // With no last dictation, Record Meeting still sits in slot 4.
+        var empty = Self.rest(nil)
+        empty.record = DialInputs.Record()
+        #expect(
+            Self.ids(DialCatalog.slots(for: empty)) == [
+                .start, nil, nil, .recordMeeting, .dictations, .microphone, nil, .more,
+            ])
+    }
+
+    @Test func theMeetingDialHasPauseFirstAndNoRecent() {
+        let recording = DialCatalog.slots(for: Self.meeting())
+        #expect(Self.ids(recording) == [.pauseMeeting, .recordMeeting, .openMeeting, nil, .start, nil, nil, .more])
+        #expect(recording[0]?.primary == true)
+        #expect(recording[0]?.label == "Pause recording")
+        #expect(recording[0]?.symbol == "pause.fill")
+        #expect(recording[1]?.label == "Stop recording")
+        #expect(recording[1]?.symbol == "stop.fill")
+        #expect(recording[1]?.chord == "\u{2325}\u{2318}R")
+        #expect(recording[0]?.action == .pauseMeeting)
+        #expect(recording[1]?.action == .stopMeeting, "Stop recording only ever stops")
+        #expect(recording[2]?.label == "Open meeting")
+        #expect(recording[4]?.primary == false, "Start dictation is not the primary over a meeting")
+        #expect(recording.compactMap { $0 }.filter(\.primary).count == 1)
+
+        let paused = DialCatalog.slots(for: Self.meeting(paused: true))
+        #expect(paused[0]?.label == "Resume recording")
+        #expect(paused[0]?.symbol == "play.fill")
+        #expect(paused[0]?.action == .resumeMeeting)
+        #expect(Self.ids(paused) == Self.ids(recording), "a paused meeting keeps every control")
+        #expect(paused[1]?.action == .stopMeeting)
+        #expect(DialCatalog.slots(for: Self.meeting(quickAsk: true))[6]?.id == .quickAsk)
+
+        // The shelf has rows and the setting is on, yet the meeting dial never offers Recent.
+        #expect(!Self.meeting().recentAvailable)
+        #expect(!recording.contains { $0?.id == .recent || $0?.id == .dictations || $0?.id == .paste })
+        #expect(DialCatalog.meetingMetaRow(paused: false) == "Recording \u{00B7} stays on this Mac")
+        #expect(DialCatalog.meetingMetaRow(paused: true) == "Recording paused")
+    }
+
+    @Test func thePinnedMeetingDialFocusesPause() {
+        let slots = DialCatalog.slots(for: Self.meeting())
+        #expect(PinnedFocus(slots: slots).position == .slot(0))
+        #expect(slots[0]?.action == .pauseMeeting)
     }
 
     @Test func undoAIEditIsNeverASlot() {
@@ -185,16 +294,19 @@ import Testing
             (.cancel, "Cancel Dictation"), (.paste, "Paste Last Transcript"), (.copy, "Copy Last Transcript"),
             (.pasteSpoken, "Paste Last Transcript as Spoken"), (.undoAIEdit, "Undo AI Edit"),
             (.dictations, "Open Dictations"), (.microphone, "Microphone"), (.quickAsk, "Ask Halo…"),
+            (.recordMeeting, "Record Meeting"), (.pauseMeeting, "Pause Meeting"), (.openMeeting, "Open Meeting"),
         ]
         for (id, title) in expected {
             #expect(DialCatalog.menuTitle(id) == title)
         }
         #expect(DialCatalog.menuTitle(.pause, paused: true) == "Resume Dictation")
         #expect(DialCatalog.menuTitle(.undoAIEdit, aiEditUndone: true) == "Redo AI Edit")
+        #expect(DialCatalog.menuTitle(.recordMeeting, meetingOpen: true) == "Stop Recording Meeting")
+        #expect(DialCatalog.menuTitle(.pauseMeeting, paused: true) == "Resume Meeting")
         for exempt in [DialControlID.more, .close, .noticeAction, .statusFigure, .recent] {
             #expect(DialCatalog.menuTitle(exempt) == nil)
         }
-        #expect(DialControlID.allCases.filter { DialCatalog.menuTitle($0) != nil }.count == 11)
+        #expect(DialControlID.allCases.filter { DialCatalog.menuTitle($0) != nil }.count == 14)
     }
 
     @Test func unpasteableLastDictationLeavesSlotsTwoToFourEmpty() {
@@ -220,7 +332,7 @@ import Testing
 
     @Test func captionsCarryTheChord() {
         let slots = DialCatalog.slots(for: Self.rest())
-        #expect(slots[1]?.caption == "Paste into Safari \u{2303}\u{2318}V")
+        #expect(slots[1]?.caption == "Paste into Safari \u{2303}\u{2318}V Option: as spoken")
         #expect(slots[5]?.label == "Microphone: MacBook Pro Microphone")
         var unknown = Self.rest()
         unknown.frontmostApp = nil

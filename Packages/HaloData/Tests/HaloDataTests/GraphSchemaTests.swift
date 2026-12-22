@@ -49,6 +49,7 @@ import Testing
             "v43-learned-sources",
             "v44-agent-memory",
             "v46-meeting-speakers",
+            "v47-ask-steps",
             "v54-graph-attendance",
         ]
         for pass in 0...2 {
@@ -107,7 +108,7 @@ import Testing
     /// people, opens twice, and the graph then works on it (add-knowledge-graph 2.1).
     @Test(arguments: [
         "v5-personalization", "v12-trash", "v22-note-retrieval-revisions", "v37-graph-name-review",
-        "v46-meeting-speakers",
+        "v46-meeting-speakers", "v47-ask-steps",
     ])
     func aUsedLibraryUpgradesToAttendance(_ target: String) async throws {
         let f = StoreFixture()
@@ -115,7 +116,7 @@ import Testing
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let plan = try LocalStore.migrationPlan().migrations
         let hasNotes = target != "v5-personalization"
-        let hasPeople = ["v37-graph-name-review", "v46-meeting-speakers"].contains(target)
+        let hasPeople = ["v37-graph-name-review", "v46-meeting-speakers", "v47-ask-steps"].contains(target)
         let old = LocalStore(root: f.root, keys: f.keys, migrationTarget: target)
         try await old.open()
         #expect(try await old.migrationIdentifiers().last == target)
@@ -142,7 +143,7 @@ import Testing
         if hasPeople {
             let owner = try await old.createGraphIdentity(kind: .person, displayName: "Jon Reed", at: start).identity
             person = owner
-            // A mention as v23 to v46 wrote it, with its proof.
+            // A mention as v23 to v47 wrote it, with its proof.
             let version = try #require(try await old.noteVersionID(id: note))
             try await old.withWrite { [note] db in
                 try Self.mention(db, of: owner.id, note: note, version: version, at: 14..<22)

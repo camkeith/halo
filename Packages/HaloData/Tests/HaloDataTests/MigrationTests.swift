@@ -42,6 +42,7 @@ import Testing
         "v43-learned-sources",
         "v44-agent-memory",
         "v46-meeting-speakers",
+        "v47-ask-steps",
         "v54-graph-attendance",
     ]
     private let timingColumns = [

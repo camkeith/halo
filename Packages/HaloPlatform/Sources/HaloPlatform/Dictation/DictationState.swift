@@ -17,6 +17,8 @@ public enum CopyReason: String, Sendable { case typingOff, appNotAllowed, noText
 /// Why the words wait for Paste Last only.
 public enum HoldReason: String, Sendable {
     case focusChanged, pausedTooLong, secureField, interrupted, pasteboardRejected
+    /// Halo was quitting when the words' turn came (add-voice-commands round 7).
+    case quitting
 }
 
 /// How a dictation failed to reach the field.

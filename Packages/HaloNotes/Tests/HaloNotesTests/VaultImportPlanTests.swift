@@ -138,4 +138,61 @@ import Testing
         #expect(plan.skipped.contains(".obsidian/app.json"))
         #expect(plan.skipped.contains("../Secret.md"))
     }
+
+    /// The store binds each occurrence to a link the index writes and refuses the import when one is left over, so a web
+    /// or mail address in Markdown syntax, or a path that names no note, must not be an occurrence.
+    @Test func anAddressIsNotAnOccurrence() {
+        let body = """
+            [site](https://example.com/page) ![remote](https://example.com/a.png) [mail](mailto:cameron@example.com)
+            [root](/) <https://example.com> https://example.com/b [[Other]] [other](Other.md) [gone](Gone.md)
+
+            """
+        let prepared = VaultImportPlanner.prepare(files: ["Trip.md": body, "Other.md": "hello\n"])
+        let trip = prepared.notes.first { $0.path == "Trip.md" }
+        #expect(trip?.body == body)
+        #expect(trip?.occurrences.map(\.written) == ["Other", "Other.md", "Gone.md"])
+        #expect(trip?.occurrences.map(\.status) == [.resolved("Other"), .resolved("Other"), .unresolved])
+        let indexed = HaloMarkdown.parse(body).links.filter { $0.targetKey != nil }.map(\.targetRange)
+        #expect(trip?.occurrences.map(\.range) == indexed)
+    }
+
+    /// A link around an image and text is two occurrences, the outer link first, and each keeps its own range when
+    /// both targets are renamed. `VaultReviewedLinkTests` in HaloData binds the same shape in the store.
+    @Test func aLinkAroundAnImageIsTwoOccurrences() {
+        let body = "[![a](Small.md) small](Full.md) then [b](Last.md)\n"
+        let prepared = VaultImportPlanner.prepare(
+            files: ["In/Page.md": body, "In/Small.md": "s\n", "In/Full.md": "f\n", "In/Last.md": "l\n"],
+            taken: ["small", "full"])
+        let page = prepared.notes.first { $0.path == "In/Page.md" }
+        #expect(page != nil && page?.body != body)
+        #expect(page?.occurrences.map(\.written) == ["Full.md", "Small.md", "Last.md"])
+        #expect(page?.occurrences.map(\.range) == HaloMarkdown.parse(page?.body ?? "").links.map(\.targetRange))
+    }
+
+    /// Task 2.2's two path-qualified Plan targets in one body, through the planner rather than the rewriter: each
+    /// occurrence keeps its own note, its own syntax and a range that slices exactly what was written.
+    @Test func twoPathQualifiedTargetsInOneBodyKeepTheirOwnNotes() {
+        let prepared = VaultImportPlanner.prepare(
+            files: [
+                "Home/Plan.md": "Home\n",
+                "Work/Plan.md": "Work\n",
+                "Other/Today.md": "See [[Home/Plan]] then [[Work/Plan#Budget|budget]] and [w](../Work/Plan.md).\n",
+            ],
+            directories: ["Home", "Work", "Other"],
+            taken: ["plan"])
+        let today = prepared.notes.first { $0.path == "Other/Today.md" }
+        #expect(
+            today?.body
+                == "See [[Plan (Home)]] then [[Plan (Work)#Budget|budget]] and [w](Plan%20%28Work%29.md).\n")
+        #expect(today?.occurrences.map(\.written) == ["Home/Plan", "Work/Plan", "../Work/Plan.md"])
+        #expect(
+            today?.occurrences.map(\.status)
+                == [.resolved("Plan (Home)"), .resolved("Plan (Work)"), .resolved("Plan (Work)")])
+        let body = (today?.body ?? "") as NSString
+        #expect(
+            today?.occurrences.map { body.substring(with: $0.range) } == [
+                "Plan (Home)", "Plan (Work)", "Plan%20%28Work%29.md",
+            ])
+        #expect(prepared.conflicts == ["Home/Plan.md", "Work/Plan.md"])
+    }
 }

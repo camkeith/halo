@@ -31,7 +31,7 @@ Checked against the code on `feature/knowledge-graph`, cut from develop `52ee186
 | 1.1 | Open | The predecessors 15a, 15b, 16, 16a, 17 and 18 are merged into develop in a later form, so the 2026-12-17 pins are not ancestors of `52ee18610` and the ancestry command in 1.1 cannot pass as written. This change builds on their APIs as they are on that commit. The written independent review of the final text is the lead's auditor's. |
 | 1.2 | Done | Receipt in `design.md`, Dependency pins. |
 | 1.3 | Partly | G5 manifest, bars and scorer: `Evals/brain/identity.py`, `identity-manifest-v1.json`, `test_identity.py`. No G4 sampler: O5 accepts no model relation in 0.0.2. |
-| 2.1 | Done | `v23-knowledge-graph` to `v54-graph-attendance`; `MigrationTests`, `OpenTests`, `GraphSchemaTests`, with a used library from five earlier schemas opened twice. |
+| 2.1 | Done | `v23-knowledge-graph` to `v54-graph-attendance`; `MigrationTests`, `OpenTests`, `GraphSchemaTests`, with a used library from six earlier schemas opened twice. |
 | 2.2 | Done | The five named suites pass. |
 | 2.3 | Done | `PurgeScanTests`, `GraphLifecycleTests`, `GraphErasureTests`, and both orders of a race for every writer in `GraphPublicationRaceTests`. |
 | 3.1 | Done | `GraphResolverTests`. |

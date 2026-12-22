@@ -11,6 +11,12 @@ public enum CommandPanelFrame {
     static let wantedHeight: CGFloat = 320
 
     public static func frame(anchor: CGRect, height: CGFloat, visibleFrame: CGRect) -> CGRect {
+        // An anchor with an edge that is not finite (another app's bounds are untrusted) would give a NaN frame, and
+        // `NSWindow.setFrame` raises on one: such a panel opens in the middle of the screen instead.
+        let edges = [anchor.minX, anchor.minY, anchor.maxX, anchor.maxY]
+        let anchor =
+            edges.allSatisfy(\.isFinite)
+            ? anchor : CGRect(x: visibleFrame.midX - Self.width / 2, y: visibleFrame.midY, width: Self.width, height: 1)
         let screen = visibleFrame.insetBy(
             dx: min(margin, visibleFrame.width / 4), dy: min(margin, visibleFrame.height / 4))
         let cap = min((visibleFrame.height * 0.6).rounded(), screen.height)

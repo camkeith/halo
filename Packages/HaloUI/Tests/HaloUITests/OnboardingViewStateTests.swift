@@ -740,8 +740,8 @@ import Testing
         ]
         let messages: [AnywhereMessage] = [
             .noTextField, .ownWindow, .secureField, .couldNotType, .appNotAllowed(app: "Microsoft Outlook"), .tooShort,
-            .nothingHeard, .transcriptionFailed, .focusChanged, .pausedTooLong, .interrupted, .microphoneUnavailable,
-            .noEngine,
+            .nothingHeard, .transcriptionFailed, .focusChanged, .pausedTooLong, .interrupted, .quitting,
+            .microphoneUnavailable, .noEngine,
         ]
         for phase in anywhere + messages.map(AnywherePhase.message) {
             for globe in [GlobeKey.doNothing, .startDictation] {
