@@ -464,6 +464,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             },
             setControlOption: { settings.controlOption = $0 },
             setKeySpace: { settings.keySpace = $0 },
+            setCommands: { settings.commands = $0 },
+            openModels: { [weak self] in self?.show(tab: "Models") },
             setLanguage: { id in
                 if let language = DictationLanguage(rawValue: id) { settings.language = language }
             },
@@ -800,6 +802,7 @@ private struct DictationHost: View {
         }
         // Read again when VoiceOver changes: that observation bumps `shortcutsRevision` (issue #134).
         inputs.voiceOverRunning = NSWorkspace.shared.isVoiceOverEnabled
+        inputs.commandsNeedModel = sources.languageModels?.commandModel == .missing
         let _ = live.shortcutsRevision
         var state = SettingsInputs.makeState(inputs)
         state.alsoAddToToday = sources.notes.dictationToToday

@@ -84,7 +84,7 @@ import Testing
     }
 
     /// Counts what the service did for one summary.
-    private final class Metered: MeetingSummaryService, @unchecked Sendable {
+    private final class Metered: ModelRequestService, @unchecked Sendable {
         let client: LLMServiceClient
         private let lock = NSLock()
         private(set) var stats: [(seconds: Double, stats: LLMStats)] = []
@@ -93,6 +93,7 @@ import Testing
         func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome {
             try await client.activate(activation)
         }
+        func cancel(requestID: UUID) async { await client.cancel(requestID: requestID) }
         func generateStreaming(
             _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
         ) async throws -> LLMResult {
