@@ -42,6 +42,10 @@ import Testing
             var due: String?
             var day: String?
             var quotes: [String]
+            /// A topic's heading, and where each citation starts on the fixture's clock (400 ms a word), for the
+            /// chapter coverage of add-meeting-replay task 3.10.
+            var heading: String?
+            var starts: [Int]
         }
         var set: String
         var model: String
@@ -62,6 +66,21 @@ import Testing
         var wrongDays: [String]
         var decisionsFound: [String]
         var lines: [Line]
+        /// The chapters the topics make (add-meeting-replay D6), and the longest stretch with no topic point in it,
+        /// counting from the start and to the end, in milliseconds and as a share of the meeting.
+        var chapters: Int
+        var meetingMilliseconds: Int
+        var longestStretchWithoutTopic: Int
+        var longestStretchShare: Double
+    }
+
+    /// The chapter count and the longest stretch without a topic point (add-meeting-replay task 3.10).
+    static func coverage(_ record: MeetingSummaryRecord, milliseconds: Int) -> (chapters: Int, longest: Int) {
+        // A point with no visible heading makes no chapter, so it covers nothing either.
+        let points = MeetingChapterMapping.points(record).filter { MeetingChapters.hasVisibleText($0.title) }
+        let chapters = MeetingChapters.fromTopics(points, durationMilliseconds: milliseconds).count
+        let times = [0] + points.map(\.milliseconds).filter { $0 < milliseconds }.sorted() + [milliseconds]
+        return (chapters, zip(times, times.dropFirst()).map { $1 - $0 }.max() ?? 0)
     }
 
     /// Counts what the service did for one summary.
@@ -164,6 +183,8 @@ import Testing
             words.contains { line.text.localizedCaseInsensitiveContains($0) }
         }
         let actions = record.lines.filter { $0.kind == .action }
+        let milliseconds = try await temporary.store.meeting(id: id)?.durationMs ?? 0
+        let coverage = Self.coverage(record, milliseconds: milliseconds)
         var report = Report(
             set: set, model: model, minutes: Double(turns.reduce(0) { $0 + $1.text.split(separator: " ").count }) / 150,
             words: turns.reduce(0) { $0 + $1.text.split(separator: " ").count }, seconds: seconds,
@@ -177,8 +198,11 @@ import Testing
             lines: record.lines.map { line in
                 .init(
                     kind: line.kind.rawValue, text: line.text, owner: line.owner, due: line.duePhrase, day: line.dueDay,
-                    quotes: line.citations.map { "\($0.track.rawValue): \($0.quote ?? "")" })
-            })
+                    quotes: line.citations.map { "\($0.track.rawValue): \($0.quote ?? "")" }, heading: line.heading,
+                    starts: line.citations.map(\.startMs))
+            }, chapters: coverage.chapters, meetingMilliseconds: milliseconds,
+            longestStretchWithoutTopic: coverage.longest,
+            longestStretchShare: milliseconds > 0 ? Double(coverage.longest) / Double(milliseconds) : 0)
         for (index, part) in parts.enumerated() {
             for item in part.actionItems {
                 let label = "\(index + 1).\(item.id)"
