@@ -26,8 +26,15 @@ extension BlockEdits {
         /// A raw HTML block: Halo keeps HTML as text and places no marker by its lines.
         case html
         /// A code block inside a quote, callout or list, which the change would rewrite: one of its lines is
-        /// touched, or a callout's head line takes the whole callout with it.
+        /// touched, or a callout's head line takes the whole callout with it. Indented code at the top level too,
+        /// which the change would rewrite line by line.
         case nestedCode
+        /// A line the change would move holds a tab in the whitespace before its content: a tab's width is its
+        /// distance to the next tab stop, so moving the line would change it.
+        case unevenIndent
+        /// A list item inside a quote or callout with lines nested in it: Halo reads the line as a quote line, so
+        /// those lines would stay at their indent and read differently.
+        case quotedItem
     }
 
     /// The place that stops Turn Into on `selection`, or nil where it acts.
@@ -47,20 +54,132 @@ extension BlockEdits.Document {
             blockIndex(holding: line.start).map { blocks[$0].kind == .html } ?? false
         }
         if html { return .html }
+        // Indented code at the top level is rewritten line by line, not as a whole block like a fence, so it is
+        // refused as nested code is (run audit round 4 N1).
+        let indentedCode = touchedLines(selection).contains { line in
+            guard let index = blockIndex(holding: line.start) else { return false }
+            if case .codeBlock(fenced: false) = blocks[index].kind { return true }
+            return false
+        }
+        if indentedCode { return .nestedCode }
         guard let scope = scope(selection) else { return nil }
-        return verbatimRefusal(lines: [scope.first...scope.last] + unevenlyMovedLines(after: scope.last))
+        let moved = unevenlyMovedLines(after: scope.last)
+        if let refusal = verbatimRefusal(lines: [scope.first...scope.last] + moved.lines) { return refusal }
+        if moved.tabbed || tabbedShiftedLines(scope) { return .unevenIndent }
+        if quotedItemWithNestedLines(scope) { return .quotedItem }
+        return nil
     }
 
-    /// The nested lines an item leaving its list moves out by less than its content offset (a line indented with a
-    /// tab, say), as one-line ranges. Code or HTML there would not keep its text; lines moved by the whole offset
-    /// keep it. Counted whatever the kind, so a list kind is refused there too.
-    func unevenlyMovedLines(after last: Int) -> [ClosedRange<Int>] {
+    /// The nested lines an item whose marker changes width would not move evenly, as one-line ranges: lines with
+    /// fewer leading spaces than the item's content offset, and lines holding a tab in the whitespace before their
+    /// content (`tabbed`). Code or HTML there would not keep its text; lines moved by the whole difference keep it.
+    /// Counted whatever the kind, so a list kind is refused there too.
+    func unevenlyMovedLines(after last: Int) -> (lines: [ClosedRange<Int>], tabbed: Bool) {
         var current = line(at: last)
         while isBlank(current), let above = previousLine(before: current.start) { current = above }
         guard let item = marked(current).item, current.next < units.count, current.next != current.start else {
-            return []
+            return ([], false)
         }
-        return outdentNested(after: item, from: current.next).short.map { $0...$0 }
+        let width = contentWidth(of: item)
+        var lines: [Int] = []
+        var tabbed = false
+        for nested in nestedLines(after: item, from: current.next) {
+            if hasTabbedPrefix(nested) {
+                tabbed = true
+                lines.append(nested.start)
+            } else if removableSpaces(nested, upTo: width) < width {
+                lines.append(nested.start)
+            }
+        }
+        return (lines.map { $0...$0 }, tabbed)
+    }
+
+    /// Whether a line the change rewrites sits inside an item it also rewrites and holds a tab before its content:
+    /// a wider or narrower marker above it would move it, and the tab's width would change with it.
+    func tabbedShiftedLines(_ scope: Scope) -> Bool {
+        var content: Int?
+        var current = line(at: scope.first)
+        while true {
+            if !isBlank(current) {
+                let mark = marked(current)
+                if let content, mark.indentColumns >= content, hasTabbedPrefix(current) { return true }
+                if let item = mark.item { content = contentWidth(of: item) }
+            }
+            if current.start >= scope.last || current.next >= units.count || current.next == current.start {
+                return false
+            }
+            current = line(at: current.next)
+        }
+    }
+
+    /// Whether a line the change rewrites is a list item inside a quote or callout with lines nested in it. Turn
+    /// Into reads such a line as a quote line, so it would leave those lines at their indent, where a reader gives
+    /// them another parent (run audit round 4 B2).
+    func quotedItemWithNestedLines(_ scope: Scope) -> Bool {
+        var current = line(at: scope.first)
+        while true {
+            let prefix = containerPrefix(current)
+            if prefix.quotes > 0, prefix.end < current.end,
+                let markerEnd = BlockScanner.listMarkerEnd(units, prefix.end, current.end),
+                !BlockScanner.isThematicBreak(units, prefix.end, current.end)
+            {
+                var content = markerEnd
+                while content < current.end, Unit.isSpaceOrTab(units[content]) { content += 1 }
+                let columns = prefix.columns + (content - prefix.end)
+                if hasNestedLine(after: current, quotes: prefix.quotes, columns: columns) { return true }
+            }
+            if current.start >= scope.last || current.next >= units.count || current.next == current.start {
+                return false
+            }
+            current = line(at: current.next)
+        }
+    }
+
+    /// Whether a line of the same quote below `item` is indented to `columns` or more, the quote's own empty lines
+    /// skipped. A line that leaves the quote ends the search.
+    func hasNestedLine(after item: BlockScanner.Line, quotes: Int, columns: Int) -> Bool {
+        var current = item
+        while current.next < units.count, current.next != current.start {
+            current = line(at: current.next)
+            let prefix = containerPrefix(current)
+            if prefix.quotes < quotes { return false }
+            if units.isBlank(prefix.end, current.end) { continue }
+            return prefix.columns >= columns
+        }
+        return false
+    }
+
+    /// A line's container prefix: its leading spaces, tabs and quote markers in columns (a tab advances to the next
+    /// multiple of four, a `>` counts as one), where it ends, and how many quote markers it holds.
+    func containerPrefix(_ line: BlockScanner.Line) -> (columns: Int, end: Int, quotes: Int) {
+        var columns = 0
+        var quotes = 0
+        var index = line.start
+        while index < line.end {
+            let unit = units[index]
+            if unit == Unit.space || unit == Unit.greaterThan {
+                columns += 1
+                if unit == Unit.greaterThan { quotes += 1 }
+            } else if unit == Unit.tab {
+                columns += 4 - columns % 4
+            } else {
+                break
+            }
+            index += 1
+        }
+        return (columns, index, quotes)
+    }
+
+    /// Whether the whitespace before a line's content, its quote markers included, holds a tab.
+    func hasTabbedPrefix(_ line: BlockScanner.Line) -> Bool {
+        var index = line.start
+        while index < line.end {
+            let unit = units[index]
+            if unit == Unit.tab { return true }
+            guard unit == Unit.space || unit == Unit.greaterThan else { return false }
+            index += 1
+        }
+        return false
     }
 
     /// Code and raw HTML at any depth that `lines` (ranges of line starts) reach. A top-level code block is not
@@ -334,6 +453,10 @@ extension BlockEdits.Document {
         }()
         var number = startingNumber(before: changes)
         var previous: MarkedLine?
+        // A list marker of another width moves the lines nested in its item with it, so the outline keeps its
+        // depth (design D3). Innermost item last; each delta is the shift the lines nested in that item take, and
+        // each number the next number a nested item there takes, so every level counts from one of its own.
+        var nesting: [(contentColumns: Int, delta: Int, number: Int)] = []
         for change in changes {
             switch change {
             case .removed(let removed):
@@ -358,8 +481,18 @@ extension BlockEdits.Document {
                     previous = mark
                     continue
                 }
-                let prefix = prefix(for: target, mark, number: &number)
+                while let last = nesting.last, mark.indentColumns < last.contentColumns { nesting.removeLast() }
+                var counter = nesting.last?.number ?? number
+                let prefix = prefix(for: target, mark, number: &counter, shift: nesting.last?.delta ?? 0)
+                if nesting.isEmpty { number = counter } else { nesting[nesting.count - 1].number = counter }
                 pieces.append(minimal(NSRange(mark.line.start, mark.contentStart), prefix))
+                if let item = mark.item, target.isListKind {
+                    nesting.append(
+                        (
+                            contentColumns: contentWidth(of: item),
+                            delta: nestingWidth(of: prefix, target: target) - contentWidth(of: item), number: 1
+                        ))
+                }
                 if isTitle {
                     pieces.append(
                         Piece(
@@ -373,11 +506,13 @@ extension BlockEdits.Document {
         }
         let lastContent = changes.reversed().compactMap { if case .content(let mark) = $0 { mark } else { nil } }.first
         var after = lastLine.next < units.count && lastLine.next != lastLine.start ? lastLine.next : nil
-        // An item that leaves its list takes its nested lines out of its depth.
-        if let item = lastContent?.item, !target.isListKind, let next = after {
-            let outdent = outdentNested(after: item, from: next)
-            pieces += outdent.pieces
-            if outdent.pieces.isEmpty == false { after = outdent.first }
+        // An item that leaves its list takes its nested lines out of its depth, and one whose marker changes width
+        // moves them by that difference, so they stay in the item (design D3).
+        if let item = lastContent?.item, let next = after {
+            let delta = target.isListKind ? (nesting.last?.delta ?? 0) : -contentWidth(of: item)
+            let shift = shiftNested(after: item, from: next, by: delta)
+            pieces += shift.pieces
+            if shift.pieces.isEmpty == false { after = shift.first }
         }
         // Isolation (design D3): a blank line above when the line above would absorb the result, and one below
         // when the line below would be absorbed by it or change it.
@@ -432,9 +567,13 @@ extension BlockEdits.Document {
         return units.trimmedEnd(line.start, end)
     }
 
-    /// The marker a line takes for `target`.
-    func prefix(for target: BlockEdits.Component, _ mark: MarkedLine, number: inout Int) -> String {
-        let indent = mark.kind == .quote || mark.kind == .calloutHead ? "" : mark.indent
+    /// The marker a line takes for `target`, its indent moved by `shift` columns when the item it sits in takes a
+    /// marker of another width (spaces, because a tab there is refused).
+    func prefix(for target: BlockEdits.Component, _ mark: MarkedLine, number: inout Int, shift: Int = 0) -> String {
+        var indent = mark.kind == .quote || mark.kind == .calloutHead ? "" : mark.indent
+        if shift != 0, mark.kind != .quote, mark.kind != .calloutHead {
+            indent = String(repeating: " ", count: max(0, mark.indentColumns + shift))
+        }
         switch target {
         case .heading(let level): return String(repeating: "#", count: min(6, max(1, level))) + " "
         case .bulletedList:
@@ -482,29 +621,38 @@ extension BlockEdits.Document {
         return Piece(range: replaced, text: inserted, caret: nil)
     }
 
-    /// The nested lines of `item` from `start` on, each moved out by the item's content offset, and the line starts
-    /// of those moved by less (`short`).
-    func outdentNested(after item: ItemMarker, from start: Int) -> (pieces: [Piece], first: Int?, short: [Int]) {
-        let width = item.contentStart - item.line.start - (item.hasTask ? 4 : 0)
-        var pieces: [Piece] = []
-        var first: Int?
-        var short: [Int] = []
+    /// The offset a line nests under an item at: its marker and the spaces after it, without a task box.
+    func contentWidth(of item: ItemMarker) -> Int {
+        item.contentStart - item.line.start - (item.hasTask ? 4 : 0)
+    }
+
+    /// The offset a line nests under a new list marker at: the marker Turn Into writes, without a task box.
+    func nestingWidth(of prefix: String, target: BlockEdits.Component) -> Int {
+        let length = (prefix as NSString).length
+        if case .checklist = target { return max(0, length - 4) }
+        return length
+    }
+
+    /// The leading spaces of `line` that a move of `width` columns can take away.
+    func removableSpaces(_ line: BlockScanner.Line, upTo width: Int) -> Int {
+        let (_, firstNonSpace) = units.indentation(line.start, line.end)
+        var remove = 0
+        while remove < width, line.start + remove < firstNonSpace, units[line.start + remove] == Unit.space {
+            remove += 1
+        }
+        return remove
+    }
+
+    /// The non-blank lines nested inside `item` from `start` on: lines indented past the item, with the blank lines
+    /// between them passed over.
+    func nestedLines(after item: ItemMarker, from start: Int) -> [BlockScanner.Line] {
+        var result: [BlockScanner.Line] = []
         var current = line(at: start)
         while current.start < units.count {
             if !isBlank(current) {
-                let (columns, firstNonSpace) = units.indentation(current.start, current.end)
+                let (columns, _) = units.indentation(current.start, current.end)
                 guard columns > item.indentColumns else { break }
-                var remove = 0
-                while remove < width, current.start + remove < firstNonSpace,
-                    units[current.start + remove] == Unit.space
-                {
-                    remove += 1
-                }
-                if remove > 0 {
-                    pieces.append(Piece(range: NSRange(location: current.start, length: remove), text: "", caret: nil))
-                    if first == nil { first = current.start }
-                }
-                if remove < width { short.append(current.start) }
+                result.append(current)
             } else if let next = nextNonBlankLine(from: current.next), next.start > current.start {
                 let (columns, _) = units.indentation(next.start, next.end)
                 guard columns > item.indentColumns else { break }
@@ -514,7 +662,29 @@ extension BlockEdits.Document {
             if current.next >= units.count || current.next == current.start { break }
             current = line(at: current.next)
         }
-        return (pieces, first, short)
+        return result
+    }
+
+    /// The nested lines of `item` from `start` on, each moved by `delta` columns (negative moves them out, so a
+    /// whole content offset takes an item out of its list), and the first line that moved.
+    func shiftNested(after item: ItemMarker, from start: Int, by delta: Int) -> (pieces: [Piece], first: Int?) {
+        guard delta != 0 else { return ([], nil) }
+        var pieces: [Piece] = []
+        var first: Int?
+        for current in nestedLines(after: item, from: start) {
+            let piece =
+                delta > 0
+                ? Piece(
+                    range: NSRange(location: current.start, length: 0),
+                    text: String(repeating: " ", count: delta), caret: nil)
+                : Piece(
+                    range: NSRange(location: current.start, length: removableSpaces(current, upTo: -delta)),
+                    text: "", caret: nil)
+            guard piece.range.length > 0 || !piece.text.isEmpty else { continue }
+            pieces.append(piece)
+            if first == nil { first = current.start }
+        }
+        return (pieces, first)
     }
 
     // MARK: Isolation

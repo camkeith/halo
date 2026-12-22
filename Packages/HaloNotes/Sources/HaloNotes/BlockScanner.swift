@@ -225,7 +225,7 @@ public enum BlockScanner {
                 last = continueLazily(text, after: first, state: state, allowQuote: false)
                 return block(.footnoteDefinition, through: last, state)
             }
-            last = continueUntilBlank(text, after: first)
+            last = continueIndentedCode(text, after: first)
             return block(.codeBlock(fenced: false), through: last, state)
         case .text:
             state.inTable = false
@@ -283,6 +283,20 @@ public enum BlockScanner {
             default:
                 return last
             }
+            last = following
+        }
+    }
+
+    /// Lines of an indented code block from `first`: the following lines indented four columns or more. CommonMark
+    /// ends indented code at the first line that is not indented, so a raw HTML line or a paragraph straight after
+    /// it is not code (run audit round 4 B3).
+    static func continueIndentedCode<T: UTF16Text>(_ text: T, after first: Line) -> Line {
+        var last = first
+        while true {
+            let following = line(text, at: last.next)
+            if following.start >= text.count || following.start <= last.start { return last }
+            if text.isBlank(following.start, following.end) { return last }
+            if text.indentation(following.start, following.end).columns < 4 { return last }
             last = following
         }
     }
