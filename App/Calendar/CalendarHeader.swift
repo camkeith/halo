@@ -64,6 +64,12 @@ nonisolated enum CalendarHeaderText {
         HiddenSummary.text(calendars: calendars, kinds: kinds.sorted { $0.rawValue < $1.rawValue }.map(\.pluralTitle))
     }
 
+    /// The hidden button's label where the header has no room for the whole one: "1 hidden", counting calendars and
+    /// kinds alike.
+    static func hiddenShort(calendars: Int, kinds: [CalendarHaloKind]) -> String {
+        "\((calendars + kinds.count).formatted()) hidden"
+    }
+
     /// "Week 50": the week of `day` by the calendar's own week rule (review N3).
     static func week(of day: Date, calendar: Calendar) -> String {
         "Week \(calendar.component(.weekOfYear, from: day))"
@@ -193,6 +199,7 @@ struct CalendarSectionHeader: View {
         case .today:
             Button("Today") { section.today() }
                 .controlSize(.small)
+                .fixedSize()
                 .help("Go to today")
         case .next:
             Button {
@@ -210,11 +217,23 @@ struct CalendarSectionHeader: View {
                 periodTitle
             }
         case .hidden:
-            Button(section.hiddenLabel ?? "Nothing hidden") { section.showHiddenList() }
-                .controlSize(.small)
-                .focused($hiddenFocused)
-                .background(CalendarAnchorView(anchor: hiddenAnchor))
-                .help("Choose which calendars show")
+            let label = section.hiddenLabel
+            Button {
+                section.showHiddenList()
+            } label: {
+                // Never cut: the short form where the title, the time zone and the segments leave too little room.
+                ViewThatFits(in: .horizontal) {
+                    Text(label ?? "Nothing hidden")
+                    if label != nil { Text(section.hiddenShortLabel) }
+                }
+            }
+            .controlSize(.small)
+            .focused($hiddenFocused)
+            .background(CalendarAnchorView(anchor: hiddenAnchor))
+            .help(label.map { "\($0). Choose which calendars show" } ?? "Choose which calendars show")
+            .accessibilityLabel(label ?? "Nothing hidden")
+            // Before the spacer takes a share of the room.
+            .layoutPriority(1)
         case .timeZone:
             Menu(
                 section.displayZone.localizedName(for: .shortGeneric, locale: .current)
@@ -355,10 +374,13 @@ struct CalendarHiddenList: View {
 }
 
 struct CalendarAnchorView: NSViewRepresentable {
+    static let identifier = NSUserInterfaceItemIdentifier("calendar-anchor")
+
     let anchor: CalendarAnchor
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
+        view.identifier = Self.identifier
         anchor.view = view
         return view
     }

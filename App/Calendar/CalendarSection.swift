@@ -298,6 +298,10 @@ import SwiftUI
 
     var hiddenLabel: String? { CalendarHeaderText.hidden(calendars: hiddenCalendarCount, kinds: hiddenKinds) }
 
+    var hiddenShortLabel: String {
+        CalendarHeaderText.hiddenShort(calendars: hiddenCalendarCount, kinds: hiddenKinds)
+    }
+
     /// Keep the opening set of rows while the popover is up. Their check states and the count remain live.
     var hiddenListRows: HiddenListRows?
 

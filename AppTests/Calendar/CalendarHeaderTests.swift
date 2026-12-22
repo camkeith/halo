@@ -536,6 +536,36 @@ import Testing
         #expect(meetings.section.hiddenLabel == nil)
     }
 
+    /// The hidden button is never cut: its whole label where it fits, the short one where the title, the time zone and
+    /// the segments leave too little room.
+    @Test func theHiddenButtonTakesItsShortFormInANarrowHeader() async throws {
+        #expect(CalendarHeaderText.hiddenShort(calendars: 1, kinds: []) == "1 hidden")
+        #expect(CalendarHeaderText.hiddenShort(calendars: 2, kinds: [.dictation]) == "3 hidden")
+        let harness = CalendarSectionHarness(events: [CalendarModelHarness.event("work-event", day: 9, hour: 14)])
+        let section = harness.section
+        try #require(await harness.model.drawn(["work-event"]))
+        CalendarVisibility.click(try #require(section.model.service.calendars.first), .plain, in: section)
+        try #require(section.hiddenLabel == "1 calendar hidden")
+        func ideal(_ words: String) -> CGFloat {
+            NSHostingView(rootView: Button(words) {}.controlSize(.small)).fittingSize.width
+        }
+        /// The hidden button's width: its anchor is the last of the header's two, the title's and its own.
+        func drawn(_ width: CGFloat) throws -> CGFloat {
+            let host = NSHostingView(rootView: CalendarSectionHeader(section: section))
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 80)
+            host.layoutSubtreeIfNeeded()
+            let anchors = descendants(host).filter { $0.identifier == CalendarAnchorView.identifier }
+            return try #require(anchors.max { host.convert(.zero, from: $0).x < host.convert(.zero, from: $1).x })
+                .bounds.width
+        }
+        let header = NSHostingView(rootView: CalendarSectionHeader(section: section)).fittingSize.width
+        #expect(abs(try drawn(header + 60) - ideal("1 calendar hidden")) <= 1)
+        #expect(abs(try drawn(header + 1) - ideal("1 calendar hidden")) <= 1, "it fits, so the spacer takes nothing")
+        #expect(abs(try drawn(header - 20) - ideal("1 hidden")) <= 1)
+    }
+
+    private func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+
     @Test func weekNumberCopy() {
         #expect(CalendarHeaderText.week(of: FakeCalendar.date(7), calendar: gregorian) == "Week 50")
     }
