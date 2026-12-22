@@ -13,6 +13,12 @@ final class VaultRecovery {
 
     @ObservationIgnored private var verification: Task<Bool, Never>?
 
+    #if DEBUG
+        /// Only `LibraryFixtures.openLockedVault` sets this, for the `library-vault-locked` snapshot entry. It
+        /// never changes a shipping sheet: `make snapshots` is Debug and its fixture holds no recovery material.
+        static var allowsSnapshotCapture = false
+    #endif
+
     init(store: LocalStore) {
         self.store = store
     }
@@ -45,7 +51,15 @@ final class VaultRecovery {
         sheet.titlebarAppearsTransparent = true
         sheet.isRestorable = false
         sheet.isReleasedWhenClosed = false
-        sheet.sharingType = .none
+        // A recovery key is never in a screen capture, so the live sheet is not shareable. ScreenCaptureKit lists
+        // the process's own window all the same and then returns no image for it, which is why the snapshot run
+        // failed this entry with `SCStreamErrorInternalError` (-3811). The Debug fixture, which shows an empty form
+        // over a store that was never opened, opts its own sheet back in, as the floating bar and notch do.
+        #if DEBUG
+            sheet.sharingType = Self.allowsSnapshotCapture ? .readOnly : .none
+        #else
+            sheet.sharingType = .none
+        #endif
         let root = VaultRecoverySheet(recovery: self, locked: unlock) { [weak parent, weak sheet] verified in
             guard let parent, let sheet, sheet.sheetParent === parent else { return }
             parent.endSheet(sheet, returnCode: verified ? .OK : .cancel)

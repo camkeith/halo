@@ -49,6 +49,12 @@ import Testing
         }
     }
 
+    /// The recovery sheet stays out of screen captures. Only the Debug snapshot fixture opts its own sheet in, and
+    /// it puts the flag back, so no shipping or test run can present a shareable recovery form.
+    @Test func theRecoverySheetIsNotShareableByDefault() {
+        #expect(!VaultRecovery.allowsSnapshotCapture)
+    }
+
     /// Cancelling a review drops the whole batch, writes nothing, and leaves the section ready to import again.
     @Test func cancellingAReviewLeavesNoSourceAndCanStartAgain() async throws {
         let fixture = try Self.scratch()

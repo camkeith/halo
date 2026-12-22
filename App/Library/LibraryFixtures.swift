@@ -181,22 +181,30 @@
             }
         }
 
+        /// The locked Enter Recovery Key sheet over a store that was never opened, so the form is empty. The live
+        /// sheet is not shareable, so the capture asks for a window the window server will not draw; the fixture
+        /// opts its own sheet in for the Debug run and puts the flag back when the entry is done.
         @MainActor static func openLockedVault(in parent: NSWindow) async throws -> @MainActor () -> Void {
             let recovery = VaultRecovery(store: vaultStore())
+            VaultRecovery.allowsSnapshotCapture = true
             let presentation = Task { await recovery.verify(in: parent, locked: true) }
             do {
-                for _ in 0..<100 where parent.attachedSheet == nil {
+                var sheet: NSWindow?
+                for _ in 0..<100 where sheet == nil {
                     try await Task.sleep(for: .milliseconds(20))
+                    sheet = parent.attachedSheet
                 }
-                guard let sheet = parent.attachedSheet, recovery.status == .locked else {
+                guard let sheet, recovery.status == .locked, sheet.sharingType == .readOnly else {
                     throw WindowSnapshot.SnapshotError.missingWindow
                 }
                 return {
                     presentation.cancel()
                     if sheet.sheetParent === parent { parent.endSheet(sheet, returnCode: .cancel) }
+                    VaultRecovery.allowsSnapshotCapture = false
                 }
             } catch {
                 presentation.cancel()
+                VaultRecovery.allowsSnapshotCapture = false
                 throw error
             }
         }
