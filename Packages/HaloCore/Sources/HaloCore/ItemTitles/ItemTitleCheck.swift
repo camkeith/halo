@@ -1,8 +1,8 @@
 import Foundation
 
 /// The rules a short title must pass before Halo shows it (add-notes-ai D14). A title holds only the item's own
-/// words: every content word, name and number in it stands in the item. Nothing here reads the model's confidence,
-/// and nothing here is logged: the caller logs the problem's code and never the title.
+/// words: every word in it stands in the item, except a few that only connect the others. Nothing here reads the
+/// model's confidence, and nothing here is logged: the caller logs the problem's code and never the title.
 ///
 /// The counts are two to seven words and at most 48 characters. A script that writes without spaces (Chinese,
 /// Japanese, Thai) is held to the 48 characters only, because its words cannot be counted by splitting.
@@ -17,15 +17,17 @@ public enum ItemTitleCheck {
         case multipleLines
         /// A heading, list, emphasis or link mark: a title is plain prose.
         case markdown
+        /// An invisible mark that reorders the letters around it.
+        case hiddenCharacter
         case quoted
         case trailingPunctuation
         /// One of the titles that say nothing about the item.
         case generic
         /// Every word in it carries no meaning ("Team meeting discussion").
         case noContentWord
-        /// A content word, name or number that the item does not hold.
+        /// A word, name or number that the item does not hold.
         case notInSource
-        /// One sentence of the item holds every content word, and says the opposite.
+        /// A sentence of the item holds every content word, and says the opposite.
         case opposed
     }
 
@@ -40,6 +42,14 @@ public enum ItemTitleCheck {
 
     /// Marks that make a title read as Markdown rather than prose.
     private static let markdownMarks: Set<Character> = ["#", "*", "`", "[", "]", "|", "~"]
+    /// Words a title may hold though the item does not: they join the others and change nothing about them. A name can
+    /// be as short or as common as a word like these ("Jo", "Will", "May"), so any other word must have been said.
+    static let connecting: Set<String> = [
+        "a", "about", "an", "and", "are", "as", "at", "because", "by", "do", "for", "from", "get", "getting", "going",
+        "how", "in", "into", "is", "it", "its", "my", "of", "on", "or", "our", "s", "that", "the", "these", "this",
+        "those", "to", "what", "when", "where", "which", "who", "why", "with", "yet", "your",
+    ]
+
     private static let quoteMarks: Set<Character> = ["\"", "\u{201C}", "\u{201D}", "\u{00AB}", "\u{00BB}"]
 
     /// What the model wrote, as it would be stored: one leading label, wrapping quotes, surrounding space and one
@@ -69,7 +79,8 @@ public enum ItemTitleCheck {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return .empty }
         guard !title.contains(where: \.isNewline) else { return .multipleLines }
-        guard !title.contains(where: markdownMarks.contains) else { return .markdown }
+        guard !title.contains(where: markdownMarks.contains), !opensAList(title) else { return .markdown }
+        guard !title.unicodeScalars.contains(where: \.properties.isBidiControl) else { return .hiddenCharacter }
         guard !title.contains(where: quoteMarks.contains) else { return .quoted }
         guard let last = title.last, !".!?;:,\u{3002}".contains(last) else { return .trailingPunctuation }
         guard title.count <= maximumCharacters else { return .tooLong }
@@ -78,13 +89,23 @@ public enum ItemTitleCheck {
         else { return .generic }
         let content = MeetingSummaryWords.content(title)
         guard !content.isEmpty else { return .noContentWord }
-        guard content.isSubset(of: MeetingSummaryWords.content(source)) else { return .notInSource }
-        let names = Set(MeetingSummaryWords.names(title).map(MeetingSummaryWords.root))
-        let said = Set(
-            MeetingSummaryWords.withNumbers(MeetingSummaryWords.tokens(source)).map(MeetingSummaryWords.root))
-        guard names.isSubset(of: said) else { return .notInSource }
-        guard agreesWithItsSentence(title, content: content, source: source) else { return .opposed }
+        let said = Set(words(source))
+        // A capitalized word inside the title is a name, whatever else it could be.
+        let free = connecting.subtracting(MeetingSummaryWords.names(title))
+        guard words(title, except: free).allSatisfy(said.contains) else { return .notInSource }
+        guard agreesWithItsSentences(title, content: content, source: source) else { return .opposed }
         return nil
+    }
+
+    /// The words of a text as the check compares them: by their root, and numbers as digits.
+    private static func words(_ text: String, except free: Set<String> = []) -> [String] {
+        MeetingSummaryWords.withNumbers(MeetingSummaryWords.tokens(text)).filter { !free.contains($0) }
+            .map { $0.allSatisfy(\.isNumber) ? $0 : MeetingSummaryWords.root($0) }
+    }
+
+    /// "- Call", "+ Call", "1. Call": the marks of a list item. The other Markdown marks are refused anywhere.
+    private static func opensAList(_ title: String) -> Bool {
+        title.prefixMatch(of: /(?:[-+\u{2022}]|\d{1,3}[.)])\s/) != nil
     }
 
     /// Two to seven words, except in a script that writes without spaces: there a title is one run of characters, so
@@ -111,18 +132,25 @@ public enum ItemTitleCheck {
     }
 
     /// A title whose content words all stand in one sentence of the item must agree with that sentence about whether
-    /// the thing is to be done: "Order the blue tiles" is wrong for "we should not order the blue tiles".
-    private static func agreesWithItsSentence(_ title: String, content: Set<String>, source: String) -> Bool {
-        let opposed = MeetingSummaryWords.isOpposed(title)
-        var holder: String?
+    /// the thing is to be done: "Order the blue tiles" is wrong for "we should not order the blue tiles". People change
+    /// their minds as they speak, so it must agree with every such sentence.
+    private static func agreesWithItsSentences(_ title: String, content: Set<String>, source: String) -> Bool {
+        let opposed = isOpposed(title)
+        var agrees = true
         source.enumerateSubstrings(in: source.startIndex..., options: .bySentences) { part, _, _, stop in
-            guard let part, holder == nil else { return }
-            if content.isSubset(of: MeetingSummaryWords.content(part)) {
-                holder = part
-                stop = true
-            }
+            guard let part, content.isSubset(of: MeetingSummaryWords.content(part)), isOpposed(part) != opposed
+            else { return }
+            agrees = false
+            stop = true
         }
-        guard let holder else { return true }
-        return MeetingSummaryWords.isOpposed(holder) == opposed
+        return agrees
+    }
+
+    /// The shared list has no bare "no", which denies a thing ("no dentist appointment") but also answers ("No, Friday
+    /// is bad", "no I need to") and limits ("no later than Friday", "no rush").
+    private static func isOpposed(_ text: String) -> Bool {
+        MeetingSummaryWords.isOpposed(text)
+            || MeetingSummaryWords.plain(text).contains(
+                /\bno (?!(?:doubt|hurry|i|it|later|less|matter|problem|rush|that|the|this|wait|we|worries|you)\b)\p{L}/)
     }
 }
