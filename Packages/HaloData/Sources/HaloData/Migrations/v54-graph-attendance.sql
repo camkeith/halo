@@ -67,10 +67,11 @@ WHEN (old.state IS NOT new.state OR old.trashed_at IS NOT new.trashed_at)
       block_id=CASE WHEN graph_work.block_id='' THEN '' ELSE 'recordings' END;
 END;
 
--- Pins are the owner's. A suggested relation is never drawn, so losing one moves nobody. An invitation that aged out
--- of the calendar window leaves the person's other invitations to that event, and so the drawn line, in place.
+-- Pins are the owner's. A suggested relation is never drawn and neither is one from the calendar, so no position rests
+-- on them and losing one moves nobody. An event's own position goes with its node.
 DROP TRIGGER graph_layout_edge;
-CREATE TRIGGER graph_layout_edge BEFORE DELETE ON edge WHEN old.status<>'suggested' BEGIN
+CREATE TRIGGER graph_layout_edge BEFORE DELETE ON edge
+WHEN old.status<>'suggested' AND old.scope_key IS NOT 'calendar' BEGIN
   DELETE FROM graph_layout WHERE node_key IN (old.src_key,old.dst_key);
 END;
 DROP TRIGGER graph_layout_evidence;
@@ -79,9 +80,7 @@ WHEN NOT (old.episode_kind='note_version' AND EXISTS (
   SELECT 1 FROM edge e JOIN note_version v ON e.src_key='note:'||v.note_id
   WHERE e.id=old.edge_id AND v.id=old.episode_id AND e.layer='A' AND e.expired_at IS NULL
     AND (e.type IN ('LINKS_TO','EMBEDS') OR e.type GLOB 'PROPERTY:?*')
-)) AND NOT (old.episode_kind='calendar' AND EXISTS (
-  SELECT 1 FROM edge_evidence rest WHERE rest.edge_id=old.edge_id AND rest.id<>old.id
-)) AND NOT EXISTS (SELECT 1 FROM edge WHERE id=old.edge_id AND status='suggested') BEGIN
+)) AND old.episode_kind<>'calendar' AND NOT EXISTS (SELECT 1 FROM edge WHERE id=old.edge_id AND status='suggested') BEGIN
   DELETE FROM graph_layout WHERE node_key IN (
     SELECT src_key FROM edge WHERE id=old.edge_id UNION ALL SELECT dst_key FROM edge WHERE id=old.edge_id
   );
@@ -90,7 +89,7 @@ END;
 -- A day can lose its evidence while the person keeps other days: a meeting that was moved, for one.
 DROP TRIGGER graph_layout_activity;
 CREATE TRIGGER graph_layout_activity BEFORE DELETE ON activity_day
-WHEN NOT EXISTS (
+WHEN old.source_kind<>'calendar' AND NOT EXISTS (
   SELECT 1 FROM activity_day rest
   WHERE rest.node_key=old.node_key AND (rest.source_kind,rest.day)<>(old.source_kind,old.day)
 ) BEGIN

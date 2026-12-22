@@ -133,11 +133,58 @@ import Testing
         #expect(try await c.rows(jon.id).map(\.observedAt) == [c.hour(34)])
         #expect(try await c.rows(cameron.id).isEmpty)
         #expect(try await proofs(c).count == 1)
-        #expect(try await c.pinned(jon.id))
+        for person in [jon, cameron] { #expect(try await c.pinned(person.id)) }
         #expect(try await c.f.leftover("Quillfeather") == nil)
         #expect(try await c.sound())
         try await c.refresh([])
         #expect(try await c.written().isEmpty)
+    }
+
+    /// No screen draws an invitation, so losing the last one moves nobody the owner pinned, whichever way it goes, and
+    /// the pin keeps its Undo. A pin on the event itself goes with the event.
+    @Test(arguments: ["refresh", "uninvited", "quarantine", "forget"])
+    func losingTheLastInvitationKeepsThePin(_ way: String) async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        let jon = try await c.person("Jon Reed")
+        let meeting = try await c.recording("once", original: nil)
+        try await c.refresh([c.event("once", at: 60, "Jon Reed")])
+        while try await c.store.advanceGraphActivityWork(mayProceed: { true }) != .idle {}
+        let event = try #require(try await c.rows(jon.id).first).target.id
+        #expect(try await c.rows("meeting:\(meeting)").count == 1)
+        let pins = [try await c.pin(jon.id), try await c.pin("meeting:\(meeting)")]
+        let eventPin = try await c.pin(event)
+
+        switch way {
+        case "refresh": try await c.refresh([])
+        case "uninvited": try await c.refresh([c.event("once", at: 60, "Somebody Else")])
+        case "quarantine":
+            try await c.store.quarantineCalendarGraph(revision: c.grant.revision)
+            try await c.clean()
+        default: #expect(try await c.store.revokeCalendarGraphAccess(revision: c.grant.revision))
+        }
+        while try await c.store.advanceGraphActivityWork(mayProceed: { true }) != .idle {}
+
+        let left = try await c.store.read { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT 'invitation' FROM edge WHERE type='ATTENDED'
+                    UNION ALL SELECT 'day' FROM activity_day WHERE node_key=? AND source_kind='calendar'
+                    """, arguments: [jon.id])
+        }
+        #expect(left.isEmpty)
+        for node in [jon.id, "meeting:\(meeting)"] { #expect(try await c.pinned(node), "\(node)") }
+        // The event stays while the calendar still lists it.
+        let states = try await c.store.read { db in
+            try ([eventPin] + pins).map {
+                try String.fetchOne(db, sql: "SELECT undo_state FROM change_set WHERE id=?", arguments: [$0])
+            }
+        }
+        #expect(states == [way == "uninvited" ? "available" : "tombstone", "available", "available"])
+        #expect(try await c.store.undoChangeSet(id: pins[0], at: c.f.start).keptFields.isEmpty)
+        #expect(try await !c.pinned(jon.id))
+        #expect(try await c.sound())
     }
 
     /// Any sequence of refreshes and name changes ends where one clean projection of the last calendar would.

@@ -61,7 +61,8 @@ Build your brain SHALL offer skippable, independent Calendar history and Contact
 
 #### Scenario: A calendar is refreshed
 - **WHEN** the owner refreshes a calendar in which an occurrence moved and another is gone
-- **THEN** the moved occurrence keeps its identity and evidence row with its new time, only the missing occurrence's evidence is removed, and a position the owner pinned for a person with other evidence stays
+- **THEN** the moved occurrence keeps its identity and evidence row with its new time, only the missing occurrence's evidence is removed, and the positions the owner pinned for people and meetings stay
+- **AND** they stay with their Undo when the last invitation goes, whether by a refresh, a changed guest list, a withdrawn calendar or Forget
 
 #### Scenario: Partial access and Forget
 - **WHEN** Contacts yields a limited grant or permission is lost mid-backfill, and the owner Forgets the source
