@@ -332,7 +332,12 @@ import Testing
     /// A finished call whose summary suggests "Send the deck" for Jon.
     private func suggestion(_ rig: NotesRig, saidBy track: MeetingTrack = .others) async throws -> String {
         let store = rig.store
-        let meeting = try await store.insertMeeting(title: "Pier review", createdAt: rig.instant)
+        // The index takes only a meeting with a start.
+        let meeting = try await store.createMeeting(
+            createdAt: rig.instant, title: "Pier review", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.setMeetingState(
+            id: meeting, .processing, endedAt: rig.instant.addingTimeInterval(1), durationMs: 1_000)
         try await store.replaceSegments(
             meetingID: meeting, track: track, with: [.init(startMs: 0, endMs: 900, text: "Jon sends the deck")],
             engine: "test", ms: 1)
