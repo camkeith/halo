@@ -42,26 +42,26 @@ public struct VaultImportNote: Sendable {
         self.occurrences = occurrences
     }
 
-    /// The review reports target subranges. Graph evidence spans the entire link.
+    /// The review reports target subranges. Graph evidence spans the entire link. Both lists are in source order, and
+    /// a target belongs to the innermost link around it, so a linked image binds its picture and its destination.
     fileprivate func bind(_ links: [IndexedLink]) throws -> [(IndexedLink, Occurrence?)] {
-        var remaining = occurrences[...]
-        var result: [(IndexedLink, Occurrence?)] = []
-        for link in links {
-            var target: Occurrence?
-            if let next = remaining.first, next.targetRange.location < link.end {
-                guard next.targetRange.location >= link.start, next.targetRange.length > 0,
-                    NSMaxRange(next.targetRange) <= link.end
-                else { throw StoreError.conflict }
-                guard next.targetAttachmentID == nil || (next.targetNoteID == nil && !link.targetKey.isEmpty) else {
-                    throw StoreError.conflict
-                }
-                target = next
-                remaining.removeFirst()
+        var targets = [Occurrence?](repeating: nil, count: links.count)
+        var open: [Int] = []
+        var next = 0
+        for occurrence in occurrences {
+            let range = occurrence.targetRange
+            while next < links.count, links[next].start <= range.location {
+                open.append(next)
+                next += 1
             }
-            result.append((link, target))
+            while let last = open.last, links[last].end < NSMaxRange(range) { open.removeLast() }
+            guard range.length > 0, let host = open.popLast(), links[host].start <= range.location,
+                occurrence.targetAttachmentID == nil
+                    || (occurrence.targetNoteID == nil && !links[host].targetKey.isEmpty)
+            else { throw StoreError.conflict }
+            targets[host] = occurrence
         }
-        guard remaining.isEmpty else { throw StoreError.conflict }
-        return result
+        return Array(zip(links, targets))
     }
 
     fileprivate func insert(

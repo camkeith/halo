@@ -9,7 +9,8 @@ import Testing
 
 /// Task 5.2 under O7: Vault ships no outbound action at all, so this suite proves the absence. The
 /// policy-dependent clauses (Offline at startup, live cancellation with no replay, and an explicit allowed click)
-/// stay held until a shared Offline policy owner exists; see tasks.md 5.2 and design.md, Lead decisions 2026-12-21.
+/// come with the change that adds an action, which consults the shared Offline policy (`ModelEgressPolicy`) at its
+/// call site; see tasks.md 5.2 and design.md, Lead decisions 2026-12-21.
 @Suite @MainActor struct VaultOutboundPolicyTests {
     /// Records every request the shared URL session is asked about, without answering any of them. A session with its
     /// own configuration never consults it: `noVaultOutbound` in the lint guards keeps those out of App/Vault.
@@ -52,14 +53,17 @@ import Testing
         let host = "vault-\(UUID().uuidString.lowercased()).example.com"
         let picked = base.appending(path: "Notes", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: false)
-        try Data("See [[Other]] and https://\(host)/page\n".utf8).write(to: picked.appending(path: "Trip.md"))
+        let trip = "See [[Other]], https://\(host)/page and [site](https://\(host)/site)\n"
+        try Data(trip.utf8).write(to: picked.appending(path: "Trip.md"))
         try Data("![remote](https://\(host)/a.png)\n".utf8).write(to: picked.appending(path: "Other.md"))
         let library = base.appending(path: "Library", directoryHint: .isDirectory)
         let destination = base.appending(path: "Destination", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-        let store = LocalStore(root: library, keys: MemoryKeyStore())
+        let store = LocalStore(root: library, keys: MemoryKeyStore(), requiresNotesRecovery: true)
         try await store.open()
         await store.setNoteIndexer(NoteIndexAdapter())
+        let key = try #require(try await store.pendingVaultRecoveryKey())
+        try await store.confirmVaultRecovery(key: key)
 
         URLProtocol.registerClass(RequestRecorder.self)
         defer { URLProtocol.unregisterClass(RequestRecorder.self) }

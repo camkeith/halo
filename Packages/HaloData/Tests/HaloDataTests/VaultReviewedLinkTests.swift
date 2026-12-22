@@ -55,6 +55,66 @@ import Testing
         #expect(nativeLinks.occurrences.isEmpty)
     }
 
+    /// A linked image is a link inside a link. Each target binds to its own link, and a link after both keeps its own.
+    @Test func aLinkedImageBindsItsPictureAndItsDestination() async throws {
+        let files = StoreFixture()
+        defer { files.remove() }
+        let store = files.store()
+        try await store.open()
+        await store.setNoteIndexer(LinkedImageIndexer())
+        let time = Date()
+        try await store.beginVaultImport(sourceID: "review", at: time)
+        for id in ["small", "full"] {
+            try await store.importVaultNote(
+                VaultImportNote(
+                    sourceID: "review", entryID: id, noteID: id, title: id, body: "", folders: [], clipping: false,
+                    occurrences: []), at: time)
+        }
+        let body = LinkedImageIndexer.body
+        let text = body as NSString
+        let targets = [("Small.md", "small"), ("Full.md", "full"), ("Last.md", "full")]
+        try await store.importVaultNote(
+            VaultImportNote(
+                sourceID: "review", entryID: "page", noteID: "page", title: "Page", body: body, folders: [],
+                clipping: false,
+                occurrences: targets.map { .init(targetRange: text.range(of: $0.0), targetNoteID: $0.1) }), at: time)
+        let reviewed = try #require(try await store.vaultReviewedLinks(noteID: "page", matching: body))
+        #expect(
+            LinkedImageIndexer.links.map { reviewed.occurrences[text.range(of: $0)] }
+                == [.note("full"), .note("small"), .note("full")])
+
+        // A target outside every link, or a second one in the same link, still refuses the note.
+        let stray = NSRange(location: text.range(of: " then ").location, length: 2)
+        let last = text.range(of: "Last.md")
+        for ranges in [[stray], [last, NSRange(location: last.location + 1, length: 2)]] {
+            await #expect(throws: StoreError.conflict) {
+                try await store.importVaultNote(
+                    VaultImportNote(
+                        sourceID: "review", entryID: "refused", noteID: "refused", title: "Refused", body: body,
+                        folders: [], clipping: false,
+                        occurrences: ranges.map { .init(targetRange: $0, targetNoteID: "full") }), at: time)
+            }
+        }
+        #expect(try await store.vaultImportStatuses().first?.noteCount == 3)
+    }
+
+    /// The links of one page in source order, the outer link first, as the Markdown parse gives them.
+    private struct LinkedImageIndexer: NoteIndexing {
+        static let body = "[![a](Small.md)](Full.md) then [b](Last.md)"
+        static let links = ["[![a](Small.md)](Full.md)", "![a](Small.md)", "[b](Last.md)"]
+
+        func index(title: String, body: String) -> NoteIndexInput {
+            var input = NoteIndexInput()
+            guard body == Self.body else { return input }
+            input.links = Self.links.map { link in
+                let range = (body as NSString).range(of: link)
+                return IndexedLink(
+                    kind: .link, targetText: link, targetKey: "key", start: range.location, end: NSMaxRange(range))
+            }
+            return input
+        }
+    }
+
     /// D4's rule across the import door: the first note to use a property name sets its library-wide type, and a
     /// later import that writes another type for the same name keeps its own row without retyping the library.
     @Test func anImportedPropertyTypeClashLeavesTheLibraryTypeAlone() async throws {
