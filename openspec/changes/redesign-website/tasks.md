@@ -57,5 +57,15 @@
 
 - [ ] 4.1 Review in Safari and with VoiceOver on a Mac, and on a phone.
 - [ ] 4.4 Before advertising (owner approves, public changes): rewrite the GitHub repository description without competitor names, get the current README onto `main`, and remove the `qa-*` pre-releases, which also notify people who watch releases.
+  - Draft of the description, for the owner to paste (the live one still names three other products):
+    "Local-first dictation, meetings and notes for macOS. Your voice becomes text in any app and never
+    leaves your Mac. Source-available." (131 characters.)
+  - Longer, if the owner wants the promise first: "Say it once. Your Mac remembers. Local-first
+    dictation, meetings and notes for macOS: your words go into the app you are in and stay in an
+    encrypted library on your Mac. Source-available."
+  - Topics, none of them a product name: `macos`, `swift`, `dictation`, `speech-to-text`, `local-first`,
+    `on-device`, `privacy`, `meetings`, `notes`.
+  - The text only. The GitHub settings, the README on `main` and the `qa-*` pre-releases are the
+    owner's, and no agent touches them.
 - [ ] 4.2 Deploy with `make site-deploy` (lead only).
 - [ ] 4.3 When a public build exists, meet D1's preconditions, set its address and change `channel`.
