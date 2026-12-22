@@ -151,7 +151,7 @@ enum LibraryOwnerViews {
                 return AnyView(
                     HomeOverviewRoot(
                         library: library, store: library.meetingPages?.store as? LocalStore,
-                        editor: library.meetingPages?.summaries.editor, calendar: calendar, fix: attentionFix))
+                        editor: library.meetingPages?.summaries?.editor, calendar: calendar, fix: attentionFix))
             case .section(.actionItems):
                 guard let library, let summaries = library.meetingPages?.summaries,
                     let store = library.meetingPages?.store as? LocalStore
