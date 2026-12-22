@@ -1,10 +1,10 @@
 import Foundation
 import HaloCore
-import HaloData
 import HaloPlatform
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 /// `change_action_item`, `save_person` and `save_word` (add-agent-tools 3.2 to 3.4).
 @Suite(.serialized) @MainActor struct AgentPeopleWriteTests {
@@ -241,6 +241,10 @@ import Testing
             return
         }
         #expect(error.message.contains("outside Look In"))
+        let inFolder = try call(.listItems, ["kind": "people", "folder": "Work"])
+        #expect(
+            try await all.read(.listItems, inFolder, run: &run).result
+                == .failure(AgentCallError("only notes are in folders")))
         // Delete Now of the meeting reaches the answer that showed its action item.
         let meeting = try #require(try await store.actionItems(includingSuggested: true).first).meetingID
         try await store.updateReplyText(id: turn.replyID, text: "Send the deck is open.")

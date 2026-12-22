@@ -180,8 +180,11 @@ nonisolated struct AgentReader: Sendable {
             }
             return Outcome(result: .success(rows.isEmpty ? AgentResults.nothing : rows.joined(separator: "\n")))
         }
-        if name == "action items" { return try await listActionItems(range, run: &run) }
-        if name == "people" { return try await listPeople(run: &run) }
+        if name == "action items" || name == "people" {
+            let folder = arguments.text("folder")?.trimmingCharacters(in: .whitespaces) ?? ""
+            guard folder.isEmpty else { return Self.error("only notes are in folders") }
+            return name == "people" ? try await listPeople(run: &run) : try await listActionItems(range, run: &run)
+        }
         guard let kind = AskScope.Kind(rawValue: name), kind != .chats, let narrowed = scope.narrowed(to: kind) else {
             return Self.error("\(name) are outside Look In for this question")
         }

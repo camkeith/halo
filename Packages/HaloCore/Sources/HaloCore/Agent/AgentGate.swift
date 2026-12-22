@@ -100,7 +100,7 @@ public enum AgentGate {
     public static let maximumItems = 50
     /// What the model is told when a card waits.
     public static let waiting =
-        "waiting for the owner: a card under the answer asks them. Say that it waits, and change nothing else"
+        "waiting for the owner: a card under the answer asks them, and nothing has changed yet. Say that it waits"
 
     /// - Parameters:
     ///   - call: the tool.

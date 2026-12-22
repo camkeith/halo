@@ -447,7 +447,7 @@ Two auditors refused `7fc50e04d`, then `5c00d4c21`, and one refused `76c1599de`.
 - **Not here:** renaming a meeting or a chat (D9, "not yet"; the lead, 2026-12-20). `rename` takes a note or a folder.
 - **`AgentOffer.writers` has one list of models per slice,** so a model keeps the tools of the slices it passed. `offer_to_remember` has its own list (task 4.3), and `find_memories` follows Memory alone.
 - **The early prompt (2.0)** keeps the request of 0 tokens and adds one of 1 token with the real system text, the tools and the count of removals. It is sent only while prompt reuse is on. Nothing in the app turns that on yet (`speed-up-answers` 2.6a), so in this build typing only loads the model.
-- **`list_items`** shows the suggested action items too, with their status, because taking one on is one of the changes.
+- **`list_items`** shows the suggested action items too, with their status, because taking one on is one of the changes. People are not a part of Look In: a row is a name that the owner added, and nothing else of it is read.
 - **Memory's tools are built and off.** They exist only for a model that reads Memory, and `MemoryOffer.models` is empty. The rule "You cannot save anything in Memory" changes only in a prompt that offers the card, so the prompt that `add-agent-memory` measures stays the same.
 - **`edit_note` compares the words as the note has them.** The filter for invisible characters (`InvisibleText`, task 1.15a) is not on this branch. Once a prompt passes through it, the search must too (task 2.3a), or a note with a soft hyphen refuses the edit. No tool is offered before that.
 
