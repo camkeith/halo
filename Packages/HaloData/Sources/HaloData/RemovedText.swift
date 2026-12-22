@@ -10,15 +10,39 @@ import os
 public final class RemovedText: Sendable {
     public static let shared = RemovedText()
 
-    private let commits = OSAllocatedUnfairLock(initialState: 0)
+    private struct State {
+        var count = 0
+        var listeners: [UUID: AsyncStream<Int>.Continuation] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     public init() {}
 
     /// Read it before reading anything that goes into a prompt.
-    public var count: Int { commits.withLock { $0 } }
+    public var count: Int { state.withLock { $0.count } }
 
-    fileprivate func raise() {
-        commits.withLock { $0 += 1 }
+    /// The count now and after every rise, so that the model service hears of each removal. A listener that is behind
+    /// gets the newest count only.
+    public var counts: AsyncStream<Int> {
+        let (stream, listener) = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        listener.onTermination = { [weak self] _ in self?.state.withLock { $0.listeners[id] = nil } }
+        state.withLock {
+            $0.listeners[id] = listener
+            listener.yield($0.count)
+        }
+        return stream
+    }
+
+    /// The store calls it for its own commits. What hides text from Ask without a commit calls it afterwards, when no
+    /// new prompt can hold that text any more: Use memory turned off, and approved web results withdrawn.
+    public func raise() {
+        // Inside the lock, so that a listener never ends on an older count than another thread gave it.
+        state.withLock {
+            $0.count += 1
+            for listener in $0.listeners.values { listener.yield($0.count) }
+        }
     }
 
     /// The columns that decide for one table. `RemovedTextTests` fails for a column that no list names.
@@ -73,6 +97,8 @@ public final class RemovedText: Sendable {
         // Memory (add-agent-memory): an expired version and an earlier note version kept from Ask are not read.
         "memory": Columns(words: ["words"], hides: ["expired_at"]),
         "note_version": Columns(words: [], hides: ["kept_from_ask"]),
+        // A waiting card's frozen call holds library text (add-agent-tools D8).
+        "ask_step": Columns(words: ["arguments"]),
         // What it does not read today. Counting costs at most a warm start.
         "change_field": Columns(words: ["object_id", "before_value", "after_value"]),
         "dictionary_entry": Columns(words: ["term", "folded"], hides: ["trashed_at"]),

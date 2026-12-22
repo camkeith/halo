@@ -5,9 +5,10 @@ import HaloUI
 import Observation
 import SwiftUI
 
-/// Voice commands in notes (add-voice-commands): takes what the dictation controller heard, reads the note, shows the
-/// preview and writes the result only when the person accepts it. The command, its source and its result live here
-/// until the panel closes, and nowhere else.
+/// Voice commands (add-voice-commands): takes what the dictation controller heard, reads the note or the text selected
+/// in another app, shows the preview and writes the result only when the person accepts it. The command, its source
+/// and its result live here until the panel closes, and nowhere else; after a replacement in another app, the original
+/// lives only in the Undo toast's actions until that toast goes.
 @MainActor @Observable final class CommandController {
     struct Dependencies {
         /// What has the keyboard in Halo now; `.elsewhere` in another app.
@@ -19,9 +20,50 @@ import SwiftUI
         var present: @MainActor (CommandPanel) -> Void = { $0.makeKeyAndOrderFront(nil) }
         var isPanelKey: @MainActor (CommandPanel) -> Bool = { $0.isKeyWindow }
         var announce: @MainActor (String) -> Void = CommandController.announce(_:)
+        /// Other apps (slice 2). The default reaches none: commands stay in notes.
+        var apps = AppCommandTarget.Access()
+        var postToast: @MainActor (NoticeCenter.FeatureToast) -> Void = { _ in }
+        var retireToast: @MainActor (_ key: String) -> Void = { _ in }
+        /// The guide to the permission typing needs, which a command in another app needs too.
+        var openTypingGuide: @MainActor () -> Void = {}
+        /// System Settings at Paste from Other Apps, for the failed Undo the clipboard setting stopped (round 3).
+        var openClipboardSettings: @MainActor () -> Void = {}
+        var hide: @MainActor (CommandPanel) -> Void = { $0.orderOut(nil) }
+        /// The originals behind this controller's toasts.
+        var originals = CommandOriginal.Count()
     }
 
-    static let elsewhereNotice = "Voice commands work in notes for now. Click into a note and try again."
+    /// In Halo, outside a note; or anywhere in the store edition, which has no Accessibility API.
+    static let elsewhereNotice =
+        HaloEdition.isAppStore
+        ? "In this edition voice commands work in Halo's notes."
+        : "Voice commands work in notes and on text you select in other apps."
+    static let emptyNotice = "Select the text you want to change, then try again."
+    static let terminalNotice = "Voice commands don't work in a terminal."
+    static let addressBarNotice = "Voice commands don't work in the address bar."
+    static let unreadableNotice = "Halo can't read the selection here. Copy it into a note and try there."
+    static let passwordNotice = "Voice commands don't work in a password field."
+    static let copiedTitle = "Copied instead"
+    static func notAllowedNotice(_ app: String) -> String { "Halo can't work with text in \(app) yet." }
+    static func replacedTitle(_ app: String) -> String { "Replaced in \(app)" }
+    static func undoFailedTitle(_ app: String) -> String { "Couldn't undo in \(app)" }
+    static func undoneTitle(_ app: String) -> String { "Undone in \(app)" }
+    /// Halo held a copy of the clipboard and could not put it back: the clipboard privacy setting changed, or the
+    /// pasteboard refused it. Said, so the change is never silent (round 2).
+    static let clipboardNotRestoredDetail = "Your clipboard couldn't be put back."
+    /// Undo pastes only when it can put the clipboard back, and the macOS setting does not let Halo read it (round 2,
+    /// note 6). Diagnostics names the same setting. Short enough to show in full in the toast (round 3).
+    static let undoPolicyDetail =
+        "macOS blocked Halo from reading your clipboard. Turn on Halo in Privacy & Security, Paste from Other Apps, or copy your original."
+    static let undoFailedDetail = "Press \u{2318}Z there, or copy your original text."
+    static let unverifiedDetail = "Halo couldn't check it. Press \u{2318}Z there to undo."
+    /// The field took the result, but it gives no position: Halo matched the words it read, not where they were.
+    static let noRangeDetail = "Halo checked the words, not where they were. Press \u{2318}Z there to undo."
+    static func copiedDetail(_ app: String) -> String { "Press \u{2318}V in \(app) to paste the result." }
+    /// Every command notice shares one key, so a newer one replaces the older.
+    static let noticeKey = "commands.notice"
+    /// The Undo toast and its follow-up share one key: a newer one retires the older's actions and its original.
+    static let replacedKey = "commands.replaced"
     static let readingNotice = "Switch to editing to use a command here."
     static let readOnlyNotice = "Halo can't change this note now."
 
@@ -39,9 +81,38 @@ import SwiftUI
     let runner: CommandRunner
     @ObservationIgnored let panel = CommandPanel()
     @ObservationIgnored private let dependencies: Dependencies
-    @ObservationIgnored private(set) var target: NoteCommandTarget?
+    @ObservationIgnored private(set) var target: CommandTarget?
+    /// What a command was begun on: what had the keyboard in Halo, the panel's own target, or a read of another app.
+    private enum Begun {
+        case capture(NoteCommandTarget.Capture)
+        case target(CommandTarget)
+        case reading(Task<CommandSelection.Result, Never>, FrontmostApp)
+    }
     /// The command being spoken and what it was begun on.
-    @ObservationIgnored private var spoken: (id: UUID, capture: NoteCommandTarget.Capture)?
+    @ObservationIgnored private var spoken: (id: UUID, begun: Begun)?
+    /// A command whose words arrived while its read of another app was still running.
+    @ObservationIgnored private var heardID: UUID?
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var undoing: Task<Void, Never>?
+    /// Every Undo not yet finished, each pressed on its own toast: retiring them clears each one's `wanted`, so its
+    /// write stops before the chord (round 2), and empties each one's box, so a waiting Undo keeps no original (spec
+    /// "The original goes"). Each removes itself when it finishes (undo box audit 1).
+    @ObservationIgnored private var pendingUndos: [PendingUndo] = []
+    /// Cleared when the panel closes or runs again, so Replace's write stops before the chord (round 2).
+    @ObservationIgnored private var acceptWanted: AppCommandTarget.Wanted?
+    /// Counts lock, sleep, quit and the target app quitting: a Replace that lands after one of them posts no toast, so
+    /// no original outlives the drop.
+    @ObservationIgnored private var drops = 0
+    /// Quits per app pid while a Replace is being written: one that lands after its own app quit posts nothing, even
+    /// when its panel is gone (round 5). Emptied when no Replace is being written, so it does not grow with every app
+    /// that quits (round 7).
+    @ObservationIgnored private(set) var appQuits: [pid_t: Int] = [:]
+    /// Replaces being written now, a retired one past its chord included.
+    @ObservationIgnored private var replacesWriting = 0
+    /// The app of the live Undo toast, so its quitting retires it. A pid only: no text.
+    @ObservationIgnored private var replacedPID: pid_t?
+    /// Changes on `drop()`, so an Undo that was running posts nothing after it.
+    @ObservationIgnored private var generation = 0
     /// Changes when the panel closes or runs again, so an accept that waited for the note finds out.
     @ObservationIgnored private var presentation = 0
     @ObservationIgnored private var height = firstHeight
@@ -67,35 +138,90 @@ import SwiftUI
     // MARK: From the dictation controller
 
     /// The hold became a command: what it works on is what has the keyboard now. An open panel with the keyboard keeps
-    /// its own note, because no note has the focus then.
+    /// its own target, because no note or field has the focus then. In another app the selection is read now, once,
+    /// while the person speaks (D10).
     func began(_ id: UUID) {
         if isPresented, dependencies.isPanelKey(panel), let target {
-            spoken = (id, .note(target))
+            spoken = (id, .target(target))
+            return
+        }
+        let capture = dependencies.capture()
+        let apps = dependencies.apps
+        if case .elsewhere = capture, let app = apps.frontmost(), app.pid != apps.ownPID {
+            spoken = (id, .reading(Task { await apps.read(app) }, app))
         } else {
-            spoken = (id, dependencies.capture())
+            spoken = (id, .capture(capture))
         }
     }
 
     func heard(_ utterance: CommandUtterance) {
         guard let spoken, spoken.id == utterance.sessionID else { return }
         self.spoken = nil
-        switch spoken.capture {
-        case .note(let target): open(target, instruction: utterance.words)
-        case .reading: dependencies.postNotice(Self.readingNotice, nil)
-        case .readOnly: dependencies.postNotice(Self.readOnlyNotice, nil)
-        case .elsewhere: dependencies.postNotice(Self.elsewhereNotice, nil)
+        // A new command retires the Undo toast of the last one, and its original with it, and a Replace still waiting
+        // for its chord: the panel, hidden while it waited, closes and nothing is written (round 3, note 5).
+        retireReplaced()
+        if acceptWanted != nil { close() }
+        heardID = nil
+        reading?.cancel()
+        switch spoken.begun {
+        case .target(let target): open(target, instruction: utterance.words)
+        case .capture(.note(let target)): open(.note(target), instruction: utterance.words)
+        case .capture(.reading): dependencies.postNotice(Self.readingNotice, nil)
+        case .capture(.readOnly): dependencies.postNotice(Self.readOnlyNotice, nil)
+        case .capture(.elsewhere): dependencies.postNotice(Self.elsewhereNotice, nil)
+        case .reading(let read, let app):
+            let id = utterance.sessionID
+            heardID = id
+            reading = Task { [weak self] in
+                let result = await read.value
+                guard let self, self.heardID == id else { return }
+                self.heardID = nil
+                self.handle(result, app: app, instruction: utterance.words)
+            }
         }
     }
 
     /// It ended without words. The dictation's own notice says why; an open panel stays as it is.
     func ended(_ id: UUID) {
-        if spoken?.id == id { spoken = nil }
+        guard spoken?.id == id else { return }
+        if case .reading(let read, _)? = spoken?.begun { read.cancel() }
+        spoken = nil
+    }
+
+    /// What the read of another app found: a panel, or a toast that says why not.
+    private func handle(_ result: CommandSelection.Result, app: FrontmostApp, instruction: String) {
+        switch result {
+        case .selected(let proof):
+            HaloLog.app.notice("command read outcome=selected")
+            open(
+                .app(AppCommandTarget(proof: proof, anchor: dependencies.apps.anchor(proof.bounds))),
+                instruction: instruction)
+        case .empty:
+            HaloLog.app.notice("command read outcome=empty")
+            dependencies.postNotice(Self.emptyNotice, nil)
+        case .refused(let reason):
+            HaloLog.app.notice("command read outcome=refused reason=\(reason.rawValue, privacy: .public)")
+            switch reason {
+            case .notAllowed:
+                let guide = dependencies.openTypingGuide
+                dependencies.postToast(
+                    Self.notAllowedToast(AppCommandTarget.name(of: app)) {
+                        guide()
+                        return true
+                    })
+            case .secure: dependencies.postNotice(Self.passwordNotice, nil)
+            case .terminal: dependencies.postNotice(Self.terminalNotice, nil)
+            case .browserChrome: dependencies.postNotice(Self.addressBarNotice, nil)
+            case .unreadable: dependencies.postNotice(Self.unreadableNotice, nil)
+            case .tooLong: dependencies.postNotice(CommandPanelState.Message.tooMuchText.text, nil)
+            }
+        }
     }
 
     // MARK: The panel
 
-    private func open(_ target: NoteCommandTarget, instruction: String) {
-        let isOpen = isPresented && target === self.target
+    private func open(_ target: CommandTarget, instruction: String) {
+        let isOpen = isPresented && target.isSame(as: self.target)
         self.target = target
         self.instruction = instruction
         run()
@@ -118,6 +244,8 @@ import SwiftUI
     private func run() {
         guard let target else { return }
         presentation += 1
+        acceptWanted?.clear()
+        acceptWanted = nil
         accepting?.cancel()
         isApplying = false
         refusal = nil
@@ -125,7 +253,8 @@ import SwiftUI
         isEditing = false
         announced = nil
         runner.run(
-            CommandJob(kind: target.kind, source: target.source, instruction: instruction, outside: target.outside))
+            CommandJob(kind: target.kind, source: target.source, instruction: instruction, outside: target.outside),
+            plainText: target.app != nil)
         announceChanges(presentation)
     }
 
@@ -148,21 +277,263 @@ import SwiftUI
         let presentation = presentation
         isApplying = true
         refusal = nil
-        accepting = Task {
-            let outcome = await target.apply(text) { self.presentation == presentation }
-            guard self.presentation == presentation else { return }
-            isApplying = false
-            switch outcome {
-            case .applied: close()
-            case .textChanged: refusal = .textChanged
-            case .unavailable: refusal = .noteUnavailable
-            case .dropped: break
+        switch target {
+        case .note(let note):
+            accepting = Task {
+                let outcome = await note.apply(text) { self.presentation == presentation }
+                guard self.presentation == presentation else { return }
+                isApplying = false
+                switch outcome {
+                case .applied: close()
+                case .textChanged: refusal = .textChanged
+                case .unavailable: refusal = .noteUnavailable
+                case .dropped: break
+                }
+            }
+        case .app(let app):
+            let wanted = AppCommandTarget.Wanted()
+            acceptWanted = wanted
+            let drops = drops
+            let pid = app.proof.target.app.pid
+            let quits = appQuits[pid, default: 0]
+            replacesWriting += 1
+            accepting = Task {
+                let outcome = await app.apply(
+                    text, access: dependencies.apps, wanted: wanted,
+                    hide: { [weak self] in
+                        if let self { dependencies.hide(panel) }
+                    },
+                    isWanted: { self.presentation == presentation })
+                // The write is over: a refused panel shown again is not a pending Replace for `heard()` (round 4).
+                if self.acceptWanted === wanted { self.acceptWanted = nil }
+                let quit = self.appQuits[pid, default: 0] != quits
+                self.replacesWriting -= 1
+                if self.replacesWriting == 0 { self.appQuits = [:] }
+                // A Replace retired after its chord (a new command, or the panel running again) still wrote: its toast keeps Undo and
+                // Copy Original. Only a drop (lock, sleep, quit, the app quitting) posts nothing (round 3, note 5).
+                let current = self.presentation == presentation
+                guard current || (self.drops == drops && !quit) else { return }
+                if current { isApplying = false }
+                HaloLog.app.notice(
+                    "command apply outcome=\(Self.code(outcome), privacy: .public) restore=\(app.restore.rawValue, privacy: .public)"
+                )
+                switch outcome {
+                case .replaced(let undoAt, let verified, let clipboardNotRestored):
+                    let original = CommandOriginal(
+                        text: app.source, inserted: text, location: undoAt, proof: app.proof,
+                        count: dependencies.originals)
+                    if current { close() }
+                    postReplaced(original, verified: verified, clipboardNotRestored: clipboardNotRestored)
+                case .copiedInstead:
+                    // A slow app can still take the paste later (audit note 2), so the original stays with this
+                    // toast, as with an Undo toast.
+                    let original = CommandOriginal(
+                        text: app.source, inserted: text, location: nil, proof: app.proof,
+                        count: dependencies.originals)
+                    if current { close() }
+                    replacedPID = original.pid
+                    dependencies.postToast(Self.copiedToast(app.appName, copy: copyOriginal(original)))
+                case .selectionChanged: if current { showAgain(.selectionChanged) }
+                case .notPasted: if current { showAgain(.notPasted) }
+                case .dropped: break
+                }
             }
         }
     }
 
-    /// Waits for an accept going on now (tests).
-    func settle() async { await accepting?.value }
+    /// The panel comes back after Accept could not replace: the result stays, and says why.
+    private func showAgain(_ refusal: CommandPanelState.Refusal) {
+        self.refusal = refusal
+        dependencies.present(panel)
+        panel.makeFirstResponder(nil)
+    }
+
+    private static func code(_ outcome: AppCommandTarget.Outcome) -> String {
+        switch outcome {
+        case .replaced(let undoAt, let verified, _):
+            verified ? (undoAt == nil ? "replacedNoRange" : "replaced") : "unverified"
+        case .selectionChanged: "changed"
+        case .copiedInstead: "copied"
+        case .notPasted: "notPasted"
+        case .dropped: "dropped"
+        }
+    }
+
+    // MARK: Undo in another app
+
+    /// "Replaced in Mail" with Undo, or with Copy Original when Undo could not find Halo's text again. The original
+    /// is captured by the actions only.
+    private func postReplaced(_ original: CommandOriginal, verified: Bool, clipboardNotRestored: Bool) {
+        replacedPID = original.pid
+        var undo: (@MainActor () -> Bool)?
+        if original.location != nil {
+            undo = { [weak self] in
+                self?.undo(original)
+                return self != nil
+            }
+        }
+        dependencies.postToast(
+            Self.replacedToast(
+                original.appName, undo: undo, verified: verified, clipboardNotRestored: clipboardNotRestored,
+                copy: copyOriginal(original)))
+    }
+
+    private func copyOriginal(_ original: CommandOriginal) -> @MainActor () -> Bool {
+        { [weak self] in
+            guard let self, dependencies.copy(original.text) else { return false }
+            dependencies.announce("Copied")
+            return true
+        }
+    }
+
+    // MARK: Toasts (also drawn by the snapshots)
+
+    /// "Replaced in Mail" with Undo; without one with Copy Original, saying why: the insertion could not be checked,
+    /// or (`verified`) the field gives no position. `clipboardNotRestored` adds that the clipboard was not put back.
+    static func replacedToast(
+        _ app: String, undo: (@MainActor () -> Bool)?, verified: Bool = false, clipboardNotRestored: Bool = false,
+        copy: @escaping @MainActor () -> Bool
+    ) -> NoticeCenter.FeatureToast {
+        guard let undo else {
+            return .init(
+                key: replacedKey, title: replacedTitle(app),
+                detail: detail(verified ? noRangeDetail : unverifiedDetail, clipboardNotRestored),
+                primary: copyOriginalAction(copy))
+        }
+        return .init(
+            key: replacedKey, title: replacedTitle(app), detail: detail(nil, clipboardNotRestored),
+            primary: .init("Undo", hint: "Puts your original text back.", perform: undo))
+    }
+
+    /// "Undone in Mail", posted only when the clipboard could not be put back; otherwise Undo is announced.
+    static func undoneToast(_ app: String) -> NoticeCenter.FeatureToast {
+        .init(key: replacedKey, title: undoneTitle(app), detail: clipboardNotRestoredDetail)
+    }
+
+    /// A toast's detail with the clipboard sentence after it, when the clipboard was not put back.
+    private static func detail(_ base: String?, _ clipboardNotRestored: Bool) -> String? {
+        guard clipboardNotRestored else { return base }
+        return [base, clipboardNotRestoredDetail].compactMap(\.self).joined(separator: " ")
+    }
+
+    /// "Copied instead": the result is on the clipboard, and Copy Original stays in case the app took it late.
+    static func copiedToast(_ app: String, copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+        .init(
+            key: replacedKey, title: copiedTitle, detail: copiedDetail(app), primary: copyOriginalAction(copy))
+    }
+
+    /// "Couldn't undo in Mail" with Copy Original. `policy`: the clipboard setting stopped the paste, so the detail
+    /// says which setting and `openSettings` adds Open Settings beside Copy Original; `clipboardNotRestored` adds that
+    /// the clipboard was not put back.
+    static func undoFailedToast(
+        _ app: String, policy: Bool = false, clipboardNotRestored: Bool = false,
+        copy: @escaping @MainActor () -> Bool, openSettings: (@MainActor () -> Bool)? = nil
+    ) -> NoticeCenter.FeatureToast {
+        .init(
+            key: replacedKey, title: undoFailedTitle(app),
+            detail: detail(policy ? undoPolicyDetail : undoFailedDetail, clipboardNotRestored), role: .warning,
+            primary: copyOriginalAction(copy),
+            secondary: policy
+                ? openSettings.map {
+                    .init("Open Settings", hint: "Opens Paste from Other Apps in Privacy & Security.", perform: $0)
+                } : nil)
+    }
+
+    static func notAllowedToast(_ app: String, open: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast {
+        .init(
+            key: noticeKey, title: notAllowedNotice(app),
+            primary: .init("Open Settings", hint: "Shows how to let Halo type in this app.", perform: open))
+    }
+
+    private static func copyOriginalAction(_ copy: @escaping @MainActor () -> Bool) -> NoticeCenter.FeatureToast.Action
+    {
+        .init("Copy Original", hint: "Copies the text you had before.", perform: copy)
+    }
+
+    /// Selects Halo's text in the same field, checks that it is still there, and writes the original over it.
+    /// Otherwise it changes nothing and offers Copy Original.
+    private func undo(_ original: CommandOriginal) {
+        let generation = generation
+        let apps = dependencies.apps
+        let wanted = AppCommandTarget.Wanted()
+        // The task holds the original only through this box while it waits its turn, so a new command, lock,
+        // sleep or quit that retires the Undo lets the original go at once, not when the queue frees. An earlier
+        // Undo still waiting keeps its own entry, so a retirement reaches both.
+        let pending = PendingUndo(original, wanted: wanted)
+        pendingUndos.append(pending)
+        let location = original.location
+        undoing = Task { [weak self] in
+            defer {
+                pending.original = nil
+                self?.pendingUndos.removeAll { $0 === pending }
+            }
+            var written: AppCommandTarget.Written?
+            if let location {
+                // A job on the insertion queue: after a dictation or Paste Last being written and its restore, and
+                // the field is read once the turn comes (round 2).
+                await apps.queue.enter(.undo)
+                // Halo is quitting: refused before the field is read again (round 5), or by the inserter when the
+                // quit began during that read (notes audit 2).
+                var refused = apps.queue.refusesInsertions
+                if let original = pending.original, self?.generation == generation, !refused,
+                    let fresh = await apps.reselect(original.inserted, location, original.proof, apps.frontmost()),
+                    self?.generation == generation
+                {
+                    // The clipboard is only borrowed: the original never stays on it (audit B3).
+                    written = await apps.insert(original.text, fresh, true) { wanted.isSet }
+                }
+                if case .failed(.notInserted(.quitting, _))? = written?.outcome { refused = true }
+                apps.queue.leave()
+                // Its toast waits for the quit's answer and shows only if the quit is cancelled (notes audit 1).
+                if refused { await apps.queue.waitForQuitCancel() }
+            }
+            guard let self, self.generation == generation, let original = pending.original else { return }
+            let restore = written?.restore ?? .none
+            // The borrowed original was cleared from the clipboard and the earlier clipboard is gone: say so.
+            let lost = written?.clipboardNotRestored == true
+            if case .inserted? = written?.outcome {
+                HaloLog.app.notice("command undo outcome=done restore=\(restore.rawValue, privacy: .public)")
+                replacedPID = nil
+                if lost {
+                    dependencies.postToast(Self.undoneToast(original.appName))
+                } else {
+                    dependencies.announce("Undone")
+                }
+                return
+            }
+            HaloLog.app.notice("command undo outcome=failed restore=\(restore.rawValue, privacy: .public)")
+            replacedPID = original.pid
+            dependencies.postToast(
+                Self.undoFailedToast(
+                    original.appName, policy: restore == .skippedPolicy && !lost, clipboardNotRestored: lost,
+                    copy: copyOriginal(original),
+                    openSettings: { [open = dependencies.openClipboardSettings] in
+                        open()
+                        return true
+                    }))
+        }
+    }
+
+    /// Retires the Undo toast and its original, and stops an Undo still waiting: nothing may put the original back
+    /// after this (audit B2). An Undo whose chord is already out is not cancelled: its waits keep their full time, so
+    /// the clipboard is never given back before the app takes the paste (round 2).
+    private func retireReplaced() {
+        generation += 1
+        for pending in pendingUndos {
+            pending.wanted.clear()
+            pending.original = nil
+        }
+        pendingUndos = []
+        dependencies.retireToast(Self.replacedKey)
+        replacedPID = nil
+    }
+
+    /// Waits for a read, an accept or an Undo going on now (tests).
+    func settle() async {
+        await reading?.value
+        await accepting?.value
+        await undoing?.value
+    }
 
     func copyResult() {
         guard isPresented, state.buttons.contains(.copy), let text = shownText, dependencies.copy(text) else { return }
@@ -181,6 +552,8 @@ import SwiftUI
     func close() {
         guard isPresented else { return }
         presentation += 1
+        acceptWanted?.clear()
+        acceptWanted = nil
         isPresented = false
         runner.cancel()
         let target = target
@@ -194,20 +567,45 @@ import SwiftUI
         placed = nil
         let hadKeyboard = dependencies.isPanelKey(panel)
         panel.orderOut(nil)
-        if hadKeyboard { target?.focus() }
+        // Another app takes the keyboard back by itself.
+        if hadKeyboard { target?.note?.focus() }
         // After the click or key that closed it was handled.
         Task { if !isPresented { panel.contentView = nil } }
     }
 
     func noteClosed(_ noteID: String) {
-        if target?.noteID == noteID { close() }
-        if case .note(let target)? = spoken?.capture, target.noteID == noteID { spoken = nil }
+        if target?.note?.noteID == noteID { close() }
+        switch spoken?.begun {
+        case .capture(.note(let target))?, .target(.note(let target))?:
+            if target.noteID == noteID { spoken = nil }
+        default: break
+        }
     }
 
-    /// Lock, sleep, another user and quit: nothing stays on the screen or in memory.
+    /// Lock, sleep, another user and quit: nothing stays on the screen or in memory, the Undo toast's original included
+    /// (lead decision 5).
     func drop() {
+        drops += 1
         spoken = nil
+        heardID = nil
+        reading?.cancel()
+        retireReplaced()
         close()
+    }
+
+    /// The app a command works on quit: its panel closes, and its Undo toast goes with the original.
+    func appQuit(_ pid: pid_t) {
+        if replacesWriting > 0 { appQuits[pid, default: 0] += 1 }
+        if target?.app?.proof.target.app.pid == pid {
+            drops += 1
+            close()
+        }
+        // Its Undo can still be waiting behind another app's toast, which `replacedPID` names: that original goes too.
+        for pending in pendingUndos where pending.original?.pid == pid {
+            pending.wanted.clear()
+            pending.original = nil
+        }
+        if replacedPID == pid { retireReplaced() }
     }
 
     func observe(
@@ -225,6 +623,17 @@ import SwiftUI
         add(workspace, NSWorkspace.willSleepNotification) { [weak self] in self?.drop() }
         add(workspace, NSWorkspace.sessionDidResignActiveNotification) { [weak self] in self?.drop() }
         add(application, NSApplication.willTerminateNotification) { [weak self] in self?.drop() }
+        observers.append(
+            (
+                workspace,
+                workspace.addObserver(
+                    forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+                ) { [weak self] notification in
+                    let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    guard let pid = app?.processIdentifier else { return }
+                    MainActor.assumeIsolated { self?.appQuit(pid) }
+                }
+            ))
         // An undocumented name, so the store edition does without it (add-personalization D10).
         if let distributed {
             add(distributed, Notification.Name("com.apple.screenIsLocked")) { [weak self] in self?.drop() }
@@ -237,9 +646,13 @@ import SwiftUI
                 ) { [weak self] notification in
                     let closed = (notification.object as? NSWindow).map(ObjectIdentifier.init)
                     MainActor.assumeIsolated {
-                        guard let self, let window = self.target?.window, closed == ObjectIdentifier(window)
+                        guard let self, let note = self.target?.note, let window = note.window,
+                            closed == ObjectIdentifier(window)
                         else { return }
-                        self.drop()
+                        // Only this note's panel and a command begun on it go, as when the note closes: an app's
+                        // Undo toast, a Replace still being written and a command spoken in another app are not a
+                        // drop (rounds 6 and 7).
+                        self.noteClosed(note.noteID)
                     }
                 }
             ))
@@ -279,7 +692,7 @@ import SwiftUI
         return CommandPanelState(
             instruction: instruction, kind: runner.job?.kind ?? .write, content: content, warnings: warnings,
             refusal: refusal, startedAt: runner.startedAt, isBusy: isApplying || runner.isChecking, copied: copied,
-            isEditing: isEditing)
+            isEditing: isEditing, inNote: target?.app == nil)
     }
 
     private static func phase(_ phase: ModelRequest.Phase) -> CommandPanelState.Phase {
@@ -388,5 +801,18 @@ private struct CommandPanelContent: View {
                     edit: { [weak controller] in controller?.edit() },
                     resize: { [weak controller] in controller?.resize($0) }))
         }
+    }
+}
+
+/// An Undo not yet finished: the original it waits to write back and its `wanted`. Retiring the Undo empties the box
+/// and clears `wanted`, so the waiting task keeps no original and a write not yet sent stops (spec "The original
+/// goes").
+@MainActor private final class PendingUndo {
+    var original: CommandOriginal?
+    let wanted: AppCommandTarget.Wanted
+
+    init(_ original: CommandOriginal, wanted: AppCommandTarget.Wanted) {
+        self.original = original
+        self.wanted = wanted
     }
 }

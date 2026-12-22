@@ -29,7 +29,7 @@ Every kept state and every stop SHALL lie on a whole prefill step from the start
 - **THEN** it reads the next 502 tokens in one step, as a full prefill does, and gives the same tokens
 
 ### Requirement: Kept prompt state is short-lived and in memory only
-Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the end of the last Ask request that began to read its prompt with it (one that replied, one that was stopped while it read and one that failed there all count), at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes, and neither SHALL a question that ended before it read its prompt. Halo SHALL never write it to disk or log it.
+Kept state SHALL exist only in the service's memory. It SHALL be dropped five minutes after the end of the last Ask request that began to read its prompt with it (one that replied, one that was stopped while it read and one that failed there all count), at a memory warning, before another language model loads, and with its model. A draft SHALL not extend the five minutes, and neither SHALL a question that ended before it read its prompt or one that was asked before the last removal of text. Halo SHALL never write it to disk or log it.
 
 #### Scenario: Idle
 - **WHEN** five minutes pass after an Ask question that Halo began to read ended, and it has begun to read no other since
@@ -51,6 +51,10 @@ Kept state SHALL exist only in the service's memory. It SHALL be dropped five mi
 - **WHEN** Cameron asks four minutes after the last reply and presses Stop while the question still waits for its turn
 - **THEN** that question read nothing, so the kept state is dropped one minute later all the same
 
+#### Scenario: A question from before a removal ends late
+- **WHEN** Jon deletes a note while a long answer is written, asks something in another chat and gets its reply, and the long answer ends three minutes later
+- **THEN** what the newer question left is dropped five minutes after that question ended
+
 #### Scenario: Memory warning
 - **WHEN** macOS reports a memory warning
 - **THEN** the kept state is dropped, and a prompt that is being read puts nothing back
@@ -60,7 +64,7 @@ Kept state SHALL exist only in the service's memory. It SHALL be dropped five mi
 - **THEN** the kept state of the model before it is not used
 
 ### Requirement: Removed text leaves the kept prompt state at once
-All kept state SHALL be dropped as soon as text that Ask may have read is deleted, trashed, redacted, forgotten, hidden or edited away. A prompt read from the library before that SHALL neither use nor leave any. The signal SHALL carry no text and no id. A signal that a running service does not confirm SHALL not be ignored.
+All kept state SHALL be dropped as soon as text that Ask may have read is deleted, trashed, redacted, forgotten, hidden or edited away. A prompt read from the library before that SHALL neither use nor leave any. Turning off Use memory and withdrawing approved web results SHALL count as hiding text. The signal SHALL carry no text and no id. A signal that a running service does not confirm SHALL not be ignored. A service that starts later SHALL be told the count before any question.
 
 #### Scenario: Forgotten text
 - **WHEN** Cameron erases a note that the last reply had read, or moves it to Trash
@@ -73,6 +77,22 @@ All kept state SHALL be dropped as soon as text that Ask may have read is delete
 #### Scenario: An answer grows
 - **WHEN** a reply is being written and saved once a second
 - **THEN** kept state remains, because nothing was removed
+
+#### Scenario: A note goes while a question is prepared
+- **WHEN** a question has read the library and waits for its model, and Cameron deletes a note meanwhile
+- **THEN** that question neither uses nor leaves any kept state
+
+#### Scenario: The service starts after the removal
+- **WHEN** the service has ended, Cameron deletes a note, and a question that had read the library before that starts the service again
+- **THEN** the service hears of the removal first, and the question leaves no kept state
+
+#### Scenario: Web results are withdrawn
+- **WHEN** Cameron turns off Web, or changes the search provider, after an answer that used web excerpts
+- **THEN** no kept state remains
+
+#### Scenario: Use memory is turned off
+- **WHEN** Memory is offered and Cameron turns off Use memory
+- **THEN** no kept state remains
 
 #### Scenario: The service does not confirm
 - **WHEN** the service is running and does not confirm the signal
@@ -100,9 +120,24 @@ The service SHALL not submit a step's GPU work before cancellation, the dictatio
 - **WHEN** the dictation key goes down while the last prefill step runs
 - **THEN** that step ends with its copy of the state, and no further step starts until the guard opens
 
-### Requirement: Shipped builds omit the engine's debug checks
-Every Release and Distribution build SHALL define `NDEBUG` for C and C++ targets. Ordinary Debug builds SHALL not.
+### Requirement: Dictation comes before mapping weights
+While a language model loads, the service MAY use each tensor it has read once on the GPU, so that macOS maps it before the first step. It SHALL check the dictation guard before each such use. A lookup table that stays in its file SHALL never be used on the GPU.
 
-#### Scenario: The archive
-- **WHEN** the Distribution app is built
+#### Scenario: Key press during a load
+- **WHEN** the dictation key goes down while weights are read
+- **THEN** each loader thread finishes at most the chunk or the use it had started, and waits until the guard opens
+
+#### Scenario: A model with lookup tables
+- **WHEN** a Qwen4 build loads
+- **THEN** its n-gram tables are neither read nor used on the GPU
+
+### Requirement: Shipped builds omit the engine's debug checks
+Every build that ships (the Release, Distribution and App Store configurations) SHALL define `NDEBUG` for C and C++ targets, and the build script SHALL refuse one that does not. In Debug, MLX's C and C++ targets SHALL keep their checks, except in a build made to measure (`make catalog`, `make llm-latency`).
+
+#### Scenario: The archives
+- **WHEN** the Distribution app or the App Store edition is archived
 - **THEN** its compile commands for MLX contain `NDEBUG`
+
+#### Scenario: A flag that is missing or different
+- **WHEN** a shipping build is started without the definition, twice with it or with another value
+- **THEN** it stops before the compiler runs

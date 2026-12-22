@@ -71,6 +71,9 @@ public struct AskSettingsView: View {
         public static let modelFooter =
             "Ask answers on this Mac. Your questions and chats stay on it, except a web search you approve."
         public static let usesMemory = "Use memory"
+        public static let changesLibrary = "Let Ask change your library"
+        public static let changesFooter =
+            "Each change is shown under the answer with Undo. Ask never deletes anything for good."
         public static let memoryFooter =
             "Ask saves what you tell it to remember, and reads Memory when it answers. Memory stays on this Mac. When this is off, Memory keeps what it has."
     }
@@ -88,16 +91,17 @@ public struct AskSettingsView: View {
     private let deleteAll: (@MainActor (_ erase: Bool) -> Void)?
     private let usesMemory: Binding<Bool>?
     private let memories: DeletionExtra?
+    private let changesLibrary: Binding<Bool>?
     @State private var confirmDeleteAll: Bool
 
-    /// `usesMemory` is nil while Memory is not offered.
+    /// `usesMemory` is nil while Memory is not offered, `changesLibrary` while no tool is (add-agent-tools D14).
     public init(
         modelChoices: [ModelChoice], model: Binding<String?>, idleTimeout: Binding<IdleTimeout>,
         keepChats: Binding<KeepChats> = .constant(.forever), retentionQuestion: RetentionQuestion? = nil,
         storage: String?, shortcut: AnyView? = nil, webSearchSection: AnyView? = nil,
         getModel: @escaping @MainActor () -> Void, answerRetention: @escaping @MainActor (Bool) -> Void = { _ in },
         deleteAll: (@MainActor (_ erase: Bool) -> Void)? = nil, confirmsDeleteAll: Bool = false,
-        usesMemory: Binding<Bool>? = nil, memories: DeletionExtra? = nil
+        usesMemory: Binding<Bool>? = nil, memories: DeletionExtra? = nil, changesLibrary: Binding<Bool>? = nil
     ) {
         self.modelChoices = modelChoices
         _model = model
@@ -112,6 +116,7 @@ public struct AskSettingsView: View {
         self.deleteAll = deleteAll
         self.usesMemory = usesMemory
         self.memories = memories
+        self.changesLibrary = changesLibrary
         _confirmDeleteAll = State(initialValue: confirmsDeleteAll)
     }
 
@@ -150,6 +155,13 @@ public struct AskSettingsView: View {
                     Toggle(Strings.usesMemory, isOn: usesMemory)
                 } footer: {
                     Text(Strings.memoryFooter)
+                }
+            }
+            if let changesLibrary {
+                Section {
+                    Toggle(Strings.changesLibrary, isOn: changesLibrary)
+                } footer: {
+                    Text(Strings.changesFooter)
                 }
             }
             if let shortcut { Section { shortcut } }

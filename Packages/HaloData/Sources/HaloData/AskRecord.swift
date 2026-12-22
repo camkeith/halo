@@ -226,6 +226,12 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let preferences: Int
     /// Forget cleared it: it used a memory, or repeated its words.
     public let isForgotten: Bool
+    /// What its tools read, changed or offered, in order (add-agent-tools D8).
+    public let steps: [AskStepRecord]
+    /// Its change cards with the items as they are now (D14). An observation of the chat follows them.
+    public let changes: [AskChangeRecord]
+    /// Nil before add-agent-tools, and for a reply that has not finished: the next message counts it as third-party.
+    public let taint: TaintLabel?
 }
 
 public struct AskConversationSnapshot: Equatable, Sendable {
@@ -270,4 +276,13 @@ public enum TrashKind: String, Equatable, Sendable {
         case .note, .meeting, .chat, .dictation: false
         }
     }
+}
+
+/// One row of `list_items` (add-agent-tools D5): no text of the item, only its title with the title's label.
+public struct AskItemRow: Equatable, Sendable {
+    public let kind: SearchScope
+    public let id: String
+    public let title: String
+    public let date: Date?
+    public let label: TaintLabel
 }

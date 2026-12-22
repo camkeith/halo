@@ -140,6 +140,25 @@ import Testing
         }
     }
 
+    /// The meeting dial's controls and the status menu's meeting rows share their words (add-notch-meetings D8,
+    /// D9): Record Meeting at rest, Stop Recording Meeting, Pause or Resume Meeting and Open Meeting while open.
+    @Test func theMeetingRowsMatchTheDial() {
+        typealias Meeting = StatusItemController.Meeting
+        let idle = StatusItemTests.menu(Dictation(engine: .ultra))
+        #expect(idle.recordItem.title == DialCatalog.menuTitle(.recordMeeting))
+        #expect(!idle.recordItem.isHidden)
+        let recording = StatusItemTests.menu(
+            Dictation(engine: .ultra), meeting: Meeting(activity: .recording("m1"), elapsedMilliseconds: 1_000))
+        #expect(recording.recordItem.title == DialCatalog.menuTitle(.recordMeeting, meetingOpen: true))
+        #expect(recording.meetingPauseItem.title == DialCatalog.menuTitle(.pauseMeeting))
+        #expect(recording.openMeetingItem.title == DialCatalog.menuTitle(.openMeeting))
+        #expect(!recording.openMeetingItem.isHidden)
+        let paused = StatusItemTests.menu(Dictation(engine: .ultra), meeting: Meeting(activity: .paused("m1")))
+        #expect(paused.meetingPauseItem.title == DialCatalog.menuTitle(.pauseMeeting, paused: true))
+        let offered = StatusItemTests.menu(Dictation(engine: .ultra), meeting: Meeting(offerAppName: "Zoom"))
+        #expect(offered.offerItem.title == DialCatalog.recordOfferTitle(appName: "Zoom"))
+    }
+
     /// Quick Ask's dial control and the menu's Ask Halo… row are one parity pair (add-ask D22, D40); the menu shows
     /// the chord only while Quick Ask's shortcut is registered.
     @Test func quickAskRowMatchesTheDialControl() throws {

@@ -68,6 +68,41 @@ import Testing
         await store.close()
     }
 
+    /// The real parse, review and store together. A link around an image and text holds a link of its own, and both keep
+    /// their targets. A web link beside them is not a note link and does not stop the import.
+    @Test func aLinkAroundAnImageAndAWebLinkImport() async throws {
+        let base = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let picked = base.appending(path: "Notes", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: false)
+        let body = "[![a](Small.md) small](Full.md) and [site](https://example.com/page)"
+        for (name, text) in [("Page.md", body), ("Small.md", "small"), ("Full.md", "full")] {
+            try Data(text.utf8).write(to: picked.appending(path: name))
+        }
+        let path = base.appending(path: "Library", directoryHint: .isDirectory)
+        let store = LocalStore(root: path, keys: MemoryKeyStore())
+        try await store.open()
+        await store.setNoteIndexer(NoteIndexAdapter())
+        let coordinator = VaultImportCoordinator(store: store, gate: NotesWorkGate())
+        let review = try #require(coordinator.prepare(picked: picked, protecting: [path]))
+        await review.value
+        #expect(coordinator.preview?.unresolvedLinks == 0)
+        let applied = coordinator.start(trustingText: false, verifyRecovery: { true })
+        await (try #require(applied)).value
+        #expect(coordinator.phase == .completed)
+        #expect(coordinator.progress == .init(notes: 3, opaqueAssets: 0))
+        let page = try #require(try await store.noteID(forTitleKey: "page"))
+        let small = try #require(try await store.noteID(forTitleKey: "small"))
+        let full = try #require(try await store.noteID(forTitleKey: "full"))
+        let reviewed = try #require(try await store.vaultReviewedLinks(noteID: page, matching: body))
+        let link = (body as NSString).range(of: "[![a](Small.md) small](Full.md)")
+        let picture = (body as NSString).range(of: "![a](Small.md)")
+        #expect(reviewed.occurrences.count == 2)
+        #expect(reviewed.occurrences[link] == .note(full))
+        #expect(reviewed.occurrences[picture] == .note(small))
+        await store.close()
+    }
+
     @Test func changedSourceNeedsNewReviewBeforeItCreatesMembership() async throws {
         let base = try makeFixture()
         defer { try? FileManager.default.removeItem(at: base) }

@@ -327,6 +327,83 @@
                     { citation(.available(source: memorySource, words: memoryWords, recordingDuration: nil)) }
                 ),
                 ("ask-citation-deleted", { citation(.deleted(number: 2)) }),
+                ("ask-change-created", { thread(changed(madeNote, [created(.done)], generated: generated)) }),
+                (
+                    "ask-change-working",
+                    {
+                        let card = AskChangeCard(
+                            id: "working", kind: .createdNote, sentence: "Creating a note", state: .working,
+                            canOpen: false, canUndo: false)
+                        return thread(changed(madeNote, [card], generated: .working), sendSlot: .stop)
+                    }
+                ),
+                (
+                    "ask-change-added-open",
+                    {
+                        var input = changed(addedLine, [added(.done)], generated: generated)
+                        input.changesShown = ["added"]
+                        return thread(input)
+                    }
+                ),
+                (
+                    "ask-change-several",
+                    { thread(changed(bothLine, [created(.done), added(.done)], generated: generated)) }
+                ),
+                (
+                    "ask-change-undid-some",
+                    {
+                        var undone = created(.undone)
+                        undone.canUndo = false
+                        undone.canOpen = false
+                        var stuck = added(.done)
+                        stuck.problem = AskSession.undoProblem
+                        return thread(
+                            changed(bothLine, [undone, stuck], note: "Undid 1 of 2.", generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-undone-kept-edits",
+                    {
+                        var card = added(.undoneKeptEdits)
+                        card.canUndo = false
+                        return thread(changed(addedLine, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-deleted-note",
+                    {
+                        let card = AskChangeCard(
+                            id: "gone", kind: .createdNote, sentence: "Created a note that was deleted", state: .done,
+                            canOpen: false,
+                            canUndo: false)
+                        return thread(changed(madeNote, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-undone",
+                    {
+                        var card = created(.undone)
+                        card.canUndo = false
+                        card.canOpen = false
+                        return thread(changed(madeNote, [card], generated: generated))
+                    }
+                ),
+                (
+                    "ask-change-increase-contrast",
+                    {
+                        thread(
+                            changed(bothLine, [created(.done), added(.done)], generated: generated),
+                            appearance: .init(increaseContrast: true))
+                    }
+                ),
+                (
+                    "ask-change-width-360",
+                    {
+                        thread(
+                            changed(bothLine, [created(.done), added(.done)], generated: generated), width: 360)
+                    }
+                ),
+                ("ask-change-retry-question", { retryQuestion(changes: 2) }),
                 ("ask-all-chats-states", { allChats() }),
                 ("quick-ask-empty", { quickAsk(chat: false, placeholder: nil) }),
                 (
@@ -342,6 +419,34 @@
                             reply: reply(Array(answer.prefix(1)), result: .working), sendSlot: .stop)
                     }
                 ),
+                (
+                    "quick-ask-change",
+                    {
+                        quickAsk(
+                            chat: true, placeholder: nil,
+                            reply: changed(
+                                "I put the harbor plan in a new note.", [created(.done)],
+                                generated: generated))
+                    }
+                ),
+                (
+                    "quick-ask-memory",
+                    { memory("Remember that Jon leads the Harbor project", saved: true, inQuickAsk: true) }
+                ),
+                (
+                    // Every card on the panel: an attachment above the bubble, cited items and web results.
+                    "quick-ask-cards",
+                    {
+                        quickAsk(
+                            chat: true, placeholder: nil,
+                            reply: reply(
+                                answer, result: .generated(model: "Qwen3.5-9B-4bit", mode: "Ask with Web"),
+                                web: [
+                                    .init(
+                                        title: "Release checklist template", provider: "SearXNG", host: "example.org")
+                                ]), height: 720, ownerCards: [card(.pdf), card(.image)])
+                    }
+                ),
                 ("quick-ask-at-cap", { quickAsk(chat: true, placeholder: nil, cards: allCards, height: 720) }),
                 ("quick-ask-width-360", { quickAsk(chat: true, placeholder: nil, width: 360) }),
                 (
@@ -352,6 +457,48 @@
         }
 
         // MARK: Builders
+
+        private static let madeNote = "I made a note with the harbor plan so you can find it later."
+        private static let addedLine = "I added today's dock times to Harbor plan."
+        private static let bothLine = "I made a note for the lights and added the dock times to Harbor plan."
+
+        /// A reply whose answer changed the library, with its cards (add-agent-tools D14).
+        private static func changed(
+            _ text: String, _ cards: [AskChangeCard], note: String? = nil, generated: AskReplyResult
+        ) -> AskReplyInput {
+            var input = reply(
+                generated == .working ? [] : [.paragraph([.text(text)])],
+                open: generated == .working ? .paragraph([.text("I made a note")]) : nil, result: generated,
+                line: "Looked in your notes · 2 passages in 1 note")
+            input.sources = []
+            input.changes = cards
+            input.changesNote = note
+            return input
+        }
+
+        private static func created(_ state: AskChangeCard.State) -> AskChangeCard {
+            AskChangeCard(
+                id: "created", kind: .createdNote, sentence: "Created Harbor lights in Harbor work",
+                difference: [
+                    DiffLine(.added, "# Harbor lights"), DiffLine(.added, "Order the dock lamps by Friday."),
+                ], state: state, canOpen: state != .working, canUndo: state == .done)
+        }
+
+        private static func added(_ state: AskChangeCard.State) -> AskChangeCard {
+            AskChangeCard(
+                id: "added", kind: .addedToNote, sentence: "Added to Harbor plan",
+                difference: [
+                    DiffLine(.unchanged, "## Dock times"), DiffLine(.unchanged, "Monday 7:00"),
+                    DiffLine(.added, "Wednesday 6:30, the ferry moved"),
+                ], state: state, canOpen: true, canUndo: state == .done)
+        }
+
+        /// The Retry question as its alert draws it, in the alert's own window.
+        private static func retryQuestion(changes: Int) -> NSWindow {
+            let alert = AskRetryQuestion.makeAlert(changes: changes)
+            alert.layout()
+            return alert.window
+        }
 
         private static var words: AskCitationWords {
             .init(before: "Before the call, ", cited: "Send it Thursday evening.", after: " Jon agreed.")
@@ -504,10 +651,19 @@
                 appearance: appearance, cards: AskCardActions(), toggleLookIn: { _ in nil }, perform: { _ in })
         }
 
-        private static func replyRow(_ reply: AskReplyInput, appearance: AskAppearance) -> some View {
-            AskReplyView(
-                reply: reply, appearance: appearance, recover: { _ in }, perform: { _ in }, selectVersion: { _ in },
-                citation: { _, _ in })
+        /// The reply, with its memory card under it inside the same row and gap, as `AskViewInputs` draws it.
+        private static func replyRow(_ reply: AskReplyInput, appearance: AskAppearance, memory: AskMemoryCard? = nil)
+            -> some View
+        {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                AskReplyView(
+                    reply: reply, appearance: appearance, recover: { _ in }, perform: { _ in }, selectVersion: { _ in },
+                    citation: { _, _ in })
+                if let memory {
+                    AskMemoryCardView(
+                        card: memory, appearance: appearance, choose: { _ in }, tick: { _ in }, perform: { _ in })
+                }
+            }
         }
 
         private static var alsoDeleted: AskMemory.AlsoDeleted {
@@ -521,7 +677,7 @@
         /// much of it the owner typed, and the rest was pasted.
         private static func memory(
             _ text: String, typed: Int? = nil, saved: Bool = false, spoken: Bool = false, deleting: Bool = false,
-            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil
+            also: AskMemory.AlsoDeleted? = nil, isOn: Bool = true, card: AskMemoryCard? = nil, inQuickAsk: Bool = false
         )
             -> NSWindow
         {
@@ -544,16 +700,17 @@
                     result: AskReplyResult.generated(model: "Qwen3.5-9B-4bit", mode: "Ask"))
             var shown = answer
             shown.sources = []
-            return thread(
-                shown, asked: text,
-                memory: card
-                    ?? AskMemory.card(
-                        for: version, plan: plan,
-                        saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
-                        isInDictations: spoken, choice: .init(isDeleting: deleting, alsoDeleted: also), isLast: true,
-                        isOn: isOn,
-                        canOpen: true,
-                        canEdit: true))
+            let memory =
+                card
+                ?? AskMemory.card(
+                    for: version, plan: plan,
+                    saved: saved ? AskSavedMemory(memoryID: "fixture", kind: .fact, undo: "fixture") : nil,
+                    isInDictations: spoken, choice: .init(isDeleting: deleting, alsoDeleted: also), isLast: true,
+                    isOn: isOn,
+                    canOpen: true,
+                    canEdit: true)
+            if inQuickAsk { return quickAsk(chat: true, placeholder: nil, reply: shown, memory: memory, asked: text) }
+            return thread(shown, asked: text, memory: memory)
         }
 
         /// The Ask section with one turn (or the landing composer alone when `reply` is nil), the composer docked.
@@ -584,12 +741,7 @@
                         }
                         if let reply {
                             ownerRow(message(asked ?? question, cards: cards), editing: editing, appearance: appearance)
-                            replyRow(reply, appearance: appearance)
-                            if let memory {
-                                AskMemoryCardView(
-                                    card: memory, appearance: appearance, choose: { _ in }, tick: { _ in },
-                                    perform: { _ in })
-                            }
+                            replyRow(reply, appearance: appearance, memory: memory)
                             if let queued { ownerRow(queued, appearance: appearance) }
                         }
                     }
@@ -631,7 +783,8 @@
         private static func quickAsk(
             chat: Bool, placeholder: String?, reply: AskReplyInput? = nil,
             sendSlot: AskComposerState.SendSlot = .send, cards: [AskCardInput] = [], height: CGFloat? = nil,
-            width: CGFloat = HaloTokens.Layout.quickAskWidth, appearance: AskAppearance = .init()
+            width: CGFloat = HaloTokens.Layout.quickAskWidth, appearance: AskAppearance = .init(),
+            memory: AskMemoryCard? = nil, asked: String? = nil, ownerCards: [AskCardInput] = []
         ) -> NSWindow {
             let composer = composerState(
                 host: .quickAsk, sendSlot: sendSlot, cards: cards, lookIn: nil, mic: .idle, micPopover: nil,
@@ -643,7 +796,7 @@
                         title: "Release planning", canNewChat: true, close: {}, openInHalo: {}, newChat: {})
                     ScrollView {
                         VStack(alignment: .leading, spacing: HaloTokens.Layout.sectionGap) {
-                            ownerRow(message(), appearance: appearance)
+                            ownerRow(message(asked ?? question, cards: ownerCards), appearance: appearance)
                             replyRow(
                                 reply
                                     ?? Self.reply(
@@ -652,7 +805,7 @@
                                                 .text("Here is what Halo found in your dictations "), .anchor(1),
                                                 .text("."),
                                             ])
-                                        ], result: .searchOnly), appearance: appearance)
+                                        ], result: .searchOnly), appearance: appearance, memory: memory)
                         }
                         .padding(HaloTokens.Spacing.lg)
                     }
@@ -663,6 +816,7 @@
                 .padding(HaloTokens.Spacing.lg)
             }
             .frame(width: width)
+            .environment(\.askCardOnPanel, true)
             .background(
                 RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble, style: .continuous)
                     .fill(HaloTokens.Color.surface.color))

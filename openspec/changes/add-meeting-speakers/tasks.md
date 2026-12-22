@@ -189,7 +189,7 @@ Start after `feature/engine-qwen4` is merged, because it changes the model the c
 
 - [x] 3.3a **Removed text** (speed-up-answers D6). Once Ask labels turns with a linked person's name, that name is a label: in `HaloData`'s `RemovedText.tables`, put `entity.display_name` in `hides` as well as `words`, as `meeting_speaker.name` is, so a rename that keeps the old name at its beginning ("Jon" to "Jonas") counts too. Add the same for any new column 3.3 puts in a prompt.
   Verify: `RemovedTextTests.meetings` (or a graph case): renaming the linked person "Jon" to "Jonas" raises the count; `everyWatchedColumnCountsAlone` passes.
-  Built. The column alone does not see Trash, Restore, a merge and the Undo of each, which write the same name again (audit 3, second round), so every revision of a record after its first counts too (`RemovedText.personEdit`). `RemovedTextTests.thePersonASpeakerIsLinkedTo` reads Ask's label before and after each. No effect in the app until it sends the count (speed-up-answers 2.6a).
+  Built. The column alone does not see Trash, Restore, a merge and the Undo of each, which write the same name again (audit 3, second round), so every revision of a record after its first counts too (`RemovedText.personEdit`). `RemovedTextTests.thePersonASpeakerIsLinkedTo` reads Ask's label before and after each. The app sends the count since speed-up-answers 2.6a, so each of these edits also drops what Ask kept.
 
 - [ ] 3.4 **Snapshots:** re-render `meeting-summary*` and `meeting-action-items` with a named speaker.
   Verify: looked at in light and dark.

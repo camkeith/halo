@@ -204,9 +204,43 @@ In an app that Halo may control, a command SHALL read the selected text once and
 - **THEN** the original text returns
 - **AND** when it is not there, Halo changes nothing and offers Copy Original
 
+#### Scenario: Undo leaves the clipboard as it was
+- **WHEN** Undo puts the original back by pasting
+- **THEN** Halo pastes only when it can put the earlier clipboard back, and puts it back afterwards whether or not the paste could be seen
+- **AND** Undo never leaves the original on the clipboard; only Copy Original puts it there
+- **AND** when Halo quits, or the Mac logs out or restarts, before the clipboard is put back, Halo puts it back as it quits; only a force quit or a crash in that second can leave the original there
+
+#### Scenario: The clipboard could not be put back
+- **WHEN** the clipboard privacy setting changes, or the pasteboard refuses the copy, before Halo puts the clipboard back after Replace or Undo
+- **THEN** the toast says "Your clipboard couldn't be put back.", unless the app quitting, the Mac locking or sleeping, switching to another user, or Halo quitting closed the command meanwhile, or another command closed an Undo or a Replace not yet pasted
+- **AND** after Undo, Halo clears the original from the clipboard while the clipboard still holds Halo's write, whether or not the command was closed
+
 #### Scenario: App not allowed
 - **WHEN** Halo may not control the frontmost app
-- **THEN** the panel says so and offers the permission setting
+- **THEN** a toast says so and offers to open the permission guide, and no panel opens
+
+#### Scenario: Refused field
+- **WHEN** the command was given in a password field, a terminal or a browser's own address or search field
+- **THEN** a toast says that commands don't work there, and Halo reads no text from it
+
+#### Scenario: Nothing selected
+- **WHEN** nothing is selected in the other app's field
+- **THEN** a toast says "Select the text you want to change, then try again."
+
+#### Scenario: The original goes
+- **WHEN** the toast that offers Undo or Copy Original closes (other than by choosing Undo), another command is given, the app quits, the Mac locks or sleeps, or the user switches to another user
+- **THEN** Halo keeps the original text nowhere, except for a Replace already sent, as below, and an Undo that has not yet sent its paste or typing stops without writing
+- **AND** an Undo whose paste was already sent keeps its full wait before Halo puts the clipboard back
+- **AND** a Replace whose paste or typing was already sent when another command was given still offers Undo and Copy Original for what it wrote; after a lock, sleep, quit or the app quitting it offers nothing
+
+#### Scenario: One writer at a time
+- **WHEN** a dictation, Paste Last Transcript, Replace or Undo is being written into another app, its clipboard restore included, and another of them is ready to write
+- **THEN** the second waits for its turn, in the order they arrived, and reads its target again only then
+- **AND** a push-to-talk dictation that waited goes to, and is cleaned for, the field now in focus, and a password field there refuses its words; a hands-free dictation whose focus moved is held for Paste Last
+
+#### Scenario: Undo and the clipboard setting
+- **WHEN** Undo would paste and the macOS setting does not let Halo read the clipboard
+- **THEN** Halo does not paste, and the toast says why, names the setting and offers Copy Original
 
 ### Requirement: Drafts and questions
 With nothing selected in another app, a command SHALL write a draft from the spoken words alone and insert it at the cursor after Accept. A command that is a question SHALL open Quick Ask with the words filled in and not sent. A menu item SHALL open the same panel for a typed command.

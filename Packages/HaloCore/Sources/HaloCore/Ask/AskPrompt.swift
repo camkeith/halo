@@ -82,6 +82,38 @@ public enum AskPrompt {
         }
     }
 
+    /// What a reply that may call tools adds (add-agent-tools D3, D4). Without it the prompt is the same as before.
+    public struct Tools: Equatable, Sendable {
+        /// An item that Halo created or changed earlier in this chat, listed so that "now rename it" works.
+        public struct ChangedItem: Equatable, Sendable {
+            /// A library kind, such as `note`.
+            public var kind: String
+            public var title: String
+
+            public init(kind: String, title: String) {
+                self.kind = kind
+                self.title = title
+            }
+        }
+
+        /// `AgentRules.text(changes:)`.
+        public var rules: String
+        /// The tool list as the chat template writes it (`AgentTools.promptTokens`).
+        public var listTokens: Int
+        /// Oldest first. The last `AgentRun.maximumChangedItems` get numbers after the passages.
+        public var changed: [ChangedItem]
+
+        public init(rules: String, listTokens: Int, changed: [ChangedItem] = []) {
+            self.rules = rules
+            self.listTokens = listTokens
+            self.changed = changed
+        }
+
+        /// The tokens kept free for the reply and the tool list.
+        var reserved: Int { AgentRun.replyTokens + listTokens }
+        var listed: [ChangedItem] { Array(changed.suffix(AgentRun.maximumChangedItems)) }
+    }
+
     public enum Result: Equatable, Sendable {
         /// `passageNumbers` are the passages kept, 1 through n; `droppedTurns` counts the oldest turns left out.
         case ready(messages: [LLMMessage], passageNumbers: [Int], droppedTurns: Int)
@@ -129,12 +161,12 @@ public enum AskPrompt {
     /// attachment chunks from the end.
     public static func build(
         system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
-        contextTokens: Int
+        tools: Tools? = nil, contextTokens: Int
     ) -> Result {
         guard
             let fitted = fit(
                 system: system, turns: turns, message: message, attachments: attachments, passages: passages,
-                contextTokens: contextTokens)
+                tools: tools, contextTokens: contextTokens)
         else { return .tooLong }
         return .ready(
             messages: assemble(fitted), passageNumbers: Array(fitted.passages.indices.map { $0 + 1 }),
@@ -162,12 +194,12 @@ public enum AskPrompt {
     /// and the rule about saving. The best passage always stays; `hasPreferences` says when the preferences did not fit.
     public static func build(
         system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
-        memory: Memory, contextTokens: Int
+        memory: Memory, tools: Tools? = nil, contextTokens: Int
     ) -> Remembering {
         guard
             let plain = fit(
                 system: system, turns: turns, message: message, attachments: attachments, passages: passages,
-                contextTokens: contextTokens)
+                tools: tools, contextTokens: contextTokens)
         else { return Remembering(result: .tooLong) }
         func ready(_ parts: Parts, facts: Int, hasPreferences: Bool) -> Remembering {
             Remembering(
@@ -192,7 +224,7 @@ public enum AskPrompt {
             let all = plain.passages + memory.facts.prefix(facts)
             if let parts = fit(
                 system: system, turns: plain.turns, message: message, attachments: plain.attachments, passages: all,
-                contextTokens: contextTokens), parts.passages.count == all.count,
+                tools: tools, contextTokens: contextTokens), parts.passages.count == all.count,
                 parts.attachments.count == plain.attachments.count,
                 memory.isOnTop || size(parts) - size(plain) <= Memory.growthTokens
             {
@@ -202,7 +234,7 @@ public enum AskPrompt {
         for kept in stride(from: plain.passages.count - 1, through: 1, by: -1) {
             if let parts = fit(
                 system: system, turns: [], message: message, attachments: plain.attachments,
-                passages: Array(plain.passages.prefix(kept)), contextTokens: contextTokens),
+                passages: Array(plain.passages.prefix(kept)), tools: tools, contextTokens: contextTokens),
                 parts.passages.count == kept, parts.attachments.count == plain.attachments.count
             {
                 return ready(parts, facts: 0, hasPreferences: hasPreferences)
@@ -217,18 +249,20 @@ public enum AskPrompt {
         var message: String
         var attachments: [AttachmentChunk]
         var passages: [Passage]
+        var tools: Tools?
     }
 
     private static func size(_ parts: Parts) -> Int { assemble(parts).reduce(0) { $0 + tokens($1.content) } }
 
     private static func fit(
         system: String, turns: [Turn], message: String, attachments: [AttachmentChunk], passages: [Passage],
-        contextTokens: Int
+        tools: Tools?, contextTokens: Int
     ) -> Parts? {
-        let budget = contextTokens - replyTokens
+        let budget = contextTokens - (tools?.reserved ?? replyTokens)
         if tokens(system) + tokens(message) > budget { return nil }
         var parts = Parts(
-            system: system, turns: turns, message: message, attachments: attachments, passages: passages)
+            system: system, turns: turns, message: message, attachments: attachments, passages: passages,
+            tools: tools)
         while size(parts) > budget {
             if !parts.turns.isEmpty {
                 parts.turns.removeFirst()
@@ -309,7 +343,12 @@ public enum AskPrompt {
     }
 
     private static func assemble(_ prompt: Parts) -> [LLMMessage] {
-        var messages = [LLMMessage(role: .system, content: prompt.system)]
+        var system = prompt.system
+        if let tools = prompt.tools {
+            system += "\n" + tools.rules
+            if !tools.listed.isEmpty { system += " " + AgentRules.changedItemsRule }
+        }
+        var messages = [LLMMessage(role: .system, content: system)]
         for turn in prompt.turns {
             var text = turn.text
             if !turn.attachmentNames.isEmpty {
@@ -322,28 +361,45 @@ public enum AskPrompt {
         for chunk in prompt.attachments {
             let origin = chunk.ownWriting ? "the owner's own writing" : "third-party material"
             parts.append(
-                "<attachment name=\"\(attribute(chunk.name))\" origin=\"\(origin)\">\n\(body(chunk.text))\n</attachment>"
+                "<attachment name=\"\(attribute(chunk.name))\" origin=\"\(origin)\">\n"
+                    + "\(body(chunk.text, tools: prompt.tools != nil))\n</attachment>"
             )
         }
-        if !prompt.passages.isEmpty { parts.append(block(prompt.passages)) }
+        if !prompt.passages.isEmpty { parts.append(block(prompt.passages, tools: prompt.tools != nil)) }
+        if let listed = prompt.tools?.listed, !listed.isEmpty {
+            parts.append(changedBlock(listed, after: prompt.passages.count))
+        }
         messages.append(LLMMessage(role: .user, content: parts.joined(separator: "\n\n")))
         return messages
     }
 
+    /// The items Halo changed earlier in the chat, numbered after the passages and facts (add-agent-tools D4).
+    static func changedBlock(_ items: [Tools.ChangedItem], after count: Int) -> String {
+        let lines = items.enumerated().map { index, item in
+            "<item n=\"\(count + index + 1)\" kind=\"\(attribute(item.kind))\" title=\"\(attribute(item.title))\"/>"
+        }
+        return "<changed-items>\n" + lines.joined(separator: "\n") + "\n</changed-items>"
+    }
+
     /// The passages as the prompt holds them.
-    public static func block(_ passages: [Passage]) -> String {
+    public static func block(_ passages: [Passage]) -> String { block(passages, tools: false) }
+
+    static func block(_ passages: [Passage], tools: Bool) -> String {
         let blocks = passages.enumerated().map { index, passage in
-            "<passage n=\"\(index + 1)\" source=\"\(attribute(passage.source))\">\n\(body(passage.text))\n</passage>"
+            "<passage n=\"\(index + 1)\" source=\"\(attribute(passage.source))\">\n"
+                + "\(body(passage.text, tools: tools))\n</passage>"
         }
         return "<passages>\n" + blocks.joined(separator: "\n") + "\n</passages>"
     }
 
     /// Text inside a block: any `<` that would start one of the prompt's own tags becomes `&lt;`, so the text cannot
-    /// open or close a block.
-    static func body(_ text: String) -> String {
+    /// open or close a block. With tools the list of changed items and its rows, and the rows of `list_items`, are
+    /// among them too, so a note cannot forge an item for the model to act on.
+    static func body(_ text: String, tools: Bool = false) -> String {
+        let tags = tools ? "passages?|attachment|changed-items|item" : "passages?|attachment"
         guard
             let pattern = try? NSRegularExpression(
-                pattern: "<(?=\\s*/?\\s*(?:passages?|attachment)\\b)", options: [.caseInsensitive])
+                pattern: "<(?=\\s*/?\\s*(?:\(tags))\\b)", options: [.caseInsensitive])
         else { return text }
         let range = NSRange(location: 0, length: (text as NSString).length)
         return pattern.stringByReplacingMatches(in: text, range: range, withTemplate: "&lt;")

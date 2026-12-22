@@ -9,9 +9,9 @@ import Testing
 
     private func surface(
         _ preference: HaloSurfacePreference = .automatic, model: String = "Mac16,5", pointer: NotchMetrics?,
-        builtIn: NotchMetrics?, clamshell: Bool = false, longRunning: Bool = false
+        builtIn: NotchMetrics?, clamshell: Bool = false
     ) -> HaloSurface {
-        SurfaceSelector(preference: preference, modelIdentifier: model, longRunningCaptureActive: longRunning)
+        SurfaceSelector(preference: preference, modelIdentifier: model)
             .surface(pointerMetrics: pointer, builtInMetrics: builtIn, clamshell: clamshell)
     }
 
@@ -55,9 +55,5 @@ import Testing
     @Test func shortNotchUsesTheBar() {
         #expect(surface(pointer: shortNotch, builtIn: shortNotch) == .floatingBar)
         #expect(surface(.notch, pointer: shortNotch, builtIn: shortNotch) == .floatingBar)
-    }
-
-    @Test func longRunningCaptureForcesTheBar() {
-        #expect(surface(pointer: thisMac, builtIn: thisMac, longRunning: true) == .floatingBar)
     }
 }

@@ -161,7 +161,11 @@ In the Reading view a single click SHALL follow a link. In source mode a click S
 - **THEN** B opens scrolled to its "Budget" heading, and ⌘[ shows A again at the scroll position it had
 
 ### Requirement: Owner text is first-party
-Text typed or dictated by the owner SHALL be first-party. Halo's own dictation into a focused note SHALL be inserted in process with first-party attributes, with no pasteboard write and no control-scope check, and SHALL be queued, never dropped, while the note is busy. Text set through the view's accessibility setter SHALL be first-party.
+Text typed or dictated by the owner SHALL be first-party. Halo's own dictation into a focused note SHALL be inserted in process with first-party attributes, with no pasteboard write and no control-scope check, and SHALL be queued, never dropped, while the note is busy. Text set through the view's accessibility selected-text setter SHALL be first-party. A whole value set through its accessibility value setter SHALL replace only the units that differ, and those units SHALL be third-party.
+
+#### Scenario: An assistive app sets the whole text
+- **WHEN** an assistive app sets a note editor's whole value to its text with one word changed, beside a pasted third-party run
+- **THEN** only the changed units are replaced, they are third-party, and the pasted run keeps its label
 
 #### Scenario: Halo dictation into a note
 - **WHEN** Halo dictation ends while a note editor is focused, with the caret right after a pasted third-party run

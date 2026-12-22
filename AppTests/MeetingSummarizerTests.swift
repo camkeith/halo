@@ -455,6 +455,7 @@ import Testing
         await rig.summarizer.transcriptWritten(id)
         #expect(MeetingSettings(defaults: rig.defaults).unfinishedSummaries == [id])
         for await activity in Observations({ rig.summarizer.activities[id] }) where activity != .queued { break }
+        #expect(await eventually { rig.service.requests.count == 1 })
         // The next launch, with nothing cleaned up: the first summarizer never returns.
         let settings = MeetingSettings(defaults: rig.defaults)
         let next = MeetingSummarizer(
