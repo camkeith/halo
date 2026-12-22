@@ -1262,6 +1262,19 @@ import Testing
         #expect(toast.shown == nil)
     }
 
+    /// An added model's id holds its publisher and a 40-character commit; a notice says neither (add-model-browser D3).
+    @Test func aNoticeNamesAnAddedModelWithoutItsCommit() throws {
+        let rig = NotchRig()
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        let id = HubRepository.modelID(
+            repository: "example-labs/Example-9B-4bit", revision: String(repeating: "a", count: 40))
+        rig.notices.readiness([id: .failed(.download(description: "x"))])
+        let text = try #require(toast.shown).notice.announce.text
+        #expect(text.contains("Example-9B-4bit"))
+        #expect(!text.contains("@") && !text.contains("example-labs"))
+    }
+
     @Test func aDownloadSuccessClearsAQueuedM3() {
         let rig = NotchRig()
         let url = URL(fileURLWithPath: "/tmp/model")

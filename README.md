@@ -41,7 +41,7 @@ Write Markdown notes with links, tags and version history, or bring in an Obsidi
 
 - **Your voice never leaves your Mac**, and nothing you record or write is sent to us.
 - **No account and no telemetry.** The library is encrypted, and its key is in your Mac’s keychain.
-- **You decide what uses the internet:** model downloads, web images in a note, and web search in Ask, which is off until you set it up and sends only the search you approve.
+- **You decide what uses the internet:** model downloads, a search for a language model you want to add, web images in a note, and web search in Ask, which is off until you set it up and sends only the search you approve.
 
 The [Privacy Policy](docs/legal/privacy.md) has the details.
 

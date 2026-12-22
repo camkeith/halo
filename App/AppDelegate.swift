@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var damagedAtLaunch: Set<ModelSpec.ID>?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
+    /// The language models someone added, and the sheet that adds one (add-model-browser D7).
+    private var addedModels: AddedModels?
+    private var addModelSession: AddModelSession?
     private var llmClient: LLMServiceClient?
     /// Ask runs over the open library in every launch except a test host's own launch (add-ask D23).
     private var asksEnabled = false
@@ -275,6 +278,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let llm = LanguageModelCoordinator(
                 client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
                 defaults: .standard)
+            // Registered here, before the launch refresh reads the download queue (add-model-browser D2).
+            let added = AddedModels(
+                client: llmClient, installs: coordinator,
+                offered: ModelRegistry.all + ModelRegistry.meetings + llm.specs, defaults: .standard,
+                isBusy: { [weak llm] in llm.map { $0.pressureHeld || $0.runningCheck != nil } ?? false })
+            addedModels = added
+            addModelSession = AddModelSession(
+                added: added, network: modelEgressSettings,
+                hasRow: { [weak llm, weak coordinator] id in
+                    llm?.specs.contains { $0.id == id } == true && coordinator?.readiness[id] != .missing
+                })
             let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
             let semantic = SemanticLibrary(
                 client: llmClient, resources: coordinator,
@@ -390,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await coordinator.refresh()
                 selfTests.start()
                 llm.start()
+                added.start()
                 // A damaged model is offered for repair, never downloaded on its own (add-model-self-test D17).
                 offerRepair(coordinator: coordinator)
                 producers.resumeSavedChecklist(downloadChoice.firstRunOrder)
@@ -2081,6 +2096,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 selfTests: selfTests,
                 languageModels: languageModels,
+                addedModels: addedModels,
+                addModel: addModelSession,
                 semanticLibrary: semanticLibrary,
                 onboardingInstalls: onboardingInstalls,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },

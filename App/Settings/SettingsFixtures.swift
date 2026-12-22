@@ -28,7 +28,8 @@
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
             meetings: MeetingsSettingsViewState = meetingsState(installed: false),
             language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
-            scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
+            scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil,
+            added: AddedModelsPane? = nil, ask: AskSettingsView? = nil,
             showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
             acknowledgementsRequest: Int = 0, calendar: CalendarSection? = nil,
             notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true
@@ -63,7 +64,11 @@
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
                 actions: ModelsSettingsActions(), languageModels: language?.input,
-                selectedLanguageModel: selectedLanguageModel, opening: modelsOpening
+                selectedLanguageModel: selectedLanguageModel,
+                // The live pane offers Add a Model... wherever it has language models.
+                addedModels: added
+                    ?? language.map { _ in .init(input: .init(offersAdding: AddModelOffer.isEnabled)) },
+                opening: modelsOpening
             )
             .environment(\.checkTrackFrozen, true)
             let privacy = PrivacySettingsView(
@@ -399,12 +404,12 @@
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil, startsAtBottom: Bool = false,
             down: CGFloat? = nil, language: LanguageModelFacts? = nil,
             modelsOpening: ModelsSettingsView.Opening? = nil, scrollTo offset: CGFloat? = nil,
-            acknowledgementsRequest: Int = 0
+            added: AddedModelsPane? = nil, acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let window = SettingsFixtures.window(
                 dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
                 opening: opening, editor: editor, models: models, meetings: meetingsState(installed: false),
-                language: language, modelsOpening: modelsOpening, scrollTo: offset,
+                language: language, modelsOpening: modelsOpening, scrollTo: offset, added: added,
                 acknowledgementsRequest: acknowledgementsRequest)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
@@ -464,6 +469,13 @@
             language: LanguageModelFacts, opening: ModelsSettingsView.Opening
         ) -> NSWindow {
             paneWindow(6, language: language, modelsOpening: opening)
+        }
+
+        /// Models with the rows of models someone added under Halo's own (add-model-browser D7).
+        static func modelsAddedWindow(opening: ModelsSettingsView.Opening? = nil) -> NSWindow {
+            paneWindow(
+                6, language: LanguageModelFixtures.addedHalo, modelsOpening: opening,
+                scrollTo: opening == nil ? 240 : nil, added: LanguageModelFixtures.addedPane)
         }
 
         /// Models with Parakeet Ultra failing its check and the English fallback paused on a nearly full disk, each
@@ -1289,6 +1301,138 @@
         /// Discard on the paused Qwen3-8B download.
         static func discardWindow() -> NSWindow {
             SettingsFixtures.modelsWindow(language: downloading, opening: .discard(eight.id))
+        }
+
+        // MARK: Added models (add-model-browser D4 to D7)
+
+        /// A made-up model, read from a made-up configuration as a review reads a real one.
+        private static func example(_ name: String, bytes: Int64, experts: Bool = false) -> AddedModel {
+            let commit = "4b1d9c7e2f3a5068b7c6d5e4f3a2b1c0d9e8f7a6"
+            let repository = "example-labs/\(name)"
+            let spec = ModelSpec(
+                id: HubRepository.modelID(repository: repository, revision: commit), repo: repository, revision: commit,
+                files: [
+                    ModelFile(
+                        path: "model.safetensors", size: bytes,
+                        sha256: "7f3a5c1e9b2d4f6a8c0e1b3d5f7a9c2e4f6a8b0d1e3f5a7c9e1b3d5f7a9c2e4f")
+                ], license: "apache-2.0", attribution: "Published by example-labs on Hugging Face.")
+            let geometry = ModelGeometry(
+                textWeightBytes: bytes, decodeBytesPerToken: experts ? 0 : bytes, kvBytesPerToken: 36_864,
+                fixedStateBytes: 0, maxContext: 131_072)
+            return AddedModel(
+                spec: spec, modelType: "qwen3", geometry: geometry, isMixtureOfExperts: experts,
+                memoryIsUpperBound: false, addedAt: labDate)
+        }
+
+        private static let passedExample = example("Example-9B-4bit", bytes: 5_120_000_000)
+        private static let pausedExample = example("Example-14B-4bit", bytes: 8_310_000_000)
+        private static let cancelledExample = example("Example-Coder-7B-4bit", bytes: 4_280_000_000)
+        private static let failedExample = example("Example-Writer-3B-8bit", bytes: 3_420_000_000)
+
+        /// Halo's own main model, above the added rows.
+        static var addedHalo: Facts {
+            var facts = installed
+            facts.readiness[small.id] = .missing
+            facts.readiness[mid.id] = .missing
+            return facts
+        }
+
+        /// One that passed with its speed, one paused, one cancelled and one that failed its check.
+        static var addedPane: AddedModelsPane {
+            let models = [passedExample, pausedExample, cancelledExample, failedExample]
+            var facts = base(memory: mac48, budget: budget48, offer: true, specs: models.map(\.spec))
+            facts.readiness[passedExample.id] = ready(passedExample.spec)
+            facts.quickChecks[passedExample.id] = passed
+            facts.speeds[passedExample.id] = measured(passedExample.spec, decode: 71, prefill: 1_020)
+            facts.readiness[pausedExample.id] = .paused(
+                completedBytes: 1_300_000_000, totalBytes: pausedExample.spec.totalBytes)
+            facts.readiness[failedExample.id] = ready(failedExample.spec)
+            facts.quickChecks[failedExample.id] = QuickCheckResult(passed: false, failure: AddedModels.crashReason)
+            return AddedModelsPane(input: AddedModels.input(facts, models: models, offersAdding: true))
+        }
+
+        static func removeAddedWindow() -> NSWindow {
+            SettingsFixtures.modelsAddedWindow(opening: .removeLanguageModel(passedExample.id))
+        }
+
+        private static let foundRows: [AddModelInput.Result] = [
+            .init(repository: "example-labs/Example-9B-4bit", downloads: 48_200, isListed: true),
+            .init(repository: "example-labs/Example-14B-4bit", downloads: 21_640),
+            .init(repository: "another-lab/Example-9B-Instruct-MLX-8bit", downloads: 9_318),
+            .init(repository: "example-labs/Example-Coder-7B-4bit", downloads: 4_072),
+            .init(repository: "third-lab/Example-30B-A3B-MLX-4bit-with-a-very-long-name", downloads: 1),
+            .init(repository: "another-lab/Example-1B-4bit", downloads: 0),
+        ]
+
+        private static func exampleReview(
+            _ model: AddedModel, fit: AddModelInput.Fit = .fits, seconds: Double? = 5.1
+        ) -> AddModelInput.Review {
+            .init(
+                repository: model.spec.repo, revision: model.spec.revision, license: model.spec.license,
+                downloadBytes: model.spec.totalBytes, memoryBytes: model.residentBytes, fit: fit,
+                speed: seconds.map(LanguageModelsInput.Speed.estimate))
+        }
+
+        /// Every page of the Add a Model sheet, by snapshot name.
+        static let addSheets: [(name: String, input: AddModelInput)] = {
+            let us = Locale(identifier: "en_US")
+            let found = AddModelInput.Results(query: "example", rows: foundRows, hasMore: true)
+            return [
+                ("settings-models-add", .init(locale: us)),
+                ("settings-models-add-searching", .init(typed: "example", activity: .searching, locale: us)),
+                ("settings-models-add-results", .init(typed: "example", results: found, locale: us)),
+                (
+                    "settings-models-add-popular",
+                    .init(results: .init(query: nil, rows: foundRows, hasMore: true), locale: us)
+                ),
+                (
+                    "settings-models-add-no-results",
+                    .init(typed: "exmaple", results: .init(query: "exmaple", rows: []), locale: us)
+                ),
+                (
+                    "settings-models-add-page-failed",
+                    .init(typed: "example", problem: .rateLimited, results: found, locale: us)
+                ),
+                (
+                    "settings-models-add-reviewing",
+                    .init(
+                        typed: "example-labs/Example-9B-4bit", activity: .reviewing("example-labs/Example-9B-4bit"),
+                        locale: us)
+                ),
+                ("settings-models-add-ready", .init(review: exampleReview(passedExample), locale: us)),
+                (
+                    "settings-models-add-ready-experts",
+                    .init(
+                        review: exampleReview(
+                            example("Example-30B-A3B-4bit", bytes: 17_200_000_000, experts: true), seconds: nil),
+                        locale: us)
+                ),
+                (
+                    "settings-models-add-refused",
+                    .init(typed: "example-labs/Exmaple-9B", problem: .notFound, locale: us)
+                ),
+                (
+                    "settings-models-add-listed",
+                    .init(
+                        typed: "example-labs/Example-9B-4bit", problem: .alreadyAdded(name: "Example-9B-4bit"),
+                        canShowListed: true, locale: us)
+                ),
+                (
+                    "settings-models-add-too-large",
+                    .init(
+                        review: exampleReview(
+                            example("Example-120B-4bit", bytes: 67_000_000_000), fit: .tooLarge(budgetBytes: budget48)),
+                        locale: us)
+                ),
+                ("settings-models-add-offline", .init(typed: "example", problem: .offline, locale: us)),
+            ]
+        }()
+
+        static func addSheetWindow(_ name: String) -> NSWindow {
+            guard let input = addSheets.first(where: { $0.name == name })?.input else { return NSWindow() }
+            return contentWindow(
+                AddModelSheet(state: AddModelViewState.make(input), actions: AddModelActions()),
+                size: AddModelSheet.size, title: AddModelViewState.title)
         }
     }
 #endif
