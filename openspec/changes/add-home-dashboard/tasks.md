@@ -11,5 +11,5 @@ App tests run only on CI (`make test`); a task is ticked when its code is writte
 - [x] 1.7 Seam for organize work and always-on. Verify: `HomeOverviewStateTests`.
 - [ ] 1.8 Snapshot entries `home-overview-*`. Verify: `make snapshots ONLY=home-overview,library-`; review every PNG in light and dark.
 - [x] 1.9 Privacy Policy and Calendar settings footer name the Overview. Verify: `make lint`.
-- [ ] 1.10 VoiceOver and keyboard tests for the parts and rows (order, labels, headings, Tab with Space or Return).
-- [ ] 1.11 A person checks in the real app: land on Overview; switch modes; see a live meeting in Now; tick a due item and undo; open an item and go Back; with calendar access not allowed, nothing asks.
+- [ ] 1.10 VoiceOver and keyboard tests for the parts and rows (order, labels, headings, Tab with Space or Return). Verify: `HomeOverviewViewTests` covers order, labels, headings and pressing each control through the accessibility tree; `HomeOverviewRootTests` (CI) covers tick, Undo and no calendar prompt. Tab with Space or Return depends on the system Keyboard navigation setting and is part of 1.11.
+- [ ] 1.11 A person checks in the real app: land on Overview; switch modes; see a live meeting in Now; Tab to each control and press it with Space; tick a due item and undo; open an item and go Back; with calendar access not allowed, nothing asks.

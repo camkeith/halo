@@ -62,6 +62,8 @@ import Testing
         let model = LibraryWindowModel(
             store: store.store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
         await model.storeOpened()
+        // Home opens on the Overview, which has no rows to select (add-home-dashboard D1); this test needs the list.
+        model.state.setMode(.timeline)
         let controller = MainWindowController(model: model)
         defer { controller.window.close() }
         try await settle(controller)

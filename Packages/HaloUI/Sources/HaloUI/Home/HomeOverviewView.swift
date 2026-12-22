@@ -158,8 +158,9 @@ public struct HomeOverviewView: View {
         part("Due", value: nil) {
             ForEach(overview.due) { item in
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                    // The title is the whole name VoiceOver reads; a label modifier on top of it says the words twice.
                     Toggle(
-                        item.row.action.line.text,
+                        "Done, \(item.row.action.line.text)",
                         isOn: Binding(
                             get: { item.row.action.status == .done },
                             set: { perform.setDueStatus(item.id, $0 ? .done : .open) })
@@ -167,7 +168,6 @@ public struct HomeOverviewView: View {
                     .toggleStyle(.checkbox)
                     .labelsHidden()
                     .frame(width: 16)
-                    .accessibilityLabel("Done, \(item.row.action.line.text)")
                     Button {
                         perform.openDue(item.row.meetingID, item.row.action.line.anchors.first)
                     } label: {
@@ -231,18 +231,24 @@ public struct HomeOverviewView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                Text(title)
-                    .haloTextStyle(HaloTokens.Typography.titlePane)
-                    .foregroundStyle(HaloTokens.Color.ink.color)
-                Spacer(minLength: HaloTokens.Spacing.sm)
-                if let value {
-                    Text(value)
-                        .haloTextStyle(HaloTokens.Typography.monoMeta)
-                        .monospacedDigit()
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .lineLimit(1)
-                        .fixedSize()
+                // Only the title and its value are the heading: combining the whole line would swallow Hide, and
+                // VoiceOver could then not press it.
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                    Text(title)
+                        .haloTextStyle(HaloTokens.Typography.titlePane)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                    Spacer(minLength: HaloTokens.Spacing.sm)
+                    if let value {
+                        Text(value)
+                            .haloTextStyle(HaloTokens.Typography.monoMeta)
+                            .monospacedDigit()
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
                 if let hide {
                     Button(Self.hideTitle, action: hide)
                         .buttonStyle(HaloButtonStyle(.plain, size: .small))
@@ -251,8 +257,6 @@ public struct HomeOverviewView: View {
             }
             .padding(.horizontal, HaloTokens.Layout.contentInset)
             .padding(.bottom, HaloTokens.Spacing.xs)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             HaloTokens.Color.rule.color
                 .frame(height: 1)
                 .padding(.horizontal, HaloTokens.Layout.contentInset)
