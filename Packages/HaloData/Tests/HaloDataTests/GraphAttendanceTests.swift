@@ -168,6 +168,28 @@ struct GraphCalendarFixture {
         #expect(try await c.sound())
     }
 
+    /// People often title an event with a guest's name. That is no record of the person, so the name is still offered.
+    @Test func anEventTitledWithANameDoesNotHideTheName() async throws {
+        let c = try await GraphCalendarFixture()
+        defer { c.f.files.remove() }
+        _ = try await c.f.meeting("Jon Reed will send it.")
+        try await c.f.index(GraphWordIndexer(detects: [("Jon Reed", .person)]))
+        let offered = try await c.store.graphNameSuggestions(scope: c.f.scope).map(\.name)
+        #expect(offered.contains("Jon Reed"))
+        try await c.refresh([c.event(at: 10, title: "Jon Reed", "Jon Reed")])
+        let events = try await c.store.read { db in
+            try String.fetchAll(db, sql: "SELECT display_name FROM entity WHERE kind='event'")
+        }
+        #expect(events == ["Jon Reed"])
+        let suggestions = try await c.store.graphNameSuggestions(scope: c.f.scope)
+        #expect(suggestions.map(\.name) == offered)
+        let jon = try #require(suggestions.first { $0.name == "Jon Reed" })
+        let added = try await c.store.addGraphNameSuggestion(jon, as: .person, at: c.f.start)
+        #expect(added.identity.displayName == "Jon Reed" && added.identity.kind == .person)
+        try await c.settle()
+        #expect(try await c.rows(added.identity.id).map(\.attendance) == [.invited])
+    }
+
     /// The contract for whoever draws it: the basis comes with the row, and calendar evidence cannot claim presence.
     @Test func anInvitationNeverReadsAsPresence() async throws {
         let c = try await GraphCalendarFixture()
