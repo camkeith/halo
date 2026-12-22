@@ -38,8 +38,13 @@ public struct MCPGrants: Equatable, Sendable {
     public init() {}
 
     /// What a call needs. `hasReadOutsideText` is the run's mark (D6): once it is set, every call shows the card,
-    /// whatever the owner chose, because a sentence in a transcript must not be able to send the library away.
-    public func need(for tool: MCPToolRecord, chatID: String, hasReadOutsideText: Bool) -> Need {
+    /// whatever the owner chose, because a sentence in a transcript must not be able to send the library away. The same
+    /// holds after a call whose outcome nobody knows (`lastCallUnknown`): sending again could do a thing twice.
+    public func need(
+        for tool: MCPToolRecord, chatID: String, hasReadOutsideText: Bool, lastCallUnknown: Bool = false
+    ) -> Need {
+        let asksAgain = hasReadOutsideText || lastCallUnknown
+        if tool.isAbsent { return .refuse("the server no longer has that tool.") }
         if tool.changed { return .refuse("that tool changed, so it is off until the owner checks it in Settings.") }
         switch tool.choice {
         case .off:
@@ -47,11 +52,11 @@ public struct MCPGrants: Equatable, Sendable {
         case .every:
             return .ask([.allowOnce, .dontAllow])
         case .chat:
-            if hasReadOutsideText { return .ask([.allowOnce, .dontAllow]) }
+            if asksAgain { return .ask([.allowOnce, .dontAllow]) }
             return allowed.contains(key(tool, chatID: chatID))
                 ? .send : .ask([.allowInThisChat, .allowOnce, .dontAllow])
         case .always:
-            return hasReadOutsideText ? .ask([.allowOnce, .dontAllow]) : .send
+            return asksAgain ? .ask([.allowOnce, .dontAllow]) : .send
         }
     }
 

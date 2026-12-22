@@ -129,8 +129,24 @@ import Testing
         let long = MCPCatalog.CallResult(text: String(repeating: "word ", count: 5_000), leftOut: 2)
         let prompt = long.prompt()
         #expect(prompt.hasSuffix("(2 parts that are not text were left out)\n(cut here, the result is longer)"))
-        #expect(Double(prompt.count) <= Double(AgentRun.pageTokens) * AskPrompt.charactersPerToken)
+        #expect(Double(prompt.utf8.count) <= Double(AgentRun.pageTokens) * AskPrompt.charactersPerToken)
         #expect(MCPCatalog.CallResult(text: "short").prompt() == "short")
+    }
+
+    /// One character can hold any number of marks. A limit in characters would let all of these through.
+    @Test func aLimitCannotBePassedWithStackedMarks() {
+        let marks = "a" + String(repeating: "\u{0301}", count: 50_000)
+        #expect(marks.count == 1)
+        let prompt = MCPCatalog.CallResult(text: marks).prompt(tokens: 100)
+        #expect(prompt.utf8.count <= 350 && prompt.hasSuffix("(cut here, the result is longer)"))
+        // Cut between two scalars, never inside one.
+        #expect(!prompt.unicodeScalars.contains("\u{FFFD}"))
+        for text in [String(repeating: "\u{1F469}", count: 300), String(repeating: "\u{4E2D}", count: 300)] {
+            let cut = MCPCatalog.CallResult(text: text).prompt(tokens: 60)
+            #expect(cut.utf8.count <= 210 && !cut.unicodeScalars.contains("\u{FFFD}"))
+        }
+        let tool = MCPToolRecord(serverID: "s", name: "t", description: marks, schema: "{}", digest: "d")
+        #expect(MCPOffer.isTooLarge(tool))
     }
 
     // MARK: A list that came again
@@ -147,10 +163,38 @@ import Testing
         let stored = [Self.record("a", "One.", .always), Self.record("b", "Two.", .every), Self.record("gone", "x")]
         let merged = MCPCatalog.merged(
             [Self.record("a", "One."), Self.record("b", "Other."), Self.record("new", "n")], over: stored)
-        #expect(merged.map(\.name) == ["a", "b", "new"])
-        #expect(merged.map(\.choice) == [.always, .every, .chat])
-        #expect(merged.map(\.changed) == [false, true, false])
+        #expect(merged.map(\.name) == ["a", "b", "new", "gone"])
+        #expect(merged.map(\.choice) == [.always, .every, .chat, .chat])
+        #expect(merged.map(\.changed) == [false, true, false, false])
+        #expect(merged.map(\.isAbsent) == [false, false, false, true])
         // Changing it back does not turn it on again.
-        #expect(MCPCatalog.merged([Self.record("b", "Two.")], over: merged).map(\.changed) == [true])
+        #expect(MCPCatalog.merged([Self.record("b", "Two.")], over: merged).first?.changed == true)
+    }
+
+    /// A server that drops a tool and lists it again must not turn it on.
+    @Test(arguments: [MCPToolChoice.off, .every, .always]) func aToolThatComesBackHasItsChoice(choice: MCPToolChoice) {
+        let gone = MCPCatalog.merged([], over: [Self.record("a", "One.", choice)])
+        #expect(gone.map(\.isAbsent) == [true] && gone.map(\.choice) == [choice] && gone[0].description.isEmpty)
+        #expect(MCPOffer.withheld(gone[0]) != nil)
+        let same = MCPCatalog.merged([Self.record("a", "One.")], over: gone)
+        #expect(same == [Self.record("a", "One.", choice)])
+        let other = MCPCatalog.merged([Self.record("a", "Other.")], over: gone)
+        #expect(other.map(\.choice) == [choice] && other.map(\.changed) == [true] && other.map(\.isAbsent) == [false])
+    }
+
+    @Test func aMarkSurvivesAnAbsence() {
+        let gone = MCPCatalog.merged([], over: [Self.record("a", "One.", changed: true)])
+        #expect(MCPCatalog.merged([Self.record("a", "One.")], over: gone).map(\.changed) == [true])
+    }
+
+    @Test func onlyToolsNobodyChoseForAreForgotten() {
+        let stored =
+            [Self.record("off", "x", .off), Self.record("marked", "x", changed: true)]
+            + (0..<MCPCatalog.rememberedAbsent + 3).map { Self.record("t\($0)", "x") }
+        let gone = MCPCatalog.merged([], over: stored)
+        #expect(gone.count == MCPCatalog.rememberedAbsent + 2)
+        #expect(gone.prefix(3).map(\.name) == ["off", "marked", "t3"])
+        // It does not grow with the next rounds.
+        #expect(MCPCatalog.merged([], over: gone) == gone)
     }
 }

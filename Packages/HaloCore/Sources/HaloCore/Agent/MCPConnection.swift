@@ -23,6 +23,7 @@ public struct MCPAnswer: Sendable {
 
 /// What carries Halo's messages to one server: HTTPS in `App/MCP/MCPHTTPTransport.swift`, a program's pipes in
 /// `App/MCP/MCPProgram.swift`. It refuses redirects, cookies and caches, and it bounds the time of every exchange.
+/// After `close` it is over: `exchange` refuses with an error that says that nothing left, whatever was on its way.
 public protocol MCPTransport: Sendable {
     /// Sends one message and hands its answer to `read`. The request lives exactly as long as this call: Offline, Stop
     /// and the time limit end it also while `read` still takes the body. It throws an `MCPFailure`, and one whose
@@ -36,6 +37,12 @@ public protocol MCPTransport: Sendable {
     func respond(_ body: Data, headers: [String: String]) async
     /// Ends the session on the far side.
     func close(headers: [String: String]) async
+    /// Nothing can be sent any more, such as after a program ended by itself.
+    var isOver: Bool { get }
+}
+
+extension MCPTransport {
+    public var isOver: Bool { false }
 }
 
 /// One live session with one server: connect, list, call, close (add-agent-tools D12). It owns no network code and no
@@ -63,6 +70,13 @@ public actor MCPConnection {
         if let version { return version }
         let (json, session) = try await result(of: .initialize(), id: 1)
         let version = try MCPCatalog.version(initialize: json, accepted: accepted)
+        guard !closed else {
+            // It was closed while the server answered, so the server holds a session that nobody will use.
+            var headers = ["MCP-Protocol-Version": version]
+            headers["Mcp-Session-Id"] = session
+            await transport.close(headers: headers)
+            throw MCPFailure.cancelled
+        }
         self.version = version
         sessionID = session
         do {
@@ -73,6 +87,7 @@ public actor MCPConnection {
             self.version = nil
             throw error
         }
+        guard !closed else { throw MCPFailure.cancelled }
         return version
     }
 
@@ -88,6 +103,7 @@ public actor MCPConnection {
         repeat {
             pages += 1
             guard pages <= 32 else { throw MCPFailure.tooLarge }
+            guard !closed else { throw MCPFailure.cancelled }
             let id = takeID()
             let (json, _) = try await result(of: .toolsList(id: id, cursor: cursor), id: id)
             bytes += json.utf8.count
@@ -111,6 +127,7 @@ public actor MCPConnection {
             // Only the handshake was sent, none of the arguments.
             throw MCPCallError(MCPFailure(error), reach: .notSent)
         }
+        guard !closed else { throw MCPCallError(.cancelled, reach: .notSent) }
         let id = takeID()
         do {
             let (json, _) = try await result(of: .toolsCall(id: id, name: name, arguments: arguments.json), id: id)

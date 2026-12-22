@@ -3,6 +3,9 @@ import Foundation
 /// The arguments of one call to a connected tool (add-agent-tools D11). What the card shows and what is sent come from
 /// the same parsed object, so the owner approves exactly the bytes that leave the Mac.
 public struct MCPArguments: Equatable, Sendable {
+    /// The longest name of an argument.
+    static let nameBytes = 128
+
     /// The JSON object Halo sends, written again from what it read.
     public let json: String
     /// Every top-level argument, sorted by name, as the card shows it.
@@ -20,7 +23,11 @@ public struct MCPArguments: Equatable, Sendable {
             throw AgentCallError("missing required argument \(name)")
         }
         let properties = schema["properties"] as? [String: Any] ?? [:]
+        let allowsOthers = schema["properties"] == nil || schema["additionalProperties"] as? Bool != false
         for (name, value) in object.sorted(by: { $0.key < $1.key }) {
+            // The model writes the names too, so text it read could travel in one.
+            guard name.utf8.count <= Self.nameBytes else { throw AgentCallError("the name of an argument is too long") }
+            guard allowsOthers || properties[name] != nil else { throw AgentCallError("unexpected argument \(name)") }
             let type = (properties[name] as? [String: Any])?["type"]
             let types = (type as? String).map { [$0] } ?? (type as? [Any])?.compactMap { $0 as? String } ?? []
             guard types.isEmpty || types.contains(where: { Self.fits(value, $0) }) else {

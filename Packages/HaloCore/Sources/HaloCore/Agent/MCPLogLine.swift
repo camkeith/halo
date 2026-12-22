@@ -19,10 +19,13 @@ public enum MCPLogLine {
 
     /// Why a card ended without a send.
     public enum CardEnd: String, Sendable, CaseIterable {
-        case declined, timedOut, stopped, offline, changed
+        case declined, timedOut, stopped, offline
     }
 
     public static func card(_ end: CardEnd) -> String { "mcp card end=\(end.rawValue)" }
+
+    /// How a call ended could not be written. Its row then counts as unknown.
+    public static let recordFailed = "mcp record failed"
 
     /// A program's life. `code` is its exit status, or -1 when Halo killed it.
     public static func program(started: Bool, milliseconds: Int) -> String {

@@ -92,4 +92,20 @@ import Testing
     @Test func aCardWaitsFiveMinutes() {
         #expect(MCPGrants.waitSeconds == 300)
     }
+
+    /// Nobody knows whether the last call worked, so the next one could do the same thing twice.
+    @Test func afterAnUnknownOutcomeEverySettingAsks() {
+        var grants = MCPGrants()
+        grants.allowInChat(Self.tool(.chat), chatID: "c1")
+        for choice in [MCPToolChoice.chat, .every, .always] {
+            #expect(
+                grants.need(for: Self.tool(choice), chatID: "c1", hasReadOutsideText: false, lastCallUnknown: true)
+                    == .ask([.allowOnce, .dontAllow]))
+        }
+        var absent = Self.tool(.always)
+        absent.isAbsent = true
+        guard case .refuse = grants.need(for: absent, chatID: "c1", hasReadOutsideText: false) else {
+            return #expect(Bool(false), "an absent tool must be refused")
+        }
+    }
 }

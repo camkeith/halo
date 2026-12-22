@@ -27,22 +27,30 @@ import Testing
     }
 
     final class Fake: MCPTransport, @unchecked Sendable {
+        /// Runs while the message with this number is on its way, counted from 1.
+        let during: @Sendable (Int) async -> Void
+
         private struct State {
             var answers: [Recorded]
             var sent: [MCPOutgoing] = []
             var headers: [[String: String]] = []
             var refusals: [Data] = []
-            var closed = false
+            var closes: [[String: String]] = []
         }
 
         private let state: Mutex<State>
 
-        init(_ answers: [Recorded]) { state = Mutex(State(answers: answers)) }
+        init(_ answers: [Recorded], during: @escaping @Sendable (Int) async -> Void = { _ in }) {
+            state = Mutex(State(answers: answers))
+            self.during = during
+        }
+
+        /// The headers of every close, in order.
+        var closes: [[String: String]] { state.withLock { $0.closes } }
 
         var sent: [MCPOutgoing] { state.withLock { $0.sent } }
         var headersSent: [[String: String]] { state.withLock { $0.headers } }
         var refusals: [Data] { state.withLock { $0.refusals } }
-        var isClosed: Bool { state.withLock { $0.closed } }
 
         func exchange<Value: Sendable>(
             _ message: MCPOutgoing, headers: [String: String],
@@ -54,6 +62,7 @@ import Testing
                 guard !state.answers.isEmpty else { throw MCPFailure.notReached }
                 return state.answers.removeFirst()
             }
+            await during(sent.count)
             if let refusal = recorded.refusal { throw refusal }
             let (stream, continuation) = AsyncThrowingStream<Data, any Error>.makeStream()
             for piece in recorded.pieces { continuation.yield(Data(piece.utf8)) }
@@ -65,7 +74,7 @@ import Testing
             state.withLock { $0.refusals.append(body) }
         }
 
-        func close(headers: [String: String]) async { state.withLock { $0.closed = true } }
+        func close(headers: [String: String]) async { state.withLock { $0.closes.append(headers) } }
     }
 
     private static let handshake = Recorded.json(
@@ -269,7 +278,40 @@ import Testing
         let connection = MCPConnection(transport: fake)
         _ = try await connection.connect()
         await connection.close()
-        #expect(fake.isClosed)
+        #expect(fake.closes.map { $0["Mcp-Session-Id"] } == ["abc"])
         await #expect(throws: MCPFailure.cancelled) { try await connection.connect() }
+    }
+
+    /// Offline, or Remove, while the handshake runs. This transport goes on answering, so only the connection stands
+    /// between the closed session and the arguments.
+    @Test(arguments: [1, 2]) func closingDuringTheHandshakeSendsNoArguments(message: Int) async throws {
+        let box = Mutex<MCPConnection?>(nil)
+        let fake = Fake([
+            Self.handshake, Self.initialized,
+            .json(#"{"jsonrpc":"2.0","id":2,"result":{"content":[]}}"#),
+        ]) { number in
+            if number == message { await box.withLock { $0 }?.close() }
+        }
+        let connection = MCPConnection(transport: fake)
+        box.withLock { $0 = connection }
+        #expect(await Self.error(of: connection) == MCPCallError(.cancelled, reach: .notSent))
+        #expect(!fake.sent.map(\.method).contains(.toolsCall))
+        // The session that the server made meanwhile is ended there.
+        #expect(fake.closes.last?["Mcp-Session-Id"] == "abc")
+        #expect(await !connection.isConnected)
+    }
+
+    @Test func closingBetweenTwoPagesAsksForNoMore() async throws {
+        let box = Mutex<MCPConnection?>(nil)
+        let fake = Fake([
+            Self.handshake, Self.initialized, Self.toolsAnswer(id: 2, names: ["a"], cursor: "p2"),
+            Self.toolsAnswer(id: 3, names: ["b"]),
+        ]) { number in
+            if number == 3 { await box.withLock { $0 }?.close() }
+        }
+        let connection = MCPConnection(transport: fake)
+        box.withLock { $0 = connection }
+        await #expect(throws: MCPFailure.cancelled) { try await connection.tools(serverID: "s1") }
+        #expect(fake.sent.count == 3)
     }
 }

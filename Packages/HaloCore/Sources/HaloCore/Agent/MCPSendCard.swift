@@ -31,9 +31,14 @@ public struct MCPSendCard: Equatable, Identifiable, Sendable {
     /// words are weaker on purpose.
     public static let leavesText = "This leaves your Mac."
     public static let programText = "This can leave your Mac."
+    /// What VoiceOver hears once when a card begins to wait.
+    public static let waitingForYou = "Waiting for you"
     public static let unknownText = "Sent. Halo does not know whether it worked."
-    /// Arguments longer than this are cut until Show All.
+    /// Arguments longer than this are cut until Show All. In Unicode scalars, like every length here.
     public static let shownCharacters = 400
+    static let nameCharacters = 128
+    /// The line on a card that asks because of the call before it.
+    public static let earlierUnknown = "An earlier call may have worked."
 
     /// The step's id.
     public let id: String
@@ -62,29 +67,70 @@ public struct MCPSendCard: Equatable, Identifiable, Sendable {
             self.value = value
         }
 
-        public var isLong: Bool { value.count > MCPSendCard.shownCharacters }
+        /// Counted in scalars: one character can hold thousands of marks, and it would look short.
+        public var isLong: Bool { value.unicodeScalars.count > MCPSendCard.shownCharacters }
+        /// How much Show All adds.
+        public var hiddenCharacters: Int { max(0, value.unicodeScalars.count - MCPSendCard.shownCharacters) }
 
         public func shown(all: Bool) -> String {
-            Self.visible(all || !isLong ? value : String(value.prefix(MCPSendCard.shownCharacters)))
+            MCPSendCard.visible(value, atMost: all ? nil : MCPSendCard.shownCharacters)
         }
 
-        /// Text can hold characters that draw nothing or turn the line around, and a server still reads them. The
-        /// owner must see what leaves, so each is written as its number. Joiners inside emoji and Persian stay.
-        static func visible(_ text: String) -> String {
-            var shown = ""
-            for scalar in text.unicodeScalars {
-                let kind = scalar.properties
-                let isHidden =
-                    kind.isDefaultIgnorableCodePoint || kind.generalCategory == .control
-                    || kind.generalCategory == .format || kind.generalCategory == .privateUse
-                if isHidden, !["\n", "\t", "\u{200C}", "\u{200D}", "\u{FE0F}"].contains(scalar) {
-                    shown += "\\u{" + String(scalar.value, radix: 16, uppercase: true) + "}"
-                } else {
-                    shown.unicodeScalars.append(scalar)
-                }
+        public var shownName: String { MCPSendCard.visible(name, atMost: MCPSendCard.nameCharacters) }
+    }
+
+    /// `text` for the owner's eyes, and never for the server. Text can hold characters that draw nothing or turn the
+    /// line around, and whoever gets it still reads them, so each is written as its number. A joiner or a selector
+    /// stays only where it does its job: one between two emoji, or one between two letters of a script that uses it.
+    public static func visible(_ text: String, atMost limit: Int? = nil) -> String {
+        let scalars = Array(text.unicodeScalars)
+        var shown = ""
+        for (index, scalar) in scalars.prefix(limit ?? scalars.count).enumerated() {
+            let kind = scalar.properties
+            let isHidden =
+                kind.isDefaultIgnorableCodePoint || kind.generalCategory == .control || kind.generalCategory == .format
+                || kind.generalCategory == .privateUse || kind.generalCategory == .unassigned
+            if isHidden, scalar != "\n", scalar != "\t", !works(at: index, in: scalars) {
+                shown += "\\u{" + String(scalar.value, radix: 16, uppercase: true) + "}"
+            } else {
+                shown.unicodeScalars.append(scalar)
             }
-            return shown
         }
+        return shown
+    }
+
+    /// Whether the joiner or selector at `index` changes how its neighbors are drawn.
+    private static func works(at index: Int, in scalars: [Unicode.Scalar]) -> Bool {
+        guard index > 0 else { return false }
+        let before = scalars[index - 1]
+        let after = index + 1 < scalars.count ? scalars[index + 1] : nil
+        switch scalars[index] {
+        case "\u{FE0F}":
+            // Digits, # and * are emoji only as a keycap.
+            return before.properties.isEmoji && (!before.isASCII || after == "\u{20E3}")
+        case "\u{200D}":
+            // The emoji before it may have its selector or its skin tone.
+            let base = before == "\u{FE0F}" && index > 1 ? scalars[index - 2] : before
+            if isPicture(base), let after, isPicture(after) { return true }
+            return joinsLetters(before, after)
+        case "\u{200C}": return joinsLetters(before, after)
+        default: return false
+        }
+    }
+
+    private static func isPicture(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isEmoji && !scalar.isASCII }
+
+    /// Persian, Urdu and the scripts of India write words with a joiner or a non-joiner inside.
+    private static func joinsLetters(_ before: Unicode.Scalar, _ after: Unicode.Scalar?) -> Bool {
+        guard let after else { return false }
+        let scripts: [ClosedRange<UInt32>] = [0x0600...0x08FF, 0x0900...0x0DFF]
+        return scripts.contains { script in
+            [before, after].allSatisfy { script.contains($0.value) && ($0.properties.isAlphabetic || isMark($0)) }
+        }
+    }
+
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        [.nonspacingMark, .spacingMark].contains(scalar.properties.generalCategory)
     }
 
     public init(
@@ -105,7 +151,9 @@ public struct MCPSendCard: Equatable, Identifiable, Sendable {
 
     /// "Linear wants to run create_issue." before it goes, and what happened after.
     public var sentence: String {
-        switch state {
+        let server = Self.visible(server, atMost: Self.nameCharacters)
+        let tool = Self.visible(tool, atMost: Self.nameCharacters)
+        return switch state {
         case .waiting: "\(server) wants to run \(tool)."
         case .running: "\(server) is running \(tool)."
         case .sent: "\(server) ran \(tool)."
@@ -113,6 +161,8 @@ public struct MCPSendCard: Equatable, Identifiable, Sendable {
         case .failed, .declined: "\(server) did not run \(tool)."
         }
     }
+
+    public var shownAddress: String { Self.visible(address) }
 
     public var leaves: String { kind == .program ? Self.programText : Self.leavesText }
 
@@ -133,7 +183,7 @@ public struct MCPSendCard: Equatable, Identifiable, Sendable {
     /// What VoiceOver reads for the card as one group; its buttons follow. A waiting card says so once.
     public var accessibilityLabel: String {
         var spoken = [sentence, leaves]
-        if isWaiting { spoken.append("Waiting for you") }
+        if isWaiting { spoken.append(Self.waitingForYou) }
         if let status { spoken.append(status) }
         if let problem { spoken.append(problem) }
         return spoken.joined(separator: " ")

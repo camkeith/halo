@@ -61,18 +61,41 @@ public enum MCPCatalog {
         return Page(tools: tools, cursor: cursor?.isEmpty == true ? nil : cursor, skipped: skipped)
     }
 
+    /// How many tools that a server no longer has are remembered, when the owner never chose anything for them.
+    public static let rememberedAbsent = MCPProtocol.tools
+
     /// The list to store after a server sent its tools again. A tool the owner has seen keeps its choice. One whose
     /// words or inputs differ from those the owner saw is marked, and stays marked until the owner turns it on again,
-    /// also when the server changes it back (D11). A tool the server no longer has goes.
+    /// also when the server changes it back (D11).
+    ///
+    /// A tool the server no longer has is kept as absent, without its words. Otherwise a server could drop a tool that
+    /// is off and list it again as a new one, which is on. Only the oldest absent ones that hold no choice and no mark
+    /// are forgotten.
+    /// - Parameter stored: every row, the absent ones too, oldest first.
     public static func merged(_ fetched: [MCPToolRecord], over stored: [MCPToolRecord]) -> [MCPToolRecord] {
         let known = Dictionary(stored.map { ($0.name, $0) }) { first, _ in first }
-        return fetched.map { tool in
+        let present = fetched.map { tool in
             guard let old = known[tool.name] else { return tool }
             var tool = tool
             tool.choice = old.choice
             tool.changed = old.changed || old.digest != tool.digest
             return tool
         }
+        let names = Set(fetched.map(\.name))
+        var absent = stored.filter { !names.contains($0.name) }.map { tool in
+            var tool = tool
+            tool.isAbsent = true
+            tool.description = ""
+            tool.schema = "{}"
+            return tool
+        }
+        var spare = absent.count { $0.choice == .chat && !$0.changed } - rememberedAbsent
+        absent.removeAll { tool in
+            guard spare > 0, tool.choice == .chat, !tool.changed else { return false }
+            spare -= 1
+            return true
+        }
+        return present + absent
     }
 
     /// What one call gave back. Text only: an image, an audio clip or a link in a result is never loaded (D11).
@@ -95,10 +118,10 @@ public enum MCPCatalog {
             if leftOut > 0 { notes.append("(\(leftOut) parts that are not text were left out)") }
             let room = Int(Double(tokens) * AskPrompt.charactersPerToken)
             let whole = ([text] + notes).joined(separator: "\n")
-            guard whole.count > room else { return whole }
+            guard whole.utf8.count > room else { return whole }
             notes.append("(cut here, the result is longer)")
             let note = "\n" + notes.joined(separator: "\n")
-            return text.prefix(max(0, room - note.count)) + note
+            return MCPText.cut(text, bytes: room - note.utf8.count) + note
         }
     }
 

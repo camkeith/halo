@@ -68,10 +68,12 @@ public struct MCPToolRecord: Equatable, Sendable {
     public var digest: String
     public var choice: MCPToolChoice
     public var changed: Bool
+    /// The server no longer lists it. It is remembered for its choice and its mark, and never shown, offered or called.
+    public var isAbsent: Bool
 
     public init(
         serverID: String, name: String, description: String, schema: String, digest: String,
-        choice: MCPToolChoice = .chat, changed: Bool = false
+        choice: MCPToolChoice = .chat, changed: Bool = false, isAbsent: Bool = false
     ) {
         self.serverID = serverID
         self.name = name
@@ -80,10 +82,11 @@ public struct MCPToolRecord: Equatable, Sendable {
         self.digest = digest
         self.choice = choice
         self.changed = changed
+        self.isAbsent = isAbsent
     }
 
-    /// What the prompt costs, by Ask's own estimate.
-    public var tokens: Int { AskPrompt.tokens(name + description + schema) }
+    /// What the prompt costs.
+    public var tokens: Int { MCPText.tokens(name + description + schema) }
 
     /// What the model is told about the tool.
     public var offered: LLMTool { LLMTool(name: name, description: description, parameters: schema) }

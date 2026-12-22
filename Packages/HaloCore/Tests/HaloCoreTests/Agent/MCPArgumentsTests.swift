@@ -57,4 +57,24 @@ import Testing
         let deep = #"{"title":"a","x":"# + String(repeating: "[", count: 70) + String(repeating: "]", count: 70) + "}"
         #expect(throws: AgentCallError.self) { try Self.read(deep) }
     }
+
+    /// The model writes the names too, so text it read could leave in one.
+    @Test func aNameTheSchemaDoesNotHaveIsRefusedWhenItAllowsNoOthers() throws {
+        let closed = #"{"type":"object","properties":{"title":{"type":"string"}},"additionalProperties":false}"#
+        #expect(try MCPArguments(#"{"title":"a"}"#, schema: closed).shown.count == 1)
+        #expect(throws: AgentCallError("unexpected argument secret words")) {
+            try MCPArguments(#"{"title":"a","secret words":"b"}"#, schema: closed)
+        }
+        let long = String(repeating: "w", count: 200)
+        #expect(throws: AgentCallError("the name of an argument is too long")) {
+            try MCPArguments(#"{"\#(long)":1}"#, schema: "{}")
+        }
+    }
+
+    /// Escaping is for the eyes. The bytes that leave are the ones the model wrote.
+    @Test func whatIsSentIsNotEscaped() throws {
+        let arguments = try Self.read(#"{"title":"a\u202Eb\u200Bc"}"#)
+        #expect(arguments.shown[0].shown(all: true) == "a\\u{202E}b\\u{200B}c")
+        #expect(arguments.json == "{\"title\":\"a\u{202E}b\u{200B}c\"}")
+    }
 }

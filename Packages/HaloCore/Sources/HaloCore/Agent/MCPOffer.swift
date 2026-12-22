@@ -16,6 +16,7 @@ public enum MCPOffer {
 
     /// Why a tool is not offered, for Settings. Nil means it is offered when there is room.
     public static func withheld(_ tool: MCPToolRecord) -> String? {
+        if tool.isAbsent { return "The server no longer has it." }
         if tool.choice == .off { return "Off." }
         if tool.changed { return "Changed. Check it again." }
         if isTooLarge(tool) { return tooLargeText }

@@ -47,7 +47,8 @@ public enum MCPProgramPlan {
     /// claim more than that: the program still runs with the owner's rights and can reach the internet. Paths are as
     /// the kernel sees them, without links in them. The folders above a denied one cannot be renamed or removed,
     /// because a rule names a path and a moved folder has another one.
-    /// - Parameter closed: the folders the program may not open.
+    /// - Parameter closed: the folders the program may not open. A rule without a folder closes everything, so an empty
+    ///   list starts no program.
     public static func sandboxProfile(closed: [String]) -> String {
         let folders = closed.map { "    (subpath \(quoted($0)))" }
         let above = Set(
