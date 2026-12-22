@@ -61,8 +61,11 @@ extension LocalStore {
             try ids.sorted().compactMap { id -> GraphLayoutPosition? in
                 guard
                     let row = try Row.fetchOne(
-                        db, sql: "SELECT x,y,pinned FROM graph_layout WHERE node_key=? AND layout=?",
-                        arguments: [id, layout.rawValue])
+                        db,
+                        sql: """
+                            SELECT x,y,pinned FROM graph_layout WHERE node_key=? AND layout=? AND NOT (pinned=0 AND x=?)
+                            """,
+                        arguments: [id, layout.rawValue, GraphPinJournal.cleared])
                 else { return nil }
                 try access.requireNode(db, id: id)
                 return GraphLayoutPosition(id: id, x: row["x"], y: row["y"], pinned: row["pinned"])
@@ -109,6 +112,18 @@ extension LocalStore {
         return (result.value, result.generation)
     }
 
+    /// Unpins every item in both layouts as one undoable change, and forgets the places Halo chose itself, so the Graph
+    /// settles afresh (add-graph-view D5). It touches no evidence, no item and no saved view. The old places stay in
+    /// the change until its Undo expires. Returns the number of pins removed, with no change set when there were none.
+    public func resetGraphPins(at time: Date) async throws -> (changeSetID: String?, pins: Int) {
+        try await exclusive {
+            try Task.checkCancellation()
+            return try await self.write { db in
+                try GraphPinJournal.reset(db, stamp: StoreTime.string(from: time))
+            }
+        }
+    }
+
     // Sample on the writer inside the same transaction, including the post-write generation.
     private func layoutTransaction<T: Sendable>(
         _ access: GraphLayoutAccess, body: @Sendable (Database) throws -> T
@@ -140,6 +155,10 @@ extension LocalStore {
 
 enum GraphPinJournal {
     static let objectKind = "graphPin"
+    /// A row whose place was forgotten holds this coordinate, the largest the schema takes, and is read as having
+    /// none. The row itself has to stay while a change refers to it: deleting it retires that change, because that is
+    /// how a purged item takes its old places out of the journal.
+    static let cleared = 1e9
 
     // Only explicit edits change this logical revision. A settled unpinned position
     // can move between an unpin and its Undo without obscuring that edit.
@@ -161,6 +180,13 @@ enum GraphPinJournal {
             x = position.x
             y = position.y
             pinned = position.pinned
+        }
+
+        init(clearing state: Self) {
+            revision = UUID().uuidString
+            x = GraphPinJournal.cleared
+            y = state.y == nil ? nil : GraphPinJournal.cleared
+            pinned = false
         }
 
         func encoded() throws -> String {
@@ -189,47 +215,84 @@ enum GraphPinJournal {
             before.pinned != position.pinned
                 || (position.pinned && (before.x != position.x || before.y != position.y))
         else { throw StoreError.conflict }
-        return try record(db, id: row["id"], before: before, after: State(position), stamp: stamp)
+        let after = State(position)
+        return try record(
+            db, [(id: row["id"], before: before, after: after)], key: after.pinned ? "graph.pin" : "graph.unpin",
+            stamp: stamp)
+    }
+
+    static func reset(_ db: Database, stamp: String) throws -> (changeSetID: String?, pins: Int) {
+        let pins = try Row.fetchAll(db, sql: "SELECT * FROM graph_layout WHERE pinned=1 ORDER BY id").map { row in
+            let state = State(row)
+            return (id: row["id"] as String, before: state, after: State(clearing: state))
+        }
+        guard !pins.isEmpty else { return (nil, 0) }
+        try db.execute(
+            sql: """
+                DELETE FROM graph_layout WHERE pinned=0 AND NOT EXISTS (
+                    SELECT 1 FROM change_field f WHERE f.object_kind='graphPin' AND f.object_id=graph_layout.id)
+                """)
+        try db.execute(
+            sql: "UPDATE graph_layout SET x=?1,y=CASE layout WHEN 'web' THEN ?1 END WHERE pinned=0",
+            arguments: [cleared])
+        return (try record(db, pins, key: "graph.pinReset", stamp: stamp), pins.count)
     }
 
     private static func record(
-        _ db: Database, id: String, before: State, after: State, stamp: String
+        _ db: Database, _ changes: [(id: String, before: State, after: State)], key: String, stamp: String
     ) throws -> String {
-        try db.execute(
-            sql: "UPDATE graph_layout SET x=?,y=?,pinned=?,pin_revision=? WHERE id=? AND pin_revision=?",
-            arguments: [after.x, after.y, after.pinned, after.revision, id, before.revision])
-        guard db.changesCount == 1 else { throw StoreError.conflict }
+        for change in changes {
+            try db.execute(
+                sql: "UPDATE graph_layout SET x=?,y=?,pinned=?,pin_revision=? WHERE id=? AND pin_revision=?",
+                arguments: [
+                    change.after.x, change.after.y, change.after.pinned, change.after.revision, change.id,
+                    change.before.revision,
+                ])
+            guard db.changesCount == 1 else { throw StoreError.conflict }
+        }
+        let refs = changes.map { "{\"kind\":\"\(objectKind)\",\"id\":\"\($0.id)\"}" }.joined(separator: ",")
         return try ChangeJournal.insertSet(
-            db, refs: "[{\"kind\":\"\(objectKind)\",\"id\":\"\(id)\"}]", author: .owner, turnID: nil,
-            messageKey: after.pinned ? "graph.pin" : "graph.unpin", createdAt: stamp,
-            fields: [
+            db, refs: "[\(refs)]", author: .owner, turnID: nil, messageKey: key, createdAt: stamp,
+            fields: changes.map {
                 ChangeJournal.Field(
-                    kind: objectKind, objectID: id, name: "pin",
-                    beforeValue: try before.encoded(), afterValue: try after.encoded())
-            ])
+                    kind: objectKind, objectID: $0.id, name: "pin", beforeValue: try $0.before.encoded(),
+                    afterValue: try $0.after.encoded())
+            })
     }
 
+    /// Reverts one pin, or every pin of a reset. A place the owner changed later is kept and reported.
     static func undo(_ db: Database, set: String, stamp: String) throws -> UndoResult {
-        guard
-            let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT l.*,f.before_value,f.after_value FROM graph_layout l JOIN change_field f ON l.id=f.object_id
-                    WHERE f.change_set_id=? AND f.object_kind=? AND f.field_name='pin'
-                    """, arguments: [set, objectKind]),
-            let old: String = row["before_value"], let new: String = row["after_value"]
-        else { throw StoreError.invalidJournal }
-        let before = try JSONDecoder().decode(State.self, from: Data(old.utf8))
-        let expected = try JSONDecoder().decode(State.self, from: Data(new.utf8))
-        let current = State(row)
-        var inverse: String?
-        if current.revision == expected.revision, current.pinned == expected.pinned,
-            !current.pinned || current == expected
-        {
-            inverse = try record(db, id: row["id"], before: current, after: before, stamp: stamp)
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT l.*,f.before_value,f.after_value FROM graph_layout l JOIN change_field f ON l.id=f.object_id
+                WHERE f.change_set_id=? AND f.object_kind=? AND f.field_name='pin' ORDER BY l.id
+                """, arguments: [set, objectKind])
+        guard !rows.isEmpty else { throw StoreError.invalidJournal }
+        var changes: [(id: String, before: State, after: State)] = []
+        for row in rows {
+            guard let old: String = row["before_value"], let new: String = row["after_value"] else {
+                throw StoreError.invalidJournal
+            }
+            let before = try JSONDecoder().decode(State.self, from: Data(old.utf8))
+            let expected = try JSONDecoder().decode(State.self, from: Data(new.utf8))
+            let current = State(row)
+            if current.revision == expected.revision, current.pinned == expected.pinned,
+                !current.pinned || current == expected
+            {
+                changes.append((id: row["id"], before: current, after: before))
+            }
         }
+        let key: String
+        if changes.count == 1 {
+            key = changes[0].after.pinned ? "graph.pin" : "graph.unpin"
+        } else {
+            key = changes.allSatisfy(\.after.pinned) ? "graph.pinRestore" : "graph.pinReset"
+        }
+        let inverse = changes.isEmpty ? nil : try record(db, changes, key: key, stamp: stamp)
         try db.execute(sql: "UPDATE change_set SET undo_state='undone' WHERE id=?", arguments: [set])
         return UndoResult(
-            changeSetID: set, state: .undone, keptFields: inverse == nil ? ["pin"] : [], recordedChangeSetID: inverse)
+            changeSetID: set, state: .undone, keptFields: changes.count < rows.count ? ["pin"] : [],
+            recordedChangeSetID: inverse)
     }
 }

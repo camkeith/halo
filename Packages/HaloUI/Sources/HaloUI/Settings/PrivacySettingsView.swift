@@ -95,6 +95,43 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         public static let defaults = Meetings(keepAudio: "thirtyDays", keepOthersAudio: "sevenDays")
     }
 
+    /// The Graph's line under On this Mac (add-graph-view D5): what it keeps, and Reset Pinned Positions with its
+    /// result in this pane.
+    public struct GraphPositions: Sendable, Equatable {
+        public enum Outcome: Sendable, Equatable {
+            /// The number of positions unpinned, with an Undo when there were any.
+            case unpinned(Int)
+            case undone, failed, undoFailed
+        }
+
+        /// The library is open, so Reset Pinned Positions can act; the button is absent otherwise.
+        public var canReset: Bool
+        public var outcome: Outcome?
+
+        public init(canReset: Bool, outcome: Outcome? = nil) {
+            self.canReset = canReset
+            self.outcome = outcome
+        }
+
+        public var canUndo: Bool {
+            if case .unpinned(let count) = outcome { count > 0 } else { false }
+        }
+
+        public var needsAttention: Bool { outcome == .failed || outcome == .undoFailed }
+
+        public var words: String? {
+            switch outcome {
+            case nil: nil
+            case .unpinned(0): "No positions were pinned."
+            case .unpinned(1): "Unpinned 1 position."
+            case .unpinned(let count): "Unpinned \(count) positions."
+            case .undone: "The pinned positions are back."
+            case .failed: "Couldn't reset the pinned positions. They are unchanged."
+            case .undoFailed: "Couldn't put the pinned positions back."
+            }
+        }
+    }
+
     public struct Option: Sendable, Equatable, Identifiable {
         public var id: String
         public var title: String
@@ -117,6 +154,17 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let textServicesLine =
         "Apple's text services can send text to Apple. Halo turns them off in its own text unless you allow them."
     public var meetings: Meetings
+    /// Nil in a build without the Graph.
+    public var graph: GraphPositions?
+
+    /// The policy's own words for what the Graph keeps (docs/legal/privacy.md).
+    public static let graphLine =
+        "The positions you pin in the Graph and the views you save are kept in your encrypted library."
+    public static let resetGraphTitle = "Reset Pinned Positions…"
+    public static let resetGraphConfirmTitle = "Reset Pinned Positions"
+    public static let resetGraphConfirm =
+        "Halo unpins every item in the Graph and arranges it again. It keeps the old positions in your library so "
+        + "that you can undo this. Your saved views, notes, people and their connections stay."
 
     public static let statement = "Everything stays on this Mac."
     public static let statementDetail =
@@ -352,6 +400,9 @@ public struct PrivacySettingsActions: Sendable {
     public var confirmMeetingChange: @MainActor @Sendable () -> Void
     public var cancelMeetingChange: @MainActor @Sendable () -> Void
     public var deleteAllMeetingAudio: @MainActor @Sendable () -> Void
+    /// Reset Pinned Positions, after the pane's confirmation, and its Undo.
+    public var resetGraphPositions: @MainActor @Sendable () -> Void
+    public var undoGraphReset: @MainActor @Sendable () -> Void
 
     public init(
         openPermission: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -372,7 +423,9 @@ public struct PrivacySettingsActions: Sendable {
         setOthersMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         confirmMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
         cancelMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
-        deleteAllMeetingAudio: @escaping @MainActor @Sendable () -> Void = {}
+        deleteAllMeetingAudio: @escaping @MainActor @Sendable () -> Void = {},
+        resetGraphPositions: @escaping @MainActor @Sendable () -> Void = {},
+        undoGraphReset: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.openPermission = openPermission
         self.openPolicy = openPolicy
@@ -393,6 +446,8 @@ public struct PrivacySettingsActions: Sendable {
         self.confirmMeetingChange = confirmMeetingChange
         self.cancelMeetingChange = cancelMeetingChange
         self.deleteAllMeetingAudio = deleteAllMeetingAudio
+        self.resetGraphPositions = resetGraphPositions
+        self.undoGraphReset = undoGraphReset
     }
 }
 
@@ -502,6 +557,7 @@ public struct PrivacySettingsView: View {
                     Text(S.suggestsNamesLine)
                 }
                 SettingsLine(text: S.personalizationLine)
+                if let graph = state.graph { graphPositions(graph) }
                 Button(S.policyTitle) { actions.openPolicy() }
                 Button(S.termsTitle) { actions.openTerms() }
                 Button(S.deleteModelsTitle, role: .destructive) { confirm = .deleteModels }
@@ -523,6 +579,7 @@ public struct PrivacySettingsView: View {
                     case .resetSettings: actions.resetSettings()
                     case .deleteAll: actions.eraseAllDictations()
                     case .deleteMeetingAudio: actions.deleteAllMeetingAudio()
+                    case .resetGraph: actions.resetGraphPositions()
                     }
                     confirm = nil
                 },
@@ -556,6 +613,25 @@ public struct PrivacySettingsView: View {
                 confirm = nil
             }
         )
+    }
+
+    @ViewBuilder private func graphPositions(_ graph: S.GraphPositions) -> some View {
+        SettingsLine(text: S.graphLine)
+        if graph.canReset {
+            Button(S.resetGraphTitle, role: .destructive) { confirm = .resetGraph }
+            if let words = graph.words {
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                    if graph.needsAttention { StatusGlyph(.attention) }
+                    SettingsLine(text: words)
+                    if graph.canUndo {
+                        Spacer(minLength: HaloTokens.Spacing.sm)
+                        Button(S.undo) { actions.undoGraphReset() }
+                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    }
+                }
+                .accessibilityElement(children: graph.canUndo ? .contain : .combine)
+            }
+        }
     }
 
     private var meetings: some View {
@@ -641,7 +717,7 @@ public struct PrivacySettingsView: View {
 
     /// The pane's destructive confirmations.
     private enum Confirm: Identifiable {
-        case deleteModels, resetSettings, deleteAll, deleteMeetingAudio
+        case deleteModels, resetSettings, deleteAll, deleteMeetingAudio, resetGraph
 
         var id: Self { self }
 
@@ -651,6 +727,7 @@ public struct PrivacySettingsView: View {
             case .resetSettings: S.resetSettingsTitle
             case .deleteAll: S.deleteAllConfirmTitle
             case .deleteMeetingAudio: S.deleteMeetingAudioConfirmTitle
+            case .resetGraph: S.resetGraphConfirmTitle
             }
         }
 
@@ -660,6 +737,7 @@ public struct PrivacySettingsView: View {
             case .resetSettings: S.resetSettingsConfirm
             case .deleteAll: S.deleteAllConfirm
             case .deleteMeetingAudio: S.deleteMeetingAudioConfirm
+            case .resetGraph: S.resetGraphConfirm
             }
         }
     }

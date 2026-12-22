@@ -14,7 +14,7 @@ import IOKit.ps
     nonisolated static let delay: Duration = .seconds(60)
     nonisolated static let batteryFloor = 20
 
-    enum Outcome: String, Equatable {
+    nonisolated enum Outcome: String, Equatable, Sendable {
         case warmed, resident, locked, dictating, meeting, pressure, battery, stopped, failed
     }
 

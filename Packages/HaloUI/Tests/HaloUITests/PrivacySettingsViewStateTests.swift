@@ -74,4 +74,30 @@ import Testing
             #expect(!line.localizedStandardContains("TODO"))
         }
     }
+
+    /// add-graph-view D5: the row restates the policy, says that a reset keeps the old positions, and offers Undo only
+    /// while there is something to undo.
+    @Test func theGraphRowNeverReadsAsErasure() {
+        #expect(S(permissions: [], hotkeyLine: nil).graph == nil)
+        #expect(S.graphLine.contains("The positions you pin in the Graph and the views you save"))
+        #expect(S.resetGraphConfirm.contains("keeps the old positions in your library so that you can undo this"))
+        for text in [S.graphLine, S.resetGraphTitle, S.resetGraphConfirmTitle, S.resetGraphConfirm] {
+            for word in ["delete", "erase", "remove"] { #expect(!text.lowercased().contains(word)) }
+        }
+        #expect(S.GraphPositions(canReset: true).words == nil)
+        let expected: [(S.GraphPositions.Outcome, String, undo: Bool, attention: Bool)] = [
+            (.unpinned(0), "No positions were pinned.", false, false),
+            (.unpinned(1), "Unpinned 1 position.", true, false),
+            (.unpinned(12), "Unpinned 12 positions.", true, false),
+            (.undone, "The pinned positions are back.", false, false),
+            (.failed, "Couldn't reset the pinned positions. They are unchanged.", false, true),
+            (.undoFailed, "Couldn't put the pinned positions back.", false, true),
+        ]
+        for (outcome, words, undo, attention) in expected {
+            let state = S.GraphPositions(canReset: true, outcome: outcome)
+            #expect(state.words == words)
+            #expect(state.canUndo == undo)
+            #expect(state.needsAttention == attention)
+        }
+    }
 }
