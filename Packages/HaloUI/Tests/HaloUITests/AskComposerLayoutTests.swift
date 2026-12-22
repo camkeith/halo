@@ -139,6 +139,20 @@ import Testing
         #expect(differ(narrowed.chip, narrowed.card))
     }
 
+    /// Increase Contrast outlines each control, so the outlines stand 8 pt apart and 12 pt from the model's name; the
+    /// row still fits the narrowest composer.
+    @Test(arguments: [320, 360, 680] as [CGFloat])
+    func increaseContrastGivesTheOutlinesRoom(width: CGFloat) throws {
+        let plain = controlFrames(Host(state: Self.state(), width: width))
+        let frames = controlFrames(
+            Host(state: Self.state(appearance: AskAppearance(increaseContrast: true)), width: width))
+        let row = frames.values.sorted { $0.minX < $1.minX }
+        #expect(row.count == Self.controls.count)
+        for (left, right) in zip(row, row.dropFirst()) { #expect(right.minX - left.maxX >= 7.5, "\(row)") }
+        #expect(try #require(row.last).maxX <= width - AskComposerMetrics.inset + 0.5, "\(row)")
+        #expect(try #require(frames["model"]).width - #require(plain["model"]).width == 16)
+    }
+
     @Test func narrowWidthsKeepOneEightyPointRowWithNothingClipped() {
         for width: CGFloat in [360, 390, 420, 460] {
             let host = Host(state: Self.state(lookInLabel: "Dictations + Chats"), width: width)

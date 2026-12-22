@@ -177,7 +177,7 @@ public struct AskComposerView: View {
     private var controlRow: some View {
         GeometryReader { proxy in
             let composerWidth = proxy.size.width + 2 * AskComposerMetrics.inset
-            HStack(spacing: AskComposerMetrics.controlGap) {
+            HStack(spacing: gap) {
                 attachButton
                 lookInChip
                 if let web = state.web { webButton(web) }
@@ -185,7 +185,7 @@ public struct AskComposerView: View {
                     compactIcon: state.web != nil && AskComposerSizeClass(composerWidth: composerWidth) == .narrow)
                 historyHint(visible: AskComposerSizeClass.showsHistoryHint(composerWidth: composerWidth))
                 HStack(spacing: AskComposerMetrics.micToSend) {
-                    HStack(spacing: AskComposerMetrics.controlGap) {
+                    HStack(spacing: gap) {
                         if state.showsOpenInHalo { openInHaloButton }
                         micButton
                     }
@@ -195,6 +195,11 @@ public struct AskComposerView: View {
             .frame(width: proxy.size.width, height: AskComposerMetrics.control)
         }
         .frame(height: AskComposerMetrics.control)
+    }
+
+    /// Between controls, and around the model's name. Increase Contrast outlines each control, so it takes more air.
+    private var gap: CGFloat {
+        appearance.increaseContrast ? AskComposerMetrics.outlinedControlGap : AskComposerMetrics.controlGap
     }
 
     private var attachButton: some View {
@@ -338,7 +343,7 @@ public struct AskComposerView: View {
                     .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
             } else {
                 Text(model.label).haloTextStyle(HaloTokens.Typography.body).lineLimit(1)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, appearance.increaseContrast ? HaloTokens.Spacing.md : gap)
                     .frame(height: AskComposerMetrics.control)
             }
         }
