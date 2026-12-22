@@ -12,6 +12,7 @@ import Testing
     @Test func withoutAHeadingTheTextGoesAtTheEnd() throws {
         for (body, expected) in [
             ("", "- [ ] Buy boxes"), ("Plan", "Plan\n- [ ] Buy boxes"), ("Plan\n", "Plan\n- [ ] Buy boxes"),
+            ("Plan\r\n", "Plan\r\n- [ ] Buy boxes"),
         ] {
             let result = try AgentNoteText.adding("- [ ] Buy boxes\n\n", to: body)
             #expect(result.body == expected)
