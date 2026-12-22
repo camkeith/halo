@@ -4,7 +4,7 @@ import HaloPlatform
 import Testing
 
 /// Always-on's two recorded shortcuts (add-always-on D11, task 5.6). Plain values only: no test touches a
-/// `KeyboardShortcuts.Name` or `UserDefaults.standard`.
+/// `KeyboardShortcuts.Name` or `UserDefaults.standard`, and `withheld` is all that is read of the live shortcuts.
 @MainActor
 struct AlwaysOnShortcutsTests {
     private static let controlShiftCommandO = SessionHotkey(
@@ -54,6 +54,12 @@ struct AlwaysOnShortcutsTests {
         handlers.handle(.toggleAlwaysOn)
         handlers.handle(.pauseAlwaysOn)
         #expect(calls == ["toggleAlwaysOn", "pauseAlwaysOn"])
+    }
+
+    /// Halo holds both back unless the App says otherwise, so a build that does not offer Always-on never takes
+    /// them from another app (D16).
+    @Test func theLiveShortcutsWithholdBothByDefault() {
+        #expect(DictationShortcuts.live.withheld == [.toggleAlwaysOn, .pauseAlwaysOn])
     }
 
     /// A build that does not offer Always-on shows neither chord anywhere and leaves both free for another action.

@@ -187,7 +187,7 @@ public enum DictationShortcuts {
     }
 
     /// The live shortcuts: the only code that touches the `KeyboardShortcuts` names, which
-    /// read and write `UserDefaults.standard` (D4). Never used by a test.
+    /// read and write `UserDefaults.standard` (D4). Tests read only `withheld`, which touches no name.
     @MainActor public static let live = LiveShortcuts()
 }
 

@@ -177,6 +177,73 @@ import Testing
         #expect(toast?.primary?.perform() == false, "The toast's Resume ran twice")
     }
 
+    /// Halo goes away: asked first, as Quit and a restart of the Mac do, or only told.
+    private static func quit(_ rig: AlwaysOnRig, asked: Bool) {
+        if asked { _ = rig.controller.terminate {} }
+        rig.controller.applicationWillTerminate()
+    }
+
+    /// Quitting is no answer to "Paused after Halo quit unexpectedly": the next launch waits for Resume again.
+    @Test(arguments: [true, false])
+    func quittingBeforeResumeWaitsForItAgain(asked: Bool) async {
+        let crashed = AlwaysOnRig(prepare: { $0.markRunning() })
+        crashed.controller.restore()
+        await crashed.settle()
+        Self.quit(crashed, asked: asked)
+
+        let next = AlwaysOnRig(after: crashed)
+        next.controller.restore()
+        await next.settle()
+        #expect(next.controller.state == .paused([.restartNeedsResume]), "It records though nobody clicked Resume")
+        #expect(next.recorders.isEmpty)
+        #expect(next.toasts.first?.primary?.title == "Resume")
+
+        next.controller.resume(from: .settings)
+        await next.settle()
+        Self.quit(next, asked: asked)
+        let last = AlwaysOnRig(after: next)
+        last.controller.restore()
+        #expect(last.controller.state == .recording, "The wait came back after Resume and a clean exit")
+    }
+
+    /// New Terms hold a stored On before the way the last run ended was read, so a quit must leave it as it is.
+    @Test(arguments: [true, false], [true, false])
+    func quittingBeforeTheTermsKeepsHowTheLastRunEnded(crashed: Bool, asked: Bool) async {
+        let waiting = AlwaysOnRig(prepare: {
+            $0.markRunning()
+            if !crashed { $0.markCleanExit() }
+        })
+        waiting.termsAccepted = false
+        waiting.controller.restore()
+        #expect(waiting.controller.state == .off)
+        Self.quit(waiting, asked: asked)
+
+        let next = AlwaysOnRig(after: waiting)
+        next.controller.restore()
+        await next.settle()
+        #expect(next.controller.state == (crashed ? .paused([.restartNeedsResume]) : .recording))
+    }
+
+    /// The consent text changed while Always-on was on (D5): nothing records under the old one, and On waits for the
+    /// sheet.
+    @Test func aRelaunchWithoutConsentToThisTextWaitsForTheSheet() async {
+        let rig = AlwaysOnRig(
+            consented: false,
+            prepare: {
+                $0.markRunning()
+                $0.markCleanExit()
+            })
+        rig.controller.restore()
+        await rig.settle()
+        #expect(rig.controller.state == .off)
+        #expect(rig.recorders.isEmpty)
+        #expect(rig.settings.isOn, "Waiting for consent turned it off")
+        rig.controller.turnOn(from: .settings)
+        rig.consents.first?()
+        await rig.settle()
+        #expect(rig.controller.state == .recording)
+    }
+
     @Test func offStaysOffAtLaunch() async {
         let rig = AlwaysOnRig()
         rig.controller.restore()
@@ -525,8 +592,20 @@ import Testing
         #expect(await eventually { replies == 1 })
         #expect(rig.recorders[0].stops == 1)
         #expect(!rig.log.contains("alwaysOn drain timedOut=1"))
-        rig.environment.handle(.activated)
+        // A meeting begins and ends while Halo waits for the store.
+        rig.controller.meetingActivityChanged(.recording("m"))
+        rig.controller.meetingActivityChanged(.idle)
         await rig.settle()
         #expect(rig.recorders.count == 1, "A recorder started while Halo quits")
+    }
+
+    /// The app goes away without waiting for the store.
+    @Test func goingAwayDropsTheDemandAndIsACleanExit() async {
+        let rig = await AlwaysOnRig.recording()
+        #expect(!rig.settings.ranCleanly)
+        rig.controller.applicationWillTerminate()
+        #expect(rig.order.all == ["start 1", "drop"])
+        #expect(rig.settings.ranCleanly)
+        #expect(rig.settings.isOn)
     }
 }

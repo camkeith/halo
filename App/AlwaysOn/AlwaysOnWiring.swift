@@ -26,6 +26,8 @@ import Observation
         var environment: AlwaysOnEnvironment.Sources
         /// Caches the output's latency, so an own-sound stop reads no Core Audio property (D6.9).
         var route: OutputRouteObserver
+        /// Halo's output plays on headphones, not in the room.
+        var onHeadphones: @MainActor (OutputRouteObserver) -> Bool = { $0.route == .headphones }
         /// Key-downs and settles, with those not settled yet replayed.
         var dictations: AsyncStream<DictationSignal>
         var meetingActivity: @MainActor () -> MeetingActivity
@@ -45,6 +47,15 @@ import Observation
         var toast: @MainActor (NoticeCenter.FeatureToast) -> Bool
         var retireToast: @MainActor (String) -> Void
         var announce: @MainActor (String) -> Void
+        var lowPower: @MainActor () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }
+        /// Where macOS says that the Mac goes to sleep, and that Low Power Mode changed.
+        var workspaceNotifications = NSWorkspace.shared.notificationCenter
+        var notifications = NotificationCenter.default
+        /// Makes a recorder that calls the closure after each conversation it ended.
+        var makeRecorder:
+            @MainActor (
+                RecorderParts, any AlwaysOnLibrary, AlwaysOnRewrites, @escaping @MainActor @Sendable () -> Void
+            ) -> any AlwaysOnRecording = { AlwaysOnWiring.recorder($0, library: $1, rewrites: $2, ended: $3) }
     }
 
     let controller: AlwaysOnController
@@ -61,13 +72,13 @@ import Observation
         let transcripts = AlwaysOnTranscripts(
             .init(
                 library: parts.library, transcribe: parts.transcribe, cancel: parts.cancelTranscript,
-                meetingWaits: parts.meetingPassWaits,
-                lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled },
+                meetingWaits: parts.meetingPassWaits, lowPower: parts.lowPower,
                 log: { HaloLog.app.notice("\($0, privacy: .public)") }))
         self.transcripts = transcripts
         let rewrites = AlwaysOnRewrites()
+        let microphone = StandingMicrophone(parts.microphone)
         let recorder = RecorderParts(
-            settings: settings, microphone: parts.microphone, speech: parts.speech, language: parts.language,
+            settings: settings, microphone: microphone, speech: parts.speech, language: parts.language,
             route: parts.route)
         let consent = consent
         let controller = AlwaysOnController(
@@ -76,11 +87,10 @@ import Observation
                 library: { parts.library }, termsAccepted: parts.termsAccepted, askForTerms: parts.askForTerms,
                 speechReady: parts.speechReady,
                 makeRecorder: { library in
-                    Self.recorder(
-                        recorder, library: library, rewrites: rewrites,
-                        ended: { transcripts.update() })
+                    microphone.allow()
+                    return parts.makeRecorder(recorder, library, rewrites) { transcripts.update() }
                 },
-                dropDemand: { parts.microphone.stopInput() }, rewrites: rewrites,
+                dropDemand: { microphone.drop() }, rewrites: rewrites,
                 showConsent: { agreed in
                     consent.show(
                         text: settings.consentText(chord: parts.chord()), detector: parts.detector,
@@ -123,16 +133,14 @@ import Observation
         observe(needs) { wiring, _ in wiring.controller.speechReadinessChanged() }
         observe(parts.ownSounds) { wiring, _ in wiring.ownSoundsChanged() }
         observe(parts.meetingPassWaits) { wiring, _ in wiring.transcripts.update() }
-        listen(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) {
-            $0.controller.systemWillSleep()
-        }
-        listen(.default, .NSProcessInfoPowerStateDidChange) { $0.transcripts.update() }
+        listen(parts.workspaceNotifications, NSWorkspace.willSleepNotification) { $0.controller.systemWillSleep() }
+        listen(parts.notifications, .NSProcessInfoPowerStateDidChange) { $0.transcripts.update() }
         controller.restore()
     }
 
     /// The output route changed: a call or a sound of Halo's own on headphones is not in the room.
     func outputRouteChanged() {
-        controller.outputRouteChanged(headphones: parts.route.route == .headphones)
+        controller.outputRouteChanged(headphones: parts.onHeadphones(parts.route))
         ownSoundsChanged()
     }
 
@@ -150,10 +158,36 @@ import Observation
 
     /// On headphones nothing Halo plays reaches the microphone.
     private func ownSoundsChanged() {
-        let sounds = parts.route.route == .headphones ? [] : parts.ownSounds()
+        let sounds = parts.onHeadphones(parts.route) ? [] : parts.ownSounds()
         for sound in AlwaysOnOwnSound.allCases where sound != .calibration {
             controller.ownSound(sound, playing: sounds.contains(sound))
         }
+    }
+
+    /// The `.standing` client, shut from the instant the controller drops its demand until the next recorder is made.
+    /// A recorder that was still on its way to `startInput()` when Off, a pause or sleep came would open the
+    /// microphone after it.
+    @MainActor private final class StandingMicrophone: MeetingMicSource {
+        private let client: any MeetingMicSource
+        private var allowed = false
+
+        init(_ client: any MeetingMicSource) { self.client = client }
+
+        func allow() { allowed = true }
+
+        func drop() {
+            allowed = false
+            client.stopInput()
+        }
+
+        func startInput() throws {
+            guard allowed else { throw CancellationError() }
+            try client.startInput()
+        }
+
+        func stopInput() { client.stopInput() }
+
+        nonisolated func timedChunks() -> AsyncStream<TimedChunk> { client.timedChunks() }
     }
 
     /// What a recorder is made from.

@@ -164,7 +164,8 @@ public enum AlwaysOnTextRetention: String, Sendable, CaseIterable, Equatable {
         defaults.set(true, forKey: Key.ranCleanly)
     }
 
-    /// Halo quits normally (`applicationWillTerminate`).
+    /// Halo quits normally. The controller leaves this out while a wait for Resume is not answered or a stored On was
+    /// not restored, so the next launch still reads how the earlier run ended.
     public func markCleanExit() {
         defaults.set(true, forKey: Key.ranCleanly)
     }

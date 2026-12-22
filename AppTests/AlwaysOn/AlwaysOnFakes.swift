@@ -43,6 +43,7 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
         var held: Set<String> = []
         var waiters: [(String, CheckedContinuation<Void, Never>)] = []
         var waiting: [AlwaysOnWaitingConversation] = []
+        var waitingReads = 0
         var wordless: Set<String> = []
         var count = 0
         var bytes = 0
@@ -52,6 +53,8 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
 
     var calls: [Call] { state.withLock { $0.calls } }
     var conversations: [String: Conversation] { state.withLock { $0.conversations } }
+    /// How often the waiting conversations were asked for.
+    var waitingReads: Int { state.withLock { $0.waitingReads } }
 
     /// The next calls named `call` throw until `recover`.
     func fail(_ call: String) { state.withLock { _ = $0.failing.insert(call) } }
@@ -152,7 +155,10 @@ final class InMemoryAlwaysOnLibrary: AlwaysOnLibrary {
 
     func waitingHeard() async throws -> [AlwaysOnWaitingConversation] {
         try await enter("waiting")
-        return state.withLock { $0.waiting }
+        return state.withLock { state in
+            state.waitingReads += 1
+            return state.waiting
+        }
     }
 
     func heardCount(textBefore: Date?, audioBefore: Date?) async throws -> Int {
@@ -218,6 +224,8 @@ final class FakeAlwaysOnRecorder: AlwaysOnRecording {
 
     var calls: [Call] { state.withLock { $0.calls } }
     var stops: Int { calls.count { if case .stop = $0 { true } else { false } } }
+    var keyDowns: [UUID] { calls.compactMap { if case .keyDown(let id, _) = $0 { id } else { nil } } }
+    var ownSounds: [Bool] { calls.compactMap { if case .ownSound(let playing, _) = $0 { playing } else { nil } } }
 
     func report(_ event: AlwaysOnRecorderEvent) { continuation.yield(event) }
 
@@ -305,15 +313,21 @@ final class AlwaysOnOrder: Sendable {
     /// Each open consent sheet's Turn On button.
     private(set) var consents: [@MainActor () -> Void] = []
     private(set) var log: [String] = []
-    private let suite = "io.github.camkeith.halo.always-on-tests.\(UUID().uuidString)"
+    private let suite: String
+    /// The run before this one: its stored choices go with it.
+    private let earlier: AlwaysOnRig?
 
-    /// `prepare` writes what an earlier run of Halo left. `make` builds a recorder of the test's own.
+    /// `earlier` is the last run of Halo, whose stored choices this one reads. `prepare` writes what a run that is
+    /// not played here left. `make` builds a recorder of the test's own.
     init(
-        consented: Bool = true, quitBound: Duration = .seconds(2), prepare: (AlwaysOnSettings) -> Void = { _ in },
+        after earlier: AlwaysOnRig? = nil, consented: Bool = true, quitBound: Duration = .seconds(2),
+        prepare: (AlwaysOnSettings) -> Void = { _ in },
         make: (@MainActor (AlwaysOnRig) -> any AlwaysOnRecording)? = nil
     ) {
+        self.earlier = earlier
+        suite = earlier?.suite ?? "io.github.camkeith.halo.always-on-tests.\(UUID().uuidString)"
         settings = AlwaysOnSettings(defaults: UserDefaults(suiteName: suite)!, domain: suite)
-        if consented { settings.recordConsent(at: Date(timeIntervalSince1970: 0)) }
+        if consented, earlier == nil { settings.recordConsent(at: Date(timeIntervalSince1970: 0)) }
         prepare(settings)
         environment = AlwaysOnEnvironment(
             sources: AlwaysOnEnvironment.Sources(

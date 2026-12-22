@@ -68,6 +68,8 @@ import Testing
         let microphone = ScriptedMicrophone()
         /// One entry for each time the output's latency was read.
         let reads = AlwaysOnOrder()
+        /// One entry for each conversation the wiring heard end.
+        let ended = AlwaysOnOrder()
         let rig: AlwaysOnRig
 
         /// `before` runs before Always-on turns on.
@@ -78,6 +80,7 @@ import Testing
             let microphone = microphone
             let speech = LoudnessSpeech()
             let reads = reads
+            let ended = ended
             let route = OutputRouteObserver(
                 onChange: { _ in },
                 latency: {
@@ -90,7 +93,8 @@ import Testing
                     let parts = AlwaysOnWiring.RecorderParts(
                         settings: rig.settings, microphone: microphone, speech: speech, language: { .en }, route: route,
                         timebase: MachTimebase(numer: 1, denom: 1), hostNow: { AlwaysOnRecordingTests.base })
-                    return AlwaysOnWiring.recorder(parts, library: rig.library, rewrites: rig.rewrites, ended: {})
+                    return AlwaysOnWiring.recorder(
+                        parts, library: rig.library, rewrites: rig.rewrites, ended: { ended.note("ended") })
                 })
             before(rig)
             rig.controller.turnOn(from: .menu)
@@ -131,6 +135,7 @@ import Testing
         #expect(live.isSound("conversation-1", at: 9.4, start: Self.conversationStart) == true)
         #expect(live.isSound("conversation-1", at: 9.6, start: Self.conversationStart) != true)
         #expect(stored?.samples.count == 8 * 16_000)
+        #expect(await eventually { live.ended.all.count == 1 }, "Nothing starts its transcript")
     }
 
     /// A dictation that began just before Off: its seconds are silence, though its signal came a moment before the

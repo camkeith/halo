@@ -129,15 +129,16 @@ extension AlwaysOnRecorder: AlwaysOnRecording {}
 
     /// The state at launch, once the library opened (D4). On after a clean exit comes back with the owner's pause;
     /// On after an exit that was not clean waits for Resume, whatever Always-on was doing. New Terms leave it stored
-    /// and Off until they are accepted, which calls this again.
+    /// and Off until they are accepted, which calls this again; a new consent text does until the owner turns it on
+    /// and agrees (D5).
     func restore() {
         let settings = deps.settings
-        guard settings.isOn, !state.isOn, deps.termsAccepted() else { return }
+        guard settings.isOn, !state.isOn, deps.termsAccepted(), !settings.needsConsent else { return }
         startWatching()
         let restored = AlwaysOnState.restored(
             isOn: true, ownerPaused: settings.ownerPaused, ranCleanly: settings.ranCleanly, automatic: automatic,
             offered: true)
-        // From here an exit before `markCleanExit()` is not clean, a pause included.
+        // From here an exit is clean only through `markCleanExit()`, a pause included.
         settings.markRunning()
         let unclean = restored.reasons.contains(.restartNeedsResume)
         enter(
@@ -311,7 +312,7 @@ extension AlwaysOnRecorder: AlwaysOnRecording {}
     func terminate(reply: @escaping @MainActor () -> Void) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }
         quitting = true
-        deps.settings.markCleanExit()
+        markCleanExit()
         // Nothing was recorded since launch, so nothing can be waiting.
         guard runs > 0 else { return .terminateNow }
         stopRecorder()
@@ -332,8 +333,16 @@ extension AlwaysOnRecorder: AlwaysOnRecording {}
     /// The app is going away without waiting: what is sealed is on disk, and recovery ends the conversation at the
     /// next launch (D4).
     func applicationWillTerminate() {
-        deps.settings.markCleanExit()
+        markCleanExit()
         deps.dropDemand()
+    }
+
+    /// Writes that Always-on ended with Halo and may go on at the next launch. Not while it waits for Resume after an
+    /// unexpected quit, which quitting does not answer, and not while a stored On was never restored: that launch
+    /// still has to read how the run before it ended (D4).
+    private func markCleanExit() {
+        guard state.isOn, !state.reasons.contains(.restartNeedsResume) else { return }
+        deps.settings.markCleanExit()
     }
 
     /// True when `path` ended within `limit`. A task group would wait for it whatever the time.
