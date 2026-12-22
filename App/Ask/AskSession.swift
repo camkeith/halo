@@ -38,6 +38,8 @@ import Observation
         )?
     @ObservationIgnored private var webQueryRevision = UUID()
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
+    /// Called when a draft starts, with the model its reply would use (speed-up-answers D2).
+    @ObservationIgnored private let loadModelEarly: (AskRunner.Model) -> Void
     @ObservationIgnored private let qualifiedModelsOverride: (() -> [ModelSpec])?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
     @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
@@ -70,7 +72,10 @@ import Observation
 
     /// The unsent message with where its parts came from (add-agent-memory D4).
     private var input = AskInput("") {
-        didSet { if hasWebSearch, oldValue.text != input.text { webDraftRevision = UUID() } }
+        didSet {
+            if hasWebSearch, oldValue.text != input.text { webDraftRevision = UUID() }
+            if oldValue.text.isEmpty, !input.text.isEmpty, let model = modelForNextReply() { loadModelEarly(model) }
+        }
     }
     /// Text set without marks is of unknown origin.
     var draft: String {
@@ -198,12 +203,14 @@ import Observation
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         memory: MemorySwitch = MemorySwitch(),
         resolveModel: @escaping () -> AskRunner.Model? = { nil },
+        loadModelEarly: @escaping (AskRunner.Model) -> Void = { _ in },
         qualifiedModels: (() -> [ModelSpec])? = nil
     ) {
         self.store = store
         self.runner = runner
         self.liveWebConfiguration = liveWebConfiguration
         self.resolveModel = resolveModel
+        self.loadModelEarly = loadModelEarly
         qualifiedModelsOverride = qualifiedModels
         self.chooseFiles = chooseFiles ?? Self.openPanel
         self.languageModels = languageModels

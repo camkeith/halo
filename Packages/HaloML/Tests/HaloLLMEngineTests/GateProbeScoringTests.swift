@@ -91,6 +91,27 @@ import Testing
         #expect(!score.meetsDeviceBar)
     }
 
+    /// A call that was not read costs a round. It counts apart from one that the fixture's tools refuse.
+    @Test func callsThatWereNotReadCountOnTheirOwn() async throws {
+        let call = Self.call("search_notes", [("query", "offsite")])
+        func score(_ firsts: [Int: String]) async throws -> AskProbe.Score {
+            let script = Self.scripted(correct: Set(1...11), invalidFirst: [1])
+            return try await Self.probe().run(Self.tasks) { messages, tools, limit in
+                let reply = try await script(messages, tools, limit)
+                let index = Self.tasks.firstIndex { $0.prompt == messages[1]["content"] as? String } ?? 0
+                guard messages.count == 2, let first = firsts[index] else { return reply }
+                return GateReply(text: first, finish: .stop)
+            }
+        }
+        let clean = try await score([:]).unread
+        #expect(clean == .init())
+        let unread = try await score([
+            2: "Let me look. " + call, 3: "Use `x`:\n" + call + call, 4: "<tool_call>", 5: "> Quoted\n" + call,
+        ]).unread
+        #expect(unread == .init(calls: 5, behindText: 1, underBacktick: 1, inDoubt: 1, rounds: 4))
+        #expect(unread.line == "unread=5 behindText=1 underBacktick=1 inDoubt=1 unreadRounds=4")
+    }
+
     @Test func oneInvalidCallInElevenIsWithinTheBar() async throws {
         let score = try await Self.probe().run(
             Self.tasks, turn: Self.scripted(correct: Set(1...11), invalidFirst: [1]))

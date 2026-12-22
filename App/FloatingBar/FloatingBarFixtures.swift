@@ -21,6 +21,8 @@
             case listeningHour
             /// Push-to-talk: the narrow bar.
             case pushToTalk
+            /// A voice command (add-voice-commands D12).
+            case command
         }
 
         static func window(_ sample: Sample, hovered: Bool = false) -> NSWindow {
@@ -74,6 +76,9 @@
                     kind: .listening(labeled: true), fill: 0.72, startedAt: Date().addingTimeInterval(-3_730))
             case .pushToTalk:
                 return FloatingBarModel(kind: .listening(labeled: false), fill: 0.72, startedAt: started)
+            case .command:
+                return FloatingBarModel(
+                    kind: .listening(labeled: false), fill: 0.72, startedAt: started, command: true)
             case .writing:
                 return FloatingBarModel(
                     kind: .writing(labeled: true), fill: 0.72, showStreak: true, startedAt: started)
@@ -121,7 +126,7 @@
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
-            case .listening, .listeningHour, .pushToTalk, .pttHiddenIndicator: -16
+            case .listening, .listeningHour, .pushToTalk, .command, .pttHiddenIndicator: -16
             case .meeting(.recording(_, let level)): level
             case .paused: -36
             default: -60

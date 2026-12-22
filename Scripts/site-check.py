@@ -825,6 +825,9 @@ def check_page(path: Path, site_url: str, availability: str, ground: dict) -> tu
         ) and a.get("tabindex", "").strip() != "-1"
         if focusable and n["hidden"]:
             fail(path, line, f"focusable {tag} inside an aria-hidden element")
+        # A tabindex on a <details> takes its <summary> out of the tab order in Chromium.
+        if tag == "details" and "tabindex" in a:
+            fail(path, line, "tabindex on details (its summary would lose the tab stop)")
         if tag == "base":
             fail(path, line, "base element")
     seen_ids: dict[str, int] = {}

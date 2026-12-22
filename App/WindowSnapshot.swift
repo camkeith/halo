@@ -379,7 +379,8 @@
 
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        private static let standaloneWindows = fixed + notch + AskFixtures.entries + WordCalibrationFixtures.entries
+        private static let standaloneWindows =
+            fixed + notch + AskFixtures.entries + WordCalibrationFixtures.entries + CommandFixtures.entries
 
         /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
         private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
@@ -722,6 +723,7 @@
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
             ("floating-bar-push-to-talk", { FloatingBarFixtures.window(.pushToTalk) }),
+            ("floating-bar-command", { FloatingBarFixtures.window(.command) }),
             ("floating-bar-paused-hover", { FloatingBarFixtures.window(.paused, hovered: true) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
@@ -835,6 +837,10 @@
             ("meeting-replay-words", { M.replay(.words) }),
             ("meeting-replay-words-contrast", { M.replay(.wordsContrast) }),
             ("meeting-replay-words-cited", { M.replay(.wordsCited) }),
+            ("meeting-replay-chapters", { M.replay(.chapters) }),
+            ("meeting-replay-chapters-hover", { M.replay(.chaptersHover) }),
+            ("meeting-replay-chapters-list", { M.replay(.chaptersList) }),
+            ("meeting-replay-chapters-spoken", { M.replay(.chaptersSpoken) }),
             ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),
             ("meeting-rename-call-audio", { M.window(.final, dialog: .renameCallAudio) }),
             ("meeting-redact-confirmation", { MeetingSummaryFixtures.redact() }),
@@ -1064,6 +1070,8 @@
             ),
             ("settings-notes", { S.notesWindow() }),
             ("settings-dictation-today", { S.dictationTodayWindow() }),
+            ("settings-dictation-commands", { S.commandsWindow() }),
+            ("settings-dictation-commands-no-model", { S.commandsWindow(needModel: true) }),
             ("notification-toast-no-field-both", { noFieldToastWindow([.dictations, .today]) }),
             ("notification-toast-no-field-today", { noFieldToastWindow(.today) }),
         ]
