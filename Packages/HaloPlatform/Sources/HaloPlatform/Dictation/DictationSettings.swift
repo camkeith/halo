@@ -55,8 +55,8 @@ import Observation
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let globe: @MainActor () -> GlobeKeyAction
 
-    /// The main dictation language, default English (synthesis D25). Halo never detects it. Meetings, Try it, Teach
-    /// Halo and calibration use it, and so does every app without a language of its own.
+    /// The main dictation language, default English (synthesis D25). Halo never detects it. Meetings, Always-on,
+    /// Try it, Teach Halo and calibration use it, and so does every app without a language of its own.
     public private(set) var mainLanguage: DictationLanguage {
         didSet { defaults.set(mainLanguage.rawValue, forKey: Key.language) }
     }

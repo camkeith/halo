@@ -1368,9 +1368,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 termsAccepted: { TermsAssent(defaults: .standard).acceptsCurrent },
                 askForTerms: { [weak self] in self?.askForTerms() },
                 microphone: microphone, microphoneEvents: microphone.events, speech: speechClient,
-                language: { settings.language },
+                // As meetings: a conversation has no app in front whose language it could take.
+                language: { settings.mainLanguage },
                 speechReady: { [weak self] in
-                    self?.speechStatus?.canServe(settings.language) == true
+                    self?.speechStatus?.canServe(settings.mainLanguage) == true
                         && AlwaysOnVoiceDetector.isReady(resourceCoordinator.readiness[detector])
                 },
                 microphoneSetting: { settings.microphone },

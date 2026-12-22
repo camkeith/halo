@@ -17,7 +17,7 @@ import Observation
         var microphone: any MeetingMicSource
         var microphoneEvents: AsyncStream<MicrophoneCaptureEvent>
         var speech: any AlwaysOnSpeech
-        /// The dictation language (observable).
+        /// The main dictation language (observable).
         var language: @MainActor @Sendable () -> DictationLanguage
         /// An engine serves the language and the voice detector is installed (observable).
         var speechReady: @MainActor () -> Bool

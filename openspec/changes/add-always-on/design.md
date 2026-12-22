@@ -137,7 +137,7 @@ A piece's session ends with `cancelSession`, because no transcript is wanted fro
 
 **The transcript** uses the existing `MeetingPostPass` and `meetingRepass` sessions, so only one pass runs at a time and each block yields to dictation. Changes: a real meeting goes ahead of waiting conversations in `queue`, and also where the queue is filled again (`MeetingRecovery.run`, `queueWaitingPasses`) (D17 replaced this: conversations have a queue of their own, and those two never see one); `onFinished` starts no summary for a conversation; in Low Power Mode a conversation waits, until 30 minutes before its audio expires. A conversation whose transcript has no words is deleted at once with its audio (a television with no speech, a slammed door).
 
-Language is `DictationSettings.language` at the start of the conversation.
+Language is `DictationSettings.mainLanguage` at the start of the conversation, as for a meeting. (`language` is the app in front's since `add-writing-styles-and-languages`, and a conversation has none.)
 
 **The voice detector** (Silero, about 1 MB, `ModelRegistry.meetings`) is required. When it is missing the consent sheet's line says "Downloads the voice detector (1 MB) from huggingface.co." and its button starts that download, then turns on.
 
