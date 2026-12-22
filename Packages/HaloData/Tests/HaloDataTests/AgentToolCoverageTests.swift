@@ -92,6 +92,7 @@ import Testing
         add(
             [
                 "deleteFolder", "removeWords", "removeSnippets", "renameOthersSpeaker", "nameMeetingSpeakers",
+                "linkMeetingSpeaker", "mergeMeetingSpeaker", "moveMeetingLines", "setMeetingSpeakerIsMe",
                 "renameGraphIdentity", "mergeGraphIdentity", "separateGraphIdentity", "forgetGraphIdentity",
                 "trashGraphIdentity",
                 "removeWorksAt", "endWorksAt", "editWord", "editSnippet", "setStarred", "dismissCandidate",
