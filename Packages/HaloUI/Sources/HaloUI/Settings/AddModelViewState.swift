@@ -115,6 +115,8 @@ public struct AddModelViewState: Sendable, Equatable {
         public var value: String
         /// What VoiceOver reads when it is more than the value.
         public var spoken: String?
+        /// A name or a commit, set in Martian Mono (DESIGN.md).
+        public var isIdentifier = false
 
         public var id: String { label }
     }
@@ -208,8 +210,10 @@ public struct AddModelViewState: Sendable, Equatable {
             }
         return Review(
             facts: [
-                Fact(label: "Model", value: review.repository),
-                Fact(label: "Revision", value: String(review.revision.prefix(12)), spoken: review.revision),
+                Fact(label: "Model", value: review.repository, isIdentifier: true),
+                Fact(
+                    label: "Revision", value: String(review.revision.prefix(12)), spoken: review.revision,
+                    isIdentifier: true),
                 Fact(label: "License", value: review.license.isEmpty ? noLicense : review.license),
                 Fact(label: "Download", value: LanguageModelsViewState.gigabytes(review.downloadBytes)),
                 Fact(label: "Memory", value: memory(review)),

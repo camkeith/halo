@@ -45,7 +45,8 @@ import Testing
             let (rows, isLast) = try state.withLock { state in
                 (try state.pages.isEmpty ? [] : state.pages.removeFirst().get(), state.pages.isEmpty)
             }
-            return .init(rows: rows, more: isLast ? nil : { try await self.page("more") })
+            guard !isLast else { return .init(rows: rows) }
+            return .init(rows: rows, more: { try await self.page("more") })
         }
 
         var hub: AddModelSession.Hub {

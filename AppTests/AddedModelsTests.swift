@@ -146,8 +146,14 @@ enum AddedModelFixture {
     let store = FakeModelStore()
     let clock = TestClock()
     let defaults: UserDefaults
-    private let free = Mutex<Int64>(30_000_000_000)
-    private let lowPower = Mutex(false)
+    private let machine = Machine()
+
+    /// What the probes read, changed by the test.
+    private final class Machine: Sendable {
+        let free = Mutex<Int64>(30_000_000_000)
+        let lowPower = Mutex(false)
+        let busy = Mutex(false)
+    }
 
     init() {
         let suite = "AddedModelsTests.\(UUID().uuidString)"
@@ -160,11 +166,12 @@ enum AddedModelFixture {
         isBusy: @escaping @MainActor () -> Bool = { false }
     ) -> AddedModels {
         let clock = clock
+        let machine = machine
         return AddedModels(
             client: service, installs: store ?? self.store, offered: ModelRegistry.languageModels,
             probes: LanguageModelProbes(
                 memoryBytes: gigabytes * HardwareModelTiers.gibibyte, workingSetBytes: { workingSet },
-                freeBytes: { free.withLock { $0 } }, lowPowerMode: { lowPower.withLock { $0 } },
+                freeBytes: { machine.free.withLock { $0 } }, lowPowerMode: { machine.lowPower.withLock { $0 } },
                 thermalSerious: { false }, pressure: { AsyncStream { $0.finish() } }),
             defaults: defaults, chipName: "Apple M4 Max", isBusy: isBusy,
             sleep: { try await clock.sleep(for: $0) })
@@ -408,7 +415,7 @@ enum AddedModelFixture {
                 .success(QuickCheckResult(passed: true)),
             ]
         }
-        free.withLock { $0 = 9_000_000_000 }
+        machine.free.withLock { $0 = 9_000_000_000 }
         let added = make()
         added.add(large)
         added.add(small)
@@ -422,7 +429,7 @@ enum AddedModelFixture {
         clock.advance(by: AddedModels.retryInterval)
         #expect(await eventually { clock.sleepers == 1 })
         #expect(service.calls.filter { $0 == "quick Large-4bit" }.count == 1, "it is not asked again without memory")
-        free.withLock { $0 = 30_000_000_000 }
+        machine.free.withLock { $0 = 30_000_000_000 }
         clock.advance(by: AddedModels.retryInterval)
         #expect(await eventually { added.quickCheck(large)?.passed == true })
     }
@@ -447,19 +454,19 @@ enum AddedModelFixture {
 
     @Test func aCheckWaitsForHalosOwnChecksAndForPower() async throws {
         let model = try AddedModelFixture.make()
-        var busy = true
-        let added = make(isBusy: { busy })
+        machine.busy.withLock { $0 = true }
+        let added = make(isBusy: { machine.busy.withLock { $0 } })
         added.add(model)
         store.finish(model)
         added.start()
         #expect(await eventually { clock.sleepers == 1 })
-        busy = false
-        lowPower.withLock { $0 = true }
+        machine.busy.withLock { $0 = false }
+        machine.lowPower.withLock { $0 = true }
         clock.advance(by: AddedModels.retryInterval)
         #expect(await eventually { clock.sleepers == 1 })
         #expect(service.calls.isEmpty)
         #expect(try row(added).status == "Added by you from example-labs · Halo hasn't checked yet that it runs")
-        lowPower.withLock { $0 = false }
+        machine.lowPower.withLock { $0 = false }
         clock.advance(by: AddedModels.retryInterval)
         #expect(await eventually { service.quickChecks == 1 })
     }

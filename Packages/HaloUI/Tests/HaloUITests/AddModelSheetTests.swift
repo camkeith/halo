@@ -55,20 +55,19 @@ import Testing
         try body()
     }
 
-    /// Every element in reading order, by role and label.
-    private func elements(in window: NSWindow) -> [(role: String, label: String, object: NSObject)] {
+    /// Every element in reading order: its role, the name it goes by, and everything it says.
+    private func elements(in window: NSWindow) -> [(role: String, label: String, words: [String], object: NSObject)] {
         window.contentView?.layoutSubtreeIfNeeded()
-        var found: [(String, String, NSObject)] = []
+        var found: [(String, String, [String], NSObject)] = []
         func walk(_ element: NSObject, _ depth: Int) {
             func attribute(_ name: String) -> Any? {
                 let selector = NSSelectorFromString(name)
                 return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
             }
             let role = attribute("accessibilityRole") as? String ?? ""
-            let label =
-                [attribute("accessibilityLabel"), attribute("accessibilityTitle"), attribute("accessibilityValue")]
-                .compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
-            if !label.isEmpty { found.append((role, label, element)) }
+            let words = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
+                .compactMap { attribute($0) as? String }.filter { !$0.isEmpty }
+            if let label = words.first { found.append((role, label, words, element)) }
             guard depth < 40 else { return }
             for case let child as NSObject in attribute("accessibilityChildren") as? [Any] ?? [] {
                 walk(child, depth + 1)
@@ -186,10 +185,11 @@ import Testing
         let window = host(AddModelInput(review: Self.review(.fits)), log)
         defer { window.close() }
         try withAccessibility {
-            let labels = elements(in: window).map(\.label)
-            #expect(labels.contains("example-labs/Example-9B-4bit"))
-            #expect(labels.contains(String(repeating: "ab", count: 20)))
-            #expect(labels.contains("Downloads leave this Mac: huggingface.co and its download network."))
+            let words = elements(in: window).flatMap(\.words)
+            let commit = String(repeating: "ab", count: 20)
+            #expect(words.contains("example-labs/Example-9B-4bit"))
+            #expect(words.contains { $0.contains(commit) }, "VoiceOver reads \(words)")
+            #expect(words.contains("Downloads leave this Mac: huggingface.co and its download network."))
             #expect(buttons(in: window) == ["Back", "Cancel", "Download"])
             try click("Back", in: window)
             try click("Download", in: window)

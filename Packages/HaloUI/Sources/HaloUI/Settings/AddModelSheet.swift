@@ -203,10 +203,13 @@ private struct ReviewPage: View {
         Form {
             Section {
                 ForEach(review.facts) { fact in
-                    LabeledContent(fact.label) {
-                        value(fact)
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if let spoken = fact.spoken {
+                        row(fact)
+                            .help(spoken)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(fact.label) \(spoken)")
+                    } else {
+                        row(fact).textSelection(.enabled)
                     }
                 }
             }
@@ -223,12 +226,13 @@ private struct ReviewPage: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    /// Selectable text reads its own characters to VoiceOver, so the shortened commit is plain text that says all of it.
-    @ViewBuilder private func value(_ fact: AddModelViewState.Fact) -> some View {
-        if let spoken = fact.spoken {
-            Text(fact.value).help(spoken).accessibilityLabel(spoken)
-        } else {
-            Text(fact.value).textSelection(.enabled)
+    private func row(_ fact: AddModelViewState.Fact) -> some View {
+        LabeledContent(fact.label) {
+            Text(fact.value)
+                .haloTextStyle(fact.isIdentifier ? HaloTokens.Typography.monoMeta : HaloTokens.Typography.body)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

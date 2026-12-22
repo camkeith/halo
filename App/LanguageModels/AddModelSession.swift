@@ -9,25 +9,27 @@ import Observation
 /// Search words, typed names and results are never logged.
 @MainActor @Observable final class AddModelSession {
     /// The results so far. `more` asks for the next page and is nil after the last one.
-    struct Page: Sendable {
+    nonisolated struct Page: Sendable {
         var rows: [HubSearch.Row]
         var more: (@Sendable () async throws -> Page)?
     }
 
     /// The two things that reach huggingface.co, so tests need no network.
-    struct Hub: Sendable {
+    nonisolated struct Hub: Sendable {
         var inspect: @Sendable (String) async throws -> AddedModel
         var search: @Sendable (HubSearch.Selection) async throws -> Page
 
         static func live(_ egress: ModelEgressPolicy) -> Hub {
             let review = ModelReview(egress: egress)
             let search = HubSearch(egress: egress)
-            @Sendable func page(_ found: HubSearch.Page) -> Page {
-                Page(rows: found.rows, more: found.hasMore ? { page(try await search.more(found)) } : nil)
-            }
             return Hub(
                 inspect: { try await review.inspect(repository: $0) },
-                search: { page(try await search.start($0)) })
+                search: { page(try await search.start($0), of: search) })
+        }
+
+        private static func page(_ found: HubSearch.Page, of search: HubSearch) -> Page {
+            guard found.hasMore else { return Page(rows: found.rows) }
+            return Page(rows: found.rows, more: { page(try await search.more(found), of: search) })
         }
     }
 
