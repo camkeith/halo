@@ -24,7 +24,7 @@ verify_hosted_suites() {
 
 ## State on 2026-12-21
 
-Checked against the code on `feature/knowledge-graph`, cut from develop `52ee18610`. A box is ticked only when every part of the task was checked. "Partly" means something the task names is missing. "Release list" means a person or a reserved Mac has to do it; nothing in this change claims it.
+Checked against the code on `feature/knowledge-graph`, cut from develop `52ee18610`. Develop `c379aec15` was merged in on 2026-12-22, with agent notes and their migration `v47-ask-steps`. A box is ticked only when every part of the task was checked. "Partly" means something the task names is missing. "Release list" means a person or a reserved Mac has to do it; nothing in this change claims it.
 
 | Task | State | Evidence, and what is missing |
 |---|---|---|

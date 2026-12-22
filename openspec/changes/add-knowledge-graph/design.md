@@ -202,6 +202,7 @@ The lead adopted these so that no open owner decision holds the work. They bind 
 - **`CO_OCCURS` is a table, not edges.** Rewriting edges whenever an episode's 20 names change would delete pins. No reader uses co-occurrence yet.
 - **Activity days** count distinct notes, meetings and occurrences per UTC day. A second version of a note on one day is the same note. They still count a source in Trash, whose relations a reader hides, so they are a hint for drawing and never proof.
 - **Rules (D6).** Keep Separate also refuses a merge through a third record and the Redo of an earlier merge. Always for a name is stored with a hash of everyone who shared it, so a new person with the name is a new question. It is refused, and stops counting, when two of them are kept separate. No rule applies to an invitation: a shared name there stays open.
+- **Ask's tools (add-agent-tools D9).** None of the new writers is a tool. `AgentToolCoverageTests` decides each one: answers to a card and Keep Separate stay the owner's, Replace a workplace and a speaker's person are "not yet", and what a source proposes and the background passes are not commands.
 - **G0.** Each loaded trial of `brain-saturated` records how far the graph and the retrieval index came before the key, while the gate was held and after it opened. The report refuses a trial where either stood still. It does not measure waits of the dictation journal for the database; `vault-*` runs do.
 
 ## Dependency pins
