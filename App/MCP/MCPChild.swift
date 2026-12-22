@@ -53,6 +53,8 @@
                     closeAll()
                     throw .notStarted
                 }
+                // Another process that Halo starts must not hold this program's input open.
+                for descriptor in pair { _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC) }
                 pipes.append(pair)
             }
 
