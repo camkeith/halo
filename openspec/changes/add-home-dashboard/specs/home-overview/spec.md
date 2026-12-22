@@ -1,0 +1,59 @@
+# Spec Delta: home-overview
+
+## ADDED Requirements
+
+### Requirement: Home opens on Overview
+
+Home SHALL offer Overview, Timeline and List, and SHALL show Overview when no choice is stored. The first launch with this change SHALL forget a stored Home mode once. ⌥⌘0 SHALL show Overview and the chords of the other modes SHALL not change.
+
+#### Scenario: First launch after the update
+- **WHEN** `library.mode.home` holds `list` and this build opens for the first time
+- **THEN** Home shows Overview
+
+#### Scenario: A choice is kept
+- **WHEN** the person then picks Timeline and opens Halo again
+- **THEN** Home shows Timeline
+
+### Requirement: Parts with nothing to say are not drawn
+
+Overview SHALL draw, in this order, the dictation key with this week's count, Now, Needs attention, Due, Since yesterday and Today so far, and SHALL leave out any part with no content, heading included. Text SHALL wrap. Lengths of time SHALL carry units.
+
+#### Scenario: Quiet day
+- **WHEN** nothing is on now, due or wrong and nothing was made today or yesterday
+- **THEN** Overview shows the key and one sentence naming the last dictation
+
+### Requirement: Now
+
+Now SHALL show the meeting being recorded or paused with the time it began, and the calendar's now and next line when Halo has full calendar access. Overview SHALL never ask for calendar access.
+
+#### Scenario: Calendar not allowed
+- **WHEN** calendar access was never asked for or was denied
+- **THEN** Overview has no calendar line and no prompt appears
+
+### Requirement: Needs attention
+
+Overview SHALL list each cause that makes the status menu say "Halo Needs Attention", with one button that leads to the fix.
+
+#### Scenario: Skipped step
+- **WHEN** the person skipped the typing step in setup
+- **THEN** neither place mentions typing
+
+### Requirement: Due
+
+Due SHALL list open and waiting action items whose due day is today or earlier, oldest due day first, at most five, then the number left. Opening one SHALL show its line without playing the recording.
+
+#### Scenario: No due day
+- **WHEN** an open action item has spoken due words and no day
+- **THEN** it is not in Due
+
+### Requirement: Since yesterday and Today so far
+
+Since yesterday SHALL be drawn before noon until hidden, with yesterday's counts and recovered dictations. Today so far SHALL count today's dictations and meetings, leaving out a kind with none, and list at most five of the newest.
+
+#### Scenario: Only dictations today
+- **WHEN** there are 3 dictations and no meetings today
+- **THEN** the figures name dictations and do not mention meetings
+
+#### Scenario: Back
+- **WHEN** the person opens an item from Overview and goes back
+- **THEN** Overview is shown at the scroll position it had
