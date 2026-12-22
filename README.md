@@ -18,6 +18,7 @@ Halo is a Mac app that types what you say in any app, keeps your meetings, notes
 Hold Fn, speak, and let go. Halo types the words where your cursor is. It leaves out the “um” and follows you when you change your mind: say “um can you send Jon the deck on Thursday no wait Friday” and it types “Can you send Jon the deck on Friday?”
 
 - **It learns your words.** Correct a name once, or read a few sentences aloud to teach it several.
+- **It writes to fit where you are.** A text to a friend loses its final period, an email gets its greeting and sign-off on lines of their own, and each app can have its own language.
 - **Nothing gets lost.** With no text field in front of you, the words wait in your library. Undo any of Halo’s edits there.
 - **Change text by voice.** Select text in a note or in any app, hold Fn with Control and say “make this friendlier”. Halo shows the result first, replaces your selection only when you press Return, and offers Undo.
 - **93.7% word accuracy** on 10,276 short public English recordings, before cleanup. That is 100 minus the word error rate of 6.33%. Your voice, room and microphone will differ. [How it was measured](docs/benchmarks/methodology.md)

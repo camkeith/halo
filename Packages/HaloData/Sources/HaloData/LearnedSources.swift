@@ -208,6 +208,7 @@ enum LearnedSources {
         for id in dictationIDs {
             let trashed = try Bool.fetchOne(
                 db, sql: "SELECT trashed_at IS NOT NULL FROM dictation WHERE id = ?", arguments: [id])
+            try removeWritingSigns(db, dictationID: id, erasing: erasing || trashed == true)
             if erasing || trashed == true {
                 erased.append(id)
             } else {

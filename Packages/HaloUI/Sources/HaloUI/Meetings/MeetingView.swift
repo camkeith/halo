@@ -880,11 +880,7 @@ struct MeetingRowView: View {
                 // The speaker and the time beside it stand on its first line, as they do beside a `Text`.
                 .alignmentGuide(.firstTextBaseline) { _ in MeetingRowText.firstBaseline }
         } else {
-            Text(row.text)
-                .haloTextStyle(HaloTokens.Typography.readingHuman)
-                .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.textToken.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            MeetingRowPlainText(row: row, cited: cited)
         }
     }
 }

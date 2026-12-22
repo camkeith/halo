@@ -765,6 +765,7 @@ import Testing
         transcript_segment: id meeting_id track pass start_ms end_ms taint gated speaker_moved
         vault_recovery_confirmation: singleton envelope_digest proof
         vocabulary_tombstone: id created_at
+        writing_sign: id kind trait value source dictation_id day
         """
 
     /// Every watched column alone, on a copy of its table (audit run-1): text that only grows is quiet, also after white
@@ -973,6 +974,9 @@ import Testing
         _ = try await store.addSnippet(trigger: "\(word) sign", expansion: "\(word) regards", at: start)
         _ = try await store.recordCandidate(
             wrong: "\(word)a", right: "\(word)b", from: .dictation(dictation), at: start)
+        try await store.recordWritingSigns(
+            [StyleSign(trait: .finalPeriod, value: .keep)], kind: .email, source: .correction,
+            from: .dictation(dictation), at: start)
         // Meetings.
         let meeting = try await f.meeting("\(word) agreed with Jon Harbor")
         _ = try await f.summary(of: meeting, with: word)

@@ -159,6 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var personalizationStore: PersonalizationStore?
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
     private var teachHalo: TeachHaloWiring?
+    /// The learned habits of writing style (add-writing-styles-and-languages D8), once notices exist.
+    private var styleNotice: StyleNotice?
     private var teachHaloService: TeachHaloService?
     #if DEBUG
         private var graphRendererSpikeWindow: NSWindow?
@@ -339,7 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
                 quiet: QuietGate(isHeld: { coordinator.isGuardHeld }, heldChanges: coordinator.guardChanges()),
                 speechPin: { [settings = wiring.settings] in settings.speechPin },
-                language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
+                language: { [settings = wiring.settings] in settings.mainLanguage }, cleanupGate: cleanupGate)
             selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
             self.selfTests = selfTests
             // A pass over a stored dictation takes the engine dictation would use for its language (D9).
@@ -1213,7 +1215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MeetingCoordinator.Dependencies(
                 store: store, speech: speechClient, makeMic: { hub.client(role: .standard) },
                 makeSystemAudio: { SystemAudioTap() }, probe: SystemAudioTap.Probe(), calendar: calendar,
-                settings: meetingSettings, language: { dictationSettings.language }, power: SystemPowerAssertion(),
+                settings: meetingSettings, language: { dictationSettings.mainLanguage }, power: SystemPowerAssertion(),
                 sleep: SystemSleepNotifier(), freeBytes: { freeSpace(at: root) }, route: { route.route },
                 hideState: { controller.hideState }, presentingChord: { nil },
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
@@ -1520,8 +1522,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hooks: PersonalizationStore.Hooks(
                 publish: { vocabulary.publish($0) },
                 prepareBoosting: { await speechClient.prepareBoosting(enabled: $0) },
-                learned: { [weak self] term, alias, id in self?.showLearned(term: term, alias: alias, changeSetID: id) }
-            ))
+                learned: { [weak self] term, alias, id in
+                    self?.showLearned(term: term, alias: alias, changeSetID: id)
+                },
+                habits: { [weak self] habits, announces in
+                    if let notice = self?.styleNotice {
+                        notice.publish(habits, announces: announces)
+                    } else {
+                        dictation.cleanupSettings.habits = habits
+                    }
+                }))
         personalizationStore = personal
         vocabulary.store = personal
         teachHalo?.store = personal
@@ -1530,6 +1540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryModel.state.offersWordCalibration = !libraryDefaults.bool(forKey: Self.calibrationOfferDone)
         Task {
             await personal.rebuild()
+            await personal.refreshHabits(announces: false)
             observeBoostingModel()
         }
         if let history { Task { await personal.follow(history.changes()) } }
@@ -1580,7 +1591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         status: self?.selfTests?.speechStatus, dictating: Self.isDictating(controller.state),
                         meeting: self?.meetingIsRecording ?? false)
                 },
-                language: { settings.language },
+                language: { settings.mainLanguage },
                 preferredEngine: { [weak self] in
                     self?.selfTests?.preferredEngine(pin: settings.speechPin) ?? settings.speechPin
                 },
@@ -1601,7 +1612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 undo: { [weak self] in await self?.personalizationStore?.undoTeachWords($0, words: $1) ?? false },
                 boostingMissing: { [weak self] in
-                    guard settings.language == .en else { return false }
+                    guard settings.mainLanguage == .en else { return false }
                     if case .ready = self?.resourceCoordinator?.readiness[boosting] { return false }
                     return true
                 },
@@ -2242,7 +2253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
                         }
                     }),
-                showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
+                showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") },
+                styleNotice: { [weak self] in self?.styleNotice }))
     }
 
     /// Reset Settings for Ask: the Quick Ask timeout, Keep chats, the model and web search. Chats stay.
@@ -2484,6 +2496,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notices.bar = bar
         notices.toast = notificationToasts
         notices.status = statusItemController
+        // The Language menus, once a choice can say what it changed (add-writing-styles-and-languages D7).
+        let languages = LanguageSwitch(
+            LanguageSwitch.Dependencies(
+                settings: settings, front: { [weak wiring] in wiring?.dictationApp },
+                ownBundleID: Bundle.main.bundleIdentifier, dictating: { Self.isDictating(controller.state) },
+                post: { [weak notices] toast in _ = notices?.postToast(toast) },
+                openLanguages: { [weak self] in
+                    self?.settingsController()?.showDictation(section: DictationSettingsViewState.languageSectionID)
+                }))
+        tools.languageSwitch = languages
+        wiring.switchLanguage = { languages.next() }
+        styleNotice = StyleNotice(
+            StyleNotice.Dependencies(
+                cleanup: wiring.cleanupSettings, store: { [weak self] in self?.personalizationStore },
+                post: { [weak notices] toast in _ = notices?.postToast(toast) },
+                retire: { [weak notices] in notices?.retireToast(key: $0) },
+                show: { [weak self] kind in
+                    self?.settingsController()?.showDictation(section: WritingStyleRowsState.sectionID, style: kind)
+                }))
         // Writing says why after a macOS update while the usual engine recompiles (add-model-self-test D16).
         let gettingReady: @MainActor () -> Bool = { [weak self] in
             self?.selfTests?.gettingReadyAfterUpdate(pin: settings.speechPin) ?? false
@@ -2739,7 +2770,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = wiring.settings
         let teach = TeachHaloWiring(
             environment: TeachHaloWiring.live(
-                accessibility: wiring.accessibility, spelling: wiring.commonWords, language: { settings.language },
+                accessibility: wiring.accessibility, spelling: wiring.commonWords, language: { settings.mainLanguage },
                 lastText: { controller.lastTranscript?.text }),
             show: { [weak self] in self?.showPersonal($0) })
         teachHalo = teach
