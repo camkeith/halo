@@ -22,7 +22,7 @@ Hold Fn, speak, and let go. Halo types the words where your cursor is. It leaves
 - **It learns your words.** Correct a name once, or read a few sentences aloud to teach it several.
 - **It writes to fit where you are.** A text to a friend loses its final period, an email in English gets its greeting and sign-off on lines of their own, and each app can have its own language.
 - **Nothing gets lost.** With no text field in front of you, the words wait in your library. Undo any of Halo’s edits there.
-- **Change text by voice.** Select text in a note or in another app, hold Fn with Control and say “make this friendlier”. Halo shows the result first and replaces your selection only when you press Return, and you can undo it.
+- **Change text by voice.** Select text in a note or in another app, hold Fn with Control and say “make this friendlier”. Halo shows the result first and replaces your selection only when you press Return or click Replace, and you can undo it.
 - **93.7% word accuracy** on 10,276 short public English recordings, before cleanup. That is 100 minus the word error rate of 6.33%. Your voice, room and microphone will differ. [How it was measured](docs/benchmarks/methodology.md)
 
 <!-- Task 8.3: screenshot, shot 2. -->
@@ -37,7 +37,7 @@ Press Option-Command-R to record a call or a conversation. Halo records your mic
 
 Write Markdown notes with links, tags and version history, or bring in an Obsidian vault. Then ask: Halo answers from your notes, meetings and dictations, and numbers every source so you can open it and check. With an optional 347 MB download, search also finds what you meant when the words differ. Add the people and companies you work with, and the Graph shows what connects them, and what did at an earlier date.
 
-In a note, hold Fn and Control and say what to do, such as “make a table of who does what by when”. Halo shows the result first, and the note changes only when you press Return.
+In a note, hold Fn and Control and say what to do, such as “make a table of who does what by when”. Halo shows the result first, and the note changes only when you press Return or click Insert.
 
 <!-- Task 8.3: screenshots, shots 4 and 5. -->
 

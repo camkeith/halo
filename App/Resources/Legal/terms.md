@@ -57,7 +57,7 @@ The checksums Halo shows for its models identify the model files, not you. A voi
 
 ## Recording and consent
 
-This build uses the microphone for dictation and voice commands, for the meetings you record and while you read words aloud to teach Halo, and, when you allow Meeting audio, records the sound other apps play during a meeting, such as the other side of a call. Halo never starts recording a meeting on its own. It keeps the audio of your dictations and meetings in the encrypted library for as long as your audio settings allow, so that you can replay or transcribe them again.
+This build uses the microphone for dictation and voice commands, for the meetings you record, while you read words aloud to teach Halo and to show the microphone's level in setup and Settings, and, when you allow Meeting audio, records the sound other apps play during a meeting, such as the other side of a call. Halo never starts recording a meeting on its own. It keeps the audio of your dictations and meetings in the encrypted library for as long as your audio settings allow, so that you can replay or transcribe them again.
 
 You are responsible for every recording you make with Halo. Before you record a conversation, you are responsible for telling the people in it and getting their consent, and for following the recording and privacy laws that apply where you and they are. Some places require everyone's consent before a conversation is recorded, and some require notice at work or in a meeting. When the people in a call are in different places, the strictest of those laws can apply.
 
