@@ -252,6 +252,46 @@ extension MeetingReplayReaderTests {
         #expect(page.reader.isFollowing)
     }
 
+    /// The person's wheel, scroller and Page Down are theirs also in the grace after a layout, here the one that lines
+    /// above the page getting fewer words start.
+    @Test(arguments: ["wheel", "scroller", "Page Down"])
+    func thePersonsMoveInALayoutsGraceIsTheirs(_ way: String) async throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        var longer = Self.call(300)
+        for index in 30...49 { longer[index].text += String(repeating: "and it goes on for longer ", count: 12) }
+        let page = try Page(longer)
+        defer { page.window.close() }
+        page.seek(to: 200.5, 1)
+        #expect(try await page.settles { page.shows(50) })
+        try await page.play(for: 0.6)
+        let line = try #require(page.texts.first { $0.string.hasPrefix("Segment 50 ") })
+        if way == "Page Down" { #expect(page.window.makeFirstResponder(line)) }
+        try #require(try await Self.settle(page.host) { !page.reader.isHoldingForLayout })
+        try #require(page.reader.isFollowing)
+        page.host.rootView = Page.view(Self.call(300), reader: page.reader)
+        page.host.layoutSubtreeIfNeeded()
+        try #require(page.reader.isHoldingForLayout)
+        let before = page.y
+        switch way {
+        case "wheel":
+            let wheel = try #require(
+                CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 10, wheel2: 0, wheel3: 0))
+            page.scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        case "scroller":
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: page.scroll)
+            page.scroll.contentView.scroll(to: NSPoint(x: 0, y: before - 120))
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: page.scroll)
+        default:
+            page.window.press(121, NSPageDownFunctionKey)
+        }
+        #expect(page.reader.isHoldingForLayout, "still in the grace")
+        #expect(try await Self.settle(page.host) { !page.reader.isFollowing })
+        let at = page.y
+        try await page.play(for: 0.8)
+        #expect(abs(page.y - at) < 300, "the page stays where the person put it")
+    }
+
     /// A busy Mac can hold the layouts after another size back past the grace's 100 ms. They still move the page
     /// without the person, and a move after a layout pass in which the page held still is the person's again.
     @Test func aLayoutHeldBackByAStallIsNotThePerson() async throws {
@@ -277,7 +317,8 @@ extension MeetingReplayReaderTests {
         let layouts = Layouts(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
         layouts.clip = page.scroll.contentView
         try #require(page.window.contentView?.superview).addSubview(layouts)
-        page.window.setContentSize(NSSize(width: 700, height: 600))
+        // Only the height, so no line wraps again: the content keeps its height and starts no grace of its own.
+        page.window.setContentSize(NSSize(width: 800, height: 500))
         // Within the grace, once the new size is laid out.
         try await page.play(for: 0.04)
         layouts.passes = 2

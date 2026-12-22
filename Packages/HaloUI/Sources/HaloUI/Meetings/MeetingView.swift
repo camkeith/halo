@@ -649,11 +649,13 @@ struct MeetingRowView: View {
         .accessibilityLabel(cited ? "Cited. \(row.accessibilityLabel)" : row.accessibilityLabel)
         .accessibilityHint(row.speakerHint ?? "")
         .accessibilityActions {
-            if let play { Button(MeetingViewState.playFromHere, action: play) }
-            if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
-            ForEach(lineActions.filter { $0.run != nil }, id: \.title) { action in
+            // SwiftUI gives VoiceOver these last first, so VoiceOver offers Play from Here, Speakers…, then the line's
+            // own actions.
+            ForEach(lineActions.filter { $0.run != nil }.reversed(), id: \.title) { action in
                 Button(action.title) { action.run?() }
             }
+            if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
+            if let play { Button(MeetingViewState.playFromHere, action: play) }
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
@@ -717,12 +719,12 @@ struct MeetingRowView: View {
     }
 
     private var speakerText: some View {
-        Text(MeetingSpeakerNames.isolated(row.speakerName))
+        Text(row.gutterName)
             .haloTextStyle(Self.speakerStyle)
             .foregroundStyle(cited ? HaloTokens.Color.ink.color : row.labelToken.color)
             .lineLimit(1)
             // A long name is cut in its gutter; the tag shows it whole.
-            .help(row.speakerHint ?? (row.speakerID == nil ? "" : MeetingSpeakerNames.isolated(row.speakerName)))
+            .help(row.gutterHelp)
     }
 
     private var text: some View {
