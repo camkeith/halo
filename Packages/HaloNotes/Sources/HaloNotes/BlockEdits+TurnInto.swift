@@ -754,7 +754,9 @@ extension BlockEdits.Document {
             default: false
             }
         }()
-        var number = startingNumber(before: changes)
+        // The next number and the step to the one after it, for items right in the item whose content is at `outer`.
+        var count = (next: 1, step: 1)
+        var outer = Int.max
         var previous: MarkedLine?
         // The line of words directly above, a removed underline or fence between them left out.
         var above: MarkedLine?
@@ -808,8 +810,13 @@ extension BlockEdits.Document {
                 let indent = indent(of: mark, shift: shift, known: &enclosing)
                 let columns = Array(indent.utf16).columns(0, indent.utf16.count)
                 while let last = numbering.last, columns < last.column { numbering.removeLast() }
-                let prefix = prefix(for: target, mark, indent: indent, number: numbering.last?.next ?? number)
-                if numbering.isEmpty { number += 1 } else { numbering[numbering.count - 1].next += 1 }
+                if target == .numberedList, numbering.isEmpty {
+                    let around = enclosingColumn(of: mark, known: &enclosing)
+                    if around < outer { count = numbersGoingOn(at: mark.indentColumns, before: changes) }
+                    outer = min(outer, around)
+                }
+                let prefix = prefix(for: target, mark, indent: indent, number: numbering.last?.next ?? count.next)
+                if numbering.isEmpty { count.next += count.step } else { numbering[numbering.count - 1].next += 1 }
                 pieces.append(minimal(NSRange(mark.line.start, mark.contentStart), prefix))
                 let marker = Array(prefix.utf16)
                 // Past the new marker, without its task box.
@@ -942,14 +949,13 @@ extension BlockEdits.Document {
 
     func bulletString(_ unit: UInt16) -> String { UnicodeScalar(unit).map { String(Character($0)) } ?? "-" }
 
-    /// The number a numbered conversion starts at: one more than a numbered item at the same indent directly
-    /// above, else 1.
-    func startingNumber(before changes: [Change]) -> Int {
-        guard let firstLine = firstLine(of: changes), let above = previousLine(before: firstLine.start),
-            let item = itemMarker(above), let number = item.number,
-            item.indentColumns == marked(firstLine).indentColumns
-        else { return 1 }
-        return number + 1
+    /// The number of a new numbered item at `columns`, and the step to the next one: on from the last item of the list
+    /// above the changed lines that it joins, else from 1. A list that repeats one number goes on repeating it.
+    func numbersGoingOn(at columns: Int, before changes: [Change]) -> (next: Int, step: Int) {
+        guard let start = firstLine(of: changes)?.start, let last = lastItem(at: columns, before: start),
+            let number = last.number, let next = numberAfter(last)
+        else { return (1, 1) }
+        return (next, next == number ? 0 : 1)
     }
 
     /// The replacement of `range` by `text` trimmed to the units that differ, so unchanged marker characters

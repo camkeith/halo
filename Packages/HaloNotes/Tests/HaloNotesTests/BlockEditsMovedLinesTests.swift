@@ -318,4 +318,29 @@ import Testing
         let edit = BlockEdits.turnInto(.heading(2), in: note, selection: NSRange(location: 4, length: 0))
         #expect(edit?.change.text.hasSuffix("\n    code") == true)
     }
+
+    /// Numbered List goes on from the last item of the list the line joins, whatever that item holds, and each level it
+    /// comes out to goes on from its own.
+    @Test func numberedListCountsOnInTheListItJoins() {
+        for (marked, after) in [
+            ("1. a\n   - x\n- b‸", "1. a\n   - x\n2. b"),
+            ("1. a\n   1. x\n   2. y\n- b‸", "1. a\n   1. x\n   2. y\n2. b"),
+            ("1. a\n   more\n- b‸", "1. a\n   more\n2. b"),
+            ("1. a\n\n- b‸", "1. a\n\n2. b"),
+            ("1. a\n\n   more\n\nb‸", "1. a\n\n   more\n\n2. b"),
+            ("1. a\n   1. b\n      - x\n   - c‸", "1. a\n   1. b\n      - x\n   2. c"),
+            ("1. a\n1. b\n«- c\n- d»", "1. a\n1. b\n1. c\n1. d"),
+            ("1. a\n   «- b\n   - c\n- d»", "1. a\n   1. b\n   2. c\n2. d"),
+            ("- a\n  «- b\n  - c\n- d\n- e»", "- a\n  1. b\n  2. c\n1. d\n2. e"),
+            ("1. a\n   - x\n«- b\n  - c\n- d»", "1. a\n   - x\n2. b\n   1. c\n3. d"),
+            // Words between them end the list.
+            ("1. a\n\nWords\n\n- b‸", "1. a\n\nWords\n\n1. b"),
+            ("- a\n  1. x\n- b‸", "- a\n  1. x\n1. b"),
+        ] {
+            let (note, selection) = Marked.parse(marked)
+            let edit = BlockEdits.turnInto(.numberedList, in: note, selection: selection)
+            #expect(edit?.change.text == after, "\(note.debugDescription)")
+            if let edit { expectOnlyChanged(note, edit.change) }
+        }
+    }
 }
