@@ -75,14 +75,14 @@ enum FloatingBarStateMap {
 
     static func input(
         _ state: DictationState, presentation: Presentation, notice: HaloNotice? = nil,
-        levelDBFS: Double, reduceMotion: Bool, at: Date
+        levelDBFS: Double, reduceMotion: Bool, at: Date, language: ShownLanguage? = nil
     ) -> FloatingBarInput {
         if let notice, presentation.allowsNotice(notice) {
             return FloatingBarInput(kind: .notice(notice), levelDBFS: levelDBFS, reduceMotion: reduceMotion, at: at)
         }
         return FloatingBarInput(
             kind: inputKind(state, presentation: presentation), levelDBFS: levelDBFS,
-            reduceMotion: reduceMotion, at: at, markOnly: presentation.showsCaptureIndicator)
+            reduceMotion: reduceMotion, at: at, markOnly: presentation.showsCaptureIndicator, language: language)
     }
 }
 
@@ -256,7 +256,8 @@ enum FloatingBarStateMap {
             state, presentation: presentation, notice: notice?.notice,
             levelDBFS: dictation.level,
             reduceMotion: reduceMotion,
-            at: Date())
+            at: Date(),
+            language: dictation.announcer.language.map { ShownLanguage($0) })
         input.command = dictation.isCommand
         if case .finalizing = input.kind { input.gettingReady = gettingReady() }
         if input.markOnly, input.kind == .idle {
@@ -406,7 +407,7 @@ enum FloatingBarStateMap {
         guard input.levelDBFS.isFinite, input.levelDBFS > FloatingBarMotion.stoppedLevelDBFS else { return nil }
         return FloatingBarInput(
             kind: .listening(labeled: labeled), levelDBFS: input.levelDBFS, reduceMotion: input.reduceMotion,
-            at: input.at)
+            at: input.at, language: input.language)
     }
 
     private func hideCurrent() {

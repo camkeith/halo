@@ -137,6 +137,67 @@ import Testing
         #expect(reader.reads.count > 1)
     }
 
+    /// Every tensor is used once after its reads, and dictation can stop that too.
+    @Test func checksTheGateBeforeItMapsATensor() async throws {
+        try await writeTinyModel()
+        let reader = RecordingReader()
+        let gate = CountingGate()
+        var options = LoaderOptions.background
+        options.mapDevice = .cpu
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                _ = try await HaloLoader(options: options, gate: gate, reader: reader)
+                    .load(spec: Self.tinySpec, from: directory)
+            }
+        }
+        // The tiny model's tensors are smaller than a chunk, so each has one read.
+        #expect(!reader.reads.isEmpty)
+        #expect(gate.count.load(ordering: .relaxed) == 2 * reader.reads.count)
+    }
+
+    /// A key pressed after a tensor's last read stops the loader before it submits the use of that tensor.
+    @Test func aHeldGateStopsAMappingUntilReleased() async throws {
+        try await writeTinyModel()
+        let reader = RecordingReader()
+        let gate = HoldAfterFirstChunk()
+        let maps = CountingGate()
+        var options = LoaderOptions(threads: 1, qos: .utility)
+        options.mapDevice = .cpu
+        options.onMap = { _ in maps.waitWhileHeld() }
+        let loader = HaloLoader(options: options, gate: gate, reader: reader)
+        let spec = Self.tinySpec
+        let directory = directory
+        let load = Task {
+            try await withError {
+                try await Device.withDefaultDevice(.cpu) {
+                    _ = try await loader.load(spec: spec, from: directory)
+                }
+            }
+        }
+        let deadline = ContinuousClock.now + waitLimit(.seconds(10))
+        while !gate.isParked, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(gate.isParked)
+        // The first tensor is smaller than a chunk: it is read whole, and not used yet.
+        #expect(reader.reads.count == 1)
+        #expect(maps.count.load(ordering: .relaxed) == 0)
+        gate.release()
+        try await load.value
+        #expect(maps.count.load(ordering: .relaxed) == reader.reads.count)
+    }
+
+    /// Only a language model's load maps for the GPU; the reads behave as before.
+    @Test func aLanguageModelLoadsWithItsTensorsMappedOnTheGPU() {
+        let loader = MLXModelLoader(gate: OpenChunkGate())
+        for initiator in [LoadInitiator.owner, .background] {
+            let options = loader.options(initiator)
+            let base: LoaderOptions = initiator == .owner ? .ownerInitiated : .background
+            #expect(options.mapDevice == .gpu)
+            #expect(options.threads == base.threads)
+            #expect(options.qos == base.qos)
+            #expect(base.mapDevice == nil)
+        }
+    }
+
     @Test func refusesASanitizeThatComputesATensor() async throws {
         try Data(#"{"model_type": "halo_stacking"}"#.utf8).write(to: directory.appending(path: "config.json"))
         try withError {
@@ -196,6 +257,12 @@ import Testing
         #expect(LoaderOptions.background.chunkBytes == 32 << 20)
         #expect(LoaderOptions(threads: 1, qos: .utility, chunkBytes: 64 << 20).chunkBytes == 32 << 20)
     }
+}
+
+/// Never holds; counts how often it was asked.
+final class CountingGate: ChunkGate {
+    let count = Atomic<Int>(0)
+    func waitWhileHeld() { count.add(1, ordering: .relaxed) }
 }
 
 /// Records every span the loader reads, then reads it.

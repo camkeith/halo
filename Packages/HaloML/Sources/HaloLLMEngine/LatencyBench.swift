@@ -52,8 +52,12 @@
             /// Tokens after the first over the time they took, streaming included; only for 256 decoded tokens.
             var decodeTokPerSec: Double?
             var loadMs: Int?
+            /// The longest use of one tensor to map it for the GPU, on `load`: `longestStepMs` does not see that work.
+            var longestMapMs: Double?
             var peakBytes: Int64
             var longestStepMs: Double
+            /// Operations per GPU command buffer in effect for this process, or nil where MLX keeps its own default.
+            var operationsPerBuffer: Int?
             var digest: String
             /// The Ask task's score, on `askTurn`.
             var passed: Bool?
@@ -69,6 +73,20 @@
                 lock.withLock {
                     defer { last = nil }
                     return last
+                }
+            }
+        }
+
+        /// The longest mapping of a tensor since the last `take`, from the loader's threads.
+        final class Mapping: @unchecked Sendable {
+            private let lock = NSLock()
+            private var longest: Duration?
+
+            func record(_ duration: Duration) { lock.withLock { longest = max(longest ?? .zero, duration) } }
+            func take() -> Duration? {
+                lock.withLock {
+                    defer { longest = nil }
+                    return longest
                 }
             }
         }
@@ -102,6 +120,9 @@
                 note("refused: this binary was built without optimization")
                 return 2
             }
+            // Must stay before any MLX GPU work in this process: MLX reads `MLX_MAX_OPS_PER_BUFFER` on its first GPU
+            // operation and keeps that value, so a buffer length set after it would have no effect (speed-up-answers 3.2). It
+            // emulates the buffer length of the model's tier only, not that Mac's chip default or its memory.
             MemoryPolicy.apply(memoryBytes: (tierMemory[id] ?? 48) * HardwareModelTiers.gibibyte)
             let root =
                 value("-HaloGateModels").map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -130,7 +151,12 @@
             defaults: UserDefaults
         ) async throws {
             let observer = Observer()
-            var environment = ModelManager.Environment.production(gate: GPUGate(), defaults: defaults, root: root)
+            let mapping = Mapping()
+            let gate = GPUGate()
+            var loader = MLXModelLoader(gate: gate.flag)
+            loader.onMap = { mapping.record($0) }
+            var environment = ModelManager.Environment.production(gate: gate, defaults: defaults, root: root)
+            environment.loader = loader
             environment.generationObserver = { observer.record($0) }
             let manager = ModelManager(environment: environment)
 
@@ -170,7 +196,7 @@
                     reusedTokens: output.reusedTokens, generatedTokens: output.tokens.count,
                     ttftMs: output.firstTokenAt.map { ($0 - start).seconds * 1_000 }, wallMs: wall.seconds * 1_000,
                     peakBytes: result.stats.peakBytes, longestStepMs: output.longestStepSeconds * 1_000,
-                    digest: digest(output.tokens))
+                    operationsPerBuffer: MemoryPolicy.operationsPerBufferInEffect, digest: digest(output.tokens))
                 if scenario == "load" { line.loadMs = result.stats.loadMilliseconds }
                 if output.tokens.count == 256, let first = output.firstTokenAt {
                     line.decodeTokPerSec = 255 / (end - first).seconds
@@ -180,7 +206,10 @@
 
             for index in 1...repeats {
                 await manager.unload()
-                try emit(try await request("load", index, chats[0], tools: nil, maxTokens: 1).0)
+                _ = mapping.take()
+                var load = try await request("load", index, chats[0], tools: nil, maxTokens: 1).0
+                load.longestMapMs = mapping.take().map { $0.seconds * 1_000 }
+                try emit(load)
                 for (prompt, messages) in zip(prompts, chats) {
                     let scenario = "ttft\(prompt.tokens)"
                     try emit(try await request(scenario, index, messages, tools: nil, maxTokens: prompt.reply).0)
@@ -202,7 +231,8 @@
                         model: spec.id, repeat: index, scenario: "askTurn", promptTokens: steps.last?.promptTokens ?? 0,
                         generatedTokens: steps.reduce(0) { $0 + $1.generatedTokens }, wallMs: wall.seconds * 1_000,
                         peakBytes: steps.map(\.peakBytes).max() ?? 0,
-                        longestStepMs: steps.map(\.longestStepMs).max() ?? 0, digest: digest(await log.tokens),
+                        longestStepMs: steps.map(\.longestStepMs).max() ?? 0,
+                        operationsPerBuffer: MemoryPolicy.operationsPerBufferInEffect, digest: digest(await log.tokens),
                         passed: outcome.passed))
                 let tools = try fixtures.toolbox.names(for: task).compactMap { fixtures.toolbox.rendered[$0] }
                 for (number, id) in nextTasks.enumerated() {

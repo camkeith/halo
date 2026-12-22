@@ -254,7 +254,7 @@ struct IslandFullScreenState {
         }
         deps.openRow = sources.openRow
         deps.copyRow = sources.copyRow
-        deps.download = { NotchDownload.sample(sources.readiness(), language: sources.settings.language) }
+        deps.download = { NotchDownload.sample(sources.readiness(), language: sources.settings.mainLanguage) }
         deps.gettingReady = sources.gettingReady
         deps.dialPinned = { pinned in controller.setDialPinned(pinned) }
         let settings = sources.settings
@@ -349,6 +349,7 @@ struct IslandFullScreenState {
             surface: surface)
     }
 
+    /// For the language of the app in front, which is what a dictation started now uses.
     private var speechReady: Bool {
         sources.speech()?.engine(for: sources.settings.language) != nil
     }
@@ -424,8 +425,9 @@ struct IslandFullScreenState {
         sources.notices.dictationEnded(last.outcome, sessionID: last.session, context: last.context)
     }
 
-    /// A dictation's own rejected write arrives with its settled signal. A rejected Paste Last write has no session
-    /// (`lastOutcomeSessionID` nil), so each new rejection ID posts the toast again, and with it the announcement.
+    /// A dictation's own rejected write arrives with its settled signal. A rejected Paste Last write, or a Paste Last
+    /// refused during a quit that was then cancelled, has no session (`lastOutcomeSessionID` nil), so each new
+    /// rejection ID posts the toast again, and with it the announcement.
     private func pasteLastRejection(_ controller: DictationController) {
         let rejection = controller.pasteboardRejectionID
         guard rejection != seenPasteboardRejection else { return }
@@ -564,6 +566,7 @@ struct IslandFullScreenState {
         snapshot.lastOutcome = controller.lastOutcome
         snapshot.lastOutcomeDate = controller.lastOutcomeDate
         snapshot.focus = controller.hotkeyFocus
+        snapshot.language = controller.announcer.language.map { ShownLanguage($0) }
         let keeps = sources.keepsDictations()
         snapshot.historyOn = keeps
         snapshot.expectsToKeepDictations = keeps

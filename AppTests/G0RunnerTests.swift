@@ -4,6 +4,7 @@
     import HaloCore
     import HaloData
     import HaloPlatform
+    import Synchronization
     import Testing
 
     @testable import Halo
@@ -59,6 +60,90 @@
                 try await load.waitForExportLoad(meter: meter, deadline: .now + .milliseconds(10)) { nil }
             }
             await load.close()
+        }
+
+        /// Task 6.3: the export panel and this load share one wait before Git packing. A recording, or a Mac that is on
+        /// battery or in use, sends it back to the dictation gate, and only the check that lets packing start counts.
+        @Test func packingWaitsForPowerIdleAndNoRecordingAndCountsOneAdmission() async throws {
+            let answers: [(recording: Bool, ready: Bool)] = [(true, true), (false, false), (false, true)]
+            let gateWaits = Mutex(0)
+            let sleeps = Mutex<[Duration]>([])
+            let counted = Mutex<[VaultWorkCounter]>([])
+            let observe: @Sendable (VaultWorkEvent) -> Void = { event in
+                if case .count(let counter, _, at: _) = event { counted.withLock { $0.append(counter) } }
+            }
+            try await VaultWorkTrace.$observer.withValue(observe) {
+                try await VaultExchange.waitForHistoryReady(
+                    waitForWork: { gateWaits.withLock { $0 += 1 } },
+                    meetingIsRecording: { answers[min(gateWaits.withLock { $0 }, answers.count) - 1].recording },
+                    ready: { answers[min(gateWaits.withLock { $0 }, answers.count) - 1].ready },
+                    sleep: { duration in
+                        #expect(counted.withLock { $0.isEmpty })
+                        sleeps.withLock { $0.append(duration) }
+                    })
+            }
+            #expect(gateWaits.withLock { $0 } == 3)
+            #expect(sleeps.withLock { $0 } == [.milliseconds(500), .milliseconds(500)])
+            #expect(counted.withLock { $0 } == [.acIdleChecks])
+        }
+
+        /// The same wait inside the real export: while power or idle is denied, the Markdown snapshot is staged but no
+        /// pack byte is written and nothing becomes visible. The admitted run is the control.
+        @Test func deniedPowerOrIdlePacksNothingAndPublishesNothing() async throws {
+            let fixture = try VaultSurfaceTests.scratch()
+            defer { try? FileManager.default.removeItem(at: fixture.base) }
+            let store = LocalStore(root: fixture.library, keys: MemoryKeyStore())
+            try await store.open()
+            await store.setNoteIndexer(NoteIndexAdapter())
+            _ = try await store.createNote(title: "Retained", body: "text", at: Date())
+            let before = try FileManager.default.contentsOfDirectory(atPath: fixture.picked.path)
+
+            func export(admitted: Bool) async throws -> (work: [VaultWorkCounter: Int], error: (any Error)?) {
+                let work = Mutex<[VaultWorkCounter: Int]>([:])
+                let denials = Mutex(0)
+                var failure: (any Error)?
+                let observe: @Sendable (VaultWorkEvent) -> Void = { event in
+                    guard case .count(let counter, let amount, at: _) = event else { return }
+                    work.withLock { $0[counter, default: 0] += amount }
+                }
+                do {
+                    _ = try await VaultWorkTrace.$observer.withValue(observe) {
+                        try await VaultExchange.export(
+                            .obsidian(includeHistory: true), from: store, into: fixture.picked,
+                            protecting: [fixture.library], at: Date(), waitForWork: {},
+                            waitForHistory: {
+                                try await VaultExchange.waitForHistoryReady(
+                                    waitForWork: {}, meetingIsRecording: { false }, ready: { admitted },
+                                    sleep: { _ in
+                                        let count = denials.withLock { count in
+                                            count += 1
+                                            return count
+                                        }
+                                        if count == 3 { throw CancellationError() }
+                                    })
+                            })
+                    }
+                } catch {
+                    failure = error
+                }
+                return (work.withLock { $0 }, failure)
+            }
+
+            let denied = try await export(admitted: false)
+            #expect(denied.error is CancellationError)
+            #expect((denied.work[.markdownBytes] ?? 0) > 0)
+            #expect(denied.work[.acIdleChecks] == nil)
+            #expect(denied.work[.packBytes] == nil)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.picked.path) == before)
+
+            let allowed = try await export(admitted: true)
+            #expect(allowed.error == nil)
+            #expect((allowed.work[.acIdleChecks] ?? 0) > 0)
+            #expect((allowed.work[.packBytes] ?? 0) > 0)
+            #expect(
+                FileManager.default.fileExists(
+                    atPath: fixture.picked.appending(path: "Halo Notes").appending(path: "History.git").path))
+            await store.close()
         }
 
         @Test func vaultImportWorkloadUsesItsRealTemporaryDirectory() async throws {

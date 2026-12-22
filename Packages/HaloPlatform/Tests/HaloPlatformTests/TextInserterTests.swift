@@ -556,6 +556,8 @@ struct TextInserterTests {
 
         #expect(result.verify == .verified)
         #expect(result.restore == .skippedPolicy)
+        // Halo had read the clipboard, so the change is reported; the dictated words stay, as before.
+        #expect(result.clipboardNotRestored)
         #expect(world.snapshot.restores == 0)
         #expect(world.snapshot.clip == .promise(Self.text))
     }
@@ -585,6 +587,202 @@ struct TextInserterTests {
         #expect(result.outcome == .failed(.copiedInstead(.couldNotType, appName: "Notes")))
         #expect(world.snapshot.restores == 0)
         #expect(world.snapshot.clip == .promise(Self.text))
+    }
+
+    // MARK: Borrowed clipboard (a voice command's Undo, add-voice-commands audit B3)
+
+    /// A verified paste of borrowed text gives the clipboard back at once, as any paste does.
+    @Test func borrowedTextPastesAndGivesTheClipboardBack() async {
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .inserted(.verified))
+        #expect(result.restore == .restored)
+        #expect(world.snapshot.clip == .restored)
+    }
+
+    /// A paste the read-back cannot confirm never leaves borrowed text on the clipboard: it is read once more a
+    /// second after the chord, then the clipboard is put back whatever the field shows.
+    @Test func anUnconfirmedBorrowedPasteNeverStaysOnTheClipboard() async throws {
+        world.update { $0.keyLanding = .ignores }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(result.verify == .failed)
+        #expect(result.restore == .restored)
+        #expect(world.snapshot.clip == .restored)
+        #expect(world.snapshot.value.value == "Hi ")
+        let dispatched = try #require(result.dispatchedAt)
+        let restored = try #require(world.snapshot.restoredAt)
+        #expect(restored - dispatched >= TextInserter.unverifiedRestoreDelay)
+    }
+
+    /// A slow app that takes the paste after the read-back window: the second read sees it (audit note 2).
+    @Test func aBorrowedPasteThatLandsLateIsSeenByTheSecondRead() async {
+        world.update { $0.keyLanding = .late(.milliseconds(500)) }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .inserted(.verified))
+        #expect(result.restore == .restored)
+        #expect(world.snapshot.clip == .restored)
+        #expect(world.snapshot.value.value == "Hi " + Self.text)
+    }
+
+    /// Without a snapshot to put back (the macOS 27 Ask policy), borrowed text is not pasted at all.
+    @Test func borrowedTextIsNotPastedWhenTheClipboardCannotBeGivenBack() async {
+        let pasteboard = FakePasteboard(world: world)
+        pasteboard.accessBehavior = .ask
+        let result = await inserter(
+            pasteboard: pasteboard, os: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        ).insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(world.snapshot.clip == .user)
+        #expect(world.snapshot.events.isEmpty)
+    }
+
+    /// The clipboard privacy setting changes after Halo read the clipboard: it cannot be put back, so the borrowed
+    /// text is cleared from it, and the result says the clipboard was not restored (the lead's clipboard note).
+    @Test func aSettingChangedAfterABorrowedPasteClearsTheBorrowedText() async {
+        let pasteboard = FakePasteboard(world: world)
+        pasteboard.accessBehavior = .alwaysAllow
+        let result = await inserter(
+            pasteboard: pasteboard, os: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        ).insert(
+            Self.text, into: fakeTarget(.web), onLanded: { _ in pasteboard.accessBehavior = .ask },
+            returnsClipboard: true)
+        #expect(result.outcome == .inserted(.verified))
+        #expect(result.restore == .skippedPolicy)
+        #expect(result.clipboardNotRestored)
+        #expect(world.snapshot.clip == .cleared)
+    }
+
+    /// The pasteboard refuses the restore after an unconfirmed borrowed paste: nothing of Halo's stays, and the result
+    /// says the clipboard was not restored.
+    @Test func aRefusedRestoreAfterABorrowedPasteIsReported() async {
+        world.update { $0.keyLanding = .ignores }
+        let pasteboard = FakePasteboard(world: world)
+        pasteboard.rejectsRestore = true
+        let result = await inserter(pasteboard: pasteboard).insert(
+            Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(result.restore == .rejected)
+        #expect(result.clipboardNotRestored)
+        #expect(world.snapshot.clip == .cleared)
+        #expect(world.snapshot.restores == 1)
+    }
+
+    /// Something copied after Halo's paste is the person's: it is neither restored over nor cleared, and nothing is
+    /// reported, because the clipboard holds what they chose.
+    @Test func aCopyAfterABorrowedPasteIsLeftAlone() async {
+        let pasteboard = FakePasteboard(world: world)
+        let result = await inserter(pasteboard: pasteboard).insert(
+            Self.text, into: fakeTarget(.web),
+            onLanded: { _ in _ = pasteboard.writePlain("mine", markers: false, dictated: false) },
+            returnsClipboard: true)
+        #expect(result.restore == .skippedChanged)
+        #expect(!result.clipboardNotRestored)
+        #expect(world.snapshot.clip == .plain("mine"))
+        #expect(world.snapshot.restores == 0)
+    }
+
+    /// The macOS 27 setting does not let Halo read the clipboard: borrowed text is not pasted, and the restore code
+    /// says why, so Undo's toast can name the setting (round 2, note 6).
+    @Test func aBorrowRefusedByTheClipboardSettingSaysSo() async {
+        let pasteboard = FakePasteboard(world: world)
+        pasteboard.accessBehavior = .default
+        let result = await inserter(
+            pasteboard: pasteboard, os: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
+        ).insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(result.restore == .skippedPolicy)
+        #expect(!result.clipboardNotRestored)
+        #expect(world.snapshot.events.isEmpty)
+    }
+
+    /// A clipboard too large to copy also refuses the borrow, with its own code.
+    @Test func aBorrowWithoutASnapshotSaysWhy() async {
+        let result = await inserter(snapshotter: FakeSnapshotter(world: world, mode: .tooLarge)).insert(
+            Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(result.restore == .skippedLarge)
+        #expect(world.snapshot.events.isEmpty)
+    }
+
+    /// A slow app that shows typed text after the read-back window: borrowed text is read once more a second after the
+    /// keys, as the paste does, so Undo is not reported failed while its text appears (round 2, note 8).
+    @Test func aBorrowedTypedInsertionThatLandsLateIsSeenByTheSecondRead() async {
+        world.update { $0.keyLanding = .late(.milliseconds(500)) }
+        let result = await inserter(pasteKey: nil).insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.route == .typing)
+        #expect(result.outcome == .inserted(.verified))
+        #expect(world.snapshot.value.value == "Hi " + Self.text)
+        #expect(world.snapshot.clip == .user)
+    }
+
+    /// Not borrowed, the same late typed text still fails at once and is copied, as before.
+    @Test func anOrdinaryTypedInsertionHasNoSecondRead() async {
+        world.update { $0.keyLanding = .late(.milliseconds(500)) }
+        let result = await inserter(pasteKey: nil).insert(Self.text, into: fakeTarget(.web))
+        #expect(result.outcome == .failed(.copiedInstead(.couldNotType, appName: "Notes")))
+    }
+
+    /// The store edition's paste leaves the text on the clipboard, so it never takes borrowed text (mutant T7).
+    @Test func theStorePasteNeverTakesBorrowedText() async {
+        let writer = TextInserter(
+            accessibility: world, pasteboard: FakePasteboard(world: world), snapshotter: FakeSnapshotter(world: world),
+            poster: world.makePoster(), clock: world.clock, scope: { .full }, trusted: { _ in true },
+            pasteKey: { 9 }, inputMode: { false }, pasteGate: { _ in true })
+        let result = await writer.insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(world.snapshot.clip == .user)
+        #expect(world.snapshot.events.isEmpty)
+    }
+
+    /// Halo's own window with no text view of its own would copy the words, so it never takes borrowed text (mutant
+    /// T8).
+    @Test func halosOwnWindowNeverTakesBorrowedText() async {
+        let own = OwnWindowText(pid: 4242) { nil }
+        let writer = TextInserter(
+            accessibility: world, pasteboard: FakePasteboard(world: world), snapshotter: FakeSnapshotter(world: world),
+            poster: world.makePoster(), clock: world.clock, scope: { .full }, trusted: { _ in true },
+            pasteKey: { 9 }, inputMode: { false }, ownWindow: own)
+        let result = await writer.insert(Self.text, into: fakeTarget(.native, pid: 4242), returnsClipboard: true)
+        #expect(result.route == .ownWindow)
+        #expect(result.outcome == .cancelled)
+        #expect(world.snapshot.clip == .user)
+        // Not borrowed, the same target gets a copy.
+        let copied = await writer.insert(Self.text, into: fakeTarget(.native, pid: 4242))
+        #expect(copied.outcome == .failed(.copiedInstead(.noTextField, appName: "Notes")))
+    }
+
+    /// A native app whose focused element cannot be read takes the AX write's fallback; the borrow goes with it
+    /// (mutant T9).
+    @Test func theAXWriteFallbackKeepsTheBorrow() async {
+        let target = InsertionTarget(
+            app: FrontmostApp(pid: 4242, bundleID: "com.example.notes", name: "Notes", bundleURL: nil),
+            appClass: .native, focus: .unreadable)
+        let result = await inserter(pasteKey: nil, inputMode: true).insert(
+            Self.text, into: target, returnsClipboard: true)
+        #expect(result.outcome == .cancelled)
+        #expect(world.snapshot.clip == .user)
+        let copied = await inserter(pasteKey: nil, inputMode: true).insert(Self.text, into: target)
+        #expect(copied.outcome == .failed(.copiedInstead(.couldNotType, appName: "Notes")))
+    }
+
+    /// A route that would only copy, or a typed insertion that fails (which would copy), writes nothing to the
+    /// clipboard for borrowed text.
+    @Test func borrowedTextIsNeverCopiedInstead() async {
+        // No paste key under an input mode: clipboard only.
+        let onlyCopy = await inserter(pasteKey: nil, inputMode: true).insert(
+            Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(onlyCopy.outcome == .cancelled)
+        #expect(world.snapshot.clip == .user)
+        // No paste key: typed, and the field ignores it.
+        world.update { $0.keyLanding = .ignores }
+        let typed = await inserter(pasteKey: nil).insert(Self.text, into: fakeTarget(.web), returnsClipboard: true)
+        #expect(typed.route == .typing)
+        #expect(typed.outcome == .cancelled)
+        #expect(world.snapshot.clip == .user)
+        // The same failures copy when the text is not borrowed.
+        let copied = await inserter(pasteKey: nil, inputMode: true).insert(Self.text, into: fakeTarget(.web))
+        #expect(copied.outcome == .failed(.copiedInstead(.couldNotType, appName: "Notes")))
+        #expect(world.snapshot.clip != .user)
     }
 
     @Test func aCopyMeanwhileSkipsTheRestore() async {
@@ -622,6 +820,8 @@ struct TextInserterTests {
         #expect(snapshotter.startCount == 0)
         #expect(pending.isCancelled)
         #expect(result.restore == .skippedPolicy)
+        // Halo never read it, so there is nothing to report.
+        #expect(!result.clipboardNotRestored)
         #expect(world.snapshot.clip == .promise(Self.text))
     }
 

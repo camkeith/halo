@@ -279,6 +279,53 @@ import Testing
         #expect(rig.canvas.commits.last?.content.trailing == (focusTimesOut ? nil : .symbol("character.cursor.ibeam")))
     }
 
+    /// With more than one language the code takes the text cursor's place until the timer starts; a missing field or
+    /// microphone keeps its own symbol (add-writing-styles-and-languages D7).
+    @Test func theLanguageCodeTakesTheTextCursorsPlaceOnly() throws {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        let id = UUID()
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update {
+            $0.state = .listening(.toggle, sessionID: id)
+            $0.language = ShownLanguage(code: "ES", name: "Spanish")
+            $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
+        }
+        #expect(rig.canvas.commits.last?.content.trailing == .text("ES"))
+        #expect(rig.canvas.commits.last?.content.accessibilityValue.hasPrefix("Listening, Spanish") == true)
+        rig.host.silence()
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("mic.slash"))
+        rig.host.silenceCleared()
+        #expect(rig.canvas.commits.last?.content.trailing == .text("ES"))
+        clock.now += 5
+        rig.host.captureElapsedTick()
+        #expect(rig.canvas.commits.last?.content.trailing == .text("00:05"))
+    }
+
+    @Test func aVoiceCommandShowsAndSaysNoLanguage() {
+        let rig = NotchRig(clock: { 10 })
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update {
+            $0.state = .listening(.pushToTalk, sessionID: UUID())
+            $0.isCommand = true
+            $0.language = ShownLanguage(code: "ES", name: "Spanish")
+            $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
+        }
+        #expect(rig.canvas.commits.last?.content.trailing != .text("ES"))
+        #expect(rig.canvas.commits.last?.content.accessibilityValue == "Listening for a command")
+    }
+
+    @Test func aMissingFieldKeepsItsSymbolWithSeveralLanguages() {
+        let rig = NotchRig(clock: { 10 })
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update {
+            $0.expectsToKeepDictations = true
+            $0.language = ShownLanguage(code: "ES", name: "Spanish")
+            $0.focus = HotkeyFocusSnapshot(hasTextField: false, appName: "Notes", isSecure: false)
+        }
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("tray.and.arrow.down"))
+    }
+
     @Test func pausedCaptureDiscardsItsPreviousSilenceReading() {
         let rig = NotchRig(clock: { 10 })
         let id = UUID()

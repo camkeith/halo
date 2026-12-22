@@ -14,6 +14,8 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
     case markMoment
     /// Adds the selected word to the dictionary (add-personalization D13).
     case teachHalo
+    /// The next of the owner's languages for the app in front (add-writing-styles-and-languages D7). No default chord.
+    case switchLanguage
     /// Opens today's note from any app (add-notes-editor D16).
     case openToday
     /// Shows Quick Ask from any app (add-ask D12). Registered by `QuickAskShortcut`, never by `install`.
@@ -31,6 +33,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .recordMeeting: "Record meeting"
         case .markMoment: "Mark moment"
         case .teachHalo: "Teach Halo the selected word"
+        case .switchLanguage: "Switch language"
         case .openToday: "Open Today"
         case .quickAsk: "Quick Ask"
         case .showHaloControls: "Show Halo Controls"
@@ -63,7 +66,8 @@ public struct ShortcutHandlers {
     /// Runs `action`'s handler.
     public func handle(_ action: ShortcutAction) {
         switch action {
-        case .toggleDictation, .pauseDictation, .pasteLastTranscript, .copyLastTranscript, .teachHalo, .recordMeeting:
+        case .toggleDictation, .pauseDictation, .pasteLastTranscript, .copyLastTranscript, .teachHalo, .switchLanguage,
+            .recordMeeting:
             dictation(action)
         // Registered and handled by `QuickAskShortcut` (add-ask D12), never through `install()`.
         case .quickAsk: break
@@ -345,6 +349,7 @@ extension ShortcutAction {
         case .recordMeeting: .recordMeeting
         case .markMoment: .markMoment
         case .teachHalo: .teachHalo
+        case .switchLanguage: .switchLanguage
         case .openToday: .openToday
         case .quickAsk: .quickAsk
         case .showHaloControls: .showHaloControls
@@ -360,7 +365,7 @@ extension ShortcutAction {
     fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
         switch self {
         // Unset, so they cannot take a chord another app uses (add-notes-editor D16).
-        case .toggleDictation, .teachHalo, .openToday: nil
+        case .toggleDictation, .teachHalo, .switchLanguage, .openToday: nil
         // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
@@ -385,6 +390,7 @@ extension ShortcutAction {
 extension KeyboardShortcuts.Name {
     fileprivate static let toggleDictation = Self("toggleDictation")
     fileprivate static let openToday = Self("openToday")
+    fileprivate static let switchLanguage = Self("switchLanguage")
     fileprivate static let pauseDictation = Self(
         "pauseDictation", initial: ShortcutAction.pauseDictation.defaultShortcut)
     fileprivate static let pasteLastTranscript = Self(

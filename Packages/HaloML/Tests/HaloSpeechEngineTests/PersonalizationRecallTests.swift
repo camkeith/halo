@@ -6,10 +6,12 @@ import Testing
 
 @testable import HaloSpeechEngine
 
-/// Stage 1 of the term-recall harness (add-personalization D20). Opt-in only: `TEST_RUNNER_HALO_MODEL_TESTS=1 make
-/// test`, after `make personalization-eval-data`. Transcribes each prepared clip with the installed Ultra, rescores the
-/// pass with CTC boosting at Halo's `cbw 1, minSimilarity 0.6` and at `cbw 0, minSimilarity 0.7` (each clip's call
-/// list as the vocabulary, built as the app builds it), and writes `build/eval/personalization-hypotheses.json`.
+/// Stage 1 of the term-recall harness (add-personalization D20, add-dictionary-recall-bench D4). Opt-in only:
+/// `TEST_RUNNER_HALO_MODEL_TESTS=1 make test`, after `make personalization-eval-data`. Transcribes each prepared clip
+/// with the installed Ultra, rescores the pass with CTC boosting at Halo's `cbw 1, minSimilarity 0.6` and at
+/// `cbw 0, minSimilarity 0.7` (each clip's call list as the vocabulary, built as the app builds it), and, when the
+/// 1,000-term dictionary is built, once more for the cold and the warm use history of that dictionary. It writes
+/// `build/eval/personalization-hypotheses.json` and the run's `build/eval/personalization-run.json`.
 /// Reads prepared local files and the installed store only: no network, no download, nothing written in the store.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_MODEL_TESTS"] == "1"), .serialized)
 struct PersonalizationRecallTests {
@@ -19,6 +21,8 @@ struct PersonalizationRecallTests {
     static let split = ProcessInfo.processInfo.environment["HALO_EARNINGS_SPLIT"] ?? "dev"
     static let data = root.appending(path: "build/eval/earnings22-\(split)")
     static let output = root.appending(path: "build/eval/personalization-hypotheses.json")
+    static let runOutput = root.appending(path: "build/eval/personalization-run.json")
+    static let dictionaryURL = data.appending(path: "dictionary.json")
     static let ctcDirectory = ModelStoreLocation.installDirectory(
         for: HaloCore.ModelRegistry.parakeetCtc110m, root: ModelStoreLocation.defaultRoot())
 
@@ -38,6 +42,25 @@ struct PersonalizationRecallTests {
         let ctcCbw0: String
         let buildMillisecondsCbw1: Double
         let buildMillisecondsCbw0: Double
+        /// The 1,000-term dictionary rows (add-dictionary-recall-bench D2); nil when it is not built.
+        let ctcCold: String?
+        let ctcWarm: String?
+        let coldTerms: Int?
+        let warmTerms: Int?
+    }
+
+    /// The 1,000-term dictionary `Evals/personalization/dictionary.py build` writes (D1). `kinds` is one character
+    /// per term: `n` for a name of the split's keyword lists, `d` for a drawn distractor.
+    struct Dictionary1000: Decodable {
+        let size: Int
+        let names: Int
+        let drawn: Int
+        let digest: String
+        let seed: Int
+        let dataset: String
+        let revision: String
+        let kinds: String
+        let terms: [String]
     }
 
     static var casesPresent: Bool {
@@ -59,6 +82,15 @@ struct PersonalizationRecallTests {
         try ModelVerifier.verify(HaloCore.ModelRegistry.parakeetCtc110m, in: Self.ctcDirectory)
         let model = try await CtcBoostBackend().load(from: Self.ctcDirectory)
 
+        let dictionary = Self.dictionary()
+        let saved = dictionary.map { Self.entries(for: $0) } ?? []
+        // The cold vocabulary does not depend on the clip: nothing is starred or used, so it is the stored order's
+        // first boostable terms, once for the whole run.
+        let coldTerms = saved.isEmpty ? [] : BoostVocabulary.make(glossary: Glossary(entries: saved), language: .en)
+        #expect(saved.isEmpty || !coldTerms.isEmpty)
+        #expect(coldTerms.count <= BoostVocabulary.maximumTerms)
+        let loadStart = AsrBenchTests.loadAverage()
+
         var hypotheses: [Hypothesis] = []
         for item in cases {
             let samples = try Self.samples(Self.data.appending(path: item.audio))
@@ -67,18 +99,95 @@ struct PersonalizationRecallTests {
             let terms = BoostVocabulary.make(glossary: glossary, language: .en)
             let (cbw1, cbw1Build) = try await Self.rescore(pass, samples, terms, model, Self.halo)
             let (cbw0, cbw0Build) = try await Self.rescore(pass, samples, terms, model, Self.strict)
+            var cold: String?
+            var warm: String?
+            var warmTerms: [BoostTerm] = []
+            if !saved.isEmpty {
+                warmTerms = BoostVocabulary.make(
+                    glossary: Glossary(entries: Self.used(saved, by: item.keywords)), language: .en)
+                #expect(warmTerms.count <= BoostVocabulary.maximumTerms)
+                cold = try await Self.rescore(pass, samples, coldTerms, model, Self.halo).0
+                warm = try await Self.rescore(pass, samples, warmTerms, model, Self.halo).0
+            }
             hypotheses.append(
                 Hypothesis(
                     id: item.id, ultra: pass.text, ctcCbw1: cbw1, ctcCbw0: cbw0,
-                    buildMillisecondsCbw1: cbw1Build, buildMillisecondsCbw0: cbw0Build))
+                    buildMillisecondsCbw1: cbw1Build, buildMillisecondsCbw0: cbw0Build,
+                    ctcCold: cold, ctcWarm: warm,
+                    coldTerms: cold == nil ? nil : coldTerms.count, warmTerms: warm == nil ? nil : warmTerms.count))
         }
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(hypotheses).write(to: Self.output, options: .atomic)
+        try Self.writeRun(clips: cases.count, dictionary: dictionary, loadStart: loadStart)
         #expect(hypotheses.count == cases.count)
         #expect(hypotheses.allSatisfy { !$0.ultra.isEmpty })
-        print("PersonalizationRecallTests: \(hypotheses.count) clips written")
+        print(
+            "PersonalizationRecallTests: \(hypotheses.count) clips written"
+                + (saved.isEmpty ? " (no 1,000-term dictionary built)" : ", with the cold and warm 1,000-term rows"))
+    }
+
+    // MARK: The 1,000-term dictionary (add-dictionary-recall-bench D1, D2)
+
+    /// The built dictionary, or nil when `dictionary.py build` has not written it for this split.
+    static func dictionary() -> Dictionary1000? {
+        guard let data = try? Data(contentsOf: dictionaryURL),
+            let drawing = try? JSONDecoder().decode(Dictionary1000.self, from: data),
+            drawing.terms.count == drawing.size
+        else { return nil }
+        return drawing
+    }
+
+    /// The saved dictionary as glossary entries in its stored order: the cold use history (nothing starred, nothing
+    /// used), so `BoostVocabulary.make` sends the first 50 that it can boost.
+    static func entries(for drawing: Dictionary1000) -> [GlossaryEntry] {
+        drawing.terms.map { GlossaryEntry(canonical: $0) }
+    }
+
+    /// The warm use history: the clip's own call keywords used most recently, newest first, the rest never used.
+    static func used(_ saved: [GlossaryEntry], by keywords: [String]) -> [GlossaryEntry] {
+        let newest = Date(timeIntervalSince1970: 1_800_000_000)
+        let when = Dictionary(
+            keywords.enumerated().map {
+                (TermFold.key($0.element), newest.addingTimeInterval(Double(-$0.offset) * 60))
+            }, uniquingKeysWith: { first, _ in first })
+        return saved.map { entry in
+            guard let date = when[entry.key] else { return entry }
+            return GlossaryEntry(
+                canonical: entry.canonical, source: entry.source, starred: entry.starred, lastUsed: date,
+                aliases: entry.aliases)
+        }
+    }
+
+    /// The run's Mac, power, loads, model pins and dictionary, which stage 2 copies into its report so
+    /// `bench.py publish --terms` can record where a published figure comes from.
+    static func writeRun(clips: Int, dictionary: Dictionary1000?, loadStart: [Decimal]) throws {
+        var run: [String: Any] = [
+            "split": split, "clips": clips, "measured": String(Date().formatted(.iso8601).prefix(10)),
+            "mac": AsrBenchTests.macIdentity(), "power": AsrBenchTests.powerSource(),
+            "loadStart": loadStart, "loadEnd": AsrBenchTests.loadAverage(),
+            "models": [
+                "speech": [
+                    "repo": HaloCore.ModelRegistry.parakeetUltra.repo,
+                    "revision": HaloCore.ModelRegistry.parakeetUltra.revision,
+                ],
+                "boost": [
+                    "repo": HaloCore.ModelRegistry.parakeetCtc110m.repo,
+                    "revision": HaloCore.ModelRegistry.parakeetCtc110m.revision,
+                ],
+            ],
+        ]
+        if let dictionary {
+            let drawing: [String: Any] = [
+                "size": dictionary.size, "names": dictionary.names, "drawn": dictionary.drawn,
+                "digest": dictionary.digest, "seed": dictionary.seed, "dataset": dictionary.dataset,
+                "revision": dictionary.revision,
+            ]
+            run["dictionary"] = drawing
+        }
+        let json = try JSONSerialization.data(withJSONObject: run, options: [.prettyPrinted, .sortedKeys])
+        try json.write(to: runOutput, options: .atomic)
     }
 
     /// One speaker's dictionary in one clip with the spellings learned from that speaker's other clips

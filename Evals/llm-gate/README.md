@@ -24,7 +24,7 @@ Because the fixtures are new, `gateVersion 1` scores are not comparable with the
 | `notes-device.json` | The device meeting (`notes-device-1`): a hardware team's weekly, 8,552 prompt tokens on the Qwen3.5 tokenizer with the notes prompt |
 | `notes-reference.json` | The reference meeting (`notes-reference-1`): a conference planning committee, 7,968 prompt tokens |
 
-The latency bench (`make llm-latency`, `LatencyBench.swift`) reads the same files: its prompts come from the device meeting and its Ask turn is task C05. `latency.py` runs it and compares two builds; with `--no-keep` the service, or B in `compare`, sends the `ttft` scenarios without a count of removals, so they keep no prompt state. It scores nothing.
+The latency bench (`make llm-latency`, `LatencyBench.swift`) reads the same files: its prompts come from the device meeting and its Ask turn is task C05. `latency.py` runs it and compares two builds; with `--no-keep` the service, or B in `compare`, sends the `ttft` scenarios without a count of removals, so they keep no prompt state. Each line also names the GPU operations per command buffer in effect (`operationsPerBuffer`, absent where MLX keeps its own 40 or 50), and `load` the longest single mapping of a weight (`longestMapMs`), which a key press may wait for. It scores nothing.
 
 A task lists the tools offered beside the core tools (at most 8 in all), the calls that must occur in order with their key arguments, forbidden tools, facts the final answer must contain, or `noCalls` for a refusal. A meeting lists each planted item's owner, due phrase and the phrases a predicted task must contain to match it.
 

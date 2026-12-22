@@ -20,6 +20,8 @@
             case listeningHour
             /// Push-to-talk: the narrow bar.
             case pushToTalk
+            /// More than one dictation language (add-writing-styles-and-languages D7): the code after the label.
+            case languageListening, languagePushToTalk, languagePaused, languageWriting
             /// A voice command (add-voice-commands D12).
             case command
         }
@@ -67,6 +69,7 @@
 
         private static func model(_ sample: Sample) -> FloatingBarModel {
             let started = Date().addingTimeInterval(-8)
+            let spanish = ShownLanguage(code: "ES", name: "Spanish")
             switch sample {
             case .listening:
                 return FloatingBarModel(kind: .listening(labeled: true), fill: 0.72, startedAt: started)
@@ -112,6 +115,19 @@
                     kind: .notice(
                         NoticeCatalog.m4(
                             modelID: "parakeet-ultra", modelName: "Parakeet Ultra", neededGB: 2.4, freeGB: 0.8)))
+            case .languageListening:
+                return FloatingBarModel(
+                    kind: .listening(labeled: true), fill: 0.72, startedAt: started, language: spanish)
+            case .languagePushToTalk:
+                return FloatingBarModel(
+                    kind: .listening(labeled: false), fill: 0.72, startedAt: started, language: spanish)
+            case .languagePaused:
+                return FloatingBarModel(
+                    kind: .paused(labeled: true), fill: 0.4, startedAt: started, frozenElapsed: 12, language: spanish)
+            case .languageWriting:
+                return FloatingBarModel(
+                    kind: .writing(labeled: true), fill: 0.72, showStreak: true, startedAt: started,
+                    language: spanish)
             case .pttHiddenIndicator:
                 return FloatingBarReducer.step(
                     .hidden,
@@ -123,9 +139,11 @@
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
-            case .listening, .listeningHour, .pushToTalk, .command, .pttHiddenIndicator: -16
+            case .listening, .listeningHour, .pushToTalk, .command, .pttHiddenIndicator, .languageListening,
+                .languagePushToTalk:
+                -16
             case .meeting(.recording(_, let level)): level
-            case .paused: -36
+            case .paused, .languagePaused: -36
             default: -60
             }
         }

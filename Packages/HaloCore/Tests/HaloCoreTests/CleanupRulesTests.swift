@@ -262,16 +262,17 @@ import Testing
                 == "We ship Friday, maybe Monday.")
     }
 
-    @Test func finishStyle() {
-        #expect(CleanupRules.finishStyle("Sounds good. See you.", style: .veryCasual) == "sounds good. see you")
+    @Test func lowercaseSentenceStarts() {
+        #expect(CleanupRules.lowercaseSentenceStarts("Sounds good. See you.") == "sounds good. see you.")
         #expect(
-            CleanupRules.finishStyle("I think so. NASA called. iPhone works.", style: .veryCasual)
-                == "I think so. NASA called. iPhone works")
-        #expect(CleanupRules.finishStyle("I'm in. Really?", style: .veryCasual) == "I'm in. really?")
-        #expect(CleanupRules.finishStyle("Wait!", style: .veryCasual) == "wait!")
-        #expect(CleanupRules.finishStyle("Line one.\nLine two.", style: .veryCasual) == "line one.\nline two")
-        #expect(CleanupRules.finishStyle("Sounds good. See you.", style: .standard) == "Sounds good. See you.")
-        #expect(CleanupRules.finishStyle("Sounds good. See you.", style: .casual) == "Sounds good. See you.")
+            CleanupRules.lowercaseSentenceStarts("I think so. NASA called. iPhone works.")
+                == "I think so. NASA called. iPhone works.")
+        #expect(CleanupRules.lowercaseSentenceStarts("I'm in. Really?") == "I'm in. really?")
+        #expect(CleanupRules.lowercaseSentenceStarts("Wait!") == "wait!")
+        #expect(CleanupRules.lowercaseSentenceStarts("Line one.\nLine two.") == "line one.\nline two.")
+        #expect(
+            CleanupRules.lowercaseSentenceStarts("Halo is up. Jon said so.", protected: ["halo"])
+                == "Halo is up. jon said so.")
     }
 
     @Test func applyIsFast() {

@@ -131,6 +131,24 @@ import Testing
                 == ["The model did not mark its text. Check where it starts and ends before you replace it."])
     }
 
+    @Test func inAnotherAppTheChecksSayYourTextAndAMovedSelectionLeavesCopy() {
+        #expect(
+            CommandPanelState.lines([.notInSource(["$1,540"]), .notInSource(["Friday", "Jon Smith"])], inNote: false)
+                == [
+                    "Check $1,540: Halo added it, and it isn't in your text.",
+                    "Check Friday and Jon Smith: Halo added them, and they aren't in your text.",
+                ])
+        var app = CommandPanelState(
+            instruction: "Make this friendlier", kind: .change, content: .result(text),
+            warnings: [.notInSource(["$1,540"])], inNote: false)
+        #expect(app.announcement(after: nil)?.contains("isn't in your text") == true)
+        app.refusal = .selectionChanged
+        #expect(app.buttons == [.copy, .retry, .discard] && app.returnCopies && app.isPrimary(.copy))
+        #expect(app.refusal?.text == "The selection changed. Copy the result instead.")
+        app.refusal = .notPasted
+        #expect(app.buttons.first == .accept && app.canAccept && !app.returnCopies)
+    }
+
     @Test func voiceOverHearsEachPhaseOnceAndTheResultWithItsWarnings() {
         let empty = CommandPanelState.Body.blocks([])
         let loading = state(.working(.loading, empty))
@@ -203,6 +221,24 @@ import Testing
                     #expect(frame.height <= (screen.height * 0.6).rounded() && frame.height > 0)
                 }
             }
+        }
+    }
+
+    /// Another app's bounds are untrusted: an anchor that is NaN or endless on any edge gives a finite frame on the
+    /// screen, never one that `NSWindow.setFrame` would raise on (audit B1).
+    @Test func anAnchorThatIsNotFiniteOpensInTheMiddle() {
+        let nan = CGFloat.nan
+        let infinity = CGFloat.infinity
+        for anchor in [
+            CGRect(x: nan, y: nan, width: 10, height: 10), CGRect(x: 10, y: nan, width: 10, height: 10),
+            CGRect(x: nan, y: 10, width: 10, height: 10), CGRect(x: 10, y: 10, width: nan, height: 10),
+            CGRect(x: infinity, y: 10, width: 10, height: 10), CGRect(x: 10, y: -infinity, width: 10, height: 10),
+            CGRect(x: 10, y: 10, width: 10, height: infinity), .null, .infinite,
+        ] {
+            let frame = CommandPanelFrame.frame(anchor: anchor, height: 136, visibleFrame: Self.main)
+            let finite = [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { $0.isFinite }
+            #expect(finite, "\(anchor)")
+            #expect(Self.main.contains(frame), "\(anchor)")
         }
     }
 

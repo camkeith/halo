@@ -139,6 +139,7 @@ import Testing
         "finalizingSince": .drawn("the wing's mark holds its ribbon for the same 150 ms"),
         "command": .drawn("the wider wings with the word Command"),
         "writingNote": .drawn("the writing dial's meta row and the VoiceOver value"),
+        "language": .drawn("the code in the wing while listening, and the VoiceOver value"),
         "markOnly": .excluded(
             "Only while Halo is hidden and its status item is behind the housing: the bar then draws the bare mark "
                 + "for either surface"),

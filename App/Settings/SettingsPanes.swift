@@ -63,7 +63,7 @@ enum ModelsPaneBuilder {
         let pin = settings.speechPin
         // The engine dictation uses, around a speech model that failed its check (add-model-self-test D9).
         let route = SpeechRoute(
-            language: settings.language, choice: pin, status: speech, checks: selfTests?.speechChecks ?? [:])
+            language: settings.mainLanguage, choice: pin, status: speech, checks: selfTests?.speechChecks ?? [:])
         let routed = route.engine
         let around = pin == nil && routed == route.preferred ? route.around?.displayName : nil
         let names = (speech?.appleLanguages ?? []).map { languageName($0, locale: locale) }.sorted()
@@ -73,8 +73,8 @@ enum ModelsPaneBuilder {
             freeBytes: freeBytes,
             choice: SpeechChoiceMap.choice(pin),
             pinApplied: pin != nil && routed == pin,
-            languageName: languageName(settings.language, locale: locale),
-            languageIsEnglish: settings.language == .en,
+            languageName: languageName(settings.mainLanguage, locale: locale),
+            languageIsEnglish: settings.mainLanguage == .en,
             routedName: routed?.displayName,
             appleLanguageNames: names,
             models: ModelRegistry.all.map {
