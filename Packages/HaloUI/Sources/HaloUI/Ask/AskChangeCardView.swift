@@ -4,13 +4,23 @@ import SwiftUI
 /// what the library holds now, whatever the answer above it says. A change is not proof of a source, so it has no gold.
 public struct AskChangeCard: Equatable, Identifiable, Sendable {
     public enum Kind: Equatable, Sendable {
-        case createdNote
-        case addedToNote
+        case createdNote, addedToNote, editedNote, renamed, moved, tagged, trashed
+        case actionItem, person, company, word, snippet
 
         var symbol: String {
             switch self {
             case .createdNote: "doc.badge.plus"
             case .addedToNote: "text.append"
+            case .editedNote: "pencil"
+            case .renamed: "character.cursor.ibeam"
+            case .moved: "folder"
+            case .tagged: "tag"
+            case .trashed: "trash"
+            case .actionItem: "checklist"
+            case .person: "person.badge.plus"
+            case .company: "building.2"
+            case .word: "character.book.closed"
+            case .snippet: "text.quote"
             }
         }
     }
@@ -22,7 +32,7 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
         case undone
         /// Undone, and the merge kept what the owner wrote since.
         case undoneKeptEdits
-        /// A frozen call waits for Do It or Not Now (slice 2).
+        /// A frozen call waits for Do It or Not Now.
         case waiting
         /// Not Now, or the card's words were erased.
         case declined
@@ -44,6 +54,10 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
     /// One sentence with the item's live title, such as "Created Harbor plan in Projects", or "Added to a note that
     /// was deleted".
     public var sentence: String
+    /// The items of a change to several, by name. Empty for a change to one, which the sentence names.
+    public var names: [String]
+    /// How many items the change has in all: one that is gone has no name.
+    public var count: Int
     /// The note's lines before and after the change, for a change of text. Empty for none.
     public var difference: [DiffLine]
     public var state: State
@@ -51,6 +65,8 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
     public var canOpen: Bool
     /// The journal can still undo the change.
     public var canUndo: Bool
+    /// A waiting card can run: Let Ask change your library is on.
+    public var canDo: Bool
     public var isBusy: Bool
     /// Why the last action did not work, such as "Couldn't undo. Try again."
     public var problem: String?
@@ -59,18 +75,27 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
 
     /// The line in place of Changes after Forget.
     public static let forgottenText = "The changed words were forgotten."
+    public static let changedSinceText = "This changed since. Ask again."
+    /// The line on a waiting card while Let Ask change your library is off.
+    public static let changesOffText = "Changes are off in Settings › Ask."
+    /// How many names a card lists before "and 4 more".
+    public static let shownNames = 5
 
     public init(
-        id: String, kind: Kind, sentence: String, difference: [DiffLine] = [], state: State, canOpen: Bool,
-        canUndo: Bool, isBusy: Bool = false, problem: String? = nil, forgotten: Bool = false
+        id: String, kind: Kind, sentence: String, names: [String] = [], count: Int = 1, difference: [DiffLine] = [],
+        state: State, canOpen: Bool, canUndo: Bool, canDo: Bool = true, isBusy: Bool = false, problem: String? = nil,
+        forgotten: Bool = false
     ) {
         self.id = id
         self.kind = kind
         self.sentence = sentence
+        self.names = names
+        self.count = count
         self.difference = difference
         self.state = state
         self.canOpen = canOpen
         self.canUndo = canUndo
+        self.canDo = canDo
         self.isBusy = isBusy
         self.problem = problem
         self.forgotten = forgotten
@@ -80,27 +105,36 @@ public struct AskChangeCard: Equatable, Identifiable, Sendable {
     public var status: String? {
         switch state {
         case .working: "Writing…"
-        case .done, .waiting, .failed: nil
+        case .waiting: canDo ? nil : Self.changesOffText
+        case .done, .failed: nil
         case .undone: "Undone."
         case .undoneKeptEdits: "Undone. Your later edits are kept."
         case .declined: "Not done."
-        case .changedSince: "This changed since. Ask again."
+        case .changedSince: Self.changedSinceText
         }
     }
 
     public var actions: [Action] {
         switch state {
         case .working: []
-        case .waiting: [.doIt, .notNow]
+        case .waiting: canDo ? [.doIt, .notNow] : [.notNow]
         case .done: (canOpen ? [.open] : []) + (canUndo ? [.undo] : [])
         case .undone, .undoneKeptEdits, .declined, .changedSince, .failed: canOpen ? [.open] : []
         }
     }
 
+    /// The names of a change to several items, at most five: "Harbor plan, Groceries and 4 more".
+    public var nameList: String? {
+        let shown = names.prefix(Self.shownNames)
+        guard !shown.isEmpty else { return nil }
+        let more = max(count, names.count) - shown.count
+        return shown.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+    }
+
     /// What VoiceOver reads for the card as one group; its buttons follow.
     public var accessibilityLabel: String {
         // A part that already ends a sentence gets no second period.
-        ([sentence] + [status, problem, forgotten ? Self.forgottenText : nil].compactMap { $0 }).reduce("") {
+        ([sentence] + [nameList, status, problem, forgotten ? Self.forgottenText : nil].compactMap { $0 }).reduce("") {
             spoken, part in
             guard !spoken.isEmpty else { return part }
             return spoken + (spoken.hasSuffix(".") || spoken.hasSuffix("…") ? " " : ". ") + part
@@ -148,6 +182,10 @@ public struct AskChangeCardView: View {
                     .accessibilityHidden(true)
                 Text(card.sentence).haloTextStyle(HaloTokens.Typography.body)
                     .foregroundStyle(HaloTokens.Color.ink.color).fixedSize(horizontal: false, vertical: true)
+            }
+            if let names = card.nameList {
+                Text(names).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let status = card.status {
                 Text(status).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink2.color)
