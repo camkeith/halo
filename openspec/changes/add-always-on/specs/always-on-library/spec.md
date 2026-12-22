@@ -18,6 +18,10 @@ Words SHALL be kept 90 days unless the owner chooses 30 days, 1 year or Forever,
 - **WHEN** 24 hours have passed and Halo is open
 - **THEN** the audio and its key are gone and the words stay
 
+#### Scenario: Transcript written again after part of the audio expired
+- **WHEN** a conversation's transcript is written again after the audio of its first part expired
+- **THEN** only the words of the part that is still heard are replaced, and the others stay until their own limit
+
 #### Scenario: Shorter choice
 - **WHEN** the owner changes words from 90 to 30 days with 12 older conversations
 - **THEN** Halo names the number and erases them only after they agree

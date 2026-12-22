@@ -27,8 +27,9 @@ STORED = (
     "closed and you use its built-in microphone, and while an app has secure typing on, as password fields do. It "
     "also pauses, and says so, when it cannot or should not use the microphone, when speech recognition is not ready, "
     "or when space or battery runs low. It does not keep what you dictate, or a voice command, a second time, unless "
-    "Halo quits or stops unexpectedly before it has finished removing it. The menu bar shows when it records, and the "
-    "floating bar does too unless you hide it. Only you can turn it on: Ask and other features cannot."
+    "Halo quits, stops unexpectedly or runs out of disk space before it has finished removing it. The menu bar shows "
+    "when it records, and the floating bar does too unless you hide it. Only you can turn it on: Ask and other "
+    "features cannot."
 )
 DELETING = (
     "**Always-on.** Deleting a conversation moves it to Trash with its audio for up to 30 days, so you can put it "
