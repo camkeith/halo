@@ -25,6 +25,15 @@ struct MeetingTalk: Equatable, Sendable {
         case plan
         /// "I could book it", "shall I book it?": work only once somebody says "please do".
         case offer
+
+        /// Who is asked or given the work by name.
+        var person: String? {
+            switch self {
+            case .request(of: let name): name
+            case .assignment(to: let name): name
+            case .promise, .need, .plan, .offer: nil
+            }
+        }
     }
 
     struct Act: Equatable, Sendable {

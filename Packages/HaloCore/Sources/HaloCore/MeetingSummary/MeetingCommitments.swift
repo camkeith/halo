@@ -196,7 +196,7 @@ struct MeetingCommitments: Sendable {
                         isNear || (match.namesVerb && match.share == 1 && !match.leans)
                     else { continue }
                     if let found, match.share < found.share { continue }
-                    // "Yes, I'll book it" was read with its request.
+                    // "Yes, I'll book it" was read with its request (`takes`).
                     if found?.answer == index, found?.party != nil, act.kind == .promise { continue }
                     guard var next = settle(act, sentence, place: place, at: index, match, work) else {
                         (found, isRefused) = (nil, true)
@@ -240,13 +240,12 @@ struct MeetingCommitments: Sendable {
         return found == turns[index].party ? party : found ?? party
     }
 
-    /// Another separated speaker answers to `name`. Then whoever says this line, a voice without a name or one nobody
-    /// could place included, is not taken for that person.
+    /// Another separated speaker answers to `name`, and whoever says this line does not. A voice without a name, or one
+    /// nobody could place, is then not taken for that person.
     private func isSomebodyElse(_ name: String, than index: Int) -> Bool {
         let wanted = Set(MeetingSummaryWords.tokens(name))
-        return speakers.contains { id, known in
-            id != turns[index].speakerID && wanted.isSubset(of: MeetingSummaryWords.tokens(known))
-        }
+        return !wanted.isSubset(of: MeetingSummaryWords.tokens(turns[index].speaker ?? ""))
+            && speakers.values.contains { wanted.isSubset(of: MeetingSummaryWords.tokens($0)) }
     }
 
     /// "Sofia, could you take the packet?" before "Yes, I'll draft it": the one who promises is Sofia, unless another
@@ -308,11 +307,7 @@ struct MeetingCommitments: Sendable {
         case .need, .plan:
             if let next {
                 if MeetingAnswer.withdraws(start(next)) || MeetingAnswer.someoneRefuses(start(next)) { return nil }
-                if opening(next).contains(
-                    /^(yes |ok |okay |sure )?(leave (it|that) (with|to) me|(i'm )?on it|i've got (it|this|that)|consider it done)\b/
-                ),
-                    !sentence.isConditional, !sentence.isQuestion
-                {
+                if claims(next), !sentence.isConditional, !sentence.isQuestion {
                     result.party = turns[next].party
                     result.turns.append(next)
                     result.answer = next
@@ -321,47 +316,157 @@ struct MeetingCommitments: Sendable {
             // "Let's keep it as it is" is a decision. It is a task once somebody takes it.
             if act.kind == .plan, result.party == nil { return nil }
         case .assignment(let name):
+            let isGiven = match.namesVerb && !sentence.isConditional && !sentence.isQuestion
             if let next {
+                // "Jon will book it." "I'm on it", says somebody else.
+                let isOther = turns[next].party != speaker || !isOnePerson(index)
+                let isAnother = isSomebodyElse(name, than: next)
+                if isOther, claims(next) || (isAnother && takes(work, match, act, at: index, answer: next) != false) {
+                    result.turns.append(next)
+                    result.answer = next
+                    if isGiven { (result.party, result.alias) = owner(of: work, match, act, at: index, answer: next) }
+                    return result
+                }
                 let answer = MeetingAnswer(turns[next].text)
                 if answer == .refuses { return nil }
                 if answer == .unsure, mentions(name, next) || turns[next].party != speaker { return result }
             }
-            if match.namesVerb, !sentence.isConditional, !sentence.isQuestion { result.party = .person(name) }
+            if isGiven { result.party = .person(name) }
         case .request(let name):
-            guard let next else {
+            guard next != nil else {
                 if match.namesVerb, !sentence.isConditional { result.party = name.map { .person($0) } }
                 return result
             }
-            // Two people nobody told apart answer each other on one track.
-            let answered =
-                name == nil
-                ? (next..<min(next + 3, turns.count)).first { turns[$0].party != speaker } : next
-            guard let answered else { return result }
-            let answer = MeetingAnswer(turns[answered].text)
-            switch answer {
+            guard let answered = answer(to: act, at: index, work, match) else { return result }
+            // "Jon is away, so leave it with me."
+            switch claims(answered) ? .accepts : MeetingAnswer(turns[answered].text) {
             case .refuses: return nil
             case .accepts:
                 result.answer = answered
                 guard match.namesVerb, !sentence.isConditional else { return result }
                 result.turns.append(answered)
-                let answerer = turns[answered].party
-                let isAnother = name.map { isSomebodyElse($0, than: answered) } ?? false
-                if let name, answerer.isUnknown {
-                    // "Jon, could you?" and another voice says "Sure": the task is not Jon Park's, and nobody can say
-                    // whose it is.
-                    result.party = isAnother ? nil : .person(name)
-                } else if let name, answerer == speaker || !takesItOn(answered) || asksSeveral(index) {
-                    // "Okay, next topic" from somebody else is no yes, and one "Sure" does not answer for two people.
-                    result.party = .person(name)
-                } else {
-                    (result.party, result.alias) = (answerer, isAnother ? nil : name)
-                }
+                (result.party, result.alias) = owner(of: work, match, act, at: index, answer: answered)
             case .unsure: result.isOpen = true
             case .somethingElse:
                 if match.namesVerb, !sentence.isConditional { result.party = name.map { .person($0) } }
             }
         }
         return result
+    }
+
+    /// The line that answers the request `act` at `index`. Two people nobody told apart answer each other on one track,
+    /// so for a request by name it is the next one. When the one who asked goes on ("It is for finance."), a yes after
+    /// that still answers if it takes the work from the person who was asked.
+    private func answer(to act: MeetingTalk.Act, at index: Int, _ work: Work, _ match: Match) -> Int? {
+        let other = (index + 1..<min(index + 4, turns.count)).first { turns[$0].party != turns[index].party }
+        guard let name = act.kind.person else { return other }
+        guard let other, other > index + 1, isOnePerson(index), isSomebodyElse(name, than: other),
+            (index + 1..<other).allSatisfy({ line in
+                !talk[line].contains(where: \.isQuestion) && MeetingAnswer(turns[line].text) != .refuses
+            }), takes(work, match, act, at: index, answer: other) == true
+        else { return index + 1 }
+        return other
+    }
+
+    /// Whoever says this line says every line of the same party: a separated speaker, or the owner.
+    private func isOnePerson(_ index: Int) -> Bool { turns[index].isMe || turns[index].speakerID != nil }
+
+    /// Whose the work is once the line at `answer` follows the request or assignment `act` at `index`, and the name it
+    /// used for them. Being named there is no proof of taking it: another voice may, and then it is theirs, or nobody's
+    /// when nobody can say who they are or whether they mean the work.
+    private func owner(
+        of work: Work, _ match: Match, _ act: MeetingTalk.Act, at index: Int, answer: Int
+    ) -> (party: Party?, alias: String?) {
+        let answerer = turns[answer].party
+        guard let name = act.kind.person else { return (answerer, nil) }
+        // The one who asked goes on: "Okay, next topic."
+        if answerer == turns[index].party, isOnePerson(index) { return (.person(name), nil) }
+        let isAnother = isSomebodyElse(name, than: answer)
+        if answerer.isUnknown { return (isAnother ? nil : .person(name), nil) }
+        return switch takes(work, match, act, at: index, answer: answer) {
+        case true?: (answerer, isAnother ? nil : name)
+        case false?: (.person(name), nil)
+        case nil: (isAnother ? nil : .person(name), nil)
+        }
+    }
+
+    /// Whether whoever says the line at `answer` takes the work of the request or assignment `act` at `index`, whatever
+    /// word opens the line. "Okay, next topic" and "I'll book the venue" do not. Nil in doubt.
+    private func takes(
+        _ work: Work, _ match: Match, _ act: MeetingTalk.Act, at index: Int, answer: Int
+    ) -> Bool? {
+        // One "Sure" or "I'll do it" does not answer for two people.
+        let isShared = asksSeveral(index)
+        let promised = promises(work, match, at: answer, byName: isShared)
+        if isShared || promised == true { return promised }
+        if claims(answer) { return true }
+        // "Jon will book it." "Sure."
+        guard case .request(of: let name?) = act.kind else { return promised }
+        return switch saysYes(answer, insteadOf: name) {
+        case true?: true
+        case false?: promised
+        // "Sure, I'll send it tonight."
+        case nil: promised == nil ? true : nil
+        }
+    }
+
+    /// Whether the line at `answer` promises the work: "Okay, I'll draft it tonight." Nil for "I'll send it tonight",
+    /// which may mean the work or what comes after it, and for "maybe" and "we'll". `byName` asks for a word of the
+    /// work.
+    private func promises(_ work: Work, _ asked: Match, at answer: Int, byName: Bool) -> Bool? {
+        var isDoubtful = false
+        for (place, sentence) in talk[answer].enumerated() {
+            for act in sentence.acts {
+                let isPlan = act.kind == .plan && sentence.words.contains { $0.plain == "we'll" }
+                guard act.kind == .promise || act.kind == .offer || isPlan else { continue }
+                let words = act.body.map { sentence.words[$0].plain }.filter { !Self.fillers.contains($0) }
+                let own = MeetingSummaryWords.content(words.joined(separator: " ")).subtracting(Self.days)
+                if byName, own.isDisjoint(with: work.things.union([work.verb])) { continue }
+                let match = self.match(act, in: sentence, place: place, at: answer, work, asked: asked.said)
+                let isWork = match?.namesVerb == true || own == [work.verb]
+                if isWork, act.kind == .promise, !sentence.isConditional, !sentence.isQuestion || isFirm(sentence) {
+                    return true
+                }
+                // "I'll have a draft ready", but not "I'll draft the invitation".
+                let isNoun = own.contains(work.verb) && words.first.map(MeetingSummaryWords.root) != work.verb
+                if match != nil || isWork || isNoun || !Self.pronouns.isDisjoint(with: words) { isDoubtful = true }
+            }
+        }
+        return isDoubtful ? nil : false
+    }
+
+    /// "Sure, no problem." While `name` may be the one who answers, "I'll ..." is a yes too. From somebody else, "Yes,
+    /// please" and "Yes, Jon knows the numbers" only agree. Nil for a yes that goes on: "Yes, the budget is overdue."
+    private func saysYes(_ index: Int, insteadOf name: String) -> Bool? {
+        let said = opening(index)
+        let takes = said.contains(
+            /^((oh|ah|well|um|hmm|ok|okay|yes|yeah|yep|sure|of course|absolutely|certainly|definitely) )*(will do|on it|happy to|gladly|no problem|not a problem|can do|you got it|my pleasure)\b/
+        )
+        let yes = said.prefixMatch(
+            of:
+                /((oh|ah|well|um|hmm|ok|okay) )*(yes|yeah|yep|sure|of course|absolutely|certainly|definitely)\b( (yes|sure|of course|absolutely|definitely|okay|thanks)\b)*/
+        )
+        guard isSomebodyElse(name, than: index) else {
+            return takes || yes != nil || said.contains(/^(i'll|i can)\b/)
+        }
+        if mentions(name, index) { return false }
+        guard !takes, let yes else { return takes }
+        return welcomes(index) ? false : yes.range.upperBound == said.endIndex ? true : nil
+    }
+
+    /// "I'm on it", "Will do", "Leave it with me": the words of somebody who takes work without naming it. "I'm on that call"
+    /// and "I've got that in my notes" are not.
+    private func claims(_ index: Int) -> Bool {
+        talk[index].prefix(2).contains { sentence in
+            guard !sentence.isQuestion, !sentence.isConditional else { return false }
+            return MeetingTalk.marked([(sentence.words, false)]).split(whereSeparator: { ",.".contains($0) })
+                .contains { clause in
+                    !MeetingSummaryWords.isOpposed(String(clause))
+                        && clause.contains(
+                            /^ ?((yes|yeah|yep|ok|okay|sure) )?(on it|will do)\b|\bi'm (already )?on (it\b|(that|this)( one)?$)|\bleave (it|that|this)( one)? (with|to) me\b|\b(i've got (it|this|that)|i got this)( one)?( covered| handled| from here| already| now| then)?$|\bconsider it done\b/
+                        )
+                }
+        }
     }
 
     /// The answer to an offer tells its speaker to go on. "Good to know" does not.
@@ -373,16 +478,11 @@ struct MeetingCommitments: Sendable {
     /// "I'll send it, okay?" is a promise; "I can send it?" is an offer.
     private func isFirm(_ sentence: MeetingTalk) -> Bool { sentence.words.contains { $0.plain == "i'll" } }
 
+    /// The line asks more than one person by name, or gives work to more than one.
     private func asksSeveral(_ index: Int) -> Bool {
-        let names = talk[index].flatMap(\.acts).compactMap { act -> String? in
-            if case .request(of: let name) = act.kind { name } else { nil }
-        }
-        return Set(names).count > 1
-    }
-
-    private func takesItOn(_ index: Int) -> Bool {
-        opening(index).contains(
-            /^(yes|yeah|yep|sure|will do|on it|of course|happy to|absolutely|no problem|i'll|i can)\b/)
+        let kinds = talk[index].flatMap(\.acts).map(\.kind)
+        let asked = kinds.filter { if case .request = $0 { true } else { false } }.compactMap(\.person)
+        return Set(asked.isEmpty ? kinds.compactMap(\.person) : asked).count > 1
     }
 
     /// The first two sentences of a turn, lowercased.
@@ -468,6 +568,8 @@ struct MeetingCommitments: Sendable {
             let object = main + 1 < body.count ? words[body[main + 1]].plain : ""
             let rest = MeetingSummaryWords.content(text(body[main...]))
             takesOver = (Self.pronouns.union(["care", "with"])).contains(object) || !rest.isDisjoint(with: work.things)
+            // "I'll take it from there" starts where the work ends.
+            if text(body[main...]).lowercased().contains("from there") { takesOver = false }
         }
 
         let rest = act.kind == .need ? Array(words.indices) : Array(act.body.lowerBound..<words.count)
