@@ -77,11 +77,11 @@ struct DictationCleanupTests {
 
     private func run(
         _ text: String, fake: FakeCleaner, language: DictationLanguage = .en, bundleID: String? = notes,
-        context: CaretContext? = nil, lowPower: Bool = false
+        context: CaretContext? = nil, lowPower: Bool = false, glossary: Glossary = .empty
     ) async -> CleanedTranscript {
         await DictationCleanup.run(
             text: text, language: language, bundleID: bundleID, context: context, settings: settings,
-            cleaner: fake.cleaner, lowPower: lowPower, clock: clock)
+            cleaner: fake.cleaner, lowPower: lowPower, clock: clock, glossary: glossary)
     }
 
     // MARK: Glossary (add-personalization D7)
@@ -377,7 +377,7 @@ struct DictationCleanupTests {
         #expect(fake.calls == 0)
     }
 
-    @Test func veryCasualReportsTheDroppedPeriodItTookInThePipeline() async {
+    @Test func veryCasualReportsTheDroppedPeriod() async {
         settings.setPreset(.veryCasual, for: .other)
         let fake = FakeCleaner(.text("Sounds good."))
         let cleaned = await run("sounds good", fake: fake, bundleID: Self.notes)
@@ -399,6 +399,94 @@ struct DictationCleanupTests {
             context: onItsOwnLine)
         #expect(next.text == "On my way")
         #expect(next.droppedFinalPeriod)
+    }
+
+    /// Very casual follows the Final period requirement on every route: the period stays before text on the same line,
+    /// and an abbreviation keeps its own.
+    @Test func veryCasualKeepsAPeriodThatIsNotTheEnd() async {
+        settings.setPreset(.veryCasual, for: .personal)
+        let messages = "com.apple.MobileSMS"
+        let context = CaretContext(before: "", after: " Then we go.", elementToken: "element-1")
+        for fake in [FakeCleaner(.text("Sounds good.")), FakeCleaner(.failure(.modelNotReady))] {
+            let cleaned = await run("Sounds good.", fake: fake, bundleID: messages, context: context)
+            #expect(cleaned.text == "sounds good.")
+            #expect(cleaned.ruleText == "sounds good.")
+            #expect(!cleaned.droppedFinalPeriod)
+        }
+        for text in ["bring milk, bread, etc.", "it is in the U.S."] {
+            let cleaned = await run(text, fake: FakeCleaner(.text(text)), bundleID: messages)
+            #expect(cleaned.text == text)
+            #expect(!cleaned.droppedFinalPeriod)
+        }
+    }
+
+    /// Settings says styles change nothing in Japanese and Chinese, not even a Latin word at the start.
+    @Test(arguments: [
+        (DictationLanguage.ja, "Zoom\u{3067}\u{4F1A}\u{8B70}\u{3057}\u{307E}\u{3059}\u{3002}"),
+        (.zh, "Zoom\u{4F1A}\u{8BAE}\u{5F00}\u{59CB}\u{4E86}\u{3002}"), (.ja, "Zoom."),
+    ])
+    func noStyleReachesJapaneseOrChinese(language: DictationLanguage, text: String) async {
+        settings.setPreset(.veryCasual, for: .personal)
+        settings.setPreset(.standard, for: .email)
+        settings.setLowercase(true, for: .email)
+        settings.setFinalPeriod(.never, for: .email)
+        for app in ["com.apple.MobileSMS", "com.apple.mail"] {
+            let cleaned = await run(text, fake: FakeCleaner(), language: language, bundleID: app)
+            #expect(cleaned.text == text)
+            #expect(!cleaned.droppedFinalPeriod)
+        }
+    }
+
+    /// The rule text is what a swallowed snippet trigger expands instead, so it gets the same style and layout as the
+    /// model's text.
+    @Test func theRuleTextGetsTheSameStyleAndLayout() async {
+        let message = await run(
+            "On my way.", fake: FakeCleaner(.text("On my way.")), bundleID: "com.apple.MobileSMS")
+        #expect(message.route == .model && message.ruleText == "On my way")
+        let email = await run(
+            "Hi Jon, can you send the deck?", fake: FakeCleaner(.text("Hi Jon, can you send the deck?")),
+            bundleID: "com.apple.mail")
+        #expect(email.route == .model && email.ruleText == "Hi Jon,\n\nCan you send the deck?")
+    }
+
+    @Test func aGlossaryWordKeepsItsCapitalInLowercase() async {
+        settings.setPreset(.veryCasual, for: .personal)
+        let text = "Parakeet heard it. The deck is in."
+        let cleaned = await run(
+            text, fake: FakeCleaner(.text(text)), bundleID: "com.apple.MobileSMS",
+            glossary: Glossary(entries: [GlossaryEntry(canonical: "Parakeet")]))
+        #expect(cleaned.text == "Parakeet heard it. the deck is in")
+        #expect(cleaned.ruleText == cleaned.text)
+    }
+
+    /// The layout reads the text around the caret: no greeting in the middle of an email, and no sign-off before text
+    /// on the same line.
+    @Test func theCaretContextReachesTheEmailLayout() async {
+        let text = "Hi Jon, can you send the deck? Thanks, Cameron"
+        func laidOut(before: String, after: String) async -> CleanedTranscript {
+            await run(
+                text, fake: FakeCleaner(.text(text)), bundleID: "com.apple.mail",
+                context: CaretContext(before: before, after: after, elementToken: "element-1"))
+        }
+        let middle = await laidOut(before: "The build is green. ", after: "")
+        #expect(middle.text == "Hi Jon, can you send the deck?\n\nThanks,\nCameron")
+        #expect(middle.ruleText == middle.text)
+        let inFront = await laidOut(before: "", after: " The rest.")
+        #expect(inFront.text == "Hi Jon,\n\nCan you send the deck? Thanks, Cameron")
+        #expect(inFront.ruleText == inFront.text)
+    }
+
+    /// The engine often writes a comma after the greeting word too; the greeted name never starts the body.
+    @Test func aCommaAfterTheGreetingWordKeepsTheNameInTheGreeting() async {
+        let mail = "com.apple.mail"
+        let model = await run(
+            "hi jon can you send the deck", fake: FakeCleaner(.text("Hi, Jon, can you send the deck?")),
+            bundleID: mail)
+        #expect(model.text == "Hi, Jon,\n\nCan you send the deck?")
+        let body = (1...CleanupRouting.modelWordLimit).map { "word\($0)" }.joined(separator: " ")
+        let rules = await run("Hi, Jon. The \(body).", fake: FakeCleaner(), bundleID: mail)
+        #expect(rules.route == .rules)
+        #expect(rules.text == "Hi, Jon,\n\nThe \(body).")
     }
 
     @Test func anEmailIsLaidOutOnBothRoutes() async {

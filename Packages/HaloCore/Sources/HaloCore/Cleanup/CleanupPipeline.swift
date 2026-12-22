@@ -3,7 +3,8 @@
 public enum CleanupPipeline {
     /// For `none`, only the line commands. Otherwise the rule pre-pass; on the model route, `generate`, the dash pass,
     /// snap 2 with `glossary` (add-personalization D7), the guard and the glossary lock against the transcript and the
-    /// rule fallback; then the style finish. The glossary never reaches the model's request.
+    /// rule fallback. The glossary never reaches the model's request. `StyleFinisher` finishes the text for its style
+    /// after the casing pass (add-writing-styles-and-languages D4).
     public static func run(
         transcript: String, language: DictationLanguage, route: CleanupRoute, reason: CleanupReason,
         control: CleanupControl, terminal: Bool, glossary: Glossary = .empty, commonWords: CommonWords = CommonWords(),
@@ -37,9 +38,6 @@ public enum CleanupPipeline {
                 outcome.reason = fallbackReason(reply.failure ?? .modelFailed)
             }
         }
-        let finished = CleanupRules.finishStyleReport(outcome.text, style: control.style)
-        outcome.text = finished.text
-        outcome.droppedFinalPeriod = finished.droppedFinalPeriod
         return outcome
     }
 

@@ -35,12 +35,12 @@ public enum DictationCleanup {
         // Step 1: the kind decides the preset the model is told about and the email context. The request's shape does
         // not change, so nothing new crosses XPC.
         let kind = kind ?? settings.writingKind(bundleID: bundleID)
-        let writing = settings.writingStyle(for: kind)
-        let style = writing.preset
-        // An app in Keep my wording in gets no style at all, so the pipeline's own Very casual finish does nothing
-        // there either (D4).
-        let control = CleanupControl(
-            style: rulesOnlyApp ? .standard : style, lists: settings.lists, email: kind == .email)
+        // Japanese and Chinese have neither the final "." nor capitals, so no style applies there, not even to a Latin
+        // word among theirs (D6).
+        let writing =
+            StyleReach(language) == .none
+            ? WritingStyle(preset: .standard, finalPeriod: .keep, lowercase: false) : settings.writingStyle(for: kind)
+        let control = CleanupControl(style: writing.preset, lists: settings.lists, email: kind == .email)
         let signposter = HaloLog.signposter
         let interval = signposter.beginInterval("cleanup", id: signposter.makeSignpostID())
         let start = clock.now
@@ -58,12 +58,11 @@ public enum DictationCleanup {
         // (add-personalization D14).
         var ruleText =
             outcome.route == .model
-            ? CleanupRules.finishStyle(CleanupRules.apply(raw, language: language, terminal: terminal), style: style)
-                .trimmingCharacters(in: .whitespaces)
+            ? CleanupRules.apply(raw, language: language, terminal: terminal).trimmingCharacters(in: .whitespaces)
             : cleaned
         // With cleanup off the words stay as spoken, apart from the line commands. A rules-only app has no caret
         // read and keeps the text as cleaned, French spacing included (D5). Glossary words keep their case.
-        var droppedFinalPeriod = outcome.droppedFinalPeriod
+        var droppedFinalPeriod = false
         if route != .none, reason != .rulesOnlyApp {
             let protected = glossary.casingWords
             // Step 2: an English email gets its greeting and sign-off on their own lines, on both routes (D5).
@@ -76,18 +75,18 @@ public enum DictationCleanup {
                     lowercase: writing.lowercase, protected: protected)
             }
             // Step 3: the casing pass reads lowercase sentence starts as Very casual, whatever the preset.
-            let casing = writing.lowercase ? CleanupStyle.veryCasual : style
+            let casing = writing.lowercase ? CleanupStyle.veryCasual : writing.preset
             cleaned = CasingPass.apply(
                 cleaned, context: context, language: language, style: casing, protected: protected)
             ruleText = CasingPass.apply(
                 ruleText, context: context, language: language, style: casing, protected: protected)
-            // Step 4: the kind's own finish. The pipeline's Very casual strip already reported its own period. A signed
-            // name stands on its own line but starts no sentence, so it keeps its capital.
+            // Step 4: the kind's own finish, Very casual included. A signed name stands on its own line but starts no
+            // sentence, so it keeps its capital.
             let names = kind == .email ? EmailLayout.signedNames(in: cleaned, language: language) : []
             let finished = StyleFinisher.finish(
                 cleaned, style: writing, after: context?.after, protected: protected.union(names))
             cleaned = finished.text
-            droppedFinalPeriod = droppedFinalPeriod || finished.droppedFinalPeriod
+            droppedFinalPeriod = finished.droppedFinalPeriod
             ruleText =
                 StyleFinisher.finish(
                     ruleText, style: writing, after: context?.after, protected: protected.union(names)

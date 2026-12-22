@@ -85,6 +85,13 @@ import Testing
         #expect(signs("La presentación está lista.", "la presentación está lista.", language: .es)[.lowercase] == .on)
     }
 
+    /// A style changes nothing in Japanese and Chinese, so their texts say nothing about one.
+    @Test(arguments: [DictationLanguage.ja, .zh])
+    func aLanguageNoStyleReachesGivesNoSign(language: DictationLanguage) {
+        #expect(signs("Zoom", "Zoom", Self.personal, language: language).isEmpty)
+        #expect(signs("The deck is in", "the deck is in.", Self.personal, language: language).isEmpty)
+    }
+
     // MARK: Words
 
     @Test(arguments: [
@@ -177,6 +184,14 @@ import Testing
             let capitals = habits(kind, .lowercase, days.map { (StyleSignValue(lowercase: style.lowercase), $0) })
             #expect(period.isEmpty && capitals.isEmpty)
         }
+    }
+
+    /// Restore Defaults can clear a kind as soon as it has a sign, long before the signs are a habit.
+    @Test func aKindWithASignIsKnownBeforeItHasAHabit() {
+        let one = habits(.workChat, .finalPeriod, [(.keep, "1")])
+        #expect(one.isEmpty)
+        #expect(one.hasSigns(.workChat) && !one.hasSigns(.email))
+        #expect(!StyleHabits.none.hasSigns(.workChat))
     }
 
     @Test func everywhereElseHasNoHabits() {

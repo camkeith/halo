@@ -38,10 +38,20 @@ public enum StyleFinisher {
         let words = body.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !endsOnAbbreviation(words[...]) else { return false }
         if let after, !endsTheLine(after) { return false }
+        // A list whose items end in periods keeps the last one, so its items stay alike.
+        let lines = body.split(whereSeparator: \.isNewline).suffix(2)
+        if lines.count == 2, lines.allSatisfy(isListItem), lines.first?.last == "." { return false }
         if finalPeriod == .never { return true }
         // `longer`: only a one-sentence message on one line.
         return !body.contains(where: \.isNewline)
             && !words.indices.dropLast().contains { endsSentence(words[$0], after: words[..<$0]) }
+    }
+
+    /// A line that starts with a bullet or a number, as the cleanup model writes lists.
+    private static func isListItem(_ line: Substring) -> Bool {
+        guard let marker = line.split(whereSeparator: \.isWhitespace).first else { return false }
+        return ["-", "*", "\u{2022}"].contains(marker)
+            || (marker.count > 1 && marker.last == "." && marker.dropLast().allSatisfy(\.isNumber))
     }
 
     /// Whether a word inside the text ends a sentence: it carries a mark that ends one, and that mark is not an

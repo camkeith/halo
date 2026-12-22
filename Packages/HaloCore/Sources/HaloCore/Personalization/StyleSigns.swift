@@ -55,7 +55,8 @@ public enum StyleSigns {
     /// How many words may differ, as a spelling fix may (`LearnRules`).
     static let maximumChangedWords = LearnRules.maximumPairs
 
-    /// At most one sign per trait, and none when the words are not the same: a rewording says nothing about style.
+    /// At most one sign per trait, and none when the words are not the same: a rewording says nothing about style. None
+    /// either in a language no style reaches.
     ///
     /// - Parameters:
     ///   - style: the style in use when Halo wrote the text. A text left alone is a sign for it, and only where that
@@ -65,6 +66,7 @@ public enum StyleSigns {
         inserted: String, edited: String, style: WritingStyle, language: DictationLanguage,
         countsUnchanged: Bool = true
     ) -> [StyleSign] {
+        guard StyleReach(language) != .none else { return [] }
         let before = inserted.trimmingCharacters(in: .whitespacesAndNewlines)
         let after = edited.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = Self.words(before)
@@ -220,9 +222,12 @@ public struct StyleHabits: Sendable, Equatable {
     }
 
     private var habits: [Key: Habit] = [:]
+    /// The kinds with at least one sign, which Restore Defaults forgets even before they add up to a habit.
+    private var signed: Set<WritingKind> = []
 
     /// `signs`, newest first.
     public init(signs: [RecordedStyleSign]) {
+        signed = Set(signs.map(\.kind))
         for (key, all) in Dictionary(grouping: signs, by: { Key(kind: $0.kind, trait: $0.trait) }) {
             guard WritingKind.learning.contains(key.kind) else { continue }
             let newest = all.prefix(Self.window)
@@ -236,6 +241,8 @@ public struct StyleHabits: Sendable, Equatable {
     }
 
     public var isEmpty: Bool { habits.isEmpty }
+
+    public func hasSigns(_ kind: WritingKind) -> Bool { signed.contains(kind) }
 
     public func habit(_ kind: WritingKind, _ trait: StyleTrait) -> Habit? { habits[Key(kind: kind, trait: trait)] }
 

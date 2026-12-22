@@ -90,6 +90,25 @@ import Testing
         #expect(result.droppedFinalPeriod)
     }
 
+    /// Very casual goes through the same rules as every other style.
+    @Test func veryCasualFollowsTheSamePeriodRules() throws {
+        let style = try #require(WritingStyle.forced(by: .veryCasual))
+        #expect(StyleFinisher.finish("Sounds good. See you.", style: style).text == "sounds good. see you")
+        #expect(StyleFinisher.finish("Sounds good.", style: style, after: " Then we go.").text == "sounds good.")
+        #expect(StyleFinisher.finish("Bring milk, bread, etc.", style: style).text == "bring milk, bread, etc.")
+        #expect(StyleFinisher.finish("It is in the U.S.", style: style).text == "it is in the U.S.")
+    }
+
+    /// The items of a list keep looking alike: the last one loses its period only when the one above has none.
+    @Test func aListKeepsItsPeriodsTogether() {
+        for text in ["- Eggs.\n- Milk.", "Buy:\n1. Eggs.\n2. Milk.", "\u{2022} Eggs.\n\u{2022} Milk."] {
+            #expect(finish(text, .never).text == text)
+        }
+        #expect(finish("- Eggs\n- Milk.", .never).text == "- Eggs\n- Milk")
+        #expect(finish("- Eggs.\nThat is all.", .never).text == "- Eggs.\nThat is all")
+        #expect(finish("The list is in.\n- Milk.", .never).text == "The list is in.\n- Milk")
+    }
+
     @Test(arguments: ["", " ", ".", "..", "Hi", "5.", "\n"])
     func anEdgeTextIsReturnedAsItIs(text: String) {
         for period in FinalPeriod.allCases {
