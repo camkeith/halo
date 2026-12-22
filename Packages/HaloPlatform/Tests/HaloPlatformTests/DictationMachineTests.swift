@@ -325,4 +325,108 @@ struct DictationMachineTests {
         var machine = DictationMachine()
         #expect(machine.handle(.settled(7, .cancelled), at: ms(0)).isEmpty)
     }
+
+    // MARK: Voice commands (add-voice-commands D1)
+
+    private static let joined = MachineInput.commandJoined(at: 0)
+
+    /// A push-to-talk hold that became command 1 at 100 ms.
+    private func command(_ machine: inout DictationMachine) {
+        _ = machine.handle(Self.down, at: ms(0))
+        #expect(machine.handle(Self.joined, at: ms(100)) == [.beginCommand(1)])
+        #expect(machine.snapshot.active?.isCommand == true)
+    }
+
+    @Test func aHoldBecomesACommandOnlyInItsFirstSecond() {
+        for (time, becomes) in [(0, true), (999, true), (1_000, true), (1_001, false), (30_000, false)] {
+            var machine = DictationMachine()
+            _ = machine.handle(Self.down, at: ms(0))
+            #expect(machine.handle(Self.joined, at: ms(time)) == (becomes ? [.beginCommand(1)] : []))
+            #expect(machine.snapshot.active?.isCommand == becomes)
+            #expect(machine.handle(Self.up, at: ms(60_000)) == [.cancelTimers, .finish(1, holding: nil)])
+        }
+    }
+
+    @Test func aCommandBeginsOnce() {
+        var machine = DictationMachine()
+        command(&machine)
+        #expect(machine.handle(Self.joined, at: ms(200)).isEmpty)
+    }
+
+    @Test func aChordHoldCanBecomeACommand() {
+        var machine = DictationMachine()
+        _ = machine.handle(Self.chordDown, at: ms(0))
+        #expect(machine.handle(Self.joined, at: ms(50)) == [.beginCommand(1)])
+    }
+
+    @Test func lockedPausedAndEndedSessionsNeverBecomeCommands() {
+        var idle = DictationMachine()
+        #expect(idle.handle(Self.joined, at: ms(0)).isEmpty)
+
+        var locked = DictationMachine()
+        _ = locked.handle(Self.down, at: ms(0))
+        _ = locked.handle(Self.up, at: ms(100))
+        _ = locked.handle(Self.down, at: ms(300))
+        #expect(locked.handle(Self.joined, at: ms(310)).isEmpty)
+        #expect(mode(locked) == .handsFree)
+
+        var spaced = DictationMachine()
+        _ = spaced.handle(Self.down, at: ms(0))
+        _ = spaced.handle(.space, at: ms(100))
+        #expect(spaced.handle(Self.joined, at: ms(200)).isEmpty)
+
+        var toggled = DictationMachine()
+        _ = toggled.handle(.toggle, at: ms(0))
+        #expect(toggled.handle(Self.joined, at: ms(10)).isEmpty)
+        // The press that ends a toggle session is not a command either.
+        _ = toggled.handle(Self.down, at: ms(500))
+        #expect(toggled.handle(Self.joined, at: ms(510)).isEmpty)
+        #expect(toggled.snapshot.active == nil)
+    }
+
+    @Test func anyOtherKeyCancelsACommandAtAnyTime() {
+        for time in [150, 5_000] {
+            var machine = DictationMachine()
+            command(&machine)
+            #expect(
+                machine.handle(Self.other, at: ms(time)) == [
+                    .cancelTimers, .cancel(1), .signal(.settled(1, .discarded)),
+                ])
+            #expect(machine.handle(Self.up, at: ms(time + 50)).isEmpty)
+        }
+    }
+
+    @Test func aShortCommandIsNoTap() {
+        for behavior in DictationKeyBehavior.allCases {
+            var machine = DictationMachine(configuration: .init(keyBehavior: behavior))
+            command(&machine)
+            #expect(
+                machine.handle(Self.up, at: ms(200)) == [
+                    .cancelTimers, .cancel(1), .signal(.settled(1, .discarded)),
+                ])
+            #expect(machine.snapshot.isIdle)
+            _ = machine.handle(Self.down, at: ms(300))
+            #expect(mode(machine) == .pushToTalk)
+            #expect(machine.snapshot.active?.isCommand == false)
+        }
+    }
+
+    @Test func spaceDoesNotLockACommand() {
+        var machine = DictationMachine()
+        command(&machine)
+        #expect(machine.handle(.space, at: ms(500)).isEmpty)
+        #expect(mode(machine) == .pushToTalk)
+        #expect(machine.handle(Self.up, at: ms(800)) == [.cancelTimers, .finish(1, holding: nil)])
+    }
+
+    @Test func escapeAndSleepKeepNothingOfACommand() {
+        for input in [MachineInput.escape, .sleep] {
+            var machine = DictationMachine()
+            command(&machine)
+            #expect(
+                machine.handle(input, at: ms(2_000)) == [
+                    .cancelTimers, .cancel(1), .signal(.settled(1, .cancelled)),
+                ])
+        }
+    }
 }

@@ -15,16 +15,6 @@ nonisolated protocol MeetingSummaryStore: Sendable {
 
 extension LocalStore: MeetingSummaryStore {}
 
-/// The language model service as summaries use it: the public contract only. `LLMServiceClient` conforms.
-nonisolated protocol MeetingSummaryService: Sendable {
-    func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome
-    func generateStreaming(
-        _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
-    ) async throws -> LLMResult
-}
-
-extension LLMServiceClient: MeetingSummaryService {}
-
 /// Whether this Mac can write a summary now.
 enum MeetingSummaryModel: Equatable {
     case ready(ModelSpec)
@@ -71,7 +61,7 @@ enum MeetingSummaryModel: Equatable {
 
     struct Dependencies {
         var store: any MeetingSummaryStore
-        var service: any MeetingSummaryService
+        var service: any ModelRequestService
         var model: @MainActor () -> MeetingSummaryModel
         /// A meeting is recording or paused.
         var isRecording: @MainActor () -> Bool
@@ -90,11 +80,6 @@ enum MeetingSummaryModel: Equatable {
 
     /// Launch looks this far back for a summary that a quit interrupted.
     private static let recoveryWindow: TimeInterval = 86_400
-    private static let memoryPoll = Duration.seconds(5)
-    /// After a load that ran out of memory: the service may have read gigabytes for it, and Ask gets its turn.
-    private static let loadPause = Duration.seconds(30)
-    /// A generation the service lost (it quit, or memory ran critically low) is asked for again this often.
-    private static let restarts = 2
 
     private(set) var activities: [String: Activity] = [:]
     private(set) var failures: [String: Failure] = [:]
@@ -102,12 +87,15 @@ enum MeetingSummaryModel: Equatable {
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var queue: [Job] = []
     @ObservationIgnored private var current: (id: String, task: Task<Void, Never>)?
-    /// The last load found too little memory. A request that has to load holds up Ask while the service waits 30 s for
-    /// memory, so until one succeeds the service is asked to load first: it says "queued" at once.
-    @ObservationIgnored private var isShortOfMemory = false
+    @ObservationIgnored private let request: ModelRequest
 
     init(_ dependencies: Dependencies) {
         self.dependencies = dependencies
+        request = ModelRequest(
+            .init(
+                service: dependencies.service, model: dependencies.model, isRecording: dependencies.isRecording,
+                sleep: dependencies.sleep),
+            initiator: .background)
         for id in dependencies.settings.unfinishedSummaries { failures[id] = .interrupted }
     }
 
@@ -227,7 +215,7 @@ enum MeetingSummaryModel: Equatable {
                 "meeting summary ms=\(ms, privacy: .public) lines=\(lines, privacy: .public) dropped=\(dropped, privacy: .public)"
             )
             job.completed?(changeSet)
-        } catch SummaryError.unsuitableModel {
+        } catch ModelRequest.Failure.unsuitableModel {
             // The main model changed while the summary waited. The page says why.
             HaloLog.app.notice("meeting summary skipped code=unsuitableModel")
         } catch {
@@ -286,106 +274,17 @@ enum MeetingSummaryModel: Equatable {
         func set(_ id: String) { self.id = id }
     }
 
-    /// One request, sent when no meeting records and the main model is selected in the service.
     private func generate(_ messages: [LLMMessage], maxTokens: Int, for id: String) async throws -> LLMResult {
         let writing = activities[id]
-        var attempt = 0
-        func lost() async throws {
-            attempt += 1
-            guard attempt <= Self.restarts else { throw LLMServiceError.cancelled }
-            show(.waitingForMemory, of: id)
-            try await dependencies.sleep(Self.memoryPoll)
-        }
-        while true {
-            try await waitForRecording(id)
-            let spec = try await readyModel(id)
-            let pause: Duration?
-            do { pause = try await select(spec) } catch LLMServiceError.cancelled {
-                // Critical memory pressure ends a load and the service with it.
-                try Task.checkCancellation()
-                try await lost()
-                continue
+        return try await request.generate(LLMRequest(role: .notes, messages: messages, maxTokens: maxTokens)) {
+            [weak self] phase in
+            switch phase {
+            case .waitingForRecording: self?.show(.queued, of: id)
+            case .waitingForModel: self?.show(.waitingForModel, of: id)
+            case .waitingForMemory: self?.show(.waitingForMemory, of: id)
+            case .sending: self?.show(writing ?? .loading, of: id)
+            case .service(let phase): self?.show(phase, writing: writing, of: id)
             }
-            if let pause {
-                show(.waitingForMemory, of: id)
-                try await dependencies.sleep(pause)
-                continue
-            }
-            show(writing ?? .loading, of: id)
-            var request = LLMRequest(role: .notes, messages: messages, maxTokens: maxTokens)
-            request.expectedModelID = spec.id
-            let (events, continuation) = AsyncStream.makeStream(of: LLMPhase.self)
-            let phases = Task { [weak self] in
-                for await phase in events { self?.show(phase, writing: writing, of: id) }
-            }
-            defer {
-                continuation.finish()
-                phases.cancel()
-            }
-            let result: LLMResult
-            do {
-                result = try await dependencies.service.generateStreaming(request) { event in
-                    if case .phase(let phase) = event.kind { continuation.yield(phase) }
-                }
-            } catch let error as LLMServiceError where Self.isMemory(error) {
-                // Waiting is no failure, so it never uses up the restarts.
-                isShortOfMemory = true
-                phases.cancel()
-                show(.waitingForMemory, of: id)
-                try await dependencies.sleep(Self.loadPause)
-                continue
-            }
-            try Task.checkCancellation()
-            guard result.finish == .cancelled else {
-                isShortOfMemory = false
-                return result
-            }
-            try await lost()
-        }
-    }
-
-    private func waitForRecording(_ id: String) async throws {
-        guard dependencies.isRecording() else { return }
-        show(.queued, of: id)
-        for await waits in Observations({ [isRecording = dependencies.isRecording, model = dependencies.model] in
-            isRecording() && !model().isUnsuitable
-        }) where !waits { break }
-        try Task.checkCancellation()
-    }
-
-    private func readyModel(_ id: String) async throws -> ModelSpec {
-        if case .ready(let spec) = availability { return spec }
-        show(.waitingForModel, of: id)
-        for await model in Observations({ [model = dependencies.model] in model() }) {
-            switch model {
-            case .ready(let spec): return spec
-            case .missing: throw SummaryError.noModel
-            case .unsuitable: throw SummaryError.unsuitableModel
-            case .preparing: continue
-            }
-        }
-        throw CancellationError()
-    }
-
-    /// The service forgets its selection when it exits, so every request names the main model first. An idle service
-    /// only records it; the generation loads it. Returns how long to wait when there is too little memory.
-    private func select(_ spec: ModelSpec) async throws -> Duration? {
-        try Task.checkCancellation()
-        let outcome = try await dependencies.service.activate(
-            ActivateRequest(spec: spec, initiator: .background, loadNow: isShortOfMemory))
-        try Task.checkCancellation()
-        switch outcome {
-        case .ready, .selected: return nil
-        case .queued: return Self.memoryPoll
-        case .refused(let error) where Self.isMemory(error): return Self.loadPause
-        case .refused(let error): throw error
-        }
-    }
-
-    private static func isMemory(_ error: LLMServiceError) -> Bool {
-        switch error {
-        case .notEnoughMemory, .loadFailed("memory"): true
-        default: false
         }
     }
 
@@ -404,11 +303,9 @@ enum MeetingSummaryModel: Equatable {
         activities[id] = activity
     }
 
-    private enum SummaryError: Error { case noModel, unsuitableModel }
-
     private static func failure(_ error: any Error) -> Failure {
         switch error {
-        case SummaryError.noModel: .noModel
+        case ModelRequest.Failure.noModel: .noModel
         case MeetingSummaryFailure.tooShort: .tooShort
         case MeetingSummaryFailure.unreadableReply: .unreadable
         case MeetingSummaryFailure.nothingSupported: .unsupported
