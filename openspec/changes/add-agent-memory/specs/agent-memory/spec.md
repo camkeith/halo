@@ -171,7 +171,7 @@ A change SHALL add a version and end the old one on the day given. The end day S
 #### Scenario: The same fact with its date told in another way
 - **WHEN** the owner told "I got sober on March 14 2025" and then tells "I got sober in March 2025"
 - **THEN** Halo offers Replace and Keep Both
-- **AND** two facts that share only their date are not close
+- **AND** "My scan is on Tuesday" and "Dinner is on Tuesday", which share only a weekday, are not close, and neither are "I've been sober since March 2025" and "I've been married since March 2025"
 
 ### Requirement: Only what was shown changes
 An edit, an end and Forget SHALL apply only to the version that the window showed. When another one is current, or when Forget would erase anything that its question did not show, they SHALL write nothing. Halo SHALL then say that the memory changed, or ask again.
@@ -236,7 +236,16 @@ Forget SHALL ask once and SHALL have no Undo. The question SHALL show that the w
 #### Scenario: A memory told by its date
 - **WHEN** the memory is "I got sober on Tuesday", a note says "Cameron told me he got sober on Tuesday", and other notes have only the word or only the day
 - **THEN** the question and the memory's page name that note and none of the others
-- **AND** a note that has another day, month or year in its place is not named
+- **AND** the same holds for "I've been sober since Tuesday"
+
+#### Scenario: Another date in its place
+- **WHEN** the memory is "I got sober on March 14 2025", and notes say that Jon got sober "on March 8 2025", "in March 2024", "in June 2025" and "on April 14 2025"
+- **THEN** the question names none of them
+- **AND** a memory with two main words or more does not need its date, so "Cameron was diagnosed on Friday" is named for "Cameron was diagnosed on Tuesday"
+
+#### Scenario: A short name in quotes
+- **WHEN** the memory is "My band is "The Who"", and one note says "The Who is his band" and another "Who is in the band?"
+- **THEN** the question names the first and not the second
 
 #### Scenario: The note still says it
 - **WHEN** a note says the fact now and said it before, and the owner forgets the fact
