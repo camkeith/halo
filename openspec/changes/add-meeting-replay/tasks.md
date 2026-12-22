@@ -127,6 +127,8 @@ A slice is done when `make lint`, `make build`, `make smoke`, `make test`, `make
   Verify: `aRowMeasuresAsTheTextItReplaces`, `aRowBreaksItsLinesWhereTextDoes`, `thePageFollowsUntilThePersonScrolls`, `aCitedLineOpensOnThePage` and `aLateJumpIsNotThePersons` pass in the "macOS 26" workflow and in `ci.yml`.
 - [ ] 1.23 On macOS 26 a jump to a line that is not built leaves it at the page's edge, not about a third down, and a cited line not in the middle (design.md, After the first runs on macOS 26). Find a jump that lands right there and does not stop following; one way not yet tried is for the reader to scroll the line to its place itself once the jump has built it.
   Verify: the macOS 27 checks of `place` in `thePageFollowsUntilThePersonScrolls` and `aCitedLineOpensOnThePage` hold on macOS 26 too, with `aLayoutIsNotThePerson`, `aMoveTheReaderDidNotAskForIsThePersons` and `aFarSeekArrivesAndLongFollowingKeepsFewRows`.
+- [ ] 1.24 `theRoomComesOnceAndNeverGoes` fails on macOS 26: line 50 has no view that shows after the page is replaced (both cases, the same in three runs, 51015857004). `theRoomAtTheFinishKeepsTheLine` and `theTitleComingMovesNoLine` pass there. Whether the page or the test is wrong is not known: the probe on `probe/mac26-room` prints where the page stands at each step, with and without the walk of the accessibility tree between the two replacements.
+  Verify: the test passes in the "macOS 26" workflow.
 
 ## 2. Words follow the audio
 
