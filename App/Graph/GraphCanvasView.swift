@@ -297,6 +297,11 @@ nonisolated struct GraphCanvasRenderer: Sendable {
         let storage: any MTLBuffer
     }
 
+    #if DEBUG
+        /// Whether this Mac has a Metal device that can build the canvas pipelines. Some CI hosts have none.
+        static var isAvailable: Bool { Pipelines.shared != nil }
+    #endif
+
     private let edgeBuffer: EdgeBuffer
     /// The edges drawn by default, so an ordinary pan or zoom frame builds no mask of its own.
     private let defaultEdges: EdgeBuffer
@@ -1158,9 +1163,40 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     private var visible: Bool {
-        window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor
-            && bounds.width > 0 && bounds.height > 0
+        onScreen && !isHiddenOrHasHiddenAncestor && bounds.width > 0 && bounds.height > 0
     }
+
+    private var onScreen: Bool {
+        #if DEBUG
+            if !drawsFrames { return window != nil }
+        #endif
+        return window?.occlusionState.contains(.visible) == true
+    }
+
+    #if DEBUG
+        /// False in a test without a display: nothing is submitted, and `presentForTesting` stands in for a presented
+        /// frame, so accessibility and input run on the same state as after a real one. Set it before the view joins
+        /// a window.
+        var drawsFrames = true
+        /// A change is waiting to be drawn.
+        var wantsFrame: Bool { dirty }
+
+        func presentForTesting() {
+            guard !drawsFrames, let surface, visible else { return }
+            surface.frame = bounds
+            let scene = renderer.scene
+            let drawn = scene.visibility(
+                selected: selectionIndex, emphasized: [focusedIndex, hover].compactMap { $0 }, in: renderer.snapshot)
+            let presented = GraphCanvasViewport(
+                points: scene.positions, size: bounds.size, camera: camera, ranked: renderer.ranked,
+                overrides: movedPositions, drawn: drawn, fit: scene.fit(in: bounds.size))
+            dirty = false
+            presentedRevision = revision
+            viewport = presented
+            drawRowLabels(in: presented)
+            revealSelection(in: presented)
+        }
+    #endif
 
     @objc private func invalidateFrame() {
         reportPause()
@@ -1173,6 +1209,9 @@ nonisolated struct GraphCanvasRenderer: Sendable {
     }
 
     private func schedule() {
+        #if DEBUG
+            guard drawsFrames else { return }
+        #endif
         guard surface != nil, dirty, !inFlight, pending == nil, visible else { return }
         pending = Task { [weak self, admission] in
             defer {

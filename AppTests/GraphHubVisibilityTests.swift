@@ -15,7 +15,7 @@ import Testing
 
     /// `sources` notes each link to one Plan note, which also mentions Jon Rivera, so Plan's accepted degree is
     /// `sources` and its only weak edge is the mention.
-    private func library(
+    private func makeLibrary(
         sources: Int
     ) async throws -> (fixture: LibraryTestStore, plan: String, person: String, others: [String]) {
         let fixture = try await LibraryTestStore()
@@ -38,14 +38,14 @@ import Testing
     }
 
     @Test func aDenseNodeIsAHubAndASparseLibraryHasNone() async throws {
-        let dense = try await library(sources: 25)
+        let dense = try await makeLibrary(sources: 25)
         defer { dense.fixture.remove() }
         let snapshot = try await GraphStore(store: dense.fixture.store).load(scope: scope, time: .during(nil))
         let planIndex = try #require(snapshot.nodes.firstIndex { $0.id == dense.plan })
         #expect(snapshot.acceptedDegrees[planIndex] == 25)
         #expect(snapshot.hubIDs == [dense.plan])
 
-        let sparse = try await library(sources: 3)
+        let sparse = try await makeLibrary(sources: 3)
         defer { sparse.fixture.remove() }
         let small = try await GraphStore(store: sparse.fixture.store).load(scope: scope, time: .during(nil))
         // Nothing clears the degree floor, so there is no hub and the Hide hubs chip is not drawn at all.
@@ -54,7 +54,7 @@ import Testing
     }
 
     @Test func aHubStaysVisibleWithItsWeakEdgesCulledUntilSelection() async throws {
-        let library = try await library(sources: 25)
+        let library = try await makeLibrary(sources: 25)
         defer { library.fixture.remove() }
         let snapshot = try await GraphStore(store: library.fixture.store).load(scope: scope, time: .during(nil))
         let planIndex = try #require(snapshot.nodes.firstIndex { $0.id == library.plan })
@@ -89,7 +89,7 @@ import Testing
     /// Reviewer O2-local: hubs are measured in the full scope frame, not in the compacted neighbourhood whose
     /// degrees are recomputed over the retained edges only.
     @Test func localRankExcludesHubsButNeverTheFocus() async throws {
-        let library = try await library(sources: 25)
+        let library = try await makeLibrary(sources: 25)
         defer { library.fixture.remove() }
         let reader = GraphStore(store: library.fixture.store)
         let source = try #require(library.others.first)
@@ -125,7 +125,7 @@ import Testing
     /// O2: a dense Strata band draws forty items and counts the rest. The rest stay in the list and in Find, and
     /// selecting one draws it at the end of its own row.
     @Test func aDenseBandDrawsFortyAndASelectionRevealsAnotherItem() async throws {
-        let library = try await library(sources: 45)
+        let library = try await makeLibrary(sources: 45)
         defer { library.fixture.remove() }
         let snapshot = try await GraphStore(store: library.fixture.store).load(scope: scope, time: .during(nil))
         // Plan, its 45 sources and the mentioned person, all in one month.
