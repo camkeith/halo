@@ -1499,7 +1499,7 @@ import Testing
         try #require(condition(), sourceLocation: sourceLocation)
     }
 
-    actor NewChatHeldReply: AskStreamingService {
+    actor NewChatHeldReply {
         let release: AsyncStream<Void>
         private(set) var cancellations: [UUID] = []
 
@@ -1573,3 +1573,6 @@ import Testing
         func cancel(requestID: UUID) async {}
     }
 }
+
+/// Apart from the actor, for the reason `AskRememberTests.Model` gives.
+extension QuickAskPanelTests.NewChatHeldReply: AskStreamingService {}

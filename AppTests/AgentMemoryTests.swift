@@ -247,7 +247,7 @@ import Testing
 }
 
 /// A model that replies from a script, one step per request; past its end it answers with text.
-actor ScriptedModel: AskStreamingService {
+actor ScriptedModel {
     enum Step: Sendable {
         case calls([LLMToolCall])
         case text(String)
@@ -276,3 +276,6 @@ actor ScriptedModel: AskStreamingService {
 
     func cancel(requestID: UUID) async { cancelled.append(requestID) }
 }
+
+/// Apart from the actor, for the reason `AskRememberTests.Model` gives.
+extension ScriptedModel: AskStreamingService {}
