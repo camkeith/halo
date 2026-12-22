@@ -183,6 +183,13 @@ import Testing
             calendar: calendar)
         let text = try #require(separated.passages.first?.text)
         #expect(text.contains("Others: We decided the pricing stays at ten dollars.") && !text.contains("Dev:"))
+        // Named, the passage says who said it (add-meeting-speakers task 3.3).
+        let speaker = try #require(try await store.meetingSpeakers(id: id).first?.id)
+        try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Jon"], at: now)
+        let named = try await AskRetriever(store: store).retrieve(
+            "What did Jon say about pricing?", scope: AskScope(shipped: AskSession.shippedKinds()), now: now,
+            calendar: calendar)
+        #expect(named.passages.first?.text.contains("Jon: We decided the pricing stays at ten dollars.") == true)
     }
 
     /// add-context-retrieval D6: words that mean the same find the passage, and an exact word still comes first.

@@ -113,9 +113,9 @@ extension MeetingPageModel {
     /// speaker back. The inverse is registered at once, while the manager still knows it is undoing.
     private func registerSpeakerUndo(_ name: String, _ sets: @escaping @MainActor () async -> [String]) {
         guard let undoManager else { return }
-        undoManager.registerUndo(withTarget: self) { [weak undoManager] model in
+        undoManager.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated {
-                let isRedo = undoManager?.isRedoing == true
+                let isRedo = model.undoManager?.isRedoing == true
                 let reverted = Task { await model.revert(await sets(), isRedo: isRedo) }
                 model.registerSpeakerUndo(name) { await reverted.value }
             }

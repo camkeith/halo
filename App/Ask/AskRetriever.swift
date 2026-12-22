@@ -265,7 +265,7 @@ nonisolated struct AskRetriever: Sendable {
             }
             if let same = entries.firstIndex(where: {
                 $0.meaningRank == nil && $0.source.kind == hit.kind.rawValue && $0.source.itemID == hit.id
-                    && PassageFusion.isSamePassage($0.passage.text, hit.text)
+                    && PassageFusion.isSamePassage($0.source.excerpt ?? $0.passage.text, hit.text)
             }) {
                 entries[same].meaningRank = index + 1
                 // A note that word search found by its title comes without a trust label; this copy has it.
@@ -339,7 +339,8 @@ nonisolated struct AskRetriever: Sendable {
             source.earlierVersionDate.map { "Earlier version, \(time.long($0))" }
             ?? time.time(excerpt.observedAt, now: now)
         return (
-            .init(source: "\(label) · \(dateLabel)\(Self.suffix(excerpt.taintWithTitle))", text: excerpt.text), source
+            .init(source: "\(label) · \(dateLabel)\(Self.suffix(excerpt.taintWithTitle))", text: excerpt.labelledText),
+            source
         )
     }
 
@@ -471,26 +472,7 @@ nonisolated struct AskRetriever: Sendable {
     /// A meeting's transcript as its page shows it, one speaker turn per line, so a hit on the transcript grounds
     /// a passage (add-ask D26). A meeting with no transcript yet falls back to its title.
     private static func meetingText(_ record: AskMeetingTranscript) -> String? {
-        let me = record.inPerson ? MeetingViewState.inTheRoomLabel : MeetingViewState.meLabel
-        // Once the call audio has speakers, its renamed label could stand for just one of them, and the page reads
-        // "Others" for the call's unnamed lines. Slice 3 labels each speaker's turns.
-        let separated = record.segments.contains { $0.track == .others && $0.speakerID != nil }
-        let others =
-            separated
-            ? MeetingViewState.othersLabelDefault
-            : record.speakerOthers.flatMap { $0.isEmpty ? nil : $0 } ?? MeetingViewState.othersLabelDefault
-        var turns: [(track: MeetingTrack, text: String)] = []
-        for segment in record.segments {
-            let words = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !words.isEmpty else { continue }
-            if let last = turns.last, last.track == segment.track {
-                turns[turns.count - 1].text += " " + words
-            } else {
-                turns.append((segment.track, words))
-            }
-        }
-        guard !turns.isEmpty else { return record.title }
-        return turns.map { "\($0.track == .me ? me : others): \($0.text)" }.joined(separator: "\n")
+        record.labelledText ?? record.title
     }
 
     private static func folderPath(_ id: String, folders: [String: FolderRow]) -> String? {

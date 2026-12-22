@@ -177,6 +177,40 @@ import Testing
         #expect(plain.first?.hasPrefix("\u{2068}Jon\u{2069}: We agreed") == true)
     }
 
+    /// add-meeting-speakers slice 3: the model reads each line under the name the transcript shows, a promise belongs to
+    /// whoever made it, and naming somebody afterwards offers a new summary.
+    @Test func aNamedSpeakerReachesTheModelAndOwnsTheirTask() async throws {
+        let task = """
+            {"kind":"action","text":"Send the budget to the whole team","owner":"Speaker 1","due":null,"refs":[1]}
+            """
+        let rig = try await Rig([.reply(task), .reply(task)])
+        let store = rig.temporary.store
+        let id = try await rig.meeting([
+            (.others, "Fine, I will send the budget to the whole team before we talk again next week."),
+            (.others, "Good, then marketing waits for the numbers and we look at the plan after that."),
+            (.me, "That works for me, and I think we covered everything we wanted to cover today."),
+        ])
+        let lines = try await store.meetingSegments(id: id).filter { $0.track == .others }
+        try await store.replaceSegments(
+            meetingID: id, track: .others,
+            with: zip(lines, [0, 1]).map {
+                MeetingSegmentDraft(startMs: $0.startMs, endMs: $0.endMs, text: $0.text, speaker: $1)
+            }, engine: "parakeetUltra", ms: 1)
+        func summarize() async throws -> MeetingSummaryLine {
+            rig.summarizer.summarize(id, template: .general)
+            await rig.summarizer.settle()
+            return try #require(try await store.meetingSummary(meetingID: id)?.lines.first { $0.kind == .action })
+        }
+        func prompt() -> String { rig.service.requests.last?.messages.map(\.content).joined(separator: "\n") ?? "" }
+        #expect(try await summarize().owner == nil, "Speaker 1 is nobody yet")
+        #expect(prompt().contains("[1] Speaker 1: Fine") && prompt().contains("[2] Speaker 2: Good"))
+        let speaker = try #require(try await store.meetingSpeakers(id: id).first?.id)
+        try await store.nameMeetingSpeakers(meetingID: id, names: [speaker: "Jon"], at: Self.date)
+        #expect(try await store.meetingSummary(meetingID: id)?.isStale == true)
+        #expect(try await summarize().owner == "Jon")
+        #expect(prompt().contains("[1] Jon: Fine") && prompt().contains("[2] Speaker 2: Good"))
+    }
+
     private func unseparatedQuotes(of id: String, renamed label: String, _ rig: Rig) async throws -> [String] {
         let store = rig.temporary.store
         _ = try await store.renameOthersSpeaker(id: id, label: label, at: Self.date)

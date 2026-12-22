@@ -26,7 +26,7 @@ public struct MeetingViewActions: Sendable {
     public var tellSpeakersApart: @MainActor @Sendable () -> Void
     public var downloadSpeakerModel: @MainActor @Sendable () -> Void
     /// Who said what: links to People, Me, joins and moved lines (add-meeting-speakers slice 2).
-    public var speakers = MeetingSpeakerActions()
+    public var speakers = MeetingSpeakerActions(openPerson: { _ in })
     /// Called as the lazy stack builds a row (the long-meeting test counts them).
     public var rowAppeared: (@MainActor @Sendable (String) -> Void)?
 

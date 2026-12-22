@@ -87,7 +87,7 @@ enum MeetingPersonChoice: Equatable, Identifiable, Sendable {
 
 /// The person menu of a speaker: a search field over People, moved through with the arrow keys and chosen with
 /// Return. Everything in it is also a button, for the pointer and VoiceOver.
-struct MeetingPersonPicker: View {
+public struct MeetingPersonPicker: View {
     let row: MeetingSpeakersSheetState.Row
     let people: @MainActor @Sendable (String) async -> [MeetingPersonChoice.Person]?
     /// Closes the menu when it was made; false keeps it open with the reason.
@@ -116,6 +116,14 @@ struct MeetingPersonPicker: View {
         _query = State(initialValue: typed)
     }
 
+    /// The menu over fixed people (snapshot fixtures).
+    public init(
+        row: MeetingSpeakersSheetState.Row, typed: String, people: [MeetingSpeakersSheetState.Person]
+    ) {
+        self.init(row: row, typed: typed, people: { _ in people }, choose: { _ in true })
+        _found = State(initialValue: people)
+    }
+
     private var choices: [MeetingPersonChoice] { MeetingPersonChoice.choices(row: row, query: query, people: found) }
     private var selected: MeetingPersonChoice.ID? {
         let choices = choices
@@ -123,7 +131,7 @@ struct MeetingPersonPicker: View {
             ? selection : MeetingPersonChoice.preferred(choices, query: query)
     }
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             TextField(Self.placeholder, text: $query)
                 .textFieldStyle(.roundedBorder)

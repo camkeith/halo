@@ -245,17 +245,11 @@ enum MeetingSummaryModel: Equatable {
         guard let input = try await dependencies.store.meetingSummaryInput(id: job.id) else {
             throw CancellationError()
         }
-        let turns = input.segments.map {
-            MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
-        }
+        let turns = input.turns
         guard !MeetingSummaryWriter.isTooShort(turns) else { throw MeetingSummaryFailure.tooShort }
-        // Once the call audio has speakers, its renamed label could stand for just one of them, and the transcript
-        // reads "Others" for the call's unnamed lines. Slice 3 gives the model each speaker's name.
-        let separated = input.segments.contains { $0.track == .others && $0.speakerID != nil }
         let source = MeetingSummaryWriter.Source(
-            turns: turns, title: input.record.title, othersName: separated ? nil : input.record.speakerOthers,
-            startedAt: input.record.startedAt ?? input.record.createdAt, language: input.record.language,
-            calendar: dependencies.calendar)
+            turns: turns, title: input.record.title, startedAt: input.record.startedAt ?? input.record.createdAt,
+            language: input.record.language, calendar: dependencies.calendar)
         let used = UsedModel()
         let writer = MeetingSummaryWriter(
             progress: { [weak self] part, parts in

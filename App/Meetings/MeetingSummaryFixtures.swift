@@ -4,7 +4,7 @@
     import HaloUI
 
     /// Fixed summary and Action items windows for `make snapshots` (add-meeting-notes), over the same invented
-    /// conversation as `MeetingFixtures`.
+    /// conversation as `MeetingFixtures`, with its people told apart and one of them named (add-meeting-speakers 3.4).
     @MainActor enum MeetingSummaryFixtures {
         enum Summary {
             case written, suggested, partlyAdded, noTasks, empty, changed, writing, paused, memory, missing,
@@ -25,7 +25,7 @@
             _ summary: MeetingSummaryViewState, tab: MeetingTab? = nil, dialog: MeetingViewDialog? = nil,
             cited: String? = nil
         ) -> NSWindow {
-            let input = MeetingFixtures.input(.final)
+            let input = MeetingFixtures.input(.speakers)
             var library = LibraryFixtures.shipped(.section(.meetings))
             library.path = [.item(.meeting, input.id)]
             return LibraryFixtures.window(
@@ -115,15 +115,15 @@
         }
 
         private static let moments: [(seconds: Int, quote: String)] = [
-            (3, "Others: The goal today is to decide whether the export work ships this week."),
-            (11, "Others: The build is ready for a final pass."),
+            (3, "Speaker 1: The goal today is to decide whether the export work ships this week."),
+            (11, "Jon: The build is ready for a final pass."),
             (19, "Me: The large exports finished without a stall."),
             (27, "Me: The progress label still says preparing after it starts."),
-            (36, "Others: We can fix it today without touching the export code."),
+            (36, "Speaker 1: We can fix it today without touching the export code."),
             (44, "Me: Then I'm comfortable shipping Thursday if support has the new help page."),
-            (58, "Others: I'll send it to you after this call so you can check the steps."),
+            (58, "Jon: I'll send it to you after this call so you can check the steps."),
             (71, "Me: Let's keep the rollout to ten percent for the first day."),
-            (83, "Others: I'll write that down as the plan and share it this afternoon."),
+            (83, "Jon: I'll write that down as the plan and share it this afternoon."),
         ]
 
         private static func line(
@@ -142,17 +142,19 @@
             .init(
                 line: line("a1", "Check the steps on the new help page", [6], reworded: true), owner: "Me",
                 dueDay: "2026-12-09"),
-            .init(line: line("a2", "Share the rollout plan with the team", [8]), duePhrase: "this afternoon"),
+            .init(
+                line: line("a2", "Share the rollout plan with the team", [8]), owner: "Jon",
+                duePhrase: "this afternoon"),
             .init(line: line("a3", "Fix the progress label", [4])),
         ]
 
         /// As Halo wrote them, before anyone added one.
         private static let found: [MeetingActionState] = [
             .init(
-                line: line("a1", "Send the new help page so the steps can be checked", [6]), owner: "Others",
+                line: line("a1", "Send the new help page so the steps can be checked", [6]), owner: "Jon",
                 duePhrase: "after this call"),
             .init(
-                line: line("a2", "Share the rollout plan", [8]), owner: "Others", duePhrase: "this afternoon",
+                line: line("a2", "Share the rollout plan", [8]), owner: "Jon", duePhrase: "this afternoon",
                 dueDay: "2026-12-07"),
             .init(line: line("a3", "Fix the progress label", [3, 4])),
         ]

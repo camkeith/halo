@@ -512,10 +512,7 @@ extension LocalStore: MeetingPageStore {}
     }
 
     nonisolated static func speaker(_ record: MeetingSpeakerRecord) -> MeetingSpeakerNames.Speaker {
-        MeetingSpeakerNames.Speaker(
-            id: record.id, track: record.track, ordinal: record.ordinal, name: record.name,
-            personName: record.personName, personID: record.personID, isOwner: record.isOwner,
-            mergedInto: record.mergedInto)
+        record.shown
     }
 
     private func option(_ language: DictationLanguage) -> MeetingLanguageOption {

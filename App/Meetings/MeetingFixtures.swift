@@ -3,6 +3,7 @@
     import Foundation
     import HaloCore
     import HaloUI
+    import SwiftUI
 
     /// Fixed meeting windows for `make snapshots` (add-meeting-capture tasks 11.1 and 11.2): each meeting page comes
     /// from fixed `MeetingViewInput` values passed through `MeetingViewState.make`, and each first-use state is a fixed
@@ -16,6 +17,8 @@
             case speakers
             /// In person, the room told apart, one name long enough to be cut.
             case speakersInRoom
+            /// The same call with Jon linked to People, and with a third voice joined into his (slice 2).
+            case speakersLinked, speakersJoined
         }
 
         enum Step {
@@ -30,6 +33,27 @@
                 state,
                 ownerView: LibraryOwnerViews.fixed(
                     DictationsFixtures.state(.list), meeting: MeetingViewState.make(input(page)), dialog: dialog))
+        }
+
+        /// The person menu of a speaker in the room, with a name typed that nobody in People has. A popover over a
+        /// sheet cannot be captured, so it stands in a window of its own.
+        static func people() -> NSWindow {
+            let window = NSWindow(
+                contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            window.title = "Speakers"
+            window.isReleasedWhenClosed = false
+            window.contentViewController = NSHostingController(
+                rootView: MeetingPersonPicker(
+                    row: .init(
+                        id: "b", placeholder: "Speaker 2", name: "", timeSpoken: "4 minutes", longestLineID: nil,
+                        offersMe: true),
+                    typed: "Jon",
+                    people: [
+                        .init(id: "1", name: "Jon Park", hint: "Works at Northwind"),
+                        .init(id: "2", name: "Jon Rivera"),
+                    ]
+                ).background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: .all))
+            return window
         }
 
         /// A finished meeting with its player (add-meeting-replay task 1.10).
@@ -149,6 +173,16 @@
                     .init(id: "a", track: .others, ordinal: 1), .init(id: "b", track: .others, ordinal: 2, name: "Jon"),
                 ]
                 input.speakerModel = .downloaded
+                return input
+            case .speakersLinked:
+                var input = input(.speakers)
+                input.speakers[1] = .init(
+                    id: "b", track: .others, ordinal: 2, personName: "Jon", personID: "fixture-jon")
+                return input
+            case .speakersJoined:
+                var input = input(.speakers)
+                input.segments[8].speakerID = "c"
+                input.speakers.append(.init(id: "c", track: .others, ordinal: 3, mergedInto: "b"))
                 return input
             case .speakersInRoom:
                 let owners = ["x", "x", "y", "y", "z", "y", "x", "y", "z"]
