@@ -188,7 +188,8 @@ import Testing
         #expect(
             privacy.contains("working out when each word of a dictation was said, once you open it in Dictations."))
         #expect(
-            privacy.contains("working out when each word was said when you play a meeting back or point at its player,"))
+            privacy.contains("working out when each word was said when you play a meeting back or point at its player,")
+        )
         // Memory is off in this build, so the Planned section names it.
         #expect(
             privacy.contains(
