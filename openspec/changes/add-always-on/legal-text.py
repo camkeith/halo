@@ -23,12 +23,12 @@ STORED = (
     "and then keeps both in the encrypted library. Pauses shorter than about half a minute inside a conversation are "
     "kept with it; other sound without speech is held only in memory, for up to about a minute, and is never written. "
     "If Halo finds no words in a conversation, it deletes it and its audio at once. Halo pauses Always-on while you "
-    "record a meeting, while a call plays through your speakers, while your Mac is locked, asleep or its lid is "
-    "closed, and while an app has secure typing on, as password fields do. It also pauses, and says so, when it "
-    "cannot or should not use the microphone, when speech recognition is not ready, or when space or battery runs "
-    "low. It does not keep what you dictate, or a voice command, a second time, unless Halo quits or stops "
-    "unexpectedly before it has finished removing it. The menu bar shows when it records, and the floating bar does "
-    "too unless you hide it. Only you can turn it on: Ask and other features cannot."
+    "record a meeting, while a call plays through your speakers, while your Mac is locked or asleep, while its lid is "
+    "closed and you use its built-in microphone, and while an app has secure typing on, as password fields do. It "
+    "also pauses, and says so, when it cannot or should not use the microphone, when speech recognition is not ready, "
+    "or when space or battery runs low. It does not keep what you dictate, or a voice command, a second time, unless "
+    "Halo quits or stops unexpectedly before it has finished removing it. The menu bar shows when it records, and the "
+    "floating bar does too unless you hide it. Only you can turn it on: Ask and other features cannot."
 )
 DELETING = (
     "**Always-on.** Deleting a conversation moves it to Trash with its audio for up to 30 days, so you can put it "
@@ -58,9 +58,9 @@ REPLACE = {
         # What leaves your Mac: the voice detector's download.
         (
             "setup never downloads a meeting model. Halo downloads any other speech, cleanup or meeting model only",
-            "setup never downloads a meeting model. Turning on Always-on downloads the voice detector (1 MB) first "
-            "when it is not on your Mac, as its notice says. Halo downloads any other speech, cleanup or meeting "
-            "model only",
+            "setup never downloads a meeting model. When you agree to Always-on's notice, which shows the first time "
+            "you turn it on, Halo first downloads the voice detector (1 MB) if it is not on your Mac. Halo downloads "
+            "any other speech, cleanup or meeting model only",
         ),
         # Permissions, Microphone.
         (

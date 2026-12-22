@@ -33,6 +33,10 @@ On, Off and Pause SHALL survive quitting, relaunching and restarting the Mac. Af
 - **WHEN** Halo was killed while a meeting had paused Always-on
 - **THEN** the next launch also waits for Resume
 
+#### Scenario: Quitting before Resume
+- **WHEN** Halo waits for Resume after an unexpected quit, nobody clicks it, and Halo quits normally or the Mac restarts
+- **THEN** the next launch waits for Resume again and records nothing
+
 ### Requirement: Automatic pauses
 Always-on SHALL pause, show the reason, and resume by itself when the reason ends, for: a meeting recording, a call on speakers, a locked or sleeping Mac or display, a closed lid with the built-in microphone, an app with secure typing on (as password fields do), a Bluetooth microphone, no microphone, speech recognition that is not ready, low space, low battery and a closed library. A pause chosen by a person SHALL end only when that person resumes or its time ends.
 
