@@ -112,8 +112,11 @@ import Testing
         let world = World()
         let service = FakeModelService([FakeModelService.hang(.phase(.writing))])
         let running = Task { try await world.send(world.request(service, initiator: initiator)) }
-        while world.phases.count < 2 { await Task.yield() }
+        #expect(await eventually { world.phases.count >= 2 })
         running.cancel()
+        #expect(await eventually { service.cancels.count == 1 })
+        // A service that never heard the cancel would write on: end it here, so the test fails instead of hanging.
+        service.endUnheard()
         await #expect(throws: CancellationError.self) { try await running.value }
         #expect(service.cancels == service.requests.map(\.id) && service.cancels.count == 1)
     }

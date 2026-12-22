@@ -122,7 +122,7 @@ public enum CommandBlocks {
         return cells.map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
-    private static func isSeparator(_ line: String, columns: Int) -> Bool {
+    static func isSeparator(_ line: String, columns: Int) -> Bool {
         let cells = cells(line)
         return cells.count == columns
             && cells.allSatisfy { cell in

@@ -52,4 +52,26 @@ import Testing
         #expect(CommandJob(kind: .change, source: words(5), instruction: "Expand it").maxTokens == 1_024)
         #expect(CommandJob(kind: .write, source: words(5), instruction: "A table").maxTokens == 2_048)
     }
+
+    /// The outside parts are sorted, merged where they touch or overlap, and clamped at both ends, so a range past the
+    /// end is empty rather than a trap; offsets count UTF-16 units (round 8 N4, run mutants J1, J2b, J4).
+    @Test func outsideRangesAreSortedMergedAndClamped() {
+        func job(_ source: String, _ outside: [Range<Int>]) -> CommandJob {
+            CommandJob(kind: .write, source: source, instruction: "Write", outside: outside)
+        }
+        let source = "Jon pays. Cameron tiles. Pay now."
+        #expect(job(source, [25..<33, 0..<9]).outsideRanges == [0..<9, 25..<33])
+        #expect(job(source, [25..<33, 0..<9]).outsideParts == ["Jon pays.", "Pay now."])
+        #expect(job(source, [0..<5, 3..<9, 9..<12]).outsideRanges == [0..<12])
+        #expect(job(source, [-4..<3, 30..<500]).outsideRanges == [0..<3, 30..<33])
+        #expect(job("abc", [10..<12]).outsideRanges == [])
+        #expect(job("abc", [3..<3, 1..<1]).outsideRanges == [])
+        #expect(job("abc", [10..<12]).ownText == "abc")
+        // An emoji is two UTF-16 units.
+        let emoji = "\u{1F600} Pay at https://example.com now."
+        #expect(job(emoji, [3..<emoji.utf16.count]).outsideParts == ["Pay at https://example.com now."])
+        #expect(job(emoji, [3..<emoji.utf16.count]).ownText == "\u{1F600} \n")
+        // A cut part leaves a line break, so the person's text on both sides does not join into a new value.
+        #expect(job("Pay 500 now", [5..<7]).ownText == "Pay 5\n now")
+    }
 }
