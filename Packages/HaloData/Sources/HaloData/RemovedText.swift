@@ -73,6 +73,10 @@ public final class RemovedText: Sendable {
         // Memory (add-agent-memory): an expired version and an earlier note version kept from Ask are not read.
         "memory": Columns(words: ["words"], hides: ["expired_at"]),
         "note_version": Columns(words: [], hides: ["kept_from_ask"]),
+        // Connected tools (add-agent-tools D11): the words of a tool stand in the prompt that offers it. One that is
+        // turned off, changed or no longer listed is not offered.
+        "mcp_server": Columns(words: ["name", "address", "arguments"]),
+        "mcp_tool": Columns(words: ["name", "description", "schema"], hides: ["choice", "changed", "absent"]),
         // What it does not read today. Counting costs at most a warm start.
         "change_field": Columns(words: ["object_id", "before_value", "after_value"]),
         "dictionary_entry": Columns(words: ["term", "folded"], hides: ["trashed_at"]),

@@ -68,12 +68,31 @@ extension LocalStore {
                     arguments: [StoreTime.string(from: connectedAt), serverID])
                 guard db.changesCount == 1 else { return nil }
                 let stored = try Row.fetchAll(
-                    db, sql: "SELECT * FROM mcp_tool WHERE server_id = ? ORDER BY absent DESC, rowid",
-                    arguments: [serverID]
+                    db, sql: "SELECT * FROM mcp_tool WHERE server_id = ? ORDER BY rowid", arguments: [serverID]
                 ).map(Self.mcpTool)
                 let merged = MCPCatalog.merged(fetched, over: stored)
-                try db.execute(sql: "DELETE FROM mcp_tool WHERE server_id = ?", arguments: [serverID])
-                try Self.insertMCPTools(db, merged, serverID: serverID)
+                // Only what differs is written. The words of a tool stand in Ask's prompt, and a row that is deleted or
+                // rewritten counts as text that was removed (`RemovedText`).
+                let old = Dictionary(uniqueKeysWithValues: stored.map { ($0.name, $0) })
+                for tool in merged where old[tool.name] != tool {
+                    if old[tool.name] == nil {
+                        try Self.insertMCPTools(db, [tool], serverID: serverID)
+                    } else {
+                        try db.execute(
+                            sql: """
+                                UPDATE mcp_tool SET description = ?, schema = ?, digest = ?, changed = ?, absent = ?
+                                WHERE server_id = ? AND name = ?
+                                """,
+                            arguments: [
+                                tool.description, tool.schema, tool.digest, tool.changed, tool.isAbsent, serverID,
+                                tool.name,
+                            ])
+                    }
+                }
+                for name in Set(old.keys).subtracting(merged.map(\.name)) {
+                    try db.execute(
+                        sql: "DELETE FROM mcp_tool WHERE server_id = ? AND name = ?", arguments: [serverID, name])
+                }
                 return merged.filter { !$0.isAbsent }.sorted { $0.name < $1.name }
             }
         }

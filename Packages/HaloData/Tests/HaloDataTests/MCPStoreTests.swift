@@ -176,4 +176,33 @@ import Testing
             #expect(try await Self.choices(store) == ["a always", "b chat changed", "c chat"])
         }
     }
+
+    /// The words of a tool stand in Ask's prompt. Connecting again must not count as text that was removed, or every
+    /// session would throw away the prompt that Ask keeps warm. What does take words out of the prompt counts.
+    @Test func onlyAChangeCountsAsRemovedText() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let removed = RemovedText()
+        let store = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: nil, removedText: removed)
+        try await store.open()
+        let tools = [Self.tool("a"), Self.tool("b")]
+        try await store.addMCPServer(Self.server(), tools: tools)
+        func raises(_ body: () async throws -> Void) async throws -> Bool {
+            let before = removed.count
+            try await body()
+            return removed.count > before
+        }
+        func list(_ tools: [MCPToolRecord]) async throws {
+            try await store.updateMCPTools(serverID: "s1", fetched: tools, connectedAt: Self.added)
+        }
+        #expect(try await !raises { try await list(tools) })
+        #expect(try await !raises { try await list(tools + [Self.tool("c")]) })
+        #expect(try await raises { try await list([Self.tool("a", "Other."), Self.tool("b"), Self.tool("c")]) })
+        #expect(try await raises { try await list([Self.tool("a", "Other."), Self.tool("b")]) })
+        #expect(
+            try await raises { try await store.chooseAllMCPTools(serverID: "s1", seen: [Self.tool("b")], choice: .off) }
+        )
+        #expect(try await raises { try await store.removeMCPServer(id: "s1") })
+        await store.close()
+    }
 }
