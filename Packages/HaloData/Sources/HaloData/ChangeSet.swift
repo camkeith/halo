@@ -472,7 +472,7 @@ enum ChangeJournal {
             }
             try walk(db, event: .purge, noteID: noteID, handlers: handlers)
             // The versions are gone first (`JournalDerivedData`). No purge path may DELETE a note row before its
-            // versions: the row's cascade drops its retrieval chunks while the versions still exist, and v45's chunk
+            // versions: the row's cascade drops its retrieval chunks while the versions still exist, and v47's chunk
             // trigger would then keep a reply with a running step that read them (add-agent-tools D7).
             try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
         }

@@ -5,7 +5,7 @@ import Testing
 
 @testable import HaloData
 
-/// v45's lineage triggers (add-agent-tools D7, D8): a `running` step keeps the reply that is changing what it read,
+/// v47's lineage triggers (add-agent-tools D7, D8): a `running` step keeps the reply that is changing what it read,
 /// and every erasure still reaches it.
 @Suite struct AskStepLineageTests {
     enum NoteChange: String, CaseIterable, Sendable {
