@@ -136,6 +136,14 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         self.downloadNotice = downloadNotice
     }
 
+    /// The section the download button belongs to: the last one with a box to tick, so it stands right below the boxes.
+    public var downloadSection: ModelsSettingsInput.Kind? {
+        let sections: [(ModelsSettingsInput.Kind, [Row])] = [
+            (.speech, speechRows), (.cleanup, cleanupRows), (.search, searchRows),
+        ]
+        return sections.last { $0.1.contains(where: \.showsCheckbox) }?.0
+    }
+
     /// The speech and cleanup models' storage line alone.
     public var storageLine: String { storage(adding: nil).line }
 
@@ -536,7 +544,7 @@ extension ModelsSettingsViewState {
         if case .partial = model.phase {
             return "Discard the partial download of \(model.name)?"
         }
-        return "Remove \(model.name)? \(model.role) stops using this copy."
+        return "Remove \(model.name)? \(model.role) will no longer use this copy."
     }
 
     private static func confirmDownload(_ model: ModelsSettingsInput.Model) -> String {
