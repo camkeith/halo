@@ -74,6 +74,22 @@ import Testing
         #expect(InvisibleText.visible("\u{E9}\u{180B}\u{E0100}") == "\u{E9}")
     }
 
+    /// A selector stays only after a base it can vary, so a letter cannot carry 4 hidden bits (round 2 code NB2).
+    @Test func aSelectorStaysOnlyAfterABaseItVaries() {
+        for (text, visible) in [
+            ("e\u{301}\u{FE01}x", "e\u{301}x"), ("\u{E9}\u{FE01}x", "\u{E9}x"), ("\u{416}\u{FE0F}", "\u{416}"),
+            ("\u{416}\u{FE00}", "\u{416}"), ("a\u{FE0F}", "a"),
+        ] {
+            #expect(InvisibleText.visible(text) == visible, "\(text.unicodeScalars.map(\.value))")
+        }
+        for kept in [
+            "\u{2764}\u{FE0F}", "\u{2764}\u{FE0E}", "1\u{FE0F}\u{20E3}", "#\u{FE0F}\u{20E3}", "\u{2264}\u{FE00}",
+            "0\u{FE00}", "\u{845B}\u{E0100}", "\u{8FBB}\u{FE00}", "\u{1000}\u{FE00}", "\u{201C}\u{FE01}",
+        ] {
+            #expect(InvisibleText.visible(kept) == kept, "\(kept.unicodeScalars.map(\.value))")
+        }
+    }
+
     @Test func onlyRealSubdivisionFlagsKeepTheirTags() {
         let fake = "\u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}"
         #expect(InvisibleText.visible("\(fake)\(fake)") == "\u{1F3F4}\u{1F3F4}")

@@ -338,7 +338,7 @@ struct DictationMachineTests {
     }
 
     @Test func aHoldBecomesACommandOnlyInItsFirstSecond() {
-        for (time, becomes) in [(0, true), (999, true), (1_001, false), (30_000, false)] {
+        for (time, becomes) in [(0, true), (999, true), (1_000, true), (1_001, false), (30_000, false)] {
             var machine = DictationMachine()
             _ = machine.handle(Self.down, at: ms(0))
             #expect(machine.handle(Self.joined, at: ms(time)) == (becomes ? [.beginCommand(1)] : []))

@@ -124,7 +124,8 @@ import SwiftUI
         copied = false
         isEditing = false
         announced = nil
-        runner.run(CommandJob(kind: target.kind, source: target.source, instruction: instruction))
+        runner.run(
+            CommandJob(kind: target.kind, source: target.source, instruction: instruction, outside: target.outside))
         announceChanges(presentation)
     }
 
@@ -171,7 +172,7 @@ import SwiftUI
 
     private var shownText: String? {
         switch runner.state {
-        case .review(let result), .stopped(let result?): result.text
+        case .review(let result), .stopped(let result?), .withheld(let result): result.text
         default: nil
         }
     }
@@ -268,6 +269,7 @@ import SwiftUI
         case .review(let result):
             content = .result(Self.body(result))
             warnings = result.warnings
+        case .withheld(let result): content = .withheld(Self.body(result))
         case .unchanged: content = .message(.unchanged)
         case .stopped(let result):
             content = .stopped(result.map(Self.body))
@@ -310,6 +312,7 @@ import SwiftUI
         case .commandTooLong: .commandTooLong
         case .unusable: .unusable
         case .modelStopped: .modelStopped
+        case .writeNeedsLargerModel: .writeNeedsLargerModel
         }
     }
 
