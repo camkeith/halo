@@ -18,7 +18,7 @@ Halo SHALL contact an MCP server only after the owner added it and pressed Conne
 
 ### Requirement: The owner sees what leaves the Mac
 
-Before the first call of a tool in a chat, unless the owner set that tool to Always allow, and before every call after outside text was read whatever the setting, Halo SHALL show the server, its address and every argument in full, and SHALL wait for the owner. A call that ran without asking SHALL show the same on its card afterwards. The card SHALL say "This leaves your Mac." What Halo sends SHALL be written from the same values that the card shows, and a character that draws nothing SHALL be shown as its number.
+Before the first call of a tool in a chat, unless the owner set that tool to Always allow, and before every call after outside text was read whatever the setting, Halo SHALL show the server, its address and every argument in full, and SHALL wait for the owner. A call that ran without asking SHALL show the same on its card afterwards.  The card SHALL say "This leaves your Mac."
 
 #### Scenario: First call in a chat
 - **WHEN** the model calls a tool set to Ask once per chat
@@ -32,7 +32,12 @@ Before the first call of a tool in a chat, unless the owner set that tool to Alw
 - **WHEN** the owner branches a chat in which a tool was allowed
 - **THEN** the first call in the new chat asks again
 
+### Requirement: The card shows exactly what is sent
+
+What Halo sends SHALL be written from the same values that the card shows, and a character that draws nothing SHALL be shown as its number.
+
 #### Scenario: A hidden character
+
 - **WHEN** an argument holds a character that turns the line around or draws nothing
 - **THEN** the card shows that character's number in its place
 
