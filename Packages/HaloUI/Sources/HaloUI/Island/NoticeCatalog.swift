@@ -426,11 +426,13 @@ public enum NoticeCatalog {
 
     // MARK: P3, background
 
-    /// M2: a user-started download became ready. Shares the model's key, so it replaces a queued M3.
-    public static func m2(modelID: String, modelName: String) -> HaloNotice {
+    /// M2: a user-started download became ready. Shares the model's key, so it replaces a queued M3. A language model has
+    /// nothing to do with dictation, and Halo checks that it runs only now, so its notice says no more than it knows.
+    public static func m2(modelID: String, modelName: String, isLanguageModel: Bool = false) -> HaloNotice {
         make(
-            .m2, key: modelKey(modelID), .p3, .info, .symbol("checkmark"), "\(modelName) is ready.",
-            "Dictation runs on this Mac.", nil, home: .models)
+            .m2, key: modelKey(modelID), .p3, .info, .symbol("checkmark"),
+            isLanguageModel ? "\(modelName) is downloaded." : "\(modelName) is ready.",
+            isLanguageModel ? nil : "Dictation runs on this Mac.", nil, home: .models)
     }
 
     /// M6: several models became ready together.

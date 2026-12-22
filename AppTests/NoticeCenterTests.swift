@@ -1275,6 +1275,21 @@ import Testing
         #expect(!text.contains("@") && !text.contains("example-labs"))
     }
 
+    /// Dictation uses no language model, and Halo checks one only after its download.
+    @Test func aLanguageModelsNoticeSaysOnlyThatItIsHere() {
+        let added = HubRepository.modelID(
+            repository: "example-labs/Example-9B-4bit", revision: String(repeating: "a", count: 40))
+        func text(_ id: ModelSpec.ID) -> String? {
+            NoticeMapping.readiness(
+                from: [id: .verifying], to: [id: .ready(URL(fileURLWithPath: "/tmp/model"))], downloaded: [id],
+                name: { _ in "Example" }
+            ).posts.first?.announce.text
+        }
+        #expect(text(added) == "Example is downloaded.")
+        #expect(text(ModelRegistry.qwen35_9B.id) == "Example is downloaded.")
+        #expect(text(Self.ultra) == "Example is ready. Dictation runs on this Mac.")
+    }
+
     @Test func aDownloadSuccessClearsAQueuedM3() {
         let rig = NotchRig()
         let url = URL(fileURLWithPath: "/tmp/model")
