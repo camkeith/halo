@@ -276,8 +276,8 @@ import SwiftUI
             applyFrame()
         }
         dependencies.present(panel)
-        // The result has the focus, not the command's words. A typed command's field takes it as it appears.
-        if !isTyping { panel.makeFirstResponder(nil) }
+        // The result has the focus, not the command's words, except for a typed command.
+        if isTyping { CommandPanelView.focusField(in: panel) } else { panel.makeFirstResponder(nil) }
         if !isOpen { NSAccessibility.post(element: panel, notification: .focusedWindowChanged) }
     }
 

@@ -1,3 +1,4 @@
+import AppKit
 import HaloCore
 import SwiftUI
 
@@ -38,6 +39,23 @@ public struct CommandPanelView: View {
         _instruction = instruction
         self.actions = actions
         self.now = now
+    }
+
+    /// Gives the command's field in `window` the keyboard, for a typed command. SwiftUI's own request from `onAppear` can
+    /// be lost (it is in a process where other windows ask for the focus too), so the panel does not wait for it. False
+    /// when no field is shown.
+    @discardableResult public static func focusField(in window: NSWindow) -> Bool {
+        if (window.firstResponder as? NSTextView)?.isEditable == true { return true }
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard let field = field(in: window.contentView) else { return false }
+        return window.makeFirstResponder(field)
+    }
+
+    private static func field(in view: NSView?) -> NSView? {
+        guard let view else { return nil }
+        if (view as? NSTextField)?.isEditable == true || (view as? NSTextView)?.isEditable == true { return view }
+        for child in view.subviews { if let field = field(in: child) { return field } }
+        return nil
     }
 
     private var highContrast: Bool { contrast == .increased }

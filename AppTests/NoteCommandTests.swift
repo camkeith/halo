@@ -464,6 +464,8 @@ import Testing
         rig.controller.giveCommand()
         #expect(rig.controller.isPresented && rig.controller.state.content == .typing)
         #expect(rig.controller.state.kind == .change && rig.controller.state.source == .note)
+        // The person can type at once.
+        #expect(rig.controller.panel.isEditingCommand)
         rig.controller.instruction = "make this shorter"
         rig.controller.panel.sendEvent(key("\r", 36))
         await rig.controller.runner.settle()
