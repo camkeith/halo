@@ -25,6 +25,8 @@ public struct MeetingViewActions: Sendable {
     /// Marks the meeting as one whose voices may be compared and writes its final transcript again.
     public var tellSpeakersApart: @MainActor @Sendable () -> Void
     public var downloadSpeakerModel: @MainActor @Sendable () -> Void
+    /// Who said what: links to People, Me, joins and moved lines (add-meeting-speakers slice 2).
+    public var speakers = MeetingSpeakerActions()
     /// Called as the lazy stack builds a row (the long-meeting test counts them).
     public var rowAppeared: (@MainActor @Sendable (String) -> Void)?
 
@@ -71,6 +73,8 @@ public enum MeetingViewDialog: Sendable, Equatable {
     /// The Speakers sheet, with the focus in one speaker's row; fixtures pass `typed` to show that row's field after
     /// Save refused it.
     case speakers(focus: String?, typed: String? = nil)
+    /// Who said a line, or its whole turn, opened by VoiceOver's actions.
+    case spokenBy(lineID: String, wholeTurn: Bool)
     /// Redo Final Transcript's or Retry's question once a speaker has a name (`MeetingViewState.redoAsks`).
     case redo(MeetingNoteAction)
 }
@@ -274,13 +278,14 @@ public struct MeetingView: View {
         .sheet(isPresented: speakersPresented) {
             MeetingSpeakersSheet(
                 state: state.speakers, focus: speakersFocus, typed: speakersTyped,
-                replay: replay?.isAvailable == true ? replay : nil,
+                replay: replay?.isAvailable == true ? replay : nil, corrections: actions.speakers,
                 download: { actions.downloadSpeakerModel() }, tellApart: { actions.tellSpeakersApart() }
             ) { names in
                 dialog = nil
                 if let names, !names.isEmpty { actions.nameSpeakers(names) }
             }
         }
+        .modifier(MeetingSpokenByDialog(dialog: $dialog, state: state) { correct($0) })
         .sheet(isPresented: redoAsking) {
             HaloDestructiveConfirmation(
                 title: S.redoQuestion, message: S.redoMessage,
@@ -361,9 +366,26 @@ public struct MeetingView: View {
             set: { if !$0, case .speakers = dialog { dialog = nil } })
     }
 
-    /// The menu over a line's words: Remember Line… (when Memory is on), then Redact….
+    /// The Spoken By menus of a line; nil while its track has no speakers.
+    private func lineSpeakers(_ row: MeetingRow) -> MeetingLineSpeakers? {
+        guard let choices = state.spokenBy.choices[row.speaker] else { return nil }
+        return MeetingLineSpeakers(
+            choices: choices, current: state.spokenBy.current[row.id],
+            move: { target, wholeTurn in
+                if let move = MeetingSpokenBy.move(row.id, wholeTurn: wholeTurn, to: target, in: state) {
+                    correct(move)
+                }
+            }, ask: { dialog = .spokenBy(lineID: row.id, wholeTurn: $0) })
+    }
+
+    private func correct(_ correction: MeetingSpeakerCorrection) {
+        Task { _ = await actions.speakers.correct(correction) }
+    }
+
+    /// The menu over a line's words: Spoken By (once its track has speakers), Remember Line… (when Memory is on), then
+    /// Redact….
     private func rowMenuItems(_ row: MeetingRow) -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
+        var items = lineSpeakers(row)?.menuItems ?? []
         if let remember = actions.remember {
             items.append(MenuAction.item(S.rememberLine) { remember(row.id, row.text) })
         }
@@ -416,13 +438,15 @@ public struct MeetingView: View {
                             replay: replay?.isAvailable == true ? replay : nil,
                             openSpeakers: openSpeakers(row),
                             menuItems: { rowMenuItems(row) },
-                            remember: remember, redact: state.redactEnabled ? redact : nil
+                            remember: remember, redact: state.redactEnabled ? redact : nil,
+                            speakers: lineSpeakers(row)
                         )
                         .id(item.id)
                         .contextMenu {
                             MeetingRowView.LineActionButtons(
                                 actions: MeetingRowView.lineActions(
-                                    remember: remember, redact: state.redactEnabled ? redact : nil))
+                                    remember: remember, redact: state.redactEnabled ? redact : nil),
+                                speakers: lineSpeakers(row))
                         }
                         .onAppear { actions.rowAppeared?(row.id) }
                     case .gap(let gap):
@@ -606,6 +630,8 @@ struct MeetingRowView: View {
     let remember: (() -> Void)?
     /// Redact…, once the meeting is done.
     let redact: (() -> Void)?
+    /// The Spoken By menus, once the line's track has speakers.
+    var speakers: MeetingLineSpeakers?
     @State private var isHovered = false
     @FocusState private var isButtonFocused: Bool
 
@@ -649,10 +675,14 @@ struct MeetingRowView: View {
         .accessibilityLabel(cited ? "Cited. \(row.accessibilityLabel)" : row.accessibilityLabel)
         .accessibilityHint(row.speakerHint ?? "")
         .accessibilityActions {
-            // SwiftUI gives VoiceOver these last first, so VoiceOver offers Play from Here, Speakers…, then the line's
-            // own actions.
+            // SwiftUI gives VoiceOver these last first, so VoiceOver offers Play from Here, Speakers…, Spoken By, Whole
+            // Turn Spoken By, then the line's own actions.
             ForEach(lineActions.filter { $0.run != nil }.reversed(), id: \.title) { action in
                 Button(action.title) { action.run?() }
+            }
+            if let speakers {
+                Button(MeetingSpokenBy.turnTitle) { speakers.ask(true) }
+                Button(MeetingSpokenBy.title) { speakers.ask(false) }
             }
             if let openSpeakers { Button(MeetingSpeakersSheetState.menuTitle, action: openSpeakers) }
             if let play { Button(MeetingViewState.playFromHere, action: play) }
@@ -678,8 +708,14 @@ struct MeetingRowView: View {
     /// A menu's items for a line's actions.
     struct LineActionButtons: View {
         let actions: [LineAction]
+        var speakers: MeetingLineSpeakers?
 
         var body: some View {
+            if let speakers {
+                MeetingSpokenByMenu(speakers: speakers, wholeTurn: false)
+                MeetingSpokenByMenu(speakers: speakers, wholeTurn: true)
+                Divider()
+            }
             ForEach(actions, id: \.title) { action in
                 Button(action.title, role: action.isDestructive ? .destructive : nil) { action.run?() }
                     .disabled(action.run == nil)
@@ -708,7 +744,16 @@ struct MeetingRowView: View {
         }
     }
 
+    /// The name, whose own menu moves the whole turn under it.
     @ViewBuilder private var speaker: some View {
+        if let speakers {
+            speakerName.contextMenu { MeetingSpokenByMenu(speakers: speakers, wholeTurn: true) }
+        } else {
+            speakerName
+        }
+    }
+
+    @ViewBuilder private var speakerName: some View {
         if let openSpeakers {
             Button(action: openSpeakers) { speakerText }
                 .buttonStyle(.plain)
@@ -736,7 +781,7 @@ struct MeetingRowView: View {
                 // A Tab stop, and the way to the line's menu without a secondary click or VoiceOver.
                 if hasActions {
                     Menu {
-                        LineActionButtons(actions: lineActions)
+                        LineActionButtons(actions: lineActions, speakers: speakers)
                     } label: {
                         // The glyph is a few points high; the whole square takes the click.
                         Image(systemName: "ellipsis").frame(width: 16, height: 16).contentShape(Rectangle())

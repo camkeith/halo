@@ -314,6 +314,8 @@ public struct MeetingViewState: Equatable, Sendable {
     /// would have nothing to offer (`MeetingSpeakersSheetState.Content.unavailable`).
     public var speakersShown: Bool
     public var speakers: MeetingSpeakersSheetState
+    /// Whom each line can be moved to.
+    public var spokenBy = MeetingSpokenBy()
     public var othersLabel: String
     public var redoTitle: String
     public var redoEnabled: Bool
@@ -461,6 +463,7 @@ public struct MeetingViewState: Equatable, Sendable {
             progress: input.phase == .writing ? writing : nil, hallmark: hallmark(input),
             renameEnabled: !input.inPerson, renameShown: !input.speakers.contains { $0.track == .others },
             speakersShown: input.phase == .done && speakers.content != .unavailable, speakers: speakers,
+            spokenBy: .make(input),
             othersLabel: others,
             redoTitle: redo(in: input.redoLanguage),
             redoEnabled: canRedo, deleteEnabled: !isLive, redactEnabled: input.phase == .done)

@@ -5,6 +5,34 @@ import SwiftUI
 /// The Speakers sheet's contents (add-meeting-speakers task 1.11): a row per speaker the transcript shows by name, or
 /// what stands between the meeting and its speakers.
 public struct MeetingSpeakersSheetState: Equatable, Sendable {
+    /// One person from People, as the sheet needs them (slice 2). The name is the owner's own text, never logged.
+    public struct Person: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        /// What sets this person apart from another with the same name ("Works at Northwind").
+        public var hint: String?
+
+        public init(id: String, name: String, hint: String? = nil) {
+            self.id = id
+            self.name = name
+            self.hint = hint
+        }
+    }
+
+    /// Another speaker a row can point at: a target for "Same Person As", or one already joined into this row.
+    public struct Other: Equatable, Sendable, Identifiable {
+        public var id: String
+        /// "Jon" or "Speaker 2".
+        public var label: String
+        public var timeSpoken: String
+
+        public init(id: String, label: String, timeSpoken: String = "") {
+            self.id = id
+            self.label = label
+            self.timeSpoken = timeSpoken
+        }
+    }
+
     public struct Row: Equatable, Sendable, Identifiable {
         public var id: String
         /// "Speaker 2": the field's placeholder.
@@ -17,10 +45,21 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         public var timeSpoken: String
         /// The speaker's longest line: Play starts there.
         public var longestLineID: String?
+        /// The person this speaker was linked to in People (slice 2).
+        public var person: Person?
+        /// Marked as the owner: its lines read "Me".
+        public var isMe: Bool
+        /// The meeting is in person, so the person menu starts with Me (D5).
+        public var offersMe: Bool
+        /// The other speakers of this track, for "Same Person As".
+        public var joins: [Other]
+        /// The speakers joined into this one; each shows under it with Separate.
+        public var joined: [Other]
 
         public init(
             id: String, placeholder: String, name: String, isEditable: Bool = true, timeSpoken: String,
-            longestLineID: String?
+            longestLineID: String?, person: Person? = nil, isMe: Bool = false, offersMe: Bool = false,
+            joins: [Other] = [], joined: [Other] = []
         ) {
             self.id = id
             self.placeholder = placeholder
@@ -28,6 +67,11 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
             self.isEditable = isEditable
             self.timeSpoken = timeSpoken
             self.longestLineID = longestLineID
+            self.person = person
+            self.isMe = isMe
+            self.offersMe = offersMe
+            self.joins = joins
+            self.joined = joined
         }
 
         var shownName: String { name.isEmpty ? placeholder : name }
@@ -37,6 +81,10 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         public var playLabel: String { "Play \(MeetingSpeakerNames.isolated(shownName))" }
         /// "Play Speaker 2" for VoiceOver, without the isolates.
         public var playAccessibilityLabel: String { "Play \(shownName)" }
+        /// "Open Jon": the person's page (task 2.4). Nil without a link.
+        public var openPersonLabel: String? { person.map { "Open \(MeetingSpeakerNames.isolated($0.name))" } }
+        /// "Open Jon" for VoiceOver, without the isolates.
+        public var openPersonAccessibilityLabel: String? { person.map { "Open \($0.name)" } }
     }
 
     public enum Content: Equatable, Sendable {
@@ -73,6 +121,10 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
     public static let tellApart = "Tell Speakers Apart"
     public static let audioDeletedSentence = "The audio of this meeting was deleted."
     public static let undoName = "Name Speakers"
+    /// A correction the store refused: another window or a Redo changed the speakers meanwhile.
+    public static let refusal = "Halo couldn\u{2019}t change this speaker. Try again."
+    public static let samePersonAs = "Same Person As"
+    public static let separate = "Separate"
 
     public static func make(_ input: MeetingViewInput) -> MeetingSpeakersSheetState {
         var tracks: [MeetingTrack] = [.others]
@@ -101,12 +153,15 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
         _ listed: [MeetingSpeakerNames.Speaker], input: MeetingViewInput
     ) -> [Row] {
         var spoken: [String: Int] = [:]
+        /// Time before joins, for the rows a join put under another.
+        var own: [String: Int] = [:]
         var longest: [String: (id: String, milliseconds: Int)] = [:]
         for segment in input.shownSegments where segment.isFinal {
             guard let id = segment.speakerID, let speaker = MeetingSpeakerNames.resolve(id, in: input.speakers)
             else { continue }
             let length = max(0, segment.endMilliseconds - segment.startMilliseconds)
             spoken[speaker.id, default: 0] += length
+            own[id, default: 0] += length
             if length > longest[speaker.id]?.milliseconds ?? -1 { longest[speaker.id] = (segment.id, length) }
         }
         return listed.map { speaker in
@@ -115,7 +170,62 @@ public struct MeetingSpeakersSheetState: Equatable, Sendable {
                 id: speaker.id, placeholder: MeetingSpeakerNames.numbered(speaker.ordinal),
                 name: isEditable ? speaker.name ?? "" : MeetingSpeakerNames.name(of: speaker) ?? "",
                 isEditable: isEditable, timeSpoken: timeSpoken(spoken[speaker.id] ?? 0),
-                longestLineID: longest[speaker.id]?.id)
+                longestLineID: longest[speaker.id]?.id,
+                person: speaker.personID.flatMap { id in speaker.personName.map { Person(id: id, name: $0) } },
+                isMe: speaker.isOwner, offersMe: input.inPerson && speaker.track == .me,
+                joins: listed.filter { $0.track == speaker.track && $0.id != speaker.id }
+                    .map { Other(id: $0.id, label: label($0)) },
+                joined: MeetingSpeakerNames.joined(into: speaker.id, in: input.speakers)
+                    .map { Other(id: $0.id, label: label($0), timeSpoken: timeSpoken(own[$0.id] ?? 0)) })
+        }
+    }
+
+    /// "Jon", "Me" or "Speaker 2".
+    static func label(_ speaker: MeetingSpeakerNames.Speaker) -> String {
+        MeetingSpeakerNames.name(of: speaker) ?? MeetingSpeakerNames.numbered(speaker.ordinal)
+    }
+
+    /// "Same Person As" from a row. The speaker with a name keeps its row and the other goes under it, so choosing
+    /// Speaker 1 on Jon's row never takes the name off Jon's lines; between two names the chosen one shows.
+    func join(_ row: Row, with other: Other) -> MeetingSpeakerCorrection {
+        guard case .speakers(let rows) = content, !row.name.isEmpty,
+            rows.first(where: { $0.id == other.id })?.name.isEmpty == true
+        else { return .join(speaker: row.id, into: other.id) }
+        return .join(speaker: other.id, into: row.id)
+    }
+
+    /// The texts in the fields once a correction changed the rows. A field follows its speaker when it held the old
+    /// name, and when it could not be typed in before or cannot now; a name typed and not saved yet stays.
+    static func fields(_ fields: [String: String], from old: Content, to new: Content) -> [String: String] {
+        guard case .speakers(let rows) = new else { return fields }
+        var before: [String: Row] = [:]
+        if case .speakers(let rows) = old { for row in rows { before[row.id] = row } }
+        var result = fields
+        for row in rows {
+            guard let was = before[row.id], was.isEditable, row.isEditable, let field = fields[row.id],
+                field != was.name
+            else {
+                result[row.id] = row.name
+                continue
+            }
+        }
+        return result
+    }
+
+    /// What a correction did, for VoiceOver: the rows change under its cursor.
+    func announcement(_ correction: MeetingSpeakerCorrection) -> String {
+        guard case .speakers(let rows) = content else { return "" }
+        func label(_ id: String) -> String {
+            (rows.map { ($0.id, $0.shownName) } + rows.flatMap(\.joined).map { ($0.id, $0.label) })
+                .first { $0.0 == id }?.1 ?? ""
+        }
+        return switch correction {
+        case .link(let speaker, _), .add(let speaker, _): "\(label(speaker)) linked"
+        case .unlink(let speaker): "\(label(speaker)) unlinked"
+        case .isMe(let speaker, let isMe): isMe ? "\(label(speaker)) is you" : "\(label(speaker)) is not you"
+        case .join(let speaker, let into): "\(label(speaker)) is the same person as \(label(into))"
+        case .separate(let speaker): "\(label(speaker)) separated"
+        case .move: ""
         }
     }
 
@@ -188,20 +298,28 @@ public struct MeetingSpeakersSheet: View {
     /// The changed names on Save, nil on Cancel.
     private let finish: @MainActor ([String: String?]?) -> Void
     private let focus: String?
+    /// Nil where the speakers can only be named.
+    private let corrections: MeetingSpeakerActions?
     @State private var fields: [String: String]
     /// The reason each refused field was not saved, until its text changes.
     @State private var problems: [String: String] = [:]
+    /// The row whose person menu is open.
+    @State private var choosing: String?
+    /// A correction holds at once, with its own Undo, so the button that leaves the sheet no longer reads "Cancel".
+    @State private var hasCorrected = false
+    @State private var refused = false
     @FocusState private var focused: String?
     @Environment(\.colorSchemeContrast) private var contrast
 
     /// `typed` puts that text in the focused row's field as if Save had refused it (snapshot fixtures).
     public init(
         state: MeetingSpeakersSheetState, focus: String? = nil, typed: String? = nil,
-        replay: MeetingReplayReader? = nil,
+        replay: MeetingReplayReader? = nil, corrections: MeetingSpeakerActions? = nil,
         download: @escaping @MainActor () -> Void = {}, tellApart: @escaping @MainActor () -> Void = {},
         finish: @escaping @MainActor ([String: String?]?) -> Void
     ) {
         self.state = state
+        self.corrections = corrections
         self.focus = focus
         self.replay = replay
         self.download = download
@@ -226,7 +344,7 @@ public struct MeetingSpeakersSheet: View {
                 .accessibilityAddTraits(.isHeader)
             content
         }
-        .frame(width: 380)
+        .frame(width: corrections == nil ? 380 : 460)
         .padding(HaloTokens.Spacing.xl2)
         // The fill and the edge are the sheet window's own, edge to edge, even while its size catches up.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -234,7 +352,8 @@ public struct MeetingSpeakersSheet: View {
         .overlay { edge }
         // The sheet opens at its own size and grows when Save adds reason lines, so none is clipped.
         .presentationSizing(.fitted)
-        .background(SheetWindowGrowth(reasons: problems))
+        .background(SheetWindowGrowth(reasons: problems, content: state.content, refused: refused))
+        .onChange(of: state.content) { old, new in follow(old, new) }
         .onAppear {
             // A fixture's refused field reads as it does after Save: the reason shown, focused and announced.
             if problems.isEmpty { focused = focus ?? firstEditable } else { refuse(problems) }
@@ -271,6 +390,11 @@ public struct MeetingSpeakersSheet: View {
                 ScrollView(.vertical) { speakerRows(rows) }
             }
             if !state.audioKept { sentence(S.audioDeletedSentence) }
+            if refused {
+                Text(S.refusal)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.warning.color)
+            }
             buttons {
                 Button(S.save) { save() }
                     .keyboardShortcut(.defaultAction)
@@ -333,7 +457,7 @@ public struct MeetingSpeakersSheet: View {
     }
 
     private func fieldRow(_ row: S.Row, canPlay: Bool) -> some View {
-        HStack(spacing: HaloTokens.Spacing.sm) {
+        HStack(alignment: .top, spacing: HaloTokens.Spacing.sm) {
             Button {
                 if let line = row.longestLineID { replay?.play(line, nil, true) }
             } label: {
@@ -346,16 +470,129 @@ public struct MeetingSpeakersSheet: View {
             Text(row.timeSpoken)
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                .frame(width: 110, alignment: .leading)
+                .frame(width: 110, height: 22, alignment: .leading)
                 .accessibilityHidden(true)
-            TextField(row.placeholder, text: binding(row.id))
-                .textFieldStyle(.roundedBorder)
-                .focused($focused, equals: row.id)
-                .disabled(!row.isEditable)
-                .onSubmit { save() }
-                .accessibilityLabel(row.accessibilityLabel)
-                .accessibilityHint(problems[row.id].map(MeetingSpeakerNames.withoutIsolates) ?? "")
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                HStack(spacing: HaloTokens.Spacing.sm) {
+                    TextField(row.placeholder, text: binding(row.id))
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focused, equals: row.id)
+                        .disabled(!row.isEditable)
+                        .onSubmit { save() }
+                        .accessibilityLabel(row.accessibilityLabel)
+                        .accessibilityHint(problems[row.id].map(MeetingSpeakerNames.withoutIsolates) ?? "")
+                    if let corrections {
+                        personButton(row, corrections)
+                        joinMenu(row)
+                    }
+                }
+                if corrections != nil { details(row) }
+            }
         }
+    }
+
+    /// The person menu of a row: who this is in People, or Me in the room.
+    private func personButton(_ row: S.Row, _ corrections: MeetingSpeakerActions) -> some View {
+        Button {
+            choosing = row.id
+        } label: {
+            Image(systemName: row.person == nil && !row.isMe ? "person.crop.circle" : "person.crop.circle.fill")
+        }
+        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+        .accessibilityLabel("Person for \(row.placeholder)")
+        .accessibilityValue(row.person?.name ?? (row.isMe ? MeetingSpeakerNames.me : "None"))
+        .help(row.person.map { "Linked to \(MeetingSpeakerNames.isolated($0.name))" } ?? "Choose who this is")
+        .popover(
+            isPresented: Binding(get: { choosing == row.id }, set: { if !$0, choosing == row.id { choosing = nil } }),
+            arrowEdge: .bottom
+        ) {
+            MeetingPersonPicker(
+                row: row, typed: row.isEditable ? fields[row.id] ?? "" : "", people: corrections.people
+            ) { choice in
+                guard let correction = choice.correction(for: row) else {
+                    choosing = nil
+                    return true
+                }
+                guard await corrections.correct(correction) else { return false }
+                made(correction)
+                choosing = nil
+                return true
+            }
+        }
+    }
+
+    /// "Same Person As" with the other speakers of the track.
+    private func joinMenu(_ row: S.Row) -> some View {
+        Menu {
+            ForEach(row.joins) { other in
+                Button(MeetingSpeakerNames.isolated(other.label)) { correct(state.join(row, with: other)) }
+            }
+        } label: {
+            Image(systemName: "arrow.triangle.merge")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+        .fixedSize()
+        .disabled(row.joins.isEmpty)
+        .accessibilityLabel("\(S.samePersonAs), \(row.shownName)")
+        .help(S.samePersonAs)
+    }
+
+    /// Under the field: the linked person's page, and each speaker joined into this one with its way out.
+    @ViewBuilder private func details(_ row: S.Row) -> some View {
+        if let person = row.person, let open = corrections?.openPerson, let title = row.openPersonLabel {
+            Button(title) { leave { open(person.id) } }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .accessibilityLabel(row.openPersonAccessibilityLabel ?? title)
+                .padding(.leading, -HaloTokens.Spacing.sm)
+        }
+        ForEach(row.joined) { other in
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Text("\(MeetingSpeakerNames.isolated(other.label)) \u{00B7} \(other.timeSpoken)")
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .lineLimit(1)
+                    .accessibilityLabel("\(other.label), \(other.timeSpoken), joined with \(row.shownName)")
+                Spacer(minLength: 0)
+                Button(S.separate) { correct(.separate(speaker: other.id)) }
+                    .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                    .accessibilityLabel("\(S.separate) \(other.label)")
+            }
+        }
+    }
+
+    private func correct(_ correction: MeetingSpeakerCorrection) {
+        guard let corrections else { return }
+        Task {
+            if await corrections.correct(correction) {
+                made(correction)
+            } else {
+                refused = true
+                AccessibilityNotification.Announcement(S.refusal).post()
+            }
+        }
+    }
+
+    private func made(_ correction: MeetingSpeakerCorrection) {
+        hasCorrected = true
+        refused = false
+        AccessibilityNotification.Announcement(state.announcement(correction)).post()
+    }
+
+    private func follow(_ old: S.Content, _ new: S.Content) {
+        fields = S.fields(fields, from: old, to: new)
+        guard case .speakers(let rows) = new else { return }
+        problems = problems.filter { id, _ in rows.contains { $0.id == id && $0.isEditable } }
+    }
+
+    /// Leaves the sheet for the person's page with the typed names saved, or stays with the reason under one that
+    /// cannot be.
+    private func leave(_ then: () -> Void) {
+        let found = state.problems(fields)
+        guard found.isEmpty else { return refuse(found) }
+        finish(state.changes(fields))
+        then()
     }
 
     private func binding(_ id: String) -> Binding<String> {
@@ -379,7 +616,7 @@ public struct MeetingSpeakersSheet: View {
     private func buttons(@ViewBuilder _ trailing: () -> some View) -> some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
             Spacer()
-            Button("Cancel", role: .cancel) { finish(nil) }
+            Button(hasCorrected ? "Close" : "Cancel", role: .cancel) { finish(nil) }
                 .keyboardShortcut(.cancelAction)
                 .buttonStyle(HaloButtonStyle(.secondary, size: .regular))
             trailing()
@@ -410,6 +647,9 @@ public struct MeetingSpeakersSheet: View {
 /// scroll; any room left over while its size catches up is the sheet's own fill.
 struct SheetWindowGrowth: NSViewRepresentable {
     let reasons: [String: String]
+    /// A correction adds and removes rows and the lines under them.
+    var content: MeetingSpeakersSheetState.Content?
+    var refused = false
 
     func makeNSView(context: Context) -> NSView { NSView() }
 
