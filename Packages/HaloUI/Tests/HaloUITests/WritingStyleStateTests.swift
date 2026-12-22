@@ -97,4 +97,24 @@ import Testing
         #expect(row.learned.map(\.id) == ["finalPeriod"])
         #expect(row.learned.first?.line == "Learned from 4 of your last 5 dictations")
     }
+
+    @Test func theLanguageLineSaysWhatAStyleDoes() {
+        let english = S.Language(name: "English", reach: StyleReach(.en))
+        let german = S.Language(name: "German", reach: StyleReach(.de))
+        let spanish = S.Language(name: "Spanish", reach: StyleReach(.es))
+        let polish = S.Language(name: "Polish", reach: StyleReach(.pl))
+        let japanese = S.Language(name: "Japanese", reach: StyleReach(.ja))
+        #expect(S().languageLine == nil)
+        #expect(S(languages: [english]).languageLine == nil)
+        #expect(
+            S(languages: [english, german]).languageLine
+                == "In German, a style changes only the final period and capitals. Casual phrasing and email layout "
+                + "are English only.")
+        #expect(
+            S(languages: [german, spanish, polish]).languageLine?.hasPrefix("In German, Spanish and Polish, a style")
+                == true)
+        #expect(S(languages: [english, japanese]).languageLine == "Styles change nothing in Japanese.")
+        #expect(
+            S(languages: [spanish, japanese]).languageLine?.hasSuffix("Styles change nothing in Japanese.") == true)
+    }
 }

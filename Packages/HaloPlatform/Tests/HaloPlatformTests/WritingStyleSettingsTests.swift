@@ -148,6 +148,18 @@ struct WritingStyleSettingsTests {
         #expect(!settings.isCustomized(.other))
     }
 
+    /// Everywhere else lists no apps, so its Restore Defaults must not move one back into another kind behind the
+    /// owner's back.
+    @Test func restoreDefaultsForEverywhereElseLeavesTheRemovedApps() {
+        let settings = settings()
+        settings.removeApp(Self.slack)
+        #expect(!settings.isCustomized(.other))
+        settings.setPreset(.casual, for: .other)
+        settings.restoreDefaults(for: .other)
+        #expect(settings.writingKind(bundleID: Self.slack) == .other)
+        #expect(settings.isCustomized(.workChat))
+    }
+
     @Test func anUnknownStoredValueIsIgnored() {
         suite.defaults.set(Data("not json".utf8), forKey: CleanupSettings.Key.kindStyles)
         suite.defaults.set(["com.apple.Notes": "shouting"], forKey: CleanupSettings.Key.appKinds)

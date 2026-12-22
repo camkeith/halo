@@ -29,6 +29,7 @@ struct WritingStyleSection: View {
                     ForEach(row.learned) { learned in line(learned.line) }
                 }
             }
+            if let language = state.languageLine { line(language) }
         } header: {
             Text(S.title)
         } footer: {

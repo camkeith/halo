@@ -146,6 +146,20 @@ public struct WritingStyle: Codable, Sendable, Equatable {
     }
 }
 
+/// How much of a writing style reaches a dictation in one language. The cleanup model and the email layout run in
+/// English alone; the final "." and capitals exist in every other language Halo writes except Japanese and Chinese.
+public enum StyleReach: Sendable, Equatable {
+    case full, punctuation, none
+
+    public init(_ language: DictationLanguage) {
+        switch language {
+        case .en: self = .full
+        case .ja, .zh: self = .none
+        default: self = .punctuation
+        }
+    }
+}
+
 /// What the owner chose for one kind: a nil field means they have not chosen it, so a habit or the default decides
 /// (D3). Stored as JSON under `cleanup.kindStyles`.
 public struct StyleChoice: Codable, Sendable, Equatable {

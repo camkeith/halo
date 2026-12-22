@@ -69,9 +69,11 @@ public enum DictationCleanup {
             // Step 2: an English email gets its greeting and sign-off on their own lines, on both routes (D5).
             if kind == .email {
                 cleaned = EmailLayout.apply(
-                    cleaned, language: language, caretBefore: context?.before, caretAfter: context?.after)
+                    cleaned, language: language, caretBefore: context?.before, caretAfter: context?.after,
+                    lowercase: writing.lowercase, protected: protected)
                 ruleText = EmailLayout.apply(
-                    ruleText, language: language, caretBefore: context?.before, caretAfter: context?.after)
+                    ruleText, language: language, caretBefore: context?.before, caretAfter: context?.after,
+                    lowercase: writing.lowercase, protected: protected)
             }
             // Step 3: the casing pass reads lowercase sentence starts as Very casual, whatever the preset.
             let casing = writing.lowercase ? CleanupStyle.veryCasual : style
@@ -79,14 +81,16 @@ public enum DictationCleanup {
                 cleaned, context: context, language: language, style: casing, protected: protected)
             ruleText = CasingPass.apply(
                 ruleText, context: context, language: language, style: casing, protected: protected)
-            // Step 4: the kind's own finish. The pipeline's Very casual strip already reported its own period.
+            // Step 4: the kind's own finish. The pipeline's Very casual strip already reported its own period. A signed
+            // name stands on its own line but starts no sentence, so it keeps its capital.
+            let names = kind == .email ? EmailLayout.signedNames(in: cleaned, language: language) : []
             let finished = StyleFinisher.finish(
-                cleaned, style: writing, after: context?.after, protected: protected)
+                cleaned, style: writing, after: context?.after, protected: protected.union(names))
             cleaned = finished.text
             droppedFinalPeriod = droppedFinalPeriod || finished.droppedFinalPeriod
             ruleText =
                 StyleFinisher.finish(
-                    ruleText, style: writing, after: context?.after, protected: protected
+                    ruleText, style: writing, after: context?.after, protected: protected.union(names)
                 ).text
         }
         signposter.endInterval("cleanup", interval)

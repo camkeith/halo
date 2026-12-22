@@ -41,9 +41,30 @@ import Testing
         #expect(!result.droppedFinalPeriod)
     }
 
-    @Test(arguments: ["Send it to Dr.", "Bring milk, bread, etc.", "It happened in the U.S.", "Signed Cameron K."])
+    @Test(arguments: [
+        "Send it to Dr.", "Bring milk, bread, etc.", "It happened in the U.S.", "Signed Cameron K.",
+        "See you at 5 p.m.",
+    ])
     func anAbbreviationKeepsItsPeriod(text: String) {
         #expect(finish(text, .never).text == text)
+        #expect(finish(text, .longer).text == text)
+    }
+
+    /// Ordinary words that are also abbreviations, a letter that is a name, and numbers lose the period.
+    @Test(arguments: [
+        "I said no.", "Say hi to Max.", "Talk to Al.", "It is plan B.", "So do I.", "Meet at 5.30.",
+        "Version 2.5 is out.",
+        "See example.com.", "See Dr. Smith today.",
+    ])
+    func anOrdinaryLastWordLosesThePeriod(text: String) {
+        #expect(finish(text, .never).text == String(text.dropLast()))
+        #expect(finish(text, .longer).text == String(text.dropLast()))
+    }
+
+    @Test(arguments: ["Wait... I am on my way.", "Really? I am on my way.", "He said \"yes.\" I am on my way."])
+    func twoSentencesKeepThePeriodInAWorkChat(text: String) {
+        #expect(finish(text, .longer).text == text)
+        #expect(finish(text, .never).text == String(text.dropLast()))
     }
 
     @Test func textAfterTheCaretOnTheSameLineKeepsThePeriod() {

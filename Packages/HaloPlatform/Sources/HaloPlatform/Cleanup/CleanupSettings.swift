@@ -203,14 +203,18 @@ import Observation
     /// The owner changed this kind's style or its app list, so Restore Defaults has an effect.
     public func isCustomized(_ kind: WritingKind) -> Bool {
         if kindStyles[kind] != nil { return true }
-        if kind == .other, style != .standard { return true }
+        // Everywhere else lists no apps, so an app taken out of another kind does not count as its change.
+        guard kind.hasApps else { return style != .standard }
         return appKinds.contains { $0.value == kind || WritingKind.defaultKind(forBundleID: $0.key) == kind }
     }
 
     /// This kind's style and app list go back to the defaults.
     public func restoreDefaults(for kind: WritingKind) {
         kindStyles[kind] = nil
-        if kind == .other { style = .standard }
+        guard kind.hasApps else {
+            style = .standard
+            return
+        }
         appKinds = appKinds.filter { $0.value != kind && WritingKind.defaultKind(forBundleID: $0.key) != kind }
     }
 

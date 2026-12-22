@@ -404,13 +404,21 @@ struct DictationCleanupTests {
     @Test func anEmailIsLaidOutOnBothRoutes() async {
         let fake = FakeCleaner(.text("Hi Jon, can you send the deck? Thanks, Cameron"))
         let model = await run("hi jon can you send the deck thanks cameron", fake: fake, bundleID: "com.apple.mail")
-        #expect(model.text == "Hi Jon,\n\ncan you send the deck?\n\nThanks,\nCameron")
+        #expect(model.text == "Hi Jon,\n\nCan you send the deck?\n\nThanks,\nCameron")
         let rules = await run(
             "Hi Jon comma can you send the deck question mark Thanks comma Cameron",
             fake: FakeCleaner(.failure(.modelNotReady)), bundleID: "com.apple.mail")
         #expect(rules.route == .rules)
         #expect(rules.text.contains("Hi Jon,\n\n"))
         #expect(rules.text.hasSuffix("Thanks,\nCameron"))
+    }
+
+    @Test func lowercaseSentenceStartsReachTheEmailBody() async {
+        settings.setLowercase(true, for: .email)
+        let fake = FakeCleaner(.text("Hi Jon, Can you send the deck? It is long. Thanks, Cameron"))
+        let cleaned = await run(
+            "hi jon can you send the deck it is long thanks cameron", fake: fake, bundleID: "com.apple.mail")
+        #expect(cleaned.text == "hi Jon,\n\ncan you send the deck? it is long.\n\nthanks,\nCameron")
     }
 
     @Test func noEmailLayoutOutsideEmail() async {

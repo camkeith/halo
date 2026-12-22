@@ -998,15 +998,45 @@ public struct WritingStyleRowsState: Sendable, Equatable {
         public var forcesFields: Bool { preset == .veryCasual }
     }
 
+    /// A language the owner dictates in, with how much of a style reaches it.
+    public struct Language: Sendable, Equatable {
+        public var name: String
+        public var reach: StyleReach
+
+        public init(name: String, reach: StyleReach) {
+            self.name = name
+            self.reach = reach
+        }
+    }
+
     public var enabled: Bool
     public var rows: [Row]
+    /// The languages the owner dictates in, the main one first.
+    public var languages: [Language]
 
-    public init(enabled: Bool = true, rows: [Row]? = nil) {
+    public init(enabled: Bool = true, rows: [Row]? = nil, languages: [Language] = []) {
         self.enabled = enabled
         self.rows = rows ?? WritingKind.allCases.map { Row.defaults(for: $0) }
+        self.languages = languages
     }
 
     public func row(_ kind: WritingKind) -> Row? { rows.first { $0.kind == kind } }
+
+    /// What a style does in the owner's languages other than English; nil when they dictate in English alone.
+    public var languageLine: String? {
+        func names(_ reach: StyleReach) -> String? {
+            let names = languages.filter { $0.reach == reach }.map(\.name)
+            guard let last = names.last else { return nil }
+            return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
+        }
+        let partial = names(.punctuation).map {
+            "In \($0), a style changes only the final period and capitals. Casual phrasing and email layout are "
+                + "English only."
+        }
+        let none = names(.none).map { "Styles change nothing in \($0)." }
+        let lines = [partial, none].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
 
     // MARK: Copy
 

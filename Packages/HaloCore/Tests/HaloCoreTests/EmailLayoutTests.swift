@@ -3,9 +3,14 @@ import HaloCore
 import Testing
 
 @Suite struct EmailLayoutTests {
-    private func apply(_ text: String, language: DictationLanguage = .en, before: String? = nil, after: String? = nil)
-        -> String
-    { EmailLayout.apply(text, language: language, caretBefore: before, caretAfter: after) }
+    private func apply(
+        _ text: String, language: DictationLanguage = .en, before: String? = nil, after: String? = nil,
+        lowercase: Bool = false, protected: Set<String> = []
+    ) -> String {
+        EmailLayout.apply(
+            text, language: language, caretBefore: before, caretAfter: after, lowercase: lowercase,
+            protected: protected)
+    }
 
     /// The words of a text, punctuation stripped, so a case can prove no word moved.
     private func words(_ text: String) -> [String] {
@@ -15,20 +20,22 @@ import Testing
         .filter { !$0.isEmpty }
     }
 
-    /// Every case in this suite runs through here, so no case can change a word (D5).
+    /// Every case in this suite runs through here, so no case can change a word (D5). Only the case of the body's
+    /// first letter may differ, because the style sets capitals.
     private func laidOut(_ text: String, before: String? = nil, after: String? = nil) -> String {
         let result = apply(text, before: before, after: after)
-        #expect(words(result) == words(text), "the words changed")
+        #expect(words(result).map { $0.lowercased() } == words(text).map { $0.lowercased() }, "the words changed")
+        #expect(apply(result, before: before, after: after) == result, "laying out twice changed the text")
         return result
     }
 
     @Test func aGreetingAndASignOffGoOnTheirOwnLines() {
         let result = laidOut("Hi Jon, can you send the deck before Friday? Thanks, Cameron")
-        #expect(result == "Hi Jon,\n\ncan you send the deck before Friday?\n\nThanks,\nCameron")
+        #expect(result == "Hi Jon,\n\nCan you send the deck before Friday?\n\nThanks,\nCameron")
     }
 
     @Test func aGreetingWithoutASignOff() {
-        #expect(laidOut("Hello, the build is green again.") == "Hello,\n\nthe build is green again.")
+        #expect(laidOut("Hello, the build is green again.") == "Hello,\n\nThe build is green again.")
     }
 
     @Test func aSignOffWithoutAGreeting() {
@@ -71,7 +78,7 @@ import Testing
 
     @Test func thanksToTheGreetedPersonIsNotASignature() {
         let text = "Hi Jon, the deck is in. Thanks, Jon."
-        #expect(laidOut(text) == "Hi Jon,\n\nthe deck is in. Thanks, Jon.")
+        #expect(laidOut(text) == "Hi Jon,\n\nThe deck is in. Thanks, Jon.")
     }
 
     @Test func theSignedNameLosesItsPeriod() {
@@ -104,7 +111,7 @@ import Testing
     @Test(arguments: ["", " ", "Hi", "Hi Jon", "Hi Jon,", "Thanks, Cameron", "\n\n", "Hi Jon, ok"])
     func aShortTextIsSafe(text: String) {
         let result = apply(text)
-        #expect(words(result) == words(text))
+        #expect(words(result) == words(text) || result == "Hi Jon,\n\nOk")
     }
 
     @Test func aLongEmailIsLaidOutOnce() {
@@ -112,7 +119,6 @@ import Testing
         let result = laidOut("Hi Jon, \(body). Thanks, Cameron")
         #expect(result.hasPrefix("Hi Jon,\n\nword1"))
         #expect(result.hasSuffix(".\n\nThanks,\nCameron"))
-        #expect(apply(result) == result)
     }
 
     @Test(arguments: [
@@ -140,12 +146,144 @@ import Testing
     }
 
     @Test func goodMorningIsAGreeting() {
-        #expect(laidOut("Good morning Jon, the deck is in.") == "Good morning Jon,\n\nthe deck is in.")
+        #expect(laidOut("Good morning Jon, the deck is in.") == "Good morning Jon,\n\nThe deck is in.")
     }
 
     @Test func theWholeTextCannotBeBothGreetingAndSignOff() {
         for text in ["Hi Cameron", "Hi Jon, Thanks, Cameron", "Dear Jon, Best regards, Cameron"] {
             #expect(words(apply(text)) == words(text))
+        }
+    }
+
+    /// A greeting Halo cannot end with certainty stays as it is: the name must never move into the body.
+    @Test(arguments: [
+        "Hi Jon can you send the file",
+        "Dear Cameron thank you for the deck.",
+        "Hi Jon Smith can you send it?",
+        "Good morning Team the build is done",
+        "Hi Will can you look?",
+        "Hi HR Department the deck is in",
+        "Hi Jon.Can you send it?",
+        "Hi there is a problem, can you look?",
+        "Hi Jon, Cameron, the deck is in.",
+        "Hi J. The deck is in.",
+        "Hi Jon? The deck is in.",
+        "Hi Jon - the deck is in.",
+        "Dear",
+        "Hi Jon Cameron Keith Jones Smith, the deck is in.",
+    ])
+    func anUncertainGreetingStays(text: String) {
+        #expect(apply(text) == text)
+    }
+
+    @Test(arguments: [
+        ("Hi Jon and Cameron, the deck is in.", "Hi Jon and Cameron,\n\nThe deck is in."),
+        ("Hi all, the deck is in.", "Hi all,\n\nThe deck is in."),
+        ("Dear All Please find the deck.", "Dear All,\n\nPlease find the deck."),
+        ("Hi team. The deck is in.", "Hi team,\n\nThe deck is in."),
+        ("Dear Dr. Smith, the deck is in.", "Dear Dr. Smith,\n\nThe deck is in."),
+        ("Dear Mr. Keith. The deck is in.", "Dear Mr. Keith,\n\nThe deck is in."),
+        ("Hi Jon Smith I wanted to ask", "Hi Jon Smith,\n\nI wanted to ask"),
+        ("Hi Will Can you look?", "Hi Will,\n\nCan you look?"),
+        ("Hello I wanted to ask", "Hello,\n\nI wanted to ask"),
+        ("Good morning. The deck is in.", "Good morning,\n\nThe deck is in."),
+        ("Good evening! The deck is in.", "Good evening!\n\nThe deck is in."),
+        ("Hi Jon, yes, I can.", "Hi Jon,\n\nYes, I can."),
+        ("hi Jon, the deck is in.", "hi Jon,\n\nThe deck is in."),
+    ])
+    func moreGreetings(text: String, expected: String) {
+        #expect(laidOut(text) == expected)
+    }
+
+    @Test func theBodyStartsWithACapitalUnlessTheWordHasItsOwnCase() {
+        #expect(laidOut("Hi Jon, iPhone sales are up.") == "Hi Jon,\n\niPhone sales are up.")
+        #expect(laidOut("Hi Jon, https://example.com is up.") == "Hi Jon,\n\nhttps://example.com is up.")
+        #expect(laidOut("Hi Jon, 5 decks are in.") == "Hi Jon,\n\n5 decks are in.")
+    }
+
+    @Test func lowercaseSentenceStartsReachTheBody() {
+        #expect(
+            apply("Hi Jon, The deck is in. It is long.", lowercase: true)
+                == "Hi Jon,\n\nthe deck is in. it is long.")
+        #expect(
+            apply("Hi Jon, Parakeet is in.", lowercase: true, protected: ["parakeet"])
+                == "Hi Jon,\n\nParakeet is in.")
+    }
+
+    @Test func theSignedNamesAreKnown() {
+        #expect(
+            EmailLayout.signedNames(in: "The deck is in.\n\nThanks,\nCameron Keith", language: .en)
+                == ["cameron", "keith"])
+        #expect(EmailLayout.signedNames(in: "The deck is in. Cheers", language: .en).isEmpty)
+        #expect(EmailLayout.signedNames(in: "Thanks for the deck, Cameron", language: .en).isEmpty)
+        #expect(EmailLayout.signedNames(in: "", language: .en).isEmpty)
+        #expect(EmailLayout.signedNames(in: "Das Deck ist da. Thanks, Cameron", language: .de).isEmpty)
+    }
+
+    /// A line break the owner or the model already made is kept as it is.
+    @Test(arguments: [
+        "Hi Jon,\nthe deck is in.",
+        "Hi Jon\nThe deck is in.",
+        "The deck is in.\nThanks,\n\nCameron",
+        "Hi Jon,\n\n\nThe deck is in.\n\n\nBest regards,\nCameron\n",
+        "Notes\n- one\n- two\n\nCheers,\nCameron",
+    ])
+    func aLineBreakThatIsThereStays(text: String) {
+        #expect(apply(text) == text)
+    }
+
+    @Test func trailingWhitespaceStays() {
+        #expect(apply("The deck is in. Thanks, Cameron\n") == "The deck is in.\n\nThanks,\nCameron\n")
+    }
+
+    /// Thanking a group, or a sentence that opens on a sign-off word, is not a signature.
+    @Test(arguments: [
+        "The deck is in. Thanks, Everyone.",
+        "The deck is in. Thanks All",
+        "The deck is in. Thanks Again",
+        "Hi Dr. Smith, the deck is in. Thanks, Smith.",
+    ])
+    func notASignature(text: String) {
+        #expect(!apply(text).contains("Thanks,\n"))
+    }
+
+    @Test func bestWishesIsASignOff() {
+        #expect(laidOut("The deck is in. Best Wishes, Cameron") == "The deck is in.\n\nBest Wishes,\nCameron")
+        #expect(laidOut("The deck is in. Best wishes") == "The deck is in.\n\nBest wishes")
+    }
+
+    /// Every ordering of greeting, body and sign-off fragments keeps its words, is stable when laid out again and
+    /// never leaves a greeted name at the start of the body.
+    @Test func noCombinationLosesAWord() {
+        let greetings = [
+            "", "Hi", "Hi Jon", "Hi Jon,", "Hi Jon.", "Hi Jon!", "Dear Dr. Smith,", "Dear Dr.", "Hello,",
+            "Good morning",
+            "Hi Jon and Cameron", "HI JON,", "\"Hi Jon,\"", "Hi \u{7530}\u{4E2D},",
+            "Hi \u{1F600}",
+        ]
+        let bodies = [
+            "", "can you send it?", "Can you send it.", "I think so.", "\u{4ECA}\u{65E5}\u{306F}\u{3002}",
+            "`make build`",
+            "a.b@example.com", "...", "one\ntwo", "\u{1F600}", "Jon said \"yes.\"", "-", "Thanks.",
+        ]
+        let signOffs = [
+            "", "Thanks, Cameron", "Thanks", "Thanks.", "Best, Cameron Keith.", "Best", "Kind regards", "Cheers!",
+            "Sincerely,", "Thanks,", "Regards, \u{7530}\u{4E2D}",
+        ]
+        for greeting in greetings {
+            for body in bodies {
+                for signOff in signOffs {
+                    let text = [greeting, body, signOff].filter { !$0.isEmpty }.joined(separator: " ")
+                    for lowercase in [false, true] {
+                        let result = apply(text, lowercase: lowercase)
+                        #expect(
+                            words(result).map { $0.lowercased() } == words(text).map { $0.lowercased() },
+                            "\(text.debugDescription)")
+                        #expect(apply(result, lowercase: lowercase) == result, "\(text.debugDescription)")
+                    }
+                    #expect(!apply(text).contains(",\n\nJon can"))
+                }
+            }
         }
     }
 }

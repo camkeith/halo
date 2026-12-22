@@ -92,4 +92,17 @@ import Testing
         #expect(FinalPeriod.allCases.allSatisfy { !$0.title.isEmpty })
         #expect(FinalPeriod.keep.summaryPhrase == nil)
     }
+
+    /// The reach Settings names must be what the passes do: a style may only claim what changes the text.
+    @Test(arguments: DictationLanguage.allCases)
+    func theReachOfALanguageIsWhatThePassesDo(language: DictationLanguage) {
+        let email = "Hi Jon, the deck is in. Thanks, Cameron"
+        let laidOut = EmailLayout.apply(email, language: language) != email
+        let modelRuns =
+            CleanupRouting.route(enabled: true, language: language, rulesOnlyApp: false, lowPower: false, words: 5)
+            .route == .model
+        #expect(laidOut == (StyleReach(language) == .full))
+        #expect(modelRuns == (StyleReach(language) == .full))
+        #expect((StyleReach(language) == .none) == !language.isUltraLanguage)
+    }
 }
