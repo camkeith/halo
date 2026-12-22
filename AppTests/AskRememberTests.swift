@@ -41,7 +41,7 @@ import Testing
         try await ask.send("Remember that Jon leads Harbor")
         let first = try #require(ask.last)
         await ask.session.performMemory(.undo, for: first)
-        try await waitUntil { ask.card?.title == "Not in Memory" }
+        try await waitUntil { ask.card?.title == "No longer in Memory" }
         #expect(try await ask.words().isEmpty)
         await ask.session.performMemory(.save, for: first)
         try await waitUntil { ask.card?.actions == [.undo] }
@@ -401,7 +401,7 @@ import Testing
         #expect(try await ask.fixture.store.memories(includingPast: true).count == 2)
 
         await ask.session.performMemory(.undo, for: last)
-        try await waitUntil { ask.card?.title == "Not in Memory" }
+        try await waitUntil { ask.card?.title == "No longer in Memory" }
         #expect(try await ask.words() == ["Cameron sits on floor 2"])
     }
 
