@@ -494,7 +494,7 @@ extension MeetingReplayReaderTests {
         // The lines built there are measured over the next layouts, and a move with them is theirs.
         #expect(try await Self.settle(host) { !reader.isHoldingForLayout })
         clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - 300))
-        #expect(!reader.isFollowing)
+        #expect(!reader.isFollowing, "\(reader.followState)")
     }
 
     /// A seek over thousands of lines arrives, and the page keeps no view for each line it passed.

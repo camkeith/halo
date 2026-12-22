@@ -420,7 +420,8 @@ import Testing
     }
 
     /// The page opens with `Text` and takes the text views once the audio is ready, so a difference would move the
-    /// page under the reader.
+    /// page under the reader. `Text` names no line break strategy, and the one that wraps as it does is not the same
+    /// on every macOS, so a failure says what each of them measures (`MeetingRowText.textStrategy`).
     @Test(arguments: [300.0, 560, 680])
     func aRowMeasuresAsTheTextItReplaces(_ width: CGFloat) {
         let texts = [
@@ -435,16 +436,34 @@ import Testing
                 in: CGSize(width: width, height: 1_000_000)
             ).height
         }
-        for text in texts {
+        /// The same words in a text view of their own, wrapped by `strategy`, as the row lays them out.
+        func wrapped(_ text: String, _ strategy: NSParagraphStyle.LineBreakStrategy?) -> CGFloat {
+            let view = ReadingTextView(usingTextLayoutManager: true)
+            view.textContainerInset = .zero
+            view.textContainer?.lineFragmentPadding = 0
+            view.textContainer?.widthTracksTextView = true
+            view.isVerticallyResizable = false
+            view.isHorizontallyResizable = false
+            view.textStorage?.setAttributedString(
+                MeetingRowText.attributed(text, color: HaloTokens.Color.ink, strategy: strategy))
+            return MeetingRowText.height(of: view, width: width) ?? -1
+        }
+        for (index, text) in texts.enumerated() {
             let row = MeetingRow(
                 id: "a", speaker: .me, time: "0:01", speakerName: "Me", showsSpeaker: true, text: text,
                 textToken: HaloTokens.Color.ink, speakerHint: nil)
             let plain = height(
                 Text(text).haloTextStyle(HaloTokens.Typography.readingHuman)
                     .fixedSize(horizontal: false, vertical: true))
-            #expect(
-                height(MeetingRowText(row: row, cited: false, reader: MeetingReplayReader(), menuItems: { [] }))
-                    == plain)
+            let measured = height(
+                MeetingRowText(row: row, cited: false, reader: MeetingReplayReader(), menuItems: { [] }))
+            // Only when they disagree: laying every strategy out again costs more than the measurement itself.
+            let note = {
+                "text \(index) at \(width): row \(measured), Text \(plain), none \(wrapped(text, [])), "
+                    + "pushOut \(wrapped(text, .pushOut)), hangul \(wrapped(text, .hangulWordPriority)), "
+                    + "standard \(wrapped(text, .standard))"
+            }
+            #expect(measured == plain, "\(note())")
         }
     }
 
@@ -500,11 +519,19 @@ import Testing
                 $0.convert($0.bounds, to: scroll)
             }
         }
+        /// Which segments have a row, for a failure to name.
+        func built() -> String {
+            let numbers = Self.all(ReadingTextView.self, in: host).compactMap {
+                $0.string.split(separator: " ").dropFirst().first
+            }
+            return "\(numbers.count) rows \(numbers.first ?? "none")...\(numbers.last ?? "none")"
+        }
         #expect(
             try await Self.settle(host) {
                 reader.advance(to: 600.5)
                 return shown().map { $0.minY >= 0 && $0.maxY <= 510 } ?? false
-            })
+            },
+            "\(reader.followState) line=\(shown().map { "\($0)" } ?? "none") built=\(built())")
         #expect(reader.isFollowing)
         let wheel = try #require(
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
