@@ -251,6 +251,7 @@ enum GraphLifecycle {
                         SELECT change_set_id FROM change_field
                         WHERE object_kind=? AND object_id IN (SELECT value FROM json_each(?))
                         """, arguments: [GraphRelationshipJournal.objectKind, ids]))
+            changeIDs.subtract(try GraphRelationshipJournal.detach(db, sets: changeIDs, erased: relationships))
         }
         try tombstone(db, ids: changeIDs)
 

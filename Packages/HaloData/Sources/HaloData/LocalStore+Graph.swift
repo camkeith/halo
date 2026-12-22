@@ -168,7 +168,7 @@ enum GraphEvidenceReader {
             // The journal validates the unique evidence row, original edit, both dependencies,
             // current visibility and the latest relationship revision in this same read.
             guard scope.ownerIdentities, scope.relationScopes.contains("owner"),
-                let assertion = try GraphRelationshipJournal.current(db, id: evidence["edge_id"]),
+                let (assertion, taint) = try GraphRelationshipJournal.assertion(db, id: evidence["edge_id"]),
                 let recorded = graphDate(evidence["recorded_at"])
             else { return nil }
             let validity = GraphEvidenceTime.interval(start: assertion.start.instant, end: assertion.end?.instant)
@@ -181,7 +181,7 @@ enum GraphEvidenceReader {
             return (
                 GraphEvidenceLocation(
                     source: .owner(relationshipID: assertion.id, revision: assertion.revision),
-                    time: validity, observedAt: recorded, taint: .firstParty),
+                    time: validity, observedAt: recorded, taint: taint),
                 nil
             )
         }

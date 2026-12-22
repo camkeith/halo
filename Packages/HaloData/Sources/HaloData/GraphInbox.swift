@@ -49,26 +49,8 @@ public struct GraphInboxItem: Identifiable, Equatable, Sendable {
         guard
             try String.fetchOne(db, sql: "SELECT dedup_key FROM graph_review WHERE dedup_key=?", arguments: [id]) == nil
         else { return }
-        let member = LocalStore.newID()
+        let member = try source.insertMember(db, stamp: stamp, taint: taint)
         let lineage = LocalStore.newID()
-        switch source {
-        case .note(let note, let version, let range):
-            try db.execute(
-                sql: """
-                    INSERT INTO graph_membership(id,kind,source_id,revision,start_utf16,end_utf16,observed_at,taint)
-                    VALUES (?,'note',?,?,?,?,?,?)
-                    """, arguments: [member, note, version, range.lowerBound, range.upperBound, stamp, taint.rawValue])
-        case .meeting(let meeting, let revision, let block, let range):
-            try db.execute(
-                sql: """
-                    INSERT INTO graph_membership(id,kind,source_id,revision,block_id,start_utf16,end_utf16,
-                        observed_at,taint) VALUES (?,'meeting',?,?,?,?,?,?,?)
-                    """,
-                arguments: [
-                    member, meeting, String(revision), block, range.lowerBound, range.upperBound, stamp, taint.rawValue,
-                ])
-        case .owner: throw StoreError.invalidText
-        }
         try db.execute(sql: "INSERT INTO graph_lineage VALUES (?,?,0)", arguments: [lineage, member])
         for candidate in candidates {
             try db.execute(
