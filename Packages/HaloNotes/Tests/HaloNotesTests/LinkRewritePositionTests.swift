@@ -177,6 +177,20 @@ import Testing
         #expect(file.linksLeftAsWritten == 2)
     }
 
+    /// It was read as part of a wikilink, so its file was not imported and its path stayed.
+    @Test func anImageAloneInsideALinkIsAttached() throws {
+        let body = "- a\n    [![m](p.png)](B.md)\n"
+        let prepared = VaultImportPlanner.prepare(files: [
+            "A.md": Data(body.utf8), "B.md": Data("b".utf8), "p.png": Data([0x89, 0x50, 0x4E, 0x47]),
+        ])
+        #expect(prepared.attachments.map(\.path) == ["p.png"])
+        let note = try #require(prepared.notes.first)
+        #expect(note.occurrences.map(\.status) == [.resolved("B")])
+        let attached = VaultLinks.importingAttachments(
+            in: note.body, from: "A.md", names: ["p.png": "p-1.png"], preserving: Set(note.occurrences.map(\.range)))
+        #expect(attached.change.text == "- a\n    [![m](p-1.png)](B.md)\n")
+    }
+
     @Test func aReferenceImageStaysAmongTheUnresolvedLinks() throws {
         let png = Data([0x89, 0x50, 0x4E, 0x47])
         let prepared = VaultImportPlanner.prepare(files: [
