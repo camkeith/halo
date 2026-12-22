@@ -318,11 +318,11 @@ The Privacy Policy SHALL include a retention list, a people-you-record section, 
 - **THEN** it explains that the user holds their own data, names the laws above, says there is no sale or sharing, says who decides about information on others kept for work, and covers Global Privacy Control
 
 ### Requirement: Privacy Policy: library tied to this Mac
-Backups SHALL say that in this build a copy of the library opens only on the Mac that created it, with the same login keychain.
+Backups SHALL say that the login keychain opens the library on this Mac, and that only the recovery key, with a copy of the library and its recovery file, opens that copy on another Mac.
 
 #### Scenario: Backups to another Mac
 - **WHEN** the Backups paragraph is read
-- **THEN** it says the library's key is tied to the Mac that created it, so a restored, migrated or copied library does not open on another Mac and this build has no recovery-key screen to unlock it
+- **THEN** it says the login keychain opens the library on this Mac, that the recovery key and a copy of the library with its recovery file can restore the copy on a compatible Mac, and to keep the recovery key apart from the Mac and its backups
 
 ### Requirement: Privacy Policy: contact data
 The Privacy Policy SHALL have a When you contact us section that says GitHub issues are public, including notice, opt-out and license request issues, and gives the purpose, lawful basis and retention of what we receive privately, and that we are in the United States, so contact messages are handled there, in bold-led items (What we see, How we use it and why, How long we keep it, Who we disclose it to).
@@ -404,7 +404,7 @@ This website section SHALL say that AWS processes request data for us as our ser
 - **THEN** it says "as our service provider", names the Standard Contractual Clauses and the EU-U.S. Data Privacy Framework, and does not contain "for any purposes of its own"
 
 ### Requirement: Terms of Service: background recording
-What Halo is SHALL list background recording among the features not in this build and say that the Always-on pane only stores how long background audio would be kept. Recording and consent SHALL have an "If you use features that record in the background" paragraph that puts the duty to record only where everyone it can hear may lawfully be recorded on the user, and forbids secret recording.
+What Halo is SHALL list background recording and a memory of what you tell Halo to remember among the features not in this build. Neither document SHALL say that this build has an Always-on pane, because it has none. Recording and consent SHALL have an "If you use features that record in the background" paragraph that puts the duty to record only where everyone it can hear may lawfully be recorded on the user, and forbids secret recording.
 
 #### Scenario: Always-on covered
 - **WHEN** What Halo is and Recording and consent are read
@@ -418,11 +418,11 @@ Every `privacy.md#x` and `terms.md#x` link in the bundled documents SHALL name a
 - **THEN** the Terms window scrolls to the Disputes and arbitration heading, and `LegalDocumentTests` finds a heading for every section link in both bundled documents
 
 ### Requirement: Settings names the components the Terms point to
-Settings › About SHALL credit every third-party component that Halo.app and its services link, with the license LICENSING.md gives it, because the Terms say About names them; mlx-swift SHALL be shown under the MIT license. The Always-on pane SHALL NOT state how long transcripts are kept, and SHALL say this build does not record in the background.
+Settings › About SHALL credit every third-party component that Halo.app and its services link, with the license LICENSING.md gives it, because the Terms say About names them; mlx-swift SHALL be shown under the MIT license. Settings SHALL have no Always-on pane while this build does not record in the background.
 
-#### Scenario: About and Always-on match the documents
-- **WHEN** Settings › About and Settings › Always-on are opened
-- **THEN** About lists GRDB, SQLCipher (BSD 3-Clause), swift-crypto, EventSource and Swift Numerics, and shows mlx-swift as MIT, and Always-on says "This build does not record in the background."
+#### Scenario: About matches the documents
+- **WHEN** Settings › About is opened
+- **THEN** About lists GRDB, SQLCipher (BSD 3-Clause), swift-crypto, EventSource and Swift Numerics, and shows mlx-swift as MIT, and Settings lists no Always-on pane
 
 ### Requirement: Privacy Policy: personalization in this build
 The Privacy Policy SHALL describe the personalization that `develop` ships as current: the dictionary, snippets, learned spellings and suggestions, the replacements recorded with each dictation and the corrected text, the change record kept for Undo, the Learning switches, word boosting, Teach Halo and the Add to Halo Dictionary Service, and the clipboard reads for snippets and Teach Halo.
