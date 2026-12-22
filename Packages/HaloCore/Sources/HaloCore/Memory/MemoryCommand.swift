@@ -28,7 +28,11 @@ public enum MemoryCommand: Equatable, Sendable {
                 let words = match.range(at: 1)
                 return .nearMiss(sentence.lowerBound + words.location..<sentence.lowerBound + words.upperBound)
             }
-            if let words = words(after: opening, in: text, at: sentence) { return .nearMiss(words) }
+            if let words = words(after: opening, in: text, at: sentence) {
+                // "Can you remember X?" asks, and X does not: the mark stays with the request.
+                let marks = text.reversed().prefix { $0 == "?" }.count
+                return .nearMiss(words.lowerBound..<max(words.lowerBound, words.upperBound - marks))
+            }
         }
         return nil
     }
