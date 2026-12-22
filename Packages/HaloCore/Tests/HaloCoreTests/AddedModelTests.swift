@@ -246,11 +246,106 @@ import Testing
         total - (spec(weightBytes: 0).totalBytes)
     }
 
+    // MARK: A stranger's numbers and names
+
+    /// A configuration is read before anything is trusted: a count no model has must not overflow, and must not read
+    /// as a small model either.
+    @Test(arguments: [
+        #""num_hidden_layers":9223372036854775807,"num_attention_heads":4,"head_dim":8"#,
+        #""num_hidden_layers":1000000,"num_attention_heads":1000000,"head_dim":1000000"#,
+        #""num_hidden_layers":-4,"num_attention_heads":4,"head_dim":8"#,
+        #""num_hidden_layers":4,"num_attention_heads":-4,"num_key_value_heads":-4,"head_dim":8"#,
+        #""num_hidden_layers":4,"num_attention_heads":4,"head_dim":8,"indexer_head_dim":-1"#,
+        #""num_hidden_layers":0,"num_attention_heads":4,"head_dim":8"#,
+    ])
+    func refusesCountsNoModelHas(counts: String) {
+        let config = Data(#"{"model_type":"qwen3",\#(counts)}"#.utf8)
+        #expect(throws: ModelReviewRefusal.unknownMemory) {
+            try AddedModel(spec: Self.spec(), config: config, addedAt: .now)
+        }
+    }
+
+    @Test(arguments: [
+        "../model.safetensors", "/model.safetensors", "a//model.safetensors", "./model.safetensors", "a/..",
+        "a\\model.safetensors", "a:model.safetensors", "a%2Fmodel.safetensors", "a?b", "a#b", "a b", "a\u{0}b", "",
+        "MODEL.safetensors", "mod\u{e9}l.safetensors", String(repeating: "a", count: 256),
+    ])
+    func refusesAPathThatIsNotOneFileInTheInstall(path: String) throws {
+        let spec = Self.spec(
+            extraFiles: [ModelFile(path: path, size: 1, sha256: String(repeating: "4", count: 64))])
+        #expect(!AddedModel.isWellFormed(spec))
+        #expect(throws: ModelReviewRefusal.unverifiableFiles) {
+            try AddedModel(spec: spec, config: Self.config("qwen3-4b"), addedAt: .now)
+        }
+    }
+
+    @Test(arguments: [
+        ("weights/model-00002.safetensors", Int64(1), String(repeating: "4", count: 64), true),
+        ("b.safetensors", -1, String(repeating: "4", count: 64), false),
+        ("b.safetensors", .max, String(repeating: "4", count: 64), false),
+        ("b.safetensors", 1, String(repeating: "4", count: 63), false),
+        ("b.safetensors", 1, String(repeating: "G", count: 64), false),
+    ])
+    func checksEveryFile(path: String, size: Int64, sha256: String, wellFormed: Bool) {
+        let spec = Self.spec(extraFiles: [ModelFile(path: path, size: size, sha256: sha256)])
+        #expect(AddedModel.isWellFormed(spec) == wellFormed)
+    }
+
+    @Test func checksTheRepositoryTheRevisionAndTheID() {
+        func spec(id: String? = nil, repo: String = "example-labs/Example", revision: String? = nil) -> ModelSpec {
+            let revision = revision ?? Self.commit
+            return ModelSpec(
+                id: id ?? "\(repo)@\(revision)", repo: repo, revision: revision, files: Self.spec().files, license: "",
+                attribution: "")
+        }
+        #expect(AddedModel.isWellFormed(spec()))
+        #expect(!AddedModel.isWellFormed(spec(id: "example-labs/Example")))
+        #expect(!AddedModel.isWellFormed(spec(repo: "../Example")))
+        #expect(!AddedModel.isWellFormed(spec(revision: "main")))
+        #expect(!AddedModel.isWellFormed(spec(revision: String(repeating: "A", count: 40))))
+    }
+
+    /// The service counts the files on disk; a model that needs more than the graphics processor can hold never loads.
+    @Test func aModelThatCanNeverLoad() {
+        let memory = 16 * Self.gibibyte
+        let workingSet: UInt64 = 12_884_901_888
+        let most = Int64(workingSet) - Int64(Self.gibibyte)
+        #expect(!AddedModel.neverFits(neededBytes: most, memoryBytes: memory, workingSetBytes: workingSet))
+        #expect(AddedModel.neverFits(neededBytes: most + 1, memoryBytes: memory, workingSetBytes: workingSet))
+        #expect(AddedModel.neverFits(neededBytes: .max, memoryBytes: memory, workingSetBytes: workingSet))
+    }
+
     // MARK: Records
 
     @Test func recordRoundTrips() throws {
         let model = try Self.model(weightBytes: 3_034_300_695)
         let data = try JSONEncoder().encode(model)
         #expect(try JSONDecoder().decode(AddedModel.self, from: data) == model)
+        #expect(AddedModel.records(from: try JSONEncoder().encode([model])) == [model])
+    }
+
+    /// One damaged record must not take the list, and with it the way to remove the others, away.
+    @Test func aBadRecordIsSkippedAndTheRestLoad() throws {
+        let good = try Self.model(weightBytes: 3_034_300_695)
+        let other = try AddedModel(
+            spec: Self.spec(repository: "example-labs/Other-4bit"), config: Self.config("qwen3-4b"), addedAt: .now)
+        let good1 = String(decoding: try JSONEncoder().encode(good), as: UTF8.self)
+        let good2 = String(decoding: try JSONEncoder().encode(other), as: UTF8.self)
+        let escaping = good1.replacingOccurrences(of: "tokenizer.json", with: "../tokenizer.json")
+        #expect(escaping != good1)
+        let huge = good1.replacingOccurrences(
+            of: #""kvBytesPerToken":32768"#, with: #""kvBytesPerToken":9223372036854775807"#)
+        #expect(huge != good1)
+        let twice = good1.replacingOccurrences(of: "Example-9B", with: "example-9b")
+        let saved = "[{\"spec\":7},\(escaping),\(huge),\(good1),null,\(twice),\(good2)]"
+        #expect(AddedModel.records(from: Data(saved.utf8)) == [good, other])
+        #expect(AddedModel.records(from: Data("not json".utf8)).isEmpty)
+    }
+
+    /// A log line says why, never which: the type is a word the publisher chose.
+    @Test func aRefusalsCodeCarriesNoName() {
+        #expect(ModelReviewRefusal.unsupportedType("secret-name").code == "unsupportedType")
+        #expect(ModelReviewRefusal.alreadyListed("example-labs/Example").code == "alreadyListed")
+        #expect(ModelReviewRefusal.tooLarge(needed: 1, budget: 2).code == "tooLarge")
     }
 }

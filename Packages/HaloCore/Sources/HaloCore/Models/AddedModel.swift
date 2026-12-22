@@ -32,10 +32,36 @@ public enum ModelReviewRefusal: Error, Equatable, Sendable {
     case rateLimited
     /// Offline is on, or it was turned on while the review ran.
     case offline
+    /// Hugging Face could not be reached.
+    case unreachable
     /// A reply Halo could not read, including one its bounds refused.
     case unreadable
     /// Halo ships this repository, or it is already added; `id` names the row to point at.
     case alreadyListed(ModelSpec.ID)
+
+    /// The reason in a log line. Never a name: `unsupportedType` leaves its type out, because that is a word the
+    /// publisher chose.
+    public var code: String {
+        switch self {
+        case .notARepository: "notARepository"
+        case .notFound: "notFound"
+        case .needsAccount: "needsAccount"
+        case .notAnMLXModel: "notAnMLXModel"
+        case .unsupportedType: "unsupportedType"
+        case .unverifiableFiles: "unverifiableFiles"
+        case .ownCode: "ownCode"
+        case .notForChat: "notForChat"
+        case .contextTooSmall: "contextTooSmall"
+        case .unknownMemory: "unknownMemory"
+        case .tooLarge: "tooLarge"
+        case .tooLargeForSmallMac: "tooLargeForSmallMac"
+        case .rateLimited: "rateLimited"
+        case .offline: "offline"
+        case .unreachable: "unreachable"
+        case .unreadable: "unreadable"
+        case .alreadyListed: "alreadyListed"
+        }
+    }
 }
 
 /// A language model someone added by name (add-model-browser D2). Kept in `UserDefaults` under `llm.addedModels`,
@@ -91,6 +117,7 @@ public struct AddedModel: Codable, Hashable, Sendable, Identifiable {
     /// own code, a type the engine does not register, a context too small for Ask, quantization stated only in
     /// `quantization_config`, and layer or head counts Halo cannot find.
     public init(spec: ModelSpec, config: Data, addedAt: Date) throws(ModelReviewRefusal) {
+        guard Self.isWellFormed(spec) else { throw ModelReviewRefusal.unverifiableFiles }
         guard let facts = ConfigFacts(config) else { throw ModelReviewRefusal.unreadable }
         guard !facts.hasAutoMap else { throw ModelReviewRefusal.ownCode }
         guard let type = facts.modelType, !type.isEmpty else { throw ModelReviewRefusal.unreadable }
@@ -101,7 +128,7 @@ public struct AddedModel: Codable, Hashable, Sendable, Identifiable {
         if let context = facts.text.maxPositionEmbeddings, context < FitEstimator.agentContext {
             throw ModelReviewRefusal.contextTooSmall
         }
-        let kvBytesPerToken = KVGeometry.bytesPerToken(facts.text)
+        let kvBytesPerToken = ConfigGeometry.bytesPerToken(facts.text)
         guard kvBytesPerToken > 0 else { throw ModelReviewRefusal.unknownMemory }
         let weightBytes = Self.weightBytes(spec)
         guard weightBytes > 0 else { throw ModelReviewRefusal.notAnMLXModel }
@@ -118,7 +145,7 @@ public struct AddedModel: Codable, Hashable, Sendable, Identifiable {
                 decodeBytesPerToken: mixture ? 0 : weightBytes,
                 kvBytesPerToken: kvBytesPerToken,
                 fixedStateBytes: 0,
-                maxContext: facts.text.maxPositionEmbeddings ?? 0),
+                maxContext: max(facts.text.maxPositionEmbeddings ?? 0, 0)),
             isMixtureOfExperts: mixture,
             memoryIsUpperBound: SupportedModelTypes.lookupTablesOnDisk.contains(type),
             addedAt: addedAt)
@@ -127,6 +154,64 @@ public struct AddedModel: Codable, Hashable, Sendable, Identifiable {
     /// The memory the model needs at the notes context by the refitted fit formula (D5).
     public var residentBytes: Int64 {
         FitEstimator.resident(geometry: geometry, context: FitEstimator.notesContext)
+    }
+
+    // MARK: Trust
+
+    /// More bytes than any model a Mac can hold, and few enough that a full file list cannot overflow a sum.
+    static let largestFile: Int64 = 1 << 42
+    static let mostFiles = 1_024
+
+    /// Whether every part of the spec is safe to build a path, a request and a sum from. The spec comes from a
+    /// stranger's file list or from saved preferences, so a name that leaves the install directory, two names one
+    /// Mac volume cannot tell apart, or a size that overflows is refused before anything is downloaded.
+    public static func isWellFormed(_ spec: ModelSpec) -> Bool {
+        guard HubRepository.isValid(spec.repo), HubRepository.isLowerHex(spec.revision, length: 40),
+            spec.id == HubRepository.modelID(repository: spec.repo, revision: spec.revision),
+            (1...mostFiles).contains(spec.files.count)
+        else { return false }
+        var seen: Set<String> = []
+        return spec.files.allSatisfy { file in
+            (0...largestFile).contains(file.size) && HubRepository.isLowerHex(file.sha256, length: 64)
+                && isContained(file.path)
+                && seen.insert(file.path.lowercased()).inserted
+        }
+    }
+
+    /// A relative path with no empty, `.` or `..` part and no character a path or an address gives a meaning to.
+    private static func isContained(_ path: String) -> Bool {
+        path.utf8.count <= 255
+            && path.utf8.allSatisfy { (33...126).contains($0) && !#"\:%?#"#.utf8.contains($0) }
+            && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
+                !$0.isEmpty && $0 != "." && $0 != ".."
+            }
+    }
+
+    /// The records in saved preferences. One that no longer decodes or is not well formed is skipped and the rest
+    /// still load, and a repository appears once (D2, D3).
+    public static func records(from data: Data) -> [AddedModel] {
+        struct Lossy: Decodable {
+            let model: AddedModel?
+            init(from decoder: any Decoder) throws { model = try? AddedModel(from: decoder) }
+        }
+        var repositories: Set<String> = []
+        return ((try? JSONDecoder().decode([Lossy].self, from: data)) ?? []).compactMap(\.model).filter {
+            isWellFormed($0.spec) && $0.hasPlausibleGeometry && repositories.insert($0.spec.repo.lowercased()).inserted
+        }
+    }
+
+    private var hasPlausibleGeometry: Bool {
+        (1...ConfigGeometry.largestBytesPerToken).contains(geometry.kvBytesPerToken) && geometry.fixedStateBytes == 0
+            && geometry.maxContext >= 0 && geometry.textWeightBytes == Self.weightBytes(spec)
+            && (0...geometry.textWeightBytes).contains(geometry.decodeBytesPerToken)
+    }
+
+    /// The memory this Mac would have to give the model just to load it, and the most it can give, when the first is
+    /// larger: such a model never runs here, however long its check waits (D8). `neededBytes` is what the service
+    /// counted for the files on disk.
+    public static func neverFits(neededBytes: Int64, memoryBytes: UInt64, workingSetBytes: UInt64) -> Bool {
+        let (total, overflow) = neededBytes.addingReportingOverflow(Admission.margin(memoryBytes: memoryBytes))
+        return overflow || total > Int64(clamping: workingSetBytes)
     }
 
     /// Whether this Mac can give the model that memory (D5). `budgetBytes` is nil below 16 GiB, where there is no
@@ -153,11 +238,11 @@ struct ConfigFacts {
     var hasAutoMap: Bool
     var hasQuantization: Bool
     var hasQuantizationConfig: Bool
-    var text: KVGeometry.Text
+    var text: ConfigGeometry.Text
 
     init?(_ data: Data) {
         guard let envelope = try? JSONDecoder.modelConfig().decode(Envelope.self, from: data),
-            let text = KVGeometry.text(data)
+            let text = ConfigGeometry.text(data)
         else { return nil }
         modelType = envelope.modelType
         hasAutoMap = envelope.hasAutoMap
