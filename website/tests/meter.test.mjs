@@ -108,3 +108,66 @@ test('a listening segment after a still one starts flat', () => {
   const frames = surfacePoints([[0, 0.2], [100, 0.2, true], [200, 0.8], [600, 0.8, true]], tokens);
   assert.ok(frames.every(flat));
 });
+
+// A level that climbs at one steady fast rate from 100 ms to 200 ms, so the wave's shape, size, drift
+// and envelope can be read back from the keyframes.
+const ramp = () => surfacePoints([[0, 0.1], [100, 0.1, true], [200, 0.9, true], [700, 0.9, true]], tokens);
+const flatTop = (ms) => 100 * (1 - (0.1 + (0.8 * Math.min(Math.max(ms - 100, 0), 100)) / 100));
+
+/** The sine of the token's cycle count that best fits a keyframe: its amplitude as a percentage of the
+ * box, its phase, and the greatest distance of any point from it. */
+function wave(frame) {
+  const top = flatTop(frame[0]);
+  const points = edge(frame).map((y, i) => {
+    const turn = (2 * Math.PI * surface.cycles * i) / 16;
+    return [Math.sin(turn), Math.cos(turn), top - y];
+  });
+  const sum = (f) => points.reduce((total, p) => total + f(p), 0);
+  const [ss, cc, sc] = [sum(([s]) => s * s), sum(([, c]) => c * c), sum(([s, c]) => s * c)];
+  const [sd, cd] = [sum(([s, , d]) => s * d), sum(([, c, d]) => c * d)];
+  const a = (sd * cc - cd * sc) / (ss * cc - sc * sc);
+  const b = (cd * ss - sd * sc) / (ss * cc - sc * sc);
+  return {
+    at: frame[0],
+    amplitude: Math.hypot(a, b),
+    phase: Math.atan2(-b, a),
+    error: Math.max(...points.map(([s, c, d]) => Math.abs(d - a * s - b * c))),
+  };
+}
+const lapping = () => ramp().filter((f) => !flat(f)).map(wave);
+
+test('the wave is a sine with the token’s cycles that reaches the full amplitude', () => {
+  const waves = lapping();
+  for (const w of waves) assert.ok(w.error < 0.02, `not the sine at ${w.at}: off by ${w.error}`);
+  const peak = Math.max(...waves.map((w) => w.amplitude));
+  assert.ok(peak > 0.95 * ceiling && peak <= ceiling + 0.01, `peak ${peak} of ${ceiling}`);
+});
+
+test('the wave is sampled 60 times a second and drifts forward at the token’s speed', () => {
+  const waves = lapping().filter((w) => w.amplitude > 1);
+  const step = 1000 / 60;
+  const drift = (2 * Math.PI * surface.cycles * surface.driftWidthsPerSecond * step) / 1000;
+  for (let i = 1; i < waves.length; i++) {
+    assert.ok(Math.abs(waves[i].at - waves[i - 1].at - step) < 0.01, `gap at ${waves[i].at}`);
+    const moved = (waves[i].phase - waves[i - 1].phase + 2 * Math.PI) % (2 * Math.PI);
+    assert.ok(Math.abs(moved - drift) < 0.02, `drift ${moved} at ${waves[i].at}, expected ${drift}`);
+  }
+});
+
+test('the wave swells on the attack time and settles on the decay time', () => {
+  const waves = lapping();
+  const kept = (tau) => Math.exp(-1000 / 60 / tau);
+  // The level climbs at twice the full rate, so from 133 ms to 200 ms the swell heads for the maximum.
+  const full = waves.filter((w) => w.at > 130 && w.at < 201);
+  assert.ok(full.length >= 4);
+  for (let i = 1; i < 4; i++) {
+    const ratio = (ceiling - full[i].amplitude) / (ceiling - full[i - 1].amplitude);
+    assert.ok(Math.abs(ratio - kept(surface.attack)) < 0.03, `attack ${ratio} at ${full[i].at}`);
+  }
+  // The last samples are long after the level stopped, so the swell heads for nothing.
+  const tail = waves.slice(-3);
+  for (let i = 1; i < 3; i++) {
+    const ratio = tail[i].amplitude / tail[i - 1].amplitude;
+    assert.ok(Math.abs(ratio - kept(surface.decay)) < 0.03, `decay ${ratio} at ${tail[i].at}`);
+  }
+});
