@@ -125,6 +125,26 @@ import Testing
         }
     }
 
+    /// Do It on one card leaves the others of its answer waiting. They still close when the meeting is erased.
+    @Test(.timeLimit(.minutes(2))) func trashingACitedMeetingFromACardLeavesTheOtherCardsWaiting() async throws {
+        try await withAskStore { store, _ in
+            let (meeting, reply, card) = try await cardToTrashACitedMeeting(store)
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let other = AskStepWrite(replyID: reply, tool: "edit_note")
+            try await store.saveStep(
+                other, state: .proposed, itemKind: "note", itemID: note, arguments: #"{"text":"lineagegrebe"}"#,
+                at: askEpoch)
+            try await store.beginStep(card, at: askEpoch)
+            try await LocalStore.recordingStep(card) { try await store.trashMeeting(id: meeting, at: askEpoch + 60) }
+            #expect(try await store.endStep(id: card.id) == .applied)
+            let waiting = try #require(try await store.askStep(id: other.id))
+            #expect(waiting.state == .proposed && waiting.arguments != nil)
+            try await store.deleteMeetingNow(id: meeting)
+            let closed = try #require(try await store.askStep(id: other.id))
+            #expect(closed.state == .declined && closed.arguments == nil)
+        }
+    }
+
     enum Interruption: CaseIterable, Sendable { case ownerTrash, redact, purge }
 
     /// What the owner does to the cited meeting closes the card: Trash while it waits, and an erasure also while it runs.

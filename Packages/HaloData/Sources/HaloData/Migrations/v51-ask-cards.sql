@@ -1,15 +1,17 @@
 -- Two of v47's triggers again, for the tools that move items to Trash and edit notes (add-agent-tools 2.10, 2.11).
 
--- A card that moves a meeting to Trash which its own answer cited: the citation loses its words, and the card finishes.
--- An erasure still closes it: Redact and a purge raise `meeting_inputs_erased` (`ask_step_reply_erased`), and a purge
--- takes the meeting's row. A card that only waits closes with the citation, also when the owner did the trashing.
+-- A card that moves a meeting to Trash which its own answer cited: the citation loses its words, the card finishes, and
+-- the answer's other cards go on waiting. An erasure still closes them all: Redact and a purge raise
+-- `meeting_inputs_erased` (`ask_step_reply_erased`), and a purge takes the meeting's row. While no card of the answer
+-- runs, the owner did the trashing, and a card that waits closes with the citation.
 DROP TRIGGER ask_step_source_removed;
 CREATE TRIGGER ask_step_source_removed AFTER UPDATE OF excerpt_removed ON ask_source
 WHEN new.excerpt_removed = 1 BEGIN
   UPDATE ask_step SET arguments = NULL,
     state = CASE WHEN state IN ('proposed','running') THEN 'declined' ELSE state END
   WHERE reply_id = new.reply_id AND arguments IS NOT NULL
-    AND NOT (state = 'running' AND new.kind = 'meeting' AND EXISTS (SELECT 1 FROM meeting WHERE id = new.item_id));
+    AND NOT (new.kind = 'meeting' AND EXISTS (SELECT 1 FROM meeting WHERE id = new.item_id)
+      AND EXISTS (SELECT 1 FROM ask_step WHERE reply_id = new.reply_id AND state = 'running'));
 END;
 
 -- A note's chunk goes only with a purge, a template, or a version written in the same instant as the one after it (or
