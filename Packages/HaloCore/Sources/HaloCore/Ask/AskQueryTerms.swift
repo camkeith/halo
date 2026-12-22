@@ -956,6 +956,34 @@ public enum AskQueryTerms {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    // MARK: - Stored text
+
+    /// The main words of a sentence that Halo keeps, such as a memory, with the words that only say when ("Tuesday",
+    /// "March", "2025", "morning") apart in `dates`. Nothing is dropped for being a date, so the caller decides what a
+    /// date is worth, and the answer is the same on every day.
+    ///
+    /// `parse` has another job: it reads a question, where a date is the time to search in and its words are nothing to
+    /// search for. In stored text the date is often what tells the sentence from others ("I got sober on Tuesday"), so
+    /// `parse` must not describe it.
+    public static func mainTerms(
+        _ text: String, calendar: Calendar
+    ) -> (words: [AskQuery.Term], dates: [AskQuery.Term]) {
+        let times = dateWords.union(["tomorrow"]).union(timesOfDay).union(lengths).union(rangeFillers)
+            .union(monthNumbers(calendar).keys)
+        var terms: (words: [AskQuery.Term], dates: [AskQuery.Term]) = ([], [])
+        var seen: Set<String> = []
+        for word in tokens(text)
+        where word.count >= minimumLetters && !stopWords.contains(word) && seen.insert(word).inserted {
+            let term = AskQuery.Term(text: word, prefix: word.count >= prefixLetters ? stem(word) : nil)
+            if times.contains(word) || word.wholeMatch(of: /(19|20)\d\d|\d{1,2}(st|nd|rd|th)/) != nil {
+                terms.dates.append(term)
+            } else {
+                terms.words.append(term)
+            }
+        }
+        return terms
+    }
+
     // MARK: - Stop words
 
     /// Function words, question words and the words that only say what to do or where to look.

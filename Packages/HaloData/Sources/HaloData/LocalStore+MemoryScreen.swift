@@ -66,20 +66,15 @@ extension LocalStore {
         }
     }
 
-    /// The current memory that says almost the same as this new one, so the owner can replace it (D3): of the main words
-    /// of the longer sentence, at least half are in both. Nil when there is none.
+    /// The current memory that says almost the same as this new one, so the owner can replace it (D3). Nil when there is
+    /// none.
     public func closestMemory(to id: String) async throws -> MemoryVersion? {
         try await exclusive {
             try await self.read { db in
                 let open = try MemoryStore.versions(db, where: "expired_at IS NULL AND valid_to IS NULL")
                 guard let new = open.first(where: { $0.memoryID == id }) else { return nil }
-                let terms = MemoryStore.mainWords(new.words)
                 return open.filter { $0.memoryID != id && $0.kind == new.kind }.compactMap { old in
-                    let others = MemoryStore.mainWords(old.words)
-                    let shared = terms.filter { term in others.contains { $0.text.hasPrefix(term.prefix ?? term.text) }
-                    }
-                    .count
-                    return shared > 0 && shared * 2 >= max(terms.count, others.count) ? (shared, old) : nil
+                    MemoryStore.sharedWords(new.words, old.words).map { ($0, old) }
                 }.max { $0.0 < $1.0 }?.1
             }
         }
@@ -116,8 +111,21 @@ extension LocalStore {
 }
 
 extension MemoryStore {
-    fileprivate static func mainWords(_ words: String) -> [AskQuery.Term] {
-        AskQueryTerms.parse(words, now: Date(), calendar: .current).terms
+    /// How many main words both sentences have, or nil when they do not say almost the same: at least half of the main
+    /// words of the longer one are in both, with the dates or without them. So a date in both speaks for them, a date
+    /// that changed or is told in another way does not speak against them, and a date alone is not enough.
+    fileprivate static func sharedWords(_ new: String, _ old: String) -> Int? {
+        let new = AskQueryTerms.mainTerms(new, calendar: .current)
+        let old = AskQueryTerms.mainTerms(old, calendar: .current)
+        func shared(_ terms: [AskQuery.Term], _ others: [AskQuery.Term]) -> Int {
+            terms.count { term in others.contains { $0.text.hasPrefix(term.prefix ?? term.text) } }
+        }
+        let words = shared(new.words, old.words)
+        let all = words + shared(new.dates, old.dates)
+        let isClose =
+            words * 2 >= max(new.words.count, old.words.count)
+            || all * 2 >= max(new.words.count + new.dates.count, old.words.count + old.dates.count)
+        return words > 0 && isClose ? all : nil
     }
 
     /// A note with the revision that the memory was taken from is not read: most notes never change.
