@@ -1049,6 +1049,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Connected tools (add-agent-tools D11). Nil while `ConnectedToolsOffer` is off, and then nothing of them exists:
+    /// no section in Settings, no keychain read, no server and no program.
+    private(set) var connectedTools: MCPHost?
+
+    private func startConnectedTools(_ store: LocalStore) async {
+        guard ConnectedToolsOffer.isEnabled, connectedTools == nil else { return }
+        let tools = ConnectedTools.live(
+            egress: modelEgressSettings.policy, bundleIdentifier: Bundle.main.bundleIdentifier ?? HaloLog.subsystem,
+            library: store.storageRoot)
+        connectedTools = MCPHost(
+            tools: tools, records: MCPNoCallRecords(), announce: { DictationsModel.postAnnouncement($0) })
+        await tools.open(store)
+    }
+
     /// Starts Ask over the open library: recovers replies a quit cut off, applies Keep chats, and builds Quick Ask
     /// with the status item's Ask Halo… row and the shortcut the owner acknowledged (add-ask D7, D12, D14).
     private func startAsk(_ store: LocalStore) async {
@@ -1059,6 +1073,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
             return
         }
+        await startConnectedTools(store)
         await applyAskRetention(store)
         askRetention?.cancel()
         askRetention = Task { [weak self] in
@@ -1435,6 +1450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // put the earlier clipboard back over it, or clear borrowed text, while the clipboard still holds Halo's write
         // (add-voice-commands rounds 3 and 4).
         dictation?.inserter.settlePendingRestore()
+        connectedTools?.tools.quit()
         stopRetrievalBackfill()
         meetings?.applicationWillTerminate()
         libraryModel.meetingPages?.summaries?.summarizer.applicationWillTerminate()
@@ -2252,6 +2268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func resetAskSettings() {
         askSettings?.reset()
         askWebProviderSettings?.reset()
+        if let connectedTools { Task { await connectedTools.tools.reset() } }
         _ = languageModels?.chooseAskModel(nil)
     }
 
@@ -2277,6 +2294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             chatsExpired: { [libraryModel] in await libraryModel.chatsExpired($0) })
         askSources.webSearch = askWebProviderSettings
+        askSources.connectedTools = connectedTools?.tools
         sources.ask = askSources
         return SettingsWindowController(sources: sources)
     }
