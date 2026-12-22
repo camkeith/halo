@@ -28,8 +28,7 @@ indexes only:
 - **Drawn terms.** Two-word terms, each joining two words that belong to two different names, drawn with
   `random.Random(0)` from the split's word pool until the dictionary holds 1,000. A draw is skipped when its two
   words come from the same name, when its fold is a name's fold or a term already drawn, or when its two words
-  appear next to each other in any clip's reference text, so a drawn term is never a name and never something the
-  speaker said.
+  appear next to each other in any clip's reference text, so a drawn term is never one of the listed names and never something the speaker said.
 - **Order.** One `random.Random(0)` shuffle of all 1,000, which is the order a person's saved dictionary is in and
   which fixes the cold row's boosted terms (D2).
 - **Digest.** SHA-256 of the 1,000 terms in stored order. `dictionary.py build` resolves the indexes against the
