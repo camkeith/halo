@@ -338,7 +338,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
-        live.loginItemFailed = false
+        live.loginItemFailed = sources.loginItem.setupRefused(status: live.loginItem)
         if let meetings = sources.meetings { live.calendar = meetings.calendarAccess() }
         refreshSpeech()
         updateMeter()
@@ -431,7 +431,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var reportCopied: Bool { live.reportCopied }
 
     /// General's "Open Halo at login": registers or unregisters, keeps the status macOS reports, and records a
-    /// refusal, which `windowDidBecomeKey` clears (add-startup-setting D4).
+    /// refusal, which `windowDidBecomeKey` clears (add-startup-setting D4). A refusal from Complete stays until this.
     func setOpenAtLogin(_ on: Bool) {
         live.loginItemFailed = !sources.loginItem.set(on)
         live.loginItem = sources.loginItem.status()

@@ -9,6 +9,11 @@
   `SMAppService.Status`, Settings recording a refusal and clearing it when the window becomes key again, and a Mac
   already registered keeping its choice through setup run again. Verify: `LoginItemTests.everyServiceStatusHasARow`,
   `settingsReportsARefusalUntilTheWindowComesBack`, `anAlreadyRegisteredMacKeepsItsSettingThroughSetupAgain`.
+- [x] 1.5 After audit 1: `settingsReportsARefusalUntilTheWindowComesBack` changes the status behind Settings and expects
+  the row to follow, and General says it when macOS refused the choice made on Complete (D4). "Relaunch" in 1.4 means
+  setup run again: no test relaunches Halo, and task 3.3 is the only proof of that. Verify:
+  `LoginItemTests.settingsReportsARefusalUntilTheWindowComesBack` and `aRefusalOnCompleteShowsInGeneral` (App tests: passed in the app
+  on 2026-12-22 at ae9704adf).
 
 ## 2. Docs
 

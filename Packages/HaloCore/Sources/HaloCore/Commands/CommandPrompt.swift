@@ -61,7 +61,7 @@ public enum CommandPrompt {
     /// A tag name after `<`, also with a lookalike slash ("／", "∕", "⁄", "⧸") or in fullwidth letters ("ｓｏｕｒｃｅ"). A
     /// `>` lookalike ends the name although some are letters ("sourceᐳ", round 9 run B5).
     private static let tag =
-        #"\s*[/"# + TagLookalikes.slashes.map { "\\x{\(hex($0))}" }.joined() + #"]?\s*(?:"#
+        #"\s*+(?:[/"# + TagLookalikes.slashes.map { "\\x{\(hex($0))}" }.joined() + #"]\s*+)?(?:"#
         + ["source", "instruction", "rewrite"].map { name in
             name.unicodeScalars.map { scalar in
                 let wide = String(format: "%04X", scalar.value + 0xFEE0)

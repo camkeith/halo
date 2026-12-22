@@ -85,13 +85,70 @@ import Testing
             GeneralSettingsViewState(loginItem: .notRegistered, loginItemFailed: true).loginItemLine
                 == "macOS couldn't change this setting. Try it in Login Items.")
 
+        // The user added Halo in Login Items meanwhile: the row follows what macOS reports now, not the last read.
+        service.status = .requiresApproval
         controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
         #expect(!controller.loginItemRow.failed)
+        #expect(controller.loginItemRow.item == .requiresApproval)
 
         service.refuses = false
         controller.setOpenAtLogin(true)
         #expect(!controller.loginItemRow.failed)
         #expect(controller.loginItemRow.item == .enabled)
+    }
+
+    /// macOS refused the checkbox on Complete, which closes at once, so General says why the toggle is off, each time it
+    /// comes back, until the user settles it there or in Login Items (D4).
+    @Test func aRefusalOnCompleteShowsInGeneral() {
+        let service = FakeService()
+        service.refuses = true
+        // One seam, as `LoginItem.live` is one: Complete and Settings hold copies of it.
+        let loginItem = service.loginItem
+        var sources = SettingsWindowTests.sources(SettingsWindowTests.FakeWorld())
+        sources.loginItem = loginItem
+        let controller = SettingsWindowController(sources: sources)
+        func comeBack() {
+            controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        }
+
+        // A checkbox left alone is no choice, so there is nothing to refuse.
+        loginItem.finishSetup(choice: nil)
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, false))
+
+        loginItem.finishSetup(choice: true)
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, true))
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, true))
+        // Turned on in Login Items: what was asked for is there, so the line goes.
+        service.status = .enabled
+        comeBack()
+        #expect(controller.loginItemRow == (.enabled, false))
+        // Turned off there later: macOS refused nothing this time, so the line does not come back.
+        service.status = .notRegistered
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, false))
+
+        // Refused on Complete again, a change in General takes its place, refused or not.
+        loginItem.finishSetup(choice: true)
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, true))
+        controller.setOpenAtLogin(true)
+        #expect(controller.loginItemRow == (.notRegistered, true))
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, false))
+
+        // Accepted on Complete: nothing to say.
+        service.refuses = false
+        loginItem.finishSetup(choice: true)
+        comeBack()
+        #expect(controller.loginItemRow == (.enabled, false))
+        // Nor when the user turns it off in Login Items later: macOS refused nothing.
+        service.status = .notRegistered
+        comeBack()
+        #expect(controller.loginItemRow == (.notRegistered, false))
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
     }
 
     /// A Mac that is already registered keeps its setting: the Complete checkbox starts checked and finishing setup

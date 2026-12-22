@@ -728,6 +728,58 @@ import Testing
         #expect(controller.lastOutcomeSessionID == dictation)
     }
 
+    /// A newer command began while an older one was still being recognized, and the older one heard nothing. It is no
+    /// dictation either, so the last dictation keeps its hallmark and its notices (add-voice-commands build note 102).
+    @Test func anOlderCommandThatFailsAfterANewerOneBeganIsNoDictation() async throws {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        var speech = ScriptedSpeech([.success("Synthetic words"), .success(""), .success("make a table")]).transcriber
+        let finish = speech.finish
+        // Only the reply with nothing in it, the older command's, waits.
+        speech.finish = { session in
+            let transcript = try await finish(session)
+            if transcript.text.isEmpty { for await _ in gate { break } }
+            return transcript
+        }
+        let fixture = BarFixture(speech: speech, noTextField: true)
+        let controller = fixture.dictation
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(),
+            presentationSource: .init(host: fixture.host, metrics: .thisMac, surface: .floatingBar),
+            read: { .normalWindow })
+        defer {
+            open.finish()
+            link.host.setScreenSuppressed(true)
+            fixture.stop()
+        }
+        link.start()
+        controller.startListening()
+        controller.startFromMenu()
+        controller.stop()
+        try #require(await eventually { link.host.snapshot.hallmark != nil })
+        let dictation = try #require(controller.lastOutcomeSessionID)
+        let hallmark = link.host.snapshot.hallmark
+        try #require(await eventually { fixture.notices.latestSession == dictation })
+
+        var words: [String] = []
+        controller.onCommand = { words.append($0.words) }
+        fixture.keys.hold([.maskSecondaryFn, .maskControl])
+        try #require(await eventually { controller.commandIDs.count == 1 })
+        // Longer than the shortest hold, so each release ends a command.
+        try await Task.sleep(for: .milliseconds(350))
+        fixture.keys.hold([])
+        fixture.keys.hold([.maskSecondaryFn, .maskControl])
+        try #require(await eventually { controller.commandIDs.count == 2 })
+        open.finish()
+        try await Task.sleep(for: .milliseconds(350))
+        fixture.keys.hold([])
+        try #require(await eventually { words == ["make a table"] && !controller.isCommand })
+        try #require(await eventually { fixture.notices.queue.visible?.notice.row == .d12 })
+        link.shortcutsChanged()
+        #expect(link.host.snapshot.hallmark == hallmark)
+        #expect(fixture.notices.latestSession == dictation)
+        #expect(controller.lastOutcomeSessionID == dictation)
+    }
+
     /// A dictation refused at a password field never becomes the last transcript, so the dial has no words of it, and
     /// the dictation before it stays pasteable (fix-secure-field-history D4).
     @Test func passwordFieldWordsNeverReachTheDial() async throws {

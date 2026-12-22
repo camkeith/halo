@@ -364,6 +364,25 @@ import Testing
         #expect(service.cancels == service.requests.prefix(3).map(\.id))
     }
 
+    /// The check of a finished or a stopped reply stays in the command's own task, so a command that ended stops
+    /// reading, however long the text is (build note 102).
+    @Test func endingTheCommandEndsItsCheck() async {
+        let table = table
+        let reply = Fake.result("<rewrite>Jon orders the tiles.</rewrite>", CommandPrompt.request(for: table))
+        guard case .review = await CommandRunner.check(table, reply) else {
+            Issue.record("The reply is not usable")
+            return
+        }
+        let checking = Task { await CommandRunner.check(table, reply) }
+        checking.cancel()
+        #expect(await checking.value == .unusable)
+
+        #expect(await CommandRunner.checkStopped(table, "Jon") == .review(text: "Jon", warnings: []))
+        let stopped = Task { await CommandRunner.checkStopped(table, "Jon") }
+        stopped.cancel()
+        #expect(await stopped.value == .rejected(.cancelled))
+    }
+
     @Test func cancelDropsEverything() async throws {
         let runner = runner(Fake([Fake.hang(.text("<rewrite>First"))]))
         runner.run(table)
