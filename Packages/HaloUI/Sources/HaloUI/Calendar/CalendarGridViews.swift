@@ -40,12 +40,15 @@ public struct EventBlockView: View {
     let size: CGSize
     let titleSize: CGFloat
     let increaseContrast: Bool
+    let textSpan: ClosedRange<CGFloat>
 
     @Environment(\.colorScheme) private var colorScheme
 
+    /// `textSpan` is the part of the block that holds the text, from its leading edge: the days in view of an all-day
+    /// bar that goes on past them. Nil is the whole block.
     public init(
         content: EventBlockContent, state: EventBlockState, swatch: CalendarSwatch, size: CGSize, titleSize: CGFloat,
-        increaseContrast: Bool
+        increaseContrast: Bool, textSpan: ClosedRange<CGFloat>? = nil
     ) {
         self.content = content
         self.state = state
@@ -53,6 +56,7 @@ public struct EventBlockView: View {
         self.size = size
         self.titleSize = titleSize
         self.increaseContrast = increaseContrast
+        self.textSpan = textSpan ?? 0...size.width
     }
 
     private var appearance: BlockAppearance {
@@ -69,7 +73,9 @@ public struct EventBlockView: View {
         let rendering = state.rendering(color: swatch.rgb(dark: isDark), appearance: appearance)
         var shown = content
         shown.caption = rendering.caption ?? rendering.timeLeft
-        let text = EventBlockText(content: shown, size: size, measure: EventBlockFontMeasure(titleSize: titleSize))
+        let text = EventBlockText(
+            content: shown, size: CGSize(width: textSpan.upperBound - textSpan.lowerBound, height: size.height),
+            measure: EventBlockFontMeasure(titleSize: titleSize))
         let radius = HaloTokens.Radius.md
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return ZStack(alignment: .topLeading) {
@@ -86,7 +92,7 @@ public struct EventBlockView: View {
                     .font(EventBlockTextRole.time.font(titleSize: titleSize))
                     .foregroundStyle(rendering.secondary.color)
                     .frame(width: placement.rect.width, height: placement.rect.height)
-                    .offset(x: placement.rect.minX, y: placement.rect.minY)
+                    .offset(x: textSpan.lowerBound + placement.rect.minX, y: placement.rect.minY)
                     .accessibilityHidden(true)
             }
             if rendering.hasReplyDot {
@@ -143,7 +149,7 @@ public struct EventBlockView: View {
             .foregroundStyle(line.kind == .title ? rendering.title.color : rendering.secondary.color)
             .lineLimit(1)
             .fixedSize()
-            .offset(x: line.rect.minX, y: line.rect.minY)
+            .offset(x: textSpan.lowerBound + line.rect.minX, y: line.rect.minY)
     }
 }
 
