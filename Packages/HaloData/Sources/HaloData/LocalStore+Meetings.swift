@@ -265,6 +265,7 @@ extension LocalStore {
     /// `comparesVoices` (Tell Speakers Apart for a meeting recorded without it, add-meeting-speakers D11) the same write
     /// records that the owner chose to have its voices compared, so its next pass separates and a refused pass leaves
     /// the flag as it was. The flag is not journaled: the owner chose it for this meeting, and the pass can be redone.
+    /// It is refused for a conversation, whose voices are never compared (add-always-on D14).
     public func prepareFinalTranscript(id: String, language: String?, comparesVoices: Bool = false) async throws {
         try await exclusiveWithMeetingGraphWithdrawal(id: id) {
             await self.invalidateMeetingPlayback(id)
@@ -274,7 +275,8 @@ extension LocalStore {
                         UPDATE meeting SET state = 'processing', language = COALESCE(?, language), auto_stop_reason = NULL,
                           compares_voices = CASE WHEN ? THEN 1 ELSE compares_voices END
                         WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
-                        """, arguments: [language, comparesVoices, id])
+                          AND NOT (? AND origin = 'heard')
+                        """, arguments: [language, comparesVoices, id, comparesVoices])
                 guard db.changesCount == 1 else { throw StoreError.invalidJournal }
             }
         }

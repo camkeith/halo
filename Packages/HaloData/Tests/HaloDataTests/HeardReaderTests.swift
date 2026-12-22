@@ -258,6 +258,21 @@ import Testing
         await store.close()
     }
 
+    /// Tell Speakers Apart is a choice for meetings the owner starts (D14). A plain Redo still works.
+    @Test func aConversationsVoicesAreNeverCompared() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let heard = try await finishedHeard(f.store, at: f.start, words: "budget")
+        await #expect(throws: StoreError.invalidJournal) {
+            try await f.store.prepareFinalTranscript(id: heard, language: "de", comparesVoices: true)
+        }
+        let record = try #require(try await f.store.meeting(id: heard))
+        #expect(!record.comparesVoices && record.state == .done && record.language == "en")
+        try await f.store.prepareFinalTranscript(id: heard, language: nil)
+        #expect(try await f.store.meeting(id: heard)?.state == .processing)
+        await f.store.close()
+    }
+
     @Test func aConversationIsNeverLinkedToACalendarEvent() async throws {
         let f = try await GraphNameFixture()
         defer { f.files.remove() }
