@@ -189,6 +189,34 @@ import Testing
                 """, arguments: [id, note, version, range.lowerBound, range.upperBound])
     }
 
+    /// The kinds a renderer maps: a note's and a meeting's, and the six the graph owns. Layer D has no name to ask for.
+    @Test func theGraphOwnsSixKindsAndNoReservedLayer() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        #expect(GraphNeighbor.Layer(rawValue: "D") == nil)
+        let kinds = GraphNodeSummary.Kind.allCases.map(\.rawValue)
+        #expect(kinds == ["note", "meeting", "person", "organization", "project", "topic", "place", "event"])
+        let note = try await store.createNote(title: "Plan", body: "Rail", at: start)
+        let version = try await noteVersion(store, note: note)
+        try await store.withWrite { db in
+            try Self.member(db, id: "member", note: note, version: version, range: 0..<4)
+            try db.execute(sql: "INSERT INTO graph_lineage VALUES ('lineage','member',0)")
+            for kind in kinds {
+                try db.execute(
+                    sql: "INSERT INTO graph_node(key,kind,created_at) VALUES ('entity:'||?1,?1,'2026')",
+                    arguments: [kind])
+                let insert = "INSERT INTO entity VALUES (?1,'entity:'||?1,?1,'Name','lineage')"
+                if ["note", "meeting"].contains(kind) {
+                    #expect(throws: DatabaseError.self) { try db.execute(sql: insert, arguments: [kind]) }
+                } else {
+                    try db.execute(sql: insert, arguments: [kind])
+                }
+            }
+        }
+    }
+
     private static func evidence(
         _ db: Database, id: String, primary: String, span: Range<Int>, text: String,
         scope: String? = nil, layer: String = "B", status: String = "accepted"

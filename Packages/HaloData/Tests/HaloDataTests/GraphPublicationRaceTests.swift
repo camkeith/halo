@@ -7,8 +7,8 @@ import Testing
 
 /// Both orders of a graph publication against a destructive write (add-knowledge-graph D8): the write first, so the
 /// publication must refuse, and the publication first, so the destructive write must leave nothing behind. One case
-/// per graph writer: note mentions, meeting mentions, an Inbox answer, the alias journal, the relationship journal and
-/// the identity journal.
+/// per graph writer: note mentions, meeting mentions, an Inbox answer, the alias journal, the relationship journal, the
+/// identity journal, the calendar projection, a workplace proposal, a standing rule and a speaker's person.
 @Suite struct GraphPublicationRaceTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let scope = GraphEvidenceScope(
@@ -209,5 +209,86 @@ import Testing
                 id: person.id, expectedRevision: renamed.identity.revision, to: "Jon Reed", at: start)
         }
         #expect(try await counts(store, ["entity", "graph_node"]) == [0, 0])
+    }
+
+    // MARK: Calendar
+
+    /// The pass reads a page and writes it later. Consent can end in between, and it can end right after.
+    @Test func aWithdrawnCalendarTakesThePageThatWasUnderWay() async throws {
+        for round in 0..<12 {
+            let c = try await GraphCalendarFixture()
+            defer { c.f.files.remove() }
+            _ = try await c.person("Jon Reed")
+            try await c.publish((0..<9).map { c.event("item\($0)", at: Double($0 * 30 + 1), "Jon Reed") })
+            for _ in 0..<(round % 3) { _ = try await c.store.advanceGraphCalendarWork { true } }
+            let store = c.store
+            async let step = store.advanceGraphCalendarWork { true }
+            if round.isMultiple(of: 2) { await Task.yield() }
+            async let ended = store.revokeCalendarGraphAccess(revision: c.grant.revision)
+            _ = try await (step, ended)
+            try await c.settle()
+            #expect(try await c.written().isEmpty, "round \(round)")
+            #expect(try await counts(store, ["graph_event_series", "graph_work", "activity_day"]) == [0, 0, 0])
+        }
+    }
+
+    // MARK: Proposals, rules and speakers
+
+    @Test func aProposalNeedsItsSourceAndItsAssertion() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let store = f.store
+        func company(_ name: String) async throws -> GraphOwnerIdentity {
+            try await store.createGraphIdentity(kind: .company, displayName: name, at: f.start).identity
+        }
+        let person = try await store.createGraphIdentity(kind: .person, displayName: "Jon Reed", at: f.start).identity
+        let (oak, pine) = (try await company("Oak"), try await company("Pine"))
+        func bound(_ seconds: TimeInterval) -> GraphRelationshipBound {
+            GraphRelationshipBound(instant: f.start + seconds, zone: "UTC", precision: .instant)
+        }
+        let job = try await store.createWorksAt(person: person, company: oak, start: bound(0), at: f.start)
+        let target = GraphWorkplaceTarget(relationship: job.relationship, person: person, company: oak)
+        func propose(_ note: String, _ version: String) async throws {
+            _ = try await store.proposeWorkplaceReplacement(
+                target, with: pine, start: bound(60), from: .note(id: note, version: version, range: 0..<4),
+                at: f.start)
+        }
+        let doomed = try await store.createNote(title: "A", body: "Moved.", at: f.start)
+        let stale = try #require(try await store.snapshotGraphNoteMentions(id: doomed)).versionID
+        try await store.deleteNoteNow(id: doomed)
+        await #expect(throws: StoreError.conflict) { try await propose(doomed, stale) }
+        let note = try await store.createNote(title: "B", body: "Moved.", at: f.start)
+        let version = try #require(try await store.snapshotGraphNoteMentions(id: note)).versionID
+        try await propose(note, version)
+        let card = try #require(try await store.workplaceProposals(scope: f.scope).first)
+        // The company goes, and with it the proposal, its card and the right to approve either.
+        try await store.forgetGraphIdentity(id: pine.id, expectedRevision: pine.revision, at: f.start)
+        #expect(try await counts(store, ["graph_review", "edge"]) == [0, 1])
+        await #expect(throws: StoreError.conflict) {
+            try await store.approveWorkplaceProposal(card, scope: f.scope, at: f.start)
+        }
+        await #expect(throws: StoreError.conflict) { try await propose(note, version) }
+        await #expect(throws: StoreError.conflict) {
+            try await store.keepGraphIdentitiesSeparate(oak, pine, at: f.start)
+        }
+    }
+
+    @Test func aForgottenPersonIsNotBoundToASpeaker() async throws {
+        let f = try await GraphNameFixture()
+        defer { f.files.remove() }
+        let person = try await f.store.createGraphIdentity(kind: .person, displayName: "Jon Reed", at: f.start).identity
+        let meeting = try await startMeeting(f.store, at: f.start)
+        try await f.store.setMeetingState(id: meeting, .processing)
+        try await f.store.replaceSegments(
+            meetingID: meeting, track: .others,
+            with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "Hello", speaker: 0)], engine: "ultra", ms: 1)
+        try await f.store.markFinalDone(id: meeting)
+        let speaker = try #require(try await f.store.meetingSpeakers(id: meeting).first).id
+        let label = try #require(try await f.store.meetingSpeakerLabel(id: speaker))
+        try await f.store.forgetGraphIdentity(id: person.id, expectedRevision: person.revision, at: f.start)
+        await #expect(throws: StoreError.conflict) {
+            try await f.store.bindIdentity(label, to: person, at: f.start)
+        }
+        #expect(try await f.store.meetingSpeakerLabel(id: speaker) == label)
     }
 }
