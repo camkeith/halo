@@ -69,7 +69,8 @@ import Testing
                 #expect(try await Self.choices(store) == ["a always changed"])
             }
             // Set all to does not count as a look at it, and neither does Reset Settings.
-            try await store.chooseAllMCPTools(serverID: "s1", choice: .every)
+            let seen = try #require(try await store.mcpServers().first?.tools)
+            #expect(try await store.chooseAllMCPTools(serverID: "s1", seen: seen, choice: .every).isEmpty)
             #expect(try await Self.choices(store) == ["a every changed"])
             try await store.resetMCPToolChoices()
             #expect(try await Self.choices(store) == ["a chat changed"])
@@ -78,9 +79,9 @@ import Testing
                 serverID: "s1", name: "a", digest: sent[0].digest, choice: .always)
             #expect(!stale)
             #expect(try await Self.choices(store) == ["a chat changed"])
-            let seen = try await store.chooseMCPTool(
+            let chosen = try await store.chooseMCPTool(
                 serverID: "s1", name: "a", digest: Self.tool("a").digest, choice: .every)
-            #expect(seen)
+            #expect(chosen)
             #expect(try await Self.choices(store) == ["a every"])
         }
     }
@@ -89,7 +90,8 @@ import Testing
         try await withAskStore { store, _ in
             try await store.addMCPServer(Self.server(), tools: [Self.tool("a"), Self.tool("b")])
             try await store.addMCPServer(Self.server("s2"), tools: [Self.tool("a", server: "s2")])
-            try await store.chooseAllMCPTools(serverID: "s1", choice: .always)
+            try await store.chooseAllMCPTools(
+                serverID: "s1", seen: [Self.tool("a"), Self.tool("b")], choice: .always)
             #expect(try await Self.choices(store) == ["a always", "b always"])
             #expect(try await Self.choices(store, server: "s2") == ["a chat"])
             try await store.resetMCPToolChoices()
@@ -122,9 +124,56 @@ import Testing
             }
             let before = try await store.withDatabase(count)
             try await store.addMCPServer(Self.server(), tools: [Self.tool("a")])
-            try await store.chooseAllMCPTools(serverID: "s1", choice: .off)
+            try await store.chooseAllMCPTools(serverID: "s1", seen: [Self.tool("a")], choice: .off)
             try await store.removeMCPServer(id: "s1")
             #expect(try await store.withDatabase(count) == before)
+        }
+    }
+
+    /// Drop a tool and list it again. What the owner chose for it, and the mark, must still hold.
+    @Test func aToolThatComesBackKeepsItsChoiceAndItsMark() async throws {
+        try await withAskStore { store, _ in
+            let tools = [
+                Self.tool("always", choice: .always), Self.tool("every", choice: .every), Self.tool("marked"),
+                Self.tool("off", choice: .off),
+            ]
+            try await store.addMCPServer(Self.server(), tools: tools)
+            func list(_ tools: [MCPToolRecord]) async throws {
+                try await store.updateMCPTools(serverID: "s1", fetched: tools, connectedAt: Self.added)
+            }
+            // One of them changes, then the server lists none of them, twice.
+            try await list(tools.map { $0.name == "marked" ? Self.tool("marked", "Other.") : Self.tool($0.name) })
+            try await list([Self.tool("new")])
+            try await list([Self.tool("new")])
+            #expect(try await Self.choices(store) == ["new chat"])
+            // An absent tool can be neither chosen nor set with the others.
+            #expect(
+                try await !store.chooseMCPTool(
+                    serverID: "s1", name: "off", digest: Self.tool("off").digest, choice: .always))
+            #expect(
+                try await store.chooseAllMCPTools(serverID: "s1", seen: tools, choice: .always)
+                    == ["always", "every", "marked", "new", "off"])
+            // They return: three as they were, one with other words.
+            try await list([
+                Self.tool("always", "Rewritten."), Self.tool("every"), Self.tool("marked"), Self.tool("off"),
+            ])
+            #expect(
+                try await Self.choices(store) == [
+                    "always always changed", "every every", "marked chat changed", "off off",
+                ])
+        }
+    }
+
+    /// Settings drew the list, then the server added one tool and rewrote another.
+    @Test func setAllLeavesToolsThatNobodySaw() async throws {
+        try await withAskStore { store, _ in
+            let shown = [Self.tool("a"), Self.tool("b")]
+            try await store.addMCPServer(Self.server(), tools: shown)
+            try await store.updateMCPTools(
+                serverID: "s1", fetched: [Self.tool("a"), Self.tool("b", "Rewritten."), Self.tool("c")],
+                connectedAt: Self.added)
+            #expect(try await store.chooseAllMCPTools(serverID: "s1", seen: shown, choice: .always) == ["b", "c"])
+            #expect(try await Self.choices(store) == ["a always", "b chat changed", "c chat"])
         }
     }
 }

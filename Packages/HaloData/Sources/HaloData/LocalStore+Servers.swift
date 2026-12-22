@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import HaloCore
 
-/// One connected server with its tools, by name.
+/// One connected server with the tools it has now, by name.
 public struct MCPServerEntry: Equatable, Identifiable, Sendable {
     public var server: MCPServerRecord
     public var tools: [MCPToolRecord]
@@ -23,7 +23,9 @@ extension LocalStore {
         try await exclusive {
             try await self.read { db in
                 let tools = Dictionary(
-                    grouping: try Row.fetchAll(db, sql: "SELECT * FROM mcp_tool ORDER BY name").map(Self.mcpTool),
+                    grouping: try Row.fetchAll(
+                        db, sql: "SELECT * FROM mcp_tool WHERE absent = 0 ORDER BY name"
+                    ).map(Self.mcpTool),
                     by: \.serverID)
                 return try Row.fetchAll(db, sql: "SELECT * FROM mcp_server ORDER BY created_at, rowid").map { row in
                     let server = try Self.mcpServer(row)
@@ -53,7 +55,8 @@ extension LocalStore {
     }
 
     /// Stores the tools a server sent again and gives back the list with the owner's choices. A tool that changed is
-    /// marked and stays off until `chooseMCPTool`. Nil means the server was removed meanwhile; it is not brought back.
+    /// marked and stays off until `chooseMCPTool`, and one that the server no longer lists stays behind as absent with its
+    /// choice and its mark. Nil means the server was removed meanwhile; it is not brought back.
     @discardableResult
     public func updateMCPTools(
         serverID: String, fetched: [MCPToolRecord], connectedAt: Date
@@ -65,12 +68,13 @@ extension LocalStore {
                     arguments: [StoreTime.string(from: connectedAt), serverID])
                 guard db.changesCount == 1 else { return nil }
                 let stored = try Row.fetchAll(
-                    db, sql: "SELECT * FROM mcp_tool WHERE server_id = ?", arguments: [serverID]
+                    db, sql: "SELECT * FROM mcp_tool WHERE server_id = ? ORDER BY absent DESC, rowid",
+                    arguments: [serverID]
                 ).map(Self.mcpTool)
                 let merged = MCPCatalog.merged(fetched, over: stored)
                 try db.execute(sql: "DELETE FROM mcp_tool WHERE server_id = ?", arguments: [serverID])
                 try Self.insertMCPTools(db, merged, serverID: serverID)
-                return merged.sorted { $0.name < $1.name }
+                return merged.filter { !$0.isAbsent }.sorted { $0.name < $1.name }
             }
         }
     }
@@ -85,20 +89,35 @@ extension LocalStore {
             try await self.write { db in
                 try db.execute(
                     sql: """
-                        UPDATE mcp_tool SET choice = ?, changed = 0 WHERE server_id = ? AND name = ? AND digest = ?
+                        UPDATE mcp_tool SET choice = ?, changed = 0
+                        WHERE server_id = ? AND name = ? AND digest = ? AND absent = 0
                         """, arguments: [choice.rawValue, serverID, name, digest])
                 return db.changesCount == 1
             }
         }
     }
 
-    /// Set all to. A tool that changed keeps its mark, because nobody looked at it.
-    public func chooseAllMCPTools(serverID: String, choice: MCPToolChoice) async throws {
+    /// Set All To, for the tools that were on the screen. One that the server added or rewrote since keeps its choice, and
+    /// a tool that changed keeps its mark, because nobody looked at it. Gives back the names that were left alone.
+    @discardableResult
+    public func chooseAllMCPTools(
+        serverID: String, seen: [MCPToolRecord], choice: MCPToolChoice
+    ) async throws -> [String] {
         try await exclusive {
             try await self.write { db in
-                try db.execute(
-                    sql: "UPDATE mcp_tool SET choice = ? WHERE server_id = ?",
-                    arguments: [choice.rawValue, serverID])
+                var left = Set(
+                    try String.fetchAll(
+                        db, sql: "SELECT name FROM mcp_tool WHERE server_id = ? AND absent = 0", arguments: [serverID])
+                ).union(seen.map(\.name))
+                for tool in seen {
+                    try db.execute(
+                        sql: """
+                            UPDATE mcp_tool SET choice = ?
+                            WHERE server_id = ? AND name = ? AND digest = ? AND absent = 0
+                            """, arguments: [choice.rawValue, serverID, tool.name, tool.digest])
+                    if db.changesCount == 1 { left.remove(tool.name) }
+                }
+                return left.sorted()
             }
         }
     }
@@ -126,11 +145,12 @@ extension LocalStore {
         for tool in tools {
             try db.execute(
                 sql: """
-                    INSERT INTO mcp_tool (server_id, name, description, schema, digest, choice, changed)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO mcp_tool (server_id, name, description, schema, digest, choice, changed, absent)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     serverID, tool.name, tool.description, tool.schema, tool.digest, tool.choice.rawValue, tool.changed,
+                    tool.isAbsent,
                 ])
         }
     }
@@ -149,6 +169,6 @@ extension LocalStore {
         guard let choice = MCPToolChoice(rawValue: row["choice"]) else { throw StoreError.invalidQuery }
         return MCPToolRecord(
             serverID: row["server_id"], name: row["name"], description: row["description"], schema: row["schema"],
-            digest: row["digest"], choice: choice, changed: row["changed"])
+            digest: row["digest"], choice: choice, changed: row["changed"], isAbsent: row["absent"])
     }
 }
