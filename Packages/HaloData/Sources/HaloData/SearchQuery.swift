@@ -65,6 +65,12 @@ public struct SearchQuery: Equatable, Sendable {
             matchesNothing: !query.terms.isEmpty && nodes.isEmpty)
     }
 
+    /// Each word or phrase of `askEvidence(query)` on its own, as FTS5 text. Joined with OR they are its match.
+    static func askWords(_ query: AskQuery) -> [String] {
+        guard case .or(let nodes) = askEvidence(query).positive else { return [] }
+        return nodes.compactMap { emit($0, for: .note) }
+    }
+
     /// The same query restricted to a tag or a folder path, as a folder or tag section scopes search.
     public func scoped(tag: String? = nil, path: String? = nil) -> SearchQuery {
         var added = filters

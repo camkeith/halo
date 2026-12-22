@@ -15,18 +15,30 @@ public struct RetrievalLexicalQuery: Equatable, Sendable {
         case asOf(Date)
     }
 
+    /// What "a rare word" means when words are scored. FTS5 counts over the whole library, so a word that is common
+    /// outside the chosen folder counts for little inside it, even when it is rare there.
+    public enum Statistics: Equatable, Sendable {
+        case library
+        /// Counts only what the query may read. Off until it is scored on the question sets (add-context-retrieval O5).
+        case scope
+    }
+
     let query: AskQuery
     let notes: Notes
     let meetings: Bool
     var history: History = .current
+    var statistics: Statistics = .library
     /// The passage was found by meaning, so its words need not match the question.
     var byMeaning = false
 
-    public init(query: AskQuery, notes: Notes, meetings: Bool, history: History = .current) {
+    public init(
+        query: AskQuery, notes: Notes, meetings: Bool, history: History = .current, statistics: Statistics = .library
+    ) {
         self.query = query
         self.notes = notes
         self.meetings = meetings
         self.history = history
+        self.statistics = statistics
     }
 }
 
@@ -167,6 +179,54 @@ extension LocalStore {
         }
     }
 
+    /// How many of the owner's items a time holds, for "the newest 12 of 1,140": notes and meetings with a passage from
+    /// it, dictations with words, and chats with a message sent in it. Nil while a note or meeting waits for the word
+    /// index, because the count would be too low.
+    public func evidenceItems(
+        in range: DateInterval, query: RetrievalLexicalQuery?, dictations: Bool, chats: Bool,
+        excluding conversationID: String?
+    ) async throws -> Int? {
+        let plan = try query.flatMap { try RetrievalLexicalPlan($0) }
+        let bounds = [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
+        return try await read { db in
+            var total = 0
+            if let plan {
+                let isComplete =
+                    try Bool.fetchOne(
+                        db,
+                        sql: """
+                            SELECT NOT EXISTS (SELECT 1 FROM retrieval_seed)
+                              AND NOT EXISTS (SELECT 1 FROM retrieval_projection)
+                            """) ?? false
+                guard isComplete else { return nil }
+                total += try plan.sourceCount(in: db)
+            }
+            if dictations {
+                total +=
+                    try Int.fetchOne(
+                        db,
+                        sql: """
+                            SELECT count(*) FROM dictation
+                            WHERE state != 'recording' AND trashed_at IS NULL AND created_at >= ? AND created_at < ?
+                              AND \(LibrarySearch.copyTextSQL("dictation")) != ''
+                            """, arguments: StatementArguments(bounds)) ?? 0
+            }
+            if chats {
+                total +=
+                    try Int.fetchOne(
+                        db,
+                        sql: """
+                            SELECT count(DISTINCT ask_conversation.id) FROM ask_version
+                            JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                            JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id
+                            WHERE ask_conversation.trashed_at IS NULL AND ask_conversation.id IS NOT ?
+                              AND ask_version.sent_at >= ? AND ask_version.sent_at < ?
+                            """, arguments: [conversationID, bounds[0], bounds[1]]) ?? 0
+            }
+            return total
+        }
+    }
+
     public func retrievalLexicalPage(
         _ query: RetrievalLexicalQuery, after: RetrievalLexicalCursor? = nil, limit: Int = 16
     ) async throws -> RetrievalLexicalPage {
@@ -275,16 +335,37 @@ struct RetrievalLexicalPlan: Sendable {
     }
 
     /// Every chunk this query may read, whatever its words.
-    func eligibleChunks(in db: Database) throws -> Set<Int64> {
+    func eligibleChunks(in db: Database) throws -> Set<Int64> { try Set(chunkIDs(in: db, limit: nil)) }
+
+    /// Every chunk this query may read, or nil when there are more than `limit` of them. A wide scope stops after
+    /// `limit` rows instead of resolving them all, so asking costs no more than the answer is worth.
+    func eligibleChunks(in db: Database, atMost limit: Int) throws -> Set<Int64>? {
+        let ids = try chunkIDs(in: db, limit: limit + 1)
+        return ids.count > limit ? nil : Set(ids)
+    }
+
+    private func chunkIDs(in db: Database, limit: Int?) throws -> [Int64] {
         let (clauses, values) = scope()
-        return try Set(
-            Int64.fetchAll(
-                db,
-                sql: """
-                    SELECT c.id FROM retrieval_chunk AS c
-                    \(Self.sourceJoins)
-                    WHERE \(clauses.joined(separator: " AND "))
-                    """, arguments: StatementArguments(values)))
+        return try Int64.fetchAll(
+            db,
+            sql: """
+                SELECT c.id FROM retrieval_chunk AS c
+                \(Self.sourceJoins)
+                WHERE \(clauses.joined(separator: " AND "))
+                LIMIT ?
+                """, arguments: StatementArguments(values + [limit ?? -1]))
+    }
+
+    /// How many notes and meetings have a passage that this query may read, whatever its words.
+    func sourceCount(in db: Database) throws -> Int {
+        let (clauses, values) = scope()
+        return try Int.fetchOne(
+            db,
+            sql: """
+                SELECT count(DISTINCT c.source_id) FROM retrieval_chunk AS c
+                \(Self.sourceJoins)
+                WHERE \(clauses.joined(separator: " AND "))
+                """, arguments: StatementArguments(values)) ?? 0
     }
 
     private static let sourceJoins = """
@@ -309,9 +390,15 @@ struct RetrievalLexicalPlan: Sendable {
     func rows(in db: Database, after: RetrievalLexicalCursor? = nil, id: Int64? = nil, limit: Int) throws -> [Row] {
         var clauses: [String] = []
         var values: [(any DatabaseValueConvertible)?] = []
-        let score = match == nil ? "0.0" : "retrieval_fts.rank"
-        let ftsJoin = match == nil ? "" : "JOIN retrieval_fts ON retrieval_fts.rowid = c.id"
-        if let match {
+        var score = match == nil ? "0.0" : "retrieval_fts.rank"
+        var ftsJoin = match == nil ? "" : "JOIN retrieval_fts ON retrieval_fts.rowid = c.id"
+        // One row by its ID needs no order, so it is never scored by scope.
+        if match != nil, query.statistics == .scope, id == nil {
+            let scored = try scopedScores(in: db)
+            score = "scored.score"
+            ftsJoin = "JOIN (\(scored.sql)) AS scored ON scored.id = c.id"
+            values += scored.values
+        } else if let match {
             clauses.append("retrieval_fts MATCH ?")
             values.append(match)
         }
@@ -342,6 +429,47 @@ struct RetrievalLexicalPlan: Sendable {
                 WHERE \(clauses.joined(separator: " AND "))
                 ORDER BY score, c.observed_at DESC, c.id LIMIT ?
                 """, arguments: StatementArguments(values))
+    }
+
+    /// BM25 with each word's weight counted inside the scope. FTS5's score of an OR is the sum of its words' scores, and
+    /// each is that word's weight times a part that depends on the passage alone. So one query per word, with the
+    /// library's weight replaced by the scope's, gives the scoped score. The average passage length stays the
+    /// library's: FTS5 keeps no other, and passages are cut to about the same size.
+    private func scopedScores(in db: Database) throws -> (sql: String, values: [(any DatabaseValueConvertible)?]) {
+        let (clauses, scopeValues) = scope()
+        let all = try Int.fetchOne(db, sql: "SELECT count(*) FROM retrieval_fts_docsize") ?? 0
+        let eligible = try chunkIDs(in: db, limit: nil).count
+        var parts: [String] = []
+        var values: [(any DatabaseValueConvertible)?] = []
+        for word in SearchQuery.askWords(query.query) {
+            let found =
+                try Int.fetchOne(
+                    db, sql: "SELECT count(*) FROM retrieval_fts WHERE retrieval_fts MATCH ?", arguments: [word]) ?? 0
+            let inside =
+                try Int.fetchOne(
+                    db,
+                    sql: """
+                        SELECT count(*) FROM retrieval_fts JOIN retrieval_chunk AS c ON c.id = retrieval_fts.rowid
+                        \(Self.sourceJoins)
+                        WHERE retrieval_fts MATCH ? AND \(clauses.joined(separator: " AND "))
+                        """, arguments: StatementArguments([word] + scopeValues)) ?? 0
+            parts.append("SELECT rowid AS id, rank * ? AS score FROM retrieval_fts WHERE retrieval_fts MATCH ?")
+            let weight = Self.scopeWeight(eligible, holding: inside) / Self.libraryWeight(all, holding: found)
+            values += [weight, word]
+        }
+        return ("SELECT id, sum(score) AS score FROM (\(parts.joined(separator: " UNION ALL "))) GROUP BY id", values)
+    }
+
+    /// The weight FTS5's bm25() gives a word that `found` of `all` passages hold.
+    static func libraryWeight(_ all: Int, holding found: Int) -> Double {
+        let weight = log((Double(all - found) + 0.5) / (Double(found) + 0.5))
+        return weight > 0 ? weight : 1e-6
+    }
+
+    /// The same idea, but always above zero: in a folder of a few notes most words are in half of them, and FTS5's form
+    /// would count none of those.
+    static func scopeWeight(_ all: Int, holding found: Int) -> Double {
+        log(1 + (Double(all - found) + 0.5) / (Double(found) + 0.5))
     }
 
     func passage(in db: Database, row: Row, session: UUID) throws -> RetrievalPassage? {

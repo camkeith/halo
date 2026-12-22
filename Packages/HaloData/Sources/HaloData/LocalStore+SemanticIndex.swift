@@ -224,11 +224,22 @@ extension LocalStore {
         near vector: [Float], query: RetrievalLexicalQuery, dictations: Bool, space: EmbeddingSpace,
         limit: Int, perItem: Int = 2
     ) async throws -> [SemanticHit] {
+        try await semanticPassages(
+            near: vector, query: query, dictations: dictations, space: space, limit: limit, perItem: perItem,
+            scopeMode: .automatic)
+    }
+
+    /// `scopeMode` only chooses how the scan skips work; every mode returns the same passages in the same order.
+    func semanticPassages(
+        near vector: [Float], query: RetrievalLexicalQuery, dictations: Bool, space: EmbeddingSpace,
+        limit: Int, perItem: Int, scopeMode: SemanticScopeMode
+    ) async throws -> [SemanticHit] {
         guard vector.count == space.dimensions, let unit = SemanticVector.unit(vector) else { return [] }
         var query = query
         query.byMeaning = true
         let session = vaultExportSession
-        let request = SemanticRequest(query: query, dictations: dictations, floor: space.floor, session: session)
+        let request = SemanticRequest(
+            query: query, dictations: dictations, floor: space.floor, session: session, scopeMode: scopeMode)
         let hits = try await read { db -> [SemanticHit] in
             guard try String.fetchOne(db, sql: "SELECT identity FROM semantic_space") == space.identity else {
                 return []
@@ -273,9 +284,21 @@ extension LocalStore {
     }
 }
 
-private struct SemanticRequest: Sendable {
+/// How the scan narrows a search to the query's scope. Both ways return the same passages in the same order:
+/// `hydrate` reads every candidate through the plan anyway, so the resolved set only saves work.
+enum SemanticScopeMode: Sendable {
+    /// A probe decides: resolve a narrow scope first, scan a wide one lazily.
+    case automatic
+    /// Resolve the whole eligible set before scanning, so vectors outside it are never read.
+    case setFirst
+    /// Score first and check eligibility only for the candidates that clear the floor.
+    case lazyCheck
+}
+
+struct SemanticRequest: Sendable {
     private struct Candidate {
         let score: Float
+        let id: Int64
         let owner: SemanticUnit.Owner
         let range: Range<Int>
     }
@@ -285,25 +308,37 @@ private struct SemanticRequest: Sendable {
         let id: String
     }
 
+    /// Above this many eligible chunks, resolving the whole scope costs more than decoding the vectors it would
+    /// save, so the scan checks eligibility lazily instead. A narrow folder stays under it.
+    static let setFirstLimit = 2_000
+    /// After this many notes and meetings fell outside the scope, the lazy scan resolves the scope after all.
+    static let lazyMisses = 200
+
     let query: RetrievalLexicalQuery
     let dictations: Bool
     let floor: Float
     let session: UUID
+    var scopeMode = SemanticScopeMode.automatic
 
     func hits(
         in db: Database, near vector: [Float], limit: Int, perItem: Int, excluding: Set<SemanticUnit.Owner> = []
     ) throws -> [SemanticHit] {
         guard let plan = try RetrievalLexicalPlan(query) else { return [] }
-        // Reading every vector and checking the best few is quicker than resolving the scope first, unless the
-        // scope is narrow enough that the best few could all be outside it.
-        let narrow = query.notes != .all || !query.meetings || query.query.range != nil || query.history != .current
-        let eligible = narrow ? try plan.eligibleChunks(in: db) : nil
+        var allowed = try self.eligible(for: plan, in: db)
         var found: [SemanticHit] = []
         var perItemCount: [Item: Int] = [:]
-        for candidate in try scan(db, near: vector, eligible: eligible)
+        var outside = 0
+        for candidate in try scan(db, near: vector, eligible: allowed)
         where found.count < limit && !excluding.contains(candidate.owner) {
             try Task.checkCancellation()
-            guard let hit = try hydrate(candidate, plan: plan, in: db) else { continue }
+            if let allowed, case .chunk(let id) = candidate.owner, !allowed.contains(id) { continue }
+            guard let hit = try hydrate(candidate, plan: plan, in: db) else {
+                guard allowed == nil, case .chunk = candidate.owner else { continue }
+                // Past this many, reading each candidate through the plan costs more than resolving the scope once.
+                outside += 1
+                if outside == Self.lazyMisses { allowed = try plan.eligibleChunks(in: db) }
+                continue
+            }
             let item = Item(kind: hit.kind, id: hit.id)
             guard perItemCount[item, default: 0] < perItem else { continue }
             perItemCount[item, default: 0] += 1
@@ -312,19 +347,41 @@ private struct SemanticRequest: Sendable {
         return found
     }
 
+    /// The chunks the scan may keep, or nil to check each candidate as it clears the floor.
+    private func eligible(for plan: RetrievalLexicalPlan, in db: Database) throws -> Set<Int64>? {
+        switch scopeMode {
+        case .lazyCheck:
+            return nil
+        case .setFirst:
+            return try plan.eligibleChunks(in: db)
+        case .automatic:
+            // With the whole library in scope there is nothing to resolve. A folder, a date range or a history
+            // request narrows it, and then resolving the set first pays only while the set is small: a wide date
+            // range would otherwise cost a row for every chunk it admits before the first vector is read. Asking
+            // stops at the limit, so a wide scope pays for those rows alone.
+            let narrow =
+                query.notes != .all || !query.meetings || query.query.range != nil || query.history != .current
+            guard narrow else { return nil }
+            return try plan.eligibleChunks(in: db, atMost: Self.setFirstLimit)
+        }
+    }
+
     private func scan(_ db: Database, near vector: [Float], eligible: Set<Int64>?) throws -> [Candidate] {
         var candidates: [Candidate] = []
         var values = [Float](repeating: 0, count: vector.count)
-        let rows = try Row.fetchCursor(
-            db.cachedStatement(
-                sql: "SELECT embedding, chunk_id, dictation_id, start_offset, utf16_length FROM semantic_passage"))
+        let columns = "SELECT embedding, chunk_id, dictation_id, start_offset, utf16_length, id FROM semantic_passage"
+        var sql = columns
+        var arguments: StatementArguments = []
+        if let eligible {
+            // A resolved scope reads its own vectors by index instead of the whole table.
+            sql += " WHERE chunk_id IN (SELECT value FROM json_each(?))"
+            arguments = [String(decoding: try JSONEncoder().encode(Array(eligible)), as: UTF8.self)]
+            if dictations { sql += " UNION ALL \(columns) WHERE dictation_id IS NOT NULL" }
+        } else if !dictations {
+            sql += " WHERE chunk_id IS NOT NULL"
+        }
+        let rows = try Row.fetchCursor(db.cachedStatement(sql: sql), arguments: arguments)
         while let row = try rows.next() {
-            let chunk: Int64? = row[1]
-            if let chunk {
-                if let eligible, !eligible.contains(chunk) { continue }
-            } else if !dictations {
-                continue
-            }
             try row.withUnsafeData(atIndex: 0) { data in
                 data?.withUnsafeBytes { SemanticVector.decode($0, into: &values) }
             }
@@ -332,11 +389,14 @@ private struct SemanticRequest: Sendable {
             guard length > 0 else { continue }
             let score = vDSP.dot(vector, values) / length
             guard score >= floor else { continue }
+            let chunk: Int64? = row[1]
             let owner: SemanticUnit.Owner = chunk.map { .chunk($0) } ?? .dictation(row[2])
             let start: Int = row[3]
-            candidates.append(Candidate(score: score, owner: owner, range: start..<(start + (row[4] as Int))))
+            candidates.append(
+                Candidate(score: score, id: row[5], owner: owner, range: start..<(start + (row[4] as Int))))
         }
-        return candidates.sorted { $0.score > $1.score }
+        // Equal scores keep the order the passages were stored in, whichever way they were read.
+        return candidates.sorted { ($0.score, $1.id) > ($1.score, $0.id) }
     }
 
     /// Reads the passage from its live source, or nil when the source is in Trash or outside the query's scope.

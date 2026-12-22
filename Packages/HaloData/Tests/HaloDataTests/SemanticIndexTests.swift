@@ -289,6 +289,147 @@ private func meeting(_ store: LocalStore, title: String? = nil, text: String, at
         }
     }
 
+    /// The scan may resolve the scope first or check each candidate as it clears the floor. Both must return the
+    /// same passages in the same order, whatever the scope (design D10, the 20 ms budget).
+    @Test func resolvingTheScopeFirstOrLazilyGivesTheSameOrder() async throws {
+        try await withIndexedStore { store, _ in
+            func folder(_ name: String, under parent: String?) async throws -> String {
+                try await store.createFolder(name: name, parentID: parent, at: first)
+                return try #require(try await store.folders().first { $0.name == name }?.id)
+            }
+            let inside = try await folder("House", under: nil)
+            let nested = try await folder("Roof", under: inside)
+            let outside = try await folder("Garden", under: nil)
+            let later = first.addingTimeInterval(86_400 * 3)
+            for (index, word) in ["gutter", "shingles", "leak", "roof"].enumerated() {
+                _ = try await store.createNote(
+                    title: "In \(word)", body: "The \(word) is cracked and the gutter leaks.", folderID: nested,
+                    at: first.addingTimeInterval(Double(index)))
+            }
+            var elsewhere: Set<String> = []
+            for word in ["gutter", "shingles"] {
+                elsewhere.insert(
+                    try await store.createNote(
+                        title: "Out \(word)", body: "A \(word) in the garden with slugs.", folderID: outside,
+                        at: later))
+            }
+            _ = try await store.createNote(title: "Loose", body: "The gutter again.", at: later)
+            _ = try await meeting(store, text: "The gutter and the shingles were discussed.", at: later)
+            _ = try await store.insertDictation(
+                rawText: "the gutter leaks", cleanedText: nil, bundleID: nil, createdAt: later)
+            let edited = try await store.createNote(
+                title: "Edited", body: "The old gutter.", folderID: inside, at: first)
+            let record = try #require(try await store.noteRecord(id: edited))
+            _ = try await store.saveNote(
+                id: edited, base: NoteBase(versionID: record.versionID, title: record.title),
+                body: "The new gutter.", runs: nil, at: later)
+            try await indexEverything(store, embedder)
+
+            let day = DateInterval(start: first.addingTimeInterval(-3_600), duration: 7_200)
+            let scopes: [(String, RetrievalLexicalQuery)] = [
+                ("everything", RetrievalLexicalQuery(query: AskQuery(terms: []), notes: .all, meetings: true)),
+                (
+                    "one folder",
+                    RetrievalLexicalQuery(
+                        query: AskQuery(terms: []), notes: .folders([inside]), meetings: false)
+                ),
+                (
+                    "a day",
+                    RetrievalLexicalQuery(query: AskQuery(terms: [], range: day), notes: .all, meetings: true)
+                ),
+                (
+                    "a folder and a day",
+                    RetrievalLexicalQuery(
+                        query: AskQuery(terms: [], range: day), notes: .folders([nested]), meetings: true)
+                ),
+                (
+                    "earlier versions",
+                    RetrievalLexicalQuery(
+                        query: AskQuery(terms: []), notes: .all, meetings: true, history: .includeEarlier)
+                ),
+                (
+                    "as of",
+                    RetrievalLexicalQuery(
+                        query: AskQuery(terms: []), notes: .all, meetings: true,
+                        history: .asOf(first.addingTimeInterval(60)))
+                ),
+                (
+                    "meetings only",
+                    RetrievalLexicalQuery(query: AskQuery(terms: []), notes: .none, meetings: true)
+                ),
+            ]
+            for (name, query) in scopes {
+                func run(_ mode: SemanticScopeMode) async throws -> [String] {
+                    try await store.semanticPassages(
+                        near: embedder.vector("the gutter leaks"), query: query, dictations: true,
+                        space: embedder.space, limit: 10, perItem: 2, scopeMode: mode
+                    ).map { "\($0.kind.rawValue):\($0.id):\($0.range.lowerBound):\($0.score)" }
+                }
+                let setFirst = try await run(.setFirst)
+                #expect(try await run(.lazyCheck) == setFirst, "\(name)")
+                #expect(try await run(.automatic) == setFirst, "\(name)")
+                #expect(!setFirst.isEmpty, "\(name)")
+                // The folder scopes must drop the stronger matches in the other folder, whichever way they ran.
+                if query.notes != .all {
+                    #expect(!setFirst.contains { line in elsewhere.contains { line.contains($0) } }, "\(name)")
+                }
+            }
+        }
+    }
+
+    /// Closer passages outside the folder can outnumber the lazy scan's patience. It then resolves the scope and must
+    /// still return what is inside, in the same order.
+    @Test func manyCloserPassagesOutsideTheScopeDoNotHideTheOnesInside() async throws {
+        try await withIndexedStore { store, _ in
+            try await store.createFolder(name: "House", parentID: nil, at: first)
+            let folder = try #require(try await store.folders().first { $0.name == "House" }?.id)
+            for index in 0..<(SemanticRequest.lazyMisses + 20) {
+                _ = try await store.createNote(
+                    title: "Out \(index)", body: "The gutter leaks.", at: first.addingTimeInterval(Double(index)))
+            }
+            for index in 0..<3 {
+                _ = try await store.createNote(
+                    title: "In \(index)", body: "The gutter leaks above the \(["door", "roof", "wall"][index]).",
+                    folderID: folder, at: first)
+            }
+            try await indexEverything(store, embedder)
+            func run(_ mode: SemanticScopeMode) async throws -> [String] {
+                try await store.semanticPassages(
+                    near: embedder.vector("The gutter leaks."),
+                    query: RetrievalLexicalQuery(
+                        query: AskQuery(terms: []), notes: .folders([folder]), meetings: false),
+                    dictations: false, space: embedder.space, limit: 10, perItem: 2, scopeMode: mode
+                ).map { "\($0.id):\($0.score)" }
+            }
+            let inside = try await run(.setFirst)
+            #expect(inside.count == 3)
+            #expect(try await run(.lazyCheck) == inside)
+            #expect(try await run(.automatic) == inside)
+        }
+    }
+
+    /// Asking for the eligible set stops at its limit, so a wide scope never pays for the whole set.
+    @Test func theEligibleSetStopsAtItsLimit() async throws {
+        try await withIndexedStore { store, _ in
+            for index in 0..<6 {
+                _ = try await store.createNote(
+                    title: "Note \(index)", body: "The gutter is cracked.", at: first.addingTimeInterval(Double(index))
+                )
+            }
+            try await indexEverything(store, embedder)
+            let query = RetrievalLexicalQuery(
+                query: AskQuery(terms: [], range: DateInterval(start: first.addingTimeInterval(-60), duration: 3_600)),
+                notes: .all, meetings: true)
+            try await store.withDatabase { db in
+                let plan = try #require(try RetrievalLexicalPlan(query))
+                #expect(try plan.eligibleChunks(in: db).count == 6)
+                #expect(try plan.eligibleChunks(in: db, atMost: 2) == nil)
+                #expect(try plan.eligibleChunks(in: db, atMost: 6)?.count == 6)
+                #expect(try plan.eligibleChunks(in: db, atMost: 100)?.count == 6)
+            }
+        }
+    }
+
     @Test func vectorsKeepDirectionInOneBytePerDimension() throws {
         let vector = (0..<512).map { Float(sin(Double($0) * 1.7)) * 0.03 }
         let data = SemanticVector.encode(vector)
