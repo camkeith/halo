@@ -125,6 +125,15 @@ public struct FloatingBarView: View {
                         .foregroundStyle(tone.color)
                         .lineLimit(1)
                 }
+                if let code = model.languageCode {
+                    // Ink, never gold: the code is neither listening nor provenance.
+                    Text(code)
+                        .haloTextStyle(HaloTokens.Typography.monoMeta)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
                 Spacer(minLength: 0)
                 if showsTimer(at: context.date) {
                     Text(model.timerText(at: context.date))

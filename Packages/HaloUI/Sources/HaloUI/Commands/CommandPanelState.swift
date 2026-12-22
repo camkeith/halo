@@ -77,13 +77,22 @@ public struct CommandPanelState: Equatable {
     /// Why an accepted result was not applied. The result stays.
     public enum Refusal: Equatable, Sendable {
         case textChanged, noteUnavailable
+        /// Another app (slice 2): the field, the app or the selection is not what the command read.
+        case selectionChanged
+        /// Another app: the paste did not happen, so nothing changed there.
+        case notPasted
 
         public var text: String {
             switch self {
             case .textChanged: "The text changed. Copy the result or try again."
             case .noteUnavailable: "Halo can't change the note now. Copy the result or go back to the note."
+            case .selectionChanged: "The selection changed. Copy the result instead."
+            case .notPasted: "Halo couldn't paste the result. Try again or copy it."
             }
         }
+
+        /// Replace could only fail again, so only Copy is left.
+        var leavesCopyOnly: Bool { self == .textChanged || self == .selectionChanged }
     }
 
     public enum Button: Equatable, Sendable {
@@ -102,11 +111,13 @@ public struct CommandPanelState: Equatable {
     public var copied: Bool
     /// The command's words are a text field now, not a line to click.
     public var isEditing: Bool
+    /// The source is in a note, not text selected in another app. The checks name it.
+    public var inNote: Bool
 
     public init(
         instruction: String, kind: CommandJob.Kind, content: Content, warnings: [CommandGuard.Warning] = [],
         refusal: Refusal? = nil, startedAt: Date? = nil, isBusy: Bool = false, copied: Bool = false,
-        isEditing: Bool = false
+        isEditing: Bool = false, inNote: Bool = true
     ) {
         self.instruction = instruction
         self.kind = kind
@@ -117,12 +128,13 @@ public struct CommandPanelState: Equatable {
         self.isBusy = isBusy
         self.copied = copied
         self.isEditing = isEditing
+        self.inNote = inNote
     }
 
     /// In the order they are drawn, the one for Return first. After the text changed, the result can only be copied;
     /// a result that looks like the model declined or followed the note puts Copy first, then Replace or Insert.
     public var buttons: [Button] {
-        if refusal == .textChanged { return shownButtons.filter { $0 != .accept } }
+        if refusal?.leavesCopyOnly == true { return shownButtons.filter { $0 != .accept } }
         if isDoubtful, Array(shownButtons.prefix(2)) == [.accept, .copy] {
             return [.copy, .accept] + shownButtons.dropFirst(2)
         }
@@ -171,7 +183,7 @@ public struct CommandPanelState: Equatable {
     /// Return copies a result that can no longer be accepted because its text changed, or that looks declined, led by
     /// the note or unmarked by the model.
     public var returnCopies: Bool {
-        buttons.first == .copy && (refusal == .textChanged || isDoubtful || isWithheld)
+        buttons.first == .copy && (refusal?.leavesCopyOnly == true || isDoubtful || isWithheld)
     }
 
     private var isWithheld: Bool {
@@ -202,7 +214,7 @@ public struct CommandPanelState: Equatable {
             if case .working(phase, _)? = previous?.content { return nil }
             return phase.text
         case .result:
-            return (["Command result ready"] + Self.lines(warnings, kind: kind)).joined(separator: ". ")
+            return (["Command result ready"] + Self.lines(warnings, kind: kind, inNote: inNote)).joined(separator: ". ")
         case .stopped:
             if case .stopped? = previous?.content { return nil }
             return "Stopped"
@@ -215,18 +227,21 @@ public struct CommandPanelState: Equatable {
 
     static let listed = 5
 
-    /// One line per warning; `kind` names the button the declined line points at.
-    public static func lines(_ warnings: [CommandGuard.Warning], kind: CommandJob.Kind = .write) -> [String] {
-        warnings.map { line($0, kind: kind) }
+    /// What to check, one line each. `kind` names the button the declined line points at. `inNote` false says
+    /// "your text": the source was selected in another app.
+    public static func lines(
+        _ warnings: [CommandGuard.Warning], kind: CommandJob.Kind = .write, inNote: Bool = true
+    ) -> [String] {
+        warnings.map { line($0, kind: kind, source: inNote ? "your note" : "your text") }
     }
 
-    private static func line(_ warning: CommandGuard.Warning, kind: CommandJob.Kind) -> String {
+    private static func line(_ warning: CommandGuard.Warning, kind: CommandJob.Kind, source: String) -> String {
         switch warning {
         case .factsChanged(let values): "Check these changed facts: \(list(values))"
         case .notInSource(let values) where values.count == 1:
-            "Check \(values[0]): Halo added it, and it isn't in your note."
+            "Check \(values[0]): Halo added it, and it isn't in \(source)."
         case .notInSource(let values):
-            "Check \(list(values, and: true)): Halo added them, and they aren't in your note."
+            "Check \(list(values, and: true)): Halo added them, and they aren't in \(source)."
         case .repeatsSource: "This repeats your note. To change text, select it first."
         case .declined:
             "This looks like the model declined. Check it before you \(kind == .change ? "replace" : "insert")."

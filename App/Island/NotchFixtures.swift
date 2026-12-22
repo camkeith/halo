@@ -43,7 +43,8 @@
 
         /// Every state, in snapshot order; each is registered as `notch-<name>`.
         static let names = [
-            "aware", "aware-p2", "capture-warming", "capture-listening-low", "capture-listening-high",
+            "aware", "aware-p2", "capture-warming", "capture-listening-low", "capture-language",
+            "capture-listening-high",
             "capture-no-input", "capture-paused", "capture-writing", "capture-ready", "capture-hover",
             "capture-hover-m0", "capture-hover-reduced", "notice-compact-info", "notice-compact-warning",
             "notice-compact-error", "notice-hover", "notice-hover-m0", "notice-hover-reduced", "notice-d1-word",
@@ -54,7 +55,9 @@
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
             "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware", "capture-ready-cue",
             "dial-cue", "dial-quick-ask", "membrane-near", "membrane-close", "membrane-side", "membrane-contrast",
-            "command-listening",
+            "command-listening", "meeting-recording", "meeting-paused", "meeting-settled", "meeting-settled-paused",
+            "meeting-dictating", "meeting-hover-m0", "meeting-recording-reduced", "meeting-settled-contrast",
+            "dial-meeting", "dial-meeting-paused", "dial-meeting-pinned", "dial-record", "dial-record-offer",
         ]
 
         /// The membrane states' pointer, shape-local (add-notch-membrane M18): 36 pt below the housing centre (c 0.5,
@@ -93,7 +96,7 @@
         /// The chords as the default bindings show them.
         private static let chords = DialInputs.Chords(
             dictationKey: "Fn", pauseDictation: "\u{2303}\u{21E7}Space", pasteLast: "\u{2303}\u{2318}V",
-            copyLast: "\u{2303}\u{2318}C")
+            copyLast: "\u{2303}\u{2318}C", recordMeeting: "\u{2325}\u{2318}R")
         static let showControlsChord = "\u{2303}\u{21E7}\u{2318}N"
         static let presentingChord = "\u{2303}\u{21E7}\u{2318}H"
         private static let words = "Let's move the review to Thursday and loop in Jon on the pricing draft."
@@ -148,6 +151,12 @@
                 state.shape, metrics: metrics, increaseContrast: false, reduceMotion: reduced)
             // The 9 pt candidate stays reviewable beside the chosen 11 pt token (task 15.2).
             if name == "badges-9" { state.badgeSide = 9 }
+            if name == "meeting-settled-contrast" {
+                // Increase Contrast: the meeting's forms carry the 1 pt border-hc lower edge (add-notch-meetings D15).
+                state.increaseContrast = true
+                state.lowerEdge = IslandHost.lowerEdge(
+                    state.shape, metrics: metrics, increaseContrast: true, reduceMotion: reduced)
+            }
             if name == "membrane-contrast" {
                 // Increase Contrast: the swell carries the 1 pt border-hc lower edge (add-notch-membrane M11).
                 state.increaseContrast = true
@@ -195,6 +204,8 @@
                 return warming
             case "capture-listening-low":
                 return capture(wing(.listening(labeled: false), fill: 0.25), field)
+            case "capture-language":
+                return capture(wing(.listening(labeled: false), fill: 0.4), .text("ES"))
             case "capture-listening-high":
                 return capture(wing(.listening(labeled: false), fill: 0.8), .text(TimerFormat.dictation(12)))
             case "command-listening":
@@ -302,9 +313,67 @@
                     focusedRow: focused)
             case "hub-2":
                 return hub(Array(shelfRows.prefix(2)), metrics: metrics, showWords: true, hoveredRow: nil)
+            case "meeting-recording", "meeting-hover-m0":
+                return meeting(.recording, shape: .meeting, metrics: metrics)
+            case "meeting-recording-reduced":
+                // Reduce Motion: the mark is the listening still, as the renderer draws it (D15).
+                return meeting(.recording, shape: .meeting, metrics: metrics, reduceMotion: true)
+            case "meeting-paused":
+                return meeting(.paused, shape: .meeting, metrics: metrics)
+            case "meeting-settled", "meeting-settled-contrast":
+                return meeting(.recording, shape: .meetingSettled, metrics: metrics)
+            case "meeting-settled-paused":
+                return meeting(.paused, shape: .meetingSettled, metrics: metrics)
+            case "dial-meeting", "dial-meeting-paused", "dial-meeting-pinned":
+                // The meeting's own dial (add-notch-meetings D8): Pause first, the mark, dot and timer in the wings.
+                return meetingDial(
+                    paused: name == "dial-meeting-paused", pinned: name == "dial-meeting-pinned", metrics: metrics)
+            case "dial-record", "dial-record-offer":
+                // Record Meeting in slot 4 at rest, or the offered call (D9), hovered for its caption.
+                var record = inputs(last: pasteable, frontmost: "Safari")
+                record.record = DialInputs.Record(offerAppName: name == "dial-record-offer" ? "Zoom" : nil)
+                return dial(record, metrics: metrics, hovered: .recordMeeting)
+            case "meeting-dictating":
+                var dictating = capture(listening, field)
+                dictating.shape = .meetingCapture(hovered: false)
+                dictating.meetingDot = .recording
+                return dictating
             default:
                 return nil
             }
+        }
+
+        /// A meeting 12 minutes 4 seconds in, as the renderer draws it (add-notch-meetings D1): the full form with the
+        /// mark, the dot and the timer, or the settled dot alone. Built by `IslandHost`'s own helpers.
+        private static func meeting(
+            _ phase: MeetingPresence.Phase, shape: NotchShapeState, metrics: NotchMetrics, reduceMotion: Bool = false
+        ) -> NotchContentState {
+            let presence = MeetingPresence(phase: phase, elapsedSeconds: 12 * 60 + 4)
+            var state = NotchContentState(
+                metrics: metrics, shape: shape, accessibilityValue: presence.accessibilityValue ?? "")
+            if shape == .meeting {
+                state.leading = IslandHost.meetingMark(presence, reduceMotion: reduceMotion)
+                state.trailing = .text(presence.timerText)
+            }
+            state.meetingDot = IslandHost.meetingDot(presence)
+            return state
+        }
+
+        /// The meeting dial 12 minutes 4 seconds in, as `IslandHost.content` draws it: the short dial with the meeting's
+        /// mark and timer in the wings and the dot, the focus ring on Pause when pinned (D8).
+        private static func meetingDial(paused: Bool, pinned: Bool, metrics: NotchMetrics) -> NotchContentState {
+            let presence = MeetingPresence(phase: paused ? .paused : .recording, elapsedSeconds: 12 * 60 + 4)
+            var dialInputs = inputs(
+                .meeting(paused: paused), last: last(.pasteable(prefix: nil)), showRecent: true, rows: 3)
+            dialInputs.record = DialInputs.Record()
+            let focus = pinned ? PinnedFocus(slots: DialCatalog.slots(for: dialInputs)).position : nil
+            var state = dial(
+                dialInputs, metrics: metrics, shape: .capturingDial,
+                leading: IslandHost.meetingMark(presence, reduceMotion: false) ?? .still(badge: nil),
+                trailing: .text(presence.timerText), meta: DialCatalog.meetingMetaRow(paused: paused), focus: focus)
+            state.meetingDot = IslandHost.meetingDot(presence)
+            state.accessibilityValue = presence.accessibilityValue ?? ""
+            return state
         }
 
         /// A notice as the renderer draws it: compact (with `chevron.down` under the pointer) or expanded.

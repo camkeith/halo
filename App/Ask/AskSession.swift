@@ -49,7 +49,7 @@ import Observation
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeToPasteboard: (String) -> Bool
     @ObservationIgnored private let isKeyWindow: (NSWindow) -> Bool
-    @ObservationIgnored private let announceCopy: (String) -> Void
+    @ObservationIgnored let announceCopy: (String) -> Void
     let readAloud: ReadAloud
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
@@ -134,6 +134,16 @@ import Observation
     @ObservationIgnored var useMemory: (() -> Void)?
     /// Remember… on a message and Edit… on a card; nil in Quick Ask, which has no window for the sheet.
     @ObservationIgnored var remember: ((MemoryRequest) -> Void)?
+    /// Open on a change card: the note in the Notes section (add-agent-tools D14).
+    @ObservationIgnored var openNote: ((String) -> Void)?
+    /// Undo on a change card: `NotesCoordinator.undoStep` with the step's notes.
+    @ObservationIgnored var undoStep: ((_ stepID: String, _ notes: [String]) async throws -> [UndoResult])?
+    /// Asks before Retry on an answer whose changes stand, as a sheet on the chat's window.
+    @ObservationIgnored var confirmRetry: ((Int) async -> RetryChoice)?
+    var changeChoices: [String: ChangeChoice] = [:]
+    @ObservationIgnored var announcedChanges: Set<String> = []
+    /// Changes made before this session are not announced.
+    @ObservationIgnored let openedAt = Date()
     private(set) var recent: [AskConversationRow] = []
     @ObservationIgnored private var erasedWords: Task<Void, Never>?
     isolated deinit { erasedWords?.cancel() }
@@ -952,6 +962,7 @@ import Observation
                 transcript = Transcript(
                     thread: thread, replies: snapshot.replies, blobs: snapshot.blobs, memories: snapshot.memories,
                     inDictations: snapshot.inDictations, requestedRevealID: versionID)
+                announceNewChanges()
                 if let webRun, !webRun.live, webRun.chatID == id,
                     thread.version(id: webRun.versionID)?.reply?.state.isFinal == true
                 {
@@ -1044,6 +1055,8 @@ import Observation
             edit.attachmentCount > 0 || !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return }
         if await refusesToSend(AskInput(edit.text, origins: edit.origins)) { return }
+        // The answer of the edited message is replaced: its changes are settled first (add-agent-tools D14).
+        guard await settleChanges(before: original.id), self.edit?.id == id else { return }
         let files = edit.addedFiles.map(\.file)
         let refs = edit.cards.map { original.attachments[$0] } + files.map(\.reference)
         guard

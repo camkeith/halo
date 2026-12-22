@@ -46,9 +46,10 @@ extension NotchCanvas {
     var hullSettled: Bool { true }
 }
 
-/// The floating bar as the renderer drives it (D7, D8).
+/// The floating bar as the renderer drives it (D7, D8). `meetingOnNotch` says the notch draws an open meeting, so
+/// the bar leaves it out (add-notch-meetings D6); it is set with no meeting open too, and never hides the call offer.
 @MainActor protocol NotchBarSink: AnyObject {
-    func setPresentation(_ presentation: FloatingBarStateMap.Presentation)
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation, meetingOnNotch: Bool)
 }
 
 /// The status item as the renderer drives it (D7, D8).
@@ -79,6 +80,9 @@ struct NotchEnvironment: Equatable {
     /// Capture wings, Aware and the dial: not while hidden.
     var notchShowsCapture: Bool { notchDraws && !hiddenByUser }
     var sensorOn: Bool { notchShowsCapture }
+    /// The notch, not the bar, draws an open meeting (add-notch-meetings D6): exactly when the notch may draw, so a
+    /// 1 hour hide keeps the settled dot at the notch and presenting or a locked screen draws it nowhere.
+    var meetingOnNotch: Bool { notchDraws }
 
     /// Presenting suppresses all notices; user hide keeps admitted blockers and the hide confirmation.
     /// Either mode keeps a mark-only capture indicator when the status item is hidden (O16).
@@ -169,6 +173,9 @@ struct MenuTrackingObserver {
         var lastOutcome: DictationOutcome?
         var lastOutcomeDate: Date?
         var focus: HotkeyFocusSnapshot?
+        /// The dictation's language, nil while the owner dictates in one language
+        /// (add-writing-styles-and-languages D7).
+        var language: ShownLanguage?
         var historyOn = true
         var speech = DialInputs.Speech.ready
         var holdToTalk = true
@@ -176,6 +183,8 @@ struct MenuTrackingObserver {
         var microphone: String?
         var chords = DialInputs.Chords()
         var quickAsk: DialInputs.QuickAsk?
+        /// The library is open, so meetings can start: the rest dial offers Record Meeting (add-notch-meetings D9).
+        var meetingsAvailable = false
         /// The last dictation's hallmark: "on this Mac · <engine> · <seconds>", the cleanup model in its help.
         var hallmark: NotchContentState.Hallmark?
         var expectsToKeepDictations = false
@@ -285,6 +294,15 @@ struct MenuTrackingObserver {
     private var elapsedStartedAt: TimeInterval?
     private var elapsedBeforeSegment: TimeInterval = 0
     private var focusTask: Task<Void, Never>?
+    /// The open meeting as the live link last handed it (add-notch-meetings D4); empty while none is open.
+    private(set) var meeting = MeetingPresence()
+    /// The full meeting form shows until this clock time, 10 s after a start, pause or resume (D2).
+    private var meetingFullUntil: TimeInterval?
+    /// Settles the full meeting form when its 10 s end, as `readyTask` lands Ready (D2).
+    private var meetingSettleTask: Task<Void, Never>?
+    /// The hit tester holds a shape: false at rest, for the settled meeting and for a meeting while Halo is hidden,
+    /// which take no pointer (D3, D6).
+    private var hitTesting = false
 
     /// Both closures use the same monotonic deadline, including while the dial is closed.
     private var copyConfirmation:
@@ -365,7 +383,7 @@ struct MenuTrackingObserver {
         }
         if next.locked && !old.locked {
             // Disable the bar before the notice queue can clear its current card and trigger a redraw.
-            deps.bar?.setPresentation(.screenUnavailable)
+            deps.bar?.setPresentation(.screenUnavailable, meetingOnNotch: false)
             if deps.notices.usesToasts { syncConditions() }
             hover.dismiss(at: deps.clock())
             hideAll()
@@ -442,6 +460,76 @@ struct MenuTrackingObserver {
         render()
     }
 
+    /// The meeting coordinator's facts (add-notch-meetings D4), once a second while a meeting is open. A start, pause or
+    /// resume shows the full form for 10 s (D2); a stop retracts it. The renderer redraws for a changed phase or offer,
+    /// every second while the timer is drawn, and otherwise only when the whole minute changes, for VoiceOver (D15).
+    func setMeeting(_ next: MeetingPresence) {
+        let old = meeting
+        guard next != old else { return }
+        meeting = next
+        if next.phase != old.phase {
+            meetingFullUntil = next.phase == nil ? nil : deps.clock() + Self.meetingFullSeconds
+            armMeetingSettle()
+        }
+        // A meeting that starts or stops under a pinned dial swaps every control: the ring goes back to the first
+        // one (Pause), so a Return meant for Paste never stops the recording (D8).
+        if next.isOpen != old.isOpen, pinnedFocus != nil {
+            pinnedFocus = PinnedFocus(
+                slots: DialCatalog.slots(for: dialInputs(now: deps.date().timeIntervalSinceReferenceDate)))
+        }
+        guard next.changesUntimedForm(from: old) || drawsMeetingTimer else { return }
+        render()
+    }
+
+    /// How long the full meeting form shows after a start, pause or resume before it settles to the dot (D2).
+    static let meetingFullSeconds: TimeInterval = 10
+
+    private func armMeetingSettle() {
+        meetingSettleTask?.cancel()
+        meetingSettleTask = nil
+        guard let until = meetingFullUntil else { return }
+        let delay = max(0, until - deps.clock())
+        meetingSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.meetingSettleTask = nil
+            self.meetingSettleDue()
+        }
+    }
+
+    /// The full form's 10 s ended: the meeting settles unless the pointer holds the notch or the status item is
+    /// hidden (D2, in `shapeState`). A wake before the renderer's clock reached the deadline (the Mac slept) waits
+    /// again.
+    func meetingSettleDue() {
+        guard let until = meetingFullUntil else { return }
+        guard deps.clock() >= until else {
+            armMeetingSettle()
+            return
+        }
+        meetingFullUntil = nil
+        meetingSettleTask?.cancel()
+        meetingSettleTask = nil
+        render()
+    }
+
+    /// The committed shape shows the meeting's timer, so each second redraws.
+    private var drawsMeetingTimer: Bool {
+        guard meeting.isOpen, let committed else { return false }
+        switch committed {
+        case .meeting, .capturingDial, .dial, .hub: return !wingsOut
+        default: return false
+        }
+    }
+
+    /// The meeting's mark is the leading wing now, so the live level reads the meeting's tracks (D1).
+    var meetingMarkDrawn: Bool {
+        guard case .live(let model)? = committedContent?.leading, case .meeting = model.kind else { return false }
+        return true
+    }
+
+    /// The meeting's mark meters a recording: the wing's meter link stays awake without a dictation's gate (D1).
+    var meetingMeterOpen: Bool { meetingMarkDrawn && meeting.phase == .recording }
+
     /// A transfer started or ended. Wake the figure sampler only if a dial is actually visible.
     func downloadAvailabilityChanged() {
         guard case .dial? = committedContent?.body else { return }
@@ -486,7 +574,7 @@ struct MenuTrackingObserver {
     private func hideChanged(from old: CaptureHideState, to new: CaptureHideState) {
         if new == .hiddenWhilePresenting {
             // Nothing is drawn, P0 included, and no farewell frame (D8).
-            deps.bar?.setPresentation(environment.bar)
+            deps.bar?.setPresentation(environment.bar, meetingOnNotch: environment.meetingOnNotch)
             hideAll()
             if deps.notices.usesToasts { syncConditions() }
             deps.notices.announce(Self.presentingOn)
@@ -771,9 +859,12 @@ struct MenuTrackingObserver {
         if hover.menuGuardActive && y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts {
             refreshMenuGuard(at: now, point: pointer.location)
         }
-        if case .compactCapture = committed {
+        switch committed {
+        case .compactCapture?, .meetingCapture?:
             updateCaptureHover(kind, pointer, region: region, at: now)
             return
+        default:
+            break
         }
         let before = hover.phase
         let entering =
@@ -843,7 +934,8 @@ struct MenuTrackingObserver {
 
     private func region(of point: CGPoint) -> HoverGate.Region {
         guard let metrics = snapshot.metrics else { return .outside }
-        if let hitTester, committed != nil, committed != .rest {
+        // The settled meeting takes no pointer of its own: the housing sensor reads it as at rest (D3).
+        if let hitTester, committed != nil, committed != .rest, committed != .meetingSettled {
             return hitTester.region(at: point)
         }
         let housing = metrics.housing
@@ -1017,7 +1109,7 @@ struct MenuTrackingObserver {
         var restCost: (eventMonitors: Int, displayLinkRunning: Bool, scheduledTimers: Int) {
             let timers = [
                 readyTask, writingTask, gateTask, settleTask, hoverTask, elapsedTask, focusTask,
-                copyTask, aiEditTask, downloadTask, previewExpiryTask,
+                copyTask, aiEditTask, downloadTask, previewExpiryTask, meetingSettleTask,
             ].compactMap { $0 }.filter { !$0.isCancelled }
             let liveCanvas = canvas as? LiveNotchCanvas
             let meterLinkRunning = liveCanvas.map { NotchWingMark.hasRunningDisplayLink(in: $0.panel.content.host) }
@@ -1382,6 +1474,9 @@ struct MenuTrackingObserver {
             return
         case .activate:
             pinnedFocus = focus
+            // Return waits out the same 300 ms as a click after the controls swap under the ring: a Return meant for
+            // Stop, pressed as the meeting stops, must not start a dictation (add-notch-meetings D8).
+            if let swappedAt = clickGate.swappedAt, now < swappedAt + BodyClickGate.swapDelay { return }
             switch focus.position {
             case .slot(let index)?:
                 if dial.slots.indices.contains(index), let slot = dial.slots[index], slot.enabled {
@@ -1471,6 +1566,18 @@ struct MenuTrackingObserver {
                     copyConfirmation = nil
                 }
             }
+        case .startMeeting, .stopMeeting, .recordOffer, .pauseMeeting, .resumeMeeting, .openMeeting:
+            // A click or Return from a dial drawn before a meeting started or stopped, or before the offered call
+            // went away, must not act on what replaced it: Stop must never start a meeting, and nothing records in
+            // the 300 ms after the controls swapped (add-notch-meetings D8, D9).
+            guard case .dial(let dial)? = committedContent?.body,
+                dial.slots.contains(where: { $0?.action == action && $0?.enabled == true })
+            else { return }
+            if let swappedAt = clickGate.swappedAt, now < swappedAt + BodyClickGate.swapDelay { return }
+            let accepted = deps.perform(action)
+            // Stop closes the dial, as Start dictation does: the rest dial would put Paste under the pointer while
+            // the meeting saves. A Stop with no live meeting to stop (just after a sleep stop) leaves it open.
+            if action == .stopMeeting, accepted { hover.dismiss(at: now) }
         case .showMore, .chooseMicrophone:
             // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
             trackingNotchMenu = true
@@ -1624,13 +1731,15 @@ struct MenuTrackingObserver {
         guard env.notchDraws, let metrics = snapshot.metrics else {
             presentingHintOpen = false
             hideAll()
-            deps.bar?.setPresentation(env.bar)
+            deps.bar?.setPresentation(env.bar, meetingOnNotch: env.meetingOnNotch)
             syncNoticeHover(inside: false)
             return
         }
-        deps.bar?.setPresentation(env.bar)
+        deps.bar?.setPresentation(env.bar, meetingOnNotch: env.meetingOnNotch)
         let canvas = self.canvas ?? makeCanvas(metrics)
-        canvas.sensorActive = env.sensorOn && committed == nil
+        // The settled meeting keeps the housing sensor, the one way back to its dial: this line runs on every render,
+        // including one that returns below with nothing to commit (add-notch-meetings D3).
+        canvas.sensorActive = env.sensorOn && (committed == nil || committed == .meetingSettled)
         let shape = shapeState(env: env)
         if bodyFade != nil, cause == .hotkey || !env.notchShowsCapture {
             // A new capture or privacy boundary must not inherit a closing body.
@@ -1644,7 +1753,7 @@ struct MenuTrackingObserver {
         }
         if bodyFade == .compact, !shape.isExpanded { return }
         switch shape {
-        case .compactCapture: break
+        case .compactCapture, .meetingCapture: break
         default: captureHovered = false
         }
         updatePresentingHint(shape)
@@ -1674,7 +1783,9 @@ struct MenuTrackingObserver {
         }
         var content = contentState(shape: shape, metrics: metrics, now: now)
         content.animatesBodyEntrance = shape.isExpanded
-        guard shape != from || content != committedContent else { return }
+        // A meeting shape that stays while Halo is hidden or shown again still changes what takes the pointer (D6).
+        let takesPointer = Self.takesPointer(shape, env: env)
+        guard shape != from || content != committedContent || takesPointer != hitTesting else { return }
         // A compact destination is logical during the fade, but its content and hit path are not installed yet.
         let shapeChanged = from != shape || committedContent?.metrics != metrics
         let target = NotchLayout.target(shape, metrics: metrics)
@@ -1685,7 +1796,7 @@ struct MenuTrackingObserver {
             settleTask?.cancel()
             bodyFade = nil
         }
-        canvas.sensorActive = false
+        canvas.sensorActive = shape == .meetingSettled && env.sensorOn
         yieldMembrane(byPointer: cause == .pointer)
         canvas.commit(content, target: target, spring: spring, at: now)
         if let endSignpost {
@@ -1699,19 +1810,28 @@ struct MenuTrackingObserver {
         }
         committed = shape
         committedContent = content
-        deps.gapsPeriodic(Self.isCompact(shape))
-        if shapeChanged {
-            let clickShape =
-                if case .compactCapture(hovered: true, let command) = shape {
+        deps.gapsPeriodic(Self.isCompact(shape) && takesPointer)
+        if shapeChanged || takesPointer != hitTesting {
+            let clickShape: NotchShape? =
+                switch shape {
+                case .compactCapture(hovered: true, let command):
                     NotchLayout.target(.compactCapture(hovered: false, command: command), metrics: metrics)
-                } else {
-                    nil as NotchShape?
+                case .meetingCapture(hovered: true):
+                    NotchLayout.target(.meetingCapture(hovered: false), metrics: metrics)
+                default:
+                    nil
                 }
-            hitTester?.setShape(
-                target,
-                bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics),
-                metrics: metrics, clickShape: clickShape)
-            armSettle(spring)
+            if takesPointer {
+                hitTester?.setShape(
+                    target,
+                    bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics),
+                    metrics: metrics, clickShape: clickShape)
+            } else {
+                // The settled dot and a hidden Halo's meeting are click-through: no monitors, no hit path (D3, D6).
+                hitTester?.setShape(nil, bands: [], metrics: metrics)
+            }
+            hitTesting = takesPointer
+            if shapeChanged { armSettle(spring) }
         }
         recheckNoticeHover()
         canvas.acceptsBodyClicks = clickGate.accepts(at: now, reveal: reveal(content))
@@ -1838,6 +1958,7 @@ struct MenuTrackingObserver {
         } else {
             hitTester?.setShape(nil, bands: [], metrics: metrics)
         }
+        hitTesting = false
         let rest = handBack ?? NotchLayout.target(.rest, metrics: metrics)
         let fadeBody = from.isExpanded && cause != .hotkey && environment.notchShowsCapture
         bodyFade = fadeBody ? .rest : nil
@@ -1851,6 +1972,7 @@ struct MenuTrackingObserver {
             leaving.leading = nil
             leaving.trailing = nil
         }
+        leaving.meetingDot = nil
         leaving.accessibilityValue = ""
         leaving.contentShown = false
         if !fadeBody { leaving.body = .none }
@@ -1911,6 +2033,7 @@ struct MenuTrackingObserver {
         clickGate.closeAt = now
         canvas.acceptsBodyClicks = false
         hitTester?.setShape(nil, bands: [], metrics: metrics)
+        hitTesting = false
         hover.shapeChanged(to: gateContent(shape), byPointer: cause == .pointer, at: now)
         yieldMembrane(byPointer: cause == .pointer)
         committed = shape
@@ -1962,6 +2085,7 @@ struct MenuTrackingObserver {
         committed = nil
         committedContent = nil
         hitTester?.setShape(nil, bands: [], metrics: snapshot.metrics ?? .thisMac)
+        hitTesting = false
     }
 
     /// How long a shape change takes to settle: the spring's duration with a margin, or Reduce Motion's `wind`
@@ -2036,17 +2160,27 @@ struct MenuTrackingObserver {
     /// A compact wing or Aware: the shapes whose covered bands the periodic gaps read keeps fresh (D6).
     static func isCompact(_ shape: NotchShapeState) -> Bool {
         switch shape {
-        case .compactCapture, .compactNotice, .aware: true
-        case .rest, .notice, .dial, .capturingDial, .hub: false
+        case .compactCapture, .compactNotice, .aware, .meeting, .meetingCapture: true
+        case .rest, .notice, .dial, .capturingDial, .hub, .meetingSettled: false
+        }
+    }
+
+    /// Whether the shape takes the pointer through the hit tester: not the settled meeting, whose only pointer is the
+    /// housing sensor (D3), and no meeting shape while Halo is hidden, which opens nothing (D6).
+    static func takesPointer(_ shape: NotchShapeState, env: NotchEnvironment) -> Bool {
+        switch shape {
+        case .meetingSettled: false
+        case .meeting, .meetingCapture: env.notchShowsCapture
+        default: true
         }
     }
 
     private func gateContent(_ shape: NotchShapeState) -> HoverGate.Content {
         switch shape {
         case .compactNotice: .compactNotice
-        case .compactCapture, .aware(notice: true): .compact
+        case .compactCapture, .aware(notice: true), .meeting, .meetingCapture: .compact
         case .notice: .expandedNotice
-        case .rest, .aware, .dial, .capturingDial, .hub: .none
+        case .rest, .aware, .dial, .capturingDial, .hub, .meetingSettled: .none
         }
     }
 
@@ -2078,6 +2212,11 @@ struct MenuTrackingObserver {
             if notice.form == .expanded { return .notice(width: Self.noticeWidth(notice.notice)) }
             return .compactNotice(hovered: hover.acknowledging)
         }
+        // Hidden for an hour or until relaunch: the settled meeting, or its full form while the status item, the
+        // only other place that says a meeting records, is hidden behind the housing (D2, D6).
+        if meeting.isOpen, env.notchDraws, !env.notchShowsCapture {
+            return statusItemHidden ? .meeting : .meetingSettled
+        }
         guard env.notchShowsCapture else { return .rest }
         switch hover.phase {
         case .hub:
@@ -2085,12 +2224,42 @@ struct MenuTrackingObserver {
                 rows: fittedShelfRowCount,
                 withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
         case .open:
-            if wingsOut { return .capturingDial }
+            // The meeting's dial is the short one, with the mark, dot and timer in the wings (D1, D8).
+            if wingsOut || meeting.isOpen { return .capturingDial }
             return .dial(withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
         case .aware, .rest:
-            if wingsOut { return .compactCapture(hovered: captureHovered, command: snapshot.isCommand) }
+            if wingsOut {
+                if meeting.isOpen { return .meetingCapture(hovered: captureHovered) }
+                return .compactCapture(hovered: captureHovered, command: snapshot.isCommand)
+            }
+            if meeting.isOpen {
+                // The full form for 10 s after a boundary, while the pointer holds the notch aware, and for the whole
+                // meeting while the status item is hidden; otherwise the dot (D2).
+                if meetingFullUntil != nil || hover.phase == .aware || statusItemHidden { return .meeting }
+                return .meetingSettled
+            }
             if hover.phase == .aware { return .aware(notice: notchAwareNotice != nil) }
             return .rest
+        }
+    }
+
+    /// The meeting's mark for the leading wing: the bar's meeting rendition with the louder track's level read live
+    /// by the wing (D1). Its time is left at zero so a ticking timer does not redraw the mark.
+    static func meetingMark(_ meeting: MeetingPresence, reduceMotion: Bool) -> NotchContentState.Leading? {
+        guard let phase = meeting.phase else { return nil }
+        let state: MeetingBarState =
+            switch phase {
+            case .recording: .recording(elapsed: 0, level: FloatingBarMotion.stoppedLevelDBFS)
+            case .paused: .paused(elapsed: 0)
+            }
+        return .live(FloatingBarReducer.meeting(.hidden, state, reduceMotion: reduceMotion))
+    }
+
+    static func meetingDot(_ meeting: MeetingPresence) -> NotchContentState.MeetingDot? {
+        switch meeting.phase {
+        case .recording?: .recording
+        case .paused?: .paused
+        case nil: nil
         }
     }
 
@@ -2120,15 +2289,31 @@ struct MenuTrackingObserver {
                 state.leading = .still(badge: notice.role)
                 state.trailing = notice.trailing.map(Self.trailing)
             }
-        case .compactCapture(let hovered, _):
+        case .compactCapture(let hovered, _), .meetingCapture(let hovered):
             state.leading = .live(wing)
             state.warmingSince = machine.capture == .warming ? elapsedStartedAt : nil
             state.trailing = captureReading()
             state.trailingLifted = hovered && machine.capture != .paused
+            state.meetingDot = Self.meetingDot(meeting)
+        case .meeting:
+            state.leading = Self.meetingMark(meeting, reduceMotion: snapshot.reduceMotion)
+            state.trailing = .text(meeting.timerText)
+            state.meetingDot = Self.meetingDot(meeting)
+        case .meetingSettled:
+            state.meetingDot = Self.meetingDot(meeting)
         case .dial, .capturingDial, .hub:
-            state.leading = wingsOut ? .live(wing) : .still(badge: nil)
-            state.warmingSince = wingsOut && machine.capture == .warming ? elapsedStartedAt : nil
-            state.trailing = wingsOut ? captureReading() : nil
+            if wingsOut {
+                state.leading = .live(wing)
+                state.warmingSince = machine.capture == .warming ? elapsedStartedAt : nil
+                state.trailing = captureReading()
+            } else if let mark = Self.meetingMark(meeting, reduceMotion: snapshot.reduceMotion) {
+                // The meeting's dial shows the mark, dot and timer in the wings (D1).
+                state.leading = mark
+                state.trailing = .text(meeting.timerText)
+            } else {
+                state.leading = .still(badge: nil)
+            }
+            state.meetingDot = Self.meetingDot(meeting)
             state.body = .dial(dial(shape: shape))
         case .rest, .aware, .notice, .compactNotice:
             break
@@ -2154,7 +2339,11 @@ struct MenuTrackingObserver {
         switch machine.capture {
         case .warming, .listening:
             switch machine.destination {
-            case .field: return .symbol("character.cursor.ibeam")
+            // With more than one language the code says more than the text cursor. A missing field or microphone keeps
+            // its own symbol, because it reports a problem (add-writing-styles-and-languages D7).
+            case .field:
+                if let language = snapshot.language { return .text(language.code) }
+                return .symbol("character.cursor.ibeam")
             case .tray: return .symbol("tray.and.arrow.down")
             case .noInput: return .symbol("mic.slash")
             case .timer: return .text(timer)
@@ -2257,6 +2446,9 @@ struct MenuTrackingObserver {
         switch shape {
         case .aware: return clickOnly || increaseContrast || atHousingLine
         case .compactCapture(hovered: true, _), .compactNotice(hovered: true): return reduceMotion || atHousingLine
+        // The meeting's forms carry the edge under Increase Contrast, as Aware does (add-notch-meetings D15).
+        case .meeting, .meetingSettled: return increaseContrast
+        case .meetingCapture(let hovered): return increaseContrast || (hovered && (reduceMotion || atHousingLine))
         default: return false
         }
     }
@@ -2270,8 +2462,15 @@ struct MenuTrackingObserver {
             guard let seconds = latencySeconds() else { return "Inserted into \(app)" }
             return IslandCaptureCopy.inserted(app: app, seconds: seconds)
         }
-        return metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
+        // With no dictation capturing, the meeting's words: whole minutes, so the value changes once a minute (D15).
+        if !wingsOut, let meetingValue = meeting.accessibilityValue { return meetingValue }
+        let row = metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
             .replacingOccurrences(of: " \u{00B7} ", with: ", ")
+        // "Listening, Spanish, into Slack": the code in the wing is not read out. A voice command shows no code.
+        guard machine.capture == .listening || machine.capture == .warming, !snapshot.isCommand,
+            let language = snapshot.language, row.hasPrefix("Listening")
+        else { return row }
+        return "Listening, \(language.name)" + row.dropFirst("Listening".count)
     }
 
     /// The capture layouts' meta row; at rest the catalog's (D14).
@@ -2279,6 +2478,8 @@ struct MenuTrackingObserver {
         switch inputs.layout {
         case .rest, .notice:
             return DialCatalog.metaRow(for: inputs)
+        case .meeting(let paused):
+            return DialCatalog.meetingMetaRow(paused: paused)
         case .capturing(_, let paused):
             if paused { return IslandCaptureCopy.paused }
             if snapshot.isCommand, machine.destination != .noInput { return IslandCaptureCopy.listeningForCommand }
@@ -2345,8 +2546,15 @@ struct MenuTrackingObserver {
         case .writing, .ready:
             layout = .writing
         case .rest, .hidden:
-            layout = .rest
+            // A meeting's own dial while no dictation captures (add-notch-meetings D8).
+            layout = meeting.phase.map { .meeting(paused: $0 == .paused) } ?? .rest
         }
+        // Record Meeting at rest, or the offered call while no meeting is open (D9).
+        let record =
+            snapshot.meetingsAvailable
+            ? DialInputs.Record(
+                offerAppName: meeting.isOpen ? nil : meeting.offerAppName,
+                offerPID: meeting.isOpen ? nil : meeting.offerPID) : nil
         return DialInputs(
             layout: layout, lastDictation: lastDictation(now: now), historyOn: snapshot.historyOn,
             showRecent: snapshot.settings.showRecentDictations,
@@ -2356,7 +2564,7 @@ struct MenuTrackingObserver {
             microphone: snapshot.microphone,
             copyConfirmed: copyConfirmation.map { $0.session == snapshot.lastTranscript?.sessionID && $0.isUnexpired() }
                 ?? false,
-            chords: snapshot.chords, now: now, quickAsk: snapshot.quickAsk)
+            chords: snapshot.chords, now: now, quickAsk: snapshot.quickAsk, record: record)
     }
 
     /// The last dictation as the dial reads it now (D14), for More's rows.
@@ -2446,6 +2654,10 @@ struct MenuTrackingObserver {
         switch (from, to) {
         case (.rest, .aware), (.aware, .aware): return .detent
         case (.compactCapture, .compactCapture), (.compactNotice, .compactNotice): return .detent
+        case (.meetingCapture, .meetingCapture): return .detent
+        // Ready lands into the meeting's form as it lands to rest (add-notch-meetings D1).
+        case (_, .meeting) where cause == .landing, (_, .meetingSettled) where cause == .landing:
+            return IslandSpring(duration: HaloTokens.Motion.land, bounce: 0)
         default: return .morph
         }
     }

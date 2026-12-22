@@ -17,11 +17,18 @@ public struct CleanedTranscript: Sendable, Equatable {
     public var modelID: String?
     /// The cleanup step's time, nil on the `none` route.
     public var milliseconds: Int?
+    /// The kind of writing the style came from (add-writing-styles-and-languages D4).
+    public var kind: WritingKind
+    /// Halo took a final period, so the next dictation in the same place puts it back.
+    public var droppedFinalPeriod: Bool
+    /// This dictation put back a period Halo had taken, so the insertion carries a leading ".". The controller sets
+    /// it; cleanup itself never does.
+    public var periodRepaired = false
 
     public init(
         transcript: String, text: String, ruleText: String? = nil, route: CleanupRoute, reason: CleanupReason,
         trip: CleanupGuardTrip?,
-        modelID: String?, milliseconds: Int?
+        modelID: String?, milliseconds: Int?, kind: WritingKind = .other, droppedFinalPeriod: Bool = false
     ) {
         self.transcript = transcript
         self.text = text
@@ -31,6 +38,15 @@ public struct CleanedTranscript: Sendable, Equatable {
         self.trip = trip
         self.modelID = modelID
         self.milliseconds = milliseconds
+        self.kind = kind
+        self.droppedFinalPeriod = droppedFinalPeriod
+    }
+
+    /// The `dictation done` line's style codes (D12): the kind, and what happened to the final period. Codes only,
+    /// never text.
+    public var styleFields: String {
+        let period = periodRepaired ? "repaired" : (droppedFinalPeriod ? "dropped" : "kept")
+        return "kind=\(kind.rawValue) period=\(period)"
     }
 
     /// The values dictation history stores next to the raw transcript (add-dictation-history's cleaned fields):

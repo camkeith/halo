@@ -21,16 +21,12 @@ public struct SurfaceSelector: Sendable, Equatable {
 
     public var preference: HaloSurfacePreference
     public var modelIdentifier: String
-    /// True while a meeting or always-on capture is active (v1 interim: force floating bar, D17).
-    public var longRunningCaptureActive: Bool
 
-    public init(
-        preference: HaloSurfacePreference = .automatic, modelIdentifier: String,
-        longRunningCaptureActive: Bool = false
-    ) {
+    /// A meeting holds the surface it was given at its boundaries (add-notch-meetings D7, `MeetingSurfaceHold`); this
+    /// selector only answers where Halo shows now.
+    public init(preference: HaloSurfacePreference = .automatic, modelIdentifier: String) {
         self.preference = preference
         self.modelIdentifier = modelIdentifier
-        self.longRunningCaptureActive = longRunningCaptureActive
     }
 
     /// Whether this Mac can show the island at all, for Settings' Notch rows: a notched built-in screen that allows
@@ -43,7 +39,6 @@ public struct SurfaceSelector: Sendable, Equatable {
     /// pointer is on an external display, or the screen has no auxiliary areas, as when mirroring);
     /// `builtInMetrics` is the notched built-in screen wherever the pointer is.
     public func surface(pointerMetrics: NotchMetrics?, builtInMetrics: NotchMetrics?, clamshell: Bool) -> HaloSurface {
-        if longRunningCaptureActive { return .floatingBar }
         if preference == .floatingBar { return .floatingBar }
         if clamshell { return .floatingBar }
         // The deny list wins over "Show Halo in: Notch".

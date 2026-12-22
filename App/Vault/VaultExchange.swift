@@ -105,6 +105,25 @@ nonisolated enum VaultExchange {
 
     static func historyPowerAndIdleReady() -> Bool { isOnACPower() && isIdle() }
 
+    /// The one wait before history packing (D9: AC and idle only, never during capture), shared by the export
+    /// panel and the Debug G0 load so the measured admission is the shipping one, and `acIdleChecks` counts the
+    /// check that actually let the work through (task 6.3).
+    static func waitForHistoryReady(
+        waitForWork: Wait, meetingIsRecording: @Sendable () async -> Bool,
+        ready: @Sendable () -> Bool = { historyPowerAndIdleReady() },
+        sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) async throws {
+        while true {
+            try await waitForWork()
+            let recording = await meetingIsRecording()
+            if !recording, ready() {
+                VaultWorkTrace.count(.acIdleChecks)
+                return
+            }
+            try await sleep(.milliseconds(500))
+        }
+    }
+
     static func isOnACPower() -> Bool {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
             let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()

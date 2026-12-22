@@ -545,6 +545,56 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
         self.manifest.write_bytes(self.manifest.read_bytes() + b"\n")
         self.assertIn("MLX build input differs from the requested commit", self.command(*archive, success=False))
 
+    def test_shipping_builds_leave_out_the_engines_debug_checks(self):
+        """Release, Distribution and AppStore define NDEBUG, exactly once and with exactly this value; Debug never does."""
+        shipped = "GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1"
+        derived = self.root / "build" / "DerivedData"
+        calls = self.root / "calls"
+
+        def definitions():
+            command = json.loads(calls.read_text().splitlines()[-1])
+            return [argument for argument in command if argument.startswith("GCC_PREPROCESSOR_DEFINITIONS")]
+
+        for action, expected in ((("build",), []), (("build", "CONFIG=Release"), [shipped]),
+                                 (("build", "NDEBUG=1"), [shipped]), (("release-lane-build",), []),
+                                 (("release-lane-build", "CONFIG=Release"), [shipped]),
+                                 (("release-lane-archive", f"LANE_DERIVED={derived}"), [shipped]),
+                                 (("store-build", "STORE_TEAM=FIXTURE"), [])):
+            with self.subTest(action=action):
+                self.command(*action)
+                self.assertEqual(definitions(), expected)
+
+        def flags(action, configuration):
+            """What the recipe of one action passes, as a list."""
+            target = {"store-archive": ["store-archive", "STORE_TEAM=FIXTURE"],
+                      "release-lane-archive": [action, f"LANE_DERIVED={derived}"]}.get(
+                          action, [action, "CONFIG=" + configuration])
+            recipe = subprocess.check_output(["make", "-n", *target], cwd=self.root, env=self.env, text=True)
+            command = shlex.split(recipe.replace("\\\n", " "))
+            start = command.index(action, command.index("Scripts/prepare-mlx-build.py"))
+            stop = command.index("Scripts/store-check.sh") if "Scripts/store-check.sh" in command else None
+            self.assertEqual(command[start + 1], configuration)
+            return command[start:stop]
+
+        lanes = (("release-lane-build", "Release"), ("release-lane-archive", "Distribution"), ("build", "Release"),
+                 ("store-archive", "AppStore"))
+        prior = calls.read_bytes()
+        for action, configuration in lanes:
+            command = flags(action, configuration)
+            self.assertEqual(command.count(shipped), 1)
+            others = [argument for argument in command if argument != shipped]
+            for wrong in ([], [shipped.replace("NDEBUG=1", "NDEBUG=0")], [shipped + " DEBUG=1"],
+                          [shipped.replace("$(inherited) ", "")], [shipped, shipped],
+                          [shipped, "GCC_PREPROCESSOR_DEFINITIONS[arch=arm64]=$(inherited)"]):
+                with self.subTest(action=action, wrong=wrong):
+                    result = subprocess.run(["/usr/bin/python3", "-I", "-B", "Scripts/prepare-mlx-build.py", *others, *wrong],
+                                            cwd=self.root, env=self.env, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertRegex(result.stderr, "shipping build needs|fixture argument|incorrect release fixture policy")
+        # The unsigned Debug lanes take no definition at all, not even this one.
+        self.assertIn("unexpected release fixture argument", self.command("release-lane-build", "NDEBUG=1", success=False))
+        self.assertEqual(calls.read_bytes(), prior)
+
     def test_hosted_build_for_testing_keeps_manual_ad_hoc_signing(self):
         write_file(self.root / "Scripts/dev-signing.sh", "#!/bin/sh\nexit 99\n")
         derived = self.root / "build/DerivedData"
@@ -563,6 +613,10 @@ assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
                                 capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"incorrect release fixture policy", result.stderr)
+        result = subprocess.run([*command, "GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1"], cwd=self.root,
+                                env=self.env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"unexpected release fixture argument", result.stderr)
 
     def test_output_lock_and_toolchain(self):
         procs = [subprocess.Popen(["make", "test"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

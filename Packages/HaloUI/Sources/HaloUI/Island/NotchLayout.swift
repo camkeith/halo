@@ -51,6 +51,14 @@ public enum NotchShapeState: Sendable, Equatable {
     /// The hub with `rows` shelf rows; without the last dictation's words the shelf sits under the meta row, as
     /// the short dial's body does, so the hub never holds an empty band.
     case hub(rows: Int, withText: Bool = true)
+    /// A meeting's full form (add-notch-meetings D1): the live mark and the dot left of the housing, the timer right,
+    /// both wings 72 pt (`wingMeeting`).
+    case meeting
+    /// A meeting settled to the dot alone: both wings 24 pt (`wingBadge`), 30 pt past each side of the housing (D2).
+    case meetingSettled
+    /// A dictation inside a meeting: the 72 pt wings, so the meeting's dot fits outside the dictation's mark, with
+    /// the capture hover's depth.
+    case meetingCapture(hovered: Bool)
 
     public static let shortDial = NotchShapeState.dial(withText: false)
 
@@ -58,7 +66,7 @@ public enum NotchShapeState: Sendable, Equatable {
     public var isExpanded: Bool {
         switch self {
         case .notice, .dial, .capturingDial, .hub: return true
-        case .rest, .aware, .compactCapture, .compactNotice: return false
+        case .rest, .aware, .compactCapture, .compactNotice, .meeting, .meetingSettled, .meetingCapture: return false
         }
     }
 }
@@ -122,6 +130,12 @@ public enum NotchLayout {
             let n = CGFloat(min(max(rows, 0), maxShelfRows))
             shape = expanded(
                 Island.aware, Island.expandedWidth, metrics.t + hubBase(withText: withText) + Island.shelfRow * n)
+        case .meeting:
+            shape = compact(Island.wingMeeting, metrics.h)
+        case .meetingSettled:
+            shape = compact(Island.wingBadge, metrics.h)
+        case .meetingCapture(let hovered):
+            shape = compact(Island.wingMeeting, hovered ? metrics.t + Island.hoverDeepenCapture : metrics.h)
         }
         return limited(shape, metrics: metrics)
     }

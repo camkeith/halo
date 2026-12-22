@@ -753,3 +753,87 @@ import Testing
         }
     }
 }
+
+// MARK: Steps (add-agent-tools D8)
+
+extension AskStoreTests {
+    @Test func aBranchedChatShowsTheCardAndItsUndoWorksOnce() async throws {
+        try await withAskStore { store, _ in
+            let (chat, version, reply) = try await runningReply(store, "Make a note called Test plan")
+            let step = AskStepWrite(replyID: reply, tool: "create_note")
+            try await store.beginStep(step, at: askEpoch)
+            let note = try await LocalStore.recordingStep(step) {
+                try await store.createNote(title: "Test plan", body: "Boxes", author: .agent, at: askEpoch)
+            }
+            try await store.endStep(id: step.id)
+            try await store.finishReply(
+                id: reply, state: .done, text: "Created Test plan.", modelID: nil, durationMs: 1, sources: [],
+                taint: .firstParty, at: askEpoch)
+            let branch = try await store.branchConversation(throughVersionID: version, at: askEpoch + 60)
+            let copy = try #require(try await store.replyDetails(conversationID: branch).values.first)
+            let copied = try #require(copy.steps.first)
+            #expect(copied.id != step.id && copied.turnID == step.id && copied.replyID == copy.replyID)
+            #expect(copied.state == .applied && copied.itemID == note && copied.undoState == .available)
+            #expect(copy.taint == .firstParty)
+
+            #expect(try await store.undoStep(id: copied.id, at: askEpoch + 90).count == 1)
+            #expect(try await store.undoStep(id: step.id, at: askEpoch + 120) == [])
+            for id in [chat, branch] {
+                #expect(
+                    try await store.replyDetails(conversationID: id).values.first?.steps.first?.undoState == .undone)
+            }
+        }
+    }
+
+    @Test func aWaitingCardIsCopiedAsDeclinedAndARunningStepNotAtAll() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let (_, version, reply) = try await runningReply(store)
+            try await store.saveStep(
+                AskStepWrite(replyID: reply, tool: "add_to_note"), state: .proposed, itemKind: "note", itemID: note,
+                arguments: #"{"item":1,"text":"Two"}"#, at: askEpoch)
+            try await store.saveStep(AskStepWrite(replyID: reply, tool: "search_library"), state: .read, at: askEpoch)
+            try await store.beginStep(AskStepWrite(replyID: reply, tool: "create_note"), at: askEpoch)
+            let branch = try await store.branchConversation(throughVersionID: version, at: askEpoch + 60)
+            let steps = try #require(try await store.replyDetails(conversationID: branch).values.first?.steps)
+            #expect(steps.map(\.state) == [.declined, .read])
+            #expect(steps.map(\.ordinal) == [1, 2] && steps.allSatisfy { $0.arguments == nil })
+        }
+    }
+
+    @Test func deletingTheChatDeletesItsStepsAndKeepsTheNote() async throws {
+        try await withAskStore { store, _ in
+            let (chat, _, reply) = try await runningReply(store)
+            let step = AskStepWrite(replyID: reply, tool: "create_note")
+            try await store.beginStep(step, at: askEpoch)
+            let note = try await LocalStore.recordingStep(step) {
+                try await store.createNote(title: "Kept", body: "Boxes", author: .agent, at: askEpoch)
+            }
+            try await store.endStep(id: step.id)
+            try await store.trashConversation(id: chat, at: askEpoch)
+            try await store.deleteConversationNow(id: chat)
+            #expect(try await askCount(store, "ask_step") == 0)
+            #expect(try await store.noteBody(id: note) == "Boxes")
+            #expect(try await changeSets(store).contains { $0.turn == step.id && $0.author == "agent" })
+        }
+    }
+
+    /// An Undo made elsewhere, such as in the note's History, reaches the card through the chat's observation.
+    @Test(.timeLimit(.minutes(1))) func anUndoElsewhereUpdatesTheCard() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.createNote(title: "Plan", body: "One", at: askEpoch)
+            let (chat, _, reply) = try await runningReply(store)
+            let step = AskStepWrite(replyID: reply, tool: "add_to_note")
+            try await store.beginStep(step, itemKind: "note", itemID: note, at: askEpoch)
+            let set = try await LocalStore.recordingStep(step) { try await add(store, "Two", to: note) }
+            try await store.endStep(id: step.id)
+            var snapshots = try await store.observeAskConversation(id: chat).makeAsyncIterator()
+            let first = try await snapshots.next()
+            #expect(first??.replies.values.first?.steps.first?.undoState == .available)
+            try await store.undoChangeSet(id: set, at: askEpoch + 60)
+            while let next = try await snapshots.next() {
+                if next?.replies.values.first?.steps.first?.undoState == .undone { break }
+            }
+        }
+    }
+}

@@ -70,7 +70,7 @@ Ask SHALL be able to create notes, add to them, edit, rename, move, tag and tras
 
 #### Scenario: Add to today's note
 - **WHEN** the owner writes "Add milk to today's note" and today's note does not exist
-- **THEN** it is created with that line, and one card shows it
+- **THEN** it is created with that line as Halo's, and one card shows it; Undo puts the whole note in Trash, and no empty note stays
 
 #### Scenario: The note is open in the editor
 - **WHEN** Ask adds to a note that has unsaved typing in a window
@@ -96,8 +96,76 @@ Each card SHALL offer Undo, and an answer with two or more changes SHALL offer U
 - **WHEN** the owner changed another line of the note before pressing Undo
 - **THEN** Halo's change is gone, the owner's line stays, and the card says "Undone. Your later edits are kept."
 
+#### Scenario: The owner wrote directly below
+- **WHEN** Ask added a line to a note, the owner added a line directly below it, and the owner presses Undo
+- **THEN** Halo's line is gone, the owner's line stays, and the card says "Undone. Your later edits are kept."
+
+#### Scenario: The owner rewrote Halo's lines
+- **WHEN** the owner changed the lines that Ask wrote before pressing Undo
+- **THEN** nothing is undone, the note keeps its text, the card stays undoable and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner changed one word of Halo's line
+- **WHEN** the owner changed, added or removed one word inside a line that Ask wrote, or changed its letter case, before pressing Undo
+- **THEN** nothing is undone, and the card says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner moved Halo's line
+- **WHEN** the owner moved a line that Ask added, unchanged and with its labels (cut and paste in the editor), to another place in the note, and presses Undo
+- **THEN** that line is gone from where it is now, and the rest of the note stays
+
+#### Scenario: The owner moved and changed Halo's line
+- **WHEN** the owner moved a line that Ask added and changed a word of it, in one save or two, and presses Undo
+- **THEN** nothing is undone, the note keeps its text, and the card says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: Two answers wrote the same line
+- **WHEN** two Ask answers each added the same line to a note, the owner moved the older answer's line, and the owner presses Undo on the older card and then on the newer card
+- **THEN** each Undo takes out its own answer's line, and both cards say "Undone"
+
+#### Scenario: Halo's words are inside the owner's own line
+- **WHEN** the owner deleted the line Ask added, saved, and later typed the same words in a line of their own, at the same place or elsewhere
+- **THEN** Undo is done, and the owner's line stays
+
+#### Scenario: The owner retyped Halo's line in the same save
+- **WHEN** in one save that is not the editor's the owner deleted the line Ask added and typed the same line elsewhere, or typed over Ask's whole line, and the save kept Ask's labels on the typed letters
+- **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner retyped Ask's line in its place in one editor save
+- **WHEN** in one editor save the owner deleted Ask's line and typed the same words in its place, or with only blank lines or lines the save edited between the two places
+- **THEN** the save succeeds, the typed line holds Ask's label, and Undo takes that line out and says "Undone"
+
+#### Scenario: Other labelled text in the note
+- **WHEN** the owner deleted the line Ask added, and the note also holds a clipping with another label than the step's or one it held before the step, another answer's line that the owner edited, or another answer's unchanged line that starts with the same characters (a list marker)
+- **THEN** Undo is done, and that other text stays
+
+#### Scenario: A clipping pasted later with the step's label
+- **WHEN** the owner deleted the line a `third-party` Ask step added and later pasted a web clipping
+- **THEN** nothing is taken out, the clipping stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: The owner's line has the words of Ask's line
+- **WHEN** Ask added a line with the same words as a line of the owner's, one the note had, one the owner typed later, or one the owner typed in the same editor save on the other side of a line with text that the save kept, and the owner deleted Ask's line in the editor
+- **THEN** the save succeeds, Undo is done, and the owner's line stays
+
+#### Scenario: Ask's line deleted with the other line break
+- **WHEN** the owner deleted Ask's line with the line break that is not Ask's, above a line of their own
+- **THEN** the save succeeds, Ask's line break stays between the owner's lines with Ask's label, and after Undo it is the owner's
+
+#### Scenario: An owner's line starts like Halo's deleted line
+- **WHEN** the owner deleted the line Ask added in the editor, beside a line of their own that starts with the same characters (a list marker), and presses Undo
+- **THEN** Undo is done, and the owner's line stays
+
+#### Scenario: A save outside the editor left Halo's labels on the owner's characters
+- **WHEN** a save that is not the editor's deleted the line Ask added beside a line of the owner's that starts with the same characters, and left Ask's labels on those characters
+- **THEN** nothing is taken out, the owner's text stays, and the card keeps Undo and says "You changed these lines, so Halo left them. Edit the note to remove them."
+
+#### Scenario: A forgotten change
+- **WHEN** the owner forgot a fact that a change of Ask holds
+- **THEN** the card shows no Changes and says "The changed words were forgotten."
+
 #### Scenario: Undo of a new note
 - **WHEN** the owner presses Undo on the card of a note that Ask created and nobody changed since
+- **THEN** the note is in Trash with its text, and no empty note stays in the library
+
+#### Scenario: Undo of a new note that Ask added to
+- **WHEN** one step of Ask created a note and then added to it, and the owner presses Undo
 - **THEN** the note is in Trash with its text, and no empty note stays in the library
 
 #### Scenario: Retry after changes

@@ -647,6 +647,24 @@
             ("settings-dictation-cleanup-language", { S.cleanupWindow(S.cleanupLanguage) }),
             ("settings-dictation-cleanup-custom-list", { S.cleanupWindow(S.cleanupCustomList, list: true) }),
             ("settings-dictation-cleanup-low-power", { S.cleanupWindow(S.cleanupLowPower) }),
+            // Writing style and languages (add-writing-styles-and-languages D6, D7).
+            ("settings-dictation-styles", { S.stylesWindow(S.stylesInputs(languages: [.de])) }),
+            ("settings-dictation-styles-off", { S.stylesWindow(S.stylesInputs { $0.enabled = false }) }),
+            ("settings-dictation-style-personal", { S.stylesWindow(S.stylesInputs(), editing: .personal) }),
+            (
+                "settings-dictation-style-very-casual",
+                {
+                    S.stylesWindow(
+                        S.stylesInputs {
+                            $0.setPreset(.veryCasual, for: .workChat)
+                            $0.add("com.tinyspeck.slackmacgap")
+                        }, editing: .workChat)
+                }
+            ),
+            ("settings-dictation-style-other", { S.stylesWindow(S.stylesInputs(), editing: .other) }),
+            ("settings-dictation-style-learned", { S.stylesWindow(S.stylesLearned, editing: .workChat) }),
+            ("settings-dictation-languages", { S.languagesWindow(S.languages) }),
+            ("settings-dictation-languages-unavailable", { S.languagesWindow(S.languagesUnavailable) }),
             // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
             ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
@@ -658,6 +676,7 @@
             ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
             ("ask-settings-memory", { S.askMemoryWindow() }),
             ("ask-settings-memory-delete-all", { S.askMemoryWindow(going: true) }),
+            ("ask-settings-changes-off", { S.askChangesOffWindow() }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-search", { S.modelsSearchWindow(nil) }),
@@ -717,6 +736,14 @@
             ("floating-bar-push-to-talk", { FloatingBarFixtures.window(.pushToTalk) }),
             ("floating-bar-command", { FloatingBarFixtures.window(.command) }),
             ("floating-bar-paused-hover", { FloatingBarFixtures.window(.paused, hovered: true) }),
+            ("floating-bar-language", { FloatingBarFixtures.window(.languageListening) }),
+            ("floating-bar-language-push-to-talk", { FloatingBarFixtures.window(.languagePushToTalk) }),
+            (
+                "floating-bar-language-push-to-talk-hover",
+                { FloatingBarFixtures.window(.languagePushToTalk, hovered: true) }
+            ),
+            ("floating-bar-language-paused", { FloatingBarFixtures.window(.languagePaused) }),
+            ("floating-bar-language-writing", { FloatingBarFixtures.window(.languageWriting) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
@@ -995,6 +1022,8 @@
             ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
+            ("notification-toast-language", { featureToastWindow(S.languageToast()) }),
+            ("notification-toast-learned-style", { featureToastWindow(S.styleToast()) }),
             ("notification-toast-not-saved", { notSavedToastWindow() }),
             ("notification-toast-erasure-incomplete", { erasureToastWindow() }),
             ("notification-toast-paste-sent", { pasteSentToastWindow(saved: false) }),
@@ -1005,6 +1034,58 @@
             ("island-ask-working-ring", { AskFixtures.ringWindow(count: 2, writing: true) }),
             ("island-ask-waiting-ring", { AskFixtures.ringWindow(count: 1, writing: false) }),
             ("island-ask-working-ring-reduce-motion", { AskFixtures.ringWindow(count: 3, writing: false) }),
+            // add-voice-commands slice 2: a command on text selected in another app.
+            (
+                "notification-toast-command-replaced",
+                { featureToastWindow(CommandController.replacedToast("Mail", undo: { true }, copy: { true })) }
+            ),
+            (
+                "notification-toast-command-unverified",
+                { featureToastWindow(CommandController.replacedToast("Mail", undo: nil, copy: { true })) }
+            ),
+            (
+                "notification-toast-command-no-range",
+                {
+                    featureToastWindow(
+                        CommandController.replacedToast("Mail", undo: nil, verified: true, copy: { true }))
+                }
+            ),
+            (
+                "notification-toast-command-replaced-clipboard",
+                {
+                    featureToastWindow(
+                        CommandController.replacedToast(
+                            "Mail", undo: { true }, clipboardNotRestored: true, copy: { true }))
+                }
+            ),
+            (
+                "notification-toast-command-undone-clipboard",
+                { featureToastWindow(CommandController.undoneToast("Mail")) }
+            ),
+            (
+                "notification-toast-command-copied",
+                { featureToastWindow(CommandController.copiedToast("Mail", copy: { true })) }
+            ),
+            (
+                "notification-toast-command-undo-failed",
+                { featureToastWindow(CommandController.undoFailedToast("Mail", copy: { true })) }
+            ),
+            (
+                "notification-toast-command-undo-failed-policy",
+                {
+                    featureToastWindow(
+                        CommandController.undoFailedToast(
+                            "Mail", policy: true, copy: { true }, openSettings: { true }))
+                }
+            ),
+            (
+                "notification-toast-command-not-allowed",
+                { featureToastWindow(CommandController.notAllowedToast("Mail") { true }) }
+            ),
+            ("notification-toast-command-terminal", { commandNoticeWindow(CommandController.terminalNotice) }),
+            ("notification-toast-command-address-bar", { commandNoticeWindow(CommandController.addressBarNotice) }),
+            ("notification-toast-command-empty", { commandNoticeWindow(CommandController.emptyNotice) }),
+            ("notification-toast-command-elsewhere", { commandNoticeWindow(CommandController.elsewhereNotice) }),
             ("notification-toast-model-damaged", { featureToastWindow(damagedToast(offline: false)) }),
             ("notification-toast-model-damaged-offline", { featureToastWindow(damagedToast(offline: true)) }),
             (
@@ -1175,6 +1256,11 @@
         /// Parakeet Ultra failed its SHA-256 at launch, with and without Offline (add-model-self-test D17).
         private static func damagedToast(offline: Bool) -> NoticeCenter.FeatureToast? {
             DamagedModels.toast(for: [ModelRegistry.parakeetUltra.id], offline: offline)
+        }
+
+        /// A command's plain notice, as `AppDelegate.installCommands` posts it.
+        private static func commandNoticeWindow(_ title: String) -> NSWindow {
+            featureToastWindow(.init(key: CommandController.noticeKey, title: title))
         }
 
         private static func featureToastWindow(_ feature: NoticeCenter.FeatureToast?) -> NSWindow {
