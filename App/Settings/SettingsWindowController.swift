@@ -105,6 +105,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Settings › Meetings and Privacy's meeting rows (add-meeting-capture D17); nil until the library opens
         /// meetings, and in tests that do not need them.
         var meetings: MeetingsSources? = nil
+        /// Privacy's Graph row (add-graph-view D5); nil in a build without the Graph.
+        var graphPositions: GraphPositionsModel? = nil
         /// Opens the Keyboard Shortcuts window in front of Settings (add-onboarding-shortcuts D12).
         var showKeyboardShortcuts: @MainActor () -> Void = {}
     }
@@ -1053,6 +1055,8 @@ struct PrivacyHost: View {
         var state = PrivacyPaneBuilder.state(sources.report(), history: history.state, meetings: meetings?.state)
         state.textServicesAllowed = notes.textServicesAllowed
         state.suggestsNames = notes.suggestsNames
+        let graph = sources.graphPositions
+        state.graph = graph?.state
         return PrivacySettingsView(
             state: state,
             actions: PrivacySettingsActions(
@@ -1108,7 +1112,9 @@ struct PrivacyHost: View {
                 },
                 confirmMeetingChange: { Task { await meetings?.confirm() } },
                 cancelMeetingChange: { meetings?.cancel() },
-                deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }),
+                deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } },
+                resetGraphPositions: { Task { await graph?.reset() } },
+                undoGraphReset: { Task { await graph?.undo() } }),
             offline: offline, askWebAvailable: askWebAvailable, recoverySection: recoverySection,
             memories: .memories(
                 from: "your dictations", in: sources.ask?.store,

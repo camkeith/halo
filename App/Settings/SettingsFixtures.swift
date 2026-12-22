@@ -779,7 +779,16 @@
         }
 
         static var privacyState: PrivacySettingsViewState {
-            PrivacyPaneBuilder.state(OnboardingFixtures.granted)
+            var state = PrivacyPaneBuilder.state(OnboardingFixtures.granted)
+            state.graph = PrivacySettingsViewState.GraphPositions(canReset: true)
+            return state
+        }
+
+        /// Privacy at its end after Reset Pinned Positions, with Undo (add-graph-view D5).
+        static func privacyGraphResetWindow() -> NSWindow {
+            var state = privacyState
+            state.graph?.outcome = .unpinned(3)
+            return paneWindow(7, privacy: state, startsAtBottom: true)
         }
 
         static var aboutState: AboutSettingsViewState {

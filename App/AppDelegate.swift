@@ -151,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keep my meeting audio, Keep call audio and Delete All Meeting Audio (D17); its store is set when the library
     /// opens.
     private lazy var meetingRetention = MeetingRetentionModel(settings: meetingSettings)
+    /// Settings › Privacy › Reset Pinned Positions (add-graph-view D5).
+    private let graphPositions = GraphPositionsModel()
     /// The dictionary and snippets over the open library (add-personalization D3); nil until it opens.
     private var personalizationStore: PersonalizationStore?
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
@@ -1178,6 +1180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.onFirstUse = { [weak self] in self?.showMeetingSetup(.firstUse) }
         coordinator.onOpenSettings = { [weak self] in self?.showSettings(tab: "Meetings") }
         meetingRetention.store = store
+        graphPositions.store = store
+        graphPositions.registerUndo = { [weak self] change, name in
+            self?.libraryModel.registerGraphIdentityUndo(changeSetID: change, name: name)
+        }
         let retention = meetingRetention
         Task { await retention.apply() }
         let detector = CallDetector(linkedEventInProgress: { await calendar.linkedEventInProgress() })
@@ -2120,6 +2126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             MeetingSummaryMapping.settingsNote(model: $0.summaryModel, choices: $0.summaryChoices)
                         }
                     }),
+                graphPositions: libraryModel.state.registry.shipped.contains(.graph) ? graphPositions : nil,
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 
@@ -2727,7 +2734,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             memory: { [weak self] in self?.memories },
             notes: { [weak self] in self?.noteViews }, sources: sources, graphStore: localStore,
             graphAdmission: resourceCoordinator.map {
-                GraphCanvasAdmission(gate: notesGate, resources: $0, shouldPause: $0.shouldPause)
+                GraphCanvasAdmission(
+                    gate: notesGate, resources: $0, shouldPause: $0.shouldPause,
+                    isRecordingMeeting: { [weak self] in
+                        switch self?.meetings?.activity {
+                        case .recording, .paused: true
+                        case .idle, .processing, nil: false
+                        }
+                    })
             },
             calendarSource: { [weak self] in self?.vaultGraphSources?.calendarReadAccess },
             contactsSource: { [weak self] in self?.vaultGraphSources?.contactsReadAccess },
