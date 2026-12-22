@@ -100,6 +100,18 @@ import Testing
         #expect(!rig.controller.validateMenuItem(mark))
     }
 
+    /// Edit › Give a Command… (add-voice-commands slice 3) has no chord, reaches the app delegate from a note, and is off
+    /// where there are no voice commands. A menu without Notes has nothing for it to work on.
+    @Test func giveACommandIsInTheEditMenu() throws {
+        let item = try #require(Self.items.first { $0.title == CommandController.menuTitle })
+        #expect(item.title == "Give a Command…" && item.menu?.title == "Edit")
+        #expect(item.action == #selector(AppDelegate.giveCommand(_:)) && item.target == nil)
+        #expect(item.keyEquivalent.isEmpty)
+        #expect(!AppDelegate().validateMenuItem(item))
+        let plain = withAppMenusKept { MainMenu.make(registry: LibrarySectionRegistry(shipped: [.home, .dictations])) }
+        #expect(!ShortcutCollisions.items(in: plain).contains { $0.title == CommandController.menuTitle })
+    }
+
     /// The main menu with Notes.
     static let menu = withAppMenusKept { MainMenu.make(registry: LibraryFixtures.registry) }
     static var items: [NSMenuItem] { ShortcutCollisions.items(in: menu) }

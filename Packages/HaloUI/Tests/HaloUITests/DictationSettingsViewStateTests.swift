@@ -195,10 +195,12 @@ import Testing
             S.controlOptionFootnote
                 == "For keyboards without Fn. Off while VoiceOver runs, because VoiceOver uses these keys.")
         #expect(S.keySpaceTitle == "Fn + Space locks hands-free")
-        let place = HaloEdition.isAppStore ? "In a note" : "In a note or on text you select in any app"
+        let place = HaloEdition.isAppStore ? "In a note" : "In a note or any app"
         #expect(
             fn.commandsFootnote == "\(place), hold Fn and Control, say what to do, then let go. "
-                + "For example: make a table from this note. Halo shows the result before it changes anything."
+                + "For example: make a table from this note. Halo shows the result before it changes anything, "
+                + "and a question opens in Quick Ask. To type a command instead, choose Give a Command\u{2026} in "
+                + "the menu bar."
                 + (HaloEdition.isAppStore ? " In this edition voice commands work in Halo's notes." : ""))
         let chord = S(key: .controlOption).commandsFootnote
         #expect(chord.hasPrefix("\(place), hold Control, Option and Command, say"))

@@ -146,6 +146,8 @@ enum MainMenu {
                 item("Insert\u{2026}", #selector(MainWindowController.insertInNote(_:))),
                 item("Insert Template\u{2026}", #selector(MainWindowController.insertNoteTemplate(_:))),
                 item(MainWindowController.markAsOwnTitle, #selector(MainWindowController.markAsOwnWriting(_:))),
+                // Voice commands' typed way in (add-voice-commands slice 3). No chord: the gesture is theirs.
+                item(CommandController.menuTitle, #selector(AppDelegate.giveCommand(_:))),
             ]
         }
         items += notes ? [.separator(), findItem(), .separator()] : [.separator()]

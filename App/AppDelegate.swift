@@ -1099,7 +1099,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .init(
                 service: service, model: { languageModels.commandModel },
                 prepareModel: { try await languageModels.prepareCommandModel() },
-                contextTokens: FitEstimator.agentContext))
+                contextTokens: FitEstimator.agentContext, canAsk: { [weak self] in self?.quickAsk != nil }))
         let commands = CommandController(
             runner: runner,
             dependencies: .init(
@@ -1110,6 +1110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.notices?.postToast(.init(key: CommandController.noticeKey, title: title, detail: detail))
                 },
                 openModels: { [weak self] in self?.showSettings(tab: "Models") },
+                openQuestion: { [weak self] in self?.quickAsk?.open(question: $0) == true },
                 apps: Self.commandApps(wiring),
                 postToast: { [weak self] in self?.notices?.postToast($0) },
                 retireToast: { [weak self] in self?.notices?.retireToast(key: $0) },
@@ -1146,10 +1147,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         outcome: result.outcome, restore: result.restore,
                         clipboardNotRestored: result.clipboardNotRestored)
                 },
+                remove: { text, target, proceed in
+                    let result = await Task { @MainActor in
+                        await inserter.removeSelected(text, from: target, proceed: proceed)
+                    }.value
+                    return .init(outcome: result.outcome)
+                },
                 typingAllowed: { DictationWiring.typingAllowed($0) },
                 // Replace, Undo, dictation and Paste Last are jobs on the inserter's one queue (round 2).
                 queue: inserter.queue)
         #endif
+    }
+
+    /// Give a Command… in the Edit menu (add-voice-commands slice 3): the typed way to everything the gesture does.
+    @objc func giveCommand(_ sender: Any?) {
+        guard canGiveCommand else { return }
+        commands?.giveCommand()
+    }
+
+    /// Voice commands are on, and no dictation is running: its words would go into the panel's field.
+    private var canGiveCommand: Bool {
+        guard commands != nil, let dictation, dictation.settings.commands else { return false }
+        return switch dictation.controller.state {
+        case .listening, .paused, .finalizing: false
+        case .idle, .inserted, .failed: true
+        }
     }
 
     /// The guide to the typing permission over System Settings, as Diagnostics opens it (lead decision 1).
@@ -2413,6 +2435,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelDictation: { controller.cancelFromMenu() },
             teachHalo: { Self.teach(teach, unless: controller) },
             canTeach: { TeachHaloWiring.canTeach(FrontmostApp.current()) },
+            giveCommand: { [weak self] in self?.giveCommand(nil) },
+            canGiveCommand: { [weak self] in self?.canGiveCommand ?? false },
             recordMeeting: { [weak self] in self?.toggleMeeting() },
             toggleMeetingPause: { [weak self] in self?.toggleMeetingPause() },
             openMeeting: { [weak self] in self?.openCurrentMeeting() },
@@ -3054,6 +3078,7 @@ extension AppDelegate: NSMenuItemValidation {
             menuItem.title = meetings?.currentMeetingID == nil ? "Record Meeting" : "Stop Recording Meeting"
             return meetings != nil
         }
+        if menuItem.action == #selector(giveCommand(_:)) { return canGiveCommand }
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
         if menuItem.action == #selector(stopAllAskReplies(_:)) { return canStopAllAskReplies }

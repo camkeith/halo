@@ -75,7 +75,7 @@ import Testing
         #expect(
             command(.fn)?.condition
                 == (HaloEdition.isAppStore
-                    ? "While you hold, in a note" : "While you hold, in a note or on selected text"))
+                    ? "While you hold, in a note" : "While you hold, in a note or any app"))
         #expect(command(.controlOption, reserved: true) == nil && command(.fn, commands: false) == nil)
     }
 

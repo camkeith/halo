@@ -1051,7 +1051,18 @@
             ),
             ("notification-toast-command-terminal", { commandNoticeWindow(CommandController.terminalNotice) }),
             ("notification-toast-command-address-bar", { commandNoticeWindow(CommandController.addressBarNotice) }),
-            ("notification-toast-command-empty", { commandNoticeWindow(CommandController.emptyNotice) }),
+            (
+                "notification-toast-command-inserted",
+                {
+                    featureToastWindow(
+                        CommandController.replacedToast("Mail", isDraft: true, undo: { true }, copy: nil))
+                }
+            ),
+            (
+                "notification-toast-command-draft-undo-failed",
+                { featureToastWindow(CommandController.undoFailedToast("Mail", copy: nil)) }
+            ),
+            ("notification-toast-command-no-field", { commandNoticeWindow(CommandController.noFieldNotice) }),
             ("notification-toast-command-elsewhere", { commandNoticeWindow(CommandController.elsewhereNotice) }),
             ("notification-toast-model-damaged", { featureToastWindow(damagedToast(offline: false)) }),
             ("notification-toast-model-damaged-offline", { featureToastWindow(damagedToast(offline: true)) }),

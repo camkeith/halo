@@ -6,10 +6,10 @@ import SwiftUI
 /// plain values: the instructed key (D20), the key behavior, Fn + Space, and each recorded chord as the menu draws
 /// it, so a cap shows the character of the current keyboard layout.
 public struct ShortcutSheet: Sendable, Equatable {
-    /// When "Give a command" works: in a note, and on text selected in another app outside the store edition, which
-    /// has no Accessibility API (add-voice-commands slice 2).
+    /// When "Give a command" works: in a note, and in another app outside the store edition, which has no
+    /// Accessibility API (add-voice-commands slices 2 and 3).
     static let commandCondition =
-        HaloEdition.isAppStore ? "While you hold, in a note" : "While you hold, in a note or on selected text"
+        HaloEdition.isAppStore ? "While you hold, in a note" : "While you hold, in a note or any app"
 
     public struct Row: Sendable, Equatable, Identifiable {
         /// `hold`, `lock` or `cancel`, a `ShortcutAction` raw value for a recorded shortcut, or `window.<meaning>`.
