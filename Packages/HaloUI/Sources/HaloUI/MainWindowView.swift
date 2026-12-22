@@ -379,7 +379,7 @@ private struct LibraryDetailRoot: View {
                 if let search = state.search {
                     SearchResultsView(
                         state: $state, results: search, actions: actions, canOpen: canOpen,
-                        asTimeline: state.mode == .timeline)
+                        asTimeline: state.resultsAsTimeline)
                 } else {
                     Ground()
                 }
@@ -390,6 +390,15 @@ private struct LibraryDetailRoot: View {
         } else if state.isSearching && !state.showsOwnedChat {
             // A query over a library that could not be read: why, with Try Again (D20).
             collection
+        } else if state.showsHomeOverview {
+            // Home's Overview, before the collection: a Lens range left on the Timeline must not hide it, and it has
+            // no Lens bar of its own (add-home-dashboard D3). The App supplies the live page; without an owner (a
+            // test host, a snapshot of the state alone) the state's own value is drawn.
+            if let overview = ownerView(.homeOverview) {
+                overview
+            } else {
+                HomeOverviewView(state: $state, overview: state.homeOverview, actions: actions)
+            }
         } else if let owned, state.section == .ask || state.section == .actionItems {
             owned
         } else if let owned, state.mode == .timeline || !hasCollection {

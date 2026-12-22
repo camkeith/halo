@@ -336,8 +336,10 @@ import struct SwiftUI.Binding
         state.setMode(.list)
         #expect(state.mode == .list)
         state.select(.section(.home))
+        #expect(state.mode == .overview)
+        #expect(state.availableModes == [.overview, .timeline, .list])
+        state.setMode(.timeline)
         #expect(state.mode == .timeline)
-        #expect(state.availableModes == [.timeline, .list])
         state.select(.section(.calendar))
         #expect(state.availableModes.isEmpty)
     }
@@ -381,6 +383,10 @@ import struct SwiftUI.Binding
         #expect(copySelectionCommand(state: binding, actions: actions) == nil)
         #expect(state.copyableDictationIDs(in: state.orderedSelection).isEmpty)
         state.selection = ["dictation:d2", "dictation:audio", "dictation:d1"]
+        // The Overview has no rows, so Copy acts on nothing there (add-home-dashboard D3).
+        #expect(state.mode == .overview)
+        #expect(state.selectedDictationIDs.isEmpty)
+        state.setMode(.timeline)
         // The Timeline rail reads oldest first (improve-timeline D2).
         #expect(state.selectedDictationIDs == ["d2", "d1"])
         state.listSort = ListSort(key: .created, ascending: true)
@@ -707,13 +713,20 @@ import struct SwiftUI.Binding
     }
 
     @Test func subtitleCountsShownItems() {
+        // Home's Overview names the day instead of counting rows (add-home-dashboard D3).
+        #expect(self.state(.shipping).subtitle == "Friday, December 4")
+        var shipping = self.state(.shipping)
+        shipping.setMode(.timeline)
         // Home shows notes, meetings and dictations, so it counts items; with dictations alone it names them.
-        #expect(self.state(.shipping).subtitle == "4 items")
+        #expect(shipping.subtitle == "4 items")
         var state = state(LibraryTestSupport.dictationsOnly)
+        state.setMode(.timeline)
         #expect(state.subtitle == "2 dictations")
         state.select(.section(.dictations))
         #expect(state.subtitle == "2 dictations")
-        #expect(self.state().subtitle == "4 items")
+        var fixture = self.state()
+        fixture.setMode(.timeline)
+        #expect(fixture.subtitle == "4 items")
         state.load = .loading
         #expect(state.subtitle.isEmpty)
         state.load = .unavailable
@@ -851,6 +864,7 @@ import struct SwiftUI.Binding
     @Test func anOwnedSectionRootHasItsModesAndTheLens() {
         var state = state(LibraryTestSupport.dictationsOnly)
         state.ownedSections = [.dictations]
+        state.setMode(.timeline)
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
         #expect(state.subtitle == "1 dictation")
         state.select(.section(.dictations))
@@ -890,7 +904,8 @@ import struct SwiftUI.Binding
         state.dictationKeyName = "Right Option"
         let header = state.homeHeader
         #expect(header?.keyName == "Right Option")
-        #expect(header?.week == "2 dictations \u{00B7} 1:02")
+        // The length carries its units, so it never reads as a clock time (add-home-dashboard D3).
+        #expect(header?.week == "2 dictations \u{00B7} 1 min")
         #expect(
             header?.accessibilityLabel
                 == "Hold Right Option to dictate in any app. This week: 2 dictations, 1 minute 2 seconds spoken.")
@@ -907,12 +922,13 @@ import struct SwiftUI.Binding
         state.dictationKeyName = "Right Option"
         #expect(state.homeHeader == header)
 
+        // The Overview has no Lens and no kinds menu, so neither hides the header (add-home-dashboard D3).
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
-        #expect(state.homeHeader == nil)
+        #expect(state.homeHeader == header)
         state.lens.range = nil
         state.setMode(.list)
         #expect(state.homeHeader == nil)
-        state.setMode(.timeline)
+        state.setMode(.overview)
         state.select(.section(.dictations))
         #expect(state.homeHeader == nil)
     }
@@ -931,6 +947,9 @@ import struct SwiftUI.Binding
 
     @Test func visibleRowsAreChronologicalOnlyInTheTimeline() {
         var state = state(LibraryTestSupport.dictationsOnly)
+        // The Overview draws no rows at all (add-home-dashboard D3).
+        #expect(state.visibleRowIDs.isEmpty)
+        state.setMode(.timeline)
         #expect(state.visibleRowIDs == ["dictation:d2", "dictation:d1"])
         state.setMode(.list)
         #expect(state.visibleRowIDs == ["dictation:d1", "dictation:d2"])
@@ -1037,6 +1056,9 @@ import struct SwiftUI.Binding
 
     @Test func theNowLineShowsOnlyOnALibraryRailWithNow() {
         var state = state(.shipping)
+        // Home opens on the Overview, which has no rail and no now line.
+        #expect(!state.timelineShowsNow)
+        state.setMode(.timeline)
         #expect(state.timelineShowsNow)
 
         // A custom range that ended before now: rows, no now line.
@@ -1064,6 +1086,7 @@ import struct SwiftUI.Binding
             LibraryItem(id: "y", title: "Dictation", createdAt: now.addingTimeInterval(-86_400), preview: "Old")
         ])
         var filtered = self.state(.shipping, snapshot: yesterday)
+        filtered.setMode(.timeline)
         #expect(filtered.timelineShowsNow)
         filtered.lens.range = calendar.dateInterval(of: .day, for: now)
         #expect(!filtered.timelineShowsNow)

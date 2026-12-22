@@ -73,7 +73,8 @@ import Testing
         #expect(
             titles == [
                 "Go to Home", "Go to Calendar", "Go to Ask", "Go to Notes", "Go to Meetings", "Go to Dictations",
-                "Go to People", "Go to Graph", "Go to Action items", "Go to Inbox", "View as Timeline", "View as List",
+                "Go to People", "Go to Graph", "Go to Action items", "Go to Inbox", "View as Overview",
+                "View as Timeline", "View as List",
                 "Search Library",
                 "Record Meeting", "Show Trash", "New Folder…",
                 "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
@@ -87,7 +88,8 @@ import Testing
         }
         #expect(
             state.rows.map(\.hint) == [
-                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9", nil, "⌥⌘1", "⌥⌘2", "⇧⌘F", nil, nil, nil, "⌘,",
+                "⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9", nil, "⌥⌘0", "⌥⌘1", "⌥⌘2", "⇧⌘F", nil, nil, nil,
+                "⌘,",
                 nil,
                 "⌥⌘N", nil,
             ])
@@ -160,6 +162,9 @@ import Testing
         }
         let calendar = LibraryTestSupport.calendar("America/Los_Angeles")
         var state = LibraryWindowState(registry: .shipping, snapshot: snapshot, calendar: calendar, fixedNow: now)
+        // Home opens on the Overview, which draws no rail; Scroll to Now belongs to the Timeline.
+        #expect(!offered(state))
+        state.setMode(.timeline)
         #expect(offered(state))
         #expect(!today(state))
         #expect(PaletteCommand.scrollToNow.title == "Scroll to Now")

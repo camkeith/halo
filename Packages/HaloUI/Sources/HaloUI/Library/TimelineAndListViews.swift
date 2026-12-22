@@ -158,6 +158,9 @@ struct TimelineRowView: View {
     let label: String
     /// True when the title is a marked excerpt: body type, so its semibold matches stand out, on up to two lines.
     var excerptTitle = false
+    /// The row wraps its title and caption in full instead of keeping one line: Home's Overview has no list under
+    /// it that would need equal row heights (add-home-dashboard D3, NO TRUNCATION).
+    var wraps = false
     /// Ink-3 for a dictation with no text yet ("Audio only").
     var titleInk: ColorToken = HaloTokens.Color.ink
     /// A transcription runs: the Writing motion in the trailing slot (add-dictation-history D10).
@@ -276,15 +279,16 @@ struct TimelineRowView: View {
             Text(onSelection(title))
                 .haloTextStyle(titleStyle)
                 .foregroundStyle(RowInk(token: titleInk))
-                .lineLimit(rail != nil ? nil : excerptTitle ? 2 : 1)
+                .lineLimit(rail != nil || wraps ? nil : excerptTitle ? 2 : 1)
                 .truncationMode(.tail)
-                .fixedSize(horizontal: false, vertical: rail != nil)
+                .fixedSize(horizontal: false, vertical: rail != nil || wraps)
             switch caption {
             case .text(let text):
                 Text(text)
                     .haloTextStyle(HaloTokens.Typography.caption)
                     .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                    .lineLimit(1)
+                    .lineLimit(wraps ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: wraps)
             case .excerpt(let excerpt):
                 Text(onSelection(excerpt))
                     .haloTextStyle(HaloTokens.Typography.caption)

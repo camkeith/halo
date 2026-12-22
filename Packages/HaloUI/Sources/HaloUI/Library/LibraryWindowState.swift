@@ -71,6 +71,8 @@ public enum LibraryRoute: Hashable, Sendable {
 public enum LibraryItemRef: Hashable, Sendable {
     case item(ItemKind, String)
     case section(LibrarySection)
+    /// Home's Overview (add-home-dashboard D3): a view of Home, not a section of its own.
+    case homeOverview
     case localGraph(LocalGraphRoute)
     case localGraphCitation(LocalGraphCitation)
     case graphIdentity(String)
@@ -122,7 +124,8 @@ public struct HomeHeader: Equatable, Sendable {
 
     /// The available dictation key. A nil value means the selected chord is reserved by VoiceOver.
     public let keyName: String?
-    /// "7 dictations · 1:51", the count and the total length spoken this week.
+    /// "7 dictations · 31 min", the count and the total length spoken this week. The length carries its units,
+    /// never the colon form, which reads as a clock time (add-home-dashboard D3).
     public let week: String
     public let accessibilityLabel: String
 
@@ -139,7 +142,7 @@ public struct HomeHeader: Equatable, Sendable {
         }
         let milliseconds = thisWeek.reduce(0) { $0 + ($1.audioMilliseconds ?? 0) }
         let count = ItemKind.dictation.count(thisWeek.count)
-        self.week = count + " \u{00B7} " + DictationsViewState.duration(milliseconds)
+        self.week = count + " \u{00B7} " + HomeFigures.duration(milliseconds, calendar: calendar)
         let instruction =
             keyName.map { "Hold \($0) to dictate in any app." }
             ?? EmptyStateCopy.voiceOverDictationInstruction
@@ -840,6 +843,12 @@ public struct LibraryWindowState: Equatable, Sendable {
             && timelineRail.containsNow
     }
 
+    /// Home draws its Overview: the mode is chosen, nothing is pushed, no query is active and the library could be
+    /// read. The detail root draws it before the collection, so a Lens range left on the Timeline never hides it.
+    public var showsHomeOverview: Bool {
+        section == .home && mode == .overview && path.isEmpty && !showsSearchResults && load == .ready
+    }
+
     public var listRows: [ListRow] {
         viewState.list(lens: effectiveLens, kinds: currentKinds, sort: listSort, calendar: calendar)
     }
@@ -900,14 +909,29 @@ public struct LibraryWindowState: Equatable, Sendable {
         return rows.count == 1 || !rows.contains { $0.kind == .chat } ? rows : []
     }
 
-    /// Home's header, on Home's unfiltered Timeline when it lists dictations; nil elsewhere, and while the Lens
-    /// narrows the rows, so the week's figures never sit over a list they do not describe.
+    /// Home's header, at the top of Home's Overview when this build shows dictations; nil elsewhere. The Overview
+    /// has no Lens and no kinds menu, so neither narrows what the week's figures describe (add-home-dashboard D3).
     public var homeHeader: HomeHeader? {
-        guard section == .home, mode == .timeline, currentKinds.contains(.dictation), !lens.showsClear else {
+        guard section == .home, mode == .overview, registry.visibleKinds.contains(.dictation) else {
             return nil
         }
         return HomeHeader(
             keyName: dictationKeyName, dictations: snapshot.items(of: [.dictation]), calendar: calendar, now: now)
+    }
+
+    /// Home's Overview from what the window itself holds: the keycap line, today's and yesterday's figures and the
+    /// latest items. The App's owner view starts from this and adds what only it knows, the attention list, the live
+    /// meeting, the calendar line and the action items it streams (add-home-dashboard D4).
+    public var homeOverview: HomeOverviewState {
+        HomeOverviewState.make(
+            snapshot: snapshot, registry: registry, header: homeOverviewHeader,
+            offersTeachWords: offersWordCalibration, now: now, calendar: calendar)
+    }
+
+    /// The keycap line Overview draws, whatever the section: the owner builds the page before the window moves.
+    public var homeOverviewHeader: HomeHeader {
+        homeHeader
+            ?? HomeHeader(keyName: dictationKeyName, dictations: snapshot.dictations, calendar: calendar, now: now)
     }
 
     /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"), or while a query is
@@ -916,6 +940,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// when there is no count to give, and nothing over an empty collection, whose heading already says so. An owner's
     /// root counts the rows the owner reports, inside the Lens range.
     public var subtitle: String {
+        // The Overview is one day's page, not a count of rows: it names the day (add-home-dashboard D3).
+        if path.isEmpty, !isSearching, section == .home, mode == .overview {
+            return LibraryFormat.dayLabel(now, calendar: calendar)
+        }
         // An owner that counts its own period (Calendar: "14 events this week") reports the whole line.
         if path.isEmpty, !isSearching, ownedSections.contains(section), let text = ownerSubtitles[section] {
             return text
@@ -1034,17 +1062,24 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var visibleRowIDs: [String] {
         if isSearching {
             guard let search else { return [] }
+            // Results from the Overview are drawn as a timeline, so the arrow keys follow what is drawn (D3).
             let found =
-                mode == .timeline
+                resultsAsTimeline
                 ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
                 : search.groups.flatMap { $0.rows.map(\.id) }
             return found + search.similar.map(\.id)
         }
         switch mode {
+        // The Overview has no list: Select All, Copy and Move to Trash act on nothing there.
+        case .overview: return []
         case .list: return listRows.map(\.id)
         default: return timelineRail.rowIDs
         }
     }
+
+    /// Search results are grouped as a table only in List; every other mode, the Overview included, draws them as a
+    /// timeline (D3, D9).
+    public var resultsAsTimeline: Bool { mode != .list }
 
     /// `<kind>:<id>` back to a route.
     public static func route(rowID: String) -> LibraryRoute? {

@@ -63,15 +63,11 @@ struct LibraryTimelineView: View {
             .overlay(alignment: .top) {
                 PinnedDayOverlay(viewport: viewport, positioned: positioned)
             }
+            // Home's keycap line and its Teach Halo offer moved to the Overview, which Home opens on, so the rail
+            // keeps the whole column for the ledger (add-home-dashboard D3).
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    if let header = state.homeHeader {
-                        HomeHeaderRow(header: header)
-                        if state.offersWordCalibration { TeachWordsOfferRow(actions: actions) }
-                    }
-                    RailLensBar(state: $state, viewport: viewport)
-                }
-                .background(HaloTokens.Color.ground.color)
+                RailLensBar(state: $state, viewport: viewport)
+                    .background(HaloTokens.Color.ground.color)
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 RowMenu(ids: ids, state: $state, actions: actions, canOpen: canOpen)
