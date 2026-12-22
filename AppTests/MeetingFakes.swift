@@ -320,12 +320,13 @@ final class GatedMeetingStore: MeetingStore {
 
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
-        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?
+        calendarSeriesKey: String?, occurrenceDate: Date?, calendarProof: MeetingCalendarProof?, comparesVoices: Bool
     ) async throws -> String {
         onCreate?()
         return try await base.createMeeting(
             createdAt: createdAt, title: title, sourceApp: sourceApp, inPerson: inPerson, language: language,
-            calendarSeriesKey: calendarSeriesKey, occurrenceDate: occurrenceDate, calendarProof: calendarProof)
+            calendarSeriesKey: calendarSeriesKey, occurrenceDate: occurrenceDate, calendarProof: calendarProof,
+            comparesVoices: comparesVoices)
     }
 
     func beginMeetingJournal(
@@ -387,8 +388,8 @@ final class GatedMeetingStore: MeetingStore {
         try await base.setMeetingLanguage(id: id, language: language)
     }
 
-    func prepareFinalTranscript(id: String, language: String?) async throws {
-        try await base.prepareFinalTranscript(id: id, language: language)
+    func prepareFinalTranscript(id: String, language: String?, comparesVoices: Bool) async throws {
+        try await base.prepareFinalTranscript(id: id, language: language, comparesVoices: comparesVoices)
     }
 
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws {
@@ -486,6 +487,10 @@ final class GatedMeetingStore: MeetingStore {
     /// Meetings a toast's Delete moved to Trash, with their change sets.
     private(set) var trashed: [(id: String, changeSet: String)] = []
     private(set) var firstUses = 0
+    var termsAccepted = true
+    /// The speaker model's readiness; off by default.
+    var speakerModelReady = false
+    private(set) var termsAsked = 0
     private(set) var coordinator: MeetingCoordinator!
 
     init(
@@ -533,7 +538,9 @@ final class GatedMeetingStore: MeetingStore {
                 announcer: MeetingAnnouncer { [unowned self] text, priority in
                     announcements.append((text, priority))
                 },
-                clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase))
+                clock: clock, now: { date.value }, hostNow: { host.value }, timebase: Self.timebase,
+                termsAccepted: { [unowned self] in termsAccepted },
+                speakerModelReady: { [unowned self] in speakerModelReady }))
         coordinator.onNotice = { [unowned self] notice in
             notices.append(notice)
             barNotices.append(notice)
@@ -550,6 +557,7 @@ final class GatedMeetingStore: MeetingStore {
         }
         coordinator.onOpenMeeting = { [unowned self] id in opened.append(id) }
         coordinator.onTrashedMeeting = { [unowned self] id, changeSet in trashed.append((id, changeSet)) }
+        coordinator.onTermsNeeded = { [unowned self] in termsAsked += 1 }
         coordinator.onFirstUse = { [unowned self] in firstUses += 1 }
         coordinator.activate()
     }

@@ -27,7 +27,7 @@
 ## 4. Follow-ups after 0.0.2
 
 - [ ] 4.1 While another model is loaded, a check that does not fit beside it waits until that model has been idle for 5 minutes, and the other checks wait behind it (D5). A question ends after 2 minutes (3.9) and hears the same at every try until that check is done. Shorten that wait.
-- [ ] 4.2 Count MLX's buffer cache (1 GiB limit) in the memory prediction.
+- [ ] 4.2 Count MLX's buffer cache (1 GiB limit) in the memory prediction. About 0.67 GB also stays in that cache after a check of the 4-bit Qwen4, until the next load, unload or warning: give it back when the check ends.
 - [ ] 4.3 Refuse a lookup table without `biases` before loading. Upstream's `try!` ends the service today. No pinned model has such a table.
 - [ ] 4.4 Check the type of a lookup table's `scales` and `biases`. Integer scales load without an error today.
 - [ ] 4.5 Leave out of the prediction only the tables that the loader maps.
@@ -36,3 +36,4 @@
 - [ ] 4.8 `checkTarget` does not look at `checking`, so the check of Use as Main Model that waited for memory can load beside an automatic check that yielded its turn.
 - [ ] 4.9 When another load ends the check of Use as Main Model, Settings shows `cancelled`, which reads as if the service had stopped. Say what happened, or run the check again.
 - [ ] 4.10 Test a load that fails after it ended a check, and give `returnMainHoldingToken` a memory test of its own.
+- [ ] 4.11 A check of a model whose files are gone says there is not enough memory, because without `config.json` the prediction counts the lookup tables (32.10 instead of 21.48 GB for the 4-bit Qwen4). Name the missing files instead.

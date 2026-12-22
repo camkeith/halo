@@ -515,22 +515,8 @@ Skip Silences SHALL jump over every stretch of 2 s or more with no transcript se
 - **WHEN** Skip Silences is on and playback reaches a 40 s stretch with no segment
 - **THEN** playback continues 0.5 s before the next segment
 
-### Requirement: Meeting transcript follows playback (Part B)
-The playing segment SHALL light by word from a per-segment timing pass aligned to the stored verbatim segment text, run lazily for the playing segment and the next two and kept in memory only; without word times the playing segment SHALL light as a whole. Following and Jump to Playing SHALL behave as in the Dictations detail.
-
-#### Scenario: Words in a long call
-- **WHEN** a 50 minute meeting plays at 34:10
-- **THEN** the row holding 34:10 is in view, its words light as spoken, and only it and the next two segments are timed ahead
-
-### Requirement: Meeting transcript stays verbatim (Part B)
-Following playback SHALL keep the speaker inks (Me played ink and unplayed ink-2; Others played ink-2 and unplayed ink-3) and SHALL never change the stored transcript for display.
-
-#### Scenario: Stored text untouched
-- **WHEN** a meeting is replayed from start to end
-- **THEN** every stored segment's text is unchanged
-
-### Requirement: Meeting seeking, replay and loop (Part B)
-Clicking any word or a row's timestamp SHALL seek there, and the row context menu SHALL offer Play from Here. R SHALL replay the current segment, and a second R within 1 s SHALL go to the segment before. Loop Selection SHALL repeat the selected span until Esc or a seek outside it.
+### Requirement: Meeting replay key and loop (Part B)
+The transcript following playback, seeking from a word or a time, and chapters are specified in `add-meeting-replay` (`meeting-replay`). R SHALL replay the current segment, and a second R within 1 s SHALL go to the segment before. Loop Selection SHALL repeat the selected span until Esc or a seek outside it.
 
 #### Scenario: Replay a segment
 - **WHEN** the owner presses R in the middle of a segment
@@ -556,28 +542,6 @@ While a meeting holds playback, Halo SHALL answer play, pause, toggle, skip back
 #### Scenario: AirPods pause
 - **WHEN** a meeting is playing and the owner taps an AirPod
 - **THEN** playback pauses and Now Playing shows "Halo replay"
-
-### Requirement: Meeting chapters are produced locally (Part B)
-After a meeting is done, Halo SHALL produce chapters with one local language model pass (titles and starts snapped to sentence or speaker-turn boundaries, shaped by the meeting type), or, with no language model or on an 8 GB Mac, by cutting at long pauses and speaker changes titled by their first words. The transcript SHALL stay verbatim.
-
-#### Scenario: Chapters after a standup
-- **WHEN** a finished standup is opened with a language model installed
-- **THEN** the timeline shows chapters such as Updates, Blockers and Next steps, and clicking one seeks to it
-
-#### Scenario: No language model
-- **WHEN** a finished meeting is opened on a Mac with no language model
-- **THEN** chapters are cut at long pauses and speaker changes and titled by their first words
-
-### Requirement: Meeting chapters on the page (Part B)
-The meeting page SHALL feed chapters, decisions and action items to the player's timeline, show the current chapter's title above the transcript updated at boundaries, and offer a Chapters popover listing every chapter with its start time for one-click seeking. Chapter titles SHALL be renamable with Undo.
-
-#### Scenario: Current chapter title
-- **WHEN** playback crosses from one chapter into the next
-- **THEN** the title above the transcript changes to the next chapter's title
-
-#### Scenario: Rename with Undo
-- **WHEN** the owner renames a chapter and chooses Undo
-- **THEN** the chapter's previous title returns
 
 ### Requirement: Long recordings decrypt by range (Part B)
 Meeting audio SHALL be decrypted on demand by frame range into a bounded ring about 10 s ahead of the playhead, each buffer zeroed when played or dropped, and the envelope SHALL be built by one streaming pass that zeroes each chunk. Both 16-bit and 32-bit float frames SHALL be read.

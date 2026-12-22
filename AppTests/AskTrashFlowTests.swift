@@ -177,6 +177,23 @@ import Vision
         #expect(!undo.canUndo)
     }
 
+    /// Delete on a refused message, from any window: the chat lists read again and a question that names the chat closes.
+    @Test func anErasedMessageLeavesTheChatLists() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let library = await model(store)
+        let text = "Remember that my PIN is 4821"
+        let thread = AskThread.start(text: text, attachments: [], lookIn: AskScope(shipped: []), at: .now)
+        let sent = try #require(thread.selectedPath().first)
+        try await store.createConversation(id: thread.id, firstVersion: sent, attachments: [], at: .now)
+        library.state.alert = .deleteChat(id: thread.id, title: text)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(library.chatsErased == 0)
+        _ = try await store.eraseRefusedMessage(versionID: sent.id)
+        try await waitUntil { library.chatsErased == 1 && library.state.alert == nil }
+    }
+
     /// A chat erased behind the runner (another path, another store) leaves a reply with no row to save to.
     @Test func aReplyWhoseChatWasErasedDoesNotHoldUpQuit() async throws {
         let fixture = try await TemporaryStore()
@@ -471,7 +488,7 @@ import Vision
         let now = Date.now
         let noteID = try await store.insertNote(title: "Trashed note", body: "", createdAt: now)
         try await store.trashNote(id: noteID, at: now)
-        _ = try await store.addWord(term: "Siobhan", at: now)
+        _ = try await store.addWord(term: "Cameron", at: now)
         _ = try await store.deleteAllWords(at: now)
         try await refuseDelete(store, from: refusedAtFirst ? "note" : "dictionary_entry")
         let library = await model(store)

@@ -13,7 +13,7 @@ import Testing
             let set = try await store.withWrite { db in
                 var journal = PersonalizationJournal()
                 try journal.track(db, .dictionaryEntry, id: "e1") {
-                    try insertEntry(db, id: "e1", term: "Siobhan", folded: "siobhan")
+                    try insertEntry(db, id: "e1", term: "Szaphir", folded: "szaphir")
                 }
                 return try journal.commit(
                     db, messageKey: "added-word", author: .owner, turnID: nil, createdAt: stamp)
@@ -30,9 +30,9 @@ import Testing
     @Test func removeWithTwoAliasesThenUndoRestoresEveryRowByteForByte() async throws {
         try await withJournalStore { store in
             try await store.withWrite { db in
-                try insertEntry(db, id: "e1", term: "Siobhan", folded: "siobhan", starred: 1, hits: 7)
-                try insertAlias(db, id: "a1", entryID: "e1", text: "Shivon", folded: "shivon", count: 3)
-                try insertAlias(db, id: "a2", entryID: "e1", text: "Chevonne", folded: "chevonne", via: "field")
+                try insertEntry(db, id: "e1", term: "Szaphir", folded: "szaphir", starred: 1, hits: 7)
+                try insertAlias(db, id: "a1", entryID: "e1", text: "Safeer", folded: "safeer", count: 3)
+                try insertAlias(db, id: "a2", entryID: "e1", text: "Chafeer", folded: "chafeer", via: "field")
             }
             let before = try await dump(store)
             let set = try await store.withWrite { db in
@@ -65,14 +65,14 @@ import Testing
     @Test func editThenUndoRestoresTheOldTerm() async throws {
         try await withJournalStore { store in
             try await store.withWrite { db in
-                try insertEntry(db, id: "e1", term: "Shivon", folded: "shivon")
+                try insertEntry(db, id: "e1", term: "Safeer", folded: "safeer")
             }
             let before = try await dump(store)
             let set = try await store.withWrite { db in
                 var journal = PersonalizationJournal()
                 try journal.track(db, .dictionaryEntry, id: "e1") {
                     try db.execute(
-                        sql: "UPDATE dictionary_entry SET term = 'Siobhan', folded = 'siobhan' WHERE id = 'e1'")
+                        sql: "UPDATE dictionary_entry SET term = 'Szaphir', folded = 'szaphir' WHERE id = 'e1'")
                 }
                 return try journal.commit(
                     db, messageKey: "edited-word", author: .owner, turnID: nil, createdAt: stamp)
@@ -138,12 +138,12 @@ import Testing
         try await withJournalStore { store in
             _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
             _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
-            try await addTombstone(store, span: "Shivon", term: "Siobhan")
+            try await addTombstone(store, span: "Safeer", term: "Szaphir")
             _ = try await store.learn(
                 pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction, from: .notKept)
             let set = try #require(try await store.clearLearned())
             _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad", from: .notKept)
-            try await addTombstone(store, span: "Shivon", term: "Siobhan")
+            try await addTombstone(store, span: "Safeer", term: "Szaphir")
 
             #expect(try await store.undoChangeSet(id: set, at: Date()).state == .undone)
             let candidates = try await store.learnCandidates()
@@ -158,13 +158,13 @@ import Testing
     @Test func undoingAnAliasRemovalSkipsAnAliasThatExistsAgain() async throws {
         try await withJournalStore { store in
             try await store.withWrite { db in
-                try insertEntry(db, id: "e1", term: "Siobhan", folded: "siobhan")
+                try insertEntry(db, id: "e1", term: "Szaphir", folded: "szaphir")
             }
-            _ = try await store.editWord(id: "e1", term: "Siobhan", aliases: ["Shivon"])
-            let removed = try #require(try await store.editWord(id: "e1", term: "Siobhan", aliases: []))
-            _ = try await store.editWord(id: "e1", term: "Siobhan", aliases: ["Shivon"])
+            _ = try await store.editWord(id: "e1", term: "Szaphir", aliases: ["Safeer"])
+            let removed = try #require(try await store.editWord(id: "e1", term: "Szaphir", aliases: []))
+            _ = try await store.editWord(id: "e1", term: "Szaphir", aliases: ["Safeer"])
             #expect(try await store.undoChangeSet(id: removed, at: Date()).state == .undone)
-            #expect(try await store.aliases(entryID: "e1").map(\.text) == ["Shivon"])
+            #expect(try await store.aliases(entryID: "e1").map(\.text) == ["Safeer"])
         }
     }
 
@@ -174,15 +174,15 @@ import Testing
         try await withJournalStore { store in
             let learned = try #require(
                 try await store.learn(
-                    pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, from: .notKept))
+                    pairs: [LearnedPair(wrong: "Safeer", right: "Szaphir")], via: .correction, from: .notKept))
             let entry = try #require(try await store.dictionaryEntries().first)
             let edited = try #require(
-                try await store.editWord(id: entry.id, term: "Siobhan", aliases: ["Shivon", "Shiv"]))
+                try await store.editWord(id: entry.id, term: "Szaphir", aliases: ["Safeer", "Saf"]))
             let result = try await store.undoChangeSet(id: learned, at: Date())
             #expect(result.state == .undone)
             #expect(result.keptFields == ["dictionary_entry"])
-            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
-            #expect(try await store.aliases(entryID: entry.id).map(\.text) == ["Shiv"])
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Szaphir"])
+            #expect(try await store.aliases(entryID: entry.id).map(\.text) == ["Saf"])
             #expect(try await store.undoChangeSet(id: edited, at: Date()).keptFields.isEmpty)
             #expect(try await store.aliases(entryID: entry.id).isEmpty)
         }
@@ -192,25 +192,25 @@ import Testing
     @Test func undoingAnEditKeepsLaterValuesAndUsage() async throws {
         try await withJournalStore { store in
             try await store.withWrite { db in
-                try insertEntry(db, id: "e1", term: "Siobhan", folded: "siobhan")
+                try insertEntry(db, id: "e1", term: "Szaphir", folded: "szaphir")
             }
             let starred = try #require(try await store.setStarred(id: "e1", starred: true))
-            let renamed = try #require(try await store.editWord(id: "e1", term: "Siobhán"))
+            let renamed = try #require(try await store.editWord(id: "e1", term: "Szaphír"))
             try await store.recordUse(entryIDs: ["e1"])
             let first = try await store.undoChangeSet(id: renamed, at: Date())
             #expect(first.keptFields.isEmpty)
             let second = try await store.undoChangeSet(id: starred, at: Date())
             #expect(second.keptFields.isEmpty)
             let entry = try #require(try await store.dictionaryEntries().first)
-            #expect(entry.term == "Siobhan")
+            #expect(entry.term == "Szaphir")
             #expect(entry.starred == false)
             #expect(entry.hitCount == 1)
 
-            let renamedAgain = try #require(try await store.editWord(id: "e1", term: "Siobhán"))
-            _ = try await store.editWord(id: "e1", term: "Shevaun")
+            let renamedAgain = try #require(try await store.editWord(id: "e1", term: "Szaphír"))
+            _ = try await store.editWord(id: "e1", term: "Saphyre")
             let kept = try await store.undoChangeSet(id: renamedAgain, at: Date())
             #expect(kept.keptFields.contains("term"))
-            #expect(try await store.dictionaryEntries().first?.term == "Shevaun")
+            #expect(try await store.dictionaryEntries().first?.term == "Saphyre")
         }
     }
 

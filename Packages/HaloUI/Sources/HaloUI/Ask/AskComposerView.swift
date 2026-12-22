@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import SwiftUI
 
 /// The Ask composer (composer spec R2.1, R2.7 to R2.9; add-ask D11): a 24 pt card with an optional notice line, the
@@ -7,6 +8,7 @@ import SwiftUI
 /// by width change them.
 public struct AskComposerView: View {
     @Binding var text: String
+    @Binding private var origins: [AskInputSpan]
     @Binding private var webQuery: String
     let state: AskComposerState
     let actions: AskComposerActions
@@ -26,6 +28,7 @@ public struct AskComposerView: View {
 
     public init(
         text: Binding<String>,
+        origins: Binding<[AskInputSpan]> = .constant([]),
         webQuery: Binding<String> = .constant(""),
         state: AskComposerState,
         actions: AskComposerActions,
@@ -35,6 +38,7 @@ public struct AskComposerView: View {
         onControlFrames: (@MainActor ([AskComposerControl: CGRect]) -> Void)? = nil
     ) {
         _text = text
+        _origins = origins
         _webQuery = webQuery
         self.state = state
         self.actions = actions
@@ -63,6 +67,7 @@ public struct AskComposerView: View {
             }
             AskComposerField(
                 text: $text,
+                origins: $origins,
                 placeholder: state.placeholder,
                 shortPlaceholder: state.shortPlaceholder,
                 maxLines: state.maxLines,
@@ -70,6 +75,8 @@ public struct AskComposerView: View {
                 dictating: state.isLive,
                 increaseContrast: appearance.increaseContrast,
                 handle: fieldHandle,
+                // The marks count UTF-16 units, which differ between two spellings of one accent.
+                comparesUTF8Bytes: true,
                 isLongPaste: isLongPaste,
                 actions: fieldActions
             )
@@ -147,11 +154,14 @@ public struct AskComposerView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(notice.token.color)
                 .accessibilityHidden(true)
-            Text(notice.text)
-                .haloTextStyle(HaloTokens.Typography.callout)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(notice.text)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let box = notice.box { AskMemoryBox(box: box, tick: actions.tickNotice) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let title = notice.actionTitle {
                 AskInlineButton(title: title, action: actions.noticeAction).fixedSize()
             }

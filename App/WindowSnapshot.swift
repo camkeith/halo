@@ -236,7 +236,7 @@
                     }, open: C.openHiddenList),
                 elsewhere("calendar-popover-updated-elsewhere", "dinner") {
                     $0.update(itemID: "dinner") {
-                        $0.fields.title = "Dinner with Jordan and Sam"
+                        $0.fields.title = "Dinner with Jon and Cameron"
                         $0.fields.location = "Nopa, 560 Divisadero St"
                     }
                 },
@@ -332,7 +332,7 @@
                 popover(
                     "calendar-popover-day-overflow-live", monthOverflow,
                     open: C.openOverflow(holding: "dinner") { backend in
-                        backend.update(itemID: "dinner") { $0.fields.title = "Dinner with Jordan and Sam" }
+                        backend.update(itemID: "dinner") { $0.fields.title = "Dinner with Jon and Cameron" }
                         backend.remove(itemID: "pto-alex")
                     }),
                 popover(
@@ -415,6 +415,36 @@
             ("library-vault-importing", { L.vaultSources(.importing) }),
             ("library-vault-interrupted", { L.vaultSources(.interrupted) }),
             ("library-vault-changed", { L.vaultSources(.changed) }),
+            // add-agent-memory: the Memory section over a temporary library per window (`MemoryFixtures`), offered in
+            // these windows also while the shipping registry leaves it out.
+            ("memory-empty", { MemoryFixtures.window(.empty) }),
+            ("memory-list", { MemoryFixtures.window(.full) }),
+            ("memory-list-past", { MemoryFixtures.window(.past) }),
+            ("memory-list-search", { MemoryFixtures.window(.search) }),
+            ("memory-list-no-match", { MemoryFixtures.window(.noMatch) }),
+            ("memory-list-limit", { MemoryFixtures.window(.limit) }),
+            ("memory-list-off", { MemoryFixtures.window(.off) }),
+            ("memory-list-not-passed", { MemoryFixtures.window(.notPassed) }),
+            ("memory-detail", { MemoryFixtures.window(.detail) }),
+            ("memory-detail-taken", { MemoryFixtures.window(.taken) }),
+            ("memory-detail-in-trash", { MemoryFixtures.window(.inTrash) }),
+            ("memory-detail-history", { MemoryFixtures.window(.history) }),
+            ("memory-new", { MemoryFixtures.window(.new) }),
+            ("memory-edit", { MemoryFixtures.window(.edit) }),
+            ("memory-edit-change", { MemoryFixtures.editor(.asksChange) }),
+            ("memory-edit-changed", { MemoryFixtures.editor(.asksChange, isWrong: false) }),
+            ("memory-replace", { MemoryFixtures.editor(.asksReplace("Jon sits on floor 3"), title: "New Memory") }),
+            ("memory-end", { MemoryFixtures.window(.end) }),
+            ("memory-forget-simple", { MemoryFixtures.window(.forgetSimple) }),
+            ("memory-forget", { MemoryFixtures.window(.forget) }),
+            ("memory-forget-searching", { MemoryFixtures.window(.forgetSearching) }),
+            ("memory-forget-shown", { MemoryFixtures.window(.forgetShown) }),
+            ("memory-forget-saving", { MemoryFixtures.forgetWhileSaving() }),
+            ("memory-forget-all", { MemoryFixtures.window(.forgetAll) }),
+            ("memory-remove-version", { MemoryFixtures.window(.removeVersion) }),
+            ("memory-delete-question", { MemoryFixtures.window(.keepQuestion) }),
+            ("memory-trash-notice", { MemoryFixtures.window(.trashNotice) }),
+            ("memory-forget-source", { MemoryFixtures.window(.forgetSource) }),
             // ship-graph: the live sections over a temporary library per window (`GraphFixtures`).
             ("graph-people", { GraphFixtures.window(.people) }),
             ("graph-people-new", { GraphFixtures.window(.newPeople) }),
@@ -625,6 +655,8 @@
             ("ask-settings-web-exa", { S.askWebWindow(.exa) }),
             ("ask-settings-keep-question", { S.askRetentionWindow() }),
             ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
+            ("ask-settings-memory", { S.askMemoryWindow() }),
+            ("ask-settings-memory-delete-all", { S.askMemoryWindow(going: true) }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-search", { S.modelsSearchWindow(nil) }),
@@ -758,7 +790,14 @@
             ),
             ("notification-toast-meeting-others-silent", { meetingToast(.othersSilent) }),
             ("notification-toast-meeting-others-unavailable", { meetingToast(.othersUnavailable) }),
-            ("notification-toast-meeting-consent-reminder", { meetingToast(.consentReminder) }),
+            (
+                "notification-toast-meeting-consent-reminder",
+                { meetingToast(.consentReminder(tellsSpeakersApart: false)) }
+            ),
+            (
+                "notification-toast-meeting-consent-reminder-speakers",
+                { meetingToast(.consentReminder(tellsSpeakersApart: true)) }
+            ),
             ("notification-toast-meeting-recovered", { meetingToast(.recovered(count: 1)) }),
             ("notification-toast-meeting-disk-low", { meetingToast(.diskLow(freeBytes: 1_540_000_000)) }),
             ("notification-toast-meeting-disk-too-low", { meetingToast(.diskTooLow) }),
@@ -774,6 +813,20 @@
             ("meeting-failed", { M.window(.failed) }),
             ("meeting-language-note", { M.window(.languageNote) }),
             ("meeting-echo-note", { M.window(.echoNote) }),
+            ("meeting-speakers", { M.window(.speakers) }),
+            ("meeting-speakers-in-room", { M.window(.speakersInRoom) }),
+            ("meeting-speakers-sheet", { M.window(.speakers, dialog: .speakers(focus: "b")) }),
+            ("meeting-speakers-sheet-refused", { M.window(.speakers, dialog: .speakers(focus: "b", typed: "Me")) }),
+            ("meeting-speakers-sheet-no-model", { M.window(.final, dialog: .speakers(focus: nil)) }),
+            ("meeting-speakers-redo", { M.window(.speakers, dialog: .redo(.redoFinalTranscript)) }),
+            ("meeting-replay-ready", { M.replay(.ready) }),
+            ("meeting-replay-playing", { M.replay(.playing) }),
+            ("meeting-replay-jump", { M.replay(.jump) }),
+            ("meeting-replay-jump-narrow", { M.replay(.jumpNarrow) }),
+            ("meeting-replay-narrow", { M.replay(.narrow) }),
+            ("meeting-replay-words", { M.replay(.words) }),
+            ("meeting-replay-words-contrast", { M.replay(.wordsContrast) }),
+            ("meeting-replay-words-cited", { M.replay(.wordsCited) }),
             ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),
             ("meeting-rename-call-audio", { M.window(.final, dialog: .renameCallAudio) }),
             ("meeting-redact-confirmation", { MeetingSummaryFixtures.redact() }),
@@ -789,6 +842,9 @@
             ("meeting-summary-memory", { MeetingSummaryFixtures.window(.memory) }),
             ("meeting-summary-no-model", { MeetingSummaryFixtures.window(.missing) }),
             ("meeting-summary-8gb", { MeetingSummaryFixtures.window(.missingSmall) }),
+            ("meeting-summary-model-inaccurate", { MeetingSummaryFixtures.window(.inaccurate) }),
+            ("meeting-summary-model-untested", { MeetingSummaryFixtures.window(.untested) }),
+            ("meeting-summary-model-inaccurate-written", { MeetingSummaryFixtures.window(.inaccurateWritten) }),
             ("meeting-summary-too-short", { MeetingSummaryFixtures.window(.short) }),
             ("meeting-summary-unsupported", { MeetingSummaryFixtures.window(.unsupported) }),
             ("meeting-action-items", { MeetingSummaryFixtures.actionItems() }),
@@ -803,6 +859,23 @@
             ("settings-meetings", { S.meetingsWindow(installed: false) }),
             ("settings-meetings-installed", { S.meetingsWindow(installed: true) }),
             ("settings-meetings-top", { S.meetingsWindow(installed: false, atTop: true) }),
+            (
+                "settings-meetings-summary-model",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(
+                            model: .unsuitable(ModelRegistry.qwen35_4B), choices: [ModelRegistry.qwen35_9B]))
+                }
+            ),
+            (
+                "settings-meetings-summary-memory",
+                {
+                    S.meetingsWindow(
+                        installed: false, atTop: true,
+                        summaryNote: MeetingSummaryMapping.settingsNote(model: .missing, choices: []))
+                }
+            ),
             ("settings-privacy-meetings", { S.privacyMeetingsWindow(shortening: false) }),
             ("settings-privacy-meetings-shorten", { S.privacyMeetingsWindow(shortening: true) }),
             // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,
@@ -1274,6 +1347,12 @@
             let underlying: any Error
         }
 
+        /// One appearance whose window or `afterShow` hook failed before its capture, so the failure names the entry.
+        struct HookFailure: Error {
+            let file: String
+            let underlying: any Error
+        }
+
         /// The waits before the second and third capture of one appearance. ScreenCaptureKit's screenshot fails now
         /// and then with `SCStreamErrorDomain` -3811 (`SCStreamErrorInternalError`) when the window server returns no
         /// image, most often while other apps are capturing or taking focus in the same session; a capture moments
@@ -1491,7 +1570,13 @@
                     // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
                     try await NoteFixtures.prepare(window)
                     try await GraphFixtures.prepare(window)
-                    let closePopover = try await show(window, entry: entry, appearance: appearance)
+                    try await MemoryFixtures.prepare(window)
+                    let closePopover: (@MainActor () -> Void)?
+                    do {
+                        closePopover = try await show(window, entry: entry, appearance: appearance)
+                    } catch {
+                        throw HookFailure(file: "\(entry.name)-\(label).png", underlying: error)
+                    }
                     defer { closePopover?() }
                     if !isGuide(window) {
                         var isKey = related(window).contains(where: \.isKeyWindow)
@@ -1528,6 +1613,7 @@
             }
             NoteFixtures.removeStores()
             GraphFixtures.removeStores()
+            MemoryFixtures.removeStores()
         }
 
         private static func requiredChildCount(for name: String) -> Int {
@@ -1650,6 +1736,8 @@
             if let failure = error as? CaptureFailure {
                 return "\(failure.file): \(describe(failure.underlying)) after \(failure.attempts) attempts"
             }
+            if let failure = error as? HookFailure { return "\(failure.file): \(describe(failure.underlying))" }
+            if let error = error as? CalendarSnapshotError { return "CalendarSnapshotError.\(error)" }
             let nsError = error as NSError
             return "\(type(of: error)) \(nsError.domain) \(nsError.code)"
         }

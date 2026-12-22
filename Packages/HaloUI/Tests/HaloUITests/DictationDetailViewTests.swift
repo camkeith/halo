@@ -78,12 +78,12 @@ import Testing
     /// add-personalization D10: a replacement's words carry a dotted underline in `ink-3`, the letters stay `ink`, and
     /// the rest of the text has no underline.
     @Test func replacementWordsHaveADottedInkThreeUnderline() throws {
-        let text = "send it to Siobhan"
+        let text = "send it to Szaphir"
         let input = DictationDetailInput(
             id: "a", createdAt: Date(timeIntervalSince1970: 1_796_306_520), rawText: text,
             replacements: [
                 DictationReplacementInput(
-                    ordinal: 0, original: "Shivon", replacement: "Siobhan", kind: .alias, source: .dictionary)
+                    ordinal: 0, original: "Safeer", replacement: "Szaphir", kind: .alias, source: .dictionary)
             ])
         let detail = DictationsViewState.detail(input, showFineness: true, clock: Self.clock)
         let reading = DictationDetailScrollView.reading(text, markers: detail.markers)

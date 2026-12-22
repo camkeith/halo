@@ -479,10 +479,10 @@
         private static var clipboardItem: DictationDetailInput {
             var input = item(
                 "fixture-clipboard", day: 3, hour: 15, minute: 40, app: "Slack", seconds: 5,
-                text: "thanks Marid share link", cleaned: "Thanks Mairéad. Here is the link:")
+                text: "thanks Camron share link", cleaned: "Thanks Cameron. Here is the link:")
             input.replacements = [
                 DictationReplacementInput(
-                    ordinal: 0, original: "Marid", replacement: "Mairéad", kind: .alias, source: .learned),
+                    ordinal: 0, original: "Camron", replacement: "Cameron", kind: .alias, source: .learned),
                 DictationReplacementInput(
                     ordinal: 1, original: "share link", replacement: "Here is the link:", kind: .snippet,
                     source: .snippet, clipboardMissing: true),
@@ -494,15 +494,15 @@
         private static var learnedItem: DictationDetailInput {
             var input = item(
                 "fixture-learned", day: 3, hour: 15, minute: 25, app: "Notes", seconds: 7,
-                text: "John Miller and Neal will review the pgvector numbers on Friday.",
-                cleaned: "Jon Miller and Neal will review the pgvector numbers on Friday.")
-            input.correctedText = "Jon Miller and Neil will review the pgvector numbers on Friday."
+                text: "John Miller and Kameron will review the pgvector numbers on Friday.",
+                cleaned: "Jon Miller and Kameron will review the pgvector numbers on Friday.")
+            input.correctedText = "Jon Miller and Cameron will review the pgvector numbers on Friday."
             input.replacements = [
                 DictationReplacementInput(
                     ordinal: 0, original: "John Miller", replacement: "Jon Miller", kind: .alias,
                     source: .dictionary)
             ]
-            input.learned = [DictationLearnedPair(wrong: "Neal", right: "Neil")]
+            input.learned = [DictationLearnedPair(wrong: "Kameron", right: "Cameron")]
             return input
         }
 

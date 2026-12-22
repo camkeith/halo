@@ -95,10 +95,14 @@ import Testing
         #expect(settings.keepChats == .forever)
         settings.idleTimeout = .never
         settings.keepChats = .ninetyDays
+        #expect(settings.usesMemory)
+        settings.usesMemory = false
         let reread = AskSettings(defaults: defaults)
         #expect(reread.idleTimeout == .never)
         #expect(reread.keepChats == .ninetyDays)
+        #expect(!reread.usesMemory && !reread.memory.isUsed)
         reread.reset()
+        #expect(reread.memory.isUsed && AskSettings(defaults: defaults).usesMemory)
         #expect(AskSettings(defaults: defaults).keepChats == .forever)
         #expect(AskSettings(defaults: defaults).idleTimeout == .fifteenMinutes)
     }
@@ -141,6 +145,7 @@ import Testing
     @MainActor @Observable final class FakeWorld {
         var report = OnboardingFixtures.granted
         var running = false
+        var termsAccepted = true
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
         var downloads: [String] = []
@@ -174,6 +179,7 @@ import Testing
             fetchSpeech: { SettingsFixtures.readySpeech },
             readSpeech: { SettingsFixtures.readySpeech },
             ultraDownloading: { false },
+            termsAccepted: { world.termsAccepted },
             makeCapture: {
                 let capture = OnboardingModelTests.FakeCapture()
                 world.captures.append(capture)
@@ -925,6 +931,17 @@ import Testing
         #expect(world.captures.count == 2)
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         #expect(!controller.meterRunning)
+    }
+
+    @Test func noMeterBeforeTheTerms() throws {
+        let world = FakeWorld()
+        world.termsAccepted = false
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        controller.show()
+        defer { controller.window?.close() }
+        controller.windowDidBecomeKey(Self.key)
+        #expect(!controller.meterRunning)
+        #expect(world.captures.isEmpty)
     }
 
     @Test func noMeterWithoutTheMicrophone() throws {

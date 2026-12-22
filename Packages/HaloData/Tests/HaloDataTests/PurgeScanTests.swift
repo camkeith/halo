@@ -66,7 +66,7 @@ import Testing
         try await appendInChunks(store, id: id, samples: sineSamples(16_000))
         var fields = textFields("said \(token)")
         fields.replacements = [
-            StoredReplacement(original: token, replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+            StoredReplacement(original: token, replacement: "Szaphir", occurrence: 0, kind: .alias, source: .dictionary)
         ]
         try await store.finishDictationJournal(id: id, text: fields)
         let key = LocalStore.key(id)

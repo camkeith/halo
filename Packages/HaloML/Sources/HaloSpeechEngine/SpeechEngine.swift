@@ -29,6 +29,11 @@ public actor SpeechEngine {
     private var echoCanceller: Task<(any EchoCanceller)?, Never>?
     /// Open dictation and live meeting sessions; while any is open the scheduler holds the P3 class (D8).
     private let blocking: OSAllocatedUnfairLock<Int>
+    /// When the last of them closed; a speaker separation waits one more second after it (add-meeting-speakers D3).
+    private let lastBlockingClose = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+    private let clock: SpeechClock
+    private let separationSpec: ModelSpec
+    private let separationLoader: SpeakerSeparationLoader
     private let boostDeadline: BoostDeadline
     /// The word-boosting model; the responder calls it directly for `prepareBoosting` and `setVocabulary`.
     public nonisolated let boosting: WordBoosting
@@ -59,9 +64,14 @@ public actor SpeechEngine {
         cleanup: CleanupEngine = CleanupEngine(),
         boostBackend: any BoostBackend = CtcBoostBackend(),
         boostSpec: ModelSpec = HaloCore.ModelRegistry.parakeetCtc110m,
-        boostDeadline: BoostDeadline? = nil
+        boostDeadline: BoostDeadline? = nil,
+        separationSpec: ModelSpec = HaloCore.ModelRegistry.speakerSeparation,
+        separationLoader: @escaping SpeakerSeparationLoader = SpeakerSeparator.liveLoader
     ) {
         self.cleanup = cleanup
+        self.clock = clock
+        self.separationSpec = separationSpec
+        self.separationLoader = separationLoader
         let blocking = OSAllocatedUnfairLock(initialState: 0)
         self.blocking = blocking
         self.scheduler = AneScheduler(clock: clock, postJobsBlocked: { blocking.withLock { $0 > 0 } })
@@ -88,6 +98,7 @@ public actor SpeechEngine {
     public nonisolated func sessionClosed(_ kind: SpeechSessionKind) {
         guard Self.blocksPostJobs(kind) else { return }
         blocking.withLock { $0 = max(0, $0 - 1) }
+        lastBlockingClose.withLock { $0 = clock() }
         let scheduler = scheduler
         Task { await scheduler.dispatchIfIdle() }
     }
@@ -232,7 +243,8 @@ public actor SpeechEngine {
             }
             let session = MeetingRepass(
                 decoder: decoder, scheduler: scheduler, engine: engine, language: language, echo: echo, voice: voice,
-                gatedRanges: gatedRanges, echoNotRemoved: wantsEcho && canceller == nil)
+                gatedRanges: gatedRanges, echoNotRemoved: wantsEcho && canceller == nil,
+                separation: request.separateSpeakers == true ? speakerSeparation() : nil)
             return .success((engine, session))
         case .dictation, .alwaysOn, .history, .selfTest:
             return .failure(.engineFailed(description: "not a meeting session kind"))
@@ -252,6 +264,22 @@ public actor SpeechEngine {
         let detector = await task.value
         if detector == nil, voiceDetector == task { voiceDetector = nil }
         return detector
+    }
+
+    /// A repass's speaker separation (add-meeting-speakers D2 to D4), nil when the model is not installed. The model
+    /// is verified and loaded only when the pass reaches its end, and dropped with the pass; the gate pauses it while a
+    /// dictation or live meeting is open and for one second after.
+    func speakerSeparation() -> MeetingRepass.Separation? {
+        let (root, spec, load) = (root, separationSpec, separationLoader)
+        guard FileManager.default.fileExists(atPath: ModelStoreLocation.installDirectory(for: spec, root: root).path)
+        else {
+            HaloLog.speech.notice("meeting speakers failed reason=model")
+            return nil
+        }
+        let (blocking, lastClose, clock) = (blocking, lastBlockingClose, clock)
+        let gate = SeparationGate(
+            openSessions: { blocking.withLock { $0 } }, lastClosed: { lastClose.withLock { $0 } }, now: clock)
+        return MeetingRepass.Separation(load: { await Self.loadVerified(spec, root: root, load: load) }, gate: gate)
     }
 
     private func loadedEchoCanceller() async -> (any EchoCanceller)? {

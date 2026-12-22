@@ -2,7 +2,7 @@ import HaloCore
 import Testing
 
 @Suite struct CalibrationRulesTests {
-    private let common = CommonWords(notCommon: ["pria", "cuttle", "priya", "preeya", "maya", "shivon", "ya"])
+    private let common = CommonWords(notCommon: ["pria", "cuttle", "priya", "preeya", "maya", "safeer", "ya"])
     private let glossary = Glossary(
         entries: [
             GlossaryEntry(
@@ -67,7 +67,7 @@ import Testing
         #expect(verdict("Pria") == .removed("Pria"))
         #expect(verdict("pre") == .common("pre"))
         #expect(verdict("Prea") == .undone("Prea"))
-        #expect(verdict("Shivon") == .spelling("Shivon"))
+        #expect(verdict("Safeer") == .spelling("Safeer"))
     }
 
     @Test func spelledLettersAreNotCommonWords() {
@@ -98,7 +98,7 @@ import Testing
 
     /// Every spelling offered by default is one snap applies to a lowercase dictation, as a learned alias.
     @Test func offeredSpellingsWorkInSnap() {
-        for form in ["pria", "pre ya", "shivon"] {
+        for form in ["pria", "pre ya", "safeer"] {
             #expect(verdict(form) == .spelling(form))
             let taught = Glossary(entries: [
                 GlossaryEntry(

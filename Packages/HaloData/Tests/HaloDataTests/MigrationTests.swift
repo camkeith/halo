@@ -40,6 +40,8 @@ import Testing
         "v39-meeting-summaries",
         "v41-semantic-index",
         "v43-learned-sources",
+        "v44-agent-memory",
+        "v46-meeting-speakers",
     ]
     private let timingColumns = [
         "speech_ms", "word_count", "tz_offset_min", "previous_speech_ms", "previous_word_count",
@@ -1027,7 +1029,7 @@ import Testing
                 try db.execute(
                     sql: """
                         INSERT INTO dictionary_entry (id, term, folded, source, created_at)
-                        VALUES ('a', 'Siobhan', '', 'manual', '2026-12-06T00:00:00.000Z')
+                        VALUES ('a', 'Szaphir', '', 'manual', '2026-12-06T00:00:00.000Z')
                         """)
             }
         }

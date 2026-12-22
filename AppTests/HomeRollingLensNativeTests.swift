@@ -61,6 +61,8 @@ extension LibraryWindowModelTests {
         let controller = MainWindowController(model: library, dictations: dictations, calendar: section)
         let window = controller.window
         defer { window.close() }
+        // Above other apps' windows, which would hide the calendar from its reads (see `showUnoccluded`).
+        window.level = .floating
         try await PickerRig.activate(window)
         try await requirePickerCondition("the All time Lens menu") {
             self.lensRangeButton(in: window, titled: "All time") != nil

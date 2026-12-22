@@ -49,6 +49,10 @@ enum MeetingStartSource: Sendable, Equatable {
         var now: @MainActor () -> Date
         var hostNow: @Sendable () -> UInt64
         var timebase: MachTimebase
+        /// Whether the current Terms are accepted: nothing records before that, as with dictation.
+        var termsAccepted: @MainActor () -> Bool
+        /// Whether the speaker model is installed and verified (add-meeting-speakers D11).
+        var speakerModelReady: @MainActor () -> Bool
     }
 
     /// A stopped meeting that Resume can continue for 2 minutes after `availableAt` (D12). The gap stored on
@@ -147,6 +151,8 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored var onRetireToast: (@MainActor (String) -> Void)?
     /// A toast's Delete moved the meeting to Trash: the library registers Undo for the change set (TRASH FIRST).
     @ObservationIgnored var onTrashedMeeting: (@MainActor (String, String) -> Void)?
+    /// A start that waits for the Terms: the owner agrees, then starts again.
+    @ObservationIgnored var onTermsNeeded: (@MainActor () -> Void)?
     /// Opens the first-use window (D14); its Continue calls `consentContinued()`.
     @ObservationIgnored var onFirstUse: (@MainActor () -> Void)?
     @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
@@ -234,6 +240,10 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Starts a meeting. The first start opens the first-use window instead and waits for its Continue (D14).
     func start(source: MeetingStartSource) async {
         guard live == nil, !starting, !stopping, pendingStart == nil else { return }
+        guard dependencies.termsAccepted() else {
+            onTermsNeeded?()
+            return
+        }
         guard dependencies.settings.consentShown else {
             pendingStart = source
             onFirstUse?()
@@ -379,10 +389,13 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     /// Reruns the final pass on the kept audio, in `language` when given (Retry, Redo Final Transcript, D11).
-    func redoFinalTranscript(meetingID id: String, language: DictationLanguage? = nil) async {
+    func redoFinalTranscript(
+        meetingID id: String, language: DictationLanguage? = nil, comparesVoices: Bool = false
+    ) async {
         guard live?.id != id else { return }
         do {
-            try await dependencies.store.prepareFinalTranscript(id: id, language: language?.rawValue)
+            try await dependencies.store.prepareFinalTranscript(
+                id: id, language: language?.rawValue, comparesVoices: comparesVoices)
         } catch {
             return
         }
@@ -532,12 +545,14 @@ enum MeetingStartSource: Sendable, Equatable {
         let link = dependencies.calendar.linkAtStart(permit: permit)
         let language = dependencies.language()
         let now = dependencies.now()
+        // Fixed at the start, so the consent notice and the pass agree (D11).
+        let comparesVoices = dependencies.settings.separateSpeakers && dependencies.speakerModelReady()
         let id: String
         do {
             id = try await dependencies.store.createMeeting(
                 createdAt: now, title: link?.title, sourceApp: candidate?.name, inPerson: inPerson,
                 language: language.rawValue, calendarSeriesKey: link?.seriesKey, occurrenceDate: link?.occurrenceDate,
-                calendarProof: link?.proof)
+                calendarProof: link?.proof, comparesVoices: comparesVoices)
         } catch {
             HaloLog.app.notice("meeting state=notStarted")
             return
@@ -567,7 +582,9 @@ enum MeetingStartSource: Sendable, Equatable {
         live.calendarEnd = link?.end
         HaloLog.app.notice("meeting others=\((captured ?? .unknown).rawValue, privacy: .public)")
         if let free, free < Self.warnBelowBytes { notify(.diskLow(freeBytes: free)) }
-        if !firstUse, dependencies.settings.consentReminder { notify(.consentReminder) }
+        if !firstUse, dependencies.settings.consentReminder {
+            notify(.consentReminder(tellsSpeakersApart: comparesVoices))
+        }
         if !inPerson, !dependencies.settings.presentingHintShown {
             dependencies.settings.presentingHintShown = true
             notify(.presentingHint(chord: dependencies.presentingChord()))
@@ -836,7 +853,7 @@ enum MeetingStartSource: Sendable, Equatable {
     /// notice as a toast, which the notice center announces once. `perform` runs the toast's buttons; by default the
     /// ones that need no meeting (Open Settings, Copy Message). Internal so tests can route every notice.
     func notify(_ notice: MeetingNotice, perform: (@MainActor (MeetingNoticeAction) -> Bool)? = nil) {
-        let perform = perform ?? { [weak self] action in self?.standardAction(action) ?? false }
+        let perform = perform ?? { [weak self] action in self?.standardAction(action, for: notice) ?? false }
         guard let toast = MeetingToasts.toast(for: notice, perform: perform) else {
             onNotice?(notice)
             dependencies.announcer.announce(notice)
@@ -845,13 +862,15 @@ enum MeetingStartSource: Sendable, Equatable {
         _ = onToast?(notice, toast)
     }
 
-    private func standardAction(_ action: MeetingNoticeAction) -> Bool {
+    private func standardAction(_ action: MeetingNoticeAction, for notice: MeetingNotice) -> Bool {
         switch action {
         case .openSettings:
             onOpenSettings?()
             return true
         case .copyMessage:
-            guard dependencies.pasteboard.copyPlain(MeetingNotice.consentMessage) else { return false }
+            let speakers = if case .consentReminder(true) = notice { true } else { false }
+            let message = MeetingNotice.consentMessage(tellsSpeakersApart: speakers)
+            guard dependencies.pasteboard.copyPlain(message) else { return false }
             dependencies.announcer.announceCopied()
             return true
         case .record, .notNow, .resume, .delete, .open:

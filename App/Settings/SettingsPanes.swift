@@ -298,7 +298,6 @@ enum MeetingModelRows {
     }
 
     static func row(_ spec: ModelSpec, readiness: ModelReadiness?) -> MeetingModelRow {
-        let isVoice = spec.id == ModelRegistry.sileroVad.id
         let phase: MeetingModelPhase =
             switch readiness {
             case .ready: .ready(hallmark: LedgerRow.hallmark(for: spec))
@@ -311,16 +310,29 @@ enum MeetingModelRows {
             // D12). The meeting ledger has no paused state of its own.
             case .paused, .missing, nil: .missing
             }
+        let (role, waitsFor) =
+            switch spec.id {
+            case ModelRegistry.sileroVad.id: ("Finds speech for auto-stop", "Stop after silence waits for it.")
+            case ModelRegistry.speakerSeparation.id: ("Tells speakers apart", "Speaker names wait for it.")
+            default: ("Removes echo on speakers", "Echo removal waits for it.")
+            }
         return MeetingModelRow(
-            id: spec.id, name: spec.displayName,
-            role: isVoice ? "Finds speech for auto-stop" : "Removes echo on speakers",
-            size: "\(Int((Double(spec.totalBytes) / 1_000_000).rounded())) MB",
-            waitsFor: isVoice ? "Stop after silence waits for it." : "Echo removal waits for it.", phase: phase)
+            id: spec.id, name: spec.displayName, role: role,
+            size: "\(Int((Double(spec.totalBytes) / 1_000_000).rounded())) MB", waitsFor: waitsFor, phase: phase)
     }
 
     /// The echo remover's state for a meeting page's note (D10).
     static func echo(coordinator: ResourceCoordinator?) -> MeetingEchoState {
-        switch coordinator?.readiness[ModelRegistry.localVqe.id] {
+        state(coordinator?.readiness[ModelRegistry.localVqe.id])
+    }
+
+    /// The speaker model's state for the Speakers sheet (add-meeting-speakers).
+    static func speakers(coordinator: ResourceCoordinator?) -> MeetingEchoState {
+        state(coordinator?.readiness[ModelRegistry.speakerSeparation.id])
+    }
+
+    private static func state(_ readiness: ModelReadiness?) -> MeetingEchoState {
+        switch readiness {
         case .ready: .downloaded
         case .queued, .downloading, .verifying: .downloading
         case .paused, .missing, .failed, nil: .notDownloaded
@@ -331,7 +343,8 @@ enum MeetingModelRows {
 /// Settings › Meetings from the stored meeting settings, the calendar's authorization and the models' rows.
 enum MeetingsPaneBuilder {
     static func state(
-        settings: MeetingSettings, calendar: CalendarAccess, models: [MeetingModelRow]
+        settings: MeetingSettings, calendar: CalendarAccess, models: [MeetingModelRow],
+        summaryNote: String? = nil
     ) -> MeetingsSettingsViewState {
         let audio: MeetingsSettingsViewState.Permission =
             switch settings.lastProbe {
@@ -347,7 +360,9 @@ enum MeetingsPaneBuilder {
             }
         return MeetingsSettingsViewState(
             askWhenCallStarts: settings.askWhenCallStarts, autoStopSilence: settings.autoStopSilence,
-            consentReminder: settings.consentReminder, summarizes: settings.summarizeAutomatically,
+            consentReminder: settings.consentReminder, separateSpeakers: settings.separateSpeakers,
+            summarizes: settings.summarizeAutomatically,
+            summaryNote: summaryNote,
             template: settings.summaryTemplate.rawValue,
             templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },
             meetingAudio: audio, calendar: calendarRow, models: models)

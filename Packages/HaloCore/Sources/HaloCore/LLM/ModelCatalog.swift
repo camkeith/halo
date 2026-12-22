@@ -233,7 +233,7 @@ public enum CatalogRanking {
             guard quickChecks[entry.spec.id]?.passed != false,
                 let ask = qualifiedResult(entry, .ask), let notes = qualifiedResult(entry, .notes)
             else { return nil }
-            let memory = FitEstimator.resident(geometry: entry.geometry, context: FitEstimator.notesContext)
+            let memory = notesMemory(entry)
             guard memory <= budgetBytes else { return nil }
             let rates = SpeedEstimator.rates(
                 model: entry.spec.id, geometry: entry.geometry, architecture: entry.architecture, chip: chip,
@@ -243,11 +243,8 @@ public enum CatalogRanking {
                 notesF1: notes.referenceSet?.f1 ?? 0, askReference: ask.referenceSet?.fraction ?? 0, memory: memory,
                 rates: rates, ask: ask, notes: notes)
         }
-        let mac = HardwareModelTiers.recommend(memoryBytes: memoryBytes)
-        let tierDefault = mac.assistantModelID
-        // A 35B build (the MoE models) can fit this tier's budget but has not run on such a Mac, so it is counted
-        // and not offered (update-model-picks D1).
-        let offered = eligible.filter { mac.tier != .gigabytes32 || $0.entry.architecture != .moe }
+        let tierDefault = HardwareModelTiers.recommend(memoryBytes: memoryBytes).assistantModelID
+        let offered = eligible.filter { isOffered($0.entry, memoryBytes: memoryBytes, budgetBytes: budgetBytes) }
         var ordered = offered.sorted(by: rankedBefore)
         guard let leader = ordered.first else { return nil }
         // Within a tie Halo's tests cannot order the entries, so this Mac's tier default (D10) leads.
@@ -275,6 +272,18 @@ public enum CatalogRanking {
             best: best.entry.spec.id, alternatives: alternatives,
             moreCount: eligible.count - 1 - alternatives.count,
             slowerThanTarget: slower, ties: ties)
+    }
+
+    private static func notesMemory(_ entry: CatalogEntry) -> Int64 {
+        FitEstimator.resident(geometry: entry.geometry, context: FitEstimator.notesContext)
+    }
+
+    /// Whether the entry fits this Mac's budget and Halo offers it there. A 35B build (the MoE models) can fit the
+    /// 32 GB tier's budget but has not run on such a Mac, so it is counted and not offered (update-model-picks D1).
+    public static func isOffered(_ entry: CatalogEntry, memoryBytes: UInt64, budgetBytes: Int64) -> Bool {
+        notesMemory(entry) <= budgetBytes
+            && (HardwareModelTiers.recommend(memoryBytes: memoryBytes).tier != .gigabytes32
+                || entry.architecture != .moe)
     }
 
     /// A passing Swift-gate result for `job` on the linked engine.

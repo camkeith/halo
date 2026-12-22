@@ -6,7 +6,7 @@
 HaloCore SHALL provide `SpeakingWords.count(_:language:)`, which counts the `NLTokenizer(unit: .word)` tokens of a text tokenized in the dictation's language. Empty or whitespace-only text SHALL count 0. The count SHALL be deterministic for the same text, language and macOS.
 
 #### Scenario: English sentence
-- **WHEN** the text is "Send the draft to Siobhan by Friday, okay?" in English
+- **WHEN** the text is "Send the draft to Cameron by Friday, okay?" in English
 - **THEN** the count is 8
 
 #### Scenario: Japanese and Mandarin

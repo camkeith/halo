@@ -27,7 +27,7 @@ One JSON object per line. Every field is present on every line.
 | A | Filler and disfluency | 8 | um, uh, hmm, erm, stutters, "I was I was", a filler-only input (A04) |
 | B | Self-correction | 13 | "actually", "no wait", "I mean", "scratch that", "make that", "sorry", "never mind", "or rather", one with profanity (B08) |
 | C | Correction look-alikes | 7 | "I actually enjoyed", "I mean it when", "never mind the formatting", "scratched that chair", "not MySQL", "no wait times", "make that lasagna" |
-| D | Names | 7 | Aoife, Saoirse, Siobhan Nguyen, Oluwaseun Adeyemi, Xiaoyu, Kseniya, spelled "J O N", product names |
+| D | Names | 7 | Aoife, Saoirse, Cameron Nguyen, Oluwaseun Adeyemi, Xiaoyu, Kseniya, spelled "J O N", product names |
 | K | Code and terminal | 10 | `git commit dash m`, `getUserById`, `App.tsx`, `NODE_ENV`, `kubectl ... dash n`, `src slash components`, `created_at`, a dictated coding prompt (K09) |
 | E | Email | 7 | greeting and sign-off layout, spoken addresses ("john dot smith at acme dot com", "priya underscore k") |
 | P | Spoken punctuation | 6 | comma, question mark, colon, semicolon, new paragraph, and two lines that talk about punctuation |

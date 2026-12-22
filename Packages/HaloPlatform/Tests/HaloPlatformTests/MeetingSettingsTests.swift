@@ -17,6 +17,7 @@ import Testing
         #expect(settings.askWhenCallStarts)
         #expect(settings.autoStopSilence)
         #expect(settings.consentReminder)
+        #expect(settings.separateSpeakers)
         #expect(!settings.consentShown)
         #expect(!settings.firstUseDone)
         #expect(!settings.presentingHintShown)
@@ -33,6 +34,7 @@ import Testing
         settings.askWhenCallStarts = false
         settings.autoStopSilence = false
         settings.consentReminder = false
+        settings.separateSpeakers = false
         settings.consentShown = true
         settings.firstUseDone = true
         settings.presentingHintShown = true
@@ -41,6 +43,7 @@ import Testing
         settings.lastProbe = .notGranted
 
         #expect(defaults.bool(forKey: "meetings.askWhenCallStarts") == false)
+        #expect(defaults.object(forKey: "meetings.separateSpeakers") as? Bool == false)
         #expect(defaults.string(forKey: "meetings.audioRetention") == "untilTranscribed")
         #expect(defaults.string(forKey: "meetings.othersAudioRetention") == "ninetyDays")
         #expect(defaults.string(forKey: "meetings.lastProbe") == "notGranted")
@@ -48,6 +51,7 @@ import Testing
         #expect(!reread.askWhenCallStarts)
         #expect(!reread.autoStopSilence)
         #expect(!reread.consentReminder)
+        #expect(!reread.separateSpeakers)
         #expect(reread.consentShown)
         #expect(reread.firstUseDone)
         #expect(reread.presentingHintShown)

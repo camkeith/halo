@@ -8,16 +8,20 @@ enum MeetingSummaryMapping {
     /// What this Mac can do about a missing or crowded-out model.
     struct Machine {
         var model: MeetingSummaryModel
+        /// The models that may write summaries and fit; nil when that is unknown.
+        var choices: [ModelSpec]? = nil
         var memoryBytes: UInt64
         var freeBytes: Int64
     }
 
     static func state(
         record: MeetingSummaryRecord?, activity: MeetingSummarizer.Activity?, failure: MeetingSummarizer.Failure?,
-        tooShort: Bool, machine: Machine, othersName: String, defaultTemplate: MeetingSummaryTemplate,
+        tooShort: Bool, machine: Machine, speakers: Speakers, defaultTemplate: MeetingSummaryTemplate,
         timeZone: TimeZone = .current, locale: Locale = .autoupdatingCurrent
     ) -> MeetingSummaryViewState {
-        let content = record.map { self.content($0, othersName: othersName, timeZone: timeZone, locale: locale) }
+        let content = record.map { self.content($0, speakers: speakers, timeZone: timeZone, locale: locale) }
+        // A summary that waited for a model that may not write it ends by itself.
+        let activity = machine.model.isUnsuitable ? nil : activity
         return MeetingSummaryViewState(
             progress: activity.map { progress($0, machine: machine) },
             notice: activity == nil
@@ -25,7 +29,7 @@ enum MeetingSummaryMapping {
             content: content,
             templates: MeetingSummaryTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) },
             template: record?.template ?? defaultTemplate.rawValue,
-            canSummarize: activity == nil && !tooShort && machine.model != .missing)
+            canSummarize: activity == nil && !tooShort && machine.model.mayWrite)
     }
 
     static func progress(_ activity: MeetingSummarizer.Activity, machine: Machine) -> MeetingSummaryViewState.Progress {
@@ -62,6 +66,13 @@ enum MeetingSummaryMapping {
     ) -> MeetingSummaryViewState.Notice? {
         let untouched =
             record == nil ? "The transcript is untouched." : "Your earlier summary and the transcript are untouched."
+        if case .unsuitable(let spec) = machine.model, record != nil || !(tooShort || failure == .tooShort) {
+            let reason = unsuitable(spec, machine)
+            guard record?.isStale == true else { return reason }
+            return .init(
+                text: stale, detail: [reason.text, reason.detail].compactMap(\.self).joined(separator: " "),
+                button: reason.button)
+        }
         switch failure {
         case .noModel: return missingModel(machine)
         case .tooShort: return Self.tooShort
@@ -85,7 +96,7 @@ enum MeetingSummaryMapping {
         if let record {
             return record.isStale
                 ? .init(
-                    text: "The transcript or a name changed after this summary was written.", status: .info,
+                    text: stale, status: .info,
                     button: machine.model == .missing ? nil : .summarizeAgain)
                 : nil
         }
@@ -97,28 +108,72 @@ enum MeetingSummaryMapping {
     private static let tooShort = MeetingSummaryViewState.Notice(
         text: "Too little was said to summarize.", detail: "The transcript has every word.")
 
+    private static let stale = "The transcript or a name changed after this summary was written."
+    private static let needsMemory = MeetingSummaryViewState.Notice(
+        text: "Meeting summaries need a Mac with more memory.")
+
     private static func missingModel(_ machine: Machine) -> MeetingSummaryViewState.Notice {
-        .init(
+        if machine.choices?.isEmpty == true { return needsMemory }
+        return .init(
             text: "Summaries need a language model on this Mac.",
-            detail: isSmall(machine)
-                ? "This Mac has 8 GB of memory, so a summary needs about 5 GB of it free. Halo writes it after the "
-                    + "call, when other apps leave room."
-                : "Download one once. After that, summaries are written here and nothing leaves this Mac.",
+            detail:
+                "Download \(names(machine.choices) ?? "one") once. After that, summaries are written here and nothing "
+                + "leaves this Mac.",
             button: .openModels)
+    }
+
+    private static func unsuitable(_ spec: ModelSpec, _ machine: Machine) -> MeetingSummaryViewState.Notice {
+        if machine.choices?.isEmpty == true { return needsMemory }
+        let failed = LanguageModelCoordinator.summaryVerdicts[spec.id] == false
+        return .init(
+            text: modelName(spec.id)
+                + (failed
+                    ? " isn't accurate enough for meeting summaries."
+                    : " hasn't passed Halo's test for meeting summaries."),
+            detail: names(machine.choices).map { "Choose \($0) in Settings › Models." }, button: .openModels)
+    }
+
+    /// Settings › Meetings, under the switch; nil when the main model writes summaries.
+    static func settingsNote(model: MeetingSummaryModel, choices: [ModelSpec]?) -> String? {
+        guard !model.mayWrite else { return nil }
+        if choices?.isEmpty == true { return "Needs a Mac with more memory." }
+        return names(choices).map { "Needs \($0) as the main model in Models." }
+            ?? "Needs another main model in Models."
+    }
+
+    /// "Qwen3.5-9B or Qwen4-35B-A3B (4-bit)".
+    private static func names(_ choices: [ModelSpec]?) -> String? {
+        guard let names = choices?.map({ modelName($0.id) }), !names.isEmpty else { return nil }
+        return names.joined(separator: " or ")
     }
 
     // MARK: Lines
 
+    /// Who said a cited block, named as the transcript names that line: a speaker's name or number, "Others" once the
+    /// call audio has speakers, the renamed call audio before that, and "Me" or "In the room".
+    struct Speakers {
+        var speakers: [MeetingSpeakerNames.Speaker] = []
+        var callLabel: String? = nil
+        var inPerson = false
+
+        func name(_ citation: TranscriptCitation) -> String {
+            MeetingSpeakerNames.label(
+                speakerID: citation.speakerID, track: citation.track, speakers: speakers, callLabel: callLabel,
+                inPerson: inPerson
+            ).text
+        }
+    }
+
     static func content(
-        _ record: MeetingSummaryRecord, othersName: String, timeZone: TimeZone, locale: Locale
+        _ record: MeetingSummaryRecord, speakers: Speakers, timeZone: TimeZone, locale: Locale
     ) -> MeetingSummaryViewState.Content {
         func lines(_ kind: MeetingSummaryLineKind) -> [MeetingSummaryLineState] {
-            record.lines.filter { $0.kind == kind }.map { line($0, othersName: othersName) }
+            record.lines.filter { $0.kind == kind }.map { line($0, speakers: speakers) }
         }
         var topics: [MeetingSummaryViewState.Topic] = []
         for stored in record.lines where stored.kind == .topic {
             let heading = stored.heading ?? ""
-            let state = line(stored, othersName: othersName)
+            let state = line(stored, speakers: speakers)
             if let index = topics.firstIndex(where: { $0.heading == heading }) {
                 topics[index].lines.append(state)
             } else {
@@ -127,7 +182,7 @@ enum MeetingSummaryMapping {
         }
         func actions(suggested: Bool) -> [MeetingActionState] {
             record.lines.filter { $0.kind == .action && ($0.status == .suggested) == suggested }
-                .map { action($0, othersName: othersName) }
+                .map { action($0, speakers: speakers) }
         }
         return .init(
             overview: lines(.overview), decisions: lines(.decision),
@@ -138,20 +193,20 @@ enum MeetingSummaryMapping {
                 timeZone: timeZone, locale: locale))
     }
 
-    static func line(_ line: MeetingSummaryLine, othersName: String) -> MeetingSummaryLineState {
+    static func line(_ line: MeetingSummaryLine, speakers: Speakers) -> MeetingSummaryLineState {
         MeetingSummaryLineState(
             id: line.id, text: line.text, isReworded: line.isReworded,
             anchors: line.citations.map { citation in
-                let speaker = citation.track == .me ? MeetingViewState.meLabel : othersName
+                let speaker = speakers.name(citation)
                 return MeetingSummaryAnchor(
                     id: citation.blockID, segmentIDs: citation.segmentIDs, startMilliseconds: citation.startMs,
-                    quote: citation.quote.map { "\(speaker): \($0)" })
+                    quote: citation.quote.map { "\(MeetingSpeakerNames.isolated(speaker)): \($0)" })
             })
     }
 
-    static func action(_ line: MeetingSummaryLine, othersName: String) -> MeetingActionState {
+    static func action(_ line: MeetingSummaryLine, speakers: Speakers) -> MeetingActionState {
         MeetingActionState(
-            line: self.line(line, othersName: othersName),
+            line: self.line(line, speakers: speakers),
             status: line.status.flatMap { MeetingActionStatus(rawValue: $0.rawValue) } ?? .open, owner: line.owner,
             duePhrase: line.duePhrase, dueDay: line.dueDay)
     }

@@ -45,11 +45,11 @@ import Testing
         // add-personalization D16: word boosting's state as a code; no dictionary word reaches the report.
         #expect(text.contains("boosting=notInstalled"))
         var failed = Self.inputs
-        failed.speech?.boosting = .failed(description: "\(NSHomeDirectory())/Models Siobhan")
+        failed.speech?.boosting = .failed(description: "\(NSHomeDirectory())/Models Szaphir")
         let failedText = DiagnosticsInputs.reportText(failed)
         #expect(failedText.contains("boosting=failed"))
         #expect(!failedText.contains(NSHomeDirectory()))
-        for word in ["Siobhan", "pgvector", "Shivon"] {
+        for word in ["Szaphir", "pgvector", "Safeer"] {
             #expect(!failedText.contains(word))
         }
     }

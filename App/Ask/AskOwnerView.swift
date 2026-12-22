@@ -393,6 +393,10 @@ private struct AskAllChatsView: View {
                 guard !Task.isCancelled else { return }
                 chats = rows
                 unavailable = false
+                // The question names the chat, and its title can have been erased.
+                if let renaming, !rows.contains(where: { $0.id == renaming.id && $0.title == renaming.title }) {
+                    self.renaming = nil
+                }
             } catch {
                 if !Task.isCancelled { unavailable = true }
             }
@@ -449,6 +453,7 @@ struct AskSessionComposer: View {
         let notice = composerNotice()
         return AskComposerView(
             text: Binding(get: { session.draft }, set: { session.updateDraft($0) }),
+            origins: Binding(get: { session.draftOrigins }, set: { session.draftOrigins = $0 }),
             webQuery: Binding(
                 get: { webQuery },
                 set: { text in
@@ -506,17 +511,17 @@ struct AskSessionComposer: View {
                     micCheck?.cancel()
                     if let (controller, id) = activeDictation {
                         controller.cancelFromComposer(fieldID: id)
-                    } else if host == .main, let text = session.restoreHistoryDraft() {
-                        field.replace(with: text, caretAtStart: false)
+                    } else if host == .main, let saved = session.restoreHistoryDraft() {
+                        field.replace(with: saved, caretAtStart: false)
                     } else {
                         escape()
                     }
                 },
                 history: { direction in
                     guard host == .main,
-                        let text = session.recallHistory(older: direction == .up, in: chatID)
+                        let recalled = session.recallHistory(older: direction == .up, in: chatID)
                     else { return false }
-                    field.replace(with: text, caretAtStart: direction == .up)
+                    field.replace(with: recalled, caretAtStart: direction == .up)
                     return true
                 },
                 longPaste: { text in
@@ -544,7 +549,16 @@ struct AskSessionComposer: View {
                     }
                 },
                 dismissMicPopover: { micRecovery = nil },
-                noticeAction: undoQueuedRemoval ?? session.getModel,
+                noticeAction: {
+                    if let undoQueuedRemoval {
+                        undoQueuedRemoval()
+                    } else if session.canDeleteRefusedDictations {
+                        Task { await session.deleteRefusedDictations() }
+                    } else {
+                        session.getModel()
+                    }
+                },
+                tickNotice: { session.tickAlsoDeleted($0) },
                 openInHalo: { openInHalo?() },
                 dropTargeted: { dropTargeted = $0 },
                 dropFiles: { showsFiles && session.acceptDroppedFiles($0) },
@@ -738,7 +752,12 @@ struct AskSessionComposer: View {
 
     private func composerNotice() -> AskComposerState.Notice? {
         if undoQueuedRemoval != nil { return .init(text: "Queued message removed.", actionTitle: "Undo") }
-        if let notice = session.notice { return .init(text: notice) }
+        if let notice = session.notice {
+            let also = session.alsoDeleted
+            return .init(
+                text: [notice, also?.line.text].compactMap { $0 }.joined(separator: " "), box: also?.box,
+                actionTitle: session.canDeleteRefusedDictations ? "Delete" : nil)
+        }
         guard host == .main, let recommendation = session.missingModelRecommendation else { return nil }
         return .init(
             text: "Ask can search now. Answers need a language model; \(recommendation) fits this Mac.",

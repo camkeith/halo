@@ -31,6 +31,17 @@ enum MeetingSummaryModel: Equatable {
     /// Downloading, or being checked after its download.
     case preparing
     case missing
+    /// The main model, or the one on its way, has not passed the test for summaries (D35).
+    case unsuitable(ModelSpec)
+
+    var mayWrite: Bool {
+        switch self {
+        case .ready, .preparing: true
+        case .missing, .unsuitable: false
+        }
+    }
+
+    var isUnsuitable: Bool { if case .unsuitable = self { true } else { false } }
 }
 
 /// Writes summaries of finished meetings, one at a time, behind everything the person is doing: dictation holds the
@@ -107,7 +118,7 @@ enum MeetingSummaryModel: Equatable {
 
     /// A final transcript was written. A summary the person edited is never replaced without being asked.
     func transcriptWritten(_ id: String) async {
-        guard dependencies.settings.summarizeAutomatically, availability != .missing else { return }
+        guard dependencies.settings.summarizeAutomatically, availability.mayWrite else { return }
         let previous = try? await dependencies.store.meetingSummary(meetingID: id)
         guard previous?.isTouched != true else { return }
         enqueue(
@@ -121,9 +132,9 @@ enum MeetingSummaryModel: Equatable {
         if let id = current?.id { finished(id) }
     }
 
-    /// Writes the summaries that a quit interrupted, or that had no language model yet, once there is one.
+    /// Writes the summaries that a quit interrupted, or that had no language model for them yet, once there is one.
     func recover() async {
-        for await model in Observations({ [model = dependencies.model] in model() }) where model != .missing { break }
+        for await model in Observations({ [model = dependencies.model] in model() }) where model.mayWrite { break }
         guard dependencies.settings.summarizeAutomatically, !Task.isCancelled else { return }
         let since = dependencies.now().addingTimeInterval(-Self.recoveryWindow)
         for id in (try? await dependencies.store.meetingsWithoutSummary(since: since)) ?? [] {
@@ -135,8 +146,9 @@ enum MeetingSummaryModel: Equatable {
     func summarize(
         _ id: String, template: MeetingSummaryTemplate, completed: @escaping @MainActor (String?) -> Void = { _ in }
     ) {
-        guard availability != .missing else {
-            failures[id] = .noModel
+        guard availability.mayWrite else {
+            // The page says why a model may not write summaries; that is no failure.
+            if availability == .missing { failures[id] = .noModel }
             return
         }
         cancel(id)
@@ -215,6 +227,9 @@ enum MeetingSummaryModel: Equatable {
                 "meeting summary ms=\(ms, privacy: .public) lines=\(lines, privacy: .public) dropped=\(dropped, privacy: .public)"
             )
             job.completed?(changeSet)
+        } catch SummaryError.unsuitableModel {
+            // The main model changed while the summary waited. The page says why.
+            HaloLog.app.notice("meeting summary skipped code=unsuitableModel")
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             let failure = Self.failure(error)
@@ -234,8 +249,11 @@ enum MeetingSummaryModel: Equatable {
             MeetingSummaryTurn(id: $0.id, track: $0.track, startMs: $0.startMs, endMs: $0.endMs, text: $0.text)
         }
         guard !MeetingSummaryWriter.isTooShort(turns) else { throw MeetingSummaryFailure.tooShort }
+        // Once the call audio has speakers, its renamed label could stand for just one of them, and the transcript
+        // reads "Others" for the call's unnamed lines. Slice 3 gives the model each speaker's name.
+        let separated = input.segments.contains { $0.track == .others && $0.speakerID != nil }
         let source = MeetingSummaryWriter.Source(
-            turns: turns, title: input.record.title, othersName: input.record.speakerOthers,
+            turns: turns, title: input.record.title, othersName: separated ? nil : input.record.speakerOthers,
             startedAt: input.record.startedAt ?? input.record.createdAt, language: input.record.language,
             calendar: dependencies.calendar)
         let used = UsedModel()
@@ -329,8 +347,9 @@ enum MeetingSummaryModel: Equatable {
     private func waitForRecording(_ id: String) async throws {
         guard dependencies.isRecording() else { return }
         show(.queued, of: id)
-        for await recording in Observations({ [isRecording = dependencies.isRecording] in isRecording() })
-        where !recording { break }
+        for await waits in Observations({ [isRecording = dependencies.isRecording, model = dependencies.model] in
+            isRecording() && !model().isUnsuitable
+        }) where !waits { break }
         try Task.checkCancellation()
     }
 
@@ -341,6 +360,7 @@ enum MeetingSummaryModel: Equatable {
             switch model {
             case .ready(let spec): return spec
             case .missing: throw SummaryError.noModel
+            case .unsuitable: throw SummaryError.unsuitableModel
             case .preparing: continue
             }
         }
@@ -384,7 +404,7 @@ enum MeetingSummaryModel: Equatable {
         activities[id] = activity
     }
 
-    private enum SummaryError: Error { case noModel }
+    private enum SummaryError: Error { case noModel, unsuitableModel }
 
     private static func failure(_ error: any Error) -> Failure {
         switch error {

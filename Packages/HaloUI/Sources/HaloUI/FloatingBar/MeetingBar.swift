@@ -70,8 +70,9 @@ public enum MeetingNotice: Sendable, Equatable {
     case othersSilent
     /// The Others track stopped for good; the Me track keeps recording.
     case othersUnavailable
-    /// Each start after the first: tell people you're recording.
-    case consentReminder
+    /// Each start after the first: tell people you're recording, and that Halo tells their voices apart when the
+    /// meeting will be separated (add-meeting-speakers D11).
+    case consentReminder(tellsSpeakersApart: Bool)
     case recovered(count: Int)
     /// Free space between 1 and 2 GB at a start.
     case diskLow(freeBytes: Int64)
@@ -84,6 +85,13 @@ public enum MeetingNotice: Sendable, Equatable {
 
     /// The text Copy Message puts on the clipboard.
     public static let consentMessage = "I'm recording this call on my Mac for my notes."
+    /// Copy Message for a meeting whose speakers will be told apart.
+    public static let consentMessageSpeakers =
+        "I'm recording this call on my Mac for my notes. The app tells speakers apart by their voices."
+
+    public static func consentMessage(tellsSpeakersApart: Bool) -> String {
+        tellsSpeakersApart ? consentMessageSpeakers : consentMessage
+    }
 
     public var message: String {
         switch self {
@@ -104,8 +112,10 @@ public enum MeetingNotice: Sendable, Equatable {
             "Halo can't hear the call."
         case .othersUnavailable:
             "Halo lost the call audio. Your side is still recording."
-        case .consentReminder:
-            "Let everyone know you're recording."
+        case .consentReminder(let tellsSpeakersApart):
+            tellsSpeakersApart
+                ? "Let everyone know you're recording and that Halo tells speakers apart by their voices."
+                : "Let everyone know you're recording."
         case .recovered(let count):
             count == 1 ? "Recovered 1 meeting." : "Recovered \(count) meetings."
         case .diskLow(let freeBytes):
@@ -138,7 +148,7 @@ public enum MeetingNotice: Sendable, Equatable {
 
     /// The consent reminder leads with the recording dot and "Recording" (the only gold on a notice); the rest lead
     /// with a status glyph.
-    public var showsRecordingDot: Bool { self == .consentReminder }
+    public var showsRecordingDot: Bool { if case .consentReminder = self { true } else { false } }
 
     /// What VoiceOver reads for the notice on the bar; the reminder says the recording state its dot shows.
     public var accessibilityLabel: String { showsRecordingDot ? "Recording. \(message)" : message }

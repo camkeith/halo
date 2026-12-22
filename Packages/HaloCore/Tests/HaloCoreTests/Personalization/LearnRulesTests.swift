@@ -3,8 +3,8 @@ import Testing
 
 @Suite struct LearnRulesTests {
     private let common = CommonWords(notCommon: [
-        "shivon", "siobhan", "owen", "marid", "eoin", "mairéad", "tyswakin", "thijs", "joaquín", "joaquin", "jaxon",
-        "jackson", "aoife", "eefa", "neev", "niamh",
+        "safeer", "szaphir", "owen", "marid", "eoin", "mairéad", "tyswakin", "thijs", "joaquín", "joaquin", "jaxon",
+        "jackson", "aoife", "eefa", "neev", "kubectl",
     ])
 
     private func pairs(_ inserted: String, _ edited: String, tombstones: Set<TombstonePair> = []) -> [LearnedPair] {
@@ -12,7 +12,7 @@ import Testing
     }
 
     @Test func oneCorrection() {
-        #expect(pairs("send it to Shivon", "send it to Siobhan") == [LearnedPair(wrong: "Shivon", right: "Siobhan")])
+        #expect(pairs("send it to Safeer", "send it to Szaphir") == [LearnedPair(wrong: "Safeer", right: "Szaphir")])
     }
 
     @Test func equalLengthSubstitutionSplitsPerWord() {
@@ -32,20 +32,20 @@ import Testing
     }
 
     @Test func rewriteIsNotACorrection() {
-        #expect(pairs("send it to Shivon after the meeting", "Siobhan has it now, thanks").isEmpty)
+        #expect(pairs("send it to Safeer after the meeting", "Szaphir has it now, thanks").isEmpty)
     }
 
     @Test func atMostThreePairs() {
         let found = pairs(
-            "ask Shivon and Owen and Jaxon and Eefa today", "ask Siobhan and Eoin and Jackson and Aoife today")
+            "ask Safeer and Owen and Jaxon and Eefa today", "ask Szaphir and Eoin and Jackson and Aoife today")
         #expect(found.count == LearnRules.maximumPairs)
         #expect(found.last == LearnedPair(wrong: "Jaxon", right: "Jackson"))
     }
 
     @Test func tombstonedPairIsDropped() {
         let found = pairs(
-            "send it to Shivon", "send it to Siobhan",
-            tombstones: [TombstonePair(spanFold: "shivon", termFold: "siobhan")])
+            "send it to Safeer", "send it to Szaphir",
+            tombstones: [TombstonePair(spanFold: "safeer", termFold: "szaphir")])
         #expect(found.isEmpty)
     }
 
@@ -63,14 +63,14 @@ import Testing
         #expect(pairs("we left. so then we ate", "we left. So then we ate").isEmpty)
         #expect(pairs("we left\nso then we ate", "we left\nSo then we ate").isEmpty)
         // A name capitalized at a sentence start is still not told apart from grammar.
-        #expect(pairs("siobhan has it", "Siobhan has it").isEmpty)
+        #expect(pairs("szaphir has it", "Szaphir has it").isEmpty)
     }
 
     @Test func casingFixesThatAreNotGrammarAreKept() {
-        #expect(pairs("send it to siobhan", "send it to Siobhan") == [LearnedPair(wrong: "siobhan", right: "Siobhan")])
+        #expect(pairs("send it to szaphir", "send it to Szaphir") == [LearnedPair(wrong: "szaphir", right: "Szaphir")])
         #expect(pairs("I work at apple now", "I work at Apple now") == [LearnedPair(wrong: "apple", right: "Apple")])
         #expect(pairs("iphone is great", "iPhone is great") == [LearnedPair(wrong: "iphone", right: "iPhone")])
-        #expect(pairs("ask Siobhan", "ask siobhan") == [LearnedPair(wrong: "Siobhan", right: "siobhan")])
+        #expect(pairs("ask Szaphir", "ask szaphir") == [LearnedPair(wrong: "Szaphir", right: "szaphir")])
         // Lowercasing a common word is grammar too: it would keep "so" lowercase at the start of a sentence.
         #expect(pairs("and So we left", "and so we left").isEmpty)
     }

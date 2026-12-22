@@ -82,7 +82,7 @@ public struct PastedTextEditor: View {
                 .accessibilityLabel("Pasted text")
             HStack {
                 Toggle(PastedTextEditorState.ownWritingTitle, isOn: $state.ownWriting)
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.haloCheckbox)
                 Spacer(minLength: 16)
                 Text(state.countLine)
                     .haloTextStyle(HaloTokens.Typography.monoMeta)

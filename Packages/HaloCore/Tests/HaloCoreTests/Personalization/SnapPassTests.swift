@@ -32,19 +32,19 @@ import Testing
     }
 
     @Test func aliasOnlyWhenStored() {
-        let notCommon: Set<String> = ["shivon", "siobhan"]
-        let plain = snap("send it to Shivon", [GlossaryEntry(canonical: "Siobhan")], notCommon: notCommon)
-        #expect(plain.text == "send it to Shivon")
-        let entry = GlossaryEntry(canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
-        let aliased = snap("send it to Shivon", [entry], notCommon: notCommon)
-        #expect(aliased.text == "send it to Siobhan")
+        let notCommon: Set<String> = ["safeer", "szaphir"]
+        let plain = snap("send it to Safeer", [GlossaryEntry(canonical: "Szaphir")], notCommon: notCommon)
+        #expect(plain.text == "send it to Safeer")
+        let entry = GlossaryEntry(canonical: "Szaphir", aliases: [GlossaryAlias(text: "Safeer", source: .manual)])
+        let aliased = snap("send it to Safeer", [entry], notCommon: notCommon)
+        #expect(aliased.text == "send it to Szaphir")
         #expect(aliased.replacements.map(\.kind) == [.alias])
         #expect(aliased.replacements.first?.source == .dictionary)
     }
 
     @Test func fuzzyMisspellingAtTheDictionaryThreshold() {
-        let result = snap("thanks Siobhann", [GlossaryEntry(canonical: "Siobhan")], notCommon: ["siobhann", "siobhan"])
-        #expect(result.text == "thanks Siobhan")
+        let result = snap("thanks Szaphirr", [GlossaryEntry(canonical: "Szaphir")], notCommon: ["szaphirr", "szaphir"])
+        #expect(result.text == "thanks Szaphir")
         #expect(result.replacements.first?.kind == .fuzzy)
         #expect((result.replacements.first?.score ?? 0) >= SnapPass.dictionaryThreshold)
     }
@@ -73,10 +73,10 @@ import Testing
         let sql = GlossaryEntry(
             canonical: "SQL", aliases: [GlossaryAlias(text: "sequel", source: .learned, learnedVia: .correction)])
         #expect(snap("the sequel was better", [sql]).text == "the sequel was better")
-        let siobhan = GlossaryEntry(
-            canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .learned, learnedVia: .field)])
-        let learned = snap("ask Shivon", [siobhan], notCommon: ["shivon"])
-        #expect(learned.text == "ask Siobhan")
+        let szaphir = GlossaryEntry(
+            canonical: "Szaphir", aliases: [GlossaryAlias(text: "Safeer", source: .learned, learnedVia: .field)])
+        let learned = snap("ask Safeer", [szaphir], notCommon: ["safeer"])
+        #expect(learned.text == "ask Szaphir")
         #expect(learned.replacements.first?.source == .learned)
     }
 
@@ -93,21 +93,21 @@ import Testing
     }
 
     @Test func possessiveIsCarriedOver() {
-        let entry = GlossaryEntry(canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
-        let result = snap("Shivon's notes", [entry])
-        #expect(result.text == "Siobhan's notes")
-        #expect(result.replacements.first?.original == "Shivon")
+        let entry = GlossaryEntry(canonical: "Szaphir", aliases: [GlossaryAlias(text: "Safeer", source: .manual)])
+        let result = snap("Safeer's notes", [entry])
+        #expect(result.text == "Szaphir's notes")
+        #expect(result.replacements.first?.original == "Safeer")
     }
 
     @Test func tombstonedPairIsNotReplaced() {
-        let entry = GlossaryEntry(canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
+        let entry = GlossaryEntry(canonical: "Szaphir", aliases: [GlossaryAlias(text: "Safeer", source: .manual)])
         let result = snap(
-            "send it to Shivon", [entry], tombstones: [TombstonePair(spanFold: "shivon", termFold: "siobhan")])
-        #expect(result.text == "send it to Shivon")
+            "send it to Safeer", [entry], tombstones: [TombstonePair(spanFold: "safeer", termFold: "szaphir")])
+        #expect(result.text == "send it to Safeer")
         let fuzzy = snap(
-            "thanks Siobhann", [GlossaryEntry(canonical: "Siobhan")], notCommon: ["siobhann", "siobhan"],
-            tombstones: [TombstonePair(spanFold: "siobhann", termFold: "siobhan")])
-        #expect(fuzzy.text == "thanks Siobhann")
+            "thanks Szaphirr", [GlossaryEntry(canonical: "Szaphir")], notCommon: ["szaphirr", "szaphir"],
+            tombstones: [TombstonePair(spanFold: "szaphirr", termFold: "szaphir")])
+        #expect(fuzzy.text == "thanks Szaphirr")
     }
 
     @Test func screenNamesUseTheLooserThreshold() {
@@ -133,16 +133,16 @@ import Testing
     }
 
     @Test func canonicalSpanLogsNothing() {
-        let result = snap("Siobhan said yes", [GlossaryEntry(canonical: "Siobhan")], notCommon: ["siobhan"])
-        #expect(result.text == "Siobhan said yes")
+        let result = snap("Szaphir said yes", [GlossaryEntry(canonical: "Szaphir")], notCommon: ["szaphir"])
+        #expect(result.text == "Szaphir said yes")
         #expect(result.replacements.isEmpty)
     }
 
     @Test func multiWordFuzzyMatchesWordByWord() {
         let result = snap(
-            "ping Siobhan Galagher today", [GlossaryEntry(canonical: "Siobhan Gallagher")],
-            notCommon: ["siobhan", "galagher", "gallagher"])
-        #expect(result.text == "ping Siobhan Gallagher today")
+            "ping Cameron Galagher today", [GlossaryEntry(canonical: "Cameron Gallagher")],
+            notCommon: ["cameron", "galagher", "gallagher"])
+        #expect(result.text == "ping Cameron Gallagher today")
         #expect(result.replacements.first?.kind == .fuzzy)
     }
 
@@ -152,8 +152,8 @@ import Testing
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.split(whereSeparator: \.isWhitespace).count == 356)
         let terms = [
-            "Siobhan", "Oluwaseun", "pgvector", "tRPC", "Kubernetes", "Joaquín", "Eoin", "Mairéad", "Grafana",
-            "Postgres", "Barclays", "Nguyen", "Thijs", "Zhang Wei", "Aoife", "Saoirse", "Niamh", "Tadhg", "Kafka",
+            "Szaphir", "Oluwaseun", "pgvector", "tRPC", "Kubernetes", "Joaquín", "Eoin", "Mairéad", "Grafana",
+            "Postgres", "Barclays", "Nguyen", "Thijs", "Zhang Wei", "Aoife", "Saoirse", "kubectl", "Tadhg", "Kafka",
             "Terraform", "Supabase", "Vercel", "Figma", "Notion", "Datadog", "Clickhouse", "Xcode", "SwiftUI", "Svelte",
             "Redis", "Nginx", "Ansible", "Jenkins", "Kotlin", "Rustacean", "Wojciech", "Krzysztof", "Bartholomew",
             "Ignatius", "Guinevere", "Lysander", "Persephone", "Thaddeus", "Ximena", "Yusuf", "Zainab", "Olamide",
@@ -198,7 +198,7 @@ import Testing
     }
 
     @Test func lookupWordsAreTheDistinctWrittenWords() {
-        let words = SnapPass.lookupWords("Shivon's notes, T R P C and pgvector; Shivon again")
-        #expect(words == ["Shivon", "notes", "and", "pgvector", "again"])
+        let words = SnapPass.lookupWords("Safeer's notes, T R P C and pgvector; Safeer again")
+        #expect(words == ["Safeer", "notes", "and", "pgvector", "again"])
     }
 }

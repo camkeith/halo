@@ -50,6 +50,25 @@ import Testing
         _ = await rig.until { rig.coordinator.postPass.isIdle }
     }
 
+    /// Nothing records and no consent window opens before the Terms are accepted, whoever starts the meeting.
+    @Test(arguments: [true, false]) func aMeetingWaitsForTheTerms(consentShown: Bool) async throws {
+        let rig = try await MeetingRig(consentShown: consentShown)
+        defer { rig.remove() }
+        rig.termsAccepted = false
+        await rig.coordinator.toggle()
+        #expect(rig.termsAsked == 1)
+        #expect(rig.firstUses == 0)
+        #expect(rig.mics.isEmpty)
+        #expect(rig.coordinator.currentMeetingID == nil)
+
+        rig.termsAccepted = true
+        await rig.coordinator.toggle()
+        #expect(rig.termsAsked == 1)
+        #expect(rig.firstUses == (consentShown ? 0 : 1))
+        #expect((rig.coordinator.currentMeetingID != nil) == consentShown)
+        if consentShown { await stop(rig) }
+    }
+
     /// Spec "First meeting" and "Consent text": no audio before Continue; after it the Me track records.
     @Test func firstMeetingRecordsOnlyAfterContinue() async throws {
         let rig = try await MeetingRig(consentShown: false, probe: nil)
@@ -63,7 +82,8 @@ import Testing
         #expect(
             step.state.paragraph
                 == "Halo records your microphone and the call's audio on this Mac. Some places require everyone's "
-                + "consent before you record a call, including several US states. Let people know.")
+                + "consent before you record a call, including several US states. Let people know. If you download "
+                + "the speaker model, Halo also tells people apart by their voices. Tell them that too.")
         #expect(step.state.primaryTitle == "Continue")
         #expect(!step.state.showsRows)
 

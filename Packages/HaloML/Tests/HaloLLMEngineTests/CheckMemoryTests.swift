@@ -46,21 +46,31 @@ import Testing
         let h = try await Harness(clock: ManualClock())
         let manager = h.manager
         _ = await manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
-        let answered = Mutex(false)
-        let question = Mutex<Task<Void, any Error>?>(nil)
-        _ = blockOneStep(h) {
-            question.withLock {
-                $0 = Task {
-                    _ = try await manager.generate(
-                        LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
-                    answered.withLock { $0 = true }
+        let question = Mutex<Task<LLMResult, any Error>?>(nil)
+        let reading = Mutex(false)
+        let warning = Mutex<Task<Void, Never>?>(nil)
+        // Steps run on the manager, so what a step starts has its turn when the step ends.
+        h.log.onStep.withLock {
+            $0 = { _, _ in
+                if question.withLock({ $0 }) == nil {
+                    question.withLock {
+                        $0 = Task {
+                            try await manager.generate(
+                                LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4),
+                                events: { if $0 == .phase(.prefill) { reading.withLock { $0 = true } } })
+                        }
+                    }
+                    Thread.sleep(forTimeInterval: 0.2)
+                } else if reading.withLock({ $0 }), warning.withLock({ $0 }) == nil {
+                    warning.withLock { $0 = Task { await manager.handlePressure(.warning) } }
+                    Thread.sleep(forTimeInterval: 0.2)
                 }
             }
-            await eventually { await manager.waitingJobs >= 1 }
-            await manager.handlePressure(.warning)
         }
         let check = Task { try await manager.quickCheck(spec9B) }
-        await eventually { answered.withLock { $0 } }
+        await eventually { warning.withLock { $0 } != nil }
+        #expect(try await question.withLock { $0 }?.value.text == "OK")
+        await warning.withLock { $0 }?.value
         await eventually { await h.residency() == [spec4B.id: .main] }
         check.cancel()
         #expect(try await check.value.passed)

@@ -25,9 +25,9 @@ import HaloUI
         isKey: @escaping @MainActor (NSWindow) -> Bool
     ) -> InProcessTarget? {
         guard field.window === window, let id = field.dictationFieldID else { return nil }
-        return InProcessTarget(id: id, app: app) { [weak field, weak window] text in
+        return InProcessTarget(id: id, app: app) { [weak field, weak window] text, origins in
             guard let field, let window, field.window === window, isKey(window) else { return false }
-            return field.insertDictation(text, into: id)
+            return field.insertDictation(text, origins: origins, into: id)
         }
     }
 }

@@ -364,7 +364,7 @@ import Testing
         try await withAskStore { store, fixture in
             let chat = try await askChat(store, text: "Erase me", drafts: [(askDraft("erased"), "Erase.txt")])
             try await store.trashConversation(id: chat.id, at: askEpoch)
-            _ = try await store.addWord(term: "Siobhan")
+            _ = try await store.addWord(term: "Cameron")
             _ = try await store.deleteAllWords()
             try await store.write { db in
                 try db.execute(

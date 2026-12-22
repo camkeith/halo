@@ -10,10 +10,14 @@ public struct TimedChunk: Sendable, Equatable {
     public var hostTime: UInt64
     /// The first chunk after a rebuild, stop or overrun.
     public var discontinuity: Bool
+    /// The first chunk after the input was rebuilt for a device change or a new device selection; a consumer that
+    /// learned the old device's level (Always-on's energy gate) starts again. Comes with `discontinuity`.
+    public var deviceChanged: Bool
 
-    public init(samples: [Float], hostTime: UInt64, discontinuity: Bool = false) {
+    public init(samples: [Float], hostTime: UInt64, discontinuity: Bool = false, deviceChanged: Bool = false) {
         self.samples = samples
         self.hostTime = hostTime
-        self.discontinuity = discontinuity
+        self.discontinuity = discontinuity || deviceChanged
+        self.deviceChanged = deviceChanged
     }
 }

@@ -90,7 +90,7 @@
             trashed("trash-meeting-1", "Vendor call", day: -2, hour: 11, minute: 10, kind: .meeting),
             trashed("trash-meeting-2", "Meeting", day: -12, hour: 15, minute: 45, kind: .meeting),
             trashed("trash-word-1", "kubectl", day: -4, hour: 10, minute: 15, kind: .word),
-            trashed("trash-spelling-1", "Chevonne", day: -4, hour: 10, minute: 16, kind: .spelling),
+            trashed("trash-spelling-1", "cube cuttle", day: -4, hour: 10, minute: 16, kind: .spelling),
             trashed("trash-snippet-1", "my address", day: -6, hour: 8, minute: 30, kind: .snippet),
         ]
 
@@ -478,7 +478,7 @@
                     railDictation(
                         "gap-2",
                         "Lunch ran long, so the release review starts at one instead; move the pricing walkthrough to "
-                            + "Thursday morning and ask Ana to send the updated deck to the whole team before then.",
+                            + "Thursday morning and ask Cameron to send the updated deck to the whole team before then.",
                         day: 0, hour: 12, minute: 30),
                 ])
         }
@@ -577,7 +577,7 @@
             railDictation(
                 "week-1", "Confirm the offsite headcount with the venue by Wednesday.", day: -10, hour: 10, minute: 0),
             railDictation(
-                "week-2", "Draft the agenda for the planning day and share it with Jordan.", day: -10, hour: 15,
+                "week-2", "Draft the agenda for the planning day and share it with Jon.", day: -10, hour: 15,
                 minute: 30),
             railDictation(
                 "week-3", "Order the replacement charger for the conference room display.", day: -8, hour: 9, minute: 45
@@ -591,11 +591,12 @@
             railDictation(
                 "tue-1", "The staging build fails only when the cache is cold.", day: -3, hour: 9, minute: 20),
             railDictation(
-                "tue-2", "Tell Priya the contract redlines are ready for her pass.", day: -3, hour: 13, minute: 10),
+                "tue-2", "Tell Jon the contract redlines are ready for their pass.", day: -3, hour: 13, minute: 10),
             railDictation("tue-3", "Pick up the prescription on the way home tonight.", day: -3, hour: 16, minute: 45),
             railDictation(
                 "wed-1", "Morning plan: interviews at ten, then the pricing review.", day: -2, hour: 8, minute: 10),
-            railDictation("wed-2", "Send Ana the updated screenshots for the press kit.", day: -2, hour: 8, minute: 42),
+            railDictation(
+                "wed-2", "Send Cameron the updated screenshots for the press kit.", day: -2, hour: 8, minute: 42),
             railDictation(
                 "wed-3", "The second candidate had the clearest answer on tradeoffs.", day: -2, hour: 9, minute: 15),
             railDictation(
@@ -605,7 +606,7 @@
                 "wed-5", "Pricing review: keep three tiers and drop the annual-only plan.", day: -2, hour: 10,
                 minute: 30),
             railDictation(
-                "wed-6", "Ask Marcus whether the team plan needs a seat minimum.", day: -2, hour: 11, minute: 4),
+                "wed-6", "Ask Jon whether the team plan needs a seat minimum.", day: -2, hour: 11, minute: 4),
             railDictation(
                 "wed-7", "Lunch order for the team: two vegetarian, one without nuts.", day: -2, hour: 11, minute: 50),
             railDictation(
@@ -620,13 +621,13 @@
             railDictation(
                 "wed-11", "Thank the support team for turning the backlog around this week.", day: -2, hour: 14,
                 minute: 50),
-            railDictation("wed-12", "Move the one-on-one with Sam to Thursday morning.", day: -2, hour: 15, minute: 40),
+            railDictation("wed-12", "Move the one-on-one with Jon to Thursday morning.", day: -2, hour: 15, minute: 40),
             railDictation(
                 "wed-13", "Wrap-up: interviews done, pricing settled, two bugs filed.", day: -2, hour: 16, minute: 25),
             railDictation(
                 "thu-1", "Check the travel booking for next month's customer visit.", day: -1, hour: 8, minute: 30),
             railDictation(
-                "thu-2", "Sam wants to own the migration; pair him with Ana for the first week.", day: -1, hour: 10,
+                "thu-2", "Jon wants to own the migration; pair him with Cameron for the first week.", day: -1, hour: 10,
                 minute: 2),
             railDictation(
                 "thu-3", "Forward the signed order form to legal and finance.", day: -1, hour: 11, minute: 45),
@@ -637,14 +638,15 @@
             railDictation(
                 "today-1", "Record the demo walkthrough before the office fills up.", day: 0, hour: 8, minute: 5),
             railDictation(
-                "today-2", "Send the pricing deck to Ana before the call and copy Marcus.", day: 0, hour: 9, minute: 12),
+                "today-2", "Send the pricing deck to Cameron before the call and copy Jon.", day: 0, hour: 9, minute: 12
+            ),
             railDictation(
                 "today-3", "Move the weekly sync to 10:30 so it misses the school run.", day: 0, hour: 9, minute: 40),
             railDictation(
                 "today-4", "Notes from the design review: tighten the empty states first.", day: 0, hour: 12, minute: 55
             ),
             railDictation(
-                "today-5", "Draft reply to Priya: yes to Thursday, I'll bring the budget.", day: 0, hour: 13, minute: 48
+                "today-5", "Draft reply to Jon: yes to Thursday, I'll bring the budget.", day: 0, hour: 13, minute: 48
             ),
         ]
 
@@ -782,7 +784,7 @@
 
         private static let dictationSeeds: [Seed] = [
             dictation(
-                1, "Send the pricing deck to Ana before Friday's call and copy Marcus on the thread.", day: 0,
+                1, "Send the pricing deck to Cameron before Friday's call and copy Jon on the thread.", day: 0,
                 hour: 6, minute: 12),
             dictation(
                 2, "Move the weekly sync to 10:30 so it doesn't collide with the school drop-off.", day: 0, hour: 6,
@@ -794,7 +796,7 @@
                 4, "Ask the design team whether the onboarding hallmark should sit on the plate or below it.",
                 day: -1, hour: 11, minute: 22),
             dictation(
-                5, "Draft reply to Priya: yes to the Thursday slot, and I'll bring the revised budget.", day: -1,
+                5, "Draft reply to Jon: yes to the Thursday slot, and I'll bring the revised budget.", day: -1,
                 hour: 9, minute: 3),
             dictation(
                 6, "Grocery run tonight: oat milk, lemons, two avocados and coffee filters.", day: -2, hour: 17,
@@ -819,7 +821,7 @@
                 12, "Pick up the dry cleaning and the framed print from the shop on Fifth Street.", day: -14,
                 hour: 12, minute: 0),
             dictation(
-                13, "Summarize the interview loop feedback for Jordan by end of day Wednesday.", day: -17, hour: 15,
+                13, "Summarize the interview loop feedback for Jon by end of day Wednesday.", day: -17, hour: 15,
                 minute: 45),
             dictation(
                 14, "Book the venue walkthrough for the offsite, ideally Tuesday afternoon.", day: -24, hour: 10,
@@ -848,7 +850,7 @@
         private static let meetingSeeds: [Seed] = [
             Seed(id: "meeting-1", title: "Design review", text: "", at: local(day: -1, hour: 13, minute: 0)),
             Seed(id: "meeting-2", title: "Northwind kickoff", text: "", at: local(day: -3, hour: 15, minute: 30)),
-            Seed(id: "meeting-3", title: "1:1 with Priya", text: "", at: local(day: -8, hour: 10, minute: 0)),
+            Seed(id: "meeting-3", title: "1:1 with Jon", text: "", at: local(day: -8, hour: 10, minute: 0)),
             Seed(id: "meeting-4", title: "Team retro", text: "", at: local(day: -16, hour: 16, minute: 0)),
         ]
     }

@@ -323,23 +323,23 @@ import Testing
         sink.audio(id, historySamples(16_000))
         let replacements = [
             LoggedReplacement(
-                original: "Shivon", replacement: "Siobhan", kind: .fuzzy, source: .dictionary, occurrence: 0),
+                original: "Safeer", replacement: "Szaphir", kind: .fuzzy, source: .dictionary, occurrence: 0),
             LoggedReplacement(
                 original: "PG vector", replacement: "pgvector", kind: .exact, source: .dictionary, occurrence: 0),
         ]
         sink.transcribed(
             id,
             DictationHistoryText(
-                transcript: historyTranscript("Send Siobhan the pgvector notes."),
-                rawText: "send Siobhan the pgvector notes", replacements: replacements))
+                transcript: historyTranscript("Send Szaphir the pgvector notes."),
+                rawText: "send Szaphir the pgvector notes", replacements: replacements))
         sink.settled(id, .inserted(.verified))
         await history.flush()
 
         let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
-        #expect(record.rawText == "send Siobhan the pgvector notes")
-        #expect(record.cleanedText == "Send Siobhan the pgvector notes.")
-        #expect(record.replacements.map(\.original) == ["Shivon", "PG vector"])
-        #expect(record.replacements.map(\.replacement) == ["Siobhan", "pgvector"])
+        #expect(record.rawText == "send Szaphir the pgvector notes")
+        #expect(record.cleanedText == "Send Szaphir the pgvector notes.")
+        #expect(record.replacements.map(\.original) == ["Safeer", "PG vector"])
+        #expect(record.replacements.map(\.replacement) == ["Szaphir", "pgvector"])
         #expect(record.replacements.map(\.kind) == [.fuzzy, .exact])
         #expect(record.replacements.allSatisfy { $0.source == .dictionary && !$0.undone && $0.occurrence == 0 })
     }
@@ -364,7 +364,7 @@ import Testing
 
     /// add-speech-timing D5, D7: the transcript's speech time and its spoken word count reach the store.
     @Test func speechTimeAndWordCountReachTheStore() async throws {
-        var transcript = historyTranscript("Send the draft to Siobhan by Friday, okay?")
+        var transcript = historyTranscript("Send the draft to Cameron by Friday, okay?")
         transcript.speechMilliseconds = 3_400
         let (fixture, double, id) = try await Self.timedSession(DictationHistoryText(transcript: transcript))
         defer { fixture.remove() }
