@@ -174,6 +174,7 @@ import Testing
             try String.fetchAll(db, sql: "SELECT message_key FROM change_set ORDER BY seq DESC LIMIT 1")
         }
         #expect(steps == ["graph.pinReset"])
+        #expect(try await store.changeMessage(id: change) == "Reset the pinned positions in the Graph")
 
         // The Graph settles again before Undo. A pin comes back over the place Halo chose meanwhile.
         let settled = GraphLayoutPosition(id: plan, x: 1, y: 1, pinned: false)
@@ -181,6 +182,11 @@ import Testing
         #expect(try await store.graphLayout(.web, ids: ids, access: access(store)) == [settled])
         let undo = try await store.undoChangeSet(id: change, at: date.addingTimeInterval(2))
         #expect(undo.keptFields.isEmpty && undo.state == .undone)
+        #expect(
+            try await store.changeMessage(id: #require(undo.recordedChangeSetID))
+                == "Put back pinned positions in the Graph")
+        #expect(ChangeMessage.undoName(forKey: "graph.pinReset") == "Reset Pinned Positions")
+        #expect(ChangeMessage.undoName(forKey: "graph.pinRestore") == "Put Back Pinned Positions")
         #expect(Set(try await store.graphLayout(.web, ids: ids, access: access(store)).map(\.id)) == [plan, person])
         #expect(try await store.graphLayout(.web, ids: [plan], access: access(store)) == [web])
         #expect(try await store.graphLayout(.web, ids: [person], access: access(store)) == [other])
