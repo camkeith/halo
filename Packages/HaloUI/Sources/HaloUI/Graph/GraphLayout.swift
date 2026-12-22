@@ -74,6 +74,63 @@ public enum GraphLayout {
         }
     }
 
+    /// How many items one Strata band draws before it reports the rest as a count (add-graph-view O2).
+    public static let bandLimit = 40
+
+    /// What a Strata band draws and what it only counts.
+    public struct BandContents: Equatable, Sendable {
+        /// The ids drawn, at most `limit` in each band.
+        public let shown: Set<String>
+        /// Eligible items each band holds beyond the ones drawn. A band under the limit is absent.
+        public let more: [Band: Int]
+
+        public var hiddenCount: Int { more.values.reduce(0, +) }
+    }
+
+    /// Caps each band at `limit` items in `order`, which must be the caller's stable drawing order (Halo keeps
+    /// pinned items and the focus first, then ranks a band by accepted degree and id). The items past the cap are
+    /// counted per band, never dropped from the list or from Find: Graph as list stays complete within the same
+    /// scope (D5).
+    public static func bandContents(
+        order: [String], bands: [String: Band], limit: Int = bandLimit
+    ) -> BandContents {
+        var counts: [Band: Int] = [:]
+        var shown = Set<String>()
+        var more: [Band: Int] = [:]
+        for id in order {
+            guard let band = bands[id] else { continue }
+            let seen = counts[band, default: 0]
+            counts[band] = seen + 1
+            if seen < limit {
+                shown.insert(id)
+            } else {
+                more[band, default: 0] += 1
+            }
+        }
+        return BandContents(shown: shown, more: more)
+    }
+
+    /// Distance between two linked items at rest, and from a row's last drawn item to one shown past its cap.
+    public static let restingDistance = 36.0
+
+    /// Where items past the cap stand when Find or the list selects one: a step after the last drawn item of
+    /// their own row. They share the point, because only the selected one is ever drawn. An item whose band draws
+    /// nothing has no row and gets no point.
+    public static func overflowPoints(
+        _ hidden: [String: Band], drawn: [String: Band], points: [String: SIMD2<Double>]
+    ) -> [String: SIMD2<Double>] {
+        guard !hidden.isEmpty else { return [:] }
+        var ends: [Band: SIMD2<Double>] = [:]
+        for (id, band) in drawn {
+            guard let point = points[id] else { continue }
+            if let end = ends[band], end.x >= point.x { continue }
+            ends[band] = point
+        }
+        return hidden.compactMapValues { band in
+            ends[band].map { SIMD2($0.x + restingDistance, $0.y) }
+        }
+    }
+
     public static func settlePlan(
         from previous: [String: Band], to next: [String: Band], links: [Link], phase: Phase
     ) -> SettlePlan? {
@@ -151,7 +208,7 @@ public enum GraphLayout {
                     if offset.isMultiple(of: 256) { try await checkpoint(wait) }
                     let delta = points[pair.y] - points[pair.x]
                     let distance = (delta.x * delta.x + delta.y * delta.y).squareRoot()
-                    let pull = delta * ((distance - 36) / max(1, distance) * 0.08 * alpha)
+                    let pull = delta * ((distance - restingDistance) / max(1, distance) * 0.08 * alpha)
                     forces[pair.x] += pull
                     forces[pair.y] -= pull
                 }

@@ -108,3 +108,50 @@ import Testing
         }
     }
 }
+
+extension GraphViewJournalTests {
+    /// add-graph-view O1: Hide hubs rides descriptor version 1, so a view written before this change opens
+    /// with the preference off and a saved preference round-trips.
+    @Test func hideHubsRidesVersionOneAndDefaultsToOff() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try await withIndexedStore { store, _ in
+            func settings(_ name: String, hideHubs: Bool) -> GraphNamedViewSettings {
+                GraphNamedViewSettings(
+                    name: name, range: .all, asOf: nil, tagPaths: [], layout: .strata, mode: .canvas,
+                    hideHubs: hideHubs)
+            }
+            let off = try await store.saveGraphNamedView(
+                settings("Everything", hideHubs: false), generation: store.vaultExportGeneration(), at: now)
+            #expect(off.view.settings.hideHubs == false)
+            let on = try await store.saveGraphNamedView(
+                settings("Without hubs", hideHubs: true), generation: off.generation, at: now)
+            #expect(on.view.settings.hideHubs)
+            #expect(
+                try await store.openGraphNamedView(on.view, generation: on.generation).settings.hideHubs)
+
+            // The stored descriptor of a view with the preference off carries no key and stays version 1.
+            let json = try await store.withDatabase { db in
+                try String.fetchAll(db, sql: "SELECT descriptor FROM graph_named_view ORDER BY revision")
+            }
+            #expect(json.allSatisfy { $0.contains("\"version\":1") })
+            #expect(json.filter { $0.contains("hideHubs") }.count == 1)
+
+            // A descriptor written before this change has no key at all and opens with the preference off.
+            let legacyJSON =
+                #"{"version":1,"name":"Legacy","range":{"all":{}},"tagIDs":[],"layout":"web","mode":"list"}"#
+            let legacy = try JSONDecoder().decode(
+                GraphNamedViewJournal.Descriptor.self, from: Data(legacyJSON.utf8))
+            #expect(legacy.hideHubs == nil)
+            let restored = try await store.withDatabase { try legacy.settings($0) }
+            #expect(restored.hideHubs == false)
+            #expect(restored.layout == .web)
+            #expect(restored.mode == .list)
+            // A descriptor that does carry the key decodes it.
+            let newJSON = legacyJSON.replacingOccurrences(
+                of: #""mode":"list""#, with: #""mode":"list","hideHubs":true"#)
+            let decoded = try JSONDecoder().decode(GraphNamedViewJournal.Descriptor.self, from: Data(newJSON.utf8))
+            #expect(decoded.hideHubs == true)
+            #expect(try await store.withDatabase { try decoded.settings($0) }.hideHubs)
+        }
+    }
+}

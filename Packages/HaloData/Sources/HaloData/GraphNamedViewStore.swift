@@ -24,10 +24,13 @@ public struct GraphNamedViewSettings: Equatable, Sendable {
     public let tagPaths: Set<String>
     public let layout: GraphNamedViewLayout
     public let mode: GraphNamedViewMode
+    /// The Hide hubs preference (add-graph-view O1). It rides the existing descriptor column, so a view saved
+    /// before this change opens with it off.
+    public let hideHubs: Bool
 
     public init(
         name: String, range: GraphNamedViewRange, asOf: Date?, tagPaths: Set<String>,
-        layout: GraphNamedViewLayout, mode: GraphNamedViewMode
+        layout: GraphNamedViewLayout, mode: GraphNamedViewMode, hideHubs: Bool = false
     ) {
         self.name = name
         self.range = range
@@ -35,6 +38,7 @@ public struct GraphNamedViewSettings: Equatable, Sendable {
         self.tagPaths = tagPaths
         self.layout = layout
         self.mode = mode
+        self.hideHubs = hideHubs
     }
 }
 
@@ -182,9 +186,13 @@ enum GraphNamedViewJournal {
         let tagIDs: [String]
         let layout: GraphNamedViewLayout
         let mode: GraphNamedViewMode
+        /// Absent in a descriptor written before add-graph-view, and left absent while Hide hubs is off, so
+        /// the stored bytes of an unchanged view do not move. Codable ignores it on an older build's read.
+        let hideHubs: Bool?
 
         init(_ db: Database, settings: GraphNamedViewSettings) throws {
             version = 1
+            hideHubs = settings.hideHubs ? true : nil
             name = settings.name.trimmingCharacters(in: .whitespacesAndNewlines)
             range = Range(settings.range)
             asOf = settings.asOf
@@ -225,7 +233,8 @@ enum GraphNamedViewJournal {
                 return path
             }
             return GraphNamedViewSettings(
-                name: name, range: range.value, asOf: asOf, tagPaths: Set(paths), layout: layout, mode: mode)
+                name: name, range: range.value, asOf: asOf, tagPaths: Set(paths), layout: layout, mode: mode,
+                hideHubs: hideHubs ?? false)
         }
     }
 

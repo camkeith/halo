@@ -158,3 +158,52 @@ struct GraphLayoutTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 }
+
+extension GraphLayoutTests {
+    /// add-graph-view O2: a dense band draws 40 items and reports the rest as a count, per band.
+    @Test func aDenseBandDrawsFortyAndCountsTheRest() {
+        let month = GraphLayout.Band.month(Date(timeIntervalSince1970: 1_800_000_000))
+        let dense = (0..<55).map { "dense-\(String(format: "%03d", $0))" }
+        let sparse = (0..<3).map { "sparse-\($0)" }
+        var bands: [String: GraphLayout.Band] = [:]
+        for id in dense { bands[id] = month }
+        for id in sparse { bands[id] = .undated }
+        let contents = GraphLayout.bandContents(order: dense + sparse, bands: bands)
+
+        #expect(contents.shown.count == GraphLayout.bandLimit + sparse.count)
+        #expect(contents.more == [month: 15])
+        #expect(contents.hiddenCount == 15)
+        // The first forty in the caller's order are the drawn ones, and the order is honoured exactly.
+        #expect(contents.shown.isSuperset(of: dense.prefix(GraphLayout.bandLimit)))
+        #expect(contents.shown.isDisjoint(with: dense.dropFirst(GraphLayout.bandLimit)))
+        #expect(contents.shown.isSuperset(of: sparse))
+        // Reversing the order moves the cap, so the selection is not a set coincidence.
+        let reversed = GraphLayout.bandContents(order: (dense + sparse).reversed(), bands: bands)
+        #expect(reversed.more == [month: 15])
+        #expect(reversed.shown.isSuperset(of: dense.suffix(GraphLayout.bandLimit)))
+        // A band exactly at the limit reports nothing.
+        let exact = GraphLayout.bandContents(order: Array(dense.prefix(40)), bands: bands)
+        #expect(exact.more.isEmpty)
+        #expect(exact.hiddenCount == 0)
+        // An id with no band is not drawn and not counted.
+        let stray = GraphLayout.bandContents(order: ["stray"], bands: bands)
+        #expect(stray.shown.isEmpty)
+        #expect(stray.more.isEmpty)
+    }
+    /// An item past the cap stands one step after its own row's last drawn item, on that row's line.
+    @Test func anItemPastTheCapStandsAtTheEndOfItsRow() {
+        let june = GraphLayout.Band.month(Date(timeIntervalSince1970: 1_780_000_000))
+        let july = GraphLayout.Band.month(Date(timeIntervalSince1970: 1_783_000_000))
+        let drawn: [String: GraphLayout.Band] = ["a": june, "b": june, "c": july]
+        let points: [String: SIMD2<Double>] = ["a": SIMD2(90, 0), "b": SIMD2(-20, 0), "c": SIMD2(-300, 48)]
+        let placed = GraphLayout.overflowPoints(
+            ["late": june, "later": june, "other": july, "stray": .undated], drawn: drawn, points: points)
+        #expect(
+            placed == [
+                "late": SIMD2(90 + GraphLayout.restingDistance, 0),
+                "later": SIMD2(90 + GraphLayout.restingDistance, 0),
+                "other": SIMD2(-300 + GraphLayout.restingDistance, 48),
+            ])
+        #expect(GraphLayout.overflowPoints([:], drawn: drawn, points: points).isEmpty)
+    }
+}
