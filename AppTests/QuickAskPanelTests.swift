@@ -148,6 +148,7 @@ import Testing
             "v44-agent-memory",
             "v46-meeting-speakers",
             "v47-ask-steps",
+            "v53-writing-signs",
             "v55-retrieval-eval",
         ]
         #expect(try await store.migrationIdentifiers().suffix(expectedMigrations.count) == expectedMigrations)

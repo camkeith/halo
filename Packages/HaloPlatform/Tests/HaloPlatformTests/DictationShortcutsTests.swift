@@ -60,6 +60,7 @@ struct DictationShortcutsTests {
             ])
         #expect(DictationShortcuts.defaultChords[.toggleDictation] == nil)
         #expect(DictationShortcuts.defaultChords[.teachHalo] == nil)
+        #expect(DictationShortcuts.defaultChords[.switchLanguage] == nil)
     }
 
     @Test func notchDefaultsAreRefusedByNothingAndAvoidControlOption() throws {
@@ -91,8 +92,8 @@ struct DictationShortcutsTests {
         #expect(
             calls == [
                 "dictation toggleDictation", "dictation pauseDictation", "dictation pasteLastTranscript",
-                "dictation copyLastTranscript", "dictation recordMeeting", "dictation teachHalo", "showHaloControls",
-                "hideWhilePresenting", "undoAIEdit", "openDictations",
+                "dictation copyLastTranscript", "dictation recordMeeting", "dictation teachHalo",
+                "dictation switchLanguage", "showHaloControls", "hideWhilePresenting", "undoAIEdit", "openDictations",
             ])
     }
 
@@ -181,7 +182,7 @@ struct DictationShortcutsTests {
     @Test func actionTitles() {
         let titles = [
             "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript", "Record meeting",
-            "Teach Halo the selected word", "Open Today", "Quick Ask",
+            "Teach Halo the selected word", "Switch language", "Open Today", "Quick Ask",
             "Show Halo Controls", "Hide While Presenting", "Undo AI Edit", "Open Dictations",
         ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)

@@ -62,7 +62,7 @@ For native timing, schedule an idle Mac on AC power with Accessibility permissio
 For throughput, repeat the four-set loop on the idle machine with `BENCH_RUN=base-idle`. After validating both measurements, use the idle run and its latency file together. Publishing timing requires recorded one-minute loads of 50 or less at the start and end of each dataset run. Use `WER_ONLY=1` when load is higher or missing.
 
 ```sh
-make bench-publish RUN=base-idle LATENCY=build/bench/latency.json
+make bench-publish RUN=base-idle LATENCY=build/bench/latency.json TERMS=build/eval/personalization-report.json
 make site-check
 ```
 
@@ -72,7 +72,7 @@ WER scores words. RTFx compares audio duration with recognition time. The TextEd
 
 [leaderboard.json](leaderboard.json) is a hand-written reference snapshot. To refresh it, use the [Open ASR Leaderboard Space](https://huggingface.co/spaces/hf-audio/open_asr_leaderboard), record the Space revision and version, and find the table by its Gradio `elem_id` `leaderboard-table`. Match rows by model name and columns by dataset name, transcribe the numeric values using the existing schema, and check the revised rows against the pinned table. Run `make bench-check` before regenerating the report.
 
-The [dictionary-recall follow-up](../../openspec/changes/add-dictionary-recall-bench/proposal.md) tests 100 contextual Earnings-22 clips with 1,000 saved terms, counting recall of names the baseline missed, retention of names it recognized and distractor false alarms. The proposed Voice Arena dictation follow-up requires owner approval for internal use of its non-commercial split. It would score raw and cleaned words against spoken text, then cleaned WER and normalized exact match against intended text. Its results stay local. The [protocol](../../openspec/changes/add-asr-benchmarks/design.md) explains the differences from proprietary scoring.
+The [dictionary recall benchmark](../../openspec/changes/add-dictionary-recall-bench/proposal.md) tests 100 contextual Earnings-22 clips against one dictionary of 1,000 saved terms, counting recall of names the baseline missed, retention of names it recognized and distractor false alarms, for a cold and a warm use history. Its harness is the term-recall harness in [Evals/personalization](../personalization/README.md); run both stages there, then publish its report beside the word error rates with `make bench-publish RUN=<run> TERMS=build/eval/personalization-report.json`. Publication requires the whole dev split: 100 clips against exactly 1,000 terms, of which 100 are the calls' real names and 900 are drawn terms, both counts published. The proposed Voice Arena dictation follow-up requires owner approval for internal use of its non-commercial split. It would score raw and cleaned words against spoken text, then cleaned WER and normalized exact match against intended text. Its results stay local. The [protocol](../../openspec/changes/add-asr-benchmarks/design.md) explains the differences from proprietary scoring.
 
 ## Remove local data
 
