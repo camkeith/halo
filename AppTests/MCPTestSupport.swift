@@ -135,7 +135,8 @@ nonisolated final class MCPTestServer: Sendable {
     let state = Mutex(State())
     /// While it is closed, a call waits here.
     let gate = Gate()
-    /// While it is closed, a handshake waits here, with its answer already decided.
+    /// While it is closed, a handshake waits here after its answer, or its refusal, has arrived. Cancelling the request
+    /// then changes nothing any more.
     let handshakes = Gate()
 
     final class Gate: Sendable {
@@ -186,12 +187,24 @@ nonisolated final class MCPTestServer: Sendable {
             read: @escaping @Sendable (MCPAnswer) async throws -> Value
         ) async throws -> Value {
             guard !egress.isOffline else { throw MCPFailure.offline }
-            return try await egress.request(permit) {
+            let answer: Result<Value, any Error>
+            do {
+                answer = .success(try await answered(message, read: read))
+            } catch {
+                answer = .failure(error)
+            }
+            if message.method == .initialize { await server.handshakes.pass() }
+            return try answer.get()
+        }
+
+        private func answered<Value: Sendable>(
+            _ message: MCPOutgoing, read: @escaping @Sendable (MCPAnswer) async throws -> Value
+        ) async throws -> Value {
+            try await egress.request(permit) {
                 let refused = server.state.withLock { state in
                     state.methods.append(message.method)
                     return (state.token != nil && state.token != token) || token.map(state.refuses.contains) == true
                 }
-                if message.method == .initialize { await server.handshakes.pass() }
                 if refused {
                     return try await read(
                         MCPAnswer(
